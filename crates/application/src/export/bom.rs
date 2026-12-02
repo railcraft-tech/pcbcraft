@@ -54,4 +54,13 @@ mod tests {
         assert!(rewritten.contains("\"R_0805\""));
         assert!(!rewritten.contains("1k, 1%"));
     }
+
+    #[test]
+    fn rows_grouped_by_value_keep_their_own_values() {
+        let csv = "Designator,Comment,Footprint,LCSC Part #\n\"C1,C2\",\"100n\",\"Capacitor_SMD:C_0402\",\"\"\n\"C3\",\"1u\",\"Capacitor_SMD:C_0402\",\"\"\n";
+        let rewritten = rewrite_comments(csv).unwrap();
+        assert!(rewritten.contains("\"C1,C2\",\"100n\""), "{rewritten}");
+        assert!(rewritten.contains("\"C3\",\"1u\""), "{rewritten}");
+        assert!(!rewritten.contains("\"C_0402\""), "{rewritten}");
+    }
 }

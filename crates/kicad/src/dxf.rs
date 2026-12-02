@@ -101,6 +101,14 @@ fn push_entity(geometry: &mut BoardGeometry, kind: &str, pairs: &[(String, Strin
     Ok(())
 }
 
+fn number(pairs: &[(String, String)], code: &str) -> Result<f64> {
+    pairs
+        .iter()
+        .find(|pair| pair.0 == code)
+        .and_then(|pair| pair.1.parse().ok())
+        .ok_or_else(|| anyhow::anyhow!("DXF is missing group {code}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,12 +149,4 @@ ENDSEC
         assert!(matches!(geometry.paths[0], PathSeg::Line { .. }));
         assert!(geometry.paths.len() >= 3);
     }
-}
-
-fn number(pairs: &[(String, String)], code: &str) -> Result<f64> {
-    pairs
-        .iter()
-        .find(|pair| pair.0 == code)
-        .and_then(|pair| pair.1.parse().ok())
-        .ok_or_else(|| anyhow::anyhow!("DXF is missing group {code}"))
 }

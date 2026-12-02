@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use pcbcraft_application::ports::{UsedPart, UsedParts};
+use pcbcraft_application::ports::{SchematicSymbol, SchematicSymbols, UsedPart, UsedParts};
 use pcbcraft_domain::parts::Supplier;
 
 use crate::fabrication::KiCad;
-use crate::net::{collect_sheets, components_and_sheets};
+use crate::net::{collect_sheets, components_and_sheets, placed_symbols};
 
 impl UsedParts for KiCad {
     fn list(&self, project: &Path) -> Result<Vec<UsedPart>> {
@@ -38,6 +38,32 @@ impl UsedParts for KiCad {
         });
         parts.dedup();
         Ok(parts)
+    }
+}
+
+impl SchematicSymbols for KiCad {
+    fn symbols(&self, project: &Path) -> Result<Vec<SchematicSymbol>> {
+        let schematic = schematic_of(project);
+        let sheets = collect_sheets(&schematic)?;
+        let mut symbols = Vec::new();
+        for sheet in sheets {
+            let text = std::fs::read_to_string(&sheet)
+                .with_context(|| format!("cannot read {}", sheet.display()))?;
+            let file_name = sheet
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| sheet.display().to_string());
+            for symbol in placed_symbols(&text)? {
+                symbols.push(SchematicSymbol {
+                    reference: symbol.reference,
+                    value: symbol.value,
+                    sheet: file_name.clone(),
+                    path: symbol.path,
+                    uuid: symbol.uuid,
+                });
+            }
+        }
+        Ok(symbols)
     }
 }
 

@@ -6,7 +6,10 @@
 pcbcraft board setup jlcpcb [board.kicad_pro]
 pcbcraft board setup pcbway
 pcbcraft board setup custom profile.json
+pcbcraft board setup show
 ```
+
+`show` prints the copper, the design-rule numbers, the net classes, the solder-mask clearances, and the names of the custom rules. It does not write any file.
 
 Without a project file, the only `.kicad_pro` in the current directory is used. `--mask` selects the solder-mask row and defaults to `green`. The color is not stored on the board.
 

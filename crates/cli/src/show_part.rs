@@ -33,6 +33,7 @@ fn record_json(record: &PartRecord) -> Value {
         "description": record.description,
         "stock": record.stock,
         "price": record.price,
+        "priceQuantity": record.price_quantity,
         "library": record.library,
         "parameters": record.parameters.iter().map(|param| json!({
             "name": param.name,
@@ -59,6 +60,7 @@ mod tests {
             description: "10k".into(),
             stock: Some(20),
             price: Some(0.01),
+            price_quantity: Some(1),
             library: Some("basic".into()),
             parameters: vec![
                 ElecParam {

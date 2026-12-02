@@ -3,11 +3,89 @@
 
 use std::path::PathBuf;
 
-use clap::builder::PossibleValuesParser;
-use clap::Args;
+use clap::builder::{PossibleValuesParser, TypedValueParser};
+use clap::{Args, ValueEnum};
 use pcbcraft_application::validate::known_types;
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+
+/// Output format of every command with a `format` option.
+/// Each command accepts only the subset listed in its `*_FORMATS` constant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputFormat {
+    /// A report for a person. `text` is the older name and is still accepted.
+    #[value(alias = "text")]
+    #[serde(alias = "text")]
+    Human,
+    Json,
+    Yaml,
+    Png,
+}
+
+pub const DUMP_FORMATS: &[OutputFormat] = &[OutputFormat::Json, OutputFormat::Png];
+pub const DISTANCE_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
+pub const ALTERNATIVES_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Yaml];
+
+impl OutputFormat {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Human => "human",
+            Self::Json => "json",
+            Self::Yaml => "yaml",
+            Self::Png => "png",
+        }
+    }
+
+    /// Clap parser that accepts only `allowed`, aliases included.
+    pub fn parser(allowed: &'static [Self]) -> impl TypedValueParser<Value = Self> {
+        PossibleValuesParser::new(
+            allowed
+                .iter()
+                .filter_map(|format| format.to_possible_value()),
+        )
+        .map(|text| <Self as ValueEnum>::from_str(&text, false).expect("a listed value"))
+    }
+
+    fn restricted<'de, D: Deserializer<'de>>(
+        deserializer: D,
+        allowed: &[Self],
+    ) -> Result<Self, D::Error> {
+        let format = Self::deserialize(deserializer)?;
+        if allowed.contains(&format) {
+            return Ok(format);
+        }
+        let names = allowed.iter().map(|f| f.name()).collect::<Vec<_>>();
+        Err(D::Error::custom(format!(
+            "format {} is not one of {}",
+            format.name(),
+            names.join(", ")
+        )))
+    }
+}
+
+pub fn dump_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
+    OutputFormat::restricted(d, DUMP_FORMATS)
+}
+
+pub fn distance_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
+    OutputFormat::restricted(d, DISTANCE_FORMATS)
+}
+
+pub fn alternatives_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
+    OutputFormat::restricted(d, ALTERNATIVES_FORMATS)
+}
+
+/// Fabrication profile of `board setup`. `show` prints the current rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BoardProfile {
+    Jlcpcb,
+    Pcbway,
+    Custom,
+    Show,
+}
 
 fn default_side() -> String {
     "front".into()
@@ -23,6 +101,14 @@ fn default_limit() -> usize {
 
 fn default_mask() -> String {
     "green".into()
+}
+
+pub fn human() -> OutputFormat {
+    OutputFormat::Human
+}
+
+pub fn json() -> OutputFormat {
+    OutputFormat::Json
 }
 
 #[derive(Debug, Args, Deserialize, Default)]
@@ -133,8 +219,14 @@ pub struct RunArgs {
     /// Directory of JSON files. Defaults to tests/pcbcraft.
     pub directory: Option<PathBuf>,
     /// Run one test file. The name has no extension and is not a subtest.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "group")]
     pub name: Option<String>,
+    /// Run the files named under tests.groups in pcbcraft.yaml.
+    #[arg(long, conflicts_with = "name")]
+    pub group: Option<String>,
+    /// Write a JUnit XML report to this path. The console output stays.
+    #[arg(long)]
+    pub junit_xml: Option<PathBuf>,
 }
 
 #[derive(Debug, Args, Deserialize, Default)]
@@ -204,9 +296,10 @@ pub struct AltArgs {
     #[arg(long)]
     #[serde(default)]
     pub basic: bool,
-    #[arg(long, value_parser = ["text", "yaml"])]
-    #[serde(default)]
-    pub format: Option<String>,
+    /// `human` prints a report. `yaml` prints the same data. `text` means `human`.
+    #[arg(long, value_parser = OutputFormat::parser(ALTERNATIVES_FORMATS), default_value = "human")]
+    #[serde(default = "human", deserialize_with = "alternatives_format")]
+    pub format: OutputFormat,
 }
 
 #[derive(Debug, Args, Deserialize)]
@@ -257,8 +350,7 @@ pub struct SyncArgs {
 #[derive(Debug, Args, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardSetupArgs {
-    /// `jlcpcb`, `pcbway`, or `custom`.
-    pub profile: String,
+    pub profile: BoardProfile,
     /// JSON profile. Required when the profile is `custom`.
     #[serde(default)]
     pub file: Option<PathBuf>,
@@ -308,6 +400,18 @@ pub struct DownloadArgs {
     #[arg(long)]
     #[serde(default)]
     pub project: Option<PathBuf>,
+}
+
+#[derive(Debug, Args, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstallSkillsArgs {
+    /// `cursor` writes .cursor/skills/pcbcraft. `claude` writes .claude/skills/pcbcraft.
+    #[arg(value_parser = ["cursor", "claude"])]
+    pub target: String,
+    /// Write into the home directory instead of the current project.
+    #[arg(long)]
+    #[serde(default)]
+    pub global: bool,
 }
 
 #[derive(Debug, Args, Deserialize)]

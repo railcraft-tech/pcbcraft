@@ -13,7 +13,7 @@ use pcbcraft_domain::parts::{
 use pcbcraft_kicad::EasyedaLibrary;
 use pcbcraft_suppliers::{EasyedaClient, LcscCatalog, LcscDatasheets, PcbwayCatalog};
 
-use super::args::{AltArgs, DatasheetArgs, DownloadArgs, SearchArgs};
+use super::args::{AltArgs, DatasheetArgs, DownloadArgs, OutputFormat, SearchArgs};
 use super::output::{place, CommandOutput};
 use crate::show_part;
 
@@ -29,7 +29,7 @@ fn alternatives_result(cwd: &Path, args: &AltArgs) -> Result<CommandOutput> {
         basic_only: args.basic,
     };
     let found = search_all(&spec.items, &lcsc, &PcbwayCatalog, args.limit)?;
-    let stdout = if args.format.as_deref() == Some("yaml") {
+    let stdout = if args.format == OutputFormat::Yaml {
         to_yaml(&found)?
     } else {
         let mut out = String::new();
@@ -162,6 +162,7 @@ fn download_datasheet_result(cwd: &Path, args: &DatasheetArgs) -> Result<Command
             args.supplier
         );
     }
+    crate::pdf2md::ensure_datasheet_python()?;
     let dir = place(cwd, &args.output_dir);
     let report = save_datasheet(
         &args.part,

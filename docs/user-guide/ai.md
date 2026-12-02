@@ -13,6 +13,10 @@
 }
 ```
 
+## Skills
+
+`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. `pcbcraft skills install claude` writes the same files into `.claude/skills/pcbcraft`. Each skill keeps its own folder inside that `pcbcraft` directory: `pcbcraft`, `pcb-automated-tests`, `lcsc`, and `emc`. `--global` writes them for every project: `~/.cursor/skills/pcbcraft` or `~/.claude/skills/pcbcraft`. Both editors read skills from the home directory. An existing copy of a bundled file is replaced. A skill that an older install left directly in `skills/` is removed. Other skill directories are left in place. The MCP tool is `skills_install`, with `target` set to `cursor` or `claude`. `global` is the `--global` flag.
+
 ## Examples
 
 ### Finding free spot for a track or part placement

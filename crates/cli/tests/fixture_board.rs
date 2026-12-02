@@ -1,0 +1,224 @@
+//! End to end on a small real board: the KiCad parser, the domain geometry,
+//! the geometry commands, the JLCPCB DFM validator, and the MCP server.
+//!
+//! `fixtures/two-resistors` holds two 0603 resistors 4 mm apart, a third one
+//! rotated 45°, a routed net, a 0.6/0.3 mm via, a back ground pour, and a
+//! 30 × 30 mm outline.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use serde_json::Value;
+
+const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/two-resistors");
+
+/// A fresh copy of the fixture, so the `.pcbcraft` cache never lands in the repository.
+struct Board(PathBuf);
+
+impl Board {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "pcbcraft-fixture-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in ["board.kicad_pcb", "board.kicad_pro"] {
+            std::fs::copy(Path::new(FIXTURE).join(file), dir.join(file)).unwrap();
+        }
+        Self(dir)
+    }
+
+    fn run(&self, args: &[&str], stdin: Option<&str>) -> Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
+            .args(args)
+            .current_dir(&self.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn pcbcraft");
+        {
+            let mut input = child.stdin.take().unwrap();
+            if let Some(text) = stdin {
+                input.write_all(text.as_bytes()).unwrap();
+            }
+        }
+        child.wait_with_output().unwrap()
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let output = self.run(args, None);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("JSON output")
+    }
+
+    fn occupied(&self, x: f64, y: f64, layer: Option<&str>) -> bool {
+        let (x, y) = (x.to_string(), y.to_string());
+        let mut args = vec!["geometry", "is-occupied", "--x", &x, "--y", &y];
+        if let Some(layer) = layer {
+            args.extend(["--layer", layer]);
+        }
+        args.push("board.kicad_pro");
+        self.json(&args)["occupied"].as_bool().unwrap()
+    }
+}
+
+impl Drop for Board {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn close(value: &Value, expected: f64) -> bool {
+    value
+        .as_f64()
+        .is_some_and(|got| (got - expected).abs() < 1e-3)
+}
+
+#[test]
+fn the_distance_between_two_resistors_is_their_courtyard_gap() {
+    let board = Board::new("distance");
+    let report = board.json(&[
+        "geometry",
+        "get-distance-between",
+        "R1",
+        "R2",
+        "board.kicad_pro",
+        "--format",
+        "json",
+    ]);
+    // Courtyards are 2.96 mm wide plus half the 0.05 mm stroke on each side.
+    assert!(close(&report["edgeToEdgeMm"], 4.0 - 3.01), "{report}");
+    assert!(close(&report["centreToCentreMm"], 4.0), "{report}");
+    assert!(close(&report["dxMm"], 4.0), "{report}");
+    assert!(close(&report["dyMm"], 0.0), "{report}");
+    assert!(report["overlapMm"].is_null(), "{report}");
+    assert_eq!(report["a"]["outline"], "courtyard");
+}
+
+#[test]
+fn a_courtyard_turned_45_degrees_follows_its_footprint() {
+    let board = Board::new("rotated");
+    // R3 sits at (30, 30) turned 45° counter-clockwise on screen, so its long
+    // axis runs towards the upper right (Y grows downward).
+    assert!(board.occupied(30.99, 29.01, Some("F.CrtYd")));
+    assert!(!board.occupied(30.99, 30.99, Some("F.CrtYd")));
+}
+
+#[test]
+fn the_outline_blocks_outside_the_board_and_layers_filter_the_pour() {
+    let board = Board::new("occupied");
+    assert!(board.occupied(9.0, 9.0, None), "outside the outline");
+    assert!(board.occupied(15.0, 15.0, None), "the back pour");
+    assert!(!board.occupied(15.0, 15.0, Some("F.Cu")));
+    assert!(board.occupied(19.2, 20.0, Some("F.Cu")), "R1 pad 1");
+    assert!(
+        !board.occupied(20.0, 20.0, Some("F.Cu")),
+        "between the R1 pads"
+    );
+}
+
+#[test]
+fn the_dump_lists_every_kind_of_blocking_shape() {
+    let board = Board::new("dump");
+    let dump = board.json(&["geometry", "dump", "board.kicad_pro"]);
+    let layers = dump["layers"].as_object().unwrap();
+    for layer in ["F.Cu", "B.Cu", "F.CrtYd", "Edge.Cuts"] {
+        assert!(layers.contains_key(layer), "{layer} missing: {dump}");
+    }
+    let sources: Vec<&str> = layers
+        .values()
+        .flat_map(|shapes| shapes.as_array().unwrap())
+        .filter_map(|shape| shape["source"].as_str())
+        .collect();
+    for source in ["pad", "track", "via", "zone", "courtyard", "edge"] {
+        assert!(sources.contains(&source), "{source} missing: {sources:?}");
+    }
+}
+
+#[test]
+fn jlcpcb_dfm_fails_only_the_thin_via_ring() {
+    let board = Board::new("dfm");
+    let output = board.run(
+        &["tests", "single-run", "JLCPCBDFM"],
+        Some(r#"{"project":"board.kicad_pro"}"#),
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    let failed: Vec<&str> = text.lines().filter(|line| line.starts_with('✗')).collect();
+    assert_eq!(failed.len(), 1, "{text}");
+    assert!(failed[0].contains("JLCPCBDFM.annular-ring"), "{text}");
+    assert!(
+        text.contains("hole 0.150 mm annular at 26.00,22.00"),
+        "{text}"
+    );
+}
+
+#[test]
+fn repeated_mcp_geometry_calls_agree() {
+    let board = Board::new("mcp");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn pcbcraft mcp");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let _guard = KillOnDrop(&mut child);
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#,
+    );
+    read_line(&mut stdout);
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    );
+    let cwd = board.0.display().to_string().replace('\\', "\\\\");
+    let mut answers = Vec::new();
+    for id in [2, 3] {
+        send(
+            &mut stdin,
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"geometry_get_distance_between","arguments":{{"cwd":"{cwd}","symbol1":"R1","symbol2":"R2","format":"json"}}}}}}"#
+            ),
+        );
+        let reply: Value = serde_json::from_str(&read_line(&mut stdout)).unwrap();
+        assert_ne!(reply["result"]["isError"], Value::Bool(true), "{reply}");
+        answers.push(reply["result"]["content"][0]["text"].clone());
+    }
+    assert_eq!(answers[0], answers[1]);
+    assert!(answers[0].as_str().unwrap().contains("\"edgeToEdgeMm\""));
+}
+
+fn send(stdin: &mut impl Write, line: &str) {
+    writeln!(stdin, "{line}").expect("write");
+    stdin.flush().expect("flush");
+}
+
+fn read_line(stdout: &mut impl BufRead) -> String {
+    let mut line = String::new();
+    stdout.read_line(&mut line).expect("read");
+    assert!(!line.is_empty(), "server closed stdout");
+    line
+}
+
+struct KillOnDrop<'a>(&'a mut std::process::Child);
+
+impl Drop for KillOnDrop<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}

@@ -15,7 +15,10 @@ use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_render::geometry_png;
 use serde::Deserialize;
 
-use crate::commands::output::{place, CommandOutput};
+use super::args::{
+    distance_format, dump_format, human, json, OutputFormat, DISTANCE_FORMATS, DUMP_FORMATS,
+};
+use super::output::{place, CommandOutput};
 
 #[derive(Subcommand)]
 pub enum GeometryKind {
@@ -33,17 +36,8 @@ fn default_precision() -> f64 {
     0.01
 }
 
-fn default_format() -> String {
-    "json".into()
-}
-
 fn default_size() -> f64 {
     10.0
-}
-
-/// `default_format` above is the `dump` default. This command reads for a human.
-fn default_human_format() -> String {
-    "human".into()
 }
 
 #[derive(Args, Deserialize)]
@@ -65,9 +59,9 @@ pub struct DumpArgs {
     #[serde(default = "default_precision")]
     detailed_precision: f64,
     /// `json` prints the outlines. `png` draws them.
-    #[arg(long, value_parser = ["json", "png"], default_value = "json")]
-    #[serde(default = "default_format")]
-    format: String,
+    #[arg(long, value_parser = OutputFormat::parser(DUMP_FORMATS), default_value = "json")]
+    #[serde(default = "json", deserialize_with = "dump_format")]
+    format: OutputFormat,
     /// Output file. JSON defaults to stdout. PNG defaults to pcb-geometry.png.
     #[arg(long)]
     #[serde(default)]
@@ -136,9 +130,9 @@ pub struct DistanceArgs {
     #[serde(default)]
     neighbours_dist: Option<String>,
     /// `human` prints the report. `json` prints the same numbers.
-    #[arg(long, value_parser = ["human", "json"], default_value = "human")]
-    #[serde(default = "default_human_format")]
-    format: String,
+    #[arg(long, value_parser = OutputFormat::parser(DISTANCE_FORMATS), default_value = "human")]
+    #[serde(default = "human", deserialize_with = "distance_format")]
+    format: OutputFormat,
     #[arg(long)]
     #[serde(default)]
     board: Option<PathBuf>,
@@ -154,7 +148,7 @@ pub fn run(cwd: &Path, kind: GeometryKind) -> CommandOutput {
 fn execute(cwd: &Path, kind: GeometryKind) -> Result<CommandOutput> {
     match kind {
         GeometryKind::Dump(args) => {
-            let format = args.format.clone();
+            let format = args.format;
             let output = args.output.clone();
             let (window, input) = dump_target(cwd, args.window, args.input)?;
             let board = load(cwd, &input, args.board.as_deref())?;
@@ -163,11 +157,11 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<CommandOutput> {
                 detailed: args.detailed,
                 precision: args.detailed_precision,
             };
-            write_dump(cwd, &board, window, options, &format, output.as_deref())
+            write_dump(cwd, &board, window, options, format, output.as_deref())
         }
         GeometryKind::IsOccupied(args) => {
             if !args.size.is_finite() || args.size <= 0.0 {
-                bail!("size must be positive");
+                bail!("size must be a positive number of millimetres");
             }
             let board = load(cwd, &args.input, args.board.as_deref())?;
             let value = occupied_json(
@@ -210,8 +204,8 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<CommandOutput> {
                 DistanceOptions { neighbours_mm },
             )
             .map_err(anyhow_geometry)?;
-            match args.format.as_str() {
-                "json" => Ok(CommandOutput::text(format!(
+            match args.format {
+                OutputFormat::Json => Ok(CommandOutput::text(format!(
                     "{}\n",
                     serde_json::to_string_pretty(&distance_json(&report))?
                 ))),
@@ -233,12 +227,12 @@ fn write_dump(
     board: &pcbcraft_domain::geometry::BoardGeometry,
     window: Option<pcbcraft_domain::geometry::Window>,
     options: DumpOptions,
-    format: &str,
+    format: OutputFormat,
     output: Option<&Path>,
 ) -> Result<CommandOutput> {
     let view = dump_view(board, window, options).map_err(anyhow_geometry)?;
     match format {
-        "png" => {
+        OutputFormat::Png => {
             let path = match dump_destination(format, output)? {
                 DumpDestination::Stdout => bail!("png output cannot be stdout"),
                 DumpDestination::File(path) => place(cwd, &path),
@@ -272,13 +266,13 @@ enum DumpDestination {
     File(PathBuf),
 }
 
-fn dump_destination(format: &str, output: Option<&Path>) -> Result<DumpDestination> {
+fn dump_destination(format: OutputFormat, output: Option<&Path>) -> Result<DumpDestination> {
     match (format, output) {
-        ("png", Some(path)) if path == Path::new("-") => {
+        (OutputFormat::Png, Some(path)) if path == Path::new("-") => {
             bail!("png output cannot be stdout")
         }
-        ("png", Some(path)) => Ok(DumpDestination::File(path.to_path_buf())),
-        ("png", None) => Ok(DumpDestination::File(PathBuf::from("pcb-geometry.png"))),
+        (OutputFormat::Png, Some(path)) => Ok(DumpDestination::File(path.to_path_buf())),
+        (OutputFormat::Png, None) => Ok(DumpDestination::File(PathBuf::from("pcb-geometry.png"))),
         (_, Some(path)) if path == Path::new("-") => Ok(DumpDestination::Stdout),
         (_, Some(path)) => Ok(DumpDestination::File(path.to_path_buf())),
         (_, None) => Ok(DumpDestination::Stdout),
@@ -323,7 +317,7 @@ pub fn load_geometry(
     cwd: &Path,
     input: Option<&Path>,
     board: Option<&Path>,
-) -> Result<pcbcraft_domain::geometry::BoardGeometry> {
+) -> Result<std::sync::Arc<pcbcraft_domain::geometry::BoardGeometry>> {
     load(cwd, &input.map(Path::to_path_buf), board)
 }
 
@@ -331,7 +325,7 @@ fn load(
     cwd: &Path,
     input: &Option<PathBuf>,
     board: Option<&Path>,
-) -> Result<pcbcraft_domain::geometry::BoardGeometry> {
+) -> Result<std::sync::Arc<pcbcraft_domain::geometry::BoardGeometry>> {
     load_named(cwd, input, board).map(|(geometry, _)| geometry)
 }
 
@@ -340,7 +334,10 @@ fn load_named(
     cwd: &Path,
     input: &Option<PathBuf>,
     board: Option<&Path>,
-) -> Result<(pcbcraft_domain::geometry::BoardGeometry, PathBuf)> {
+) -> Result<(
+    std::sync::Arc<pcbcraft_domain::geometry::BoardGeometry>,
+    PathBuf,
+)> {
     let project = resolve_in(cwd, input.as_deref(), None, board)?;
     let board_path = project.board.clone().context("project has no board")?;
     require_file(&board_path, "board")?;
@@ -384,7 +381,8 @@ fn anyhow_geometry(err: GeometryError) -> anyhow::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{dump_destination, DistanceArgs, DumpDestination, GeometryKind};
+    use super::{dump_destination, DistanceArgs, DumpArgs, DumpDestination, GeometryKind};
+    use crate::commands::args::OutputFormat;
     use clap::Parser;
     use std::path::Path;
 
@@ -417,14 +415,14 @@ mod tests {
         assert_eq!(args.symbol1, "R1");
         assert_eq!(args.symbol2, "R2");
         assert_eq!(args.neighbours_dist.as_deref(), Some("1.5mm"));
-        assert_eq!(args.format, "json");
+        assert_eq!(args.format, OutputFormat::Json);
         assert_eq!(args.input.as_deref(), Some(Path::new("board.kicad_pro")));
     }
 
     #[test]
     fn omitted_distance_fields_match_the_flag_defaults() {
         let flags = distance_of(&["probe", "get-distance-between", "R1", "R2"]);
-        assert_eq!(flags.format, "human");
+        assert_eq!(flags.format, OutputFormat::Human);
         assert!(flags.neighbours_dist.is_none());
         // What MCP sends when the caller omits the same fields.
         let mcp: DistanceArgs =
@@ -447,6 +445,32 @@ mod tests {
     }
 
     #[test]
+    fn text_is_an_alias_for_human_and_a_format_outside_the_subset_is_refused() {
+        let flags = distance_of(&[
+            "probe",
+            "get-distance-between",
+            "R1",
+            "R2",
+            "--format",
+            "text",
+        ]);
+        assert_eq!(flags.format, OutputFormat::Human);
+        let mcp: DistanceArgs =
+            serde_json::from_str(r#"{"symbol1":"R1","symbol2":"R2","format":"text"}"#).unwrap();
+        assert_eq!(mcp.format, OutputFormat::Human);
+        assert!(serde_json::from_str::<DistanceArgs>(
+            r#"{"symbol1":"R1","symbol2":"R2","format":"png"}"#
+        )
+        .is_err());
+        assert!(Probe::try_parse_from(["probe", "dump", "--format", "human"]).is_err());
+        let dump: DumpArgs = serde_json::from_str(r#"{"format":"png"}"#).unwrap();
+        assert_eq!(dump.format, OutputFormat::Png);
+        assert!(serde_json::from_str::<DumpArgs>(r#"{"format":"yaml"}"#).is_err());
+        let omitted: DumpArgs = serde_json::from_str("{}").unwrap();
+        assert_eq!(omitted.format, OutputFormat::Json);
+    }
+
+    #[test]
     fn a_radius_in_a_foreign_unit_is_refused() {
         assert!(pcbcraft_domain::geometry::parse_millimetres("2in").is_err());
         assert_eq!(
@@ -458,15 +482,15 @@ mod tests {
     #[test]
     fn json_defaults_to_stdout_and_png_defaults_to_the_picture_file() {
         assert!(matches!(
-            dump_destination("json", None).unwrap(),
+            dump_destination(OutputFormat::Json, None).unwrap(),
             DumpDestination::Stdout
         ));
-        match dump_destination("png", None).unwrap() {
+        match dump_destination(OutputFormat::Png, None).unwrap() {
             DumpDestination::File(path) => assert_eq!(path, Path::new("pcb-geometry.png")),
             DumpDestination::Stdout => panic!("png must be a file"),
         }
-        assert!(dump_destination("png", Some(Path::new("-"))).is_err());
-        match dump_destination("png", Some(Path::new("board.png"))).unwrap() {
+        assert!(dump_destination(OutputFormat::Png, Some(Path::new("-"))).is_err());
+        match dump_destination(OutputFormat::Png, Some(Path::new("board.png"))).unwrap() {
             DumpDestination::File(path) => assert_eq!(path, Path::new("board.png")),
             DumpDestination::Stdout => panic!("named png must be a file"),
         }

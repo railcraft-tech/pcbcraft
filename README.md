@@ -17,7 +17,7 @@ Connecting with GitHub Actions you can monitor components availability more freq
 - PCB unit tests with `pcbcraft tests run`
 - Alternative parts search, matching by min-max, and list of parameters
 - JLCPCB catalog search by keyword and product attributes (`pcbcraft parts search`)
-- LCSC datasheet download as markdown with local figures (`pcbcraft parts download-datasheet`)
+- LCSC datasheet download as markdown with local figures (`pcbcraft parts download-datasheet`). The first run creates `~/.pcbcraft/venv/download-datasheet` and installs `pymupdf==2.1`.
 - Fetching BOM from external APIs (e.g. JLCPCB/LCSC) for quick parameters inspection
 - NETs analysis
 - Finding components on the board, describing, taking pictures of single components
@@ -57,6 +57,9 @@ pcbcraft net GND dump
 pcbcraft board setup jlcpcb
 pcbcraft board setup pcbway
 pcbcraft board setup custom profile.json
+pcbcraft board setup show
+pcbcraft skills install cursor
+pcbcraft skills install claude --global
 pcbcraft mcp
 ```
 

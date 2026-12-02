@@ -1,0 +1,15 @@
+{
+  "board": {
+    "design_settings": {
+      "rules": {
+        "min_clearance": 0.15,
+        "min_hole_clearance": 0.25,
+        "min_copper_edge_clearance": 0.3
+      }
+    }
+  },
+  "net_settings": {
+    "classes": [{ "name": "Default", "clearance": 0.15, "priority": 2147483647 }],
+    "netclass_patterns": []
+  }
+}

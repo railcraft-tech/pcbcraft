@@ -12,11 +12,11 @@ description: >
 
 # pcbcraft
 
-Use the `pcbcraft` binary. Do not edit `.kicad_sch`, `.kicad_pcb`, or `.kicad_pro` to produce these outputs. `pcbcraft board setup` is the exception: it writes the project rules, `.kicad_dru`, and the solder-mask lines in the board setup, then reloads are required. Read numbers and violations from the command output. MCP tools from `pcbcraft mcp` are the same commands. Each one requires `cwd`, an absolute project directory.
+Use the `pcbcraft` binary. These instructions are bundled in that binary. `pcbcraft skills install cursor` writes them under `.cursor/skills/pcbcraft`. `pcbcraft skills install claude` writes them under `.claude/skills/pcbcraft`. `--global` writes them under `~/.cursor/skills/pcbcraft` or `~/.claude/skills/pcbcraft`. Do not edit `.kicad_sch`, `.kicad_pcb`, or `.kicad_pro` to produce these outputs. `pcbcraft board setup` is the exception: it writes the project rules, `.kicad_dru`, and the solder-mask lines in the board setup, then reloads are required. Read numbers and violations from the command output. MCP tools from `pcbcraft mcp` are the same commands. Each one requires `cwd`, an absolute project directory.
 
 ## Board setup
 
-`pcbcraft board setup jlcpcb [board.kicad_pro]` and `pcbcraft board setup pcbway` raise KiCad's design rules to that fabricator's floors. Values that are already tighter stay. `pcbcraft board setup custom profile.json` reads a JSON profile with the same fields; `tracks` is required and `name` may contain letters, digits, and a hyphen. `--mask` defaults to `green`. The MCP tool is `board_setup`. Pass `profile` as `jlcpcb`, `pcbway`, or `custom`, and pass `file` when the profile is `custom`.
+`pcbcraft board setup jlcpcb [board.kicad_pro]` and `pcbcraft board setup pcbway` raise KiCad's design rules to that fabricator's floors. Values that are already tighter stay. `pcbcraft board setup custom profile.json` reads a JSON profile with the same fields; `tracks` is required and `name` may contain letters, digits, and a hyphen. `--mask` defaults to `green`. `pcbcraft board setup show` prints the current copper, design rules, net classes, solder-mask clearances, and custom-rule names. It does not write a file. The MCP tool is `board_setup`. Pass `profile` as `jlcpcb`, `pcbway`, `custom`, or `show`, and pass `file` when the profile is `custom`.
 
 The command checks the written files with `kicad-cli`. If the board or the rules do not load, it restores the three files from its own backup. Reload the board afterwards. An open KiCad overwrites the files on save.
 
@@ -42,7 +42,7 @@ Coordinates are millimetres in the board file. Y grows downward, as in pcbnew.
 
 ## Tests
 
-`pcbcraft tests run` reads `tests/pcbcraft/**/*.json`. `pcbcraft tests run <directory>` selects another directory. `pcbcraft tests run --name erc-test` runs that one file, including its subtests. The name has no extension and is the path relative to the test directory. `pcbcraft tests init defaults` creates the directory and the default `erc-test.json`, `drc-test.json`, and `availability-test.json` when they are missing. The generated availability file sets `defaultMinimum` to 10. `pcbcraft tests init type ERCValidator my-erc` writes `my-erc.json`. The type and the file name, without an extension, are both required. `pcbcraft tests list` prints the tests in that directory, then the types the program can run. `pcbcraft.yaml` in the current directory may set `tests.skipped` to line ids such as `VoltageRating.C21`. A skipped line does not fail the run. `PartAvailability` fails a part when its stock is below `defaultMinimum`, which defaults to 100 when the field is omitted. `part` maps a catalog number to its own minimum. Each part is printed as `PartAvailability.{part number}`. Each file is:
+`pcbcraft tests run` reads `tests/pcbcraft/**/*.json`. `pcbcraft tests run <directory>` selects another directory. `pcbcraft tests run --name erc-test` runs that one file, including its subtests. The name has no extension and is the path relative to the test directory. `pcbcraft tests run --group quick` runs the files named under `tests.groups.quick` in `pcbcraft.yaml`. `supplier` is the availability check. `quick` is every other local check except ERC, DRC, and availability. The MCP field on `tests_run` is `group`. `--junit-xml report.xml` writes a JUnit XML report. The console output stays. Do not pass `group` and `name` together. `pcbcraft tests init defaults` creates the directory and the default `erc-test.json`, `drc-test.json`, and `availability-test.json` when they are missing, and writes `tests.groups` into `pcbcraft.yaml` whether or not that file already exists. `supplier` lists `availability-test`. `quick` starts empty. The generated availability file sets `defaultMinimum` to 10. `pcbcraft tests init type ERCValidator my-erc` writes `my-erc.json` and does not add it to a group. `pcbcraft tests init type PartAvailability stock` adds `stock` to `supplier`. `Enumeration` and `NetNames` are added to `schematics` and `quick`. `RoutingAngles` is added to `quick` and `pcb`. Any other type is added to `quick`. The type and the file name, without an extension, are both required. `pcbcraft tests list` prints the tests in that directory, then the types the program can run. `pcbcraft.yaml` in the current directory may set `tests.skipped` to line ids such as `VoltageRating.C21`. A skipped line does not fail the run. `PartAvailability` fails a part when its stock is below `defaultMinimum`, which defaults to 100 when the field is omitted. `part` maps a catalog number to its own minimum. Each part is printed as `PartAvailability.{part number}`. Each file is:
 
 ```json
 {
@@ -55,7 +55,7 @@ Coordinates are millimetres in the board file. Y grows downward, as in pcbnew.
 
 `pcbcraft tests single-run ERCValidator` reads the spec object from stdin and does not write a file. `project` is relative to the current directory. The MCP tool is `tests_single_run`. Pass the object as `spec`. There is no stdin on the tool.
 
-These types are not created by `tests init defaults`. `tests init type` writes one of them. `Attributes` checks mounting holes and fiducials: `in_bom` and `in_pos_files` must be no, and the LCSC and PCBWay fields must be empty. Each one is its own file:
+These types are not created by `tests init defaults`. `tests init type` writes one of them. `Attributes` checks mounting holes and fiducials: `in_bom` and `in_pos_files` must be no, and the LCSC and PCBWay fields must be empty. `Enumeration` checks that every placed symbol, including a power symbol, has a numbered reference. `R?`, `#PWR?`, and a prefix with no digit each fail on their own line. `NetNames` checks that every schematic net has a name. Each net is its own subtest. KiCad's automatic `Net-(…)` fails. An `unconnected-(…)` pin is left out. `RoutingAngles` checks track bends. Up to `max` passes, up to `minError` warns, and a sharper bend fails. Those default to `45deg` and `90deg`. `nets` sets `min`, `max`, and `minError` for one net. One subtest per net, so a skip is `RoutingAngles.GND`. Each one is its own file:
 
 - `CatalogValue` compares each `R`, `C`, and `L` value on the schematic with the LCSC card, inside the catalog tolerance.
 - `ResistorPower` checks a resistor between two declared rails against its power rating. `powerHeadroom` defaults to 2.
@@ -64,6 +64,7 @@ These types are not created by `tests init defaults`. `tests init type` writes o
 - `TimeConstant` reports `τ` for one resistor and one capacitor across the same two nets. `expect` uses times such as `1ms`.
 - `ParallelPassives` reports the equivalent of resistors that share both nets.
 - `SeriesPassives` reports the equivalent of two resistors or two capacitors whose middle net has only those two pins.
+- `EMCValidator` is the EMC risk screen. See the `emc` skill.
 
 Rails are objects with string `min` and `max`, both required, for example `"3.3V"`. A bare number is a schema error. Run `pcbcraft components sync` before these tests.
 
@@ -71,16 +72,16 @@ Rails are objects with string `min` and `max`, both required, for example `"3.3V
 
 `supplier` is required on every item. LCSC parameters and PCBWay parameters are different structs. A key from one supplier is an error on the other. See `reference.md`.
 
-`pcbcraft parts alternatives spec.yaml`
+`pcbcraft parts alternatives spec.yaml` prints one block per item. `--format yaml` prints YAML. `--format human` is the default, and `text` is an older name for it.
 
 `pcbcraft parts search --supplier jlcpcb --query resistor` searches the JLCPCB assembly catalog and prints a JSON array of LCSC parts. Product attributes are a JSON object on stdin, a JSON file argument, or repeated `-p key=value`. `package` and `manufacturer` filter those fields. Any other key is a catalog attribute in the catalog's own spelling, for example `Resistance=10kΩ` and `Tolerance=±1%`. A list, or a repeated key, is OR. Different keys are AND. `--limit` defaults to 10 and is at most 50. The MCP tool is `parts_search`. Pass the object as `attributes` and the `-p` entries as `param`. There is no stdin on the tool.
 
 `pcbcraft parts download-model C2040` saves the EasyEDA footprint under `.pcbcraft/EasyEDA.pretty` and the STEP model, when EasyEDA has one, under `.pcbcraft/EasyEDA.3dshapes`. A missing model still saves the footprint. `--library` changes the parent directory. `--project board.kicad_pro` registers the library in that project's `fp-lib-table`. The MCP tool is `parts_download_model`, with `lcsc` as the list of numbers.
 
-`pcbcraft parts download-datasheet --supplier lcsc C55266 --output-dir=datasheets/C55266` writes `datasheet.md`, `datasheet.pdf`, figures under `images/`, and the other LCSC files under `extra/`. The markdown links figures as `images/…`. PyMuPDF 2.1 is enough (`pip install 'pymupdf==2.1'`). PyMuPDF 1.x needs `pymupdf4llm` older than 2 (`pip install 'pymupdf4llm<2'`). The MCP tool is `parts_download_datasheet`.
+`pcbcraft parts download-datasheet --supplier lcsc C55266 --output-dir=datasheets/C55266` writes `datasheet.md`, `datasheet.pdf`, figures under `images/`, and the other LCSC files under `extra/`. The markdown links figures as `images/…`. The first run creates `~/.pcbcraft/venv/download-datasheet` and installs `pymupdf==2.1`. Later runs reuse it. The MCP tool is `parts_download_datasheet`.
 
 `pcbcraft components sync <project.kicad_pro>` writes used LCSC and PCBWay parts, including electrical parameters, to `.pcbcraft/components.sqlite3`. It uses the same supplier catalog as the alternative search. `--refresh` fetches every number again. `pcbcraft components show C12345` prints that card, including every stored attribute, as JSON.
 
 ## Nets
 
-`pcbcraft net GND dump` prints track widths, a text graph, and the pin-to-pin list. The graph is cached in `.pcbcraft/net.sqlite` and rebuilt when a schematic or the board changes. The same net name can appear as more than one star.
+`pcbcraft net GND dump` prints track widths and the direct pin-to-pin joins. A join is tracks, arcs, and vias between two pins with no other pin between them. A pour is not a join. The pin list is cached in `.pcbcraft/net.sqlite` and rebuilt when a schematic or the board changes. The same net name can appear as more than one component.

@@ -5,18 +5,24 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
-use crate::geometry_cmd::{DistanceArgs, DumpArgs, FindSymbolArgs, GeometryKind, OccupiedArgs};
+use clap::ValueEnum;
 
+use self::args::{
+    BoardProfile, OutputFormat, ALTERNATIVES_FORMATS, DISTANCE_FORMATS, DUMP_FORMATS,
+};
+use self::geometry::GeometryKind;
 use self::output::CommandOutput;
 
 pub mod args;
 pub mod board;
 pub mod components;
 pub mod export;
+pub mod geometry;
 pub mod mcp;
 pub mod net;
 pub mod output;
 pub mod parts;
+pub mod skills;
 pub mod tests_cmd;
 
 pub struct Tool {
@@ -24,6 +30,37 @@ pub struct Tool {
     pub description: &'static str,
     pub input_schema: Value,
     pub call: fn(&Value) -> CommandOutput,
+    /// Field names of the argument struct, for the schema congruence test.
+    #[cfg(test)]
+    fields: fn() -> &'static [&'static str],
+    /// Deserializes arguments without running the command.
+    #[cfg(test)]
+    parses: fn(&Value) -> Result<(), String>,
+}
+
+/// Builds a [`Tool`] whose arguments deserialize into the type named in `run`.
+macro_rules! tool {
+    (
+        name: $name:literal,
+        description: $description:expr,
+        input_schema: $schema:expr,
+        run: |$cwd:ident, $args:ident: $ty:ty| $body:expr $(,)?
+    ) => {
+        Tool {
+            name: $name,
+            description: $description,
+            input_schema: $schema,
+            call: |value| invoke(value, |$cwd: &Path, $args: $ty| $body),
+            #[cfg(test)]
+            fields: tests::field_names::<$ty>,
+            #[cfg(test)]
+            parses: |value| {
+                serde_json::from_value::<$ty>(value.clone())
+                    .map(drop)
+                    .map_err(|err| err.to_string())
+            },
+        }
+    };
 }
 
 pub fn tools() -> &'static [Tool] {
@@ -43,33 +80,33 @@ fn registry() -> Vec<Tool> {
         "directory": {"type": "string", "description": "Directory of JSON files. Defaults to tests/pcbcraft."}
     });
     vec![
-        Tool {
+        tool! {
             name: "board_setup",
-            description: "Raise KiCad board rules to a JLCPCB, PCBWay, or custom JSON profile. Checks the files with kicad-cli and restores them if they do not load.",
+            description: "Raise KiCad board rules to a JLCPCB, PCBWay, or custom JSON profile, or pass profile show to print the current rules. A write checks the files with kicad-cli and restores them if they do not load.",
             input_schema: schema(
                 json!({
-                    "profile": {"type": "string", "enum": ["jlcpcb", "pcbway", "custom"], "description": "jlcpcb, pcbway, or custom."},
+                    "profile": {"type": "string", "enum": profile_names(), "description": "jlcpcb, pcbway, custom, or show. show prints the current board rules and does not write files."},
                     "file": {"type": "string", "description": "JSON profile. Required when profile is custom."},
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file."},
                     "mask": {"type": "string", "description": "Solder-mask color. Defaults to green."}
                 }),
                 &["profile"],
             ),
-            call: board_setup,
+            run: |cwd, args: args::BoardSetupArgs| board::setup(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "export_bom",
             description: "Write a JLCPCB-shaped bill of materials.",
             input_schema: schema(files.clone(), &[]),
-            call: export_bom,
+            run: |cwd, args: args::FileArgs| export::bom(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "export_pos",
             description: "Write the raw KiCad position file.",
             input_schema: schema(files.clone(), &[]),
-            call: export_pos,
+            run: |cwd, args: args::FileArgs| export::pos(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "export_cpl",
             description: "Correct rotation and offset, then write the five JLCPCB columns.",
             input_schema: schema(
@@ -89,15 +126,15 @@ fn registry() -> Vec<Tool> {
                 }),
                 &[],
             ),
-            call: export_cpl,
+            run: |cwd, args: args::CplArgs| export::cpl(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "export_gerbers",
             description: "Write Gerbers and drill files into a zip.",
             input_schema: schema(files.clone(), &[]),
-            call: export_gerbers,
+            run: |cwd, args: args::FileArgs| export::gerbers(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "export_drawing",
             description: "Write a 2D drawing on one A4 page.",
             input_schema: schema(
@@ -110,9 +147,9 @@ fn registry() -> Vec<Tool> {
                 }),
                 &[],
             ),
-            call: export_drawing,
+            run: |cwd, args: args::DrawingArgs| export::drawing(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "export_2d",
             description: "Write a square PNG of the orthographic 3D view.",
             input_schema: schema(
@@ -127,34 +164,36 @@ fn registry() -> Vec<Tool> {
                 }),
                 &[],
             ),
-            call: export_2d,
+            run: |cwd, args: args::TwoDArgs| export::two_d(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "tests_run",
             description:
                 "Run the JSON tests. Exit code 1 is a failure and 2 is a schema or setup error.",
             input_schema: schema(
                 json!({
                     "directory": {"type": "string", "description": "Directory of JSON files. Defaults to tests/pcbcraft."},
-                    "name": {"type": "string", "description": "One test file, without an extension. This is not a subtest."}
+                    "name": {"type": "string", "description": "One test file, without an extension. This is not a subtest."},
+                    "group": {"type": "string", "description": "Run the files named under tests.groups in pcbcraft.yaml. Not together with name."},
+                    "junit_xml": {"type": "string", "description": "Write a JUnit XML report to this path. Relative to cwd. The console output stays."}
                 }),
                 &[],
             ),
-            call: tests_run,
+            run: |cwd, args: args::RunArgs| tests_cmd::run(cwd, &args, false),
         },
-        Tool {
+        tool! {
             name: "tests_list",
             description: "List the tests in the directory, then the types this program can run.",
             input_schema: schema(directory.clone(), &[]),
-            call: tests_list,
+            run: |cwd, args: args::TestsDir| tests_cmd::list(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "tests_init_defaults",
             description: "Write erc-test, drc-test, and availability-test when they are missing.",
             input_schema: schema(directory.clone(), &[]),
-            call: tests_init_defaults,
+            run: |cwd, args: args::TestsDir| tests_cmd::init_defaults(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "tests_init_type",
             description:
                 "Write one test file. Requires a type and a file name without an extension.",
@@ -166,9 +205,9 @@ fn registry() -> Vec<Tool> {
                 }),
                 &[],
             ),
-            call: tests_init_type,
+            run: |cwd, args: args::InitTypeArgs| tests_cmd::init_type(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "tests_single_run",
             description: "Run one test type from a spec object. Does not write a file. Exit code 1 is a failure and 2 is a schema or setup error.",
             input_schema: schema(
@@ -182,9 +221,9 @@ fn registry() -> Vec<Tool> {
                 }),
                 &["type_name", "spec"],
             ),
-            call: tests_single_run,
+            run: |cwd, args: args::SingleRunArgs| tests_cmd::single_run(cwd, &args, false),
         },
-        Tool {
+        tool! {
             name: "parts_alternatives",
             description: "Search supplier catalogs from a YAML spec.",
             input_schema: schema(
@@ -193,13 +232,13 @@ fn registry() -> Vec<Tool> {
                     "limit": {"type": "integer", "description": "Defaults to 10."},
                     "include_out_of_stock": {"type": "boolean"},
                     "basic": {"type": "boolean"},
-                    "format": {"type": "string", "description": "text or yaml."}
+                    "format": format_property(ALTERNATIVES_FORMATS, "human prints a report, yaml the same data. Defaults to human. text is an older name for human.")
                 }),
                 &["spec"],
             ),
-            call: parts_alternatives,
+            run: |cwd, args: args::AltArgs| parts::alternatives(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "parts_search",
             description: "Search the JLCPCB assembly catalog by keyword and product attributes. Results are JSON.",
             input_schema: schema(
@@ -228,9 +267,9 @@ fn registry() -> Vec<Tool> {
                 }),
                 &["supplier", "query"],
             ),
-            call: parts_search,
+            run: |cwd, args: args::SearchArgs| parts::search(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "parts_download_model",
             description: "Download EasyEDA footprints and STEP models for LCSC numbers into a local KiCad library.",
             input_schema: schema(
@@ -251,9 +290,9 @@ fn registry() -> Vec<Tool> {
                 }),
                 &["lcsc"],
             ),
-            call: parts_download_model,
+            run: |cwd, args: args::DownloadArgs| parts::download(cwd, &args, false),
         },
-        Tool {
+        tool! {
             name: "parts_download_datasheet",
             description: "Download an LCSC datasheet and write it as markdown with local images.",
             input_schema: schema(
@@ -264,9 +303,9 @@ fn registry() -> Vec<Tool> {
                 }),
                 &["supplier", "part", "output_dir"],
             ),
-            call: parts_download_datasheet,
+            run: |cwd, args: args::DatasheetArgs| parts::download_datasheet(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "components_sync",
             description: "Fetch LCSC and PCBWay cards for parts on the schematic.",
             input_schema: schema(
@@ -276,9 +315,9 @@ fn registry() -> Vec<Tool> {
                 }),
                 &[],
             ),
-            call: components_sync,
+            run: |cwd, args: args::SyncArgs| components::sync(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "components_show",
             description: "Print one catalog card from the local database as JSON.",
             input_schema: schema(
@@ -288,9 +327,9 @@ fn registry() -> Vec<Tool> {
                 }),
                 &["part"],
             ),
-            call: components_show,
+            run: |cwd, args: args::ShowArgs| components::show(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "net_dump",
             description: "Print the graph and pin list of one net.",
             input_schema: schema(
@@ -300,9 +339,9 @@ fn registry() -> Vec<Tool> {
                 }),
                 &["name"],
             ),
-            call: net_dump,
+            run: |cwd, args: args::NetDumpArgs| net::dump(cwd, &args),
         },
-        Tool {
+        tool! {
             name: "geometry_dump",
             description: "Print outlines on the whole board, or inside a window.",
             input_schema: schema(
@@ -311,16 +350,16 @@ fn registry() -> Vec<Tool> {
                     "all": {"type": "boolean"},
                     "detailed": {"type": "boolean"},
                     "detailed_precision": {"type": "number", "description": "Sampling step in millimetres. Defaults to 0.01."},
-                    "format": {"type": "string", "description": "json or png. Defaults to json."},
+                    "format": format_property(DUMP_FORMATS, "json or png. Defaults to json."),
                     "output": {"type": "string", "description": "JSON defaults to stdout. PNG defaults to pcb-geometry.png."},
                     "board": {"type": "string"},
                     "input": {"type": "string"}
                 }),
                 &[],
             ),
-            call: geometry_dump,
+            run: |cwd, args: geometry::DumpArgs| geometry::run(cwd, GeometryKind::Dump(args)),
         },
-        Tool {
+        tool! {
             name: "geometry_is_occupied",
             description: "Report whether a point is inside a blocking area.",
             input_schema: schema(
@@ -336,9 +375,9 @@ fn registry() -> Vec<Tool> {
                 }),
                 &["x", "y"],
             ),
-            call: geometry_is_occupied,
+            run: |cwd, args: geometry::OccupiedArgs| geometry::run(cwd, GeometryKind::IsOccupied(args)),
         },
-        Tool {
+        tool! {
             name: "geometry_find_symbol",
             description: "Print the shapes of one footprint placed on the board.",
             input_schema: schema(
@@ -349,9 +388,9 @@ fn registry() -> Vec<Tool> {
                 }),
                 &["reference"],
             ),
-            call: geometry_find_symbol,
+            run: |cwd, args: geometry::FindSymbolArgs| geometry::run(cwd, GeometryKind::FindSymbol(args)),
         },
-        Tool {
+        tool! {
             name: "geometry_get_distance_between",
             description: "Report the edge-to-edge gap and centre-to-centre distance between two footprints, with every object that sits within a radius of each. Pass format json for the same numbers as JSON.",
             input_schema: schema(
@@ -359,143 +398,27 @@ fn registry() -> Vec<Tool> {
                     "symbol1": {"type": "string", "description": "Footprint reference, for example R1."},
                     "symbol2": {"type": "string", "description": "The other footprint reference, for example R2."},
                     "neighbours_dist": {"type": "string", "description": "Radius around each footprint whose objects are listed, for example 2mm. Defaults to 2mm."},
-                    "format": {"type": "string", "enum": ["human", "json"], "description": "human or json. Defaults to human."},
+                    "format": format_property(DISTANCE_FORMATS, "human or json. Defaults to human. text is an older name for human."),
                     "board": {"type": "string"},
                     "input": {"type": "string"}
                 }),
                 &["symbol1", "symbol2"],
             ),
-            call: geometry_get_distance_between,
+            run: |cwd, args: geometry::DistanceArgs| geometry::run(cwd, GeometryKind::GetDistanceBetween(args)),
+        },
+        tool! {
+            name: "skills_install",
+            description: "Write the skills bundled in this binary into .cursor/skills/pcbcraft or .claude/skills/pcbcraft. global writes them in the home directory.",
+            input_schema: schema(
+                json!({
+                    "target": {"type": "string", "enum": ["cursor", "claude"], "description": "cursor writes .cursor/skills/pcbcraft. claude writes .claude/skills/pcbcraft."},
+                    "global": {"type": "boolean", "description": "Write into the home directory: ~/.cursor/skills/pcbcraft or ~/.claude/skills/pcbcraft. Omit it to write into the project."}
+                }),
+                &["target"],
+            ),
+            run: |cwd, args: args::InstallSkillsArgs| skills::install(cwd, &args),
         },
     ]
-}
-
-fn board_setup(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::BoardSetupArgs| {
-        board::setup(&cwd, &args)
-    })
-}
-
-fn export_bom(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::FileArgs| export::bom(cwd, &args))
-}
-
-fn export_pos(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::FileArgs| export::pos(cwd, &args))
-}
-
-fn export_cpl(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::CplArgs| export::cpl(cwd, &args))
-}
-
-fn export_gerbers(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::FileArgs| {
-        export::gerbers(cwd, &args)
-    })
-}
-
-fn export_drawing(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::DrawingArgs| {
-        export::drawing(cwd, &args)
-    })
-}
-
-fn export_2d(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::TwoDArgs| export::two_d(cwd, &args))
-}
-
-fn tests_run(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::RunArgs| {
-        tests_cmd::run(cwd, &args, false)
-    })
-}
-
-fn tests_list(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::TestsDir| {
-        tests_cmd::list(cwd, &args)
-    })
-}
-
-fn tests_init_defaults(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::TestsDir| {
-        tests_cmd::init_defaults(cwd, &args)
-    })
-}
-
-fn tests_init_type(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::InitTypeArgs| {
-        tests_cmd::init_type(cwd, &args)
-    })
-}
-
-fn tests_single_run(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::SingleRunArgs| {
-        tests_cmd::single_run(cwd, &args, false)
-    })
-}
-
-fn parts_alternatives(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::AltArgs| {
-        parts::alternatives(cwd, &args)
-    })
-}
-
-fn parts_search(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::SearchArgs| {
-        parts::search(cwd, &args)
-    })
-}
-
-fn parts_download_model(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::DownloadArgs| {
-        parts::download(cwd, &args, false)
-    })
-}
-
-fn parts_download_datasheet(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::DatasheetArgs| {
-        parts::download_datasheet(cwd, &args)
-    })
-}
-
-fn components_sync(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::SyncArgs| {
-        components::sync(cwd, &args)
-    })
-}
-
-fn components_show(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::ShowArgs| {
-        components::show(cwd, &args)
-    })
-}
-
-fn net_dump(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: args::NetDumpArgs| net::dump(cwd, &args))
-}
-
-fn geometry_dump(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: DumpArgs| {
-        crate::geometry_cmd::run(cwd, GeometryKind::Dump(args))
-    })
-}
-
-fn geometry_is_occupied(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: OccupiedArgs| {
-        crate::geometry_cmd::run(cwd, GeometryKind::IsOccupied(args))
-    })
-}
-
-fn geometry_find_symbol(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: FindSymbolArgs| {
-        crate::geometry_cmd::run(cwd, GeometryKind::FindSymbol(args))
-    })
-}
-
-fn geometry_get_distance_between(value: &Value) -> CommandOutput {
-    invoke(value, |cwd, args: DistanceArgs| {
-        crate::geometry_cmd::run(cwd, GeometryKind::GetDistanceBetween(args))
-    })
 }
 
 fn invoke<T, F>(value: &Value, run: F) -> CommandOutput
@@ -538,6 +461,23 @@ fn split_cwd(value: &Value) -> Result<(PathBuf, Value), CommandOutput> {
     Ok((path, Value::Object(rest)))
 }
 
+/// Allowed `format` values. `text` is listed beside `human` for older callers.
+fn format_property(allowed: &[OutputFormat], description: &str) -> Value {
+    let mut names = allowed.iter().map(|f| f.name()).collect::<Vec<_>>();
+    if allowed.contains(&OutputFormat::Human) {
+        names.push("text");
+    }
+    json!({"type": "string", "enum": names, "description": description})
+}
+
+fn profile_names() -> Vec<String> {
+    BoardProfile::value_variants()
+        .iter()
+        .filter_map(|profile| profile.to_possible_value())
+        .map(|value| value.get_name().to_string())
+        .collect()
+}
+
 fn schema(mut properties: Value, extra_required: &[&str]) -> Value {
     properties.as_object_mut().expect("schema").insert(
         "cwd".into(),
@@ -559,7 +499,146 @@ fn schema(mut properties: Value, extra_required: &[&str]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::tools;
-    use serde_json::json;
+    use serde::de::{DeserializeOwned, Error as _, Visitor};
+    use serde_json::{json, Map, Value};
+    use std::collections::BTreeSet;
+
+    /// Field names serde derived for `T`, read from its `deserialize_struct` call.
+    /// Skipped fields are absent, which is what MCP can reach.
+    pub(super) fn field_names<T: DeserializeOwned>() -> &'static [&'static str] {
+        struct Probe<'a>(&'a mut &'static [&'static str]);
+
+        impl<'de> serde::Deserializer<'de> for Probe<'_> {
+            type Error = serde::de::value::Error;
+
+            fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+                Err(Self::Error::custom("arguments must be a struct"))
+            }
+
+            fn deserialize_struct<V: Visitor<'de>>(
+                self,
+                _: &'static str,
+                fields: &'static [&'static str],
+                _: V,
+            ) -> Result<V::Value, Self::Error> {
+                *self.0 = fields;
+                Err(Self::Error::custom("probe only"))
+            }
+
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+                bytes byte_buf option unit unit_struct newtype_struct seq tuple
+                tuple_struct map enum identifier ignored_any
+            }
+        }
+
+        let mut fields: &'static [&'static str] = &[];
+        let _ = T::deserialize(Probe(&mut fields));
+        fields
+    }
+
+    fn sample(property: &Value) -> Value {
+        if let Some(first) = property["enum"]
+            .as_array()
+            .and_then(|values| values.first())
+        {
+            return first.clone();
+        }
+        match property["type"].as_str() {
+            Some("string") => json!("x"),
+            Some("boolean") => json!(true),
+            Some("integer") => json!(1),
+            Some("number") => json!(1.5),
+            Some("array") => json!([sample(&property["items"])]),
+            Some("object") => json!({}),
+            other => panic!("no sample for type {other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_tool_schema_matches_its_argument_struct() {
+        for tool in tools() {
+            let name = tool.name;
+            let schema = &tool.input_schema;
+            assert_eq!(schema["additionalProperties"], false, "{name}");
+            let mut properties = schema["properties"].as_object().unwrap().clone();
+            assert!(properties.remove("cwd").is_some(), "{name} has no cwd");
+
+            let in_schema = properties
+                .keys()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>();
+            let in_struct = (tool.fields)().iter().copied().collect::<BTreeSet<_>>();
+            assert_eq!(
+                in_schema, in_struct,
+                "{name}: schema properties vs struct fields"
+            );
+
+            let required = schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item.as_str().unwrap())
+                .filter(|item| *item != "cwd")
+                .collect::<Vec<_>>();
+            for item in &required {
+                assert!(
+                    properties.contains_key(*item),
+                    "{name}: required {item} is not a property"
+                );
+            }
+
+            let full = properties
+                .iter()
+                .map(|(key, property)| (key.clone(), sample(property)))
+                .collect::<Map<_, _>>();
+            let parsed = (tool.parses)(&Value::Object(full.clone()));
+            assert!(parsed.is_ok(), "{name}: every property set: {parsed:?}");
+
+            let minimal = full
+                .iter()
+                .filter(|(key, _)| required.contains(&key.as_str()))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect::<Map<_, _>>();
+            let parsed = (tool.parses)(&Value::Object(minimal));
+            assert!(
+                parsed.is_ok(),
+                "{name}: only the required properties: {parsed:?}"
+            );
+
+            for (key, property) in &properties {
+                for value in property["enum"].as_array().into_iter().flatten() {
+                    let mut one = full.clone();
+                    one.insert(key.clone(), value.clone());
+                    let parsed = (tool.parses)(&Value::Object(one));
+                    assert!(parsed.is_ok(), "{name}: {key} = {value}: {parsed:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_format_outside_the_listed_values_is_refused_over_mcp() {
+        for tool in tools() {
+            let Some(format) = tool.input_schema["properties"].get("format") else {
+                continue;
+            };
+            assert!(format["enum"].is_array(), "{} lists no formats", tool.name);
+            let mut args = tool.input_schema["properties"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(key, _)| *key != "cwd")
+                .map(|(key, property)| (key.clone(), sample(property)))
+                .collect::<Map<_, _>>();
+            args.insert("format".into(), json!("xml"));
+            assert!(
+                (tool.parses)(&Value::Object(args)).is_err(),
+                "{}",
+                tool.name
+            );
+        }
+    }
 
     #[test]
     fn every_tool_has_a_description_and_tests_run_rejects_an_empty_directory() {
@@ -591,6 +670,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let run = tools.iter().find(|tool| tool.name == "tests_run").unwrap();
+        assert!(run.input_schema["properties"]
+            .as_object()
+            .unwrap()
+            .contains_key("group"));
         let output = (run.call)(&json!({
             "cwd": dir.display().to_string(),
             "directory": dir.display().to_string()

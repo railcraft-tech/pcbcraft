@@ -2,7 +2,6 @@
 
 #![forbid(unsafe_code)]
 
-pub mod config;
 pub mod cpl;
 pub mod drawing;
 pub mod easyeda;

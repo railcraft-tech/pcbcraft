@@ -15,7 +15,7 @@ use pcbcraft_render::PdfRenderer;
 
 use super::args::{CplArgs, DrawingArgs, FileArgs, TwoDArgs};
 use super::output::{place, scratch, CommandOutput};
-use crate::geometry_cmd::load_geometry;
+use crate::commands::geometry::load_geometry;
 
 pub fn bom(cwd: &Path, args: &FileArgs) -> CommandOutput {
     CommandOutput::from_result(bom_result(cwd, args))
@@ -142,7 +142,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<CommandOutput> {
     }
     let produced = correct_position(
         &pos_text,
-        bom_text.as_deref().or(args.bom.as_ref().and_then(|_| None)),
+        bom_text.as_deref(),
         &database,
         local.as_deref(),
         &extras,

@@ -1,11 +1,15 @@
 //! `pcbcraft.yaml` next to the project.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
+use serde_yaml::{Mapping, Value};
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Config {
     pub skipped: Vec<String>,
+    pub groups: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -14,6 +18,12 @@ pub enum ConfigError {
     Yaml(String),
     #[error("pcbcraft.yaml: skipped entry must not be empty")]
     EmptySkip,
+    #[error("pcbcraft.yaml: group name must not be empty")]
+    EmptyGroupName,
+    #[error("pcbcraft.yaml: group entry must not be empty")]
+    EmptyGroupEntry,
+    #[error("pcbcraft.yaml: group '{group}' repeats '{name}'")]
+    RepeatedGroupEntry { group: String, name: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -28,6 +38,8 @@ struct FileConfig {
 struct TestsConfig {
     #[serde(default)]
     skipped: Vec<String>,
+    #[serde(default)]
+    groups: BTreeMap<String, Vec<String>>,
 }
 
 pub fn parse_config(text: &str) -> Result<Config, ConfigError> {
@@ -46,7 +58,145 @@ pub fn parse_config(text: &str) -> Result<Config, ConfigError> {
     }
     Ok(Config {
         skipped: file.tests.skipped,
+        groups: normalize_groups(file.tests.groups)?,
     })
+}
+
+/// Add test names under `tests.groups`. An empty name list still creates the group.
+/// Names already present are left in place. A broken document is returned as an error.
+pub fn ensure_groups(text: &str, additions: &[(&str, &[&str])]) -> Result<String, ConfigError> {
+    for (group, names) in additions {
+        if group.trim().is_empty() {
+            return Err(ConfigError::EmptyGroupName);
+        }
+        for name in *names {
+            normalize_test_name(name)?;
+        }
+    }
+
+    let mut root: Value = if text.trim().is_empty() {
+        Value::Mapping(Mapping::new())
+    } else {
+        serde_yaml::from_str(text).map_err(|err| ConfigError::Yaml(err.to_string()))?
+    };
+    if root.is_null() {
+        root = Value::Mapping(Mapping::new());
+    }
+    let Some(root_map) = root.as_mapping_mut() else {
+        return Err(ConfigError::Yaml("document must be a mapping".into()));
+    };
+    ensure_mapping(root_map, "tests")?;
+    let tests = root_map
+        .get_mut("tests")
+        .and_then(Value::as_mapping_mut)
+        .expect("tests mapping");
+    ensure_mapping(tests, "groups")?;
+    let groups = tests
+        .get_mut("groups")
+        .and_then(Value::as_mapping_mut)
+        .expect("groups mapping");
+
+    for (group, names) in additions {
+        ensure_sequence(groups, group)?;
+        let seq = groups
+            .get_mut(*group)
+            .and_then(Value::as_sequence_mut)
+            .expect("group list");
+        let mut normalized = Vec::new();
+        for item in seq.iter() {
+            let Some(raw) = item.as_str() else {
+                return Err(ConfigError::Yaml(format!(
+                    "group '{group}' entries must be strings"
+                )));
+            };
+            let name = normalize_test_name(raw)?;
+            if normalized.iter().any(|existing| existing == &name) {
+                return Err(ConfigError::RepeatedGroupEntry {
+                    group: (*group).to_string(),
+                    name,
+                });
+            }
+            normalized.push(name);
+        }
+        for name in *names {
+            let name = normalize_test_name(name)?;
+            if !normalized.iter().any(|existing| existing == &name) {
+                normalized.push(name);
+            }
+        }
+        *seq = normalized.into_iter().map(Value::String).collect();
+    }
+
+    let mut text =
+        serde_yaml::to_string(&root).map_err(|err| ConfigError::Yaml(err.to_string()))?;
+    if let Some(rest) = text.strip_prefix("---\n") {
+        text = rest.to_string();
+    }
+    if let Some(rest) = text.strip_suffix("...\n") {
+        text = format!("{rest}\n");
+    }
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+fn normalize_groups(
+    groups: BTreeMap<String, Vec<String>>,
+) -> Result<BTreeMap<String, Vec<String>>, ConfigError> {
+    let mut out = BTreeMap::new();
+    for (group, names) in groups {
+        if group.trim().is_empty() {
+            return Err(ConfigError::EmptyGroupName);
+        }
+        let mut seen = Vec::new();
+        for name in names {
+            let normalized = normalize_test_name(&name)?;
+            if seen.iter().any(|existing| existing == &normalized) {
+                return Err(ConfigError::RepeatedGroupEntry {
+                    group,
+                    name: normalized,
+                });
+            }
+            seen.push(normalized);
+        }
+        out.insert(group, seen);
+    }
+    Ok(out)
+}
+
+fn normalize_test_name(name: &str) -> Result<String, ConfigError> {
+    let stripped = name.strip_suffix(".json").unwrap_or(name);
+    if stripped.trim().is_empty() {
+        Err(ConfigError::EmptyGroupEntry)
+    } else {
+        Ok(stripped.to_string())
+    }
+}
+
+fn ensure_mapping(parent: &mut Mapping, key: &str) -> Result<(), ConfigError> {
+    match parent.get(key) {
+        None | Some(Value::Null) => {
+            parent.insert(
+                Value::String(key.to_string()),
+                Value::Mapping(Mapping::new()),
+            );
+            Ok(())
+        }
+        Some(Value::Mapping(_)) => Ok(()),
+        Some(_) => Err(ConfigError::Yaml(format!("{key} must be a mapping"))),
+    }
+}
+
+fn ensure_sequence(parent: &mut Mapping, key: &str) -> Result<(), ConfigError> {
+    match parent.get(key) {
+        None | Some(Value::Null) => {
+            parent.insert(Value::String(key.to_string()), Value::Sequence(Vec::new()));
+            Ok(())
+        }
+        Some(Value::Sequence(_)) => Ok(()),
+        Some(_) => Err(ConfigError::Yaml(format!("group '{key}' must be a list"))),
+    }
 }
 
 #[cfg(test)]
@@ -57,6 +207,7 @@ mod tests {
     fn reads_skipped_ids() {
         let config = parse_config("tests:\n  skipped:\n    - VoltageRating.C21\n").unwrap();
         assert_eq!(config.skipped, vec!["VoltageRating.C21"]);
+        assert!(config.groups.is_empty());
     }
 
     #[test]
@@ -71,5 +222,115 @@ mod tests {
             parse_config("tests:\n  skipped: ['']\n").unwrap_err(),
             ConfigError::EmptySkip
         );
+    }
+
+    #[test]
+    fn reads_groups_and_strips_the_json_suffix() {
+        let config = parse_config(
+            "tests:\n  groups:\n    supplier:\n      - availability-test.json\n    quick: []\n",
+        )
+        .unwrap();
+        assert_eq!(
+            config.groups.get("supplier").map(Vec::as_slice),
+            Some(["availability-test".to_string()].as_slice())
+        );
+        assert_eq!(
+            config.groups.get("quick").map(Vec::as_slice),
+            Some([].as_slice())
+        );
+    }
+
+    #[test]
+    fn a_blank_group_name_or_entry_is_rejected() {
+        assert_eq!(
+            parse_config("tests:\n  groups:\n    '':\n      - power\n").unwrap_err(),
+            ConfigError::EmptyGroupName
+        );
+        assert_eq!(
+            parse_config("tests:\n  groups:\n    quick:\n      - ''\n").unwrap_err(),
+            ConfigError::EmptyGroupEntry
+        );
+    }
+
+    #[test]
+    fn a_repeated_group_entry_is_rejected() {
+        assert_eq!(
+            parse_config("tests:\n  groups:\n    quick:\n      - power\n      - power.json\n")
+                .unwrap_err(),
+            ConfigError::RepeatedGroupEntry {
+                group: "quick".into(),
+                name: "power".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn ensure_groups_creates_a_file_and_keeps_skipped_entries() {
+        let updated = ensure_groups(
+            "tests:\n  skipped:\n    - VoltageRating.C21\n",
+            &[("supplier", &["availability-test.json"]), ("quick", &[])],
+        )
+        .unwrap();
+        let config = parse_config(&updated).unwrap();
+        assert_eq!(config.skipped, vec!["VoltageRating.C21"]);
+        assert_eq!(
+            config.groups.get("supplier").map(Vec::as_slice),
+            Some(["availability-test".to_string()].as_slice())
+        );
+        assert_eq!(
+            config.groups.get("quick").map(Vec::as_slice),
+            Some([].as_slice())
+        );
+        assert!(!config.groups["quick"]
+            .iter()
+            .any(|name| name == "availability-test"));
+
+        let again = ensure_groups(
+            &updated,
+            &[("supplier", &["availability-test"]), ("quick", &[])],
+        )
+        .unwrap();
+        let config = parse_config(&again).unwrap();
+        assert_eq!(
+            config.groups.get("supplier").map(Vec::as_slice),
+            Some(["availability-test".to_string()].as_slice())
+        );
+    }
+
+    #[test]
+    fn ensure_groups_keeps_other_groups_and_a_foreign_key() {
+        let updated = ensure_groups(
+            "board: radio\ntests:\n  groups:\n    quick:\n      - resistor-power\n    fab:\n      - drc-test\n",
+            &[("supplier", &["availability-test"]), ("quick", &[])],
+        )
+        .unwrap();
+        assert!(updated.contains("board:"), "{updated}");
+        assert!(updated.contains("radio"), "{updated}");
+        let err = parse_config(&updated).unwrap_err();
+        assert!(err.to_string().contains("pcbcraft.yaml"), "{err}");
+        let without_foreign = updated
+            .lines()
+            .filter(|line| !line.starts_with("board:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let config = parse_config(&without_foreign).unwrap();
+        assert_eq!(
+            config.groups.get("quick").map(Vec::as_slice),
+            Some(["resistor-power".to_string()].as_slice())
+        );
+        assert_eq!(
+            config.groups.get("fab").map(Vec::as_slice),
+            Some(["drc-test".to_string()].as_slice())
+        );
+        assert_eq!(
+            config.groups.get("supplier").map(Vec::as_slice),
+            Some(["availability-test".to_string()].as_slice())
+        );
+    }
+
+    #[test]
+    fn a_broken_document_is_not_rewritten() {
+        let err = ensure_groups("tests: [\n", &[("quick", &[])]).unwrap_err();
+        assert!(err.to_string().contains("pcbcraft.yaml"), "{err}");
     }
 }

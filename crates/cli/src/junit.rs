@@ -1,0 +1,379 @@
+//! JUnit XML for one `tests run`.
+
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use pcbcraft_application::ports::{RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub elapsed: Duration,
+    pub suites: Vec<Suite>,
+    pub errors: Vec<ErrorCase>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suite {
+    pub name: String,
+    pub cases: Vec<Case>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Case {
+    pub name: String,
+    pub classname: String,
+    pub status: TestStatus,
+    pub time: Duration,
+    pub details: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorCase {
+    pub name: String,
+    pub message: String,
+}
+
+impl Report {
+    pub fn setup(message: impl Into<String>) -> Self {
+        let message = message.into();
+        let message = message.trim();
+        Self {
+            elapsed: Duration::ZERO,
+            suites: Vec::new(),
+            errors: vec![ErrorCase {
+                name: "setup".into(),
+                message: if message.is_empty() {
+                    "setup error".into()
+                } else {
+                    message.to_string()
+                },
+            }],
+        }
+    }
+
+    pub fn schema(messages: Vec<String>) -> Self {
+        let count = messages.len();
+        Self {
+            elapsed: Duration::ZERO,
+            suites: Vec::new(),
+            errors: messages
+                .into_iter()
+                .enumerate()
+                .map(|(index, message)| ErrorCase {
+                    name: if count == 1 {
+                        "schema".into()
+                    } else {
+                        format!("schema {}", index + 1)
+                    },
+                    message,
+                })
+                .collect(),
+        }
+    }
+
+    pub fn to_xml(&self) -> String {
+        if self.suites.is_empty() && !self.errors.is_empty() {
+            let cases = error_cases(&self.errors);
+            let (tests, failures, errors, skipped) = counts(&cases, true);
+            return wrap(
+                tests,
+                failures,
+                errors,
+                skipped,
+                Duration::ZERO,
+                &suite_xml("pcbcraft", &cases, true),
+            );
+        }
+        let mut body = String::new();
+        let mut tests = 0;
+        let mut failures = 0;
+        let mut skipped = 0;
+        for suite in &self.suites {
+            let (suite_tests, suite_failures, _, suite_skipped) = counts(&suite.cases, false);
+            tests += suite_tests;
+            failures += suite_failures;
+            skipped += suite_skipped;
+            body.push_str(&suite_xml(&suite.name, &suite.cases, false));
+        }
+        wrap(tests, failures, 0, skipped, self.elapsed, &body)
+    }
+}
+
+fn error_cases(errors: &[ErrorCase]) -> Vec<Case> {
+    errors
+        .iter()
+        .map(|error| Case {
+            name: error.name.clone(),
+            classname: "pcbcraft".into(),
+            status: TestStatus::Failed,
+            time: Duration::ZERO,
+            details: vec![error.message.clone()],
+        })
+        .collect()
+}
+
+fn counts(cases: &[Case], errors: bool) -> (usize, usize, usize, usize) {
+    let failures = if errors {
+        0
+    } else {
+        cases
+            .iter()
+            .filter(|case| case.status == TestStatus::Failed)
+            .count()
+    };
+    let error_count = if errors { cases.len() } else { 0 };
+    let skipped = cases
+        .iter()
+        .filter(|case| case.status == TestStatus::Skipped)
+        .count();
+    (cases.len(), failures, error_count, skipped)
+}
+
+fn wrap(
+    tests: usize,
+    failures: usize,
+    errors: usize,
+    skipped: usize,
+    time: Duration,
+    body: &str,
+) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"pcbcraft\" tests=\"{tests}\" failures=\"{failures}\" errors=\"{errors}\" skipped=\"{skipped}\" time=\"{}\">\n{body}</testsuites>\n",
+        seconds(time)
+    )
+}
+
+fn suite_xml(name: &str, cases: &[Case], errors: bool) -> String {
+    let (tests, failures, error_count, skipped) = counts(cases, errors);
+    let time = cases
+        .iter()
+        .fold(Duration::ZERO, |sum, case| sum + case.time);
+    let mut xml = format!(
+        "  <testsuite name=\"{}\" tests=\"{tests}\" failures=\"{failures}\" errors=\"{error_count}\" skipped=\"{skipped}\" time=\"{}\">\n",
+        escape(name),
+        seconds(time)
+    );
+    for case in cases {
+        xml.push_str(&case_xml(case, errors));
+    }
+    xml.push_str("  </testsuite>\n");
+    xml
+}
+
+fn case_xml(case: &Case, as_error: bool) -> String {
+    let head = format!(
+        "    <testcase name=\"{}\" classname=\"{}\" time=\"{}\"",
+        escape(&case.name),
+        escape(&case.classname),
+        seconds(case.time)
+    );
+    let body = case.details.join("\n");
+    match case.status {
+        TestStatus::Failed if as_error => format!(
+            "{head}>\n      <error type=\"error\" message=\"{}\">{text}</error>\n    </testcase>\n",
+            escape(&one_line(&body)),
+            text = escape(&body)
+        ),
+        TestStatus::Failed => format!(
+            "{head}>\n      <failure type=\"failure\" message=\"{}\">{text}</failure>\n    </testcase>\n",
+            escape(&message(&body)),
+            text = escape(&body)
+        ),
+        TestStatus::Skipped => format!("{head}>\n      <skipped/>\n    </testcase>\n"),
+        TestStatus::Warning if !body.is_empty() => format!(
+            "{head}>\n      <system-out>{text}</system-out>\n    </testcase>\n",
+            text = escape(&body)
+        ),
+        TestStatus::Passed | TestStatus::Warning => format!("{head}/>\n"),
+    }
+}
+
+fn message(body: &str) -> String {
+    let line = one_line(body);
+    if line.is_empty() {
+        "failed".into()
+    } else {
+        line
+    }
+}
+
+fn one_line(body: &str) -> String {
+    body.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn seconds(duration: Duration) -> String {
+    format!("{:.3}", duration.as_secs_f64())
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+pub fn write_report(path: &Path, report: &Report) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("cannot create {}", parent.display()))?;
+        }
+    }
+    fs::write(path, report.to_xml()).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(())
+}
+
+/// Forwards every event and keeps a JUnit report of the same run.
+pub struct Capture<P> {
+    inner: P,
+    report: Report,
+}
+
+impl<P> Capture<P> {
+    pub fn new(inner: P) -> Self {
+        Self {
+            inner,
+            report: Report {
+                elapsed: Duration::ZERO,
+                suites: Vec::new(),
+                errors: Vec::new(),
+            },
+        }
+    }
+
+    pub fn report(&self) -> &Report {
+        &self.report
+    }
+}
+
+impl<P: TestPrinter> TestPrinter for Capture<P> {
+    fn schema_errors(&mut self, errors: &[String]) {
+        self.report = Report::schema(errors.to_vec());
+        self.inner.schema_errors(errors);
+    }
+
+    fn suite(&mut self, header: &SuiteHeader) {
+        self.report.suites.push(Suite {
+            name: header.name.clone(),
+            cases: Vec::new(),
+        });
+        self.inner.suite(header);
+    }
+
+    fn test_line(&mut self, line: &TestLine) {
+        if self.report.suites.last().map(|suite| suite.name.as_str()) != Some(line.group.as_str()) {
+            self.report.suites.push(Suite {
+                name: line.group.clone(),
+                cases: Vec::new(),
+            });
+        }
+        if let Some(suite) = self.report.suites.last_mut() {
+            suite.cases.push(Case {
+                name: line.name.clone(),
+                classname: line.group.clone(),
+                status: line.status,
+                time: line.duration,
+                details: line.details.clone(),
+            });
+        }
+        self.inner.test_line(line);
+    }
+
+    fn separator(&mut self) {
+        self.inner.separator();
+    }
+
+    fn summary(&mut self, summary: &RunSummary) {
+        self.report.elapsed = summary.elapsed;
+        self.inner.summary(summary);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_a_skip_and_a_warning_keep_their_elements() {
+        let report = Report {
+            elapsed: Duration::from_millis(1603),
+            suites: vec![Suite {
+                name: "NetNames".into(),
+                cases: vec![
+                    Case {
+                        name: "+3V3".into(),
+                        classname: "NetNames".into(),
+                        status: TestStatus::Passed,
+                        time: Duration::from_millis(12),
+                        details: Vec::new(),
+                    },
+                    Case {
+                        name: "Net-(D2-K)".into(),
+                        classname: "NetNames".into(),
+                        status: TestStatus::Failed,
+                        time: Duration::ZERO,
+                        details: vec!["D2.1 R8.1".into(), "also <left> & right".into()],
+                    },
+                    Case {
+                        name: "GND".into(),
+                        classname: "NetNames".into(),
+                        status: TestStatus::Skipped,
+                        time: Duration::ZERO,
+                        details: Vec::new(),
+                    },
+                    Case {
+                        name: "spacing".into(),
+                        classname: "NetNames".into(),
+                        status: TestStatus::Warning,
+                        time: Duration::from_millis(4),
+                        details: vec!["close pads".into()],
+                    },
+                ],
+            }],
+            errors: Vec::new(),
+        };
+        let xml = report.to_xml();
+        assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"));
+        assert!(xml.contains("tests=\"4\""));
+        assert!(xml.contains("failures=\"1\""));
+        assert!(xml.contains("skipped=\"1\""));
+        assert!(xml.contains("time=\"1.603\""));
+        assert!(xml.contains("<testcase name=\"+3V3\" classname=\"NetNames\" time=\"0.012\"/>"));
+        assert!(xml.contains(
+            "<failure type=\"failure\" message=\"D2.1 R8.1 also &lt;left&gt; &amp; right\">"
+        ));
+        assert!(xml.contains("D2.1 R8.1\nalso &lt;left&gt; &amp; right"));
+        assert!(xml.contains("<skipped/>"));
+        assert!(xml.contains("<system-out>close pads</system-out>"));
+    }
+
+    #[test]
+    fn a_setup_error_is_an_error_element() {
+        let xml = Report::setup("no test group 'fab'\n").to_xml();
+        assert!(xml.contains("errors=\"1\""));
+        assert!(xml.contains("failures=\"0\""));
+        assert!(xml.contains("<error type=\"error\" message=\"no test group &apos;fab&apos;\">"));
+    }
+
+    #[test]
+    fn an_empty_failure_still_has_a_message() {
+        let report = Report {
+            elapsed: Duration::ZERO,
+            suites: vec![Suite {
+                name: "ERCValidator".into(),
+                cases: vec![Case {
+                    name: "erc-test".into(),
+                    classname: "ERCValidator".into(),
+                    status: TestStatus::Failed,
+                    time: Duration::ZERO,
+                    details: Vec::new(),
+                }],
+            }],
+            errors: Vec::new(),
+        };
+        assert!(report.to_xml().contains("message=\"failed\""));
+    }
+}

@@ -43,7 +43,7 @@ An LCSC electrical parameter is a `min`/`max` pair or a list. A bare number is r
 
 `pcbcraft parts download-datasheet --supplier lcsc C55266 --output-dir=datasheets/C55266`
 
-Writes `datasheet.md`, `datasheet.pdf`, `images/`, and `extra/` in that directory. `supplier` is `lcsc`. The same fields are the `parts_download_datasheet` arguments.
+Writes `datasheet.md`, `datasheet.pdf`, `images/`, and `extra/` in that directory. `supplier` is `lcsc`. The same fields are the `parts_download_datasheet` arguments. The first run creates `~/.pcbcraft/venv/download-datasheet` and installs `pymupdf==2.1`.
 
 ## Geometry distance
 

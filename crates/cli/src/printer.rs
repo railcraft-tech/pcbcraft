@@ -1,9 +1,8 @@
 //! PHPUnit-style test output.
 
 use std::io::Write;
-use std::time::Duration;
 
-use pcbcraft_application::ports::{SuiteHeader, TestLine, TestPrinter, TestStatus};
+use pcbcraft_application::ports::{RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus};
 
 pub struct ConsolePrinter<W> {
     out: W,
@@ -82,16 +81,17 @@ impl<W: Write> TestPrinter for ConsolePrinter<W> {
         self.emit(&line);
     }
 
-    fn summary(
-        &mut self,
-        elapsed: Duration,
-        memory: &str,
-        passed: bool,
-        tests: usize,
-        assertions: usize,
-        skipped: usize,
-        warnings: usize,
-    ) {
+    fn summary(&mut self, summary: &RunSummary) {
+        let RunSummary {
+            elapsed,
+            memory,
+            passed,
+            tests,
+            assertions,
+            skipped,
+            warnings,
+        } = summary;
+        let (passed, skipped, warnings) = (*passed, *skipped, *warnings);
         self.emit(&format!(
             "Time: {} ms, Memory: {memory}",
             elapsed.as_millis()
@@ -140,6 +140,8 @@ pub fn memory_label() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -158,7 +160,15 @@ mod tests {
             duration: Duration::from_millis(290),
             details: Vec::new(),
         });
-        printer.summary(Duration::from_millis(904), "24.00MB", true, 1, 1, 0, 0);
+        printer.summary(&RunSummary {
+            elapsed: Duration::from_millis(904),
+            memory: "24.00MB".into(),
+            passed: true,
+            tests: 1,
+            assertions: 1,
+            skipped: 0,
+            warnings: 0,
+        });
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains("ERCValidator (1)"));
         assert!(text.contains("✓ ERCValidator: erc-test (0.29s)"));
@@ -178,7 +188,15 @@ mod tests {
             duration: Duration::from_millis(10),
             details: vec!["error: clearance".into()],
         });
-        printer.summary(Duration::from_millis(10), "1.00MB", false, 1, 2, 0, 0);
+        printer.summary(&RunSummary {
+            elapsed: Duration::from_millis(10),
+            memory: "1.00MB".into(),
+            passed: false,
+            tests: 1,
+            assertions: 2,
+            skipped: 0,
+            warnings: 0,
+        });
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains("✗ DRCValidator: drc-test"));
         assert!(text.contains("error: clearance"));
@@ -197,7 +215,15 @@ mod tests {
             duration: Duration::ZERO,
             details: Vec::new(),
         });
-        printer.summary(Duration::from_millis(1), "1.00MB", true, 1, 0, 1, 0);
+        printer.summary(&RunSummary {
+            elapsed: Duration::from_millis(1),
+            memory: "1.00MB".into(),
+            passed: true,
+            tests: 1,
+            assertions: 0,
+            skipped: 1,
+            warnings: 0,
+        });
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains("s VoltageRating.C21 (skipped)"));
         assert!(text.contains("OK (1 tests, 0 assertions, 1 skipped)"));
@@ -215,7 +241,15 @@ mod tests {
             duration: Duration::from_millis(4),
             details: vec!["0.150 mm is below the recommended 0.200 mm".into()],
         });
-        printer.summary(Duration::from_millis(4), "1.00MB", true, 1, 1, 0, 1);
+        printer.summary(&RunSummary {
+            elapsed: Duration::from_millis(4),
+            memory: "1.00MB".into(),
+            passed: true,
+            tests: 1,
+            assertions: 1,
+            skipped: 0,
+            warnings: 1,
+        });
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains("! JLCPCBDFM.annular-ring"));
         assert!(text.contains("0.150 mm is below the recommended 0.200 mm"));

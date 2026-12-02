@@ -6,14 +6,14 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 
 use crate::commands::args::{
-    type_list_help, AltArgs, CplArgs, DatasheetArgs, DownloadArgs, DrawingArgs, FileArgs,
-    InitTypeArgs, NetDumpArgs, RunArgs, SearchArgs, ShowArgs, SingleRunArgs, SyncArgs, TestsDir,
-    TwoDArgs,
+    type_list_help, AltArgs, BoardProfile, BoardSetupArgs, CplArgs, DatasheetArgs, DownloadArgs,
+    DrawingArgs, FileArgs, InitTypeArgs, InstallSkillsArgs, NetDumpArgs, RunArgs, SearchArgs,
+    ShowArgs, SingleRunArgs, SyncArgs, TestsDir, TwoDArgs,
 };
 use crate::commands::output::CommandOutput;
 
 mod commands;
-mod geometry_cmd;
+mod junit;
 mod net_dump;
 mod pdf2md;
 mod printer;
@@ -67,10 +67,21 @@ enum Command {
     /// Board geometry.
     Geometry {
         #[command(subcommand)]
-        kind: geometry_cmd::GeometryKind,
+        kind: commands::geometry::GeometryKind,
+    },
+    /// Editor skills bundled in this binary.
+    Skills {
+        #[command(subcommand)]
+        kind: SkillsKind,
     },
     /// Serve the same commands over MCP on standard input and output.
     Mcp,
+}
+
+#[derive(Subcommand)]
+enum SkillsKind {
+    /// Write the bundled skills into the editor skill directory.
+    Install(InstallSkillsArgs),
 }
 
 #[derive(Subcommand)]
@@ -90,6 +101,14 @@ enum SetupProfile {
     Pcbway(SetupTarget),
     /// A JSON file with the same fields as the built-in profiles.
     Custom(CustomSetup),
+    /// Print the current board rules, net classes, mask, and custom rules.
+    Show(ShowTarget),
+}
+
+#[derive(Args)]
+struct ShowTarget {
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    input: Option<std::path::PathBuf>,
 }
 
 #[derive(Args)]
@@ -206,24 +225,27 @@ fn run() -> Result<()> {
         Command::Board { kind } => match kind {
             BoardKind::Setup { profile } => {
                 let args = match profile {
-                    SetupProfile::Jlcpcb(target) => commands::args::BoardSetupArgs {
-                        profile: "jlcpcb".into(),
+                    SetupProfile::Jlcpcb(target) => BoardSetupArgs {
+                        profile: BoardProfile::Jlcpcb,
                         file: None,
                         input: target.input,
                         mask: target.mask,
                     },
-                    SetupProfile::Pcbway(target) => commands::args::BoardSetupArgs {
-                        profile: "pcbway".into(),
+                    SetupProfile::Pcbway(target) => BoardSetupArgs {
+                        profile: BoardProfile::Pcbway,
                         file: None,
                         input: target.input,
                         mask: target.mask,
                     },
-                    SetupProfile::Custom(target) => commands::args::BoardSetupArgs {
-                        profile: "custom".into(),
+                    SetupProfile::Custom(target) => BoardSetupArgs {
+                        profile: BoardProfile::Custom,
                         file: Some(target.file),
                         input: target.input,
                         mask: target.mask,
                     },
+                    SetupProfile::Show(target) => {
+                        return emit(commands::board::show(&cwd, target.input.as_deref()));
+                    }
                 };
                 emit(commands::board::setup(&cwd, &args))
             }
@@ -240,14 +262,7 @@ fn run() -> Result<()> {
             TestsKind::Run(args) => emit(commands::tests_cmd::run(&cwd, &args, color)),
             TestsKind::List(args) => emit(commands::tests_cmd::list(&cwd, &args)),
             TestsKind::SingleRun(mut args) => {
-                let piped = if io::stdin().is_terminal() {
-                    None
-                } else {
-                    let mut text = String::new();
-                    io::stdin().read_to_string(&mut text)?;
-                    Some(text)
-                };
-                commands::tests_cmd::read_piped_spec(&mut args, piped)?;
+                commands::tests_cmd::read_piped_spec(&mut args, piped_stdin()?)?;
                 emit(commands::tests_cmd::single_run(&cwd, &args, color))
             }
             TestsKind::Init(args) => match args.kind {
@@ -258,14 +273,7 @@ fn run() -> Result<()> {
         Command::Parts { kind } => match kind {
             PartsKind::Alternatives(args) => emit(commands::parts::alternatives(&cwd, &args)),
             PartsKind::Search(mut args) => {
-                let piped = if io::stdin().is_terminal() {
-                    None
-                } else {
-                    let mut text = String::new();
-                    io::stdin().read_to_string(&mut text)?;
-                    Some(text)
-                };
-                commands::parts::read_piped_attributes(&mut args, piped)?;
+                commands::parts::read_piped_attributes(&mut args, piped_stdin()?)?;
                 emit(commands::parts::search(&cwd, &args))
             }
             PartsKind::DownloadModel(args) => emit(commands::parts::download(&cwd, &args, color)),
@@ -280,9 +288,22 @@ fn run() -> Result<()> {
         Command::Net(args) => match args.kind {
             NetKind::Dump => emit(commands::net::dump(&cwd, &args.dump)),
         },
-        Command::Geometry { kind } => emit(geometry_cmd::run(&cwd, kind)),
+        Command::Geometry { kind } => emit(commands::geometry::run(&cwd, kind)),
+        Command::Skills { kind } => match kind {
+            SkillsKind::Install(args) => emit(commands::skills::install(&cwd, &args)),
+        },
         Command::Mcp => commands::mcp::serve(),
     }
+}
+
+/// Standard input when it is a pipe or a file, `None` on a terminal.
+fn piped_stdin() -> Result<Option<String>> {
+    if io::stdin().is_terminal() {
+        return Ok(None);
+    }
+    let mut text = String::new();
+    io::stdin().read_to_string(&mut text)?;
+    Ok(Some(text))
 }
 
 fn emit(output: CommandOutput) -> Result<()> {
@@ -354,6 +375,79 @@ mod tests {
         };
         let text = err.to_string();
         assert!(text.contains("NotAType"), "{text}");
+    }
+
+    #[test]
+    fn group_and_name_cannot_be_combined() {
+        let err = super::Cli::try_parse_from([
+            "pcbcraft", "tests", "run", "--name", "erc-test", "--group", "quick",
+        ]);
+        let err = match err {
+            Ok(_) => panic!("name and group were both accepted"),
+            Err(err) => err,
+        };
+        let text = err.to_string();
+        assert!(text.contains("group") || text.contains("name"), "{text}");
+
+        let cli =
+            super::Cli::try_parse_from(["pcbcraft", "tests", "run", "--group", "quick"]).unwrap();
+        match cli.command {
+            super::Command::Tests {
+                kind: super::TestsKind::Run(args),
+            } => {
+                assert_eq!(args.group.as_deref(), Some("quick"));
+                assert!(args.name.is_none());
+                assert!(args.junit_xml.is_none());
+            }
+            _ => panic!("expected tests run"),
+        }
+
+        let cli =
+            super::Cli::try_parse_from(["pcbcraft", "tests", "run", "--junit-xml", "report.xml"])
+                .unwrap();
+        match cli.command {
+            super::Command::Tests {
+                kind: super::TestsKind::Run(args),
+            } => {
+                assert_eq!(
+                    args.junit_xml.as_deref(),
+                    Some(std::path::Path::new("report.xml"))
+                );
+            }
+            _ => panic!("expected tests run"),
+        }
+    }
+
+    #[test]
+    fn skills_install_accepts_cursor_or_claude() {
+        let cli = super::Cli::try_parse_from(["pcbcraft", "skills", "install", "cursor"]).unwrap();
+        match cli.command {
+            super::Command::Skills {
+                kind: super::SkillsKind::Install(args),
+            } => {
+                assert_eq!(args.target, "cursor");
+                assert!(!args.global);
+            }
+            _ => panic!("expected skills install"),
+        }
+        let global =
+            super::Cli::try_parse_from(["pcbcraft", "skills", "install", "claude", "--global"])
+                .unwrap();
+        match global.command {
+            super::Command::Skills {
+                kind: super::SkillsKind::Install(args),
+            } => {
+                assert_eq!(args.target, "claude");
+                assert!(args.global);
+            }
+            _ => panic!("expected skills install"),
+        }
+        let err = match super::Cli::try_parse_from(["pcbcraft", "skills", "install", "vim"]) {
+            Ok(_) => panic!("unknown target was accepted"),
+            Err(err) => err,
+        };
+        let text = err.to_string();
+        assert!(text.contains("vim"), "{text}");
     }
 
     #[test]

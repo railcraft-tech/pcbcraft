@@ -1,16 +1,16 @@
-//! Baza korekt wtyczki kicad-jlcpcb-tools.
+//! Correction database of the kicad-jlcpcb-tools plugin.
 //!
-//! Wtyczka pobiera ten sam CSV (`fetch_remote_corrections` w `library.py`)
-//! i trzyma go w SQLite. Tutaj zostaje CSV. Dopasowanie jest takie jak
-//! `match_correction`: najpierw dokładny numer LCSC, potem oznaczenie,
-//! wartość i footprint. W obrębie jednego pola wygrywa najdłuższe trafienie.
+//! The plugin downloads the same CSV (`fetch_remote_corrections` in
+//! `library.py`) and keeps it in SQLite. Here it stays a CSV. Matching follows
+//! `match_correction`: the exact LCSC number first, then the designator, the
+//! value, and the footprint. Within one field the longest match wins.
 
 use anyhow::{anyhow, bail, Context, Result};
 use fancy_regex::Regex;
 
 use super::{delimiter, header_key, strip_bom};
 
-/// Ten sam adres, którego używa kicad-jlcpcb-tools.
+/// The same URL kicad-jlcpcb-tools uses.
 pub const CORRECTIONS_URL: &str =
     "https://raw.githubusercontent.com/matthewlai/JLCKicadTools/master/jlc_kicad_tools/cpl_rotations_db.csv";
 
@@ -44,7 +44,7 @@ pub struct Hit {
     pub rotation: i64,
     pub offset_x: f64,
     pub offset_y: f64,
-    /// Przesunięcie w osiach pliku pozycji. Baza sieciowa obraca je z footprintem.
+    /// Offset on the position-file axes. The remote database rotates it with the footprint.
     pub board_offset: bool,
 }
 
@@ -165,7 +165,7 @@ impl Database {
     fn push_row(&mut self, cols: &DbCols, record: &csv::StringRecord) -> Result<()> {
         let pattern = field(record, Some(cols.pattern)).trim().to_string();
         if pattern.is_empty() {
-            bail!("pusty wzorzec");
+            bail!("empty pattern");
         }
         let rotation = parse_whole_degrees(field(record, Some(cols.rotation)))?;
         let offset_x = parse_offset(field(record, cols.offset_x))?;
@@ -185,7 +185,7 @@ impl Database {
         }
 
         let source = python_carets(&pattern);
-        let regex = Regex::new(&source).with_context(|| format!("wzorzec „{pattern}”"))?;
+        let regex = Regex::new(&source).with_context(|| format!("pattern \"{pattern}\""))?;
         upsert_pattern(
             &mut self.patterns,
             PatternRule {
@@ -200,8 +200,8 @@ impl Database {
     }
 }
 
-/// Oficjalny plik ma spację przed cudzysłowem ostatniej kolumny
-/// (`"Offset X", "Offset Y"`). Parser traktuje wtedy cudzysłów jako treść.
+/// The official file has a space before the quote of the last column
+/// (`"Offset X", "Offset Y"`). The parser then reads the quote as content.
 fn clean_header(name: &str) -> String {
     name.trim().trim_matches('"').trim().to_string()
 }
@@ -260,7 +260,7 @@ fn longest<'a>(rules: &'a [PatternRule], text: &str) -> Result<Option<&'a Patter
         let matched = rule
             .regex
             .find(text)
-            .with_context(|| format!("wzorzec „{}”", rule.key))?;
+            .with_context(|| format!("pattern \"{}\"", rule.key))?;
         if let Some(found) = matched {
             let len = found.as_str().chars().count();
             if best.is_none() || len > best_len {
@@ -288,7 +288,7 @@ fn upsert_lcsc(list: &mut Vec<LcscRule>, rule: LcscRule) {
     }
 }
 
-/// Nazwa footprintu bez prefiksu biblioteki (`Lib:Nazwa` → `Nazwa`).
+/// Footprint name without the library prefix (`Lib:Name` → `Name`).
 pub(crate) fn footprint_item(package: &str) -> &str {
     let package = package.trim();
     match package.rsplit_once(':') {
@@ -318,8 +318,8 @@ fn exact_lcsc(value: &str) -> Option<String> {
     }
 }
 
-/// Sam numer LCSC, ewentualnie zakotwiczony `^C12345$`, jest regułą części,
-/// a nie wzorcem footprintu. Takie reguły wtyczka trzyma osobno i sprawdza pierwsze.
+/// A bare LCSC number, optionally anchored as `^C12345$`, is a part rule, not a
+/// footprint pattern. The plugin keeps such rules apart and checks them first.
 fn lcsc_key(pattern: &str) -> Option<String> {
     let trimmed = pattern.trim();
     let inner = trimmed.strip_prefix('^').unwrap_or(trimmed);
@@ -330,8 +330,8 @@ fn lcsc_key(pattern: &str) -> Option<String> {
     exact_lcsc(inner)
 }
 
-/// W Pythonowym `re` drugi `^` na początku wzorca jest znakiem, nie kotwicą.
-/// W bazie jest literówka `^^WSON-…`; bez tej zamiany Rust dopasowałby WSON.
+/// In Python's `re` a second `^` at the start of a pattern is a literal, not an
+/// anchor. The database has a `^^WSON-…` typo; without this rewrite Rust would match WSON.
 fn python_carets(pattern: &str) -> String {
     match pattern.strip_prefix("^^") {
         Some(rest) => format!(r"^\^{rest}"),

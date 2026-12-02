@@ -32,6 +32,7 @@ impl SqliteComponents {
                 description TEXT NOT NULL,
                 stock INTEGER,
                 price REAL,
+                price_quantity INTEGER,
                 library TEXT,
                 fetched_at TEXT NOT NULL,
                 PRIMARY KEY (supplier, part_id)
@@ -50,8 +51,21 @@ impl SqliteComponents {
             );
             ",
         )?;
+        add_missing_columns(&sql)?;
         Ok(sql)
     }
+}
+
+/// Databases written before a column existed get it added, empty.
+fn add_missing_columns(sql: &Connection) -> Result<()> {
+    let mut stmt = sql.prepare("SELECT name FROM pragma_table_info('parts')")?;
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if !columns.iter().any(|name| name == "price_quantity") {
+        sql.execute("ALTER TABLE parts ADD COLUMN price_quantity INTEGER", [])?;
+    }
+    Ok(())
 }
 
 impl ComponentStore for SqliteComponents {
@@ -77,7 +91,7 @@ impl ComponentStore for SqliteComponents {
         }
         let sql = self.open()?;
         let mut stmt = sql.prepare(
-            "SELECT mpn, manufacturer, package, category, description, stock, price, library
+            "SELECT mpn, manufacturer, package, category, description, stock, price, library, price_quantity
              FROM parts WHERE supplier = ?1 AND part_id = ?2",
         )?;
         let mut rows = stmt.query(params![supplier.as_str(), part_id])?;
@@ -95,6 +109,7 @@ impl ComponentStore for SqliteComponents {
             stock: row.get::<_, Option<i64>>(5)?.map(|value| value as u64),
             price: row.get(6)?,
             library: row.get(7)?,
+            price_quantity: row.get::<_, Option<i64>>(8)?.map(|value| value as u64),
             parameters: Vec::new(),
         };
         let mut params_stmt = sql.prepare(
@@ -164,8 +179,8 @@ impl ComponentStore for SqliteComponents {
 
 fn upsert(tx: &rusqlite::Transaction<'_>, record: &PartRecord) -> Result<()> {
     tx.execute(
-        "INSERT INTO parts (supplier, part_id, mpn, manufacturer, package, category, description, stock, price, library, fetched_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, datetime('now'))
+        "INSERT INTO parts (supplier, part_id, mpn, manufacturer, package, category, description, stock, price, library, price_quantity, fetched_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, datetime('now'))
          ON CONFLICT(supplier, part_id) DO UPDATE SET
             mpn = excluded.mpn,
             manufacturer = excluded.manufacturer,
@@ -175,6 +190,7 @@ fn upsert(tx: &rusqlite::Transaction<'_>, record: &PartRecord) -> Result<()> {
             stock = excluded.stock,
             price = excluded.price,
             library = excluded.library,
+            price_quantity = excluded.price_quantity,
             fetched_at = excluded.fetched_at",
         params![
             record.supplier.as_str(),
@@ -186,7 +202,8 @@ fn upsert(tx: &rusqlite::Transaction<'_>, record: &PartRecord) -> Result<()> {
             record.description,
             record.stock.map(|value| value as i64),
             record.price,
-            record.library
+            record.library,
+            record.price_quantity.map(|value| value as i64)
         ],
     )?;
     tx.execute(
@@ -278,6 +295,7 @@ mod tests {
             description: String::new(),
             stock: Some(4),
             price: Some(0.01),
+            price_quantity: Some(1),
             library: Some("basic".into()),
             parameters: vec![ElecParam {
                 name: "Resistance".into(),
@@ -291,6 +309,7 @@ mod tests {
             vec![(Supplier::Lcsc, "C1".into())]
         );
         let card = store.card(Supplier::Lcsc, "C1").unwrap().unwrap();
+        assert_eq!(card.price_quantity, Some(1));
         assert_eq!(card.parameters[0].value, "10k");
         assert_eq!(card.parameters[0].si, Some(10_000.0));
         let found = store.find("C1").unwrap();
@@ -299,6 +318,30 @@ mod tests {
         assert!(store.find("C999").unwrap().is_empty());
         store.replace(&[], &[], true).unwrap();
         assert!(store.part_ids().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_database_without_the_price_quantity_column_gains_it() {
+        let dir = std::env::temp_dir().join(format!("pcbcraft-parts-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("components.sqlite3");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE parts (
+                    supplier TEXT NOT NULL, part_id TEXT NOT NULL, mpn TEXT NOT NULL,
+                    manufacturer TEXT NOT NULL, package TEXT NOT NULL, category TEXT NOT NULL,
+                    description TEXT NOT NULL, stock INTEGER, price REAL, library TEXT,
+                    fetched_at TEXT NOT NULL, PRIMARY KEY (supplier, part_id));
+                 INSERT INTO parts VALUES ('lcsc', 'C7', 'M', 'X', '0603', 'R', '', 5, 0.02, NULL, '2026-01-01');",
+            )
+            .unwrap();
+        let store = SqliteComponents::new(&path);
+        let card = store.card(Supplier::Lcsc, "C7").unwrap().unwrap();
+        assert_eq!(card.price, Some(0.02));
+        assert_eq!(card.price_quantity, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

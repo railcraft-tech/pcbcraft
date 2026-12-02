@@ -25,6 +25,13 @@ impl Default for LcscCatalog {
     }
 }
 
+/// Rows per request; the search endpoint caps `pageSize` at 50.
+const PAGE_SIZE: u32 = 50;
+/// Pages read when a client-side package filter could empty the first page.
+const MAX_PAGES: u32 = 4;
+
+type Post<'a> = dyn FnMut(&serde_json::Value) -> Result<serde_json::Value> + 'a;
+
 impl SupplierCatalog for LcscCatalog {
     type Query = LcscQuery;
 
@@ -32,27 +39,58 @@ impl SupplierCatalog for LcscCatalog {
         Supplier::Lcsc
     }
 
+    /// Exact lookup by LCSC number. `in_stock` and `basic_only` are search
+    /// filters and are not applied here: an out-of-stock or extended part is
+    /// still returned (with its stock count) so callers can judge it.
     fn fetch(&self, part_ids: &[String]) -> Result<Vec<PartRecord>> {
-        let mut records = Vec::new();
-        for id in part_ids {
-            let found = search_raw(id, true, false, 5)?;
-            if let Some(record) = found
-                .into_iter()
-                .find(|record| record.part_id.eq_ignore_ascii_case(id))
-            {
-                records.push(record);
-            } else {
-                bail!("LCSC has no part {id}");
-            }
-        }
-        Ok(records)
+        fetch_with(part_ids, &mut |body| post_raw(body))
     }
 
     fn search(&self, query: &LcscQuery) -> Result<Vec<PartRecord>> {
-        let mut body_records =
-            search_raw(&lcsc_keyword(query), self.in_stock, self.basic_only, 50)?;
+        search_with(query, self.in_stock, self.basic_only, &mut |body| {
+            post_raw(body)
+        })
+    }
+}
+
+fn fetch_with(part_ids: &[String], post: &mut Post) -> Result<Vec<PartRecord>> {
+    let mut records: Vec<PartRecord> = Vec::new();
+    for id in part_ids {
+        if records
+            .iter()
+            .any(|record| record.part_id.eq_ignore_ascii_case(id))
+        {
+            continue;
+        }
+        let body = request_body(id, false, false, PAGE_SIZE, None);
+        let page = parse_page(&post(&body)?)?;
+        match page
+            .records
+            .into_iter()
+            .find(|record| record.part_id.eq_ignore_ascii_case(id))
+        {
+            Some(record) => records.push(record),
+            None => bail!("LCSC has no part {id}"),
+        }
+    }
+    Ok(records)
+}
+
+fn search_with(
+    query: &LcscQuery,
+    in_stock: bool,
+    basic_only: bool,
+    post: &mut Post,
+) -> Result<Vec<PartRecord>> {
+    let keyword = lcsc_keyword(query);
+    let mut found = Vec::new();
+    for number in 1..=MAX_PAGES {
+        let mut body = request_body(&keyword, in_stock, basic_only, PAGE_SIZE, None);
+        body["currentPage"] = serde_json::json!(number);
+        let page = parse_page(&post(&body)?)?;
+        let mut records = page.records;
         if !query.package.is_empty() {
-            body_records.retain(|record| {
+            records.retain(|record| {
                 query.package.iter().any(|package| {
                     record
                         .package
@@ -61,8 +99,16 @@ impl SupplierCatalog for LcscCatalog {
                 })
             });
         }
-        Ok(body_records)
+        found.extend(records);
+        let exhausted = page.rows < PAGE_SIZE as usize
+            || page
+                .total
+                .is_some_and(|total| u64::from(number * PAGE_SIZE) >= total);
+        if query.package.is_empty() || found.len() >= PAGE_SIZE as usize || exhausted {
+            break;
+        }
     }
+    Ok(found)
 }
 
 impl LcscCatalog {
@@ -85,15 +131,6 @@ impl LcscCatalog {
     }
 }
 
-fn search_raw(
-    keyword: &str,
-    in_stock: bool,
-    basic_only: bool,
-    limit: u32,
-) -> Result<Vec<PartRecord>> {
-    post_search(&request_body(keyword, in_stock, basic_only, limit, None))
-}
-
 fn request_body(
     keyword: &str,
     in_stock: bool,
@@ -103,7 +140,7 @@ fn request_body(
 ) -> serde_json::Value {
     let mut body = serde_json::json!({
         "currentPage": 1,
-        "pageSize": limit.min(50),
+        "pageSize": limit.min(PAGE_SIZE),
         "keyword": keyword,
         "searchType": 2
     });
@@ -143,8 +180,22 @@ fn request_body(
     body
 }
 
+struct Page {
+    records: Vec<PartRecord>,
+    /// Rows the server sent, before records that fail to parse are dropped.
+    rows: usize,
+    total: Option<u64>,
+}
+
+fn post_raw(body: &serde_json::Value) -> Result<serde_json::Value> {
+    super::http::post_json(SEARCH, body).context("LCSC search")
+}
+
 fn post_search(body: &serde_json::Value) -> Result<Vec<PartRecord>> {
-    let payload = super::http::post_json(SEARCH, body).context("LCSC search")?;
+    Ok(parse_page(&post_raw(body)?)?.records)
+}
+
+fn parse_page(payload: &serde_json::Value) -> Result<Page> {
     if payload.get("code").and_then(|code| code.as_i64()) != Some(200) {
         let message = payload
             .get("message")
@@ -155,9 +206,31 @@ fn post_search(body: &serde_json::Value) -> Result<Vec<PartRecord>> {
     let list = payload
         .pointer("/data/componentPageInfo/list")
         .and_then(|value| value.as_array())
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
-    Ok(list.iter().filter_map(record_from).collect())
+    Ok(Page {
+        records: list.iter().filter_map(record_from).collect(),
+        rows: list.len(),
+        total: payload
+            .pointer("/data/componentPageInfo/total")
+            .and_then(|value| value.as_u64()),
+    })
+}
+
+/// Price of the smallest tier: the one with the lowest `startNumber`, not
+/// whichever tier the API lists first, with that tier's quantity. The
+/// overseas jlcpcb.com endpoint quotes USD and sends no currency field, so
+/// the value is taken as USD. A tier without `startNumber` has no quantity.
+fn unit_price(value: &serde_json::Value) -> Option<(f64, Option<u64>)> {
+    let tiers = value.get("componentPrices")?.as_array()?;
+    tiers
+        .iter()
+        .filter_map(|tier| {
+            let price = tier.get("productPrice")?.as_f64()?;
+            let start = tier.get("startNumber").and_then(|value| value.as_u64());
+            Some((price, start))
+        })
+        .min_by_key(|(_, start)| start.unwrap_or(u64::MAX))
 }
 
 fn looks_like_package(text: &str) -> bool {
@@ -212,9 +285,8 @@ fn record_from(value: &serde_json::Value) -> Option<PartRecord> {
             .unwrap_or("")
             .to_string(),
         stock: value.get("stockCount").and_then(|value| value.as_u64()),
-        price: value
-            .pointer("/componentPrices/0/productPrice")
-            .and_then(|value| value.as_f64()),
+        price: unit_price(value).map(|(price, _)| price),
+        price_quantity: unit_price(value).and_then(|(_, quantity)| quantity),
         library: value
             .get("componentLibraryType")
             .and_then(|value| value.as_str())
@@ -431,6 +503,7 @@ fn absolute_url(url: &str) -> String {
     }
 }
 
+/// Empty when nothing usable is left, including names made only of dots.
 fn sanitize_token(text: &str) -> String {
     let mut out = String::new();
     for ch in text.chars() {
@@ -440,7 +513,12 @@ fn sanitize_token(text: &str) -> String {
             out.push('-');
         }
     }
-    out.trim_matches('-').to_string()
+    let out = out.trim_matches('-');
+    if out.chars().all(|ch| ch == '.') {
+        String::new()
+    } else {
+        out.to_string()
+    }
 }
 
 fn text_at(value: &serde_json::Value, key: &str) -> String {
@@ -561,6 +639,139 @@ mod tests {
         let err =
             product_card("C1", &serde_json::json!({"code": 500, "msg": "closed"})).unwrap_err();
         assert!(err.to_string().contains("closed"), "{err}");
+    }
+
+    fn row(code: &str, package: &str, stock: u64) -> serde_json::Value {
+        serde_json::json!({
+            "componentCode": code,
+            "componentModelEn": format!("MPN-{code}"),
+            "componentSpecificationEn": package,
+            "stockCount": stock,
+            "componentPrices": [
+                {"startNumber": 100, "endNumber": 499, "productPrice": 0.02},
+                {"startNumber": 1, "endNumber": 99, "productPrice": 0.05}
+            ]
+        })
+    }
+
+    fn page(rows: Vec<serde_json::Value>, total: u64) -> serde_json::Value {
+        serde_json::json!({
+            "code": 200,
+            "data": {"componentPageInfo": {"total": total, "list": rows}}
+        })
+    }
+
+    #[test]
+    fn an_out_of_stock_part_is_fetched_with_stock_zero() {
+        let mut bodies = Vec::new();
+        let records = fetch_with(&["c2040".into()], &mut |body| {
+            bodies.push(body.clone());
+            Ok(page(
+                vec![row("C20401", "LQFP-48", 9), row("C2040", "QFN-56", 0)],
+                2,
+            ))
+        })
+        .unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].part_id, "C2040");
+        assert_eq!(records[0].stock, Some(0));
+        assert!(bodies[0].get("presaleType").is_none());
+        assert!(bodies[0].get("componentLibTypes").is_none());
+        assert_eq!(bodies[0]["pageSize"], 50);
+    }
+
+    #[test]
+    fn a_fetch_without_the_exact_code_is_no_part() {
+        let err = fetch_with(&["C2040".into()], &mut |_| {
+            Ok(page(vec![row("C20401", "LQFP-48", 9)], 1))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("no part C2040"), "{err}");
+    }
+
+    #[test]
+    fn a_repeated_part_id_is_fetched_once() {
+        let mut calls = 0;
+        let records = fetch_with(&["C1".into(), "c1".into()], &mut |_| {
+            calls += 1;
+            Ok(page(vec![row("C1", "0805", 5)], 1))
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(records.len(), 1);
+    }
+
+    #[test]
+    fn the_price_is_the_single_unit_tier() {
+        let record = record_from(&row("C1", "0805", 5)).unwrap();
+        assert_eq!(record.price, Some(0.05));
+        assert_eq!(record.price_quantity, Some(1));
+    }
+
+    #[test]
+    fn a_tier_without_a_start_keeps_its_price_and_has_no_quantity() {
+        let mut value = row("C1", "0805", 5);
+        value["componentPrices"] = serde_json::json!([{"productPrice": 0.07}]);
+        let record = record_from(&value).unwrap();
+        assert_eq!(record.price, Some(0.07));
+        assert_eq!(record.price_quantity, None);
+    }
+
+    #[test]
+    fn a_package_filter_reads_later_pages_until_it_matches() {
+        let query = LcscQuery {
+            category: "regulator".into(),
+            package: vec!["SOT-23-5".into()],
+            constraints: Default::default(),
+        };
+        let mut pages = Vec::new();
+        let found = search_with(&query, true, false, &mut |body| {
+            let number = body["currentPage"].as_u64().unwrap();
+            pages.push(number);
+            let rows = if number == 1 {
+                (0..50)
+                    .map(|n| row(&format!("C{n}"), "SOT-223", 1))
+                    .collect()
+            } else {
+                vec![row("C900", "SOT-23-5", 1)]
+            };
+            Ok(page(rows, 51))
+        })
+        .unwrap();
+        assert_eq!(pages, vec![1, 2]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].part_id, "C900");
+    }
+
+    #[test]
+    fn a_search_without_a_package_filter_reads_one_page() {
+        let query = LcscQuery {
+            category: "regulator".into(),
+            package: Vec::new(),
+            constraints: Default::default(),
+        };
+        let mut calls = 0;
+        let found = search_with(&query, true, false, &mut |_| {
+            calls += 1;
+            Ok(page(
+                (0..50)
+                    .map(|n| row(&format!("C{n}"), "SOT-223", 1))
+                    .collect(),
+                500,
+            ))
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(found.len(), 50);
+    }
+
+    #[test]
+    fn dot_names_are_not_file_names() {
+        assert_eq!(sanitize_token(".."), "");
+        assert_eq!(sanitize_token("."), "");
+        assert_eq!(sanitize_token("/../"), "");
+        assert_eq!(sanitize_token("a..b.pdf"), "a..b.pdf");
+        assert_eq!(image_name("https://x.test/img/.."), None);
     }
 
     fn sample_detail() -> serde_json::Value {

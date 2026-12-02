@@ -1,9 +1,9 @@
-//! Korekta pliku pozycji KiCad do montażu JLCPCB.
+//! Correction of the KiCad position file for JLCPCB assembly.
 //!
-//! Reguły pochodzą z tej samej tabeli, którą pobiera wtyczka
-//! kicad-jlcpcb-tools: [`CORRECTIONS_URL`]. Kąt na spodzie jest odbijany,
-//! a przesunięcie jest obracane w układzie footprintu — tak jak przy zapisie
-//! CPL w `fabrication.py` tej wtyczki.
+//! The rules come from the same table the kicad-jlcpcb-tools plugin
+//! downloads: [`CORRECTIONS_URL`]. The bottom-side angle is mirrored, and the
+//! offset is rotated in the footprint frame, the same way the plugin's
+//! `fabrication.py` writes the CPL.
 
 #![forbid(unsafe_code)]
 
@@ -18,7 +18,7 @@ pub use db::{Database, Hit, MatchField, CORRECTIONS_URL};
 pub use local::LocalDb;
 pub use table::{parse_bom, Cpl, PosFile};
 
-/// Złożenie nagłówka CSV do porównań: małe litery, `_` i `-` jako spacja.
+/// CSV header folded for comparison: lowercase, with `_` and `-` read as a space.
 pub(crate) fn header_key(name: &str) -> String {
     let mut out = String::new();
     let mut spaced = false;
@@ -45,8 +45,8 @@ pub(crate) fn strip_bom(text: &str) -> &str {
     text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
-/// Pierwszy niepusty wiersz. Średnik wygrywa, gdy jest go więcej niż przecinków
-/// (arkusz zapisany w europejskim Excelu).
+/// Delimiter of the first non-empty line. A semicolon wins when there are more
+/// of them than commas (a sheet saved by a European Excel).
 pub(crate) fn delimiter(text: &str) -> u8 {
     let line = text
         .lines()

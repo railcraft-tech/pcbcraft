@@ -1,8 +1,8 @@
-//! Lokalna correction database w YAML.
+//! Local correction database in YAML.
 //!
-//! Reguła stąd zastępuje trafienie z bazy kicad-jlcpcb-tools.
-//! Kąt dodaje się tak samo: po odbiciu spodu. Przesunięcie jest różnicą
-//! w osiach pliku pozycji i nie obraca się razem z częścią.
+//! A rule from here replaces the match from the kicad-jlcpcb-tools database.
+//! The angle is added the same way: after the bottom mirror. The offset is a
+//! delta on the position-file axes and does not rotate with the part.
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
@@ -34,9 +34,9 @@ impl LocalDb {
     pub fn parse(text: &str) -> Result<Self> {
         let text = strip_bom(text);
         if text.trim().is_empty() {
-            bail!("lokalna baza jest pusta");
+            bail!("the local database is empty");
         }
-        let file: LocalFile = serde_yaml::from_str(text).context("lokalna baza YAML")?;
+        let file: LocalFile = serde_yaml::from_str(text).context("local database YAML")?;
         let raw = file.transformations;
         if raw.is_empty() {
             bail!("local database has no rules");
@@ -60,7 +60,7 @@ impl LocalDb {
         self.rules.is_empty()
     }
 
-    /// Oznaczenie wygrywa z footprintem. Przy footprintach wygrywa dłuższy prefiks.
+    /// A designator beats a footprint. Among footprints the longer prefix wins.
     pub fn lookup(&self, designator: &str, package: &str) -> Option<usize> {
         let designator = designator.trim();
         if let Some(index) = self.rules.iter().position(|rule| {
@@ -106,7 +106,7 @@ impl LocalDb {
     }
 }
 
-/// `SOT-23` pasuje do `SOT-23` i `SOT-23-3`, nie do `SOT-223`.
+/// `SOT-23` matches `SOT-23` and `SOT-23-3`, not `SOT-223`.
 fn footprint_prefix(pattern: &str, name: &str) -> bool {
     if name == pattern {
         return true;
@@ -210,7 +210,7 @@ fn names(value: Option<OneOrMany>) -> Result<Vec<String>> {
         OneOrMany::One(text) => vec![text],
         OneOrMany::Many(items) => {
             if items.is_empty() {
-                bail!("pusta tablica");
+                bail!("empty list");
             }
             items
         }
@@ -219,7 +219,7 @@ fn names(value: Option<OneOrMany>) -> Result<Vec<String>> {
     for item in items {
         let item = item.trim();
         if item.is_empty() {
-            bail!("pusta nazwa w tablicy");
+            bail!("empty name in the list");
         }
         names.push(item.to_string());
     }
@@ -309,8 +309,8 @@ transformations:
         )
         .unwrap();
         assert_eq!(db.hit(db.lookup("Q1", "SOT-23").unwrap()).rotation, -90);
-        assert_eq!(db.hit(db.lookup("Q2", "inny").unwrap()).rotation, -90);
-        assert_eq!(db.hit(db.lookup("Q4", "inny").unwrap()).rotation, -90);
+        assert_eq!(db.hit(db.lookup("Q2", "other").unwrap()).rotation, -90);
+        assert_eq!(db.hit(db.lookup("Q4", "other").unwrap()).rotation, -90);
         assert_eq!(
             db.hit(db.lookup("J1", "USB_C_Receptacle").unwrap())
                 .offset_x,

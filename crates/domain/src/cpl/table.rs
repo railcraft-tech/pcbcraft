@@ -1,4 +1,4 @@
-//! Odczyt pliku pozycji KiCada i BOM-u z numerami LCSC.
+//! Reads the KiCad position file and a BOM with LCSC numbers.
 
 use std::collections::HashMap;
 
@@ -36,7 +36,7 @@ impl PosFile {
     pub fn parse(text: &str) -> Result<Self> {
         let text = strip_bom(text);
         if text.trim().is_empty() {
-            bail!("position file jest pusty");
+            bail!("the position file is empty");
         }
         if text.trim_start().starts_with('#') {
             bail!(
@@ -95,16 +95,16 @@ impl Cpl {
             }
             writer.flush()?;
         }
-        String::from_utf8(buf).context("zapis CSV")
+        String::from_utf8(buf).context("writing CSV")
     }
 }
 
-/// Mapa oznaczenie → numer LCSC. Klucze są wielkimi literami.
-/// Drugi element to ostrzeżenia, które nie przerywają korekty.
+/// Map of designator → LCSC number. Keys are upper case.
+/// The second element holds warnings that do not stop the correction.
 pub fn parse_bom(text: &str) -> Result<(HashMap<String, String>, Vec<String>)> {
     let text = strip_bom(text);
     if text.trim().is_empty() {
-        bail!("BOM jest pusty");
+        bail!("the BOM is empty");
     }
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(delimiter(text))
@@ -223,19 +223,19 @@ fn pos_columns(headers: &[String]) -> Result<Columns> {
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
-    // Komentarz, którego nie wzięliśmy jako wartości, zostaje kolumną dodatkową.
+    // A comment column not taken as the value stays an extra column.
     let extras = (0..headers.len())
         .filter(|idx| !used.contains(idx))
         .collect();
 
     Ok(Columns {
-        designator: designator.expect("sprawdzone"),
+        designator: designator.expect("checked by the missing-column test above"),
         value,
-        package: package.expect("sprawdzone"),
-        x: x.expect("sprawdzone"),
-        y: y.expect("sprawdzone"),
-        rotation: rotation.expect("sprawdzone"),
-        layer: layer.expect("sprawdzone"),
+        package: package.expect("checked by the missing-column test above"),
+        x: x.expect("checked by the missing-column test above"),
+        y: y.expect("checked by the missing-column test above"),
+        rotation: rotation.expect("checked by the missing-column test above"),
+        layer: layer.expect("checked by the missing-column test above"),
         lcsc,
         extras,
     })
@@ -304,7 +304,7 @@ mod tests {
         let csv = "\
 Designator,Comment,Footprint,LCSC Part #
 \"Q1,Q2\",BC857,Package_TO_SOT_SMD:SOT-23,C12345
-R1,10k,R_0402,nie-lcsc
+R1,10k,R_0402,not-lcsc
 C1,100n,C_0402,
 ";
         let (map, warnings) = parse_bom(csv).unwrap();

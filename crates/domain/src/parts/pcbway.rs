@@ -54,6 +54,7 @@ mod tests {
             description: "ARM Cortex-M3".into(),
             stock: None,
             price: None,
+            price_quantity: None,
             library: None,
             parameters: Vec::new(),
         }

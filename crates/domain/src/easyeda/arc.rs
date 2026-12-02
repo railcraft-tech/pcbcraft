@@ -2,11 +2,19 @@
 
 const PI: f64 = std::f64::consts::PI;
 
-pub fn midpoint(path: &str) -> Option<((f64, f64), (f64, f64), (f64, f64))> {
-    let arc = parse(path)?;
-    let (center_x, center_y, theta, extent, radius_x, radius_y, phi) = geometry(&arc)?;
-    let start = arc.start;
-    let end = arc.end;
+use super::path::{steps, Step, Unsupported};
+
+type Points = ((f64, f64), (f64, f64), (f64, f64));
+
+/// Start, midpoint and end of the first arc in `path`. `Ok(None)` when the
+/// path has no usable arc.
+pub fn midpoint(path: &str) -> Result<Option<Points>, Unsupported> {
+    let Some(arc) = parse(path)? else {
+        return Ok(None);
+    };
+    let Some((center_x, center_y, theta, extent, radius_x, radius_y, phi)) = geometry(&arc) else {
+        return Ok(None);
+    };
     let mid = point_at(
         center_x,
         center_y,
@@ -15,7 +23,7 @@ pub fn midpoint(path: &str) -> Option<((f64, f64), (f64, f64), (f64, f64))> {
         phi,
         theta + extent / 2.0,
     );
-    Some((start, mid, end))
+    Ok(Some((arc.start, mid, arc.end)))
 }
 
 struct SvgArc {
@@ -28,36 +36,31 @@ struct SvgArc {
     sweep: bool,
 }
 
-fn parse(path: &str) -> Option<SvgArc> {
-    let text = path.replace(',', " ");
-    let tokens: Vec<&str> = text.split_whitespace().collect();
-    let move_at = tokens
-        .iter()
-        .position(|token| token.eq_ignore_ascii_case("M"))?;
-    let arc_at = tokens
-        .iter()
-        .position(|token| token.eq_ignore_ascii_case("A"))?;
-    if arc_at + 7 >= tokens.len() || move_at + 2 >= tokens.len() {
-        return None;
+fn parse(path: &str) -> Result<Option<SvgArc>, Unsupported> {
+    let steps = steps(path)?;
+    if !matches!(steps.first(), Some(Step::Move(_))) {
+        return Ok(None);
     }
-    Some(SvgArc {
-        start: (number(tokens[move_at + 1])?, number(tokens[move_at + 2])?),
-        radius_x: number(tokens[arc_at + 1])?,
-        radius_y: number(tokens[arc_at + 2])?,
-        phi: number(tokens[arc_at + 3])?,
-        large: tokens[arc_at + 4] == "1",
-        sweep: tokens[arc_at + 5] == "1",
-        end: (number(tokens[arc_at + 6])?, number(tokens[arc_at + 7])?),
-    })
-}
-
-fn number(text: &str) -> Option<f64> {
-    let value: f64 = text.parse().ok()?;
-    if value.is_finite() {
-        Some(value)
-    } else {
-        None
-    }
+    Ok(steps.into_iter().find_map(|step| match step {
+        Step::Arc {
+            from,
+            radius_x,
+            radius_y,
+            phi,
+            large,
+            sweep,
+            to,
+        } => Some(SvgArc {
+            start: from,
+            end: to,
+            radius_x,
+            radius_y,
+            phi,
+            large,
+            sweep,
+        }),
+        _ => None,
+    }))
 }
 
 /// Center parameterization from the SVG implementation notes.
@@ -144,10 +147,26 @@ mod tests {
 
     #[test]
     fn semicircle_midpoint_is_the_bulge() {
-        let (start, mid, end) = midpoint("M 0 0 A 5 5 0 0 1 10 0").unwrap();
+        let (start, mid, end) = midpoint("M 0 0 A 5 5 0 0 1 10 0").unwrap().unwrap();
         assert_eq!(start, (0.0, 0.0));
         assert_eq!(end, (10.0, 0.0));
         assert!((mid.0 - 5.0).abs() < 1e-6, "{mid:?}");
         assert!((mid.1 + 5.0).abs() < 1e-6, "{mid:?}");
+    }
+
+    #[test]
+    fn a_relative_arc_matches_its_absolute_form() {
+        let absolute = midpoint("M 100 50 A 5 5 0 0 1 110 50").unwrap().unwrap();
+        let relative = midpoint("m 100 50 a 5 5 0 0 1 10 0").unwrap().unwrap();
+        assert_eq!(absolute, relative);
+        assert_eq!(relative.2, (110.0, 50.0));
+    }
+
+    #[test]
+    fn an_arc_after_a_curve_is_unsupported() {
+        assert_eq!(
+            midpoint("M 0 0 C 1 1 2 2 3 3 A 5 5 0 0 1 10 0"),
+            Err(Unsupported('C'))
+        );
     }
 }

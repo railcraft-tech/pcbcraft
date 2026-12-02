@@ -1,30 +1,82 @@
 use std::io::Read;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 
 const BROWSER: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+const ATTEMPTS: u32 = 3;
 
 pub struct HttpBody {
     pub bytes: Vec<u8>,
     pub content_type: String,
 }
 
+/// One agent per process: the agent owns the keep-alive pool, so repeated
+/// catalog lookups reuse the TLS connection instead of handshaking each time.
+/// Timeouts are set per request.
+pub fn agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| ureq::AgentBuilder::new().build())
+}
+
+/// Sends a request, retrying a few times with backoff on HTTP 429 and 5xx.
+/// `request` builds a fresh request per attempt; `body` is sent as the payload.
+pub fn send_with_retry(
+    request: impl Fn() -> ureq::Request,
+    body: Option<&str>,
+) -> Result<ureq::Response, Box<ureq::Error>> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let sent = match body {
+            Some(body) => request().send_string(body),
+            None => request().call(),
+        };
+        match sent {
+            Err(ureq::Error::Status(code, response)) if attempt < ATTEMPTS => {
+                let retry_after = response
+                    .header("retry-after")
+                    .and_then(|text| text.trim().parse::<u64>().ok());
+                match retry_delay(code, attempt, retry_after) {
+                    Some(delay) => std::thread::sleep(delay),
+                    None => return Err(Box::new(ureq::Error::Status(code, response))),
+                }
+            }
+            other => return other.map_err(Box::new),
+        }
+    }
+}
+
+/// Backoff before the next attempt, or `None` when the status is not worth retrying.
+/// A server `Retry-After` is honoured up to five seconds.
+pub fn retry_delay(status: u16, attempt: u32, retry_after: Option<u64>) -> Option<Duration> {
+    if status != 429 && !(500..600).contains(&status) {
+        return None;
+    }
+    let backoff = Duration::from_millis(500 * 2u64.pow(attempt.saturating_sub(1).min(4)));
+    let server = retry_after.map(|secs| Duration::from_secs(secs.min(5)));
+    Some(server.map_or(backoff, |server| server.max(backoff)))
+}
+
 pub fn post_json(url: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(60))
-        .build();
-    let response = agent
-        .post(url)
-        .set("Content-Type", "application/json")
-        .set("Accept", "application/json")
-        .set("User-Agent", "pcbcraft/0.1.0")
-        .send_string(&body.to_string())
-        .map_err(|err| anyhow::anyhow!("{url}: {err}"))?;
+    let payload = body.to_string();
+    let response = send_with_retry(
+        || {
+            agent()
+                .post(url)
+                .timeout(Duration::from_secs(60))
+                .set("Content-Type", "application/json")
+                .set("Accept", "application/json")
+                .set("User-Agent", "pcbcraft/0.1.0")
+        },
+        Some(&payload),
+    )
+    .map_err(|err| anyhow::anyhow!("{url}: {err}"))?;
     let text = response
         .into_string()
         .with_context(|| format!("response {url}"))?;
-    Ok(serde_json::from_str(&text).with_context(|| format!("JSON {url}"))?)
+    serde_json::from_str(&text).with_context(|| format!("JSON {url}"))
 }
 
 pub fn get_json(url: &str) -> Result<serde_json::Value> {
@@ -35,14 +87,18 @@ pub fn get_json(url: &str) -> Result<serde_json::Value> {
 /// File download. `Accept-Encoding: identity` keeps the body as the server stored it;
 /// this crate's ureq build does not decode gzip.
 pub fn get_bytes(url: &str, timeout: Duration) -> Result<HttpBody> {
-    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
-    let response = agent
-        .get(url)
-        .set("User-Agent", BROWSER)
-        .set("Accept", "*/*")
-        .set("Accept-Encoding", "identity")
-        .call()
-        .map_err(|err| anyhow::anyhow!("{url}: {err}"))?;
+    let response = send_with_retry(
+        || {
+            agent()
+                .get(url)
+                .timeout(timeout)
+                .set("User-Agent", BROWSER)
+                .set("Accept", "*/*")
+                .set("Accept-Encoding", "identity")
+        },
+        None,
+    )
+    .map_err(|err| anyhow::anyhow!("{url}: {err}"))?;
     let content_type = response.header("content-type").unwrap_or("").to_string();
     let mut bytes = Vec::new();
     response
@@ -53,4 +109,28 @@ pub fn get_bytes(url: &str, timeout: Duration) -> Result<HttpBody> {
         bytes,
         content_type,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_process_shares_one_agent() {
+        assert!(std::ptr::eq(agent(), agent()));
+    }
+
+    #[test]
+    fn rate_limits_and_server_errors_are_retried_with_growing_backoff() {
+        assert_eq!(retry_delay(429, 1, None), Some(Duration::from_millis(500)));
+        assert_eq!(retry_delay(503, 2, None), Some(Duration::from_millis(1000)));
+        assert_eq!(retry_delay(429, 1, Some(3)), Some(Duration::from_secs(3)));
+        assert_eq!(retry_delay(429, 1, Some(600)), Some(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn client_errors_are_not_retried() {
+        assert_eq!(retry_delay(404, 1, None), None);
+        assert_eq!(retry_delay(400, 1, None), None);
+    }
 }

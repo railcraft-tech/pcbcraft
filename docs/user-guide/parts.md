@@ -20,7 +20,7 @@ items:
 
 LCSC requires `category`. Any other LCSC parameter is a `min`/`max` pair or a list of accepted strings. A bare number is rejected. PCBWay requires an `mpn` list. `manufacturer`, `package`, and `description` are optional lists.
 
-`--limit` defaults to 10. `--include-out-of-stock` keeps empty stock. `--basic` keeps LCSC basic parts only. `--format yaml` prints the matches as YAML. The default is one line per hit: supplier, id, mpn, package, stock.
+`--limit` defaults to 10. `--include-out-of-stock` keeps empty stock. `--basic` keeps LCSC basic parts only. `--format yaml` prints the matches as YAML. The default, `--format human`, is one line per hit: supplier, id, mpn, package, stock. `--format text` is an older name for `human` and still works.
 
 ## Search
 
@@ -71,6 +71,6 @@ datasheets/C55266/
 
 `datasheet.md` is the datasheet with a short header (LCSC number, manufacturer, source URL, SHA-256, page count). Figures from the PDF are PNG files in `images/`, and the markdown links them as `images/…`. Product photos, RoHS files, and the EasyEDA symbol and footprint drawings go in `extra/` and are not converted. The blank LCSC photo is skipped. A second run replaces `datasheet.pdf`, `datasheet.md`, `images/`, and `extra/`, and leaves every other file in the directory alone.
 
-The conversion runs PyMuPDF in a separate Python process. PyMuPDF 2.1 is enough (`pip install 'pymupdf==2.1'`). PyMuPDF 1.x also works with `pymupdf4llm` older than 2 (`pip install 'pymupdf4llm<2'`); the 2.x line of that package does not serve a 1.x install. A scanned datasheet with no text layer still saves its figures and prints a warning. An image inside a table cell is placed under the table; the words and numbers stay in the markdown.
+The conversion runs PyMuPDF from `~/.pcbcraft/venv/download-datasheet`. The first `download-datasheet` creates that virtual environment and installs `pymupdf==2.1`. Later runs reuse it. A scanned datasheet with no text layer still saves its figures and prints a warning. An image inside a table cell is placed under the table; the words and numbers stay in the markdown.
 
 `pcbcraft mcp` exposes this command as `parts_download_datasheet`. `output_dir` is relative to `cwd`.

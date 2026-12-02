@@ -1,4 +1,4 @@
-//! Złożenie bazy i pliku pozycji w poprawiony CPL.
+//! Combines the database and the position file into a corrected CPL.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -201,10 +201,10 @@ fn correct_row(
         .unwrap_or("")
         .to_string();
     let package = cell(row, cols.package).to_string();
-    let where_ = format!("wiersz {} ({designator})", row.line);
+    let where_ = format!("row {} ({designator})", row.line);
 
     let bottom = parse_side(cell(row, cols.layer))
-        .with_context(|| format!("{where_}: nieznana warstwa „{}”", cell(row, cols.layer)))?;
+        .with_context(|| format!("{where_}: unknown layer \"{}\"", cell(row, cols.layer)))?;
     let rotation = parse_mm(cell(row, cols.rotation), "angle").context(where_.clone())?;
     let x = parse_mm(cell(row, cols.x), "position X").context(where_.clone())?;
     let y = parse_mm(cell(row, cols.y), "position Y").context(where_.clone())?;
@@ -441,7 +441,7 @@ transformations:
     rotation: 90
   - ref: J2
     x: -1.5
-  - ref: BRAK
+  - ref: MISSING
     y: 1
 ",
         )
@@ -467,7 +467,7 @@ J2,BAT,Molex,10.000000,20.000000,90.000000,top
         assert!(report
             .warnings
             .iter()
-            .any(|warning| warning.contains("BRAK")));
+            .any(|warning| warning.contains("MISSING")));
         assert_eq!(
             report.changes[0].rule.as_ref().unwrap().field,
             crate::cpl::db::MatchField::LocalRef

@@ -150,6 +150,7 @@ mod tests {
                     description: String::new(),
                     stock: Some(10),
                     price: Some(0.01),
+                    price_quantity: Some(1),
                     library: Some("basic".into()),
                     parameters: vec![ElecParam {
                         name: "Resistance".into(),

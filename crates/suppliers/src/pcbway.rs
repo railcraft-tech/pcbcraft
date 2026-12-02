@@ -15,14 +15,7 @@ impl SupplierCatalog for PcbwayCatalog {
     }
 
     fn search(&self, query: &PcbwayQuery) -> Result<Vec<PartRecord>> {
-        let mut hits = Vec::new();
-        for mpn in &query.mpn {
-            match self.lookup(mpn) {
-                Ok(record) => hits.push(record),
-                Err(err) => return Err(err),
-            }
-        }
-        Ok(hits)
+        query.mpn.iter().map(|mpn| self.lookup(mpn)).collect()
     }
 }
 

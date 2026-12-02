@@ -4,6 +4,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use super::arc;
+use super::path::{self, Step};
 
 const MM_PER_UNIT: f64 = 0.254;
 
@@ -173,6 +174,14 @@ pub enum EasyedaError {
     NoOrigin,
     #[error("footprint has no pads")]
     NoPads,
+    #[error("unsupported SVG path command '{0}' in the EasyEDA footprint")]
+    UnsupportedPath(char),
+}
+
+impl From<path::Unsupported> for EasyedaError {
+    fn from(err: path::Unsupported) -> Self {
+        EasyedaError::UnsupportedPath(err.0)
+    }
 }
 
 pub fn convert(lcsc: &str, result: &Value) -> Result<LibraryFootprint, EasyedaError> {
@@ -239,7 +248,7 @@ pub fn convert(lcsc: &str, result: &Value) -> Result<LibraryFootprint, EasyedaEr
                 }
             }
             Some("ARC") => {
-                if let Some(arc) = arc_shape(&fields, origin_x, origin_y) {
+                if let Some(arc) = arc_shape(&fields, origin_x, origin_y)? {
                     footprint.arcs.push(arc);
                 }
             }
@@ -249,14 +258,12 @@ pub fn convert(lcsc: &str, result: &Value) -> Result<LibraryFootprint, EasyedaEr
                 }
             }
             Some("SOLIDREGION") => {
-                if let Some(poly) = solid(&fields, origin_x, origin_y) {
+                if let Some(poly) = solid(&fields, origin_x, origin_y)? {
                     footprint.polys.push(poly);
                 }
             }
-            Some("SVGNODE") => {
-                if footprint.model.is_none() {
-                    footprint.model = model_spec(line, origin_x, origin_y);
-                }
+            Some("SVGNODE") if footprint.model.is_none() => {
+                footprint.model = model_spec(line, origin_x, origin_y);
             }
             _ => {}
         }
@@ -479,21 +486,28 @@ fn circle(fields: &[&str], origin_x: f64, origin_y: f64) -> Option<Circle> {
     })
 }
 
-fn arc_shape(fields: &[&str], origin_x: f64, origin_y: f64) -> Option<Arc> {
-    let layer = graphic_layer(
+fn arc_shape(fields: &[&str], origin_x: f64, origin_y: f64) -> Result<Option<Arc>, EasyedaError> {
+    let Some(layer) = graphic_layer(
         fields
             .get(2)
             .and_then(|text| text.parse().ok())
             .unwrap_or(3),
-    )?;
-    let (start, mid, end) = arc::midpoint(fields.get(4)?)?;
-    Some(Arc {
+    ) else {
+        return Ok(None);
+    };
+    let Some(path) = fields.get(4) else {
+        return Ok(None);
+    };
+    let Some((start, mid, end)) = arc::midpoint(path)? else {
+        return Ok(None);
+    };
+    Ok(Some(Arc {
         start: point(start.0, start.1, origin_x, origin_y),
         mid: point(mid.0, mid.1, origin_x, origin_y),
         end: point(end.0, end.1, origin_x, origin_y),
         width: stroke(num(fields, 1).unwrap_or(1.0)),
         layer,
-    })
+    }))
 }
 
 fn text_label(fields: &[&str], origin_x: f64, origin_y: f64) -> Option<Label> {
@@ -523,25 +537,29 @@ fn text_label(fields: &[&str], origin_x: f64, origin_y: f64) -> Option<Label> {
     })
 }
 
-fn solid(fields: &[&str], origin_x: f64, origin_y: f64) -> Option<Poly> {
-    let layer_id: i32 = fields.get(1)?.parse().ok()?;
+fn solid(fields: &[&str], origin_x: f64, origin_y: f64) -> Result<Option<Poly>, EasyedaError> {
+    let Some(layer_id) = fields.get(1).and_then(|text| text.parse::<i32>().ok()) else {
+        return Ok(None);
+    };
     if matches!(layer_id, 5 | 6 | 100 | 101) {
-        return None;
+        return Ok(None);
     }
     let region = fields.get(4).copied().unwrap_or("solid");
     if region != "solid" && region != "npth" {
-        return None;
+        return Ok(None);
     }
-    let layer = graphic_layer(layer_id)?;
-    let points = path_points(fields.get(3)?, origin_x, origin_y);
+    let (Some(layer), Some(path)) = (graphic_layer(layer_id), fields.get(3)) else {
+        return Ok(None);
+    };
+    let points = path_points(path, origin_x, origin_y)?;
     if points.len() < 3 {
-        return None;
+        return Ok(None);
     }
-    Some(Poly {
+    Ok(Some(Poly {
         filled: layer != Layer::Courtyard,
         points,
         layer,
-    })
+    }))
 }
 
 fn model_spec(line: &str, origin_x: f64, origin_y: f64) -> Option<ModelSpec> {
@@ -673,70 +691,26 @@ fn polygon_points(text: &str, at: (f64, f64), origin_x: f64, origin_y: f64) -> V
         .collect()
 }
 
-fn path_points(path: &str, origin_x: f64, origin_y: f64) -> Vec<(f64, f64)> {
+fn path_points(
+    path: &str,
+    origin_x: f64,
+    origin_y: f64,
+) -> Result<Vec<(f64, f64)>, path::Unsupported> {
     let mut points = Vec::new();
-    let mut cursor = (0.0, 0.0);
-    let tokens = command_tokens(path);
-    for (command, args) in tokens {
-        match command {
-            'M' | 'L' if args.len() >= 2 => {
-                cursor = (args[0], args[1]);
-                points.push(point(cursor.0, cursor.1, origin_x, origin_y));
+    for step in path::steps(path)? {
+        match step {
+            Step::Move(at) | Step::Line(at) | Step::Arc { to: at, .. } => {
+                points.push(point(at.0, at.1, origin_x, origin_y));
             }
-            'H' if !args.is_empty() => {
-                cursor.0 = args[0];
-                points.push(point(cursor.0, cursor.1, origin_x, origin_y));
-            }
-            'V' if !args.is_empty() => {
-                cursor.1 = args[0];
-                points.push(point(cursor.0, cursor.1, origin_x, origin_y));
-            }
-            'A' if args.len() >= 7 => {
-                cursor = (args[5], args[6]);
-                points.push(point(cursor.0, cursor.1, origin_x, origin_y));
-            }
-            'Z' => {
-                if let Some(first) = points.first().copied() {
-                    if points.last().copied() != Some(first) {
-                        points.push(first);
-                    }
+            Step::Close(start) => {
+                let start = point(start.0, start.1, origin_x, origin_y);
+                if points.last().copied() != Some(start) {
+                    points.push(start);
                 }
             }
-            _ => {}
         }
     }
-    points
-}
-
-fn command_tokens(path: &str) -> Vec<(char, Vec<f64>)> {
-    let mut commands = Vec::new();
-    let mut command = None;
-    let mut args = Vec::new();
-    for raw in path.replace(',', " ").split_whitespace() {
-        let mut chars = raw.chars();
-        if let Some(letter) = chars.next().filter(|ch| ch.is_ascii_alphabetic()) {
-            if chars.clone().next().is_none() || chars.clone().all(|ch| !ch.is_ascii_alphabetic()) {
-                if let Some(command) = command {
-                    commands.push((command, std::mem::take(&mut args)));
-                }
-                command = Some(letter.to_ascii_uppercase());
-                let rest = &raw[letter.len_utf8()..];
-                if !rest.is_empty() {
-                    if let Ok(value) = rest.parse::<f64>() {
-                        args.push(value);
-                    }
-                }
-                continue;
-            }
-        }
-        if let Ok(value) = raw.parse::<f64>() {
-            args.push(value);
-        }
-    }
-    if let Some(command) = command {
-        commands.push((command, args));
-    }
-    commands
+    Ok(points)
 }
 
 fn xy_list(text: &str, origin_x: f64, origin_y: f64) -> Vec<(f64, f64)> {
@@ -923,6 +897,66 @@ mod tests {
         // Canvas midpoint (5, -5) units becomes (1.27, 1.27) after the Y flip.
         assert!((arc.mid.0 - 1.27).abs() < 1e-3, "{:?}", arc.mid);
         assert!((arc.mid.1 - 1.27).abs() < 1e-3, "{:?}", arc.mid);
+    }
+
+    #[test]
+    fn a_relative_region_path_follows_the_cursor() {
+        let footprint = convert(
+            "C11",
+            &component(vec![
+                "PAD~RECT~4000~3000~4~4~1~~1~0~~0~id~0~~Y~0",
+                "SOLIDREGION~3~~m 4000 3000 l 10 0 v 10 h -10 z~solid~id~~~~0",
+            ]),
+        )
+        .unwrap();
+        let points = &footprint.polys[0].points;
+        let expected = [
+            (0.0, 0.0),
+            (2.54, 0.0),
+            (2.54, -2.54),
+            (0.0, -2.54),
+            (0.0, 0.0),
+        ];
+        assert_eq!(points.len(), expected.len(), "{points:?}");
+        for (got, want) in points.iter().zip(expected) {
+            assert!((got.0 - want.0).abs() < 1e-6, "{points:?}");
+            assert!((got.1 - want.1).abs() < 1e-6, "{points:?}");
+        }
+    }
+
+    #[test]
+    fn a_relative_arc_lands_where_its_absolute_form_does() {
+        let absolute = convert(
+            "C12",
+            &component(vec![
+                "PAD~RECT~4000~3000~4~4~1~~1~0~~0~id~0~~Y~0",
+                "ARC~1~3~~M 4000 3000 A 5 5 0 0 1 4010 3000~~id~0",
+            ]),
+        )
+        .unwrap();
+        let relative = convert(
+            "C12",
+            &component(vec![
+                "PAD~RECT~4000~3000~4~4~1~~1~0~~0~id~0~~Y~0",
+                "ARC~1~3~~M 4000 3000 a 5 5 0 0 1 10 0~~id~0",
+            ]),
+        )
+        .unwrap();
+        assert_eq!(absolute.arcs, relative.arcs);
+    }
+
+    #[test]
+    fn a_curve_in_a_region_is_an_error_not_a_silent_shape() {
+        let err = convert(
+            "C13",
+            &component(vec![
+                "PAD~RECT~4000~3000~4~4~1~~1~0~~0~id~0~~Y~0",
+                "SOLIDREGION~3~~M 4000 3000 C 4010 3000 4010 3010 4000 3010 Z~solid~id~~~~0",
+            ]),
+        )
+        .unwrap_err();
+        assert_eq!(err, EasyedaError::UnsupportedPath('C'));
+        assert!(err.to_string().contains("'C'"), "{err}");
     }
 
     #[test]

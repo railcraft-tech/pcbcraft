@@ -2,6 +2,7 @@
 
 mod arc;
 mod convert;
+mod path;
 mod place;
 
 pub use convert::{

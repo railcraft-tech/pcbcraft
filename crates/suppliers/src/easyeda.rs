@@ -81,12 +81,6 @@ fn interpret_component(text: &str) -> Result<CadDocument> {
     }
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(60))
-        .build()
-}
-
 fn get_text(url: &str) -> Result<Option<String>> {
     match request(url)?.map(|response| response.into_string()) {
         None => Ok(None),
@@ -107,14 +101,19 @@ fn get_bytes(url: &str) -> Result<Option<Vec<u8>>> {
 }
 
 fn request(url: &str) -> Result<Option<ureq::Response>> {
-    match agent()
-        .get(url)
-        .set("User-Agent", USER_AGENT)
-        .set("Accept", "application/json, text/javascript, */*; q=0.01")
-        .set("Referer", "https://easyeda.com/")
-        .set("Accept-Encoding", "identity")
-        .call()
-    {
+    let sent = crate::http::send_with_retry(
+        || {
+            crate::http::agent()
+                .get(url)
+                .timeout(Duration::from_secs(60))
+                .set("User-Agent", USER_AGENT)
+                .set("Accept", "application/json, text/javascript, */*; q=0.01")
+                .set("Referer", "https://easyeda.com/")
+                .set("Accept-Encoding", "identity")
+        },
+        None,
+    );
+    match sent.map_err(|err| *err) {
         Ok(response) => Ok(Some(response)),
         Err(ureq::Error::Status(404, _)) => Ok(None),
         Err(ureq::Error::Status(code, _)) => Err(anyhow!("EasyEDA request failed: HTTP {code}")),

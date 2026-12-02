@@ -1,16 +1,17 @@
-//! Geometria CPL taka jak w `fabrication.py` wtyczki kicad-jlcpcb-tools.
+//! CPL geometry as in the `fabrication.py` of the kicad-jlcpcb-tools plugin.
 //!
-//! KiCad w pliku pozycji zapisuje surowy kąt footprintu, także na spodzie,
-//! i oś Y skierowaną w górę. Wtyczka, zanim doda korektę z bazy, zamienia
-//! kąt spodu na `(180° − kąt) mod 360`. Ta sama liczba wychodzi z narzędzia,
-//! dla którego tabelę napisano (JLCKicadTools): tam korekta na spodzie jest
-//! odejmowana, a potem kąt przechodzi przez `(-kąt + 180) mod 360`.
+//! KiCad writes the raw footprint angle to the position file, on the bottom
+//! too, with the Y axis pointing up. Before adding the database correction,
+//! the plugin turns the bottom angle into `(180° − angle) mod 360`. The tool
+//! the table was written for (JLCKicadTools) gives the same number: there the
+//! bottom correction is subtracted, and the angle then goes through
+//! `(-angle + 180) mod 360`.
 //!
-//! Przesunięcie z reguły jest w układzie footprintu (Y w dół, tak jak
-//! współrzędne wewnętrzne KiCada w `reposition`). Do pliku pozycji trafia
-//! już po obrocie o kąt sprzed korekty i po odwróceniu osi Y.
+//! A rule's offset is in the footprint frame (Y down, like KiCad's internal
+//! coordinates in `reposition`). It reaches the position file rotated by the
+//! angle from before the correction, with the Y axis flipped.
 
-/// Różnica dwóch kątów w stopniach, w zakresie 0…180.
+/// Difference of two angles in degrees, in the range 0…180.
 pub(crate) fn angular_separation(a: f64, b: f64) -> f64 {
     let mut delta = (a - b).rem_euclid(360.0);
     if delta > 180.0 {
@@ -19,10 +20,10 @@ pub(crate) fn angular_separation(a: f64, b: f64) -> f64 {
     delta
 }
 
-/// Kąt zapisany do CPL.
+/// Angle written to the CPL.
 ///
-/// `correction == None` oznacza brak reguły. Wierzch zostaje wtedy przy kącie
-/// KiCada, razem ze znakiem. Spód zawsze dostaje odbicie.
+/// `correction == None` means no rule. The top then keeps KiCad's angle,
+/// sign included. The bottom is always mirrored.
 pub(crate) fn jlc_rotation(kicad_deg: f64, correction: Option<i64>, bottom: bool) -> f64 {
     let base = if bottom {
         (180.0 - kicad_deg).rem_euclid(360.0)
@@ -36,7 +37,7 @@ pub(crate) fn jlc_rotation(kicad_deg: f64, correction: Option<i64>, bottom: bool
     }
 }
 
-/// Przesunięcie `(ox, oy)` w mm z układu footprintu na deltę pliku pozycji.
+/// Offset `(ox, oy)` in mm, from the footprint frame to a position-file delta.
 pub(crate) fn position_delta(ox: f64, oy: f64, kicad_deg: f64, bottom: bool) -> (f64, f64) {
     let theta = if bottom {
         (180.0 - kicad_deg).rem_euclid(360.0)

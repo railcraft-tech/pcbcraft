@@ -31,10 +31,9 @@ pub fn passive_kind(reference: &str) -> Option<Kind> {
         (Kind::Resistor, rest)
     } else if let Some(rest) = reference.strip_prefix('C') {
         (Kind::Capacitor, rest)
-    } else if let Some(rest) = reference.strip_prefix('L') {
-        (Kind::Inductor, rest)
     } else {
-        return None;
+        let rest = reference.strip_prefix('L')?;
+        (Kind::Inductor, rest)
     };
     if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
         Some(kind)

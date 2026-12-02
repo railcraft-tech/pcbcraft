@@ -28,6 +28,9 @@ pub struct FabProfile {
     pub hole_to_copper: Option<HoleCopper>,
     #[serde(default)]
     pub copper_to_edge_mm: Option<f64>,
+    /// Copper to a V-scored edge, which needs more room than a routed one.
+    #[serde(default)]
+    pub copper_to_vcut_mm: Option<f64>,
     #[serde(default)]
     pub mask: Vec<MaskBand>,
     #[serde(default)]
@@ -36,8 +39,14 @@ pub struct FabProfile {
     pub silk: Option<SilkLimits>,
     #[serde(default)]
     pub plated_slot_mm: Option<f64>,
+    /// Plated slot width on boards with three or more copper layers.
+    #[serde(default)]
+    pub plated_slot_multilayer_mm: Option<f64>,
     #[serde(default)]
     pub npth_slot_mm: Option<f64>,
+    /// Smallest drill on a one-layer board, where every hole is non-plated.
+    #[serde(default)]
+    pub single_layer_drill_mm: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -148,6 +157,10 @@ pub struct Limits {
     pub mask: String,
     pub track_width_mm: f64,
     pub track_space_mm: f64,
+    /// Inner-layer copper step. Equals `outer_oz` on one- and two-layer boards.
+    pub inner_oz: f64,
+    pub inner_track_width_mm: f64,
+    pub inner_track_space_mm: f64,
     pub annular_fail_mm: Option<f64>,
     pub annular_warn_mm: Option<f64>,
     pub via_drill_fail_mm: Option<f64>,
@@ -165,6 +178,7 @@ pub struct Limits {
     pub pth_hole_copper_outer_warn_mm: Option<f64>,
     pub pth_hole_copper_inner_mm: Option<f64>,
     pub copper_to_edge_mm: Option<f64>,
+    pub copper_to_vcut_mm: Option<f64>,
     pub mask_bridge_mm: Option<f64>,
     pub mask_to_copper_mm: Option<f64>,
     pub smd_pad_spacing_mm: Option<f64>,
@@ -244,32 +258,45 @@ impl FabProfile {
     }
 }
 
-/// `outer_mm` is the thicker of the two outer copper layers.
+/// `outer_mm` is the thicker of the two outer copper layers. Inner layers
+/// use the lightest published step; see [`limits_with_inner`].
 pub fn limits(
     profile: &FabProfile,
     copper_layers: u32,
     outer_mm: f64,
     mask: &str,
 ) -> Result<Limits> {
+    limits_with_inner(profile, copper_layers, outer_mm, None, mask)
+}
+
+/// Like [`limits`], with the inner copper thickness. `None` picks the lightest
+/// inner step the profile publishes for this layer count.
+pub fn limits_with_inner(
+    profile: &FabProfile,
+    copper_layers: u32,
+    outer_mm: f64,
+    inner_mm: Option<f64>,
+    mask: &str,
+) -> Result<Limits> {
     profile.check()?;
     let layers = copper_layers.max(1);
     let measured = outer_mm / OZ_MM;
-    let track_rows: Vec<&TrackBand> = profile
-        .tracks
-        .iter()
-        .filter(|row| covers(row.min_layers, row.max_layers, layers))
-        .collect();
-    if track_rows.is_empty() {
-        bail!("no track limit for {layers} layers");
-    }
-    let track_oz = snap_up(
-        measured,
-        &track_rows.iter().map(|row| row.min_oz).collect::<Vec<_>>(),
-    );
-    let track = track_rows
-        .into_iter()
-        .find(|row| (row.min_oz - track_oz).abs() < 1e-6)
-        .context("track row")?;
+    let (track_oz, track) = track_row(profile, layers, measured)?;
+    let (inner_oz, inner) = if layers >= 3 {
+        track_row(profile, layers, inner_mm.map_or(0.0, |mm| mm / OZ_MM))?
+    } else {
+        (track_oz, track)
+    };
+    let single = layers == 1;
+    let single_drill = profile.single_layer_drill_mm.filter(|_| single);
+    let raise = |value: Option<f64>| match (value, single_drill) {
+        (Some(value), Some(floor)) => Some(value.max(floor)),
+        (value, _) => value,
+    };
+    let below_fail = |warn: Option<f64>, fail: Option<f64>| {
+        warn.filter(|warn| fail.is_none_or(|fail| *warn > fail + 1e-9))
+    };
+    let via_drill_fail = raise(profile.via.as_ref().map(|via| via.drill_fail_mm));
 
     let annular = pick_oz(
         &profile.annular,
@@ -294,13 +321,19 @@ pub fn limits(
         mask: mask.to_string(),
         track_width_mm: track.width_mm,
         track_space_mm: track.space_mm,
+        inner_oz,
+        inner_track_width_mm: inner.width_mm,
+        inner_track_space_mm: inner.space_mm,
         annular_fail_mm: annular.map(|row| row.fail_mm),
         annular_warn_mm: annular.and_then(|row| row.warn_mm),
-        via_drill_fail_mm: profile.via.as_ref().map(|via| via.drill_fail_mm),
-        via_drill_warn_mm: profile.via.as_ref().and_then(|via| via.drill_warn_mm),
+        via_drill_fail_mm: via_drill_fail,
+        via_drill_warn_mm: below_fail(
+            profile.via.as_ref().and_then(|via| via.drill_warn_mm),
+            via_drill_fail,
+        ),
         via_extra_fail_mm: profile.via.as_ref().map(|via| via.extra_fail_mm),
         via_extra_warn_mm: profile.via.as_ref().and_then(|via| via.extra_warn_mm),
-        pth_drill_fail_mm: profile.pth.as_ref().map(|pth| pth.drill_fail_mm),
+        pth_drill_fail_mm: raise(profile.pth.as_ref().map(|pth| pth.drill_fail_mm)),
         npth_drill_fail_mm: profile.npth.as_ref().map(|npth| npth.drill_fail_mm),
         npth_annular_warn_mm: profile.npth.as_ref().and_then(|npth| npth.annular_warn_mm),
         via_hole_spacing_mm: profile.hole_spacing.as_ref().map(|hole| hole.via_mm),
@@ -320,6 +353,7 @@ pub fn limits(
             .as_ref()
             .map(|hole| hole.pth_inner_mm),
         copper_to_edge_mm: profile.copper_to_edge_mm,
+        copper_to_vcut_mm: profile.copper_to_vcut_mm,
         mask_bridge_mm: mask_row.map(|row| row.bridge_mm),
         mask_to_copper_mm: mask_row.and_then(|row| row.to_copper_mm),
         smd_pad_spacing_mm: smd
@@ -329,9 +363,33 @@ pub fn limits(
         silk_stroke_mm: profile.silk.as_ref().map(|silk| silk.stroke_mm),
         silk_height_mm: profile.silk.as_ref().map(|silk| silk.height_mm),
         silk_to_pad_mm: profile.silk.as_ref().and_then(|silk| silk.to_pad_mm),
-        plated_slot_mm: profile.plated_slot_mm,
+        plated_slot_mm: if layers >= 3 {
+            profile.plated_slot_multilayer_mm.or(profile.plated_slot_mm)
+        } else {
+            profile.plated_slot_mm
+        },
         npth_slot_mm: profile.npth_slot_mm,
     })
+}
+
+fn track_row(profile: &FabProfile, layers: u32, measured_oz: f64) -> Result<(f64, &TrackBand)> {
+    let rows: Vec<&TrackBand> = profile
+        .tracks
+        .iter()
+        .filter(|row| covers(row.min_layers, row.max_layers, layers))
+        .collect();
+    if rows.is_empty() {
+        bail!("no track limit for {layers} layers");
+    }
+    let oz = snap_up(
+        measured_oz,
+        &rows.iter().map(|row| row.min_oz).collect::<Vec<_>>(),
+    );
+    let row = rows
+        .into_iter()
+        .find(|row| (row.min_oz - oz).abs() < 1e-6)
+        .context("track row")?;
+    Ok((oz, row))
 }
 
 fn covers(min_layers: u32, max_layers: Option<u32>, layers: u32) -> bool {
@@ -342,13 +400,13 @@ fn under(max_oz: Option<f64>, oz: f64) -> bool {
     max_oz.is_none_or(|max| oz < max - 1e-6)
 }
 
-fn pick_oz<'a, T>(
-    rows: &'a [T],
+fn pick_oz<T>(
+    rows: &[T],
     layers: u32,
     measured_oz: f64,
     layers_of: impl Fn(&T) -> (u32, Option<u32>),
     min_oz_of: impl Fn(&T) -> f64,
-) -> Option<&'a T> {
+) -> Option<&T> {
     let matched: Vec<&T> = rows
         .iter()
         .filter(|row| {
@@ -392,10 +450,13 @@ struct BuiltIn {
     hole_spacing: HoleSpacing,
     hole_to_copper: HoleCopper,
     copper_to_edge: f64,
+    copper_to_vcut: Option<f64>,
     smd: &'static [SmdBand],
     silk: SilkLimits,
     plated_slot: f64,
+    plated_slot_multilayer: Option<f64>,
     npth_slot: f64,
+    single_layer_drill: Option<f64>,
 }
 
 const JLCPCB_COLORS: &[&str] = &["green", "red", "yellow", "blue", "purple"];
@@ -510,6 +571,7 @@ const JLCPCB: BuiltIn = BuiltIn {
         pth_inner_mm: 0.30,
     },
     copper_to_edge: 0.20,
+    copper_to_vcut: Some(0.40),
     smd: &[
         SmdBand {
             max_oz: Some(2.0),
@@ -528,7 +590,9 @@ const JLCPCB: BuiltIn = BuiltIn {
         to_pad_mm: Some(0.15),
     },
     plated_slot: 0.50,
+    plated_slot_multilayer: Some(0.35),
     npth_slot: 1.0,
+    single_layer_drill: Some(0.30),
 };
 
 const PCBWAY: BuiltIn = BuiltIn {
@@ -595,6 +659,7 @@ const PCBWAY: BuiltIn = BuiltIn {
         pth_inner_mm: 0.15,
     },
     copper_to_edge: 0.20,
+    copper_to_vcut: None,
     smd: &[],
     silk: SilkLimits {
         stroke_mm: 0.15,
@@ -602,7 +667,9 @@ const PCBWAY: BuiltIn = BuiltIn {
         to_pad_mm: None,
     },
     plated_slot: 0.50,
+    plated_slot_multilayer: None,
     npth_slot: 0.80,
+    single_layer_drill: None,
 };
 
 fn jlcpcb_mask() -> Vec<MaskBand> {
@@ -668,11 +735,14 @@ fn profile(built: BuiltIn) -> FabProfile {
         hole_spacing: Some(built.hole_spacing),
         hole_to_copper: Some(built.hole_to_copper),
         copper_to_edge_mm: Some(built.copper_to_edge),
+        copper_to_vcut_mm: built.copper_to_vcut,
         mask: Vec::new(),
         smd: built.smd.to_vec(),
         silk: Some(built.silk),
         plated_slot_mm: Some(built.plated_slot),
+        plated_slot_multilayer_mm: built.plated_slot_multilayer,
         npth_slot_mm: Some(built.npth_slot),
+        single_layer_drill_mm: built.single_layer_drill,
     };
     profile.mask = if built.name == "jlcpcb" {
         jlcpcb_mask()
@@ -721,6 +791,59 @@ mod tests {
         let row = limits(&jlcpcb(), 2, 0.036, "green").unwrap();
         near(row.outer_oz, 1.0);
         near(row.track_width_mm, 0.10);
+    }
+
+    #[test]
+    fn inner_copper_weight_picks_the_inner_track_row() {
+        let profile = jlcpcb();
+        let light = limits(&profile, 4, 0.035, "green").unwrap();
+        near(light.inner_track_space_mm, 0.09);
+        near(light.inner_oz, 1.0);
+        let heavy = limits_with_inner(&profile, 4, 0.035, Some(0.070), "green").unwrap();
+        near(heavy.track_space_mm, 0.09);
+        near(heavy.inner_oz, 2.0);
+        near(heavy.inner_track_width_mm, 0.15);
+        near(heavy.inner_track_space_mm, 0.15);
+        let two = limits_with_inner(&profile, 2, 0.035, Some(0.070), "green").unwrap();
+        near(two.inner_track_space_mm, two.track_space_mm);
+    }
+
+    #[test]
+    fn multilayer_plated_slots_may_be_narrower_than_two_layer_ones() {
+        let profile = jlcpcb();
+        near(
+            limits(&profile, 2, 0.035, "green")
+                .unwrap()
+                .plated_slot_mm
+                .unwrap(),
+            0.50,
+        );
+        near(
+            limits(&profile, 4, 0.035, "green")
+                .unwrap()
+                .plated_slot_mm
+                .unwrap(),
+            0.35,
+        );
+        near(
+            limits(&profile, 2, 0.035, "green")
+                .unwrap()
+                .copper_to_vcut_mm
+                .unwrap(),
+            0.40,
+        );
+    }
+
+    #[test]
+    fn a_one_layer_board_drills_at_least_0_3_mm() {
+        let one = limits(&jlcpcb(), 1, 0.035, "green").unwrap();
+        near(one.pth_drill_fail_mm.unwrap(), 0.30);
+        near(one.via_drill_fail_mm.unwrap(), 0.30);
+        assert!(one.via_drill_warn_mm.is_none());
+        near(one.min_drill_mm().unwrap(), 0.30);
+        let two = limits(&jlcpcb(), 2, 0.035, "green").unwrap();
+        near(two.pth_drill_fail_mm.unwrap(), 0.15);
+        near(two.via_drill_warn_mm.unwrap(), 0.20);
     }
 
     #[test]

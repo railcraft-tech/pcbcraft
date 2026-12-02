@@ -1,0 +1,37 @@
+# RoutingAngles
+
+[Tests](../tests.md)
+
+A routed bend is the turn away from a straight line where two tracks of the same net meet on the same layer. A straight run is 0°. A 45° corner is 45°. A right angle is 90°. Folding back is 180°.
+
+Comparisons allow 0.5°, so a corner that lands just past 45° or 90° stays in that band.
+
+- From `min` through `max`: pass. The defaults are `0deg` and `45deg`.
+- Above `max`, up to `minError`: warning. The default is `90deg`, so a right angle warns.
+- Above `minError`: fail.
+
+An arc track is a smooth turn and passes whatever its sweep when its radius is at least `arcMinRadius`. Without `arcMinRadius`, it needs twice its own track width, or 0.5 mm when the file gives no width. A tighter arc is one bend of its own sweep. Where an arc meets a segment, that joint counts only when the tangent does not continue the segment. A via, a pad, and a zone fill are not bends. Tracks on different layers do not meet. A via does let the search for the symbols at the two ends change layer.
+
+`pcbcraft tests init type RoutingAngles angles` writes the file and adds it to `quick` and `pcb`. `tests init defaults` does not create it.
+
+```json
+{
+  "type": "RoutingAngles",
+  "spec": {
+    "project": "../../board.kicad_pro",
+    "min": "0deg",
+    "max": "45deg",
+    "minError": "90deg",
+    "arcMinRadius": "0.5mm",
+    "nets": {
+      "GND": { "max": "90deg", "minError": "120deg" }
+    }
+  }
+}
+```
+
+`min`, `max`, `minError`, and `arcMinRadius` may be omitted. A bare number of degrees is accepted, and so is `45°`. `arcMinRadius` is millimetres, a bare number or with `mm`. `nets` maps a net name to its own `min`, `max`, `minError`, and `arcMinRadius`. A field left out of a net uses the value from the top of the spec.
+
+One subtest per net that has a bend outside the pass band. The name is only the net, `RoutingAngles.GND`, so a skip is `RoutingAngles.GND`. The line's status is the worst bend on that net. Each such bend is one detail line: the angle, the layer, the corner in millimetres, and the symbols reached by walking the copper both ways, including through a via. `90deg F.Cu at 12.70 8.40 R1 U3`. An end with no symbol is `(none)`.
+
+A net whose bends all pass has no line. When nothing is worth reporting, the file is one passing line and the report gives the number of bends. A board with no bends passes.

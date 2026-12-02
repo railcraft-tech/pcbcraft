@@ -16,11 +16,66 @@ pub struct Line {
     pub assertions: usize,
 }
 
+/// The more severe of two statuses: Failed beats Warning beats Passed.
+/// Skipped only survives when both sides are skipped.
+pub fn worse(left: TestStatus, right: TestStatus) -> TestStatus {
+    match (left, right) {
+        (TestStatus::Failed, _) | (_, TestStatus::Failed) => TestStatus::Failed,
+        (TestStatus::Warning, _) | (_, TestStatus::Warning) => TestStatus::Warning,
+        (TestStatus::Skipped, TestStatus::Skipped) => TestStatus::Skipped,
+        _ => TestStatus::Passed,
+    }
+}
+
+impl Line {
+    /// A passing subtest with optional detail lines.
+    pub fn passed(name: &str, details: Vec<String>) -> Self {
+        Self {
+            name: name.into(),
+            subtest: true,
+            status: TestStatus::Passed,
+            details,
+            assertions: 1,
+        }
+    }
+
+    /// A subtest built from `(status, text)` findings: the status is the worst
+    /// finding, and at most `cap` detail lines are kept, followed by
+    /// "N more" when some were dropped.
+    pub fn from_findings(name: &str, findings: Vec<(TestStatus, String)>, cap: usize) -> Self {
+        let status = findings
+            .iter()
+            .fold(TestStatus::Passed, |acc, (status, _)| worse(acc, *status));
+        let assertions = 1 + findings.len();
+        let details = cap_details(findings.into_iter().map(|(_, text)| text).collect(), cap);
+        Self {
+            name: name.into(),
+            subtest: true,
+            status,
+            details,
+            assertions,
+        }
+    }
+}
+
+/// Keeps the first `cap` details and appends "N more" for the rest.
+pub fn cap_details(mut details: Vec<String>, cap: usize) -> Vec<String> {
+    if details.len() > cap {
+        let extra = details.len() - cap;
+        details.truncate(cap);
+        details.push(format!("{extra} more"));
+    }
+    details
+}
+
+/// The deferred work of one [`Job`].
+pub type JobRun = Box<dyn FnOnce(&TestContext<'_>) -> Result<Line>>;
+
 /// One line of a test file. `run` does the slow work when the scheduler asks.
 pub struct Job {
     pub label: String,
     pub subtest: bool,
-    pub run: Box<dyn FnOnce(&TestContext<'_>) -> Result<Line>>,
+    pub run: JobRun,
 }
 
 pub trait ValidatorInterface: Sync {
@@ -76,13 +131,20 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
         CatalogValue, Divider, ParallelPassives, ResistorPower, SeriesPassives, TimeConstant,
         VoltageRating,
     };
+    use super::emc::EMCValidator;
+    use super::enumeration::Enumeration;
     use super::erc::ErcValidator;
     use super::jlcpcb_dfm::JLCPCBDFM;
+    use super::net_names::NetNames;
+    use super::routing_angles::RoutingAngles;
     static ALL: &[&dyn ValidatorInterface] = &[
         &ErcValidator,
         &DrcValidator,
         &JLCPCBDFM,
+        &RoutingAngles,
         &Attributes,
+        &Enumeration,
+        &NetNames,
         &PartAvailability,
         &CatalogValue,
         &ResistorPower,
@@ -91,6 +153,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
         &TimeConstant,
         &ParallelPassives,
         &SeriesPassives,
+        &EMCValidator,
     ];
     ALL
 }

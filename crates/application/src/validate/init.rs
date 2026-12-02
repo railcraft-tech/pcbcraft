@@ -21,8 +21,21 @@ pub fn scaffold_body(validator: &str, project: &str) -> Option<String> {
             "rails": [],
             "allowOverhang": []
         }),
-        "ERCValidator" | "DRCValidator" | "Attributes" | "CatalogValue" | "TimeConstant"
-        | "ParallelPassives" | "SeriesPassives" => json!({ "project": project }),
+        "RoutingAngles" => json!({
+            "project": project,
+            "min": "0deg",
+            "max": "45deg",
+            "minError": "90deg",
+            "nets": {}
+        }),
+        "EMCValidator" => json!({
+            "project": project,
+            "checks": super::emc::scaffold_checks()
+        }),
+        "ERCValidator" | "DRCValidator" | "Attributes" | "Enumeration" | "NetNames"
+        | "CatalogValue" | "TimeConstant" | "ParallelPassives" | "SeriesPassives" => {
+            json!({ "project": project })
+        }
         _ => return None,
     };
     let value = json!({
@@ -179,6 +192,14 @@ mod tests {
         assert!(write_scaffold(&dir, "other.kicad_pro").unwrap().is_empty());
         assert_eq!(project_field(&erc).as_deref(), Some(project));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enumeration_scaffold_is_only_the_project() {
+        let text = scaffold_body("Enumeration", "board.kicad_pro").unwrap();
+        assert!(text.contains("Enumeration"));
+        assert!(text.contains("board.kicad_pro"));
+        assert!(!text.contains("rails"));
     }
 
     #[test]

@@ -1,0 +1,270 @@
+//! Copper-to-copper spacing and copper to the board edge.
+
+use std::collections::{HashMap, HashSet};
+
+use pcbcraft_domain::geometry::{
+    boundary_gap, boundary_segments, contains, filled_separation, outline_window, segment_distance,
+    window_gap, BoardGeometry, PadForm, Point, Shape, Source,
+};
+
+use super::{is_outer, line_from_sites, pair_name, same_pad, shape_name, Band};
+use super::{CONTACT, SEARCH};
+use crate::validate::spatial::{cells, interior, segment_window, span, Grid};
+use crate::validate::validator::Line;
+
+/// Zones wider than this are compared edge by edge instead of through the cells.
+const LARGE_ZONE_MM: f64 = 8.0;
+
+pub(super) struct Hit {
+    pub distance: f64,
+    pub label: String,
+    pub same_net: bool,
+    pub smd_to_smd: bool,
+    pub smd_to_track: bool,
+    pub inner: bool,
+    /// Copper gap minus the solder-mask expansion of each pad. Tracks expand by 0.
+    pub mask_gap: f64,
+}
+
+/// Copper shapes in a 1 mm grid, built once per report. Copper graphics are
+/// indexed for the hole checks but take no part in the spacing hits.
+pub(super) struct Copper<'a> {
+    pub items: Vec<&'a Shape>,
+    pub grid: Grid,
+}
+
+impl<'a> Copper<'a> {
+    pub fn new(board: &'a BoardGeometry) -> Self {
+        let items: Vec<&Shape> = board
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(
+                    shape.source,
+                    Source::Track | Source::Pad | Source::Via | Source::Zone | Source::Graphic
+                ) && shape.layer.ends_with(".Cu")
+            })
+            .collect();
+        let grid = Grid::new(items.iter().map(|shape| {
+            let window = outline_window(&shape.occupied);
+            let side = window.width().max(window.height());
+            (window, shape.source == Source::Zone && side > LARGE_ZONE_MM)
+        }));
+        Self { items, grid }
+    }
+
+    fn spaced(&self, index: usize) -> bool {
+        self.items[index].source != Source::Graphic
+    }
+
+    pub fn hits(&self) -> Vec<Hit> {
+        let mut hits = Vec::new();
+        for index in 0..self.items.len() {
+            if self.grid.is_large(index) || !self.spaced(index) {
+                continue;
+            }
+            for other in self.grid.near_small(self.grid.window(index), SEARCH) {
+                if other > index && self.spaced(other) {
+                    self.consider(index, other, &mut hits);
+                }
+            }
+        }
+        for &zone in self.grid.large_items() {
+            let edges = ZoneEdges::new(self.items[zone]);
+            for index in 0..self.items.len() {
+                let shape = self.items[index];
+                if index == zone
+                    || !self.spaced(index)
+                    || (self.grid.is_large(index) && index < zone)
+                    || shape.layer != self.items[zone].layer
+                    || same_pad(shape, self.items[zone])
+                    || window_gap(self.grid.window(zone), self.grid.window(index)) > SEARCH
+                {
+                    continue;
+                }
+                let (distance, at) = edges.gap(self.items[zone], shape);
+                if distance > SEARCH {
+                    continue;
+                }
+                hits.push(hit(self.items[zone], shape, distance, at));
+            }
+        }
+        hits.retain(|hit| hit.distance >= CONTACT || !hit.same_net);
+        hits
+    }
+
+    fn consider(&self, left: usize, right: usize, hits: &mut Vec<Hit>) {
+        let a = self.items[left];
+        let b = self.items[right];
+        if a.layer != b.layer || same_pad(a, b) {
+            return;
+        }
+        if window_gap(self.grid.window(left), self.grid.window(right)) > SEARCH {
+            return;
+        }
+        let gap = filled_separation(&a.occupied, &b.occupied);
+        if gap.distance > SEARCH {
+            return;
+        }
+        hits.push(hit(a, b, gap.distance, gap.at));
+    }
+}
+
+/// Boundary segments of one large zone, bucketed by cell.
+struct ZoneEdges {
+    cells: HashMap<(i32, i32), Vec<(Point, Point)>>,
+}
+
+impl ZoneEdges {
+    fn new(zone: &Shape) -> Self {
+        let mut cells_of: HashMap<(i32, i32), Vec<(Point, Point)>> = HashMap::new();
+        for (start, end) in boundary_segments(&zone.occupied) {
+            for cell in cells(segment_window(start, end), 0.0) {
+                cells_of.entry(cell).or_default().push((start, end));
+            }
+        }
+        Self { cells: cells_of }
+    }
+
+    /// Edge-to-edge gap from the zone to `other`. A shape whose inside lies in
+    /// the other's copper overlaps it, which reads as 0.
+    fn gap(&self, zone: &Shape, other: &Shape) -> (f64, Point) {
+        let mut best = f64::INFINITY;
+        let mut at = interior(&other.occupied);
+        for (start, end) in boundary_segments(&other.occupied) {
+            for cell in cells(segment_window(start, end), SEARCH) {
+                let Some(edges) = self.cells.get(&cell) else {
+                    continue;
+                };
+                for (zone_start, zone_end) in edges {
+                    let (gap, mid) = segment_distance(start, end, *zone_start, *zone_end);
+                    if gap < best {
+                        best = gap;
+                        at = mid;
+                    }
+                }
+            }
+        }
+        let inside = contains(&zone.occupied, interior(&other.occupied))
+            || contains(&other.occupied, interior(&zone.occupied));
+        if inside && best > CONTACT {
+            (0.0, at)
+        } else {
+            (best, at)
+        }
+    }
+}
+
+fn hit(a: &Shape, b: &Shape, distance: f64, at: Point) -> Hit {
+    let same_net = a.net.is_some() && a.net == b.net;
+    let smd = |shape: &Shape| shape.pad_form == Some(PadForm::Smd) && shape.source == Source::Pad;
+    let trackish =
+        |shape: &Shape| matches!(shape.source, Source::Track | Source::Via | Source::Zone);
+    let expansion = |shape: &Shape| {
+        if shape.pad_form == Some(PadForm::Smd) {
+            shape.mask_expansion_mm
+        } else {
+            0.0
+        }
+    };
+    Hit {
+        distance,
+        label: format!(
+            "{} {} {:.3} mm at {:.2},{:.2}",
+            pair_name(a, b),
+            a.layer,
+            distance,
+            at.x,
+            at.y
+        ),
+        same_net,
+        smd_to_smd: smd(a) && smd(b),
+        smd_to_track: (smd(a) && trackish(b)) || (smd(b) && trackish(a)),
+        inner: !is_outer(&a.layer),
+        mask_gap: (distance - expansion(a) - expansion(b)).max(0.0),
+    }
+}
+
+pub(super) fn clearance_line(
+    name: &str,
+    hits: &[Hit],
+    keep: impl Fn(&Hit) -> bool,
+    distance_of: impl Fn(&Hit) -> f64,
+    band_of: impl Fn(&Hit) -> Band,
+) -> Line {
+    let sites = hits
+        .iter()
+        .filter(|hit| keep(hit))
+        .filter_map(|hit| band_of(hit).site(distance_of(hit), || hit.label.clone()))
+        .collect();
+    line_from_sites(name, sites)
+}
+
+/// Every copper shape against every closed board outline. Pads cut by the
+/// edge on purpose (castellations) are left to their own check.
+pub(super) fn copper_edge_line(
+    board: &BoardGeometry,
+    outer: Option<&Shape>,
+    castellated: &HashSet<(String, String)>,
+    band: Band,
+) -> Line {
+    let edges: Vec<&Shape> = board
+        .shapes
+        .iter()
+        .filter(|shape| shape.source == Source::Edge && shape.inset)
+        .collect();
+    let mut sites = Vec::new();
+    if let Some(outer) = outer {
+        for shape in &board.shapes {
+            if !shape.layer.ends_with(".Cu") || castellated_pad(shape, castellated) {
+                continue;
+            }
+            let point = interior(&shape.occupied);
+            if !contains(&outer.occupied, point) {
+                sites.extend(band.site(0.0, || {
+                    format!(
+                        "{} crosses the board edge at {:.2},{:.2}",
+                        shape_name(shape),
+                        point.x,
+                        point.y
+                    )
+                }));
+                continue;
+            }
+            for edge in &edges {
+                let gap = boundary_gap(&shape.occupied, &edge.occupied);
+                sites.extend(band.site(gap.distance, || {
+                    format!(
+                        "{} {:.3} mm from the edge at {:.2},{:.2}",
+                        shape_name(shape),
+                        gap.distance,
+                        gap.at.x,
+                        gap.at.y
+                    )
+                }));
+            }
+        }
+    }
+    line_from_sites("copper-to-edge", sites)
+}
+
+fn castellated_pad(shape: &Shape, castellated: &HashSet<(String, String)>) -> bool {
+    if shape.source != Source::Pad || castellated.is_empty() {
+        return false;
+    }
+    match (&shape.reference, &shape.pad) {
+        (Some(reference), Some(pad)) => castellated.contains(&(reference.clone(), pad.clone())),
+        _ => false,
+    }
+}
+
+/// Largest closed outline: the board itself rather than a cutout.
+pub(super) fn outer_edge(board: &BoardGeometry) -> Option<&Shape> {
+    board
+        .shapes
+        .iter()
+        .filter(|shape| shape.source == Source::Edge && shape.inset)
+        .max_by(|left, right| {
+            span(outline_window(&left.occupied)).total_cmp(&span(outline_window(&right.occupied)))
+        })
+}

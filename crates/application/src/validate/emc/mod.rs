@@ -1,0 +1,447 @@
+//! Geometric EMC risk screen. Thresholds follow the usual layout rules
+//! (decoupling distance, ground fill, edge clearance, λ/20 stitching).
+//! Harmonic limits are compared only with numbers the spec supplies.
+
+mod board_edge;
+mod cavity;
+mod classify;
+mod clock_routing;
+mod crosstalk;
+mod decoupling;
+mod diff_pair_skew;
+mod esd_path;
+mod ground_plane;
+mod harmonic_limits;
+mod inductor_leakage;
+mod io_filtering;
+mod model;
+mod nets;
+mod return_path;
+mod stackup;
+mod switching_copper;
+mod via_stitching;
+
+#[cfg(test)]
+mod test_support;
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
+use pcbcraft_domain::geometry::BoardGeometry;
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+use super::scheduler::TestContext;
+use super::validator::{spec_schema, Job, Line, ValidatorInterface};
+use crate::ports::TestStatus;
+use model::Model;
+
+const DETAIL_CAP: usize = 12;
+
+/// One registered check. `run` parses the check's settings and measures the board.
+struct CheckDef {
+    name: &'static str,
+    default_enabled: bool,
+    schema: fn() -> Value,
+    run: fn(&Model<'_>, &Value) -> Result<Line>,
+}
+
+const CHECKS: &[CheckDef] = &[
+    CheckDef {
+        name: "ground-plane",
+        default_enabled: true,
+        schema: ground_plane::schema,
+        run: |model, settings| Ok(ground_plane::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "decoupling",
+        default_enabled: true,
+        schema: decoupling::schema,
+        run: |model, settings| Ok(decoupling::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "io-filtering",
+        default_enabled: true,
+        schema: io_filtering::schema,
+        run: |model, settings| Ok(io_filtering::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "switching-copper",
+        default_enabled: true,
+        schema: switching_copper::schema,
+        run: |model, settings| Ok(switching_copper::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "clock-routing",
+        default_enabled: true,
+        schema: clock_routing::schema,
+        run: |model, settings| Ok(clock_routing::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "via-stitching",
+        default_enabled: true,
+        schema: via_stitching::schema,
+        run: |model, settings| Ok(via_stitching::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "board-edge",
+        default_enabled: true,
+        schema: board_edge::schema,
+        run: |model, settings| Ok(board_edge::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "return-path",
+        default_enabled: true,
+        schema: return_path::schema,
+        run: |model, settings| Ok(return_path::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "crosstalk",
+        default_enabled: true,
+        schema: crosstalk::schema,
+        run: |model, settings| Ok(crosstalk::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "esd-path",
+        default_enabled: true,
+        schema: esd_path::schema,
+        run: |model, settings| Ok(esd_path::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "inductor-leakage",
+        default_enabled: true,
+        schema: inductor_leakage::schema,
+        run: |model, settings| Ok(inductor_leakage::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "diff-pair-skew",
+        default_enabled: true,
+        schema: diff_pair_skew::schema,
+        run: |model, settings| Ok(diff_pair_skew::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "stackup",
+        default_enabled: true,
+        schema: stackup::schema,
+        run: |model, settings| Ok(stackup::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "cavity-resonance",
+        default_enabled: true,
+        schema: cavity::schema,
+        run: |model, settings| Ok(cavity::run(model, &parse(settings)?)),
+    },
+    CheckDef {
+        name: "harmonic-limits",
+        default_enabled: false,
+        schema: harmonic_limits::schema,
+        run: |_, settings| Ok(harmonic_limits::run(&parse(settings)?)),
+    },
+];
+
+/// Settings for one check. A missing `settings` block means every default.
+fn parse<T: DeserializeOwned>(settings: &Value) -> Result<T> {
+    let settings = if settings.is_null() {
+        Value::Object(Map::new())
+    } else {
+        settings.clone()
+    };
+    Ok(serde_json::from_value(settings)?)
+}
+
+pub struct EMCValidator;
+
+#[derive(Debug, Deserialize)]
+struct Spec {
+    project: String,
+    #[serde(default)]
+    checks: BTreeMap<String, CheckConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckConfig {
+    #[serde(default = "enabled_on")]
+    enabled: bool,
+    #[serde(default)]
+    settings: Value,
+}
+
+fn enabled_on() -> bool {
+    true
+}
+
+pub fn scaffold_checks() -> Value {
+    let mut checks = Map::new();
+    for check in CHECKS {
+        checks.insert(
+            check.name.to_string(),
+            json!({
+                "enabled": check.default_enabled,
+                "settings": {}
+            }),
+        );
+    }
+    Value::Object(checks)
+}
+
+/// `values` maps a reference to its schematic Value; capacitor values feed the
+/// decoupling check. An empty map skips the value-based part of that check.
+pub fn evaluate(
+    board: &BoardGeometry,
+    values: &HashMap<String, String>,
+    spec: &Value,
+) -> Result<Vec<Line>> {
+    let spec: Spec = serde_json::from_value(spec.clone()).context("spec EMCValidator")?;
+    for name in spec.checks.keys() {
+        if !CHECKS.iter().any(|check| check.name == name) {
+            bail!("unknown EMC check '{name}'");
+        }
+    }
+    let model = Model::new(board, values);
+    let mut lines = Vec::with_capacity(CHECKS.len());
+    for check in CHECKS {
+        let (enabled, settings) = match spec.checks.get(check.name) {
+            Some(config) => (config.enabled, &config.settings),
+            None => (check.default_enabled, &Value::Null),
+        };
+        if !enabled {
+            lines.push(skipped(check.name));
+            continue;
+        }
+        let line =
+            (check.run)(&model, settings).with_context(|| format!("{} settings", check.name))?;
+        lines.push(line);
+    }
+    Ok(lines)
+}
+
+impl ValidatorInterface for EMCValidator {
+    fn type_name(&self) -> &'static str {
+        "EMCValidator"
+    }
+
+    fn schema(&self) -> Value {
+        let mut checks = Map::new();
+        for check in CHECKS {
+            checks.insert(
+                check.name.to_string(),
+                json!({
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "enabled": { "type": "boolean" },
+                        "settings": (check.schema)()
+                    }
+                }),
+            );
+        }
+        spec_schema(
+            json!({
+                "project": { "type": "string", "minLength": 1 },
+                "checks": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": Value::Object(checks)
+                }
+            }),
+            &["project"],
+        )
+    }
+
+    fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
+        let parsed: Spec = serde_json::from_value(spec.clone()).context("spec EMCValidator")?;
+        let project = Path::new(&parsed.project);
+        let board = ctx.boards.load(project)?;
+        // A project without readable schematics still gets every geometric check.
+        let values = ctx
+            .symbols
+            .symbols(project)
+            .map(|symbols| {
+                symbols
+                    .into_iter()
+                    .map(|symbol| (symbol.reference, symbol.value))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(super::validator::ready_jobs(
+            file_name,
+            evaluate(&board, &values, spec)?,
+        ))
+    }
+}
+
+/// Every check reports through this: the worst finding wins, details are capped.
+fn finish(name: &str, findings: Vec<(TestStatus, String)>) -> Line {
+    Line::from_findings(name, findings, DETAIL_CAP)
+}
+
+fn pass(name: &str, detail: &str) -> Line {
+    Line::passed(name, vec![detail.into()])
+}
+
+fn skipped(name: &str) -> Line {
+    Line {
+        name: name.into(),
+        subtest: true,
+        status: TestStatus::Skipped,
+        details: vec!["disabled".into()],
+        assertions: 0,
+    }
+}
+
+fn tokens(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_string()).collect()
+}
+
+/// Omitted: 1.6 mm on two copper layers, 0.2 mm on four or more.
+fn dielectric_mm(layers: usize, given: Option<f64>) -> f64 {
+    given.unwrap_or(if layers <= 2 { 1.6 } else { 0.2 })
+}
+
+fn lambda_mm(frequency_mhz: f64, epsilon_r: f64) -> Option<f64> {
+    if frequency_mhz <= 0.0 || epsilon_r <= 0.0 {
+        return None;
+    }
+    Some(299_792.458 / (frequency_mhz * epsilon_r.sqrt()))
+}
+
+fn number_schema() -> Value {
+    json!({ "type": "number" })
+}
+
+fn string_list_schema() -> Value {
+    json!({ "type": "array", "items": { "type": "string" } })
+}
+
+fn object_schema(properties: Value) -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": properties
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::*;
+    use super::*;
+    use jsonschema::{Draft, Validator as JsonValidator};
+    use pcbcraft_domain::geometry::Source;
+
+    fn compiled() -> JsonValidator {
+        JsonValidator::options()
+            .with_draft(Draft::Draft7)
+            .build(&EMCValidator.schema())
+            .unwrap()
+    }
+
+    #[test]
+    fn a_quiet_two_layer_board_passes_and_skips_harmonic_limits() {
+        let lines = run(&quiet(), &spec_only());
+        assert_eq!(lines.len(), CHECKS.len());
+        for found in &lines {
+            if found.name == "harmonic-limits" {
+                assert_eq!(found.status, TestStatus::Skipped);
+            } else {
+                assert_eq!(
+                    found.status,
+                    TestStatus::Passed,
+                    "{} {:?}",
+                    found.name,
+                    found.details
+                );
+            }
+        }
+        assert_eq!(
+            line(&lines, "cavity-resonance").details[0],
+            "f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz"
+        );
+    }
+
+    #[test]
+    fn a_missing_ground_zone_fails_and_a_disabled_check_is_skipped() {
+        let mut board = quiet();
+        board.shapes.retain(|shape| shape.source != Source::Zone);
+        let lines = run(
+            &board,
+            &json!({
+                "project": "board.kicad_pro",
+                "checks": { "ground-plane": { "enabled": false, "settings": {} } }
+            }),
+        );
+        assert_eq!(line(&lines, "ground-plane").status, TestStatus::Skipped);
+        let lines = run(&board, &spec_only());
+        assert_eq!(line(&lines, "ground-plane").status, TestStatus::Failed);
+    }
+
+    #[test]
+    fn an_unknown_check_or_setting_is_an_error_naming_the_check() {
+        let unknown = json!({
+            "project": "board.kicad_pro",
+            "checks": { "nope": { "enabled": true } }
+        });
+        let error = evaluate(&quiet(), &HashMap::new(), &unknown).unwrap_err();
+        assert!(error.to_string().contains("unknown EMC check 'nope'"));
+        let bad = json!({
+            "project": "board.kicad_pro",
+            "checks": { "crosstalk": { "settings": { "bogus": 1 } } }
+        });
+        let error = evaluate(&quiet(), &HashMap::new(), &bad).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("crosstalk settings"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn every_registered_check_parses_its_default_settings() {
+        let (board, values) = (quiet(), HashMap::new());
+        let model = Model::new(&board, &values);
+        for check in CHECKS {
+            let found = (check.run)(&model, &Value::Null).unwrap();
+            assert_eq!(found.name, check.name);
+        }
+    }
+
+    #[test]
+    fn the_schema_rejects_an_unknown_check_and_accepts_the_scaffold() {
+        let validator = compiled();
+        let unknown = json!({
+            "project": "board.kicad_pro",
+            "checks": { "nope": { "enabled": true, "settings": {} } }
+        });
+        assert!(validator.validate(&unknown).is_err());
+        let scaffold = serde_json::from_str::<Value>(
+            &super::super::init::scaffold_body("EMCValidator", "board.kicad_pro").unwrap(),
+        )
+        .unwrap();
+        let spec = scaffold.get("spec").unwrap();
+        assert!(validator.validate(spec).is_ok(), "{spec}");
+        assert_eq!(
+            spec.pointer("/checks/harmonic-limits/enabled"),
+            Some(&Value::Bool(false))
+        );
+    }
+
+    #[test]
+    fn every_setting_the_schema_accepts_also_deserializes() {
+        let validator = compiled();
+        let spec = json!({
+            "project": "board.kicad_pro",
+            "checks": {
+                "clock-routing": {
+                    "settings": { "frequencyMHz": 16, "riseTimeNs": 1.0, "epsilonR": 4.2 }
+                },
+                "via-stitching": { "settings": { "frequencyMHz": 300, "epsilonR": 4.2 } },
+                "board-edge": { "settings": { "heightFactor": 3.0 } },
+                "crosstalk": { "settings": { "widthFactor": 3.0 } },
+                "decoupling": { "settings": { "clusterMm": 2.0, "hfMaxUf": 1.0 } },
+                "io-filtering": { "settings": { "minPins": 5 } }
+            }
+        });
+        assert!(validator.validate(&spec).is_ok());
+        run(&quiet(), &spec);
+    }
+}

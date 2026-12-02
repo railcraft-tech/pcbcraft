@@ -1,0 +1,29 @@
+---
+name: pcb-automated-tests
+description: >
+  Runs pcbcraft test groups after board work. Use when a KiCad project's
+  BOM, parts, or catalog numbers change, and when a task that edits the
+  board, or one stage of a multi-step board task, is finished. Supplier
+  stock checks run after a BOM change. Quick local checks run at the end
+  of that task or stage, not after every small edit.
+---
+
+# PCB automated tests
+
+Use `pcbcraft tests run --group`. The MCP tool is `tests_run`. Pass `group` and `cwd`, the absolute project directory. Group names come from `tests.groups` in `pcbcraft.yaml`.
+
+## Supplier
+
+Run `pcbcraft tests run --group supplier` when the BOM changes: a part is added or removed, or an LCSC or PCBWay number changes. This group checks stock at the suppliers.
+
+Run it once the BOM change is in the project. During a series of part edits, wait until that change, or that stage of a larger task, is done.
+
+## Quick
+
+Run `pcbcraft tests run --group quick` when a task that changes the board is finished. When the task has several stages, run it at the end of a stage. Do not run it after every small edit inside the work.
+
+Quick is the local checks. ERC, DRC, and the supplier stock check are not in this group.
+
+## Result
+
+Read the command output. Exit code 1 is a failed check. Exit code 2 is a setup error: an unknown group, an empty group, or a missing file. Report failures from the output.

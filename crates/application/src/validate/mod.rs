@@ -2,11 +2,16 @@ mod attributes;
 mod availability;
 mod drc;
 mod electrical;
+mod emc;
+mod enumeration;
 mod erc;
 mod init;
 mod jlcpcb_dfm;
+mod net_names;
+mod routing_angles;
 mod scheduler;
 mod skip;
+mod spatial;
 mod validator;
 
 pub use availability::PartAvailability;

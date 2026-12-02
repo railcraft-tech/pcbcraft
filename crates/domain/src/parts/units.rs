@@ -46,13 +46,12 @@ pub fn parse_quantity(raw: &str) -> Result<Quantity, UnitError> {
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect::<String>()
-        .replace('Ω', "ohm")
-        .replace('ω', "ohm")
-        .replace('µ', "u")
-        .replace('μ', "u");
+        .replace(['Ω', 'ω'], "ohm")
+        .replace(['µ', 'μ'], "u");
     if compact.is_empty() {
         return Err(UnitError::Unknown(raw.into()));
     }
+    let compact = expand_rkm(&compact);
     let (dimension, number) = split_unit(&compact).ok_or_else(|| UnitError::Unknown(raw.into()))?;
     let si = parse_number(&number).ok_or_else(|| UnitError::Unknown(raw.into()))?;
     Ok(Quantity {
@@ -60,6 +59,42 @@ pub fn parse_quantity(raw: &str) -> Result<Quantity, UnitError> {
         dimension,
         raw: raw.trim().to_string(),
     })
+}
+
+/// IEC 60062 RKM notation puts the multiplier where the decimal point goes:
+/// `4k7` is `4.7k`, `2M2` is `2.2M`, `1n5F` is `1.5nF`, `4R7` and `R47` are ohms.
+/// Anything else comes back unchanged.
+fn expand_rkm(text: &str) -> String {
+    let Some(marker_at) = text.find(|c: char| !c.is_ascii_digit()) else {
+        return text.to_string();
+    };
+    let (whole, rest) = text.split_at(marker_at);
+    let mut chars = rest.chars();
+    let marker = chars.next().expect("non-empty");
+    let tail = chars.as_str();
+    let fraction_len = tail
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(tail.len());
+    if fraction_len == 0 {
+        return text.to_string();
+    }
+    let (fraction, unit) = tail.split_at(fraction_len);
+    let is_ohm_marker = matches!(marker, 'R' | 'r');
+    if whole.is_empty() && !is_ohm_marker {
+        return text.to_string();
+    }
+    let whole = if whole.is_empty() { "0" } else { whole };
+    if is_ohm_marker {
+        let unit = if unit.is_empty() { "ohm" } else { unit };
+        return format!("{whole}.{fraction}{unit}");
+    }
+    if matches!(
+        marker,
+        'p' | 'P' | 'n' | 'N' | 'u' | 'U' | 'm' | 'M' | 'k' | 'K' | 'G' | 'g'
+    ) {
+        return format!("{whole}.{fraction}{marker}{unit}");
+    }
+    text.to_string()
 }
 
 fn split_unit(text: &str) -> Option<(Dimension, String)> {
@@ -187,5 +222,55 @@ mod tests {
         assert_eq!(schematic_ohms("22"), Some(22.0));
         assert_eq!(schematic_ohms("10k"), Some(10_000.0));
         assert_eq!(schematic_ohms("100nF"), None);
+    }
+
+    #[test]
+    fn reads_rkm_infix_values() {
+        let cases: &[(&str, f64, Dimension)] = &[
+            ("4k7", 4_700.0, Dimension::Ohm),
+            ("4K7", 4_700.0, Dimension::Ohm),
+            ("4k7Ω", 4_700.0, Dimension::Ohm),
+            ("4k7 ohm", 4_700.0, Dimension::Ohm),
+            ("4R7", 4.7, Dimension::Ohm),
+            ("4r7", 4.7, Dimension::Ohm),
+            ("0R05", 0.05, Dimension::Ohm),
+            ("R47", 0.47, Dimension::Ohm),
+            ("4R7Ω", 4.7, Dimension::Ohm),
+            ("2M2", 2.2e6, Dimension::Ohm),
+            ("2M2Ω", 2.2e6, Dimension::Ohm),
+            ("4m7", 4.7e-3, Dimension::Ohm),
+            ("1n5", 1.5e-9, Dimension::Farad),
+            ("1n5F", 1.5e-9, Dimension::Farad),
+            ("4u7", 4.7e-6, Dimension::Farad),
+            ("4µ7F", 4.7e-6, Dimension::Farad),
+            ("1p5", 1.5e-12, Dimension::Farad),
+            ("2u2H", 2.2e-6, Dimension::Henry),
+            ("4m7H", 4.7e-3, Dimension::Henry),
+        ];
+        for (text, si, dimension) in cases {
+            let quantity = parse_quantity(text).unwrap_or_else(|_| panic!("{text}"));
+            assert_eq!(quantity.dimension, *dimension, "{text}");
+            assert!(
+                (quantity.si - si).abs() <= si.abs() * 1e-12,
+                "{text}: {}",
+                quantity.si
+            );
+            assert_eq!(quantity.raw, text.trim(), "{text}");
+        }
+        assert_eq!(schematic_ohms("4k7"), Some(4_700.0));
+        assert_eq!(schematic_ohms("0R05"), Some(0.05));
+        assert_eq!(schematic_ohms("1n5"), None);
+    }
+
+    #[test]
+    fn rkm_rewrite_leaves_plain_values_alone() {
+        for text in [
+            "10k", "4.7k", "100nF", "1/16W", "16V", "1M", "1m", "R", "k7", "1%",
+        ] {
+            assert_eq!(expand_rkm(text), text, "{text}");
+        }
+        assert!((parse_quantity("1M").unwrap().si - 1e6).abs() < 1e-6);
+        assert!((parse_quantity("1m").unwrap().si - 1e-3).abs() < 1e-12);
+        assert!(parse_quantity("k7").is_err());
     }
 }

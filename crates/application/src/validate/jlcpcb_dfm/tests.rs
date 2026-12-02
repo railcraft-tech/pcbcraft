@@ -1,0 +1,489 @@
+use super::*;
+use pcbcraft_domain::geometry::{
+    rectangle, stadium, ClearanceClass, FootprintName, Outline, PadForm, Point, Shape, Source,
+};
+
+fn shape(source: Source, layer: &str, net: Option<&str>, occupied: Outline) -> Shape {
+    Shape {
+        source,
+        layer: layer.into(),
+        reference: None,
+        pad: None,
+        net: net.map(Into::into),
+        width: None,
+        blocks: true,
+        clearance_class: ClearanceClass::Copper {
+            net: net.map(Into::into),
+        },
+        clearance_mm: 0.0,
+        mask_expansion_mm: 0.0,
+        drill_length_mm: None,
+        pad_form: None,
+        text_height_mm: None,
+        inset: false,
+        inward: false,
+        clearance: occupied.clone(),
+        occupied,
+    }
+}
+
+fn pad(reference: &str, number: &str, net: &str, center: Point) -> Shape {
+    Shape {
+        reference: Some(reference.into()),
+        pad: Some(number.into()),
+        pad_form: Some(PadForm::Smd),
+        ..shape(Source::Pad, "F.Cu", Some(net), rectangle(center, 0.5, 0.4))
+    }
+}
+
+fn track(layer: &str, net: &str, start: Point, end: Point) -> Shape {
+    Shape {
+        width: Some(0.2),
+        ..shape(Source::Track, layer, Some(net), stadium(start, end, 0.2))
+    }
+}
+
+/// A plated pad of one copper circle and its drill.
+fn tht(reference: &str, copper: Point, radius: f64, hole: Point, drill: f64) -> [Shape; 2] {
+    let pad = Shape {
+        reference: Some(reference.into()),
+        pad: Some("1".into()),
+        pad_form: Some(PadForm::Through),
+        ..shape(
+            Source::Pad,
+            "F.Cu",
+            Some("SIG"),
+            Outline::Circle {
+                center: copper,
+                radius,
+            },
+        )
+    };
+    let drill = Shape {
+        reference: Some(reference.into()),
+        pad: Some("1".into()),
+        pad_form: Some(PadForm::Through),
+        width: Some(drill),
+        clearance_class: ClearanceClass::Hole,
+        ..shape(
+            Source::Hole,
+            "drill",
+            Some("SIG"),
+            Outline::Circle {
+                center: hole,
+                radius: drill / 2.0,
+            },
+        )
+    };
+    [pad, drill]
+}
+
+fn edge(center: Point, width: f64, height: f64) -> Shape {
+    Shape {
+        inset: true,
+        clearance_class: ClearanceClass::Edge,
+        ..shape(
+            Source::Edge,
+            "Edge.Cuts",
+            None,
+            rectangle(center, width, height),
+        )
+    }
+}
+
+fn board(layers: &[&str], shapes: Vec<Shape>) -> BoardGeometry {
+    BoardGeometry {
+        windows: Default::default(),
+        copper_layers: layers.iter().map(|layer| (*layer).to_string()).collect(),
+        outer_copper_mm: Some(0.035),
+        inner_copper_mm: None,
+        footprints: Vec::new(),
+        shapes,
+    }
+}
+
+fn two_layer(shapes: Vec<Shape>) -> BoardGeometry {
+    board(&["F.Cu", "B.Cu"], shapes)
+}
+
+fn spec() -> Spec {
+    Spec {
+        project: "board.kicad_pro".into(),
+        mask_color: "green".into(),
+        rails: Vec::new(),
+        allow_overhang: Vec::new(),
+        outer_copper_oz: None,
+        inner_copper_oz: None,
+        v_cut: false,
+    }
+}
+
+fn line(board: &BoardGeometry, spec: &Spec, name: &str) -> Line {
+    report(board, spec)
+        .unwrap()
+        .into_iter()
+        .find(|line| line.name == name)
+        .unwrap_or_else(|| panic!("no line {name}"))
+}
+
+#[test]
+fn smd_pads_closer_than_0_15_mm_fail() {
+    let left = pad("U4", "1", "+3V3", Point::new(0.0, 0.0));
+    let right = pad("U4", "5", "GND", Point::new(0.63, 0.0));
+    let mut board = board(&["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"], vec![left, right]);
+    board.inner_copper_mm = Some(0.015);
+    board.footprints = vec![FootprintName {
+        reference: "U4".into(),
+        name: "XDFN".into(),
+    }];
+    let lines = report(&board, &spec()).unwrap();
+    let spacing = lines
+        .iter()
+        .find(|line| line.name == "smd-pad-spacing")
+        .unwrap();
+    assert_eq!(spacing.status, TestStatus::Failed, "{spacing:?}");
+    assert!(spacing.details.iter().any(|detail| detail.contains("U4")));
+    let slots = lines
+        .iter()
+        .find(|line| line.name == "plated-slot")
+        .unwrap();
+    assert_eq!(slots.status, TestStatus::Passed);
+}
+
+#[test]
+fn a_two_layer_one_ounce_board_uses_a_0_10_mm_track_floor() {
+    let floors = floors(&two_layer(Vec::new()), &spec()).unwrap();
+    assert!((floors.track_width_mm - 0.10).abs() < 1e-9);
+    assert!((floors.track_space_mm - 0.10).abs() < 1e-9);
+}
+
+#[test]
+fn a_pad_inside_the_board_is_not_on_the_edge() {
+    use pcbcraft_domain::geometry::boundary_gap;
+    let board = rectangle(Point::new(70.0, 40.0), 140.0, 30.0);
+    let pad = rectangle(Point::new(61.0, 39.0), 1.0, 0.5);
+    let gap = boundary_gap(&board, &pad);
+    assert!(gap.distance > 1.0, "{gap:?}");
+    let rounded = pcbcraft_domain::geometry::round_rect(Point::new(61.0, 39.0), 1.0, 0.5, 0.1, 0.0);
+    let gap = boundary_gap(&board, &rounded);
+    assert!(gap.distance > 1.0, "round {gap:?}");
+}
+
+fn slot(width: f64, length: f64) -> Shape {
+    let [_, mut drill] = tht("J1", Point::new(5.0, 5.0), 1.0, Point::new(5.0, 5.0), width);
+    drill.drill_length_mm = Some(length);
+    drill.occupied = stadium(
+        Point::new(5.0 - (length - width) / 2.0, 5.0),
+        Point::new(5.0 + (length - width) / 2.0, 5.0),
+        width,
+    );
+    drill
+}
+
+#[test]
+fn a_slot_shorter_than_twice_its_width_fails() {
+    let short = two_layer(vec![slot(0.6, 1.0)]);
+    let length = line(&short, &spec(), "slot-length");
+    assert_eq!(length.status, TestStatus::Failed, "{length:?}");
+    assert!(length.details[0].contains("2.000×"), "{length:?}");
+    assert!(length.details.iter().any(|detail| detail.contains("J1.1")));
+    let width = line(&short, &spec(), "plated-slot");
+    assert_eq!(width.status, TestStatus::Passed, "{width:?}");
+
+    let long = two_layer(vec![slot(0.6, 1.5)]);
+    assert_eq!(
+        line(&long, &spec(), "slot-length").status,
+        TestStatus::Passed
+    );
+}
+
+#[test]
+fn a_0_4_mm_plated_slot_fails_on_two_layers_and_passes_on_four() {
+    let two = two_layer(vec![slot(0.4, 1.2)]);
+    assert_eq!(
+        line(&two, &spec(), "plated-slot").status,
+        TestStatus::Failed
+    );
+    let four = board(&["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"], vec![slot(0.4, 1.2)]);
+    assert_eq!(
+        line(&four, &spec(), "plated-slot").status,
+        TestStatus::Passed
+    );
+}
+
+#[test]
+fn two_adjacent_large_zones_of_different_nets_are_compared() {
+    let gnd = shape(
+        Source::Zone,
+        "F.Cu",
+        Some("GND"),
+        rectangle(Point::new(10.0, 10.0), 20.0, 20.0),
+    );
+    let power = shape(
+        Source::Zone,
+        "F.Cu",
+        Some("+5V"),
+        rectangle(Point::new(30.05, 10.0), 20.0, 20.0),
+    );
+    let board = two_layer(vec![gnd, power]);
+    let spacing = line(&board, &spec(), "different-net-spacing");
+    assert_eq!(spacing.status, TestStatus::Failed, "{spacing:?}");
+    assert!(
+        spacing
+            .details
+            .iter()
+            .any(|detail| detail.contains("0.050 mm")),
+        "{spacing:?}"
+    );
+}
+
+#[test]
+fn two_large_zones_on_different_layers_are_not_compared() {
+    let gnd = shape(
+        Source::Zone,
+        "F.Cu",
+        Some("GND"),
+        rectangle(Point::new(10.0, 10.0), 20.0, 20.0),
+    );
+    let power = shape(
+        Source::Zone,
+        "B.Cu",
+        Some("+5V"),
+        rectangle(Point::new(10.0, 10.0), 20.0, 20.0),
+    );
+    let board = two_layer(vec![gnd, power]);
+    let spacing = line(&board, &spec(), "different-net-spacing");
+    assert_eq!(spacing.status, TestStatus::Passed, "{spacing:?}");
+}
+
+#[test]
+fn side_by_side_parallel_tracks_of_different_nets_report_their_true_gap() {
+    let left = track("F.Cu", "A", Point::new(0.0, 0.0), Point::new(10.0, 0.0));
+    let right = track("F.Cu", "B", Point::new(0.0, 0.28), Point::new(10.0, 0.28));
+    let spacing = line(
+        &two_layer(vec![left, right]),
+        &spec(),
+        "different-net-spacing",
+    );
+    assert_eq!(spacing.status, TestStatus::Failed, "{spacing:?}");
+    assert!(
+        spacing
+            .details
+            .iter()
+            .any(|detail| detail.contains("0.080 mm")),
+        "{spacing:?}"
+    );
+}
+
+#[test]
+fn a_track_parallel_to_a_large_zone_edge_reports_its_true_gap() {
+    let zone = shape(
+        Source::Zone,
+        "F.Cu",
+        Some("GND"),
+        rectangle(Point::new(10.0, 10.0), 20.0, 20.0),
+    );
+    // Zone edge at y = 20. The track runs past both zone corners.
+    let signal = track(
+        "F.Cu",
+        "SIG",
+        Point::new(-5.0, 20.18),
+        Point::new(25.0, 20.18),
+    );
+    let spacing = line(
+        &two_layer(vec![zone, signal]),
+        &spec(),
+        "different-net-spacing",
+    );
+    assert_eq!(spacing.status, TestStatus::Failed, "{spacing:?}");
+    assert!(
+        spacing
+            .details
+            .iter()
+            .any(|detail| detail.contains("0.080 mm")),
+        "{spacing:?}"
+    );
+}
+
+#[test]
+fn inner_two_ounce_copper_raises_the_inner_spacing_floor() {
+    let shapes = |layer: &str| {
+        vec![
+            track(layer, "A", Point::new(0.0, 0.0), Point::new(10.0, 0.0)),
+            track(layer, "B", Point::new(0.0, 0.32), Point::new(10.0, 0.32)),
+        ]
+    };
+    let layers = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"];
+    let heavy = Spec {
+        inner_copper_oz: Some(2.0),
+        ..spec()
+    };
+    let inner = line(
+        &board(&layers, shapes("In1.Cu")),
+        &heavy,
+        "different-net-spacing",
+    );
+    assert_eq!(inner.status, TestStatus::Failed, "{inner:?}");
+    assert!(inner.details[0].contains("inner"), "{inner:?}");
+    let outer = line(
+        &board(&layers, shapes("F.Cu")),
+        &heavy,
+        "different-net-spacing",
+    );
+    assert_eq!(outer.status, TestStatus::Passed, "{outer:?}");
+    let light = line(
+        &board(&layers, shapes("In1.Cu")),
+        &spec(),
+        "different-net-spacing",
+    );
+    assert_eq!(light.status, TestStatus::Passed, "{light:?}");
+}
+
+#[test]
+fn a_circle_pad_offset_from_its_hole_has_a_thinner_ring() {
+    let shapes = tht("J1", Point::new(0.3, 0.0), 0.6, Point::new(0.0, 0.0), 0.3);
+    let ring = line(&two_layer(shapes.to_vec()), &spec(), "annular-ring");
+    assert_eq!(ring.status, TestStatus::Failed, "{ring:?}");
+    assert!(
+        ring.details
+            .iter()
+            .any(|detail| detail.contains("0.150 mm annular")),
+        "{ring:?}"
+    );
+}
+
+#[test]
+fn a_hole_outside_its_circle_pad_has_no_ring() {
+    let shapes = tht("J1", Point::new(1.0, 0.0), 0.5, Point::new(0.0, 0.0), 0.3);
+    let ring = line(&two_layer(shapes.to_vec()), &spec(), "annular-ring");
+    assert_eq!(ring.status, TestStatus::Failed, "{ring:?}");
+    assert!(
+        ring.details
+            .iter()
+            .any(|detail| detail.contains("0.000 mm annular")),
+        "{ring:?}"
+    );
+}
+
+#[test]
+fn a_via_hole_near_another_net_fails_in_one_pass() {
+    let via_copper = shape(
+        Source::Via,
+        "F.Cu",
+        Some("GND"),
+        Outline::Circle {
+            center: Point::new(0.0, 0.0),
+            radius: 0.3,
+        },
+    );
+    let via_hole = Shape {
+        width: Some(0.3),
+        clearance_class: ClearanceClass::Hole,
+        ..shape(
+            Source::Hole,
+            "drill",
+            Some("GND"),
+            Outline::Circle {
+                center: Point::new(0.0, 0.0),
+                radius: 0.15,
+            },
+        )
+    };
+    let near = track("F.Cu", "SIG", Point::new(-2.0, 0.4), Point::new(2.0, 0.4));
+    let inner = track("In1.Cu", "SIG", Point::new(-2.0, 0.4), Point::new(2.0, 0.4));
+    let board = board(
+        &["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"],
+        vec![via_copper, via_hole, near, inner],
+    );
+    let lines = report(&board, &spec()).unwrap();
+    let find = |name: &str| lines.iter().find(|line| line.name == name).unwrap();
+    let outer = find("via-hole-to-copper");
+    assert_eq!(outer.status, TestStatus::Failed, "{outer:?}");
+    assert_eq!(outer.assertions, 2, "{outer:?}");
+    assert!(outer.details.iter().any(|detail| detail.contains("F.Cu")));
+    let inner = find("inner-via-hole-to-copper");
+    assert_eq!(inner.status, TestStatus::Failed, "{inner:?}");
+    assert!(inner.details.iter().any(|detail| detail.contains("In1.Cu")));
+    assert_eq!(find("annular-ring").status, TestStatus::Warning);
+    assert_eq!(find("via-diameter").status, TestStatus::Passed);
+}
+
+#[test]
+fn a_v_cut_edge_needs_0_4_mm_of_copper_clearance() {
+    let board = two_layer(vec![
+        edge(Point::new(10.0, 10.0), 20.0, 20.0),
+        track("F.Cu", "SIG", Point::new(2.0, 0.4), Point::new(18.0, 0.4)),
+    ]);
+    let routed = line(&board, &spec(), "copper-to-edge");
+    assert_eq!(routed.status, TestStatus::Passed, "{routed:?}");
+    let v_cut = Spec {
+        v_cut: true,
+        ..spec()
+    };
+    let scored = line(&board, &v_cut, "copper-to-edge");
+    assert_eq!(scored.status, TestStatus::Failed, "{scored:?}");
+    assert!(scored.details[0].contains("V-cut"), "{scored:?}");
+}
+
+#[test]
+fn a_small_castellated_hole_on_a_small_board_fails_and_skips_copper_to_edge() {
+    let shapes = tht("U1", Point::new(0.0, 4.0), 0.5, Point::new(0.0, 4.0), 0.4);
+    let mut all = vec![edge(Point::new(4.0, 10.0), 8.0, 20.0)];
+    all.extend(shapes);
+    let board = two_layer(all);
+    let castellated = line(&board, &spec(), "castellated-hole");
+    assert_eq!(castellated.status, TestStatus::Failed, "{castellated:?}");
+    assert!(castellated
+        .details
+        .iter()
+        .any(|detail| detail.contains("U1.1")));
+    assert!(castellated
+        .details
+        .iter()
+        .any(|detail| detail.contains("8.00×20.00")));
+    let edge = line(&board, &spec(), "copper-to-edge");
+    assert_eq!(edge.status, TestStatus::Passed, "{edge:?}");
+}
+
+#[test]
+fn a_castellated_hole_of_0_5_mm_on_a_large_board_passes() {
+    let shapes = tht("U1", Point::new(0.0, 4.0), 0.6, Point::new(0.0, 4.0), 0.5);
+    let mut all = vec![edge(Point::new(10.0, 10.0), 20.0, 20.0)];
+    all.extend(shapes);
+    let board = two_layer(all);
+    let castellated = line(&board, &spec(), "castellated-hole");
+    assert_eq!(castellated.status, TestStatus::Passed, "{castellated:?}");
+}
+
+#[test]
+fn a_one_layer_board_fails_a_0_2_mm_hole() {
+    let shapes = tht("J1", Point::new(5.0, 5.0), 0.6, Point::new(5.0, 5.0), 0.2);
+    let one = board(&["F.Cu"], shapes.to_vec());
+    let hole = line(&one, &spec(), "plated-hole");
+    assert_eq!(hole.status, TestStatus::Failed, "{hole:?}");
+    assert!(hole.details[0].contains("0.300 mm"), "{hole:?}");
+    let two = line(&two_layer(shapes.to_vec()), &spec(), "plated-hole");
+    assert_eq!(two.status, TestStatus::Passed, "{two:?}");
+}
+
+#[test]
+fn a_nan_distance_does_not_panic_the_report() {
+    let band = Band::fail("x", 1.0);
+    let sites = vec![
+        Site {
+            distance: f64::NAN,
+            status: TestStatus::Failed,
+            band,
+            label: "nan".into(),
+        },
+        Site {
+            distance: 0.5,
+            status: TestStatus::Failed,
+            band,
+            label: "half".into(),
+        },
+    ];
+    let line = line_from_sites("x", sites);
+    assert_eq!(line.status, TestStatus::Failed);
+    assert_eq!(line.details[0], "x minimum is 1.000 mm");
+}

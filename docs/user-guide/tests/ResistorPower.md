@@ -4,7 +4,7 @@
 
 A resistor whose two pins sit on declared rails. The used power is `Vmax² / Rmin`: the widest gap between the two rail windows, and the low end of the catalog tolerance. It fails when that power is above `rating / powerHeadroom`. `powerHeadroom` defaults to 2 and must be at least 1.
 
-Run `pcbcraft components sync` first. The card must carry resistance, tolerance, and a power rating. `DNP` parts are skipped. A resistor that does not touch two declared rails is not a line.
+Run `pcbcraft components sync` first. The card must carry resistance, tolerance, and a power rating. `DNP` parts are skipped. A resistor that does not touch two declared rails is not a line. A resistor under 0.1 Ω between two rails is a link, not a load: its line is skipped with a hint to check its current rating instead.
 
 `pcbcraft tests init type ResistorPower power` writes a skeleton with an empty `rails` object. Name at least one rail. Both `min` and `max` are strings with a unit.
 

@@ -6,6 +6,7 @@ mod fabrication;
 mod net_graph;
 mod part_cards;
 mod rotation_db;
+mod schematic_symbols;
 mod supply;
 mod test_printer;
 
@@ -17,5 +18,6 @@ pub use fabrication::Fabrication;
 pub use net_graph::NetGraphSource;
 pub use part_cards::PartCards;
 pub use rotation_db::RotationDb;
+pub use schematic_symbols::{SchematicSymbol, SchematicSymbols};
 pub use supply::{PartStock, UsedPart, UsedParts};
-pub use test_printer::{SuiteHeader, TestLine, TestPrinter, TestStatus};
+pub use test_printer::{RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus};

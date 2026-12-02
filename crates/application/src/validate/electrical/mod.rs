@@ -77,6 +77,10 @@ struct ExpectSpec {
     expect: BTreeMap<String, Bound>,
 }
 
+/// Below this a resistor is a link: V²/R between two rails says nothing
+/// useful, so ResistorPower defers to the part's current rating.
+const JUMPER_OHMS: f64 = 0.1;
+
 fn two() -> f64 {
     2.0
 }
@@ -116,30 +120,27 @@ fn catalog(
         })
         .collect();
     if parts.is_empty() {
-        return Ok(vec![plain(
+        return Ok(vec![failed_file(
             file_name,
-            false,
             "no resistors, capacitors, or inductors on the schematic",
         )]);
     }
     let mut lines = Vec::new();
     for part in parts {
         if let Some(issue) = &part.issue {
-            lines.push(sub(&part.reference, false, issue));
+            lines.push(failed(&part.reference, issue));
             continue;
         }
         let Some(schematic) = part.schematic else {
-            lines.push(sub(
+            lines.push(failed(
                 &part.reference,
-                false,
                 &format!("{} value cannot be read", part.reference),
             ));
             continue;
         };
         let Some(nominal) = part.nominal else {
-            lines.push(sub(
+            lines.push(failed(
                 &part.reference,
-                false,
                 &format!(
                     "{} has no catalog {}",
                     part.reference,
@@ -149,21 +150,19 @@ fn catalog(
             continue;
         };
         let Some(tolerance) = part.tolerance else {
-            lines.push(sub(
+            lines.push(failed(
                 &part.reference,
-                false,
                 &format!("{} has no tolerance", part.reference),
             ));
             continue;
         };
         let dimension = part.kind.dimension();
         if value_within(schematic, nominal, tolerance) {
-            lines.push(sub(&part.reference, true, ""));
+            lines.push(Line::passed(&part.reference, Vec::new()));
         } else {
             let (low, high) = band(nominal, tolerance);
-            lines.push(sub(
+            lines.push(failed(
                 &part.reference,
-                false,
                 &format!(
                     "schematic {} is outside {}-{}",
                     format_si(schematic, dimension),
@@ -185,7 +184,7 @@ fn power(
     let spec: PowerSpec = serde_json::from_value(spec.clone()).context("spec ResistorPower")?;
     let rails = match parse_rails(&spec.rails) {
         Ok(rails) => rails,
-        Err(message) => return Ok(vec![plain(file_name, false, &message)]),
+        Err(message) => return Ok(vec![failed_file(file_name, &message)]),
     };
     let board = load_board(&spec.project, graph, cards)?;
     let mut lines = Vec::new();
@@ -197,27 +196,39 @@ fn power(
         let Some((left, right)) = rail_pair(&part.nets, &rails) else {
             continue;
         };
-        if let Some(issue) = ready(part) {
-            lines.push(sub(&part.reference, false, &issue));
+        let value = match ready(part) {
+            Ok(value) => value,
+            Err(issue) => {
+                lines.push(failed(&part.reference, &issue));
+                continue;
+            }
+        };
+        if value.nominal < JUMPER_OHMS {
+            lines.push(skipped(
+                &part.reference,
+                &format!(
+                    "{} is {}, effectively a link between the rails; check its current rating instead",
+                    part.reference,
+                    format_si(value.nominal, Dimension::Ohm)
+                ),
+            ));
             continue;
         }
         let Some(rating) = part.power else {
-            lines.push(sub(
+            lines.push(failed(
                 &part.reference,
-                false,
                 &format!("{} has no power rating", part.reference),
             ));
             continue;
         };
-        let used = worst_power(left, right, part.nominal.unwrap(), part.tolerance.unwrap());
+        let used = worst_power(left, right, value.nominal, value.tolerance);
         let allowed = rating / spec.power_headroom;
         let name = format!("{} {}", part.reference, format_si(used, Dimension::Watt));
         if used <= allowed + 1e-12 {
-            lines.push(sub(&name, true, ""));
+            lines.push(Line::passed(&name, Vec::new()));
         } else {
-            lines.push(sub(
+            lines.push(failed(
                 &name,
-                false,
                 &format!(
                     "{} at headroom {} exceeds the {} rating",
                     format_si(used, Dimension::Watt),
@@ -228,9 +239,8 @@ fn power(
         }
     }
     if lines.is_empty() {
-        return Ok(vec![plain(
+        return Ok(vec![failed_file(
             file_name,
-            false,
             "no resistor between declared rails",
         )]);
     }
@@ -246,7 +256,7 @@ fn voltage(
     let spec: VoltageSpec = serde_json::from_value(spec.clone()).context("spec VoltageRating")?;
     let rails = match parse_rails(&spec.rails) {
         Ok(rails) => rails,
-        Err(message) => return Ok(vec![plain(file_name, false, &message)]),
+        Err(message) => return Ok(vec![failed_file(file_name, &message)]),
     };
     let board = load_board(&spec.project, graph, cards)?;
     let mut lines = Vec::new();
@@ -263,13 +273,12 @@ fn voltage(
             continue;
         }
         if let Some(issue) = &part.issue {
-            lines.push(sub(&part.reference, false, issue));
+            lines.push(failed(&part.reference, issue));
             continue;
         }
         let Some(rating) = part.voltage else {
-            lines.push(sub(
+            lines.push(failed(
                 &part.reference,
-                false,
                 &format!("{} has no voltage rating", part.reference),
             ));
             continue;
@@ -278,11 +287,10 @@ fn voltage(
         let name = format!("{} {}", part.reference, format_si(applied, Dimension::Volt));
         let allowed = rating / spec.voltage_headroom;
         if applied <= allowed + 1e-12 {
-            lines.push(sub(&name, true, ""));
+            lines.push(Line::passed(&name, Vec::new()));
         } else {
-            lines.push(sub(
+            lines.push(failed(
                 &name,
-                false,
                 &format!(
                     "{} at headroom {} exceeds the {} rating",
                     format_si(applied, Dimension::Volt),
@@ -293,9 +301,8 @@ fn voltage(
         }
     }
     if lines.is_empty() {
-        return Ok(vec![plain(
+        return Ok(vec![failed_file(
             file_name,
-            false,
             "no rated part between declared rails",
         )]);
     }
@@ -311,11 +318,11 @@ fn divider(
     let spec: DividerSpec = serde_json::from_value(spec.clone()).context("spec Divider")?;
     let rails = match parse_rails(&spec.rails) {
         Ok(rails) => rails,
-        Err(message) => return Ok(vec![plain(file_name, false, &message)]),
+        Err(message) => return Ok(vec![failed_file(file_name, &message)]),
     };
     let expect = match parse_expect(&spec.expect, Dimension::Volt) {
         Ok(expect) => expect,
-        Err(message) => return Ok(vec![plain(file_name, false, &message)]),
+        Err(message) => return Ok(vec![failed_file(file_name, &message)]),
     };
     let board = load_board(&spec.project, graph, cards)?;
     let resistors: Vec<&Facts> = board
@@ -329,21 +336,20 @@ fn divider(
     for (output, pair) in outputs {
         seen.insert(output.clone());
         let (left, right) = pair;
-        if let Some(issue) = ready(left).or_else(|| ready(right)) {
-            lines.push(sub(
-                &join(&[&left.reference, &right.reference]),
-                false,
-                &issue,
-            ));
-            continue;
-        }
+        let (a, b) = match ready_pair(left, right) {
+            Ok(values) => values,
+            Err(issue) => {
+                lines.push(failed(&join(&[&left.reference, &right.reference]), &issue));
+                continue;
+            }
+        };
         let span = divider_span(
             rails[&left_rail(left, &rails)],
             rails[&left_rail(right, &rails)],
-            left.nominal.unwrap(),
-            left.tolerance.unwrap(),
-            right.nominal.unwrap(),
-            right.tolerance.unwrap(),
+            a.nominal,
+            a.tolerance,
+            b.nominal,
+            b.tolerance,
         );
         // divider_span assigns r_a to rail a. left's rail is a, right's rail is b.
         let name = format!(
@@ -355,9 +361,8 @@ fn divider(
     }
     lines.extend(missing_expect(&expect, &seen));
     if lines.is_empty() {
-        return Ok(vec![plain(
+        return Ok(vec![failed_file(
             file_name,
-            false,
             "no resistor divider on declared rails",
         )]);
     }
@@ -373,7 +378,7 @@ fn time_constant(
     let spec: ExpectSpec = serde_json::from_value(spec.clone()).context("spec TimeConstant")?;
     let expect = match parse_time_expect(&spec.expect) {
         Ok(expect) => expect,
-        Err(message) => return Ok(vec![plain(file_name, false, &message)]),
+        Err(message) => return Ok(vec![failed_file(file_name, &message)]),
     };
     let board = load_board(&spec.project, graph, cards)?;
     let mut groups: BTreeMap<(String, String), Vec<&Facts>> = BTreeMap::new();
@@ -408,24 +413,21 @@ fn time_constant(
         let capacitor = capacitors[0];
         let key = join(&[&resistor.reference, &capacitor.reference]);
         seen.insert(key.clone());
-        if let Some(issue) = ready(resistor).or_else(|| ready(capacitor)) {
-            lines.push(sub(&key, false, &issue));
-            continue;
-        }
-        let span = tau_span(
-            resistor.nominal.unwrap(),
-            resistor.tolerance.unwrap(),
-            capacitor.nominal.unwrap(),
-            capacitor.tolerance.unwrap(),
-        );
+        let (r, c) = match ready_pair(resistor, capacitor) {
+            Ok(values) => values,
+            Err(issue) => {
+                lines.push(failed(&key, &issue));
+                continue;
+            }
+        };
+        let span = tau_span(r.nominal, r.tolerance, c.nominal, c.tolerance);
         let name = format!("{key} {}", format_time_span(span));
         lines.push(expect_line(&name, &key, span, &expect));
     }
     lines.extend(missing_expect(&expect, &seen));
     if lines.is_empty() {
-        return Ok(vec![plain(
+        return Ok(vec![failed_file(
             file_name,
-            false,
             "no parallel resistor and capacitor",
         )]);
     }
@@ -441,7 +443,7 @@ fn parallel(
     let spec: ExpectSpec = serde_json::from_value(spec.clone()).context("spec ParallelPassives")?;
     let expect = match parse_expect(&spec.expect, Dimension::Ohm) {
         Ok(expect) => expect,
-        Err(message) => return Ok(vec![plain(file_name, false, &message)]),
+        Err(message) => return Ok(vec![failed_file(file_name, &message)]),
     };
     let board = load_board(&spec.project, graph, cards)?;
     let mut groups: BTreeMap<(String, String), Vec<&Facts>> = BTreeMap::new();
@@ -466,21 +468,24 @@ fn parallel(
         let refs: Vec<&str> = members.iter().map(|part| part.reference.as_str()).collect();
         let key = join(&refs);
         seen.insert(key.clone());
-        if let Some(issue) = members.iter().find_map(|part| ready(part)) {
-            lines.push(sub(&key, false, &issue));
-            continue;
-        }
-        let values: Vec<(f64, Tolerance)> = members
+        let values: Vec<(f64, Tolerance)> = match members
             .iter()
-            .map(|part| (part.nominal.unwrap(), part.tolerance.unwrap()))
-            .collect();
+            .map(|part| ready(part).map(|value| (value.nominal, value.tolerance)))
+            .collect::<Result<_, _>>()
+        {
+            Ok(values) => values,
+            Err(issue) => {
+                lines.push(failed(&key, &issue));
+                continue;
+            }
+        };
         let span = parallel_resistance(&values);
         let name = format!("{key} {}", format_span(span, Dimension::Ohm));
         lines.push(expect_line(&name, &key, span, &expect));
     }
     lines.extend(missing_expect(&expect, &seen));
     if lines.is_empty() {
-        return Ok(vec![plain(file_name, false, "no parallel resistors")]);
+        return Ok(vec![failed_file(file_name, "no parallel resistors")]);
     }
     Ok(lines)
 }
@@ -523,14 +528,14 @@ fn series(
             if !seen.insert(key.clone()) {
                 continue;
             }
-            if let Some(issue) = ready(part).or_else(|| ready(other)) {
-                lines.push(sub(&key, false, &issue));
-                continue;
-            }
-            let values = [
-                (part.nominal.unwrap(), part.tolerance.unwrap()),
-                (other.nominal.unwrap(), other.tolerance.unwrap()),
-            ];
+            let (a, b) = match ready_pair(part, other) {
+                Ok(values) => values,
+                Err(issue) => {
+                    lines.push(failed(&key, &issue));
+                    continue;
+                }
+            };
+            let values = [(a.nominal, a.tolerance), (b.nominal, b.tolerance)];
             let (span, dimension) = match part.kind {
                 Kind::Resistor => (series_resistance(&values), Dimension::Ohm),
                 Kind::Capacitor => (series_capacitance(&values), Dimension::Farad),
@@ -538,24 +543,24 @@ fn series(
             };
             let window = match window_for(&spec.expect, &key, dimension) {
                 Ok(window) => window,
-                Err(message) => return Ok(vec![plain(file_name, false, &message)]),
+                Err(message) => return Ok(vec![failed_file(file_name, &message)]),
             };
             let name = format!("{key} {}", format_span(span, dimension));
             lines.push(match window {
                 Some(window) => {
                     expect_line(&name, &key, span, &BTreeMap::from([(key.clone(), window)]))
                 }
-                None => sub(&name, true, ""),
+                None => Line::passed(&name, Vec::new()),
             });
         }
     }
     for key in spec.expect.keys() {
         if !seen.contains(key) {
-            lines.push(sub(key, false, &format!("no network named {key}")));
+            lines.push(failed(key, &format!("no network named {key}")));
         }
     }
     if lines.is_empty() {
-        return Ok(vec![plain(file_name, false, "no series passives")]);
+        return Ok(vec![failed_file(file_name, "no series passives")]);
     }
     Ok(lines)
 }
@@ -590,7 +595,7 @@ fn load_board(project: &str, graph: &dyn NetGraphSource, cards: &dyn PartCards) 
             Path::new(project),
         )?);
     }
-    parts.sort_by(|left, right| natural(&left.reference).cmp(&natural(&right.reference)));
+    parts.sort_by_key(|part| natural(&part.reference));
     Ok(Board {
         parts,
         pin_counts: pin_counts(&loaded),
@@ -647,31 +652,42 @@ fn fill_card(fact: &mut Facts, card: &PartRecord) {
     }
 }
 
-fn ready(part: &Facts) -> Option<String> {
+/// Catalog value of a part that has everything the interval math needs.
+#[derive(Debug, Clone, Copy)]
+struct Ready {
+    nominal: f64,
+    tolerance: Tolerance,
+}
+
+fn ready(part: &Facts) -> Result<Ready, String> {
     if let Some(issue) = &part.issue {
-        return Some(issue.clone());
+        return Err(issue.clone());
     }
-    if part.nominal.is_none() {
-        return Some(format!(
+    let Some(nominal) = part.nominal else {
+        return Err(format!(
             "{} has no catalog {}",
             part.reference,
             part.kind.value_key()
         ));
+    };
+    let Some(tolerance) = part.tolerance else {
+        return Err(format!("{} has no tolerance", part.reference));
+    };
+    if matches!(tolerance, Tolerance::Relative(fraction) if fraction >= 1.0) {
+        return Err(format!("{} tolerance must be below 100%", part.reference));
     }
-    if part.tolerance.is_none() {
-        return Some(format!("{} has no tolerance", part.reference));
-    }
-    if matches!(part.tolerance, Some(Tolerance::Relative(fraction)) if fraction >= 1.0) {
-        return Some(format!("{} tolerance must be below 100%", part.reference));
-    }
-    None
+    Ok(Ready { nominal, tolerance })
 }
 
-fn rail_pair<'a>(nets: &[String], rails: &'a BTreeMap<String, Span>) -> Option<(Span, Span)> {
+fn ready_pair(left: &Facts, right: &Facts) -> Result<(Ready, Ready), String> {
+    Ok((ready(left)?, ready(right)?))
+}
+
+fn rail_pair(nets: &[String], rails: &BTreeMap<String, Span>) -> Option<(Span, Span)> {
     if nets.len() != 2 {
         return None;
     }
-    Some((rails.get(&nets[0])?.clone(), rails.get(&nets[1])?.clone()))
+    Some((*rails.get(&nets[0])?, *rails.get(&nets[1])?))
 }
 
 fn left_rail(part: &Facts, rails: &BTreeMap<String, Span>) -> String {
@@ -769,12 +785,16 @@ fn parse_time_expect(raw: &BTreeMap<String, Bound>) -> Result<BTreeMap<String, S
     Ok(expect)
 }
 
+/// A time such as `10ms`, `4.7us`, `4.7µs`, or `0.5s`. A bare number is
+/// rejected like a unitless voltage in `parse_quantity`: `10` could as easily
+/// mean milliseconds as seconds.
 fn parse_seconds(text: &str) -> Result<f64, String> {
     let lower: String = text
         .trim()
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect::<String>()
+        .replace(['µ', 'μ'], "u")
         .to_ascii_lowercase();
     let (body, scale) = if let Some(body) = lower.strip_suffix("ms") {
         (body, 1e-3)
@@ -784,12 +804,16 @@ fn parse_seconds(text: &str) -> Result<f64, String> {
         (body, 1e-9)
     } else if let Some(body) = lower.strip_suffix('s') {
         (body, 1.0)
+    } else if lower.parse::<f64>().is_ok() {
+        return Err(format!("time '{text}' needs a unit: s, ms, us or ns"));
     } else {
         return Err(format!("unrecognized time '{text}'"));
     };
     let value: f64 = body
         .parse()
-        .map_err(|_| format!("unrecognized time '{text}'"))?;
+        .ok()
+        .filter(|value: &f64| value.is_finite())
+        .ok_or_else(|| format!("unrecognized time '{text}'"))?;
     Ok(value * scale)
 }
 
@@ -815,16 +839,12 @@ fn parse_span(min: &str, max: &str, dimension: Dimension, name: &str) -> Result<
 
 fn expect_line(name: &str, key: &str, span: Span, expect: &BTreeMap<String, Span>) -> Line {
     let Some(window) = expect.get(key) else {
-        return sub(name, true, "");
+        return Line::passed(name, Vec::new());
     };
     if span.min + 1e-12 >= window.min && span.max - 1e-12 <= window.max {
-        sub(name, true, "")
+        Line::passed(name, Vec::new())
     } else {
-        sub(
-            name,
-            false,
-            &format!("{key} is outside the expected window"),
-        )
+        failed(name, &format!("{key} is outside the expected window"))
     }
 }
 
@@ -832,7 +852,7 @@ fn missing_expect(expect: &BTreeMap<String, Span>, seen: &BTreeSet<String>) -> V
     expect
         .keys()
         .filter(|key| !seen.contains(key.as_str()))
-        .map(|key| sub(key, false, &format!("no network named {key}")))
+        .map(|key| failed(key, &format!("no network named {key}")))
         .collect()
 }
 
@@ -881,38 +901,30 @@ fn natural(reference: &str) -> (char, u64, String) {
     (prefix, number, rest)
 }
 
-fn plain(name: &str, passed: bool, detail: &str) -> Line {
+/// A failing whole-file line, for problems with the spec or the board as a whole.
+fn failed_file(name: &str, detail: &str) -> Line {
+    Line {
+        subtest: false,
+        ..failed(name, detail)
+    }
+}
+
+fn failed(name: &str, detail: &str) -> Line {
     Line {
         name: name.to_string(),
-        subtest: false,
-        status: if passed {
-            crate::ports::TestStatus::Passed
-        } else {
-            crate::ports::TestStatus::Failed
-        },
-        details: if detail.is_empty() {
-            Vec::new()
-        } else {
-            vec![detail.to_string()]
-        },
+        subtest: true,
+        status: crate::ports::TestStatus::Failed,
+        details: vec![detail.to_string()],
         assertions: 1,
     }
 }
 
-fn sub(name: &str, passed: bool, detail: &str) -> Line {
+fn skipped(name: &str, detail: &str) -> Line {
     Line {
         name: name.to_string(),
         subtest: true,
-        status: if passed {
-            crate::ports::TestStatus::Passed
-        } else {
-            crate::ports::TestStatus::Failed
-        },
-        details: if detail.is_empty() {
-            Vec::new()
-        } else {
-            vec![detail.to_string()]
-        },
+        status: crate::ports::TestStatus::Skipped,
+        details: vec![detail.to_string()],
         assertions: 1,
     }
 }
@@ -1009,7 +1021,7 @@ mod tests {
     use super::super::scheduler::TestContext;
     use super::super::validator::find;
     use super::*;
-    use crate::ports::{Fabrication, PartStock, UsedParts};
+    use crate::ports::{Fabrication, PartStock, SchematicSymbols, UsedParts};
     use pcbcraft_domain::drawing::Side;
     use pcbcraft_domain::net::{copper_net, Component, Pin};
     use pcbcraft_domain::parts::{ElecParam, PartRecord, Supplier};
@@ -1017,14 +1029,27 @@ mod tests {
 
     struct NoBoard;
     impl crate::ports::BoardSource for NoBoard {
-        fn load(&self, _: &std::path::Path) -> Result<pcbcraft_domain::geometry::BoardGeometry> {
-            Ok(pcbcraft_domain::geometry::BoardGeometry {
-                copper_layers: Vec::new(),
-                shapes: Vec::new(),
-                outer_copper_mm: None,
-                inner_copper_mm: None,
-                footprints: Vec::new(),
-            })
+        fn load(
+            &self,
+            _: &std::path::Path,
+        ) -> Result<std::sync::Arc<pcbcraft_domain::geometry::BoardGeometry>> {
+            Ok(std::sync::Arc::new(
+                pcbcraft_domain::geometry::BoardGeometry {
+                    copper_layers: Vec::new(),
+                    shapes: Vec::new(),
+                    outer_copper_mm: None,
+                    inner_copper_mm: None,
+                    footprints: Vec::new(),
+                    windows: Default::default(),
+                },
+            ))
+        }
+
+        fn tracks(
+            &self,
+            _: &std::path::Path,
+        ) -> Result<std::sync::Arc<pcbcraft_domain::geometry::TrackLayout>> {
+            Ok(std::sync::Arc::default())
         }
     }
     const NO_BOARD: NoBoard = NoBoard;
@@ -1047,6 +1072,7 @@ mod tests {
             graph,
             cards,
             boards: &NO_BOARD,
+            symbols: &NO_SYMBOLS,
         };
         validator
             .run(file_name, spec, &ctx)?
@@ -1106,6 +1132,13 @@ mod tests {
             Ok(None)
         }
     }
+    struct NoSymbols;
+    impl SchematicSymbols for NoSymbols {
+        fn symbols(&self, _: &Path) -> Result<Vec<crate::ports::SchematicSymbol>> {
+            Ok(Vec::new())
+        }
+    }
+    const NO_SYMBOLS: NoSymbols = NoSymbols;
 
     struct FixedGraph(NetGraph);
     impl NetGraphSource for FixedGraph {
@@ -1185,6 +1218,7 @@ mod tests {
             description: String::new(),
             stock: Some(100),
             price: None,
+            price_quantity: None,
             library: None,
             parameters,
         }
@@ -1243,6 +1277,7 @@ mod tests {
                 description: String::new(),
                 stock: Some(10),
                 price: None,
+                price_quantity: None,
                 library: None,
                 parameters: vec![
                     ElecParam {
@@ -1384,6 +1419,7 @@ mod tests {
             description: String::new(),
             stock: Some(100),
             price: None,
+            price_quantity: None,
             library: None,
             parameters: vec![
                 ElecParam {
@@ -1590,5 +1626,108 @@ mod tests {
         assert_eq!(lines[0].status, crate::ports::TestStatus::Failed);
         assert!(!lines[0].subtest);
         assert!(lines[0].details[0].contains("no rails"));
+    }
+
+    #[test]
+    fn a_time_accepts_the_micro_sign_like_other_quantities() {
+        assert_eq!(
+            parse_seconds("4.7µs").unwrap(),
+            parse_seconds("4.7us").unwrap()
+        );
+        assert_eq!(
+            parse_seconds("4.7μs").unwrap(),
+            parse_seconds("4.7us").unwrap()
+        );
+        assert!((parse_seconds("1 µs").unwrap() - 1e-6).abs() < 1e-18);
+        assert_eq!(parse_seconds("2ms").unwrap(), 2e-3);
+        assert_eq!(parse_seconds("0.5s").unwrap(), 0.5);
+    }
+
+    #[test]
+    fn a_bare_time_number_asks_for_a_unit() {
+        assert!(parse_seconds("10").unwrap_err().contains("needs a unit"));
+        assert!(parse_seconds("abc").unwrap_err().contains("unrecognized"));
+        assert!(parse_seconds("infs").is_err());
+    }
+
+    #[test]
+    fn a_time_constant_window_in_micro_sign_units_is_read() {
+        let graph = NetGraph {
+            components: vec![
+                component("R1", "10k", "C10"),
+                Component {
+                    symbol: "Device:C".into(),
+                    ..component("C1", "100n", "C20")
+                },
+            ],
+            nets: vec![
+                copper_net("A", vec![pin("R1", "1"), pin("C1", "1")], vec![]),
+                copper_net("B", vec![pin("R1", "2"), pin("C1", "2")], vec![]),
+            ],
+        };
+        let lines = run(
+            "TimeConstant",
+            "tau",
+            &json!({
+                "project": "board.kicad_pro",
+                "expect": { "C1/R1": { "min": "850µs", "max": "1150μs" } }
+            }),
+            &FixedGraph(graph),
+            &FixedCards(vec![
+                card("C10", "10k", "1%", "", ""),
+                cap_card("C20", "100nF", "50V"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(
+            lines[0].status,
+            crate::ports::TestStatus::Passed,
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_link_resistor_between_rails_is_skipped_with_a_current_hint() {
+        let graph = between("R1", "+5V", "+5V_USB", "1", "2");
+        let lines = run(
+            "ResistorPower",
+            "power",
+            &json!({
+                "project": "board.kicad_pro",
+                "rails": {
+                    "+5V": { "min": "4.75V", "max": "5.25V" },
+                    "+5V_USB": { "min": "4.5V", "max": "5.5V" }
+                }
+            }),
+            &FixedGraph(graph),
+            &FixedCards(vec![card("C10", "0ohm", "1%", "0.125W", "")]),
+        )
+        .unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].status, crate::ports::TestStatus::Skipped);
+        assert_eq!(lines[0].name, "R1");
+        assert!(lines[0].details[0].contains("current rating"));
+    }
+
+    #[test]
+    fn a_resistor_just_above_the_link_threshold_is_still_rated_by_power() {
+        let graph = between("R1", "+3V3", "GND", "1", "2");
+        let lines = run(
+            "ResistorPower",
+            "power",
+            &json!({
+                "project": "board.kicad_pro",
+                "rails": {
+                    "+3V3": { "min": "3.3V", "max": "3.3V" },
+                    "GND": { "min": "0V", "max": "0V" }
+                }
+            }),
+            &FixedGraph(graph),
+            &FixedCards(vec![card("C10", "1ohm", "1%", "0.25W", "")]),
+        )
+        .unwrap();
+        assert_eq!(lines[0].status, crate::ports::TestStatus::Failed);
+        assert!(lines[0].name.starts_with("R1 "));
     }
 }

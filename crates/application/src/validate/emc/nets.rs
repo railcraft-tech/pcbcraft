@@ -1,0 +1,346 @@
+//! Net-name heuristics. Names are split into tokens and matched token by
+//! token, so `AVDD` is a rail and `5V_EN` is not.
+
+/// Tokens that turn a rail-looking name into a control or sense signal.
+const QUALIFIERS: &[&str] = &[
+    "EN", "ENABLE", "SHDN", "PG", "PGOOD", "POK", "PWRGD", "DET", "DETECT", "SENSE", "SNS", "FB",
+    "MON", "CTRL", "CTL", "ADC", "FLT", "FAULT", "ALERT", "OK", "SEL",
+];
+
+/// Uppercase tokens split on anything but letters, digits and dots, so
+/// `+3.3V` keeps its decimal point.
+fn rail_tokens(net: &str) -> Vec<String> {
+    net.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '.'))
+        .map(|part| part.trim_matches('.').to_ascii_uppercase())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// Uppercase tokens split on anything but letters and digits.
+fn word_tokens(net: &str) -> Vec<String> {
+    net.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.to_ascii_uppercase())
+        .collect()
+}
+
+pub(super) fn is_ground(net: &str) -> bool {
+    rail_tokens(net).iter().any(|token| is_ground_token(token))
+}
+
+fn is_ground_token(token: &str) -> bool {
+    if token.contains("GND") || token == "GROUND" || token == "0V" || token == "EARTH" {
+        return true;
+    }
+    let bare = strip_domain(token);
+    match bare.strip_prefix("VSS") {
+        Some(rest) => {
+            matches!(rest, "" | "A" | "D" | "IO" | "Q")
+                || rest.chars().all(|ch| ch.is_ascii_digit())
+        }
+        None => false,
+    }
+}
+
+pub(super) fn is_power(net: &str) -> bool {
+    if is_ground(net) {
+        return false;
+    }
+    let tokens = rail_tokens(net);
+    if tokens.iter().any(|token| is_qualifier(token)) {
+        return false;
+    }
+    net.trim_start().starts_with('+') || tokens.iter().any(|token| is_rail_token(token))
+}
+
+fn is_qualifier(token: &str) -> bool {
+    let word = token.trim_end_matches(|ch: char| ch.is_ascii_digit());
+    QUALIFIERS.contains(&word)
+}
+
+/// `AVDD` → `VDD`, `DVCC` → `VCC`, `PVIN` → `VIN`.
+fn strip_domain(token: &str) -> &str {
+    match token.as_bytes() {
+        [b'A' | b'D' | b'P', b'V', ..] => &token[1..],
+        _ => token,
+    }
+}
+
+fn is_rail_token(token: &str) -> bool {
+    if is_voltage(token) {
+        return true;
+    }
+    if let Some(rest) = token.strip_prefix("PP") {
+        if rest.starts_with(|ch: char| ch.is_ascii_digit()) && is_voltage_prefix(rest) {
+            return true;
+        }
+    }
+    if let Some(rest) = token.strip_prefix('V') {
+        if is_voltage(rest) {
+            return true;
+        }
+    }
+    let bare = strip_domain(token);
+    if ["VCC", "VDD", "VEE"]
+        .iter()
+        .any(|word| bare.starts_with(word))
+    {
+        return true;
+    }
+    ["VIN", "VBUS", "VBAT", "VSYS", "VMOT"].iter().any(|word| {
+        bare.strip_prefix(word)
+            .is_some_and(|rest| rest == "T" || rest.chars().all(|ch| ch.is_ascii_digit()))
+    })
+}
+
+/// `3V3`, `5V`, `12V`, `1V8`, `5V0`, `3.3V`, `1.8V`, `12VDC`, `3V3A`; never `0V`.
+fn is_voltage(token: &str) -> bool {
+    let Some(rest) = voltage_rest(token) else {
+        return false;
+    };
+    rest.len() <= 3 && rest.chars().all(|ch| ch.is_ascii_alphabetic())
+}
+
+/// A voltage followed by anything, as in `PP3V3` + `_S0` written without a separator.
+fn is_voltage_prefix(token: &str) -> bool {
+    voltage_rest(token).is_some()
+}
+
+fn voltage_rest(token: &str) -> Option<&str> {
+    let digits = token.len()
+        - token
+            .trim_start_matches(|ch: char| ch.is_ascii_digit())
+            .len();
+    if digits == 0 {
+        return None;
+    }
+    let mut rest = &token[digits..];
+    let mut value: f64 = token[..digits].parse().ok()?;
+    if let Some(fraction) = rest.strip_prefix('.') {
+        let count = fraction.len()
+            - fraction
+                .trim_start_matches(|ch: char| ch.is_ascii_digit())
+                .len();
+        if count == 0 || !fraction[count..].starts_with('V') {
+            return None;
+        }
+        value += format!("0.{}", &fraction[..count]).parse::<f64>().ok()?;
+        rest = &fraction[count + 1..];
+    } else {
+        rest = rest.strip_prefix('V')?;
+        let count = rest.len()
+            - rest
+                .trim_start_matches(|ch: char| ch.is_ascii_digit())
+                .len();
+        if count > 0 {
+            value += 0.1;
+        }
+        rest = &rest[count..];
+    }
+    (value > 0.0).then_some(rest)
+}
+
+/// A token from `tokens`, alone or followed by a digit (`CLK`, `CLK2`).
+pub(super) fn net_has_token(net: &str, tokens: &[String]) -> bool {
+    let parts = word_tokens(net);
+    tokens.iter().any(|token| {
+        let token = token.to_ascii_uppercase();
+        parts.iter().any(|part| matches_token(part, &token))
+    })
+}
+
+fn matches_token(part: &str, token: &str) -> bool {
+    part == token
+        || (part.starts_with(token)
+            && part.len() > token.len()
+            && part.as_bytes()[token.len()].is_ascii_digit())
+}
+
+/// Like [`net_has_token`] for converter switch nodes. `SW1`, `SW2` are push
+/// buttons by reference designator, so `SW` matches only as a whole token;
+/// nets that name a button never match.
+pub(super) fn is_switch_node(net: &str, tokens: &[String]) -> bool {
+    let parts = word_tokens(net);
+    let button = parts.iter().any(|part| {
+        ["BTN", "BUTTON", "KEY", "PB", "PUSH"]
+            .iter()
+            .any(|word| matches_token(part, word))
+    });
+    if button {
+        return false;
+    }
+    tokens.iter().any(|token| {
+        let token = token.to_ascii_uppercase();
+        parts.iter().any(|part| {
+            if token == "SW" {
+                part == "SW"
+            } else {
+                matches_token(part, &token)
+            }
+        })
+    })
+}
+
+pub(super) fn is_sensitive_net(net: &str) -> bool {
+    let name = net.to_ascii_uppercase();
+    name.contains("ADC") || name.contains("SENSE") || name.contains("AIN") || name.contains("ISEN")
+}
+
+pub(super) fn is_outer(layer: &str) -> bool {
+    layer == "F.Cu" || layer == "B.Cu"
+}
+
+/// Tokens that make a bare `+`/`-` suffix a differential pair rather than a
+/// battery or speaker terminal.
+const DIFF_TOKENS: &[&str] = &[
+    "D", "DP", "DM", "DIFF", "LVDS", "CAN", "RS485", "RS422", "MIC", "USB", "ETH", "TX", "RX",
+    "TD", "RD", "TXD", "RXD", "HDMI", "MIPI", "PCIE", "SATA", "CLK", "DATA",
+];
+
+/// `(group, is_positive, partner)` for a differential-pair net name.
+pub(super) fn pair_names(name: &str) -> Option<(String, bool, String)> {
+    const PAIRS: &[(&str, &str)] = &[("_P", "_N"), ("_DP", "_DM"), ("_D+", "_D-")];
+    for (positive, negative) in PAIRS {
+        if let Some(prefix) = name.strip_suffix(positive) {
+            return Some((prefix.to_string(), true, format!("{prefix}{negative}")));
+        }
+        if let Some(prefix) = name.strip_suffix(negative) {
+            return Some((prefix.to_string(), false, format!("{prefix}{positive}")));
+        }
+    }
+    let (prefix, positive) = match (name.strip_suffix('+'), name.strip_suffix('-')) {
+        (Some(prefix), _) => (prefix, true),
+        (_, Some(prefix)) => (prefix, false),
+        _ => return None,
+    };
+    let differential = word_tokens(prefix)
+        .iter()
+        .any(|part| DIFF_TOKENS.iter().any(|token| matches_token(part, token)));
+    if !differential {
+        return None;
+    }
+    let partner = if positive { "-" } else { "+" };
+    Some((prefix.to_string(), positive, format!("{prefix}{partner}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::validate::emc::tokens;
+
+    #[test]
+    fn ground_names_are_recognised_by_token() {
+        for name in [
+            "GND",
+            "/GND",
+            "AGND",
+            "PGND",
+            "DGND",
+            "GNDA",
+            "GND_1",
+            "VSS",
+            "AVSS",
+            "VSSA",
+            "VSS_1",
+            "DVSS",
+            "0V",
+            "/sheet/GND",
+        ] {
+            assert!(is_ground(name), "{name} should be ground");
+        }
+        for name in ["VSSEL", "SPI_MOSI", "+3V3", "10V", "VSENSE"] {
+            assert!(!is_ground(name), "{name} should not be ground");
+        }
+    }
+
+    #[test]
+    fn power_rails_are_recognised_by_token() {
+        for name in [
+            "+3V3", "+5V", "+12V", "-12V", "VCC", "VDD", "AVDD", "AVCC", "DVDD", "VDDA", "VDDIO",
+            "VCC_3V3", "VIN", "PVIN", "VBUS", "USB_VBUS", "VBAT", "VEE", "12V", "24V", "2V5",
+            "1V8", "1.8V", "3.3V", "+2.5V", "5V0", "VDD_1V2", "PP3V3_S0", "V3V3",
+        ] {
+            assert!(is_power(name), "{name} should be a rail");
+        }
+    }
+
+    #[test]
+    fn control_and_signal_nets_are_not_rails() {
+        for name in [
+            "5V_EN",
+            "EN_5V0",
+            "3V3_PG",
+            "VBUS_DET",
+            "VIN_SENSE",
+            "VDD_EN",
+            "SPI_MOSI",
+            "SW1",
+            "GND",
+            "AVSS",
+            "LED1",
+            "VINX_DATA",
+            "Net-(U1-Pad3)",
+            "0V",
+        ] {
+            assert!(!is_power(name), "{name} should not be a rail");
+        }
+    }
+
+    #[test]
+    fn net_tokens_match_alone_or_with_a_number() {
+        let clock = tokens(&["CLK", "XTAL"]);
+        assert!(net_has_token("SPI_CLK", &clock));
+        assert!(net_has_token("CLK2", &clock));
+        assert!(net_has_token("/mcu/XTAL_IN", &clock));
+        assert!(!net_has_token("CLKA", &clock));
+        assert!(!net_has_token("BLACK", &clock));
+    }
+
+    #[test]
+    fn a_push_button_net_is_not_a_switch_node() {
+        let nodes = tokens(&["SW", "PH", "LX"]);
+        for name in ["SW", "BUCK_SW", "SW_NODE", "LX", "LX1", "PH"] {
+            assert!(
+                is_switch_node(name, &nodes),
+                "{name} should be a switch node"
+            );
+        }
+        for name in [
+            "SW1",
+            "SW2",
+            "Net-(SW1-Pad1)",
+            "BTN_SW",
+            "KEY1",
+            "BUTTON_LX",
+            "SWDIO",
+        ] {
+            assert!(
+                !is_switch_node(name, &nodes),
+                "{name} should not be a switch node"
+            );
+        }
+    }
+
+    #[test]
+    fn plus_and_minus_pair_only_with_a_differential_token() {
+        assert_eq!(
+            pair_names("USB_D+"),
+            Some(("USB".into(), true, "USB_D-".into()))
+        );
+        assert_eq!(
+            pair_names("NET_N"),
+            Some(("NET".into(), false, "NET_P".into()))
+        );
+        assert_eq!(
+            pair_names("MIC+"),
+            Some(("MIC".into(), true, "MIC-".into()))
+        );
+        assert_eq!(
+            pair_names("LVDS_TX0-"),
+            Some(("LVDS_TX0".into(), false, "LVDS_TX0+".into()))
+        );
+        for name in ["BAT+", "BAT-", "VOUT+", "SPK-", "+5V"] {
+            assert_eq!(pair_names(name), None, "{name}");
+        }
+    }
+}

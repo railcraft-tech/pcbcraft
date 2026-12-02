@@ -77,8 +77,5 @@ pub(crate) fn report_line(file_name: &str, report: &Report) -> Line {
 }
 
 pub(crate) fn design_or_empty(fab: &dyn Fabrication, path: &Path) -> Result<Design> {
-    match fab.design(path) {
-        Ok(design) => Ok(design),
-        Err(err) => Err(err),
-    }
+    fab.design(path)
 }

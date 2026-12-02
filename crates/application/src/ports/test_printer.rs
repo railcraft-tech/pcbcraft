@@ -30,14 +30,17 @@ pub trait TestPrinter {
     fn suite(&mut self, header: &SuiteHeader);
     fn test_line(&mut self, line: &TestLine);
     fn separator(&mut self);
-    fn summary(
-        &mut self,
-        elapsed: Duration,
-        memory: &str,
-        passed: bool,
-        tests: usize,
-        assertions: usize,
-        skipped: usize,
-        warnings: usize,
-    );
+    fn summary(&mut self, summary: &RunSummary);
+}
+
+/// Totals printed at the end of a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunSummary {
+    pub elapsed: Duration,
+    pub memory: String,
+    pub passed: bool,
+    pub tests: usize,
+    pub assertions: usize,
+    pub skipped: usize,
+    pub warnings: usize,
 }

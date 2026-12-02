@@ -40,16 +40,16 @@ fn lines(file_name: &str, components: &[Component]) -> Vec<Line> {
             continue;
         }
         let problems = problems(component);
-        found.push(Line {
-            name: component.reference.clone(),
-            subtest: true,
-            status: if problems.is_empty() {
-                crate::ports::TestStatus::Passed
-            } else {
-                crate::ports::TestStatus::Failed
-            },
-            details: problems,
-            assertions: 1,
+        found.push(if problems.is_empty() {
+            Line::passed(&component.reference, Vec::new())
+        } else {
+            Line {
+                name: component.reference.clone(),
+                subtest: true,
+                status: crate::ports::TestStatus::Failed,
+                details: problems,
+                assertions: 1,
+            }
         });
     }
     if found.is_empty() {

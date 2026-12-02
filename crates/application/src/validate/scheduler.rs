@@ -7,8 +7,8 @@ use jsonschema::{Draft, Validator as JsonValidator};
 use serde_json::Value;
 
 use crate::ports::{
-    BoardSource, Fabrication, NetGraphSource, PartCards, PartStock, SuiteHeader, TestLine,
-    TestPrinter, TestStatus, UsedParts,
+    BoardSource, Fabrication, NetGraphSource, PartCards, PartStock, SchematicSymbols, SuiteHeader,
+    TestLine, TestPrinter, TestStatus, UsedParts,
 };
 
 pub struct TestContext<'a> {
@@ -18,6 +18,7 @@ pub struct TestContext<'a> {
     pub graph: &'a dyn NetGraphSource,
     pub cards: &'a dyn PartCards,
     pub boards: &'a dyn BoardSource,
+    pub symbols: &'a dyn SchematicSymbols,
 }
 
 #[derive(Debug, Clone)]
@@ -89,7 +90,10 @@ const KNOWN_TYPES: &[&str] = &[
     "ERCValidator",
     "DRCValidator",
     "JLCPCBDFM",
+    "RoutingAngles",
     "Attributes",
+    "Enumeration",
+    "NetNames",
     "PartAvailability",
     "CatalogValue",
     "ResistorPower",
@@ -98,6 +102,7 @@ const KNOWN_TYPES: &[&str] = &[
     "TimeConstant",
     "ParallelPassives",
     "SeriesPassives",
+    "EMCValidator",
 ];
 
 fn type_rank(type_name: &str) -> u8 {
@@ -322,14 +327,27 @@ mod tests {
 
     struct NoBoard;
     impl crate::ports::BoardSource for NoBoard {
-        fn load(&self, _: &Path) -> Result<pcbcraft_domain::geometry::BoardGeometry> {
-            Ok(pcbcraft_domain::geometry::BoardGeometry {
-                copper_layers: Vec::new(),
-                shapes: Vec::new(),
-                outer_copper_mm: None,
-                inner_copper_mm: None,
-                footprints: Vec::new(),
-            })
+        fn load(
+            &self,
+            _: &Path,
+        ) -> Result<std::sync::Arc<pcbcraft_domain::geometry::BoardGeometry>> {
+            Ok(std::sync::Arc::new(
+                pcbcraft_domain::geometry::BoardGeometry {
+                    copper_layers: Vec::new(),
+                    shapes: Vec::new(),
+                    outer_copper_mm: None,
+                    inner_copper_mm: None,
+                    footprints: Vec::new(),
+                    windows: Default::default(),
+                },
+            ))
+        }
+
+        fn tracks(
+            &self,
+            _: &Path,
+        ) -> Result<std::sync::Arc<pcbcraft_domain::geometry::TrackLayout>> {
+            Ok(std::sync::Arc::default())
         }
     }
     const NO_BOARD: NoBoard = NoBoard;
@@ -347,6 +365,14 @@ mod tests {
         }
     }
 
+    struct NoSymbols;
+    impl SchematicSymbols for NoSymbols {
+        fn symbols(&self, _: &Path) -> Result<Vec<crate::ports::SchematicSymbol>> {
+            Ok(Vec::new())
+        }
+    }
+    const NO_SYMBOLS: NoSymbols = NoSymbols;
+
     fn context<'a>(
         fab: &'a FakeFab,
         graph: &'a EmptyGraph,
@@ -361,6 +387,7 @@ mod tests {
             graph,
             cards,
             boards: &NO_BOARD,
+            symbols: &NO_SYMBOLS,
         }
     }
 
@@ -438,17 +465,7 @@ mod tests {
         }
         fn test_line(&mut self, _: &TestLine) {}
         fn separator(&mut self) {}
-        fn summary(
-            &mut self,
-            _: Duration,
-            _: &str,
-            _: bool,
-            _: usize,
-            _: usize,
-            _: usize,
-            _: usize,
-        ) {
-        }
+        fn summary(&mut self, _: &crate::ports::RunSummary) {}
     }
 
     #[test]
@@ -530,17 +547,7 @@ mod tests {
             self.log.borrow_mut().push(format!("{kind} {}", line.name));
         }
         fn separator(&mut self) {}
-        fn summary(
-            &mut self,
-            _: Duration,
-            _: &str,
-            _: bool,
-            _: usize,
-            _: usize,
-            _: usize,
-            _: usize,
-        ) {
-        }
+        fn summary(&mut self, _: &crate::ports::RunSummary) {}
     }
 
     struct Listing {
@@ -587,6 +594,7 @@ mod tests {
             graph: &EmptyGraph,
             cards: &EmptyCards,
             boards: &NO_BOARD,
+            symbols: &NO_SYMBOLS,
         };
         let tests = vec![
             LoadedTest {
@@ -656,17 +664,7 @@ mod tests {
             }
         }
         fn separator(&mut self) {}
-        fn summary(
-            &mut self,
-            _: Duration,
-            _: &str,
-            _: bool,
-            _: usize,
-            _: usize,
-            _: usize,
-            _: usize,
-        ) {
-        }
+        fn summary(&mut self, _: &crate::ports::RunSummary) {}
     }
 
     #[test]
@@ -681,6 +679,7 @@ mod tests {
             graph: &EmptyGraph,
             cards: &EmptyCards,
             boards: &NO_BOARD,
+            symbols: &NO_SYMBOLS,
         };
         let tests = vec![LoadedTest {
             name: "availability-test".into(),

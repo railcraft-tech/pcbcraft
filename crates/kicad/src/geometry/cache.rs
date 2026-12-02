@@ -1,7 +1,12 @@
 //! Full-board geometry cache next to the project.
+//!
+//! The `-hash` file holds the board hash on its first line, and on its second
+//! the board's size, modification time and rules digest when that hash was
+//! taken. A matching second line skips reading and hashing the board.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::geometry::{apply_clearance, BoardGeometry, ClearanceRules};
@@ -9,9 +14,23 @@ use sha2::{Digest, Sha256};
 
 use super::binary::{decode, encode};
 use super::parse_board;
+use crate::memo::{Memo, Stamp};
 
 /// Load the whole board from `.pcbcraft/geometry`, rebuilding when the pcb file hash differs.
+/// Within one process the parsed board is shared while the file is unchanged.
 pub fn load_cached(
+    cache_dir: &Path,
+    board_path: &Path,
+    rules: &ClearanceRules,
+) -> Result<Arc<BoardGeometry>> {
+    static BOARDS: Memo<BoardGeometry> = Memo::new();
+    let key = format!("{}\n{}", cache_dir.display(), rules_digest(rules));
+    BOARDS.get_or_build(board_path, &key, || {
+        load_from_disk(cache_dir, board_path, rules)
+    })
+}
+
+fn load_from_disk(
     cache_dir: &Path,
     board_path: &Path,
     rules: &ClearanceRules,
@@ -19,15 +38,28 @@ pub fn load_cached(
     let name = cache_name(board_path);
     let cache_path = cache_dir.join("geometry").join(format!("{name}.bin"));
     let hash_path = cache_dir.join("geometry").join(format!("{name}-hash"));
+    let stamp = stamp_line(&Stamp::of(board_path)?, rules);
+    let stored = read_hash_file(&hash_path)?;
+    if let (Some((_, Some(seen))), Some(stamp)) = (&stored, &stamp) {
+        if seen == stamp {
+            if let Some(geometry) = read_cache(&cache_path)? {
+                return Ok(geometry);
+            }
+        }
+    }
     let hash = file_hash(board_path, rules)?;
-    if let Some(geometry) = read_fresh(&cache_path, &hash_path, &hash)? {
-        return Ok(geometry);
+    let record = hash_record(&hash, stamp.as_deref());
+    if matches!(&stored, Some((seen, _)) if *seen == hash) {
+        if let Some(geometry) = read_cache(&cache_path)? {
+            write_new(&hash_path, record.as_bytes())?;
+            return Ok(geometry);
+        }
     }
     let text = fs::read_to_string(board_path)
         .with_context(|| format!("cannot read {}", board_path.display()))?;
     let mut geometry = parse_board(&text)?;
     apply_clearance(&mut geometry, rules);
-    write_cache(&cache_path, &hash_path, &hash, &geometry)?;
+    write_cache(&cache_path, &hash_path, &record, &geometry)?;
     Ok(geometry)
 }
 
@@ -47,7 +79,8 @@ pub fn cache_name(board_path: &Path) -> String {
         .collect()
 }
 
-fn read_fresh(cache_path: &Path, hash_path: &Path, hash: &str) -> Result<Option<BoardGeometry>> {
+/// The stored hash and, when present, the stamp line written with it.
+fn read_hash_file(hash_path: &Path) -> Result<Option<(String, Option<String>)>> {
     let stored = match fs::read_to_string(hash_path) {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -55,9 +88,13 @@ fn read_fresh(cache_path: &Path, hash_path: &Path, hash: &str) -> Result<Option<
             return Err(err).with_context(|| format!("cannot read {}", hash_path.display()));
         }
     };
-    if stored.trim() != hash {
-        return Ok(None);
-    }
+    let mut lines = stored.lines();
+    let hash = lines.next().unwrap_or_default().trim().to_string();
+    let stamp = lines.next().map(|line| line.trim().to_string());
+    Ok(Some((hash, stamp)))
+}
+
+fn read_cache(cache_path: &Path) -> Result<Option<BoardGeometry>> {
     let bytes = match fs::read(cache_path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -69,10 +106,28 @@ fn read_fresh(cache_path: &Path, hash_path: &Path, hash: &str) -> Result<Option<
     Ok(decode(&bytes))
 }
 
+/// `None` when the platform reports no modification time: then only the hash counts.
+fn stamp_line(stamp: &Stamp, rules: &ClearanceRules) -> Option<String> {
+    stamp.modified?;
+    Some(format!(
+        "{} {} {}",
+        stamp.len,
+        stamp.modified_ns(),
+        rules_digest(rules)
+    ))
+}
+
+fn hash_record(hash: &str, stamp: Option<&str>) -> String {
+    match stamp {
+        Some(stamp) => format!("{hash}\n{stamp}\n"),
+        None => format!("{hash}\n"),
+    }
+}
+
 fn write_cache(
     cache_path: &Path,
     hash_path: &Path,
-    hash: &str,
+    record: &str,
     geometry: &BoardGeometry,
 ) -> Result<()> {
     for path in [cache_path, hash_path] {
@@ -90,7 +145,7 @@ fn write_cache(
         let _ = fs::remove_file(dir.join(name));
     }
     write_new(cache_path, &encode(geometry))?;
-    write_new(hash_path, format!("{hash}\n").as_bytes())?;
+    write_new(hash_path, record.as_bytes())?;
     Ok(())
 }
 
@@ -110,7 +165,16 @@ fn temp_beside(path: &Path) -> PathBuf {
 }
 
 /// Bump when the parser or the stored shape changes, so old caches are rebuilt.
-const CACHE_VERSION: u32 = 3;
+/// 4: pads resolve their net through the board's net table, so every cache
+/// written before that holds net numbers and the wrong netclass clearance.
+/// 5: rotated rectangles, multi-layer keepouts, drill offsets and other parser fixes.
+const CACHE_VERSION: u32 = 5;
+
+fn rules_digest(rules: &ClearanceRules) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(format!("cache-v{CACHE_VERSION}\n{rules:?}").as_bytes());
+    format!("{:x}", hasher.finalize())
+}
 
 /// The cache holds clearance halos, so the key covers the board and the rules.
 fn file_hash(path: &Path, rules: &ClearanceRules) -> Result<String> {
@@ -162,14 +226,15 @@ mod tests {
         let board = dir.join("My Board.kicad_pcb");
         fs::write(&board, BOARD).unwrap();
         let cache = dir.join(".pcbcraft");
-        let first = load_cached(&cache, &board, &rules()).unwrap();
+        let first = load_from_disk(&cache, &board, &rules()).unwrap();
         let name = cache_name(&board);
         assert_eq!(name, "My-Board.kicad_pcb");
         let cache_path = cache.join("geometry").join(format!("{name}.bin"));
         let hash_path = cache.join("geometry").join(format!("{name}-hash"));
         assert!(cache_path.is_file());
         let stored_hash = fs::read_to_string(&hash_path).unwrap();
-        assert_eq!(stored_hash.trim(), file_hash(&board, &rules()).unwrap());
+        let first_line = stored_hash.lines().next().unwrap();
+        assert_eq!(first_line, file_hash(&board, &rules()).unwrap());
 
         // Swap in a cache without the graphics. It is used while the hash matches.
         let mut trimmed = first.clone();
@@ -177,7 +242,7 @@ mod tests {
             .shapes
             .retain(|shape| shape.source != Source::Graphic);
         fs::write(&cache_path, encode(&trimmed)).unwrap();
-        let second = load_cached(&cache, &board, &rules()).unwrap();
+        let second = load_from_disk(&cache, &board, &rules()).unwrap();
         assert_eq!(second, trimmed);
         assert_eq!(first.shapes.len(), second.shapes.len() + 1);
         assert_eq!(fs::read_to_string(&hash_path).unwrap(), stored_hash);
@@ -189,11 +254,11 @@ mod tests {
         assert!(point_blocked(track, Point::new(5.0, 0.2)));
 
         fs::write(&board, format!("{BOARD}\n")).unwrap();
-        let third = load_cached(&cache, &board, &rules()).unwrap();
+        let third = load_from_disk(&cache, &board, &rules()).unwrap();
         assert_eq!(third, first);
         assert_ne!(
-            fs::read_to_string(&hash_path).unwrap().trim(),
-            stored_hash.trim()
+            fs::read_to_string(&hash_path).unwrap().lines().next(),
+            stored_hash.lines().next()
         );
         let _ = fs::remove_dir_all(&dir);
     }
@@ -204,19 +269,45 @@ mod tests {
         let board = dir.join("b.kicad_pcb");
         fs::write(&board, BOARD).unwrap();
         let cache = dir.join(".pcbcraft");
-        let first = load_cached(&cache, &board, &rules()).unwrap();
+        let first = load_from_disk(&cache, &board, &rules()).unwrap();
         let mut wider = rules();
         wider.classes[0].clearance = 1.0;
-        let second = load_cached(&cache, &board, &wider).unwrap();
+        let second = load_from_disk(&cache, &board, &wider).unwrap();
         assert_ne!(first, second);
         let cache_path = cache.join("geometry").join("b.kicad_pcb.bin");
         let bytes = fs::read(&cache_path).unwrap();
         fs::write(&cache_path, &bytes[..bytes.len() / 2]).unwrap();
-        assert_eq!(load_cached(&cache, &board, &wider).unwrap(), second);
+        assert_eq!(load_from_disk(&cache, &board, &wider).unwrap(), second);
         fs::write(&cache_path, b"not a cache").unwrap();
-        assert_eq!(load_cached(&cache, &board, &wider).unwrap(), second);
+        assert_eq!(load_from_disk(&cache, &board, &wider).unwrap(), second);
         // The healed file is a good cache again.
         assert_eq!(decode(&fs::read(&cache_path).unwrap()).unwrap(), second);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unchanged_board_skips_hashing_and_is_shared_in_process() {
+        let dir = scratch("stamp");
+        let board = dir.join("s.kicad_pcb");
+        fs::write(&board, BOARD).unwrap();
+        let cache = dir.join(".pcbcraft");
+        let first = load_from_disk(&cache, &board, &rules()).unwrap();
+        let hash_path = cache.join("geometry").join("s.kicad_pcb-hash");
+        let record = fs::read_to_string(&hash_path).unwrap();
+        let stamp = record.lines().nth(1).expect("stamp line").to_string();
+
+        // A wrong hash with the right stamp still hits: the board is not re-hashed.
+        fs::write(&hash_path, format!("not-the-hash\n{stamp}\n")).unwrap();
+        assert_eq!(load_from_disk(&cache, &board, &rules()).unwrap(), first);
+
+        // Other rules change the stamp line, so the hash decides again.
+        let mut wider = rules();
+        wider.classes[0].clearance = 1.0;
+        assert_ne!(load_from_disk(&cache, &board, &wider).unwrap(), first);
+
+        let shared = load_cached(&cache, &board, &rules()).unwrap();
+        let again = load_cached(&cache, &board, &rules()).unwrap();
+        assert!(Arc::ptr_eq(&shared, &again));
         let _ = fs::remove_dir_all(&dir);
     }
 

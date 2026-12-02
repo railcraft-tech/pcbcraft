@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use pcbcraft_domain::geometry::{
-    clip_outline, format_points, sample_outline, shape_meets_window, union_window, BoardGeometry,
-    Curve, GeometryError, Outline, PathOutline, Point, Shape, Window,
+    clip_outline, format_points, sample_outline, union_window, BoardGeometry, Curve, GeometryError,
+    Outline, Shape, Window,
 };
 use serde_json::{json, Map, Value};
 
@@ -44,7 +44,7 @@ pub fn dump_view<'a>(
     window: Option<Window>,
     options: DumpOptions,
 ) -> Result<DumpView<'a>, GeometryError> {
-    if options.detailed && options.precision <= 0.0 {
+    if options.detailed && !(options.precision > 0.0 && options.precision.is_finite()) {
         return Err(GeometryError::BadPrecision);
     }
     let shapes = selected(board, window, options.all);
@@ -80,34 +80,30 @@ const CLIP_MARGIN_MM: f64 = 1e-3;
 
 /// Copies of `shapes` cut down to `window`. The area inside the window is unchanged.
 pub(crate) fn clipped(shapes: &[&Shape], window: Window) -> Vec<Shape> {
-    let grown = Window {
-        x_min: window.x_min - CLIP_MARGIN_MM,
-        x_max: window.x_max + CLIP_MARGIN_MM,
-        y_min: window.y_min - CLIP_MARGIN_MM,
-        y_max: window.y_max + CLIP_MARGIN_MM,
-    };
-    let empty = || {
-        Outline::Path(PathOutline {
-            start: Point::new(grown.x_min, grown.y_min),
-            segments: Vec::new(),
-        })
-    };
     shapes
         .iter()
         .filter_map(|shape| {
             let mut copy = (*shape).clone();
+            // Both outlines are cut to one window, grown by this shape's own
+            // clearance, so copper whose halo reaches into the window is kept
+            // with it. Cutting them to different windows would leave the two
+            // outlines of one shape describing different objects.
+            let grown = window.grown(CLIP_MARGIN_MM + shape.clearance_mm.max(0.0));
             let occupied = clip_outline(&shape.occupied, grown);
             if shape.inward {
-                // Everything outside the outline blocks, so an empty cut still matters.
-                copy.occupied = occupied.unwrap_or_else(empty);
+                // Everything outside the outline blocks, so the halo is never cut;
+                // `point_blocked` reads `clearance`, which stays whole.
+                copy.occupied = occupied.unwrap_or_else(|| shape.occupied.clone());
                 return Some(copy);
             }
             let clearance = clip_outline(&shape.clearance, grown);
             if occupied.is_none() && clearance.is_none() {
                 return None;
             }
-            copy.occupied = occupied.unwrap_or_else(empty);
-            copy.clearance = clearance.unwrap_or_else(empty);
+            // A cut that keeps nothing means the outline lies outside the grown
+            // window entirely. The uncut one is then the only truthful answer.
+            copy.occupied = occupied.unwrap_or_else(|| shape.occupied.clone());
+            copy.clearance = clearance.unwrap_or_else(|| shape.clearance.clone());
             Some(copy)
         })
         .collect()
@@ -138,9 +134,11 @@ pub(crate) fn selected(board: &BoardGeometry, window: Option<Window>, all: bool)
     board
         .shapes
         .iter()
-        .filter(|shape| {
-            (all || shape.blocks) && window.is_none_or(|window| shape_meets_window(shape, window))
+        .enumerate()
+        .filter(|(index, shape)| {
+            (all || shape.blocks) && window.is_none_or(|window| board.shape_meets(*index, window))
         })
+        .map(|(_, shape)| shape)
         .collect()
 }
 
@@ -255,8 +253,8 @@ pub fn find_symbol(board: &BoardGeometry, reference: &str) -> Result<Value, Geom
 mod tests {
     use super::*;
     use pcbcraft_domain::geometry::{
-        apply_clearance, stadium, BoardGeometry, ClearanceClass, ClearanceRules, NetClass, Point,
-        Shape, Source,
+        apply_clearance, contains, stadium, BoardGeometry, ClearanceClass, ClearanceRules,
+        NetClass, Point, Shape, Source,
     };
 
     use crate::geometry::occupied_json;
@@ -264,6 +262,7 @@ mod tests {
 
     fn track_board() -> BoardGeometry {
         let mut board = BoardGeometry {
+            windows: Default::default(),
             copper_layers: vec!["F.Cu".into()],
             outer_copper_mm: None,
             inner_copper_mm: None,
@@ -329,6 +328,26 @@ mod tests {
     }
 
     #[test]
+    fn an_allowed_only_keepout_shows_up_only_with_all() {
+        let mut board = track_board();
+        let mut keepout = board.shapes[0].clone();
+        keepout.source = Source::Keepout;
+        keepout.blocks = false;
+        keepout.net = None;
+        keepout.clearance_class = ClearanceClass::None;
+        board.shapes.push(keepout);
+        board.windows = Default::default();
+        let keepouts = |all: bool| {
+            super::selected(&board, None, all)
+                .iter()
+                .filter(|shape| shape.source == Source::Keepout)
+                .count()
+        };
+        assert_eq!(keepouts(false), 0);
+        assert_eq!(keepouts(true), 1);
+    }
+
+    #[test]
     fn silk_is_hidden_until_all_and_points_need_detailed() {
         let board = track_board();
         let window = Window {
@@ -379,6 +398,64 @@ mod tests {
         assert_eq!(clear["free"]["up"]["source"], json!("track"));
         assert_eq!(clear["free"]["down"]["limitedByWindow"], json!(true));
         assert_eq!(clear["free"]["down"]["mm"], json!(5.0));
+    }
+
+    /// A shape can reach a window with its halo while its copper stays outside.
+    /// Both outlines must still describe that one object, or the caller reads a
+    /// zero-area `occupied` parked at the corner of the window.
+    #[test]
+    fn a_shape_seen_only_through_its_halo_keeps_its_real_copper() {
+        let board = track_board();
+        // The band above the copper: the track occupies y -0.125..0.125, so only
+        // its 0.15 mm halo crosses into this window.
+        let window = Window {
+            x_min: 2.0,
+            x_max: 4.0,
+            y_min: 0.15,
+            y_max: 0.26,
+        };
+        let view = dump_view(&board, Some(window), DumpOptions::default()).unwrap();
+        let cut = clipped(&view.shapes, window);
+        let track = cut
+            .iter()
+            .find(|shape| shape.source == Source::Track)
+            .expect("the halo reaches into the window");
+        assert!(
+            contains(&track.occupied, Point::new(3.0, 0.0)),
+            "the copper under the window is gone: {:?}",
+            track.occupied
+        );
+        assert!(contains(&track.clearance, Point::new(3.0, 0.2)));
+    }
+
+    #[test]
+    fn a_step_that_is_not_a_positive_number_is_rejected() {
+        let board = track_board();
+        for precision in [0.0, -0.01, f64::NAN, f64::INFINITY] {
+            let options = DumpOptions {
+                all: false,
+                detailed: true,
+                precision,
+            };
+            assert!(
+                matches!(
+                    dump_json(&board, None, options),
+                    Err(GeometryError::BadPrecision)
+                ),
+                "{precision} must not reach the formatter"
+            );
+        }
+        // Without --detailed the step is never used, so it is not checked.
+        assert!(dump_json(
+            &board,
+            None,
+            DumpOptions {
+                all: false,
+                detailed: false,
+                precision: f64::NAN,
+            }
+        )
+        .is_ok());
     }
 
     #[test]
@@ -459,6 +536,7 @@ mod tests {
                     },
                 },
             ],
+            windows: Default::default(),
         };
         let value = find_symbol(&board, "J1").unwrap();
         assert_eq!(value["reference"], "J1");

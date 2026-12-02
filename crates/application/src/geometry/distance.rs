@@ -198,8 +198,9 @@ pub fn distance_between(
     let center_gap_mm = distance(left.center, right.center);
     let has_inner_layers = board.copper_layers.len() > 2;
 
-    let first_neighbours = neighbours(board, &left, second, options.neighbours_mm);
-    let second_neighbours = neighbours(board, &right, first, options.neighbours_mm);
+    let faces = faces_by_reference(board);
+    let first_neighbours = neighbours(board, &left, second, options.neighbours_mm, &faces);
+    let second_neighbours = neighbours(board, &right, first, options.neighbours_mm, &faces);
 
     Ok(DistanceReport {
         first: left.into_symbol(first_neighbours),
@@ -401,7 +402,28 @@ fn shape_gap(outlines: &[Outline], shape: &Shape) -> Separation {
     best
 }
 
-fn neighbours(board: &BoardGeometry, me: &Body, other: &str, radius: f64) -> SymbolNeighbours {
+/// Mounted face of every footprint, in one pass over the shapes. Asking
+/// `symbol_view` per entry would rescan the whole board for each neighbour.
+fn faces_by_reference(board: &BoardGeometry) -> BTreeMap<&str, Face> {
+    let mut grouped: BTreeMap<&str, Vec<&Shape>> = BTreeMap::new();
+    for shape in &board.shapes {
+        if let Some(reference) = shape.reference.as_deref() {
+            grouped.entry(reference).or_default().push(shape);
+        }
+    }
+    grouped
+        .into_iter()
+        .map(|(reference, shapes)| (reference, symbol_face(&shapes)))
+        .collect()
+}
+
+fn neighbours(
+    board: &BoardGeometry,
+    me: &Body,
+    other: &str,
+    radius: f64,
+    faces: &BTreeMap<&str, Face>,
+) -> SymbolNeighbours {
     let search = me.window.grown(radius);
     let mut found: BTreeMap<Key, Neighbour> = BTreeMap::new();
 
@@ -415,7 +437,7 @@ fn neighbours(board: &BoardGeometry, me: &Body, other: &str, radius: f64) -> Sym
         // Cheap box test first; the exact separation is the expensive part.
         // A containing shape fails that test by definition, so it skips it.
         let contains_me = shape.inward || shape.inset || shape.source == Source::Edge;
-        if !contains_me && window_gap(search, outline_window(&shape.occupied)) > 0.0 {
+        if !contains_me && window_gap(search, board.shape_window(index).occupied) > 0.0 {
             continue;
         }
         let separation = shape_gap(&me.outlines, shape);
@@ -458,12 +480,13 @@ fn neighbours(board: &BoardGeometry, me: &Body, other: &str, radius: f64) -> Sym
     // A footprint is named on the face it is mounted, not on its closest layer.
     let mut entries: Vec<Neighbour> = found.into_values().collect();
     for entry in &mut entries {
-        if let Some(reference) = entry.reference.clone() {
-            if let Ok((_, shapes)) = symbol_view(board, &reference) {
-                let face = symbol_face(&shapes);
-                if entry.side != Side::Both {
-                    entry.side = Side::of_face(face);
-                }
+        if let Some(face) = entry
+            .reference
+            .as_deref()
+            .and_then(|reference| faces.get(reference))
+        {
+            if entry.side != Side::Both {
+                entry.side = Side::of_face(*face);
             }
         }
         if entry.source == Source::Edge {
@@ -936,6 +959,7 @@ mod tests {
         shapes.push(silk);
 
         let mut board = BoardGeometry {
+            windows: Default::default(),
             copper_layers: vec![
                 "F.Cu".into(),
                 "In1.Cu".into(),

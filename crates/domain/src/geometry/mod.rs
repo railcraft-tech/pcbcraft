@@ -1,10 +1,15 @@
 //! Board outlines in the coordinates of the `.kicad_pcb` file: millimetres, Y grows
 //! downward on screen, as in pcbnew.
 
+mod routing;
 mod separation;
 
+pub use routing::{
+    arc_sweep_degrees, arc_travel, corner_degrees, PadAt, PieceKind, TrackLayout, TrackPiece,
+    ViaAt, JOIN_MM,
+};
 pub use separation::{
-    boundary_gap, boundary_segments, filled_separation, overlap_depth, Separation,
+    boundary_gap, boundary_segments, filled_separation, overlap_depth, segment_distance, Separation,
 };
 
 use thiserror::Error;
@@ -15,7 +20,7 @@ const EPS: f64 = 1e-9;
 pub enum GeometryError {
     #[error("clearance rules are missing")]
     MissingRules,
-    #[error("detailed precision must be positive")]
+    #[error("detailed precision must be a positive number of millimetres")]
     BadPrecision,
     #[error("window '{0}' is not XMIN-XMAXxYMIN-YMAX")]
     BadWindow(String),
@@ -157,6 +162,73 @@ pub struct BoardGeometry {
     pub outer_copper_mm: Option<f64>,
     pub inner_copper_mm: Option<f64>,
     pub footprints: Vec<FootprintName>,
+    /// Filled on first use by [`BoardGeometry::shape_windows`]. Leave it at
+    /// `Default::default()`; [`apply_clearance`] clears it.
+    pub windows: WindowCache,
+}
+
+/// Boxes of one shape: around its occupied outline, and around occupied and
+/// clearance together.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShapeWindows {
+    pub occupied: Window,
+    pub outer: Window,
+}
+
+/// Lazily computed [`ShapeWindows`] per shape. It is derived data, so two
+/// boards compare equal whether or not their caches are filled.
+#[derive(Debug, Clone, Default)]
+pub struct WindowCache(std::sync::OnceLock<Vec<ShapeWindows>>);
+
+impl PartialEq for WindowCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl BoardGeometry {
+    /// Boxes of `shapes[index]`. Computed once per board, so repeated window
+    /// tests do not walk every outline again.
+    pub fn shape_window(&self, index: usize) -> ShapeWindows {
+        let cached = self
+            .windows
+            .0
+            .get_or_init(|| self.shapes.iter().map(ShapeWindows::of).collect());
+        match cached.get(index) {
+            // Shapes edited after the cache filled are measured afresh.
+            Some(windows) if cached.len() == self.shapes.len() => *windows,
+            _ => ShapeWindows::of(&self.shapes[index]),
+        }
+    }
+
+    /// Whether `shapes[index]` (occupied or clearance) reaches into `window`.
+    pub fn shape_meets(&self, index: usize, window: Window) -> bool {
+        windows_overlap(self.shape_window(index).outer, window)
+    }
+}
+
+impl ShapeWindows {
+    pub fn of(shape: &Shape) -> Self {
+        let occupied = outline_bounds(&shape.occupied);
+        let clearance = outline_bounds(&shape.clearance);
+        Self {
+            occupied: occupied.window(),
+            outer: Bounds {
+                min_x: occupied.min_x.min(clearance.min_x),
+                min_y: occupied.min_y.min(clearance.min_y),
+                max_x: occupied.max_x.max(clearance.max_x),
+                max_y: occupied.max_y.max(clearance.max_y),
+            }
+            .window(),
+        }
+    }
+}
+
+fn windows_overlap(a: Window, b: Window) -> bool {
+    a.x_max >= b.x_min - EPS
+        && a.x_min <= b.x_max + EPS
+        && a.y_max >= b.y_min - EPS
+        && a.y_min <= b.y_max + EPS
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -281,6 +353,7 @@ impl ClearanceRules {
 }
 
 pub fn apply_clearance(board: &mut BoardGeometry, rules: &ClearanceRules) {
+    board.windows = WindowCache::default();
     for shape in &mut board.shapes {
         let distance = match &shape.clearance_class {
             ClearanceClass::Copper { net } => rules.for_net(net.as_deref()),
@@ -906,6 +979,15 @@ fn outline_bounds(outline: &Outline) -> Bounds {
 }
 
 impl Bounds {
+    fn window(self) -> Window {
+        Window {
+            x_min: self.min_x,
+            x_max: self.max_x,
+            y_min: self.min_y,
+            y_max: self.max_y,
+        }
+    }
+
     fn include(&mut self, point: Point) {
         self.min_x = self.min_x.min(point.x);
         self.min_y = self.min_y.min(point.y);
@@ -1032,14 +1114,19 @@ fn take_number(text: &str) -> Result<(f64, &str), ()> {
 }
 
 fn glob_match(pattern: &str, text: &str) -> bool {
-    glob_at(pattern.as_bytes(), text.as_bytes())
+    let pattern: Vec<char> = pattern.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    glob_at(&pattern, &text)
 }
 
-fn glob_at(pattern: &[u8], text: &[u8]) -> bool {
+/// The wildcards KiCad matches `netclass_patterns` with: `*` is any run of
+/// characters, `?` is exactly one. Characters, not bytes, so a net name outside
+/// ASCII counts the same way KiCad counts it.
+fn glob_at(pattern: &[char], text: &[char]) -> bool {
     let mut index = 0;
     let mut text_at = 0;
     while index < pattern.len() {
-        if pattern[index] == b'*' {
+        if pattern[index] == '*' {
             if index + 1 == pattern.len() {
                 return true;
             }
@@ -1050,7 +1137,10 @@ fn glob_at(pattern: &[u8], text: &[u8]) -> bool {
             }
             return false;
         }
-        if text_at >= text.len() || pattern[index] != text[text_at] {
+        if text_at >= text.len() {
+            return false;
+        }
+        if pattern[index] != '?' && pattern[index] != text[text_at] {
             return false;
         }
         index += 1;
@@ -1147,7 +1237,8 @@ fn segment_crosses_ray(start: Point, end: Point, origin: Point) -> bool {
     x > origin.x
 }
 
-fn distance_to_segment(point: Point, start: Point, end: Point) -> f64 {
+/// Distance from `point` to the nearest point of the segment `start`–`end`.
+pub fn distance_to_segment(point: Point, start: Point, end: Point) -> f64 {
     let length_sq = distance(start, end).powi(2);
     if length_sq < EPS {
         return distance(point, start);
@@ -1718,6 +1809,40 @@ mod tests {
         assert_eq!(window.y_max, 40.0);
     }
 
+    /// KiCad matches `netclass_patterns` with wildcards, and `?` is one of them.
+    #[test]
+    fn a_netclass_pattern_matches_one_character_with_a_question_mark() {
+        let one_digit = ClearanceRules {
+            min_clearance: 0.15,
+            min_hole_clearance: 0.25,
+            min_copper_edge_clearance: 0.5,
+            classes: vec![
+                NetClass {
+                    name: "Default".into(),
+                    clearance: 0.2,
+                    priority: 100,
+                },
+                NetClass {
+                    name: "Fast".into(),
+                    clearance: 0.4,
+                    priority: 1,
+                },
+            ],
+            patterns: vec![NetPattern {
+                class_name: "Fast".into(),
+                pattern: "/D?".into(),
+            }],
+        };
+        assert!((one_digit.for_net(Some("/D0")) - 0.4).abs() < 1e-9);
+        assert!((one_digit.for_net(Some("/D7")) - 0.4).abs() < 1e-9);
+        // Exactly one character: neither none of them nor two.
+        assert!((one_digit.for_net(Some("/D")) - 0.2).abs() < 1e-9);
+        assert!((one_digit.for_net(Some("/D12")) - 0.2).abs() < 1e-9);
+        // A star still spans a run: `rules()` carries the pattern `/VB*`.
+        assert!((rules().for_net(Some("/VBUS")) - 0.3).abs() < 1e-9);
+        assert!((rules().for_net(Some("/VB")) - 0.3).abs() < 1e-9);
+    }
+
     #[test]
     fn a_margin_makes_a_square_around_the_same_centre() {
         let bounds = Window {
@@ -1856,6 +1981,7 @@ mod tests {
                 occupied: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
                 clearance: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
             }],
+            windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());
         let shape = &board.shapes[0];
@@ -1864,6 +1990,59 @@ mod tests {
         assert!(!contains(&shape.occupied, beside));
         assert!(contains(&shape.clearance, beside));
         assert!(!contains(&shape.clearance, Point::new(5.0, 0.4)));
+    }
+
+    #[test]
+    fn cached_shape_windows_match_the_outlines_and_reset_with_new_clearance() {
+        let mut board = BoardGeometry {
+            copper_layers: vec!["F.Cu".into()],
+            outer_copper_mm: None,
+            inner_copper_mm: None,
+            footprints: Vec::new(),
+            shapes: vec![Shape {
+                source: Source::Track,
+                layer: "F.Cu".into(),
+                reference: None,
+                pad: None,
+                net: Some("GND".into()),
+                width: Some(0.25),
+                blocks: true,
+                clearance_class: ClearanceClass::Copper {
+                    net: Some("GND".into()),
+                },
+                clearance_mm: 0.0,
+                mask_expansion_mm: 0.0,
+                drill_length_mm: None,
+                pad_form: None,
+                text_height_mm: None,
+                inset: false,
+                inward: false,
+                occupied: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
+                clearance: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
+            }],
+            windows: Default::default(),
+        };
+        let unfilled = board.clone();
+        let before = board.shape_window(0);
+        assert_eq!(before.occupied, outline_window(&board.shapes[0].occupied));
+        assert_eq!(board, unfilled, "the cache does not take part in equality");
+        let beside = Window {
+            x_min: 4.0,
+            x_max: 6.0,
+            y_min: 0.2,
+            y_max: 0.3,
+        };
+        assert!(!board.shape_meets(0, beside));
+
+        apply_clearance(&mut board, &rules());
+        let after = board.shape_window(0);
+        assert_eq!(after.occupied, before.occupied);
+        assert!(after.outer.y_max > before.outer.y_max + 0.15);
+        assert!(board.shape_meets(0, beside));
+        assert_eq!(
+            board.shape_meets(0, beside),
+            shape_meets_window(&board.shapes[0], beside)
+        );
     }
 
     #[test]
@@ -1904,6 +2083,7 @@ mod tests {
                     Point::new(0.0, 2.0),
                 ]),
             }],
+            windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());
         let window = parse_window("1-2x2.05-3").unwrap();

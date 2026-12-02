@@ -23,8 +23,8 @@ pub fn geometry_png(
     detailed: bool,
     precision: f64,
 ) -> Result<Vec<u8>> {
-    if detailed && precision <= 0.0 {
-        bail!("detailed precision must be positive");
+    if detailed && !(precision > 0.0 && precision.is_finite()) {
+        bail!("detailed precision must be a positive number of millimetres");
     }
     let frame = frame(window);
     let mut pixmap = Pixmap::new(frame.width, frame.height).ok_or_else(|| {
@@ -68,16 +68,18 @@ pub fn geometry_png(
             );
         }
     }
+    let mut dots = PathBuilder::new();
     for shape in &ordered {
         for point in vertices(&shape.occupied) {
-            paint_dot(&mut pixmap, &frame, point);
+            push_dot(&mut dots, &frame, point);
         }
         if detailed {
             for point in sample_outline(&shape.occupied, precision) {
-                paint_dot(&mut pixmap, &frame, point);
+                push_dot(&mut dots, &frame, point);
             }
         }
     }
+    paint_dots(&mut pixmap, dots);
     encode(&pixmap)
 }
 
@@ -177,12 +179,22 @@ fn paint_outline(
     }
 }
 
-fn paint_dot(pixmap: &mut Pixmap, frame: &Frame, point: Point) {
+const DOT_RADIUS_PX: f32 = 1.5;
+
+/// Adds one vertex dot. Dots off the picture are dropped.
+fn push_dot(dots: &mut PathBuilder, frame: &Frame, point: Point) {
     let (x, y) = to_px(frame, point);
-    let radius = 1.5_f32;
-    let mut path = PathBuilder::new();
-    path.push_circle(x, y, radius);
-    let Some(path) = path.finish() else {
+    let reach = DOT_RADIUS_PX;
+    if x < -reach || y < -reach || x > frame.width as f32 + reach || y > frame.height as f32 + reach
+    {
+        return;
+    }
+    dots.push_circle(x, y, DOT_RADIUS_PX);
+}
+
+/// Fills every vertex dot in one pass instead of one fill per vertex.
+fn paint_dots(pixmap: &mut Pixmap, dots: PathBuilder) {
+    let Some(path) = dots.finish() else {
         return;
     };
     let mut paint = Paint::default();
@@ -366,6 +378,25 @@ mod tests {
         let (kx, ky) = to_px(&frame, Point::new(20.0, 5.0));
         assert!(!is_white(&pixels, width, kx as u32, ky as u32));
         assert!(is_white(&pixels, width, 0, 0));
+    }
+
+    #[test]
+    fn vertex_dots_are_dark_and_shapes_beyond_the_picture_draw_nothing() {
+        let graphic = rect("F.SilkS", Source::Graphic);
+        let window = Window {
+            x_min: 5.0,
+            x_max: 15.0,
+            y_min: 5.0,
+            y_max: 15.0,
+        };
+        let bytes = geometry_png(&[&graphic], window, false, 0.01).unwrap();
+        let (width, _, pixels) = decode(&bytes);
+        let frame = frame(window);
+        let (vx, vy) = to_px(&frame, Point::new(10.0, 10.0));
+        let index = ((vy as u32 * width + vx as u32) * 4) as usize;
+        assert!(pixels[index] < 60, "the corner vertex gets a dark dot");
+        let (mx, my) = to_px(&frame, Point::new(10.0, 7.0));
+        assert!(is_white(&pixels, width, mx as u32, my as u32));
     }
 
     fn is_white(pixels: &[u8], width: u32, x: u32, y: u32) -> bool {

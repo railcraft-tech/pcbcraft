@@ -1,11 +1,39 @@
 use std::fmt::Write as _;
 
-use pcbcraft_domain::net::{CopperNet, NetGraph};
+use pcbcraft_domain::geometry::TrackLayout;
+use pcbcraft_domain::net::{direct_connections, CopperNet, NetGraph, Pin};
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 #[error("no net '{0}'")]
 pub struct DumpError(pub String);
+
+/// Replace each net's star with the copper joins between its pins.
+pub fn use_direct_links(graph: &mut NetGraph, layout: &TrackLayout) {
+    for net in &mut graph.nets {
+        let pins = pins_of(net);
+        net.connections = direct_connections(&net.name, &pins, layout);
+    }
+}
+
+fn pins_of(net: &CopperNet) -> Vec<Pin> {
+    let mut pins = Vec::new();
+    for connection in &net.connections {
+        remember(&mut pins, &connection.from);
+        remember(&mut pins, &connection.to);
+    }
+    pins
+}
+
+fn remember(pins: &mut Vec<Pin>, pin: &Pin) {
+    if pins
+        .iter()
+        .any(|have| have.reference == pin.reference && have.number == pin.number)
+    {
+        return;
+    }
+    pins.push(pin.clone());
+}
 
 pub fn render_dump(graph: &NetGraph, name: &str) -> Result<String, DumpError> {
     let nets: Vec<&CopperNet> = graph.named(name).collect();
@@ -24,19 +52,15 @@ pub fn render_dump(graph: &NetGraph, name: &str) -> Result<String, DumpError> {
             widths(&net.track_widths_mm)
         );
         out.push('\n');
-        out.push_str(&graph_text(net));
-        out.push('\n');
         if net.connections.is_empty() {
             out.push_str("(no pin-to-pin connections)\n");
         } else {
             for connection in &net.connections {
                 let _ = writeln!(
                     out,
-                    "{}.{} -> {}.{}",
-                    connection.from.reference,
-                    connection.from.label(),
-                    connection.to.reference,
-                    connection.to.label()
+                    "{} ---- {}",
+                    end_label(&connection.from),
+                    end_label(&connection.to)
                 );
             }
         }
@@ -60,33 +84,14 @@ fn trim(value: f64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-fn graph_text(net: &CopperNet) -> String {
-    let Some(first) = net.connections.first() else {
-        return "(no components)\n".into();
-    };
-    let hub = &first.from.reference;
-    let mut arms: Vec<&str> = Vec::new();
-    for connection in &net.connections {
-        if !arms.contains(&connection.to.reference.as_str()) {
-            arms.push(connection.to.reference.as_str());
-        }
-    }
-    let mut out = String::new();
-    for (index, arm) in arms.iter().enumerate() {
-        if index == 0 {
-            let _ = writeln!(out, "{hub} ---- {arm}");
-        } else {
-            let pad = " ".repeat(hub.chars().count());
-            let _ = writeln!(out, "{pad} \\--- {arm}");
-        }
-    }
-    out
+fn end_label(pin: &Pin) -> String {
+    format!("{}.{}", pin.reference, pin.label())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pcbcraft_domain::net::{copper_net, NetGraph, Pin};
+    use pcbcraft_domain::net::{Connection, NetGraph, Pin};
 
     fn pin(reference: &str, number: &str, name: &str) -> Pin {
         Pin {
@@ -97,23 +102,32 @@ mod tests {
     }
 
     #[test]
-    fn dump_lists_the_star_under_the_graph() {
+    fn dump_lists_each_join_once() {
         let graph = NetGraph {
             components: Vec::new(),
-            nets: vec![copper_net(
-                "GND",
-                vec![
-                    pin("U1", "3", "GND"),
-                    pin("R1", "2", ""),
-                    pin("C1", "2", ""),
+            nets: vec![CopperNet {
+                name: "GND".into(),
+                track_widths_mm: vec![0.25, 0.5],
+                connections: vec![
+                    Connection {
+                        name: "GND".into(),
+                        from: pin("R1", "2", ""),
+                        to: pin("R2", "1", ""),
+                    },
+                    Connection {
+                        name: "GND".into(),
+                        from: pin("R2", "1", ""),
+                        to: pin("C1", "2", ""),
+                    },
                 ],
-                vec![0.5, 0.25],
-            )],
+            }],
         };
         let text = render_dump(&graph, "GND").unwrap();
         assert!(text.starts_with("GND  tracks: 0.25 mm, 0.5 mm"));
-        assert!(text.contains("C1 ----"));
-        assert!(text.contains("C1.2 ->"));
+        assert!(text.contains("R1.2 ---- R2.1"));
+        assert!(text.contains("R2.1 ---- C1.2"));
+        assert!(!text.contains("R1.2 ---- C1.2"), "{text}");
+        assert_eq!(text.matches("R1.2 ---- R2.1").count(), 1, "{text}");
     }
 
     #[test]

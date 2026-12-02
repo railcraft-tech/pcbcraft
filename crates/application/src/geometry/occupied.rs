@@ -30,10 +30,10 @@ pub fn occupied_json(
     point: Point,
     options: OccupiedOptions,
 ) -> Result<Value, GeometryError> {
-    let window = Window::square(point.x, point.y, options.size);
     if !options.size.is_finite() || options.size <= 0.0 {
         return Err(GeometryError::BadLength(options.size.to_string()));
     }
+    let window = Window::square(point.x, point.y, options.size);
     let dump_options = DumpOptions {
         all: false,
         detailed: options.detailed,

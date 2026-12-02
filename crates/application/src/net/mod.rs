@@ -1,3 +1,3 @@
 mod dump;
 
-pub use dump::{render_dump, DumpError};
+pub use dump::{render_dump, use_direct_links, DumpError};

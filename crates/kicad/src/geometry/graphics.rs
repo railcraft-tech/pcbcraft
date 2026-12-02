@@ -1,0 +1,313 @@
+//! Lines, shapes, and text on any layer, and courtyards drawn from them.
+
+use anyhow::{bail, Result};
+use pcbcraft_domain::geometry::{
+    offset_outline, polygon, rectangle, stadium, ClearanceClass, Outline, Point, Shape, Source,
+};
+
+use super::edges::{chain_segments, loop_outline, stroke, EdgeSeg};
+use super::make_shape;
+use super::outline::{arc_copper, dist, rotate_outline, translate_outline, Place};
+use crate::net::{atom_at, children, head, SExpr};
+use crate::sexp_util::{
+    at_pair, child, child_atom, child_number, number_at, pts_outline, stroke_width, xy_child,
+};
+
+/// One courtyard line or arc of a footprint, already placed on the board.
+pub(super) struct YardSeg {
+    pub(super) layer: String,
+    pub(super) width: f64,
+    pub(super) seg: EdgeSeg,
+}
+
+pub(super) fn graphic(
+    expr: &SExpr,
+    place: Place,
+    shapes: &mut Vec<Shape>,
+    edge_lines: &mut Vec<EdgeSeg>,
+    reference: Option<&str>,
+) -> Result<()> {
+    let layer = child_atom(expr, "layer").unwrap_or("").to_string();
+    let width = stroke_width(expr).unwrap_or(0.0);
+    let kind = head(expr).unwrap_or("");
+    let courtyard = layer.contains("CrtYd");
+    let edge = layer == "Edge.Cuts";
+    let grown = |outline: Outline| {
+        if width > 0.0 {
+            offset_outline(&outline, width / 2.0)
+        } else {
+            outline
+        }
+    };
+    let outline = match kind {
+        "fp_line" | "gr_line" => {
+            let (Some(start), Some(end)) = (xy_child(expr, "start"), xy_child(expr, "end")) else {
+                return Ok(());
+            };
+            let start = place.map_point(start);
+            let end = place.map_point(end);
+            if edge {
+                edge_lines.push((start, end, None));
+                return Ok(());
+            }
+            if courtyard {
+                shapes.push(courtyard_stroke(
+                    &layer,
+                    reference,
+                    (start, end, None),
+                    width,
+                ));
+                return Ok(());
+            }
+            stadium(start, end, width.max(0.0))
+        }
+        "fp_rect" | "gr_rect" => {
+            let (Some(start), Some(end)) = (xy_child(expr, "start"), xy_child(expr, "end")) else {
+                return Ok(());
+            };
+            // Corners are mapped one by one: a footprint at 45° turns the rectangle.
+            let corners = [
+                start,
+                Point::new(end.x, start.y),
+                end,
+                Point::new(start.x, end.y),
+            ]
+            .map(|corner| place.map_point(corner));
+            let outline = polygon(&corners);
+            if edge {
+                shapes.push(edge_outline(layer, width, outline));
+                return Ok(());
+            }
+            grown(outline)
+        }
+        "fp_poly" | "gr_poly" => {
+            let Some(outline) = pts_outline(expr) else {
+                return Ok(());
+            };
+            let outline = place.map_outline(outline);
+            if edge {
+                shapes.push(edge_outline(layer, width, outline));
+                return Ok(());
+            }
+            grown(outline)
+        }
+        "fp_circle" | "gr_circle" => {
+            let (Some(center), Some(end)) = (xy_child(expr, "center"), xy_child(expr, "end"))
+            else {
+                return Ok(());
+            };
+            let center = place.map_point(center);
+            let mut radius = dist(center, place.map_point(end));
+            // The board is cut along the centreline, like every other Edge.Cuts piece.
+            if width > 0.0 && !edge {
+                radius += width / 2.0;
+            }
+            Outline::Circle { center, radius }
+        }
+        "fp_arc" | "gr_arc" => {
+            let (Some(start), Some(mid), Some(end)) = (
+                xy_child(expr, "start"),
+                xy_child(expr, "mid"),
+                xy_child(expr, "end"),
+            ) else {
+                return Ok(());
+            };
+            let start = place.map_point(start);
+            let mid = place.map_point(mid);
+            let end = place.map_point(end);
+            if edge {
+                edge_lines.push((start, end, Some(mid)));
+                return Ok(());
+            }
+            let width = width.max(0.05);
+            arc_copper(start, mid, end, width).unwrap_or_else(|| stadium(start, end, width))
+        }
+        "fp_text" | "gr_text" => {
+            if hidden(expr) {
+                return Ok(());
+            }
+            // fp_text names its kind first: (fp_text reference "R1" …).
+            let text = atom_at(expr, if kind == "fp_text" { 2 } else { 1 }).unwrap_or("");
+            placed_text_box(expr, place, text)
+        }
+        "fp_curve" | "gr_curve" => {
+            bail!("unsupported curve primitive on {layer}");
+        }
+        _ => return Ok(()),
+    };
+    let source = if courtyard {
+        Source::Courtyard
+    } else if edge {
+        Source::Edge
+    } else {
+        Source::Graphic
+    };
+    let copper_graphic = layer.ends_with(".Cu");
+    let blocks = courtyard || edge || copper_graphic;
+    let clearance_class = if edge {
+        ClearanceClass::Edge
+    } else if copper_graphic {
+        ClearanceClass::Copper { net: None }
+    } else {
+        ClearanceClass::None
+    };
+    shapes.push(make_shape(
+        source,
+        layer,
+        reference.map(str::to_string),
+        None,
+        None,
+        (width > 0.0).then_some(width),
+        blocks,
+        clearance_class,
+        edge,
+        outline,
+    ));
+    Ok(())
+}
+
+fn edge_outline(layer: String, width: f64, outline: Outline) -> Shape {
+    make_shape(
+        Source::Edge,
+        layer,
+        None,
+        None,
+        None,
+        Some(width),
+        true,
+        ClearanceClass::Edge,
+        true,
+        outline,
+    )
+}
+
+/// Courtyard lines and arcs: closed loops become filled outlines like `fp_rect`,
+/// anything open stays a set of thin strokes.
+pub(super) fn courtyard_loops(
+    yard: Vec<YardSeg>,
+    reference: &Option<String>,
+    shapes: &mut Vec<Shape>,
+) {
+    let mut layers: Vec<String> = yard.iter().map(|piece| piece.layer.clone()).collect();
+    layers.sort();
+    layers.dedup();
+    for layer in layers {
+        let same: Vec<&YardSeg> = yard.iter().filter(|piece| piece.layer == layer).collect();
+        let width = same[0].width;
+        let segments = same.iter().map(|piece| piece.seg).collect();
+        for (chain, closed) in chain_segments(segments) {
+            if !closed {
+                for seg in chain {
+                    shapes.push(courtyard_stroke(&layer, reference.as_deref(), seg, width));
+                }
+                continue;
+            }
+            let outline = loop_outline(&chain);
+            let outline = if width > 0.0 {
+                offset_outline(&outline, width / 2.0)
+            } else {
+                outline
+            };
+            shapes.push(make_shape(
+                Source::Courtyard,
+                layer.clone(),
+                reference.clone(),
+                None,
+                None,
+                (width > 0.0).then_some(width),
+                true,
+                ClearanceClass::None,
+                false,
+                outline,
+            ));
+        }
+    }
+}
+
+fn courtyard_stroke(layer: &str, reference: Option<&str>, seg: EdgeSeg, width: f64) -> Shape {
+    make_shape(
+        Source::Courtyard,
+        layer.to_string(),
+        reference.map(str::to_string),
+        None,
+        None,
+        Some(width),
+        true,
+        ClearanceClass::None,
+        false,
+        stroke(seg, width.max(0.05)),
+    )
+}
+
+pub(super) fn silk_property(
+    expr: &SExpr,
+    place: Place,
+    reference: &Option<String>,
+    shapes: &mut Vec<Shape>,
+) {
+    let layer = child_atom(expr, "layer").unwrap_or("");
+    if !layer.ends_with("SilkS") || hidden(expr) {
+        return;
+    }
+    let text = atom_at(expr, 2).unwrap_or("");
+    let (sx, sy) = font_size(expr);
+    let mut shape = make_shape(
+        Source::Graphic,
+        layer.to_string(),
+        reference.clone(),
+        None,
+        None,
+        font_thickness(expr),
+        false,
+        ClearanceClass::None,
+        false,
+        placed_text_box(expr, place, text),
+    );
+    shape.text_height_mm = Some(sy.max(sx));
+    shapes.push(shape);
+}
+
+/// The text's box on the board. The angle in `(at x y angle)` is absolute,
+/// footprint rotation included, so only the position goes through `place`.
+fn placed_text_box(expr: &SExpr, place: Place, text: &str) -> Outline {
+    let (at, angle) = at_pair(child(expr, "at")).unwrap_or((Point::new(0.0, 0.0), 0.0));
+    let (sx, sy) = font_size(expr);
+    let box_width = (text.chars().count().max(1) as f64) * sx * 0.6;
+    let local = rectangle(Point::new(0.0, 0.0), box_width, sy.max(0.1));
+    translate_outline(rotate_outline(local, -angle), place.map_point(at))
+}
+
+/// KiCad 8 writes `(hide yes)`; older files put a bare `hide` on the text or in
+/// its `(effects …)`.
+fn hidden(expr: &SExpr) -> bool {
+    let flagged = |node: &SExpr| {
+        children(node)
+            .iter()
+            .skip(1)
+            // Bare atoms before the first list are the text itself, not flags.
+            .skip_while(|item| matches!(item, SExpr::Atom(_)))
+            .any(|item| match item {
+                SExpr::Atom(text) => text == "hide",
+                SExpr::List(_) => head(item) == Some("hide") && atom_at(item, 1) != Some("no"),
+            })
+    };
+    flagged(expr) || child(expr, "effects").is_some_and(flagged)
+}
+
+fn font_thickness(expr: &SExpr) -> Option<f64> {
+    let font = child(child(expr, "effects")?, "font")?;
+    child_number(font, "thickness")
+}
+
+fn font_size(expr: &SExpr) -> (f64, f64) {
+    let size = child(expr, "effects")
+        .and_then(|effects| child(effects, "font"))
+        .and_then(|font| child(font, "size"));
+    let Some(size) = size else {
+        return (1.0, 1.0);
+    };
+    (
+        number_at(size, 1).unwrap_or(1.0),
+        number_at(size, 2).unwrap_or(1.0),
+    )
+}

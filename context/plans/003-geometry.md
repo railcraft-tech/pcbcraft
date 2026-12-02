@@ -1,8 +1,8 @@
 # Geometry
 
-`Geometry` reads a `.kicad_pcb` file and returns board-space outlines in millimetres, Y up, the same axes as pcbnew. It does not call `kicad-cli` and it does not write KiCad files. The s-expression reader is the one in `crates/kicad`. The parser does not depend on the CLI. `dump`, `is-occupied`, and `find-symbol` are consumers of the same shapes. `export 2d` reads the same shapes when it frames one footprint.
+`Geometry` reads a `.kicad_pcb` file and returns board-space outlines in millimetres on the board file's axes: X grows to the right and Y grows downward, as in pcbnew. A report's `up` is decreasing Y (−Y), the same as `docs/user-guide/geometry.md`. It does not call `kicad-cli` and it does not write KiCad files. The s-expression reader is the one in `crates/kicad`. The parser does not depend on the CLI. `dump`, `is-occupied`, and `find-symbol` are consumers of the same shapes. `export 2d` reads the same shapes when it frames one footprint.
 
-Footprint graphics are stored in the footprint's local coordinates. A footprint on `B.Cu` is mirrored in X before its rotation is applied. Pad outlines are built at the pad, then transformed with the footprint. An arc stays an arc: three points still define it after that transform.
+Footprint graphics are stored in the footprint's local coordinates. A footprint on `B.Cu` is not mirrored again: a saved `.kicad_pcb` already has the flip baked into its saved pad coordinates, so only the footprint's rotation and position are applied (the kicad crate passes `mirror: false`, pinned by `back_pad_keeps_the_saved_x_and_silk_does_not_block`). Pad outlines are built at the pad, then transformed with the footprint. An arc stays an arc: three points still define it after that transform.
 
 ## Outlines
 
@@ -29,17 +29,17 @@ An unknown pad shape, or a primitive that would otherwise be skipped, fails the 
 
 ## `geometry dump`
 
-`pcbcraft geometry dump` writes every blocking shape on the board. `pcbcraft geometry dump 0-50x0-40` keeps shapes whose clearance bounds meet the closed window. A negative number is written with its sign, so `-10--5x0-40` is x from -10 to -5. The JSON contains the full outlines, including points outside the window. A small window on a copper pour therefore returns the whole `filled_polygon` when the bounds meet.
+`pcbcraft geometry dump` writes every blocking shape on the board. `pcbcraft geometry dump 0-50x0-40` keeps shapes whose clearance bounds meet the closed window. A negative number is written with its sign, so `-10--5x0-40` is x from -10 to -5. Each outline is then cut to the window, grown by that shape's own clearance plus 1 µm. A path of more than 32 segments (a zone fill and its clearance, in practice) is clipped with Sutherland-Hodgman, its arcs flattened to 0.5 µm, and may gain edges along the window border. Circles and paths of 32 segments or fewer are returned whole, including points outside the window. A small window on a copper pour therefore returns only the part of the `filled_polygon` near the window. A dump without a window is never clipped.
 
 `--all` adds the non-blocking graphics. `--detailed` adds `points` beside `segments` on every outline: strings `"XxY"`, for example `["0.1x5.5"]`. `--detailed-precision` is the step in millimetres and defaults to `0.01`. Coordinates are rounded to that step and trailing zeros are dropped. An arc is sampled so the polyline stays within one step of the curve. A closed outline does not repeat its first point. The occupancy test does not use these samples.
 
-`--format` is `json` or `png`. The default is `json`, printed to stdout. `--output` writes that JSON to a file instead. `-` stays on stdout. `png` draws the same shapes the JSON would list: occupied areas, clearance halos, outline vertices, and `--detailed` samples. Arcs are sampled at 0.05 mm and filled as polylines. Zones are painted first, then tracks, pads, vias, keepouts, courtyards, and other graphics. Drills and `Edge.Cuts` are last. `Edge.Cuts`, courtyards, and keepouts are stroked; the rest are filled. `F.Cu` is red, `B.Cu` is green, other copper is darker, silk is ochre, mask is teal, drills are black, and the board edge is yellow. The picture uses pcbnew axes with Y flipped, a 1 mm margin, and 20 px/mm, with the longer side capped at 4096 px. Without `--output` the file is `pcb-geometry.png`. `-` is rejected for PNG.
+`--format` is `json` or `png`. The default is `json`, printed to stdout. `--output` writes that JSON to a file instead. `-` stays on stdout. `png` draws the same shapes the JSON would list: occupied areas, clearance halos, outline vertices, and `--detailed` samples. Arcs are sampled at 0.05 mm and filled as polylines. Zones are painted first, then tracks, pads, vias, keepouts, courtyards, and other graphics. Drills and `Edge.Cuts` are last. `Edge.Cuts`, courtyards, and keepouts are stroked; the rest are filled. `F.Cu` is red, `B.Cu` is green, other copper is darker, silk is ochre, mask is teal, drills are black, and the board edge is yellow. The picture uses pcbnew axes, so Y grows downward in the image as it does in the file, with a 1 mm margin and 20 px/mm, with the longer side capped at 4096 px. Without `--output` the file is `pcb-geometry.png`. `-` is rejected for PNG.
 
 ## `geometry is-occupied`
 
 `pcbcraft geometry is-occupied --x 0 --y 10` builds a square window centred on the point. The side defaults to 10 mm (`--size`). The shapes are the same blocking set as `dump` without `--all`.
 
-The point is occupied when it lies in any `clearance` area (or, for the board edge, outside the safe inset). Free space is measured along pcbnew axes: left is decreasing X, right increasing X, up increasing Y, down decreasing Y. A direction that steps further into a blocking area is `0`. Otherwise the distance is the first entry into a blocking area, capped by the window. If the ray hits nothing inside the window, the distance is the distance to the window edge and `limitedByWindow` is true.
+The point is occupied when it lies in any `clearance` area (or, for the board edge, outside the safe inset). Free space is measured along pcbnew axes, where Y grows downward: left is decreasing X, right increasing X, up decreasing Y (−Y), down increasing Y. A direction that steps further into a blocking area is `0`. Otherwise the distance is the first entry into a blocking area, capped by the window. If the ray hits nothing inside the window, the distance is the distance to the window edge and `limitedByWindow` is true.
 
 The JSON carries the verdict, the four distances with the layer and source that stopped them, and `nearby`, which is the `dump` value for that square. `--detailed` fills `points` inside `nearby` only.
 
@@ -81,9 +81,9 @@ Geometry is always built for the whole board, then `dump`, `is-occupied`, and `f
 
 The cache lives next to the project:
 
-- `.pcbcraft/geometry/{name}.json` is the full-board dump, including silk and the other non-blocking graphics, with exact `segments`.
-- `.pcbcraft/{name}-hash` is the SHA-256 hex digest of the `.kicad_pcb` bytes.
+- `.pcbcraft/geometry/{name}.bin` is the full-board dump, including silk and the other non-blocking graphics, with exact `segments`. It is the compact binary form in `crates/kicad/src/geometry/binary.rs`, read straight back into the domain types.
+- `.pcbcraft/geometry/{name}-hash` is the SHA-256 hex digest of the `.kicad_pcb` bytes, followed by the cache version and the clearance rules, since the cache stores the halos those rules produced.
 
 `{name}` is the pcb file name. Any character that is not an ASCII letter, digit, `.`, `_`, or `-` becomes `-`, so `My Board.kicad_pcb` is `My-Board.kicad_pcb`.
 
-A command reads the hash file first. When it equals the current file hash and the JSON loads, the board is not parsed again. A different hash, a missing file, or JSON that does not load causes a fresh parse. The JSON is replaced first, then the hash file, so a crash cannot leave a new hash pointing at a half-written dump. Clearance still comes from the `.kicad_pro` at the moment the cache is built.
+A command reads the hash file first. When it equals the current file hash and the cache decodes, the board is not parsed again. A different hash, a missing file, or bytes that do not decode cause a fresh parse. The cache is replaced first, then the hash file, so a crash cannot leave a new hash pointing at a half-written dump. Clearance still comes from the `.kicad_pro` at the moment the cache is built.

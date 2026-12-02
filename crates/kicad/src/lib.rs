@@ -9,6 +9,8 @@ pub mod excellon;
 pub mod fabrication;
 pub mod footprint_lib;
 pub mod geometry;
+mod memo;
+mod sexp_util;
 
 pub mod gerbers;
 pub mod net;

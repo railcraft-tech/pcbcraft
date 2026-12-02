@@ -1,0 +1,280 @@
+//! Pad copper and drill holes.
+
+use std::collections::HashMap;
+
+use anyhow::{bail, Result};
+use pcbcraft_domain::geometry::{
+    rectangle, round_rect, stadium, ClearanceClass, Outline, PadAt, PadForm, Point, Shape, Source,
+};
+
+use super::outline::{dist, rotate_outline, translate_outline, Place};
+use super::{listed_copper, make_shape, net_of};
+use crate::net::{atom_at, children, head, SExpr};
+use crate::sexp_util::{
+    at_pair, child, child_number, layer_tokens, number_at, property, pts_outline, size_of,
+    stroke_width, xy_child,
+};
+
+/// A pad's hole, read once from `(drill [oval] w [h] [(offset x y)])`.
+struct Drill {
+    width: f64,
+    height: f64,
+}
+
+impl Drill {
+    fn read(expr: &SExpr) -> Option<Self> {
+        let drill = child(expr, "drill")?;
+        if atom_at(drill, 1) == Some("oval") {
+            return Some(Self {
+                width: number_at(drill, 2)?,
+                height: number_at(drill, 3)?,
+            });
+        }
+        let diameter = number_at(drill, 1)?;
+        Some(Self {
+            width: diameter,
+            height: diameter,
+        })
+    }
+
+    fn narrow(&self) -> f64 {
+        self.width.min(self.height)
+    }
+
+    fn long(&self) -> f64 {
+        self.width.max(self.height)
+    }
+
+    fn outline(&self) -> Outline {
+        if self.width == self.height {
+            Outline::Circle {
+                center: Point::new(0.0, 0.0),
+                radius: self.width / 2.0,
+            }
+        } else {
+            oval(self.width, self.height)
+        }
+    }
+}
+
+/// `(drill … (offset x y))` moves the copper shape away from the hole, in pad axes.
+/// The hole stays at the pad position, as pcbnew's `PAD::ShapePos` does.
+fn shape_offset(expr: &SExpr) -> Point {
+    child(expr, "drill")
+        .and_then(|drill| xy_child(drill, "offset"))
+        .unwrap_or(Point::new(0.0, 0.0))
+}
+
+pub(super) fn pad_shapes(
+    expr: &SExpr,
+    place: &Place,
+    copper: &[String],
+    nets: &HashMap<String, String>,
+    reference: &Option<String>,
+    footprint_name: &str,
+    board_mask_expansion: f64,
+) -> Result<Vec<Shape>> {
+    let number = atom_at(expr, 1).unwrap_or("").to_string();
+    let form = pad_form(atom_at(expr, 2).unwrap_or(""));
+    let kind = atom_at(expr, 3).unwrap_or("");
+    let (pad_at, pad_rot) = at_pair(child(expr, "at")).unwrap_or((Point::new(0.0, 0.0), 0.0));
+    let (width, height) = size_of(expr).unwrap_or((0.0, 0.0));
+    let who = format!(
+        "pad {number} of {} (footprint \"{footprint_name}\")",
+        reference.as_deref().unwrap_or("an unnamed footprint")
+    );
+    let locals = pad_outlines(expr, kind, width, height, &who)?;
+    let offset = shape_offset(expr);
+    // The pad angle in the file is absolute and already includes the footprint
+    // rotation, which `place` applies again, so only the difference goes here.
+    let pad_rot = -(pad_rot - place.rot);
+    let mut shapes = Vec::new();
+    let net = net_of(expr, nets);
+    let layers = listed_copper(&layer_tokens(expr), copper);
+    let expansion = child_number(expr, "solder_mask_margin").unwrap_or(board_mask_expansion);
+    for local in locals {
+        let placed = place_pad(translate_outline(local, offset), pad_at, pad_rot, place);
+        for layer in &layers {
+            let mut shape = make_shape(
+                Source::Pad,
+                layer.clone(),
+                reference.clone(),
+                Some(number.clone()),
+                net.clone(),
+                None,
+                true,
+                ClearanceClass::Copper { net: net.clone() },
+                false,
+                placed.clone(),
+            );
+            shape.pad_form = form;
+            shape.mask_expansion_mm = expansion;
+            shapes.push(shape);
+        }
+    }
+    if let Some(drill) = Drill::read(expr) {
+        let mut shape = make_shape(
+            Source::Hole,
+            "drill".to_string(),
+            reference.clone(),
+            Some(number),
+            net,
+            Some(drill.narrow()),
+            true,
+            ClearanceClass::Hole,
+            false,
+            place_pad(drill.outline(), pad_at, pad_rot, place),
+        );
+        shape.pad_form = form;
+        shape.drill_length_mm = Some(drill.long());
+        shapes.push(shape);
+    }
+    Ok(shapes)
+}
+
+fn pad_form(kind: &str) -> Option<PadForm> {
+    Some(match kind {
+        "smd" | "connect" => PadForm::Smd,
+        "thru_hole" => PadForm::Through,
+        "np_thru_hole" => PadForm::NonPlated,
+        _ => return None,
+    })
+}
+
+fn pad_outlines(
+    expr: &SExpr,
+    kind: &str,
+    width: f64,
+    height: f64,
+    who: &str,
+) -> Result<Vec<Outline>> {
+    match kind {
+        "circle" => Ok(vec![Outline::Circle {
+            center: Point::new(0.0, 0.0),
+            radius: width / 2.0,
+        }]),
+        "rect" => Ok(vec![rectangle(Point::new(0.0, 0.0), width, height)]),
+        "oval" => Ok(vec![oval(width, height)]),
+        "roundrect" => {
+            let ratio = child_number(expr, "roundrect_rratio").unwrap_or(0.0);
+            let radius = ratio * width.min(height);
+            Ok(vec![round_rect(
+                Point::new(0.0, 0.0),
+                width,
+                height,
+                radius,
+                0.0,
+            )])
+        }
+        "custom" => {
+            let anchor = child(expr, "options")
+                .and_then(|options| child(options, "anchor"))
+                .and_then(|anchor| atom_at(anchor, 1))
+                .unwrap_or("rect");
+            let mut outlines = vec![match anchor {
+                "circle" => Outline::Circle {
+                    center: Point::new(0.0, 0.0),
+                    radius: width.max(height) / 2.0,
+                },
+                _ => rectangle(Point::new(0.0, 0.0), width, height),
+            }];
+            outlines.extend(custom_primitives(expr)?);
+            Ok(outlines)
+        }
+        "trapezoid" => bail!(
+            "{who} is a trapezoid pad, which pcbcraft cannot measure yet; \
+             change it to a rect or custom pad in the footprint editor"
+        ),
+        other => bail!("unknown pad shape '{other}' on {who}"),
+    }
+}
+
+fn custom_primitives(expr: &SExpr) -> Result<Vec<Outline>> {
+    let Some(primitives) = child(expr, "primitives") else {
+        return Ok(Vec::new());
+    };
+    let mut outlines = Vec::new();
+    for item in children(primitives).iter().skip(1) {
+        match head(item) {
+            Some("gr_poly") => outlines.extend(pts_outline(item)),
+            Some("gr_line") => {
+                if let (Some(start), Some(end)) = (xy_child(item, "start"), xy_child(item, "end")) {
+                    let width = stroke_width(item).unwrap_or(0.0);
+                    if width > 0.0 {
+                        outlines.push(stadium(start, end, width));
+                    }
+                }
+            }
+            Some("gr_circle") => {
+                if let (Some(center), Some(end)) = (xy_child(item, "center"), xy_child(item, "end"))
+                {
+                    outlines.push(Outline::Circle {
+                        center,
+                        radius: dist(center, end),
+                    });
+                }
+            }
+            Some(other) => bail!("unknown custom pad primitive '{other}'"),
+            None => {}
+        }
+    }
+    Ok(outlines)
+}
+
+fn oval(width: f64, height: f64) -> Outline {
+    if width >= height {
+        let radius = height / 2.0;
+        let reach = (width / 2.0 - radius).max(0.0);
+        stadium(Point::new(-reach, 0.0), Point::new(reach, 0.0), height)
+    } else {
+        let radius = width / 2.0;
+        let reach = (height / 2.0 - radius).max(0.0);
+        stadium(Point::new(0.0, -reach), Point::new(0.0, reach), width)
+    }
+}
+
+fn place_pad(outline: Outline, at: Point, rot: f64, place: &Place) -> Outline {
+    let rotated = rotate_outline(outline, rot);
+    let translated = translate_outline(rotated, at);
+    place.map_outline(translated)
+}
+
+/// Pad anchors for the track graph: where a track may end on a pad.
+pub(super) fn footprint_pads(
+    expr: &SExpr,
+    copper: &[String],
+    nets: &HashMap<String, String>,
+) -> Vec<PadAt> {
+    let reference = property(expr, "Reference").unwrap_or_default();
+    if reference.is_empty() {
+        return Vec::new();
+    }
+    let (at, rot) = at_pair(child(expr, "at")).unwrap_or((Point::new(0.0, 0.0), 0.0));
+    let place = Place { at, rot };
+    let mut pads = Vec::new();
+    for item in children(expr).iter().skip(1) {
+        if head(item) != Some("pad") {
+            continue;
+        }
+        let Some(local) =
+            xy_child(item, "at").or_else(|| at_pair(child(item, "at")).map(|pair| pair.0))
+        else {
+            continue;
+        };
+        let layers = listed_copper(&layer_tokens(item), copper);
+        if layers.is_empty() {
+            continue;
+        }
+        let Some(net) = net_of(item, nets) else {
+            continue;
+        };
+        pads.push(PadAt {
+            net,
+            reference: reference.clone(),
+            number: atom_at(item, 1).unwrap_or("").to_string(),
+            at: place.map_point(local),
+            layers,
+        });
+    }
+    pads
+}

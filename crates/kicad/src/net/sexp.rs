@@ -91,7 +91,7 @@ impl<I: Iterator<Item = char>> Parser<I> {
     }
 }
 
-pub fn head<'a>(expr: &'a SExpr) -> Option<&'a str> {
+pub fn head(expr: &SExpr) -> Option<&str> {
     match expr {
         SExpr::List(items) => items.first().and_then(|item| match item {
             SExpr::Atom(text) => Some(text.as_str()),
@@ -101,7 +101,7 @@ pub fn head<'a>(expr: &'a SExpr) -> Option<&'a str> {
     }
 }
 
-pub fn atom_at<'a>(expr: &'a SExpr, index: usize) -> Option<&'a str> {
+pub fn atom_at(expr: &SExpr, index: usize) -> Option<&str> {
     match expr {
         SExpr::List(items) => items.get(index).and_then(|item| match item {
             SExpr::Atom(text) => Some(text.as_str()),

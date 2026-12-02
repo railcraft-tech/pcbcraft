@@ -98,18 +98,19 @@ impl NetCache {
                 ],
             )?;
         }
-        for net in &graph.nets {
-            tx.execute(
-                "INSERT INTO copper_nets (name, widths) VALUES (?1, ?2)",
-                params![net.name, encode_widths(&net.track_widths_mm)],
+        {
+            let mut insert_net =
+                tx.prepare("INSERT INTO copper_nets (name, widths) VALUES (?1, ?2)")?;
+            let mut insert_connection = tx.prepare(
+                "INSERT INTO connections
+                 (net_id, from_ref, from_num, from_name, to_ref, to_num, to_name)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?;
-            let net_id = tx.last_insert_rowid();
-            for connection in &net.connections {
-                tx.execute(
-                    "INSERT INTO connections
-                     (net_id, from_ref, from_num, from_name, to_ref, to_num, to_name)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![
+            for net in &graph.nets {
+                insert_net.execute(params![net.name, encode_widths(&net.track_widths_mm)])?;
+                let net_id = tx.last_insert_rowid();
+                for connection in &net.connections {
+                    insert_connection.execute(params![
                         net_id,
                         connection.from.reference,
                         connection.from.number,
@@ -117,8 +118,8 @@ impl NetCache {
                         connection.to.reference,
                         connection.to.number,
                         connection.to.name
-                    ],
-                )?;
+                    ])?;
+                }
             }
         }
         tx.commit()?;
@@ -149,6 +150,10 @@ impl NetCache {
             components.push(row?);
         }
         let mut nets = Vec::new();
+        let mut conn_stmt = self.sql.prepare(
+            "SELECT from_ref, from_num, from_name, to_ref, to_num, to_name
+             FROM connections WHERE net_id = ?1",
+        )?;
         let mut net_stmt = self
             .sql
             .prepare("SELECT id, name, widths FROM copper_nets ORDER BY id")?;
@@ -161,10 +166,6 @@ impl NetCache {
         })?;
         for row in net_rows {
             let (id, name, widths) = row?;
-            let mut conn_stmt = self.sql.prepare(
-                "SELECT from_ref, from_num, from_name, to_ref, to_num, to_name
-                 FROM connections WHERE net_id = ?1",
-            )?;
             let connections = conn_stmt.query_map([id], |row| {
                 Ok(Connection {
                     name: name.clone(),
@@ -331,6 +332,37 @@ mod tests {
             )
             .unwrap();
         assert!(cache.load_if_fresh(&hashes).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_net_reads_back_only_its_own_connections() {
+        let dir = std::env::temp_dir().join(format!("pcbcraft-net-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("net.sqlite");
+        let hashes = BTreeMap::from([("board.kicad_pcb".into(), "abc".into())]);
+        let pin = |reference: &str, number: &str| Pin {
+            reference: reference.into(),
+            number: number.into(),
+            name: String::new(),
+        };
+        let graph = NetGraph {
+            components: Vec::new(),
+            nets: vec![
+                copper_net("GND", vec![pin("R1", "1"), pin("C1", "2")], vec![0.25]),
+                copper_net("VCC", vec![pin("R1", "2"), pin("C2", "1")], vec![0.5]),
+                copper_net("NC", Vec::new(), Vec::new()),
+            ],
+        };
+        let mut cache = NetCache::open(&path).unwrap();
+        cache.store(&hashes, &graph).unwrap();
+        let loaded = cache.load_if_fresh(&hashes).unwrap().unwrap();
+        assert_eq!(loaded.nets.len(), 3);
+        for (stored, read) in graph.nets.iter().zip(&loaded.nets) {
+            assert_eq!(read.name, stored.name);
+            assert_eq!(read.connections, stored.connections, "{}", stored.name);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

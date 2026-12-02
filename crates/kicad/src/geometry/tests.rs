@@ -1,0 +1,676 @@
+use pcbcraft_domain::geometry::{
+    apply_clearance, contains, parse_window, point_blocked, shape_meets_window, BoardGeometry,
+    ClearanceRules, Curve, Outline, Point, Source,
+};
+
+use super::{parse_board, parse_tracks};
+
+const BOARD: &str = r#"
+(kicad_pcb
+  (layers
+    (0 "F.Cu" signal)
+    (2 "B.Cu" signal)
+  )
+  (net 1 "GND")
+  (footprint "R" (layer "F.Cu") (at 10 10)
+    (property "Reference" "R1" (at 0 0) (layer "F.SilkS"))
+    (fp_rect (start -1 -0.5) (end 1 0.5) (stroke (width 0.05)) (layer "F.CrtYd"))
+    (fp_line (start -0.4 0.6) (end 0.4 0.6) (stroke (width 0.1)) (layer "F.SilkS"))
+    (pad "1" smd roundrect (at 0 0) (size 1 0.6) (layers "F.Cu") (roundrect_rratio 0.25) (net "GND"))
+  )
+  (footprint "R" (layer "B.Cu") (at 0 0)
+    (property "Reference" "R2" (at 0 0) (layer "B.SilkS"))
+    (pad "1" smd circle (at 1 0) (size 0.4 0.4) (layers "B.Cu") (net "GND"))
+  )
+  (segment (start 0 0) (end 10 0) (width 0.25) (layer "F.Cu") (net "GND"))
+  (via (at 5 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1))
+  (zone (net "GND") (layer "F.Cu")
+    (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1) (xy 0 1)))
+    (filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 4 0) (xy 4 2) (xy 0 2))))
+  (zone (layer "F.Cu") (name "ko")
+    (keepout (tracks not_allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+    (polygon (pts (xy 20 20) (xy 22 20) (xy 22 22) (xy 20 22))))
+  (gr_line (start 0 0) (end 30 0) (stroke (width 0.05)) (layer "Edge.Cuts"))
+  (gr_line (start 30 0) (end 30 20) (stroke (width 0.05)) (layer "Edge.Cuts"))
+  (gr_line (start 30 20) (end 0 20) (stroke (width 0.05)) (layer "Edge.Cuts"))
+  (gr_line (start 0 20) (end 0 0) (stroke (width 0.05)) (layer "Edge.Cuts"))
+)
+"#;
+
+fn loaded() -> BoardGeometry {
+    let mut board = parse_board(BOARD).unwrap();
+    apply_clearance(
+        &mut board,
+        &ClearanceRules {
+            min_clearance: 0.15,
+            min_hole_clearance: 0.25,
+            min_copper_edge_clearance: 0.5,
+            classes: vec![pcbcraft_domain::geometry::NetClass {
+                name: "Default".into(),
+                clearance: 0.15,
+                priority: 100,
+            }],
+            patterns: Vec::new(),
+        },
+    );
+    board
+}
+
+#[test]
+fn back_pad_keeps_the_saved_x_and_silk_does_not_block() {
+    let board = loaded();
+    let pad = board
+        .shapes
+        .iter()
+        .find(|shape| shape.reference.as_deref() == Some("R2") && shape.source == Source::Pad)
+        .unwrap();
+    let Outline::Circle { center, .. } = &pad.occupied else {
+        panic!("circle");
+    };
+    // The board file already stores a flipped footprint's pad coordinates.
+    assert!((center.x - 1.0).abs() < 1e-6);
+    assert!(board.shapes.iter().any(|shape| {
+        shape.layer == "F.SilkS" && !shape.blocks && shape.source == Source::Graphic
+    }));
+}
+
+#[test]
+fn track_width_and_keepout_and_zone_fill() {
+    let board = loaded();
+    let track = board
+        .shapes
+        .iter()
+        .find(|shape| shape.source == Source::Track)
+        .unwrap();
+    assert!(contains(&track.occupied, Point::new(5.0, 0.0)));
+    assert!(!contains(&track.occupied, Point::new(5.0, 0.2)));
+    assert!(contains(&track.clearance, Point::new(5.0, 0.2)));
+    assert!((track.width.unwrap() - 0.25).abs() < 1e-9);
+    let keepout = board
+        .shapes
+        .iter()
+        .find(|shape| shape.source == Source::Keepout)
+        .unwrap();
+    assert!(keepout.blocks);
+    assert!(contains(&keepout.occupied, Point::new(21.0, 21.0)));
+    let zone = board
+        .shapes
+        .iter()
+        .find(|shape| shape.source == Source::Zone)
+        .unwrap();
+    assert!(contains(&zone.occupied, Point::new(3.5, 1.5)));
+    let window = parse_window("1-2x2.05-3").unwrap();
+    assert!(shape_meets_window(zone, window));
+}
+
+#[test]
+fn courtyard_hole_and_unknown_pad() {
+    let board = loaded();
+    let yard = board
+        .shapes
+        .iter()
+        .find(|shape| shape.source == Source::Courtyard)
+        .unwrap();
+    assert!(contains(&yard.occupied, Point::new(10.0, 10.0)));
+    assert_eq!(yard.reference.as_deref(), Some("R1"));
+    let hole = board
+        .shapes
+        .iter()
+        .find(|shape| shape.source == Source::Hole)
+        .unwrap();
+    assert_eq!(hole.layer, "drill");
+    assert!((hole.clearance_mm - 0.25).abs() < 1e-9);
+    let edge = board
+        .shapes
+        .iter()
+        .find(|shape| shape.source == Source::Edge && shape.inward)
+        .unwrap();
+    assert!(!point_blocked(edge, Point::new(15.0, 10.0)));
+    assert!(point_blocked(edge, Point::new(0.2, 10.0)));
+    let err = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal)) (footprint "R" (layer "F.Cu") (at 0 0) (pad "1" smd trapezoid (at 0 0) (size 1 1) (layers "F.Cu"))))"#,
+    );
+    assert!(err.unwrap_err().to_string().contains("trapezoid"));
+}
+
+fn parsed(text: &str, edge: f64) -> BoardGeometry {
+    let mut board = parse_board(text).unwrap();
+    apply_clearance(
+        &mut board,
+        &ClearanceRules {
+            min_clearance: 0.2,
+            min_hole_clearance: 0.25,
+            min_copper_edge_clearance: edge,
+            classes: Vec::new(),
+            patterns: Vec::new(),
+        },
+    );
+    board
+}
+
+fn blocked(board: &BoardGeometry, x: f64, y: f64) -> bool {
+    board
+        .shapes
+        .iter()
+        .any(|shape| point_blocked(shape, Point::new(x, y)))
+}
+
+#[test]
+fn an_inner_cutout_is_an_obstacle_not_the_whole_board() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_rect (start 0 0) (end 50 50) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_rect (start 40 40) (end 45 45) (stroke (width 0.05)) (layer "Edge.Cuts")))"#,
+        0.5,
+    );
+    assert!(!blocked(&board, 20.0, 20.0));
+    assert!(blocked(&board, 42.0, 42.0));
+    assert!(blocked(&board, 39.7, 42.0));
+    assert!(!blocked(&board, 39.0, 42.0));
+    assert!(blocked(&board, 0.2, 20.0));
+    assert!(blocked(&board, -1.0, 20.0));
+}
+
+#[test]
+fn zero_edge_clearance_still_leaves_the_board_free() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_rect (start 0 0) (end 50 50) (stroke (width 0.05)) (layer "Edge.Cuts")))"#,
+        0.0,
+    );
+    assert!(!blocked(&board, 25.0, 25.0));
+    assert!(blocked(&board, 60.0, 25.0));
+}
+
+#[test]
+fn an_arc_track_is_a_ring_sector_not_a_disk() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (arc (start 5 0) (mid 0 5) (end -5 0) (width 0.2) (layer "F.Cu") (net "A")))"#,
+        0.5,
+    );
+    assert!(!blocked(&board, 0.0, 1.0));
+    assert!(!blocked(&board, 0.0, 0.0));
+    assert!(blocked(&board, 0.0, 5.0));
+    assert!(blocked(&board, 0.0, 5.25));
+    assert!(blocked(&board, 3.5355, 3.5355));
+    assert!(!blocked(&board, 0.0, 5.6));
+    assert!(!blocked(&board, 0.0, -5.0));
+}
+
+#[test]
+fn a_pad_angle_in_the_file_is_not_rotated_again_by_the_footprint() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (footprint "X" (layer "F.Cu") (at 10 10 90)
+            (property "Reference" "U1" (at 0 0 90) (layer "F.Fab"))
+            (pad "1" smd rect (at 0 0 90) (size 2 0.5) (layers "F.Cu") (net "A"))))"#,
+        0.5,
+    );
+    let pad = board
+        .shapes
+        .iter()
+        .find(|shape| shape.source == Source::Pad)
+        .unwrap();
+    assert!(contains(&pad.occupied, Point::new(10.0, 10.9)));
+    assert!(!contains(&pad.occupied, Point::new(10.9, 10.0)));
+}
+
+#[test]
+fn a_point_on_the_line_arc_joint_of_a_roundrect_is_inside() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (footprint "X" (layer "F.Cu") (at 0 0)
+            (property "Reference" "U1" (at 0 0) (layer "F.Fab"))
+            (pad "1" smd roundrect (at 0 0) (size 4 2) (layers "F.Cu")
+              (roundrect_rratio 0.25) (net "A"))))"#,
+        0.5,
+    );
+    let pad = board
+        .shapes
+        .iter()
+        .find(|shape| shape.source == Source::Pad)
+        .unwrap();
+    for y in [-0.6, -0.5, -0.4, 0.0, 0.5] {
+        assert!(contains(&pad.occupied, Point::new(0.0, y)), "{y}");
+    }
+}
+
+#[test]
+fn copper_graphics_block_and_courtyard_lines_close_into_a_filled_loop() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (footprint "X" (layer "F.Cu") (at 0 0)
+            (property "Reference" "U1" (at 0 0) (layer "F.Fab"))
+            (fp_line (start -2 -1) (end 2 -1) (stroke (width 0.05)) (layer "F.CrtYd"))
+            (fp_line (start 2 -1) (end 2 1) (stroke (width 0.05)) (layer "F.CrtYd"))
+            (fp_line (start 2 1) (end -2 1) (stroke (width 0.05)) (layer "F.CrtYd"))
+            (fp_line (start -2 1) (end -2 -1) (stroke (width 0.05)) (layer "F.CrtYd"))
+            (fp_poly (pts (xy 5 5) (xy 6 5) (xy 6 6) (xy 5 6)) (stroke (width 0)) (layer "F.Cu"))))"#,
+        0.5,
+    );
+    assert!(blocked(&board, 0.0, 0.0));
+    assert!(blocked(&board, 5.5, 5.5));
+}
+
+#[test]
+fn rounded_board_corners_keep_their_arcs_and_inset_follows_them() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_arc (start 0 5) (mid 1.464466 1.464466) (end 5 0) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_line (start 5 0) (end 45 0) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_arc (start 45 0) (mid 48.535534 1.464466) (end 50 5) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_line (start 50 5) (end 50 45) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_arc (start 50 45) (mid 48.535534 48.535534) (end 45 50) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_line (start 45 50) (end 5 50) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_arc (start 5 50) (mid 1.464466 48.535534) (end 0 45) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_line (start 0 45) (end 0 5) (stroke (width 0.05)) (layer "Edge.Cuts")))"#,
+        0.5,
+    );
+    assert_eq!(
+        board
+            .shapes
+            .iter()
+            .filter(|shape| shape.source == Source::Edge)
+            .count(),
+        1
+    );
+    // Chords would put (2,2) outside the board; the arc keeps it 0.74 mm inside.
+    assert!(!blocked(&board, 2.0, 2.0));
+    assert!(!blocked(&board, 25.0, 25.0));
+    assert!(blocked(&board, 1.5, 1.5));
+    assert!(blocked(&board, 0.3, 25.0));
+    assert!(blocked(&board, -1.0, 25.0));
+    assert!(blocked(&board, 49.8, 25.0));
+    assert!(!blocked(&board, 49.0, 25.0));
+}
+
+#[test]
+fn a_clockwise_arc_track_is_the_same_ring() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (arc (start -5 0) (mid 0 5) (end 5 0) (width 0.2) (layer "F.Cu") (net "A")))"#,
+        0.5,
+    );
+    assert!(!blocked(&board, 0.0, 1.0));
+    assert!(blocked(&board, 0.0, 5.0));
+    assert!(blocked(&board, 0.0, 5.25));
+    assert!(!blocked(&board, 0.0, 5.6));
+    assert!(!blocked(&board, 0.0, 4.4));
+}
+
+/// KiCad writes `(net 2 "/VBUS")` on a pad: the number first, the name second.
+/// Reading only the number leaves a pad on a net nothing can match, and a
+/// netclass clearance silently falls back to Default.
+#[test]
+fn a_pad_resolves_its_net_name_and_netclass_clearance() {
+    let mut board = parse_board(
+        r#"(kicad_pcb
+          (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+          (net 0 "")
+          (net 1 "GND")
+          (net 2 "/VBUS")
+          (footprint "R_0805" (layer "F.Cu") (at 10 10)
+            (property "Reference" "R1" (at 0 0) (layer "F.SilkS"))
+            (pad "1" smd roundrect (at -0.9 0) (size 1 1.25) (layers "F.Cu" "F.Mask")
+              (roundrect_rratio 0.25) (net 2 "/VBUS"))
+            (pad "2" thru_hole circle (at 0.9 0) (size 1 1) (drill 0.5) (layers "*.Cu")
+              (net 1 "GND")))
+          (segment (start 0 0) (end 5 0) (width 0.25) (layer "F.Cu") (net 2)))"#,
+    )
+    .unwrap();
+    apply_clearance(
+        &mut board,
+        &ClearanceRules {
+            min_clearance: 0.15,
+            min_hole_clearance: 0.25,
+            min_copper_edge_clearance: 0.5,
+            classes: vec![
+                pcbcraft_domain::geometry::NetClass {
+                    name: "Default".into(),
+                    clearance: 0.2,
+                    priority: 100,
+                },
+                pcbcraft_domain::geometry::NetClass {
+                    name: "Power".into(),
+                    clearance: 0.5,
+                    priority: 1,
+                },
+            ],
+            patterns: vec![pcbcraft_domain::geometry::NetPattern {
+                class_name: "Power".into(),
+                pattern: "/VB*".into(),
+            }],
+        },
+    );
+    let named = |source: Source, pad: &str| {
+        board
+            .shapes
+            .iter()
+            .find(|shape| shape.source == source && shape.pad.as_deref() == Some(pad))
+            .unwrap_or_else(|| panic!("no {source:?} for pad {pad}"))
+    };
+    let power = named(Source::Pad, "1");
+    assert_eq!(power.net.as_deref(), Some("/VBUS"));
+    // The Power class, not Default: the same number the track on net 2 gets.
+    assert!(
+        (power.clearance_mm - 0.5).abs() < 1e-9,
+        "{}",
+        power.clearance_mm
+    );
+    let track = board
+        .shapes
+        .iter()
+        .find(|shape| shape.source == Source::Track)
+        .unwrap();
+    assert_eq!(track.net.as_deref(), Some("/VBUS"));
+    assert!((track.clearance_mm - 0.5).abs() < 1e-9);
+    let ground = named(Source::Pad, "2");
+    assert_eq!(ground.net.as_deref(), Some("GND"));
+    assert!((ground.clearance_mm - 0.2).abs() < 1e-9);
+    // The drill of a through-hole pad carries the name too.
+    assert_eq!(named(Source::Hole, "2").net.as_deref(), Some("GND"));
+}
+
+#[test]
+fn track_centerlines_keep_the_pad_anchor() {
+    let layout = parse_tracks(
+        r#"(kicad_pcb
+          (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+          (net 1 "GND")
+          (footprint "R" (at 0 0) (property "Reference" "R1")
+            (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GND")))
+          (segment (start 0 0) (end 1 0) (width 0.2) (layer "F.Cu") (net 1))
+          (via (at 1 0) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1)))"#,
+    )
+    .unwrap();
+    assert_eq!(layout.pieces.len(), 1);
+    assert_eq!(layout.pieces[0].net, "GND");
+    assert_eq!(layout.pads.len(), 1);
+    assert_eq!(layout.pads[0].reference, "R1");
+    assert_eq!(layout.vias.len(), 1);
+    assert_eq!(
+        layout.vias[0].layers,
+        vec!["F.Cu".to_string(), "B.Cu".to_string()]
+    );
+}
+
+fn of(board: &BoardGeometry, source: Source) -> Vec<&pcbcraft_domain::geometry::Shape> {
+    board
+        .shapes
+        .iter()
+        .filter(|shape| shape.source == source)
+        .collect()
+}
+
+#[test]
+fn a_courtyard_rectangle_turns_with_a_footprint_at_45_degrees() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (footprint "X" (layer "F.Cu") (at 0 0 45)
+            (property "Reference" "U1" (at 0 0) (layer "F.Fab"))
+            (fp_rect (start -2 -1) (end 2 1) (stroke (width 0)) (layer "F.CrtYd"))))"#,
+        0.5,
+    );
+    let yard = of(&board, Source::Courtyard)[0];
+    // The long axis now runs up and to the right on screen (Y down).
+    assert!(contains(&yard.occupied, Point::new(1.343, -1.343)));
+    assert!(!contains(&yard.occupied, Point::new(1.9, 0.9)));
+    assert!(!contains(&yard.occupied, Point::new(-1.343, -1.343)));
+}
+
+#[test]
+fn a_d_shaped_outline_of_one_line_and_one_arc_is_a_closed_board() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_line (start 0 0) (end 0 20) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_arc (start 0 20) (mid 10 10) (end 0 0) (stroke (width 0.05)) (layer "Edge.Cuts")))"#,
+        0.5,
+    );
+    let edges = of(&board, Source::Edge);
+    assert_eq!(edges.len(), 1);
+    assert!(edges[0].inward);
+    assert!(blocked(&board, -3.0, 10.0));
+    assert!(blocked(&board, 10.5, 10.0));
+    assert!(!blocked(&board, 5.0, 10.0));
+}
+
+#[test]
+fn two_straight_edge_lines_do_not_close_a_board() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_line (start 0 0) (end 0 20) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_line (start 0 20) (end 0 0) (stroke (width 0.05)) (layer "Edge.Cuts")))"#,
+        0.5,
+    );
+    assert!(of(&board, Source::Edge).iter().all(|edge| !edge.inset));
+}
+
+#[test]
+fn a_keepout_on_several_layers_lands_on_each_of_them() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "B.Cu" signal))
+          (zone (layers "F.Cu" "B.Cu") (name "ko")
+            (keepout (tracks not_allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+            (polygon (pts (xy 0 0) (xy 2 0) (xy 2 2) (xy 0 2))))
+          (zone (layers "*.Cu") (name "all")
+            (keepout (tracks allowed) (vias not_allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+            (polygon (pts (xy 10 0) (xy 12 0) (xy 12 2) (xy 10 2)))))"#,
+        0.5,
+    );
+    let layers = |x: f64| {
+        let mut layers: Vec<&str> = of(&board, Source::Keepout)
+            .into_iter()
+            .filter(|shape| contains(&shape.occupied, Point::new(x, 1.0)))
+            .map(|shape| shape.layer.as_str())
+            .collect();
+        layers.sort();
+        layers
+    };
+    assert_eq!(layers(1.0), ["B.Cu", "F.Cu"]);
+    assert_eq!(layers(11.0), ["B.Cu", "F.Cu", "In1.Cu"]);
+}
+
+#[test]
+fn a_keepout_that_allows_everything_is_kept_but_does_not_block() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (zone (layer "F.Cu") (name "note")
+            (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+            (polygon (pts (xy 0 0) (xy 2 0) (xy 2 2) (xy 0 2)))))"#,
+        0.5,
+    );
+    let keepouts = of(&board, Source::Keepout);
+    assert_eq!(keepouts.len(), 1);
+    assert!(!keepouts[0].blocks);
+    assert!(!blocked(&board, 1.0, 1.0));
+}
+
+#[test]
+fn a_zone_fill_on_a_silk_layer_is_a_drawing_not_copper() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (zone (net 0) (layer "F.SilkS")
+            (polygon (pts (xy 0 0) (xy 2 0) (xy 2 2) (xy 0 2)))
+            (filled_polygon (layer "F.SilkS") (pts (xy 0 0) (xy 2 0) (xy 2 2) (xy 0 2)))))"#,
+        0.5,
+    );
+    assert!(of(&board, Source::Zone).is_empty());
+    let fill = of(&board, Source::Graphic)[0];
+    assert_eq!(fill.layer, "F.SilkS");
+    assert!(!fill.blocks);
+    assert!(!blocked(&board, 1.0, 1.0));
+}
+
+#[test]
+fn a_kicad_5_line_keeps_its_width_without_a_stroke() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_line (start 0 0) (end 10 0) (width 0.3) (layer "F.Cu")))"#,
+        0.5,
+    );
+    let line = of(&board, Source::Graphic)[0];
+    assert_eq!(line.width, Some(0.3));
+    assert!(contains(&line.occupied, Point::new(5.0, 0.12)));
+}
+
+#[test]
+fn an_arc_inside_polygon_points_stays_an_arc() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (zone (layer "F.Cu") (name "ko")
+            (keepout (tracks not_allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+            (polygon (pts (xy 0 0) (xy 10 0) (arc (start 10 0) (mid 15 5) (end 10 10)) (xy 0 10))))
+          (gr_poly (pts (xy 20 0) (xy 30 0) (arc (start 30 0) (mid 35 5) (end 30 10)) (xy 20 10))
+            (stroke (width 0)) (layer "F.Cu")))"#,
+        0.5,
+    );
+    let keepout = of(&board, Source::Keepout)[0];
+    let Outline::Path(path) = &keepout.occupied else {
+        panic!("path");
+    };
+    assert!(path
+        .segments
+        .iter()
+        .any(|curve| matches!(curve, Curve::Arc { .. })));
+    // A chord from (10,0) to (10,10) would leave this point outside.
+    assert!(contains(&keepout.occupied, Point::new(13.0, 5.0)));
+    assert!(!contains(&keepout.occupied, Point::new(15.5, 5.0)));
+    assert!(contains(&keepout.occupied, Point::new(1.0, 9.0)));
+    let poly = of(&board, Source::Graphic)[0];
+    assert!(contains(&poly.occupied, Point::new(34.0, 5.0)));
+}
+
+#[test]
+fn a_round_board_is_cut_along_the_centreline_of_its_circle() {
+    let board = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_circle (center 0 0) (end 25 0) (stroke (width 0.1)) (layer "Edge.Cuts")))"#,
+    )
+    .unwrap();
+    let edge = of(&board, Source::Edge)[0];
+    let Outline::Circle { radius, .. } = edge.occupied else {
+        panic!("circle");
+    };
+    assert!((radius - 25.0).abs() < 1e-9, "{radius}");
+}
+
+#[test]
+fn a_drill_offset_moves_the_copper_and_leaves_the_hole_at_the_pad() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (footprint "J" (layer "F.Cu") (at 10 10)
+            (property "Reference" "J1" (at 0 0) (layer "F.Fab"))
+            (pad "1" thru_hole rect (at 0 0) (size 2 1) (drill 0.8 (offset 0.5 0)) (layers "*.Cu") (net "A")))
+          (footprint "J" (layer "F.Cu") (at 20 10 90)
+            (property "Reference" "J2" (at 0 0 90) (layer "F.Fab"))
+            (pad "1" thru_hole rect (at 0 0 90) (size 2 1) (drill 0.8 (offset 0.5 0)) (layers "*.Cu") (net "A"))))"#,
+        0.5,
+    );
+    let named = |reference: &str, source: Source| {
+        board
+            .shapes
+            .iter()
+            .find(|shape| shape.reference.as_deref() == Some(reference) && shape.source == source)
+            .unwrap()
+    };
+    let pad = named("J1", Source::Pad);
+    assert!(contains(&pad.occupied, Point::new(11.4, 10.0)));
+    assert!(!contains(&pad.occupied, Point::new(9.4, 10.0)));
+    let Outline::Circle { center, .. } = named("J1", Source::Hole).occupied else {
+        panic!("circle");
+    };
+    assert!((center.x - 10.0).abs() < 1e-9 && (center.y - 10.0).abs() < 1e-9);
+    // The offset turns with the pad: at 90° it points up the screen (-Y).
+    let turned = named("J2", Source::Pad);
+    assert!(contains(&turned.occupied, Point::new(20.0, 8.6)));
+    assert!(!contains(&turned.occupied, Point::new(20.0, 10.6)));
+    let Outline::Circle { center, .. } = named("J2", Source::Hole).occupied else {
+        panic!("circle");
+    };
+    assert!((center.x - 20.0).abs() < 1e-9 && (center.y - 10.0).abs() < 1e-9);
+}
+
+#[test]
+fn an_oval_drill_keeps_its_narrow_width_and_long_length() {
+    let board = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (footprint "J" (layer "F.Cu") (at 0 0)
+            (property "Reference" "J1" (at 0 0) (layer "F.Fab"))
+            (pad "1" thru_hole oval (at 0 0) (size 3 2) (drill oval 2 1) (layers "*.Cu"))))"#,
+    )
+    .unwrap();
+    let hole = of(&board, Source::Hole)[0];
+    assert_eq!(hole.width, Some(1.0));
+    assert_eq!(hole.drill_length_mm, Some(2.0));
+    assert!(contains(&hole.occupied, Point::new(0.9, 0.0)));
+    assert!(!contains(&hole.occupied, Point::new(0.0, 0.6)));
+}
+
+#[test]
+fn a_courtyard_of_lines_and_corner_arcs_closes_into_a_filled_area() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (footprint "X" (layer "F.Cu") (at 0 0)
+            (property "Reference" "U1" (at 0 0) (layer "F.Fab"))
+            (fp_line (start -1 -2) (end 1 -2) (stroke (width 0.05)) (layer "F.CrtYd"))
+            (fp_arc (start 1 -2) (mid 1.707107 -1.707107) (end 2 -1) (stroke (width 0.05)) (layer "F.CrtYd"))
+            (fp_line (start 2 -1) (end 2 1) (stroke (width 0.05)) (layer "F.CrtYd"))
+            (fp_arc (start 2 1) (mid 1.707107 1.707107) (end 1 2) (stroke (width 0.05)) (layer "F.CrtYd"))
+            (fp_line (start 1 2) (end -1 2) (stroke (width 0.05)) (layer "F.CrtYd"))
+            (fp_arc (start -1 2) (mid -1.707107 1.707107) (end -2 1) (stroke (width 0.05)) (layer "F.CrtYd"))
+            (fp_line (start -2 1) (end -2 -1) (stroke (width 0.05)) (layer "F.CrtYd"))
+            (fp_arc (start -2 -1) (mid -1.707107 -1.707107) (end -1 -2) (stroke (width 0.05)) (layer "F.CrtYd"))))"#,
+        0.5,
+    );
+    let yards = of(&board, Source::Courtyard);
+    assert_eq!(yards.len(), 1);
+    assert!(contains(&yards[0].occupied, Point::new(0.0, 0.0)));
+    assert!(contains(&yards[0].occupied, Point::new(1.6, -1.6)));
+    assert!(!contains(&yards[0].occupied, Point::new(1.9, -1.9)));
+}
+
+#[test]
+fn hidden_footprint_text_draws_no_silk_box() {
+    let board = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (footprint "X" (layer "F.Cu") (at 0 0)
+            (property "Reference" "U1" (at 0 -2) (layer "F.SilkS"))
+            (property "Value" "LM358" (at 0 2) (layer "F.SilkS") (hide yes))
+            (fp_text user "old" (at 5 0) (layer "F.SilkS") hide (effects (font (size 1 1))))
+            (fp_text user "older" (at 9 0) (layer "F.SilkS") (effects (font (size 1 1)) hide))))"#,
+    )
+    .unwrap();
+    let silk = of(&board, Source::Graphic);
+    assert_eq!(silk.len(), 1);
+    assert!(contains(&silk[0].occupied, Point::new(0.0, -2.0)));
+}
+
+#[test]
+fn rotated_text_turns_its_box() {
+    let board = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_text "ABCDEFGHIJ" (at 0 0 90) (layer "F.SilkS") (effects (font (size 1 1)))))"#,
+    )
+    .unwrap();
+    let text = of(&board, Source::Graphic)[0];
+    assert!(contains(&text.occupied, Point::new(0.0, 2.5)));
+    assert!(!contains(&text.occupied, Point::new(2.5, 0.0)));
+}
+
+#[test]
+fn a_trapezoid_pad_error_names_the_footprint_and_the_pad() {
+    let err = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (footprint "Lib:Odd" (layer "F.Cu") (at 0 0)
+            (property "Reference" "U7" (at 0 0) (layer "F.Fab"))
+            (pad "3" smd trapezoid (at 0 0) (size 1 1) (rect_delta 0.2 0) (layers "F.Cu"))))"#,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("trapezoid"), "{err}");
+    assert!(
+        err.contains("U7") && err.contains("pad 3") && err.contains("Lib:Odd"),
+        "{err}"
+    );
+}

@@ -40,7 +40,7 @@ fn pin_ord(pin: &Pin) -> (String, u8, u64, String) {
 
 /// Pins of one electrical net become a star. The hub is the smallest reference and pin number.
 pub fn star(name: &str, mut pins: Vec<Pin>) -> Vec<Connection> {
-    pins.sort_by(|left, right| pin_ord(left).cmp(&pin_ord(right)));
+    pins.sort_by_key(pin_ord);
     pins.dedup_by(|left, right| left.reference == right.reference && left.number == right.number);
     let Some(hub) = pins.first().cloned() else {
         return Vec::new();

@@ -76,6 +76,7 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
         outer_copper_mm,
         inner_copper_mm,
         footprints,
+        windows: Default::default(),
     })
 }
 

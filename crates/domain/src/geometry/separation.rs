@@ -1,8 +1,9 @@
 //! Distance between filled outlines. Arcs are measured on their circle, not as chords.
 
 use super::{
-    add, angle_of, circle_through, contains, distance, distance_to_path, distance_to_segment,
-    on_arc, scale, sub, Curve, Outline, PathOutline, Point,
+    add, angle_of, circle_circle as crossings, circle_through, contains, distance,
+    distance_to_path, distance_to_segment, line_circle, on_arc, scale, sub, Curve, Outline,
+    PathOutline, Point,
 };
 
 const TOUCH: f64 = 1e-4;
@@ -14,13 +15,15 @@ pub struct Separation {
 }
 
 pub fn filled_separation(a: &Outline, b: &Outline) -> Separation {
-    if contains_other(a, b) || contains_other(b, a) {
+    // `boundary_gap` is symmetric and, for two paths, the costly part. Measure once.
+    let gap = boundary_gap(a, b);
+    if contains_other(a, b, gap.distance) || contains_other(b, a, gap.distance) {
         return Separation {
             distance: 0.0,
             at: anchor(a),
         };
     }
-    boundary_gap(a, b)
+    gap
 }
 
 /// Straight edges stay exact. Arcs become chords within 0.01 mm of the curve.
@@ -170,37 +173,69 @@ pub fn boundary_gap(a: &Outline, b: &Outline) -> Separation {
     }
 }
 
-fn contains_other(outer: &Outline, inner: &Outline) -> bool {
+/// `gap` is `boundary_gap(outer, inner)`, passed in so the caller measures it once.
+fn contains_other(outer: &Outline, inner: &Outline, gap: f64) -> bool {
     match (outer, inner) {
         (Outline::Circle { center, radius }, other) => {
-            boundary_gap(outer, other).distance > TOUCH
-                && distance(*center, anchor(other)) < *radius
+            gap > TOUCH && distance(*center, anchor(other)) < *radius
         }
         (Outline::Path(path), Outline::Circle { center, radius }) => {
             contains(outer, *center) && distance_to_path(path, *center) > *radius + TOUCH
         }
-        (Outline::Path(_), Outline::Path(path)) => {
-            contains(outer, path.start) && boundary_gap(outer, inner).distance > TOUCH
-        }
+        (Outline::Path(_), Outline::Path(path)) => contains(outer, path.start) && gap > TOUCH,
     }
 }
 
 fn circle_circle(ca: Point, ra: f64, cb: Point, rb: f64) -> Separation {
     let apart = distance(ca, cb);
-    let gap = if apart >= ra + rb {
-        apart - ra - rb
+    if apart < TOUCH {
+        // Concentric: the gap is the same in every direction.
+        return Separation {
+            distance: (ra - rb).abs(),
+            at: Point::new(ca.x + (ra + rb) / 2.0, ca.y),
+        };
+    }
+    let dir = scale(sub(cb, ca), 1.0 / apart);
+    let (gap, on_a, on_b) = if apart >= ra + rb {
+        (
+            apart - ra - rb,
+            add(ca, scale(dir, ra)),
+            sub(cb, scale(dir, rb)),
+        )
     } else if apart <= (ra - rb).abs() {
-        (ra - rb).abs() - apart
+        // Nested: the boundaries come closest on the side the inner circle is pushed to.
+        let side = if ra >= rb { dir } else { scale(dir, -1.0) };
+        (
+            (ra - rb).abs() - apart,
+            add(ca, scale(side, ra)),
+            add(cb, scale(side, rb)),
+        )
     } else {
-        0.0
+        let at = crossings((ca, ra), (cb, rb))
+            .first()
+            .copied()
+            .unwrap_or_else(|| midpoint(ca, cb));
+        return Separation { distance: 0.0, at };
     };
-    let at = if apart < TOUCH {
-        ca
-    } else {
-        let toward = scale(sub(cb, ca), 0.5);
-        add(ca, toward)
-    };
-    Separation { distance: gap, at }
+    Separation {
+        distance: gap,
+        at: midpoint(on_a, on_b),
+    }
+}
+
+fn midpoint(a: Point, b: Point) -> Point {
+    Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
+}
+
+/// Midpoint of the gap between a circle of `radius` around `center` and `hit`,
+/// or `hit` itself when the circle reaches it.
+fn circle_gap_mid(center: Point, radius: f64, hit: Point) -> Point {
+    let apart = distance(center, hit);
+    if apart <= radius || apart < TOUCH {
+        return hit;
+    }
+    let edge = add(center, scale(sub(hit, center), radius / apart));
+    midpoint(edge, hit)
 }
 
 fn circle_path(center: Point, radius: f64, path: &PathOutline) -> Separation {
@@ -229,9 +264,10 @@ fn circle_path(center: Point, radius: f64, path: &PathOutline) -> Separation {
 
 fn point_segment(center: Point, start: Point, end: Point, radius: f64) -> (f64, Point) {
     let dist = distance_to_segment(center, start, end);
+    let hit = closest_on_segment(center, start, end);
     (
         (dist - radius).max(0.0),
-        closest_on_segment(center, start, end),
+        circle_gap_mid(center, radius, hit),
     )
 }
 
@@ -240,12 +276,12 @@ fn point_arc(center: Point, start: Point, mid: Point, end: Point, radius: f64) -
         return point_segment(center, start, end, radius);
     };
     let mut best = f64::MAX;
-    let mut at = start;
+    let mut nearest = start;
     for candidate in [start, end] {
         let gap = (distance(center, candidate) - radius).max(0.0);
         if gap < best {
             best = gap;
-            at = candidate;
+            nearest = candidate;
         }
     }
     let toward = sub(center, arc_center);
@@ -256,11 +292,11 @@ fn point_arc(center: Point, start: Point, mid: Point, end: Point, radius: f64) -
             let gap = (distance(center, on) - radius).max(0.0);
             if gap < best {
                 best = gap;
-                at = on;
+                nearest = on;
             }
         }
     }
-    (best, at)
+    (best, circle_gap_mid(center, radius, nearest))
 }
 
 fn path_path(left: &PathOutline, right: &PathOutline) -> Separation {
@@ -306,6 +342,32 @@ fn curve_curve(a0: Point, a: &Curve, b0: Point, b: &Curve) -> (f64, Point) {
     }
 }
 
+/// Exact gap between two isolated segments, and the midpoint of that gap.
+/// Crossing or touching segments give 0 at the crossing point. Unlike the
+/// path helper below, this is exact for parallel segments on their own.
+pub fn segment_distance(a0: Point, a1: Point, b0: Point, b1: Point) -> (f64, Point) {
+    let r = sub(a1, a0);
+    let q = sub(b1, b0);
+    let denom = r.x * q.y - r.y * q.x;
+    if denom.abs() > 1e-12 {
+        let w = sub(b0, a0);
+        let s = (w.x * q.y - w.y * q.x) / denom;
+        let t = (w.x * r.y - w.y * r.x) / denom;
+        if (0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t) {
+            return (0.0, add(a0, scale(r, s)));
+        }
+    }
+    [
+        segment_point(a0, a1, b0),
+        segment_point(a0, a1, b1),
+        segment_point(b0, b1, a0),
+        segment_point(b0, b1, a1),
+    ]
+    .into_iter()
+    .min_by(|l, r| l.0.total_cmp(&r.0))
+    .expect("four candidates")
+}
+
 fn segment_segment(a0: Point, a1: Point, b0: Point, b1: Point) -> (f64, Point) {
     let u = sub(a1, a0);
     let v = sub(b1, b0);
@@ -320,9 +382,12 @@ fn segment_segment(a0: Point, a1: Point, b0: Point, b1: Point) -> (f64, Point) {
         (0.0, 0.0)
     } else if uu < TOUCH {
         (0.0, (vw / vv).clamp(0.0, 1.0))
-    } else if vv < TOUCH {
-        ((-uw / uu).clamp(0.0, 1.0), 0.0)
-    } else if denom.abs() < 1e-12 {
+    } else if vv < TOUCH || denom.abs() < 1e-12 {
+        // `b` is a point, or the two run parallel. Either way project `b0` onto
+        // `a`. For a parallel pair that answer can overstate the gap, but every
+        // outline here is closed, so a vertex of `a` nearest the inside of `b`
+        // is also shared by an edge of `a` that is not parallel to `b`, and that
+        // pair takes the branch below. The minimum over the path is exact.
         ((-uw / uu).clamp(0.0, 1.0), 0.0)
     } else {
         let s = ((uv * vw - vv * uw) / denom).clamp(0.0, 1.0);
@@ -340,6 +405,15 @@ fn segment_arc(a0: Point, a1: Point, start: Point, mid: Point, end: Point) -> (f
     let Some((center, radius)) = circle_through(start, mid, end) else {
         return segment_segment(a0, a1, start, end);
     };
+    if distance(a0, a1) > TOUCH {
+        for crossing in line_circle(a0, a1, center, radius) {
+            if distance_to_segment(crossing, a0, a1) < 1e-9
+                && on_arc(start, mid, end, center, crossing)
+            {
+                return (0.0, crossing);
+            }
+        }
+    }
     let mut best = f64::MAX;
     let mut at = start;
     for (gap, hit) in [segment_point(a0, a1, start), segment_point(a0, a1, end)] {
@@ -373,7 +447,22 @@ fn segment_arc(a0: Point, a1: Point, start: Point, mid: Point, end: Point) -> (f
     (best, at)
 }
 
+/// Exact gap between two arcs. The minimum lies at a crossing of the arcs, on the
+/// line through both centres (four pairings: near and far side of each circle),
+/// or at an endpoint of one arc measured to the other arc.
 fn arc_arc(a0: Point, am: Point, a1: Point, b0: Point, bm: Point, b1: Point) -> (f64, Point) {
+    let (circle_a, circle_b) = match (circle_through(a0, am, a1), circle_through(b0, bm, b1)) {
+        (Some(a), Some(b)) => (a, b),
+        (None, Some(_)) => return segment_arc(a0, a1, b0, bm, b1),
+        (Some(_), None) => return segment_arc(b0, b1, a0, am, a1),
+        (None, None) => return segment_segment(a0, a1, b0, b1),
+    };
+    let ((ca, ra), (cb, rb)) = (circle_a, circle_b);
+    for crossing in crossings(circle_a, circle_b) {
+        if on_arc(a0, am, a1, ca, crossing) && on_arc(b0, bm, b1, cb, crossing) {
+            return (0.0, crossing);
+        }
+    }
     let mut best = f64::MAX;
     let mut at = a0;
     for (gap, hit) in [
@@ -387,19 +476,23 @@ fn arc_arc(a0: Point, am: Point, a1: Point, b0: Point, bm: Point, b1: Point) -> 
             at = hit;
         }
     }
-    if let (Some((ca, ra)), Some((cb, rb))) =
-        (circle_through(a0, am, a1), circle_through(b0, bm, b1))
-    {
-        let apart = distance(ca, cb);
-        if apart > TOUCH {
-            let dir = scale(sub(cb, ca), 1.0 / apart);
-            let on_a = add(ca, scale(dir, ra));
-            let on_b = add(cb, scale(dir, -rb));
-            if on_arc(a0, am, a1, ca, on_a) && on_arc(b0, bm, b1, cb, on_b) {
-                let gap = (apart - ra - rb).max(0.0);
+    let apart = distance(ca, cb);
+    if apart > TOUCH {
+        let dir = scale(sub(cb, ca), 1.0 / apart);
+        for side_a in [1.0, -1.0] {
+            let on_a = add(ca, scale(dir, side_a * ra));
+            if !on_arc(a0, am, a1, ca, on_a) {
+                continue;
+            }
+            for side_b in [1.0, -1.0] {
+                let on_b = add(cb, scale(dir, side_b * rb));
+                if !on_arc(b0, bm, b1, cb, on_b) {
+                    continue;
+                }
+                let gap = distance(on_a, on_b);
                 if gap < best {
                     best = gap;
-                    at = Point::new((on_a.x + on_b.x) / 2.0, (on_a.y + on_b.y) / 2.0);
+                    at = midpoint(on_a, on_b);
                 }
             }
         }
@@ -444,7 +537,42 @@ fn _angle(point: Point) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::{polygon, rectangle, round_rect};
+    use crate::geometry::{polygon, rectangle, round_rect, stadium};
+
+    #[test]
+    fn segment_distance_is_exact_for_side_by_side_parallel_segments() {
+        let (gap, at) = segment_distance(
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 0.0),
+            Point::new(3.0, 0.5),
+            Point::new(8.0, 0.5),
+        );
+        assert!((gap - 0.5).abs() < 1e-9, "{gap}");
+        assert!((at.y - 0.25).abs() < 1e-9, "{at:?}");
+    }
+
+    #[test]
+    fn segment_distance_is_zero_for_crossing_segments() {
+        let (gap, at) = segment_distance(
+            Point::new(-1.0, 0.0),
+            Point::new(1.0, 0.0),
+            Point::new(0.0, -1.0),
+            Point::new(0.0, 1.0),
+        );
+        assert_eq!(gap, 0.0);
+        assert!(at.x.abs() < 1e-9 && at.y.abs() < 1e-9);
+    }
+
+    #[test]
+    fn segment_distance_measures_end_to_end_for_collinear_segments() {
+        let (gap, _) = segment_distance(
+            Point::new(0.0, 0.0),
+            Point::new(1.0, 0.0),
+            Point::new(1.3, 0.0),
+            Point::new(2.0, 0.0),
+        );
+        assert!((gap - 0.3).abs() < 1e-9, "{gap}");
+    }
 
     #[test]
     fn rectangles_report_the_parallel_gap() {
@@ -544,5 +672,200 @@ mod tests {
         let gap = filled_separation(&left, &right).distance;
         let fillet = (2.0_f64.sqrt() - 1.0) * 0.1;
         assert!((gap - fillet).abs() < 1e-6, "{gap}");
+    }
+
+    fn on_circle(center: Point, radius: f64, angle: f64) -> Point {
+        Point::new(
+            center.x + radius * angle.cos(),
+            center.y + radius * angle.sin(),
+        )
+    }
+
+    /// Start, mid and end of an arc centred on `angle` with half-sweep `half`.
+    fn arc(center: Point, radius: f64, angle: f64, half: f64) -> (Point, Point, Point) {
+        (
+            on_circle(center, radius, angle - half),
+            on_circle(center, radius, angle),
+            on_circle(center, radius, angle + half),
+        )
+    }
+
+    fn arc_gap(a: (Point, Point, Point), b: (Point, Point, Point)) -> (f64, Point) {
+        arc_arc(a.0, a.1, a.2, b.0, b.1, b.2)
+    }
+
+    #[test]
+    fn arcs_on_overlapping_circles_that_do_not_touch_keep_their_gap() {
+        // r=2 circles with centres 3 apart overlap, but these 0.3 rad arcs sit
+        // 1.0 apart on the centre line and bend towards each other, so their
+        // endpoints are the closest pair.
+        let left = arc(Point::new(0.0, 0.0), 2.0, 0.0, 0.15);
+        let right = arc(Point::new(3.0, 0.0), 2.0, std::f64::consts::PI, 0.15);
+        let expected = 4.0 * 0.15_f64.cos() - 3.0;
+        let (gap, at) = arc_gap(left, right);
+        assert!((gap - expected).abs() < 1e-9, "{gap} vs {expected}");
+        assert!((at.x - 1.5).abs() < 1e-9, "{at:?}");
+        assert!(gap > 0.95, "{gap}");
+        let (swapped, _) = arc_gap(right, left);
+        assert!((swapped - expected).abs() < 1e-9, "{swapped}");
+    }
+
+    #[test]
+    fn nested_arcs_are_measured_on_the_line_through_both_centres() {
+        // Circle (1,0) r=3 sits inside circle (0,0) r=5. Facing arcs around
+        // angle 0 are exactly 1.0 apart at (4,0) and (5,0).
+        let outer = arc(Point::new(0.0, 0.0), 5.0, 0.0, 0.15);
+        let inner = arc(Point::new(1.0, 0.0), 3.0, 0.0, 0.15);
+        for (gap, at) in [arc_gap(outer, inner), arc_gap(inner, outer)] {
+            assert!((gap - 1.0).abs() < 1e-9, "{gap}");
+            assert!((at.x - 4.5).abs() < 1e-9 && at.y.abs() < 1e-9, "{at:?}");
+        }
+    }
+
+    #[test]
+    fn crossing_arcs_are_zero_apart_at_the_crossing() {
+        let crossing_angle = (1.5_f64 / 2.0).acos();
+        let left = arc(Point::new(0.0, 0.0), 2.0, crossing_angle, 0.3);
+        let right = arc(
+            Point::new(3.0, 0.0),
+            2.0,
+            std::f64::consts::PI - crossing_angle,
+            0.3,
+        );
+        let (gap, at) = arc_gap(left, right);
+        assert_eq!(gap, 0.0);
+        let height = (4.0_f64 - 1.5 * 1.5).sqrt();
+        assert!(
+            (at.x - 1.5).abs() < 1e-9 && (at.y - height).abs() < 1e-9,
+            "{at:?}"
+        );
+    }
+
+    #[test]
+    fn a_segment_crossing_an_arc_is_zero_apart() {
+        let (start, mid, end) = arc(Point::new(0.0, 0.0), 2.0, std::f64::consts::FRAC_PI_2, 0.5);
+        let (gap, at) = segment_arc(Point::new(0.0, 1.0), Point::new(0.0, 3.0), start, mid, end);
+        assert_eq!(gap, 0.0);
+        assert!(at.x.abs() < 1e-9 && (at.y - 2.0).abs() < 1e-9, "{at:?}");
+    }
+
+    #[test]
+    fn circle_gap_point_is_the_midpoint_between_the_edges() {
+        let big = Outline::Circle {
+            center: Point::new(0.0, 0.0),
+            radius: 3.0,
+        };
+        let small = Outline::Circle {
+            center: Point::new(10.0, 0.0),
+            radius: 1.0,
+        };
+        let gap = boundary_gap(&big, &small);
+        assert!((gap.distance - 6.0).abs() < 1e-9, "{}", gap.distance);
+        assert!(
+            (gap.at.x - 6.0).abs() < 1e-9 && gap.at.y.abs() < 1e-9,
+            "{:?}",
+            gap.at
+        );
+    }
+
+    #[test]
+    fn nested_circle_gap_point_is_on_the_narrow_side() {
+        let outer = Outline::Circle {
+            center: Point::new(0.0, 0.0),
+            radius: 5.0,
+        };
+        let inner = Outline::Circle {
+            center: Point::new(2.0, 0.0),
+            radius: 1.0,
+        };
+        for gap in [boundary_gap(&outer, &inner), boundary_gap(&inner, &outer)] {
+            assert!((gap.distance - 2.0).abs() < 1e-9, "{}", gap.distance);
+            assert!(
+                (gap.at.x - 4.0).abs() < 1e-9 && gap.at.y.abs() < 1e-9,
+                "{:?}",
+                gap.at
+            );
+        }
+    }
+
+    #[test]
+    fn circle_to_edge_gap_point_is_the_midpoint_between_the_edges() {
+        let pad = Outline::Circle {
+            center: Point::new(0.0, 0.0),
+            radius: 1.0,
+        };
+        let block = rectangle(Point::new(3.0, 0.0), 2.0, 2.0);
+        let gap = boundary_gap(&pad, &block);
+        assert!((gap.distance - 1.0).abs() < 1e-9, "{}", gap.distance);
+        assert!(
+            (gap.at.x - 1.5).abs() < 1e-9 && gap.at.y.abs() < 1e-9,
+            "{:?}",
+            gap.at
+        );
+    }
+
+    #[test]
+    fn circle_to_arc_gap_point_is_the_midpoint_between_the_edges() {
+        let pad = Outline::Circle {
+            center: Point::new(0.0, 0.0),
+            radius: 1.0,
+        };
+        // A half-disc of radius 1 around (3,0), bulging towards the pad.
+        let bulge = Outline::Path(PathOutline {
+            start: Point::new(3.0, -1.0),
+            segments: vec![
+                Curve::Arc {
+                    to: Point::new(3.0, 1.0),
+                    mid: Point::new(2.0, 0.0),
+                },
+                Curve::Line {
+                    to: Point::new(3.0, -1.0),
+                },
+            ],
+        });
+        let gap = boundary_gap(&pad, &bulge);
+        assert!((gap.distance - 1.0).abs() < 1e-9, "{}", gap.distance);
+        assert!(
+            (gap.at.x - 1.5).abs() < 1e-9 && gap.at.y.abs() < 1e-9,
+            "{:?}",
+            gap.at
+        );
+    }
+
+    #[test]
+    fn filled_separation_matches_measuring_each_containment_separately() {
+        fn reference(a: &Outline, b: &Outline) -> Separation {
+            let contained = |outer: &Outline, inner: &Outline| {
+                contains_other(outer, inner, boundary_gap(outer, inner).distance)
+            };
+            if contained(a, b) || contained(b, a) {
+                return Separation {
+                    distance: 0.0,
+                    at: anchor(a),
+                };
+            }
+            boundary_gap(a, b)
+        }
+        let pad = |x: f64, y: f64, r: f64| Outline::Circle {
+            center: Point::new(x, y),
+            radius: r,
+        };
+        let shapes = [
+            rectangle(Point::new(0.0, 0.0), 10.0, 10.0),
+            rectangle(Point::new(1.4, 0.0), 1.0, 1.0),
+            rectangle(Point::new(1.55, 0.0), 1.9, 1.9),
+            round_rect(Point::new(0.3, -0.2), 1.0, 0.4, 0.1, 30.0),
+            round_rect(Point::new(6.0, 0.0), 2.0, 1.0, 0.3, 0.0),
+            stadium(Point::new(-2.0, 1.0), Point::new(2.0, 1.5), 0.4),
+            stadium(Point::new(-20.0, 0.0), Point::new(20.0, 0.0), 30.0),
+            pad(0.0, 0.0, 0.5),
+            pad(0.2, 0.1, 8.0),
+            pad(9.0, 9.0, 0.3),
+        ];
+        for a in &shapes {
+            for b in &shapes {
+                assert_eq!(filled_separation(a, b), reference(a, b), "{a:?} vs {b:?}");
+            }
+        }
     }
 }

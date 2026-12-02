@@ -3,7 +3,9 @@
 
 mod separation;
 
-pub use separation::{boundary_gap, boundary_segments, filled_separation, Separation};
+pub use separation::{
+    boundary_gap, boundary_segments, filled_separation, overlap_depth, Separation,
+};
 
 use thiserror::Error;
 
@@ -183,6 +185,40 @@ impl Window {
     pub fn contains_y(&self, y: f64) -> bool {
         y >= self.y_min - EPS && y <= self.y_max + EPS
     }
+
+    /// Middle of the window. Board files store no footprint origin, so this is
+    /// what "centre of a symbol" means in a report.
+    pub fn center(&self) -> Point {
+        Point::new(
+            (self.x_min + self.x_max) / 2.0,
+            (self.y_min + self.y_max) / 2.0,
+        )
+    }
+
+    pub fn width(&self) -> f64 {
+        self.x_max - self.x_min
+    }
+
+    pub fn height(&self) -> f64 {
+        self.y_max - self.y_min
+    }
+
+    /// Grow the window by `margin` on every side.
+    pub fn grown(&self, margin: f64) -> Self {
+        Self {
+            x_min: self.x_min - margin,
+            x_max: self.x_max + margin,
+            y_min: self.y_min - margin,
+            y_max: self.y_max + margin,
+        }
+    }
+}
+
+/// Straight-line gap between two windows. Zero when they touch or overlap.
+pub fn window_gap(a: Window, b: Window) -> f64 {
+    let dx = (b.x_min - a.x_max).max(a.x_min - b.x_max).max(0.0);
+    let dy = (b.y_min - a.y_max).max(a.y_min - b.y_max).max(0.0);
+    (dx * dx + dy * dy).sqrt()
 }
 
 #[derive(Debug, Clone)]
@@ -482,6 +518,18 @@ pub fn symbol_face(shapes: &[&Shape]) -> Face {
 
 fn is_courtyard(layer: &str, face: char) -> bool {
     layer.starts_with(face) && layer.contains("CrtYd")
+}
+
+/// Face a layer name belongs to. `None` for inner copper, `drill`, and
+/// `Edge.Cuts`, which sit on neither face.
+pub fn layer_face(layer: &str) -> Option<Face> {
+    if layer.starts_with("F.") {
+        Some(Face::Front)
+    } else if layer.starts_with("B.") {
+        Some(Face::Back)
+    } else {
+        None
+    }
 }
 
 pub fn point_blocked(shape: &Shape, point: Point) -> bool {
@@ -1596,7 +1644,7 @@ fn angle_of(point: Point) -> f64 {
     point.y.atan2(point.x)
 }
 
-fn distance(a: Point, b: Point) -> f64 {
+pub fn distance(a: Point, b: Point) -> f64 {
     let d = sub(a, b);
     (d.x * d.x + d.y * d.y).sqrt()
 }

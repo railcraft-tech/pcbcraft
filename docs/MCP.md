@@ -12,6 +12,8 @@ Each tool requires `cwd`, an absolute project directory. Relative paths and `pcb
 
 `tests_single_run` is `pcbcraft tests single-run TYPE`. The CLI reads the test spec JSON from stdin. The tool takes that object as `spec`. A path in `spec.project` is relative to `cwd`. The command does not write a test file.
 
+`geometry_get_distance_between` is `pcbcraft geometry get-distance-between`. `symbol1` and `symbol2` are footprint references. `neighbours_dist` is `--neighbours-dist`, a length such as `2mm`, and defaults to 2 mm. `format` is `human` or `json` and defaults to `human` for both the flag and the tool, so pass `format: "json"` to get the numbers rather than the printed report.
+
 ## Cursor
 
 In the project, `.cursor/mcp.json`:

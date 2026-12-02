@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use pcbcraft_application::geometry::{
-    dump_json, dump_view, find_symbol, occupied_json, DumpOptions, OccupiedOptions,
+    distance_between, distance_json, dump_json, dump_view, find_symbol, occupied_json,
+    render_distance, DistanceOptions, DumpOptions, OccupiedOptions,
 };
-use pcbcraft_domain::geometry::{parse_window, GeometryError, Point};
+use pcbcraft_domain::geometry::{parse_millimetres, parse_window, GeometryError, Point};
 use pcbcraft_kicad::geometry::{load_cached, read_clearance_rules};
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_render::geometry_png;
@@ -24,6 +25,8 @@ pub enum GeometryKind {
     IsOccupied(OccupiedArgs),
     /// Shapes of one footprint placed on the board.
     FindSymbol(FindSymbolArgs),
+    /// Distance between two footprints, and what sits around each of them.
+    GetDistanceBetween(DistanceArgs),
 }
 
 fn default_precision() -> f64 {
@@ -36,6 +39,11 @@ fn default_format() -> String {
 
 fn default_size() -> f64 {
     10.0
+}
+
+/// `default_format` above is the `dump` default. This command reads for a human.
+fn default_human_format() -> String {
+    "human".into()
 }
 
 #[derive(Args, Deserialize)]
@@ -115,6 +123,30 @@ pub struct FindSymbolArgs {
     input: Option<PathBuf>,
 }
 
+#[derive(Args, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DistanceArgs {
+    /// Footprint reference, for example R1.
+    symbol1: String,
+    /// The other footprint reference, for example R2.
+    symbol2: String,
+    /// Radius around each footprint whose objects are listed. `2` and `2mm`
+    /// both mean 2 mm.
+    #[arg(long)]
+    #[serde(default)]
+    neighbours_dist: Option<String>,
+    /// `human` prints the report. `json` prints the same numbers.
+    #[arg(long, value_parser = ["human", "json"], default_value = "human")]
+    #[serde(default = "default_human_format")]
+    format: String,
+    #[arg(long)]
+    #[serde(default)]
+    board: Option<PathBuf>,
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    #[serde(default)]
+    input: Option<PathBuf>,
+}
+
 pub fn run(cwd: &Path, kind: GeometryKind) -> CommandOutput {
     CommandOutput::from_result(execute(cwd, kind))
 }
@@ -161,6 +193,37 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<CommandOutput> {
                 "{}\n",
                 serde_json::to_string_pretty(&value)?
             )))
+        }
+        GeometryKind::GetDistanceBetween(args) => {
+            if args.symbol1 == args.symbol2 {
+                bail!("symbol1 and symbol2 must name different footprints");
+            }
+            let neighbours_mm = match &args.neighbours_dist {
+                Some(text) => parse_millimetres(text).map_err(anyhow_geometry)?,
+                None => 2.0,
+            };
+            let (board, path) = load_named(cwd, &args.input, args.board.as_deref())?;
+            let report = distance_between(
+                &board,
+                &args.symbol1,
+                &args.symbol2,
+                DistanceOptions { neighbours_mm },
+            )
+            .map_err(anyhow_geometry)?;
+            match args.format.as_str() {
+                "json" => Ok(CommandOutput::text(format!(
+                    "{}\n",
+                    serde_json::to_string_pretty(&distance_json(&report))?
+                ))),
+                _ => {
+                    let name = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string();
+                    Ok(CommandOutput::text(render_distance(&report, &name)))
+                }
+            }
         }
     }
 }
@@ -269,6 +332,15 @@ fn load(
     input: &Option<PathBuf>,
     board: Option<&Path>,
 ) -> Result<pcbcraft_domain::geometry::BoardGeometry> {
+    load_named(cwd, input, board).map(|(geometry, _)| geometry)
+}
+
+/// Same as [`load`], and also the board file the geometry came from.
+fn load_named(
+    cwd: &Path,
+    input: &Option<PathBuf>,
+    board: Option<&Path>,
+) -> Result<(pcbcraft_domain::geometry::BoardGeometry, PathBuf)> {
     let project = resolve_in(cwd, input.as_deref(), None, board)?;
     let board_path = project.board.clone().context("project has no board")?;
     require_file(&board_path, "board")?;
@@ -276,7 +348,8 @@ fn load(
     let rules_text =
         fs::read_to_string(&pro).with_context(|| format!("cannot read {}", pro.display()))?;
     let rules = read_clearance_rules(&rules_text)?;
-    load_cached(&project.cache_dir(), &board_path, &rules)
+    let geometry = load_cached(&project.cache_dir(), &board_path, &rules)?;
+    Ok((geometry, board_path))
 }
 
 fn project_file(project: &pcbcraft_domain::project::Project, board: &Path) -> Result<PathBuf> {
@@ -311,8 +384,76 @@ fn anyhow_geometry(err: GeometryError) -> anyhow::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{dump_destination, DumpDestination};
+    use super::{dump_destination, DistanceArgs, DumpDestination, GeometryKind};
+    use clap::Parser;
     use std::path::Path;
+
+    #[derive(Parser)]
+    struct Probe {
+        #[command(subcommand)]
+        kind: GeometryKind,
+    }
+
+    fn distance_of(args: &[&str]) -> DistanceArgs {
+        match Probe::try_parse_from(args).expect("parses").kind {
+            GeometryKind::GetDistanceBetween(args) => args,
+            _ => panic!("expected get-distance-between"),
+        }
+    }
+
+    #[test]
+    fn get_distance_between_reads_both_symbols_the_radius_and_the_project() {
+        let args = distance_of(&[
+            "probe",
+            "get-distance-between",
+            "R1",
+            "R2",
+            "--neighbours-dist",
+            "1.5mm",
+            "--format",
+            "json",
+            "board.kicad_pro",
+        ]);
+        assert_eq!(args.symbol1, "R1");
+        assert_eq!(args.symbol2, "R2");
+        assert_eq!(args.neighbours_dist.as_deref(), Some("1.5mm"));
+        assert_eq!(args.format, "json");
+        assert_eq!(args.input.as_deref(), Some(Path::new("board.kicad_pro")));
+    }
+
+    #[test]
+    fn omitted_distance_fields_match_the_flag_defaults() {
+        let flags = distance_of(&["probe", "get-distance-between", "R1", "R2"]);
+        assert_eq!(flags.format, "human");
+        assert!(flags.neighbours_dist.is_none());
+        // What MCP sends when the caller omits the same fields.
+        let mcp: DistanceArgs =
+            serde_json::from_str(r#"{"symbol1":"R1","symbol2":"R2"}"#).expect("deserializes");
+        assert_eq!(mcp.format, flags.format);
+        assert_eq!(mcp.neighbours_dist, flags.neighbours_dist);
+    }
+
+    #[test]
+    fn an_unknown_format_is_refused() {
+        assert!(Probe::try_parse_from([
+            "probe",
+            "get-distance-between",
+            "R1",
+            "R2",
+            "--format",
+            "yaml",
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn a_radius_in_a_foreign_unit_is_refused() {
+        assert!(pcbcraft_domain::geometry::parse_millimetres("2in").is_err());
+        assert_eq!(
+            pcbcraft_domain::geometry::parse_millimetres("2mm").unwrap(),
+            2.0
+        );
+    }
 
     #[test]
     fn json_defaults_to_stdout_and_png_defaults_to_the_picture_file() {

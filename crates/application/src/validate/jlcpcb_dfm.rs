@@ -11,8 +11,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use pcbcraft_domain::fab::{self, Limits};
 use pcbcraft_domain::geometry::{
-    boundary_gap, boundary_segments, contains, filled_separation, outline_window, BoardGeometry,
-    FootprintName, Outline, PadForm, Point, Shape, Source, Window,
+    boundary_gap, boundary_segments, contains, filled_separation, outline_window, window_gap,
+    BoardGeometry, FootprintName, Outline, PadForm, Point, Shape, Source, Window,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -1505,24 +1505,6 @@ fn cells(window: Window, extra: f64) -> Vec<(i32, i32)> {
 
 fn span(window: Window) -> f64 {
     (window.x_max - window.x_min).hypot(window.y_max - window.y_min)
-}
-
-fn window_gap(a: Window, b: Window) -> f64 {
-    let dx = if a.x_max < b.x_min {
-        b.x_min - a.x_max
-    } else if b.x_max < a.x_min {
-        a.x_min - b.x_max
-    } else {
-        0.0
-    };
-    let dy = if a.y_max < b.y_min {
-        b.y_min - a.y_max
-    } else if b.y_max < a.y_min {
-        a.y_min - b.y_max
-    } else {
-        0.0
-    };
-    (dx * dx + dy * dy).sqrt()
 }
 
 fn interior(outline: &Outline) -> Point {

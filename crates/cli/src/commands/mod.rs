@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
-use crate::geometry_cmd::{DumpArgs, FindSymbolArgs, GeometryKind, OccupiedArgs};
+use crate::geometry_cmd::{DistanceArgs, DumpArgs, FindSymbolArgs, GeometryKind, OccupiedArgs};
 
 use self::output::CommandOutput;
 
@@ -351,6 +351,22 @@ fn registry() -> Vec<Tool> {
             ),
             call: geometry_find_symbol,
         },
+        Tool {
+            name: "geometry_get_distance_between",
+            description: "Report the edge-to-edge gap and centre-to-centre distance between two footprints, with every object that sits within a radius of each. Pass format json for the same numbers as JSON.",
+            input_schema: schema(
+                json!({
+                    "symbol1": {"type": "string", "description": "Footprint reference, for example R1."},
+                    "symbol2": {"type": "string", "description": "The other footprint reference, for example R2."},
+                    "neighbours_dist": {"type": "string", "description": "Radius around each footprint whose objects are listed, for example 2mm. Defaults to 2mm."},
+                    "format": {"type": "string", "enum": ["human", "json"], "description": "human or json. Defaults to human."},
+                    "board": {"type": "string"},
+                    "input": {"type": "string"}
+                }),
+                &["symbol1", "symbol2"],
+            ),
+            call: geometry_get_distance_between,
+        },
     ]
 }
 
@@ -473,6 +489,12 @@ fn geometry_is_occupied(value: &Value) -> CommandOutput {
 fn geometry_find_symbol(value: &Value) -> CommandOutput {
     invoke(value, |cwd, args: FindSymbolArgs| {
         crate::geometry_cmd::run(cwd, GeometryKind::FindSymbol(args))
+    })
+}
+
+fn geometry_get_distance_between(value: &Value) -> CommandOutput {
+    invoke(value, |cwd, args: DistanceArgs| {
+        crate::geometry_cmd::run(cwd, GeometryKind::GetDistanceBetween(args))
     })
 }
 

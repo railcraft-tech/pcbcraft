@@ -1,7 +1,7 @@
 # User guide
 
 - [Exporting](exporting.md) — Preparing for production
-- [Geometry](geometry.md) — whether a point is free, and where a footprint sits
+- [Geometry](geometry.md) — whether a point is free, where a footprint sits, and how far two of them are apart
 - [Tests](tests.md) — automated testing
 - [Parts](parts.md) — search the JLCPCB catalog, and find a drop-in alternative
 - [Nets](nets.md) — inspect nets

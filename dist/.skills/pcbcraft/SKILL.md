@@ -28,9 +28,17 @@ The command checks the written files with `kicad-cli`. If the board or the rules
 - `pcbcraft export gerbers <project.kicad_pro> -o board.zip`
 - `pcbcraft export drawing <project.kicad_pro>` puts side above back on one A4 page. `--side side` or `--side back` selects one face. `--full` asks for color.
 - `pcbcraft export 2d <project.kicad_pro>` writes a square PNG of the orthographic 3D view. `--side front` or `--side back` selects the face and defaults to `front`. `--symbol J1` frames that footprint and picks the face from its geometry. `--around-space` defaults to 5 mm.
-- `pcbcraft geometry find-symbol J1` prints the shapes of that one footprint.
 
 `--local` points at a YAML file of the same shape as `longfred-v1a.yaml`.
+
+## Geometry
+
+Coordinates are millimetres in the board file. Y grows downward, as in pcbnew.
+
+- `pcbcraft geometry is-occupied --x 12.5 --y 8` says whether that point sits inside a blocking shape, and how far the free space reaches in each direction. `--size` is the square around it, 10 mm by default. `--layer F.Cu` counts only those layers; the board edge and drills always count.
+- `pcbcraft geometry find-symbol J1` prints the shapes of that one footprint.
+- `pcbcraft geometry get-distance-between R1 R2` prints the edge-to-edge gap and the centre-to-centre distance between two footprints, plus every object within `--neighbours-dist` (2 mm by default) of either one, split into same side, opposite side, and inner layers. A symbol's edge is its courtyard, or its body bounding box when it has none. Overlapping outlines report `0.00 mm` and how far one must move to come clear. One object is one entry, so a via and its drill, or every segment of one net on one layer, collapse into a single line. An object reaching both faces is listed in both side groups, so do not add the lists together. `--format json` gives the numbers alone.
+- `pcbcraft geometry dump` prints blocking outlines for the whole board. A window such as `10-30x0-20` limits it, and `--format png` draws it.
 
 ## Tests
 

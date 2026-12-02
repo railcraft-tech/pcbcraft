@@ -55,6 +55,7 @@ fn the_server_lists_every_command_and_rejects_an_empty_test_directory() {
         "geometry_dump",
         "geometry_is_occupied",
         "geometry_find_symbol",
+        "geometry_get_distance_between",
     ] {
         assert!(
             listed.contains(&format!("\"name\":\"{name}\"")),

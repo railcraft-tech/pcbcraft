@@ -8,6 +8,7 @@ Tooling to speedup human & AI work on PCB design & PCB ordering. Use it by yours
 
 With this tool AI can burn multiple times less tokens, as some part of PCB analysis and parts search is done by `pcbcraft`.
 You can ask e.g. `do I have space to put a second resistor next to R24?`, instead of AI analyzing your PCB geometry again it calls `pcbcraft geometry find-symbol R24` and `pcbcraft geometry is-occupied` and analyzing its output which is limited to nearby area with already computed values.
+For the distance between two parts it is a single call: `pcbcraft geometry get-distance-between R24 C7`.
 
 Before the order you can ask if all components are accessible on the supplier side, to find a compatible replacement for given component.
 Connecting with GitHub Actions you can monitor components availability more frequently, e.g. weekly or on code push.
@@ -21,6 +22,7 @@ Connecting with GitHub Actions you can monitor components availability more freq
 - NETs analysis
 - Finding components on the board, describing, taking pictures of single components
 - PCB geometry support, a complete PCB map rendered by `pcbcraft`, with collisions detection - `pcbcraft geometry is-occupied --x X --y Y` with showing also nearby space
+- Distance between two parts with their surroundings - `pcbcraft geometry get-distance-between R1 R2` reports the edge-to-edge gap, the centre-to-centre distance, and every object within a radius of either part, grouped by board side
 - Exporting to JLCPCB with correcting positions and rotations in CPL file (KiCad by default exports positions that are wrongly interpreted by JLCPCB and needs to be corrected). Partially the positions are corrected automatically, the rest you can adjust with a YAML file
 - Integrated MCP
 - JLCPCB DFM check made locally as part of a unit test to better prepare board for the order
@@ -40,6 +42,7 @@ pcbcraft export gerbers <project.kicad_pro> -o board.zip
 pcbcraft export drawing <project.kicad_pro>
 pcbcraft export 2d <project.kicad_pro> --symbol J1 --around-space 2mm
 pcbcraft geometry find-symbol J1
+pcbcraft geometry get-distance-between R1 R2 --neighbours-dist 2mm
 pcbcraft geometry is-occupied
 pcbcraft geometry dump
 pcbcraft tests run

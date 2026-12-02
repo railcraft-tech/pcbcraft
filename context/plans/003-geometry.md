@@ -51,6 +51,22 @@ The JSON carries the verdict, the four distances with the layer and source that 
 
 The JSON matches `dump`: `unit`, `window`, and `layers`, plus `reference`. `window` is the occupied outline of those shapes. The clearance halo is not part of the window.
 
+## `geometry get-distance-between`
+
+`pcbcraft geometry get-distance-between R1 R2` reports the distance between two footprints and what surrounds each. The two references must differ; naming the same one twice is an error, as is a reference that matches nothing (`no symbol 'R9'`, the same error as `find-symbol`).
+
+A symbol's edge is the set of its `Courtyard` shapes, both faces and open strokes included. A footprint with no courtyard falls back to one rectangle, the occupied window of the shapes whose `blocks` is set, so silk, fab and text never grow it. `outline` reports `courtyard` or `bbox` per symbol. The centre is the middle of that measured window; board files keep no footprint origin, so there is nothing else it can be, and it differs from the anchor pcbnew shows.
+
+`edge-to-edge` is the smallest `filled_separation` over the cross product of the two outline sets. A gap at or below 0.005 mm counts as contact: the report then says `0.00 mm`, sets `overlapping`, and adds `overlap_depth`, the shortest distance one symbol must move to come clear. `boundary_gap` cannot answer that question, because two crossing boundaries are zero apart, so it reads zero for every partial overlap; the contact point does come from `boundary_gap`, since `filled_separation` returns the first outline's path start under containment. `centre-centre` is the distance between the two centres, with `dx` and `dy` signed from the first symbol to the second.
+
+`--neighbours-dist` is the radius, 2 mm by default, parsed like `--around-space`: `2` and `2mm` both mean 2 mm, another unit is an error. Zero is allowed and lists only what touches. Every shape whose `blocks` is set counts, and a window prefilter keeps the exact separation off the rest. A closed board outline contains every footprint, so `Edge` shapes and anything with `inward` or `inset` are measured from their boundary instead of as filled areas.
+
+One object is one entry. Shapes key on the footprint reference, on net and layer for a zone or a track, on the outline centre for a via and its drill, once for the whole board edge, and on layer and index for a keepout. The entry keeps the smallest gap and names the source of the shape that won it, so a part whose pad is nearer than its courtyard reads `pad`. Entries are ordered by kind, then by gap, then by name.
+
+Sides come from the layer prefix. `F.` is the front, `B.` is the back, a drill or the board edge is both, and anything else on copper is inner. A merged object takes the side of every shape that reached it, so a through-hole part is `both`. `same side` and `opposite side` are relative to `symbol_face` of the symbol; a `both` object appears in each, and the two lists are therefore not disjoint. Inner copper belongs to neither face and forms a third group, which the human report omits when the board has no inner copper.
+
+`--format` is `human` or `json` and defaults to `human`, the first geometry command that prints for a person. `dump` already spends `--format` on `json`/`png` and `--output` on a file, so this command reuses `--format` rather than giving `--output` a second meaning. The JSON rounds every length to a nanometre and carries `unit`, the two symbols, `edgeToEdgeMm`, `edgeAt`, `overlapping`, `overlapMm`, `centreToCentreMm`, `dxMm`, `dyMm`, `neighboursDistMm`, and `neighbours` keyed by reference with `sameSide`, `oppositeSide` and `innerLayers`.
+
 ## `export 2d`
 
 `pcbcraft export 2d` renders an orthographic view through `kicad-cli pcb render`, without perspective, as a square PNG. `--side` is `front` or `back` and defaults to `front`. KiCad receives that as `--side top` or `--side bottom`. `--width` is the image side in pixels and defaults to 1024. The file is `<stem>-2d.png`, or `<stem>-back-2d.png` for the back. With `--symbol J1` it is `<stem>-J1-2d.png`. `-o` sets the path.

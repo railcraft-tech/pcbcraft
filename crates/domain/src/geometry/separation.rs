@@ -80,6 +80,76 @@ fn signed_sweep_public(start: Point, mid: Point, end: Point, center: Point) -> f
     super::signed_sweep(start, mid, end, center)
 }
 
+/// Shortest distance one outline must move to stop overlapping the other.
+/// Zero when the two only touch or stay apart.
+///
+/// `boundary_gap` cannot answer this: two crossing boundaries are zero apart, so
+/// it reports 0 for every partial overlap and a number only under containment.
+/// This is a separating-axis minimum translation distance instead. Exact for
+/// convex outlines; a concave outline is measured on the axes of its own edges,
+/// which can overstate the depth. Arcs and circles are measured on the polygon
+/// [`boundary_segments`] gives them.
+pub fn overlap_depth(a: &Outline, b: &Outline) -> f64 {
+    let left = boundary_segments(a);
+    let right = boundary_segments(b);
+    let left_points = corners(&left);
+    let right_points = corners(&right);
+    if left_points.is_empty() || right_points.is_empty() {
+        return 0.0;
+    }
+    let mut best = f64::MAX;
+    for (start, end) in left.iter().chain(right.iter()) {
+        let edge = sub(*end, *start);
+        let length = (edge.x * edge.x + edge.y * edge.y).sqrt();
+        if length < TOUCH {
+            continue;
+        }
+        // Outward normal of this edge, unit length, so projections are millimetres.
+        let axis = Point::new(-edge.y / length, edge.x / length);
+        let (a_min, a_max) = project(&left_points, axis);
+        let (b_min, b_max) = project(&right_points, axis);
+        let overlap = (a_max - b_min).min(b_max - a_min);
+        if overlap <= 0.0 {
+            // This axis separates them, so they do not overlap at all.
+            return 0.0;
+        }
+        if overlap < best {
+            best = overlap;
+        }
+    }
+    if best == f64::MAX {
+        0.0
+    } else {
+        best
+    }
+}
+
+fn corners(segments: &[(Point, Point)]) -> Vec<Point> {
+    let mut out: Vec<Point> = Vec::with_capacity(segments.len() + 1);
+    for (start, _) in segments {
+        out.push(*start);
+    }
+    if let Some((_, end)) = segments.last() {
+        out.push(*end);
+    }
+    out
+}
+
+fn project(points: &[Point], axis: Point) -> (f64, f64) {
+    let mut min = f64::MAX;
+    let mut max = f64::MIN;
+    for point in points {
+        let value = dot(*point, axis);
+        if value < min {
+            min = value;
+        }
+        if value > max {
+            max = value;
+        }
+    }
+    (min, max)
+}
+
 pub fn boundary_gap(a: &Outline, b: &Outline) -> Separation {
     match (a, b) {
         (
@@ -402,6 +472,64 @@ mod tests {
         let right = round_rect(Point::new(1.3, 0.0), 1.0, 0.4, 0.05, 0.0);
         let gap = filled_separation(&left, &right).distance;
         assert!((gap - 0.3).abs() < 1e-3, "{gap}");
+    }
+
+    #[test]
+    fn overlapping_rectangles_report_the_shallow_axis() {
+        // 1.9 wide each, centres 1.55 apart, so they interpenetrate 0.35 in x.
+        let left = rectangle(Point::new(0.0, 0.0), 1.9, 1.9);
+        let right = rectangle(Point::new(1.55, 0.0), 1.9, 1.9);
+        // The two reasons the old plan's metric was wrong, recorded as assertions:
+        // filled_separation collapses to zero, and so does boundary_gap, because
+        // the boundaries cross.
+        assert_eq!(filled_separation(&left, &right).distance, 0.0);
+        assert!(boundary_gap(&left, &right).distance < 1e-9);
+        let depth = overlap_depth(&left, &right);
+        assert!((depth - 0.35).abs() < 1e-6, "{depth}");
+    }
+
+    #[test]
+    fn outlines_that_stay_apart_have_no_overlap() {
+        let left = rectangle(Point::new(0.0, 0.0), 1.0, 1.0);
+        let right = rectangle(Point::new(1.4, 0.0), 1.0, 1.0);
+        assert_eq!(overlap_depth(&left, &right), 0.0);
+    }
+
+    #[test]
+    fn a_contained_outline_reports_its_escape_distance() {
+        let board = rectangle(Point::new(0.0, 0.0), 10.0, 10.0);
+        let pad = Outline::Circle {
+            center: Point::new(0.0, 0.0),
+            radius: 0.5,
+        };
+        // From the centre, the pad must travel half the board plus its own radius
+        // to clear the outline.
+        let depth = overlap_depth(&board, &pad);
+        assert!((depth - 5.5).abs() < 0.05, "{depth}");
+    }
+
+    #[test]
+    fn a_rotated_pair_is_measured_on_its_own_edges() {
+        // Two unit squares turned 45 degrees, centres 1.2 apart along x. Their
+        // own edge normals are the diagonals, so the depth is measured there and
+        // is strictly shallower than the axis-aligned bounding boxes suggest.
+        let half = 2.0_f64.sqrt() / 2.0;
+        let diamond = |cx: f64| {
+            polygon(&[
+                Point::new(cx, -half),
+                Point::new(cx + half, 0.0),
+                Point::new(cx, half),
+                Point::new(cx - half, 0.0),
+            ])
+        };
+        let left = diamond(0.0);
+        let right = diamond(1.2);
+        let depth = overlap_depth(&left, &right);
+        let bbox_overlap = 2.0 * half - 1.2;
+        assert!(depth > 0.0, "{depth}");
+        assert!(depth < bbox_overlap, "{depth} vs {bbox_overlap}");
+        // On a diagonal axis the penetration is the gap scaled by cos(45).
+        assert!((depth - bbox_overlap * half).abs() < 1e-6, "{depth}");
     }
 
     #[test]

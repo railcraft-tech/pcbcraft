@@ -45,6 +45,42 @@ An LCSC electrical parameter is a `min`/`max` pair or a list. A bare number is r
 
 Writes `datasheet.md`, `datasheet.pdf`, `images/`, and `extra/` in that directory. `supplier` is `lcsc`. The same fields are the `parts_download_datasheet` arguments.
 
+## Geometry distance
+
+`pcbcraft geometry get-distance-between R1 R2 --format json` returns:
+
+```json
+{
+  "unit": "mm",
+  "a": { "ref": "R1", "face": "front", "side": "front", "outline": "courtyard",
+         "window": {"xMin": 18.875, "xMax": 21.125, "yMin": 19.275, "yMax": 20.725},
+         "centre": {"x": 20.0, "y": 20.0} },
+  "b": { "ref": "R2", "...": "same shape" },
+  "edgeToEdgeMm": 1.75,
+  "edgeAt": {"x": 22.0, "y": 20.7},
+  "overlapping": false,
+  "overlapMm": null,
+  "centreToCentreMm": 4.0,
+  "dxMm": 4.0,
+  "dyMm": 0.0,
+  "neighboursDistMm": 2.0,
+  "neighbours": {
+    "R1": {
+      "sameSide": [
+        { "name": "C4", "source": "courtyard", "layer": "F.CrtYd", "side": "front",
+          "ref": "C4", "gapMm": 1.25, "at": {"x": 20.7, "y": 18.65},
+          "overlapping": false, "pairMember": false }
+      ],
+      "oppositeSide": [],
+      "innerLayers": []
+    },
+    "R2": { "...": "same shape" }
+  }
+}
+```
+
+`outline` is `courtyard` or `bbox`. `side` on a neighbour is `front`, `back`, `both`, or `inner`; a `both` object is repeated in `sameSide` and `oppositeSide`, so the two lists are not disjoint. `overlapMm` is `null` unless `overlapping`, and is then how far one symbol must move to come clear. `at` is the midpoint of the gap. `centre` is the middle of the measured outline, not the footprint anchor. `pad` and `net` appear on a neighbour when the winning shape carries them.
+
 ## Report JSON
 
 `pcbcraft tests run` prints a text summary. A validator `Report` contains:

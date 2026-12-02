@@ -19,6 +19,10 @@
 
 Ask for a free spot for a part or a track. The model calls `geometry_find_symbol` on a neighbour, then `geometry_is_occupied` on candidate points. `occupied: false` means the point is clear. `free` is the millimetres to the next blocker in each direction. Pass `layer: ["F.Cu"]` for a track. Omit `layer` when the question is whether a part body fits.
 
+### How far apart two parts are
+
+Ask how much room there is between two parts. `geometry_get_distance_between` takes `symbol1` and `symbol2` and reports the edge-to-edge gap, the centre-to-centre distance, and every object within `neighbours_dist` of either part, grouped by board side. Pass `format: "json"` for the numbers alone. One call answers "can another resistor go between R24 and C7" without a search over candidate points. See [Geometry](geometry.md).
+
 
 ### Part substitute
 

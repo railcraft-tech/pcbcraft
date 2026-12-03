@@ -8,6 +8,8 @@ Each tool requires `cwd`, an absolute project directory. Relative paths and `pcb
 
 `board_setup` is `pcbcraft board setup PROFILE`. `profile` is `jlcpcb`, `pcbway`, `custom`, or `show`. Any other value is refused. Pass `file` when the profile is `custom`.
 
+`board_net_classes_list`, `board_net_classes_add`, and `board_net_classes_remove` are `pcbcraft board net-classes list|add|remove`. Lengths are strings in millimetres, for example `"0.2"` or `"0.2mm"`. `pattern` is a list of net name patterns that `add` assigns to the class. `add` needs `replace: true` to change an existing class. `remove` needs `force: true` when net patterns or assignments still name the class.
+
 `parts_search` is `pcbcraft parts search`. The CLI reads a JSON attribute object from stdin or from the `params` file. The tool takes that object as `attributes`. `param` is the list of `key=value` entries, the same as repeating `-p`.
 
 `parts_download_model` is `pcbcraft parts download-model`. `lcsc` is the list of LCSC numbers. `library` and `project` are optional paths relative to `cwd`.

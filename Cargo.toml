@@ -14,3 +14,27 @@ edition = "2021"
 license = "GPL-3.0-only"
 publish = false
 version = "0.1.0"
+
+# The geometry picture runs per-pixel passes over images up to 4096 px a side.
+# Unoptimised, they take well over a minute on a real board, so the raster
+# crates are optimised even in debug builds.
+[profile.dev.package.pcbcraft-render]
+opt-level = 3
+
+[profile.dev.package.tiny-skia]
+opt-level = 3
+
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3

@@ -27,6 +27,7 @@ pub enum OutputFormat {
 pub const DUMP_FORMATS: &[OutputFormat] = &[OutputFormat::Json, OutputFormat::Png];
 pub const DISTANCE_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 pub const ALTERNATIVES_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Yaml];
+pub const NET_CLASS_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 
 impl OutputFormat {
     pub fn name(self) -> &'static str {
@@ -75,6 +76,10 @@ pub fn distance_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, 
 
 pub fn alternatives_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
     OutputFormat::restricted(d, ALTERNATIVES_FORMATS)
+}
+
+pub fn net_class_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
+    OutputFormat::restricted(d, NET_CLASS_FORMATS)
 }
 
 /// Fabrication profile of `board setup`. `show` prints the current rules.
@@ -421,4 +426,66 @@ pub struct NetDumpArgs {
     #[arg(long)]
     #[serde(default)]
     pub project: Option<PathBuf>,
+}
+
+#[derive(Debug, Args, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetClassListArgs {
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    #[serde(default)]
+    pub input: Option<PathBuf>,
+    /// `human` prints one line per class. `json` prints classes and references.
+    #[arg(long, value_parser = OutputFormat::parser(NET_CLASS_FORMATS), default_value = "human")]
+    #[serde(default = "human", deserialize_with = "net_class_format")]
+    pub format: OutputFormat,
+}
+
+/// Lengths are millimetres: `0.2` or `0.2mm`. An omitted length comes from Default.
+#[derive(Debug, Args, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetClassAddArgs {
+    /// Class name, for example Power.
+    pub name: String,
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    pub input: Option<PathBuf>,
+    #[arg(long)]
+    pub clearance: Option<String>,
+    #[arg(long)]
+    pub track_width: Option<String>,
+    #[arg(long)]
+    pub via_diameter: Option<String>,
+    #[arg(long)]
+    pub via_drill: Option<String>,
+    #[arg(long)]
+    pub microvia_diameter: Option<String>,
+    #[arg(long)]
+    pub microvia_drill: Option<String>,
+    #[arg(long)]
+    pub diff_pair_width: Option<String>,
+    #[arg(long)]
+    pub diff_pair_gap: Option<String>,
+    #[arg(long)]
+    pub diff_pair_via_gap: Option<String>,
+    /// Net name pattern that puts nets in the class, for example `VBUS*`. `*` is any run of
+    /// characters and `?` is one. Repeat to add more. Patterns already on the class are kept.
+    #[arg(long, value_name = "PATTERN")]
+    pub pattern: Vec<String>,
+    /// Lower numbers win when several classes match a net. Defaults to after the last class.
+    #[arg(long)]
+    pub priority: Option<i64>,
+    /// Change an existing class. Fields not given are kept.
+    #[arg(long)]
+    pub replace: bool,
+}
+
+#[derive(Debug, Args, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetClassRemoveArgs {
+    /// Class name.
+    pub name: String,
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    pub input: Option<PathBuf>,
+    /// Also remove the net patterns and assignments that name the class.
+    #[arg(long)]
+    pub force: bool,
 }

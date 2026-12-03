@@ -222,3 +222,65 @@ impl Drop for KillOnDrop<'_> {
         let _ = self.0.wait();
     }
 }
+
+#[test]
+fn net_classes_are_added_listed_replaced_and_removed() {
+    let board = Board::new("net-classes");
+    let code = |args: &[&str]| board.run(args, None).status.code().unwrap();
+    fn with<'a>(rest: &[&'a str]) -> Vec<&'a str> {
+        ["board", "net-classes"]
+            .iter()
+            .chain(rest)
+            .copied()
+            .collect()
+    }
+
+    assert_eq!(
+        code(&with(&[
+            "add",
+            "Power",
+            "board.kicad_pro",
+            "--track-width",
+            "0.5mm",
+            "--clearance",
+            "0.2",
+            "--pattern",
+            "VBUS*"
+        ])),
+        0
+    );
+    let list = board.json(&with(&["list", "board.kicad_pro", "--format", "json"]));
+    let power = list["classes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|class| class["name"] == "Power")
+        .expect("Power is listed");
+    assert!(close(&power["track_width"], 0.5));
+    assert_eq!(power["priority"], 0);
+    assert_eq!(list["references"][0]["text"], "VBUS*");
+    assert_eq!(list["references"][0]["class"], "Power");
+
+    assert_eq!(code(&with(&["add", "Power", "board.kicad_pro"])), 1);
+    assert_eq!(code(&with(&["add", "Power", "--track-width", "wide"])), 2);
+    let replaced = board.run(
+        &with(&["add", "Power", "--replace", "--clearance", "0.25"]),
+        None,
+    );
+    let text = String::from_utf8_lossy(&replaced.stdout);
+    assert!(text.contains("clearance 0.2 -> 0.25"), "{text}");
+
+    assert_eq!(code(&with(&["remove", "Default"])), 1);
+    assert_eq!(
+        code(&with(&["remove", "Power"])),
+        1,
+        "a pattern still names Power"
+    );
+    assert_eq!(code(&with(&["remove", "Power", "--force"])), 0);
+    let human = board.run(&with(&["list"]), None);
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(
+        text.contains("Default") && !text.contains("Power"),
+        "{text}"
+    );
+}

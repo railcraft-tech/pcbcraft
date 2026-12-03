@@ -9,6 +9,7 @@ pub mod electrical;
 pub mod fab;
 pub mod geometry;
 pub mod net;
+pub mod net_class;
 pub mod parts;
 pub mod project;
 pub mod validate;

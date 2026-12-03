@@ -1,5 +1,5 @@
 use pcbcraft_domain::geometry::{
-    point_blocked, ray_hits, BoardGeometry, GeometryError, Point, Shape, Source, Window,
+    point_blocked, ray_hits, BoardGeometry, GeometryError, Point, Shape, Window,
 };
 use serde_json::{json, Value};
 
@@ -38,13 +38,9 @@ pub fn occupied_json(
         all: false,
         detailed: options.detailed,
         precision: options.precision,
+        layers: options.layers,
     };
-    let mut view = dump_view(board, Some(window), dump_options)?;
-    if let Some(layers) = &options.layers {
-        view.shapes.retain(|shape| {
-            matches!(shape.source, Source::Edge | Source::Hole) || layers.contains(&shape.layer)
-        });
-    }
+    let view = dump_view(board, Some(window), &dump_options)?;
     // Only the window matters here, so big polygons are cut down to it first.
     let owned = clipped(&view.shapes, window);
     let shapes: Vec<&Shape> = owned.iter().collect();
@@ -53,7 +49,7 @@ pub fn occupied_json(
             window: view.window,
             shapes: shapes.clone(),
         },
-        dump_options,
+        &dump_options,
     )?;
     let shapes = &shapes;
     let inside = shapes

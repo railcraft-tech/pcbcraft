@@ -14,6 +14,7 @@ mod sexp_util;
 
 pub mod gerbers;
 pub mod net;
+pub mod net_classes;
 pub mod netlist;
 pub mod project;
 pub mod rotation_db;

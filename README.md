@@ -27,6 +27,7 @@ Connecting with GitHub Actions you can monitor components availability more freq
 - Integrated MCP
 - JLCPCB DFM check made locally as part of a unit test to better prepare board for the order
 - `pcbcraft board setup` raises KiCad design rules to JLCPCB, PCBWay, or a custom JSON profile before fabrication
+- `pcbcraft board net-classes` adds, lists, and removes KiCad net classes
 - CLI can be embedded as a GitHub Actions step for constantly checking your board for breaking changes, missing components on the supplier side
 - A4 2D 1:1 printing for physical THT components placement check (`pcbcraft export drawing`)
 
@@ -58,6 +59,9 @@ pcbcraft board setup jlcpcb
 pcbcraft board setup pcbway
 pcbcraft board setup custom profile.json
 pcbcraft board setup show
+pcbcraft board net-classes list
+pcbcraft board net-classes add Power --track-width 0.5mm --clearance 0.2 --pattern "VBUS*"
+pcbcraft board net-classes remove Power
 pcbcraft skills install cursor
 pcbcraft skills install claude --global
 pcbcraft mcp

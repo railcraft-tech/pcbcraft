@@ -2,15 +2,17 @@ use std::collections::BTreeMap;
 
 use pcbcraft_domain::geometry::{
     clip_outline, format_points, sample_outline, union_window, BoardGeometry, Curve, GeometryError,
-    Outline, Shape, Window,
+    Outline, Shape, Source, Window,
 };
 use serde_json::{json, Map, Value};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct DumpOptions {
     pub all: bool,
     pub detailed: bool,
     pub precision: f64,
+    /// Only shapes on these layers. Board outline and drills are always kept.
+    pub layers: Option<Vec<String>>,
 }
 
 impl Default for DumpOptions {
@@ -19,6 +21,7 @@ impl Default for DumpOptions {
             all: false,
             detailed: false,
             precision: 0.01,
+            layers: None,
         }
     }
 }
@@ -42,12 +45,17 @@ pub struct DumpView<'a> {
 pub fn dump_view<'a>(
     board: &'a BoardGeometry,
     window: Option<Window>,
-    options: DumpOptions,
+    options: &DumpOptions,
 ) -> Result<DumpView<'a>, GeometryError> {
     if options.detailed && !(options.precision > 0.0 && options.precision.is_finite()) {
         return Err(GeometryError::BadPrecision);
     }
-    let shapes = selected(board, window, options.all);
+    let mut shapes = selected(board, window, options.all);
+    if let Some(layers) = &options.layers {
+        shapes.retain(|shape| {
+            matches!(shape.source, Source::Edge | Source::Hole) || layers.contains(&shape.layer)
+        });
+    }
     let window = window.unwrap_or_else(|| union_window(&shapes));
     Ok(DumpView { window, shapes })
 }
@@ -55,7 +63,7 @@ pub fn dump_view<'a>(
 pub fn dump_json(
     board: &BoardGeometry,
     window: Option<Window>,
-    options: DumpOptions,
+    options: &DumpOptions,
 ) -> Result<Value, GeometryError> {
     let view = dump_view(board, window, options)?;
     match window {
@@ -110,7 +118,7 @@ pub(crate) fn clipped(shapes: &[&Shape], window: Window) -> Vec<Shape> {
 }
 
 /// JSON for a view that was already selected.
-pub fn view_json(view: &DumpView<'_>, options: DumpOptions) -> Result<Value, GeometryError> {
+pub fn view_json(view: &DumpView<'_>, options: &DumpOptions) -> Result<Value, GeometryError> {
     let mut layers: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for shape in &view.shapes {
         layers
@@ -142,7 +150,7 @@ pub(crate) fn selected(board: &BoardGeometry, window: Option<Window>, all: bool)
         .collect()
 }
 
-fn shape_json(shape: &Shape, options: DumpOptions) -> Result<Value, GeometryError> {
+fn shape_json(shape: &Shape, options: &DumpOptions) -> Result<Value, GeometryError> {
     let mut object = Map::new();
     object.insert("source".into(), json!(shape.source.as_str()));
     if let Some(reference) = &shape.reference {
@@ -168,7 +176,7 @@ fn shape_json(shape: &Shape, options: DumpOptions) -> Result<Value, GeometryErro
     Ok(Value::Object(object))
 }
 
-fn outline_json(outline: &Outline, options: DumpOptions) -> Result<Value, GeometryError> {
+fn outline_json(outline: &Outline, options: &DumpOptions) -> Result<Value, GeometryError> {
     let mut value = match outline {
         Outline::Circle { center, radius } => json!({
             "kind": "circle",
@@ -234,7 +242,7 @@ pub fn find_symbol(board: &BoardGeometry, reference: &str) -> Result<Value, Geom
         layers
             .entry(shape.layer.clone())
             .or_default()
-            .push(shape_json(shape, DumpOptions::default())?);
+            .push(shape_json(shape, &DumpOptions::default())?);
     }
     Ok(json!({
         "unit": "mm",
@@ -356,17 +364,18 @@ mod tests {
             y_min: -1.0,
             y_max: 3.0,
         };
-        let plain = dump_json(&board, Some(window), DumpOptions::default()).unwrap();
+        let plain = dump_json(&board, Some(window), &DumpOptions::default()).unwrap();
         let text = plain.to_string();
         assert!(!text.contains("F.SilkS"));
         assert!(!text.contains("points"));
         let detailed = dump_json(
             &board,
             Some(window),
-            DumpOptions {
+            &DumpOptions {
                 all: true,
                 detailed: true,
                 precision: 0.01,
+                layers: None,
             },
         )
         .unwrap();
@@ -414,7 +423,7 @@ mod tests {
             y_min: 0.15,
             y_max: 0.26,
         };
-        let view = dump_view(&board, Some(window), DumpOptions::default()).unwrap();
+        let view = dump_view(&board, Some(window), &DumpOptions::default()).unwrap();
         let cut = clipped(&view.shapes, window);
         let track = cut
             .iter()
@@ -436,10 +445,11 @@ mod tests {
                 all: false,
                 detailed: true,
                 precision,
+                layers: None,
             };
             assert!(
                 matches!(
-                    dump_json(&board, None, options),
+                    dump_json(&board, None, &options),
                     Err(GeometryError::BadPrecision)
                 ),
                 "{precision} must not reach the formatter"
@@ -449,10 +459,11 @@ mod tests {
         assert!(dump_json(
             &board,
             None,
-            DumpOptions {
+            &DumpOptions {
                 all: false,
                 detailed: false,
                 precision: f64::NAN,
+                layers: None,
             }
         )
         .is_ok());
@@ -461,7 +472,7 @@ mod tests {
     #[test]
     fn omitting_the_window_keeps_shapes_outside_a_small_span() {
         let board = track_board();
-        let whole = dump_json(&board, None, DumpOptions::default()).unwrap();
+        let whole = dump_json(&board, None, &DumpOptions::default()).unwrap();
         assert!(!whole["layers"]["F.Cu"].as_array().unwrap().is_empty());
         let cropped = dump_json(
             &board,
@@ -471,7 +482,7 @@ mod tests {
                 y_min: 100.0,
                 y_max: 110.0,
             }),
-            DumpOptions::default(),
+            &DumpOptions::default(),
         )
         .unwrap();
         assert!(cropped["layers"].as_object().unwrap().is_empty());
@@ -599,11 +610,11 @@ mod tests {
             y_min: -5.0,
             y_max: 5.0,
         };
-        let text = dump_json(&board, Some(window), DumpOptions::default())
+        let text = dump_json(&board, Some(window), &DumpOptions::default())
             .unwrap()
             .to_string();
         assert!(text.len() < 5_000, "{}", text.len());
-        let whole = dump_json(&board, None, DumpOptions::default())
+        let whole = dump_json(&board, None, &DumpOptions::default())
             .unwrap()
             .to_string();
         assert!(whole.len() > 20_000);

@@ -7,5 +7,6 @@
 - [Nets](nets.md) — inspect nets
 - [AI](ai.md) — how to use with AI
 - [Board setup](board-setup.md) — raise KiCad rules to a JLCPCB, PCBWay, or custom profile
+- [Net classes](net-classes.md) — add, list, and remove KiCad net classes
 - [JLCPCB DFM](jlcpcb.md) — automated review to better prepare for JLCPCB order
 

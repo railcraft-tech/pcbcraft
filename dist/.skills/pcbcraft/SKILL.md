@@ -12,13 +12,17 @@ description: >
 
 # pcbcraft
 
-Use the `pcbcraft` binary. These instructions are bundled in that binary. `pcbcraft skills install cursor` writes them under `.cursor/skills/pcbcraft`. `pcbcraft skills install claude` writes them under `.claude/skills/pcbcraft`. `--global` writes them under `~/.cursor/skills/pcbcraft` or `~/.claude/skills/pcbcraft`. Do not edit `.kicad_sch`, `.kicad_pcb`, or `.kicad_pro` to produce these outputs. `pcbcraft board setup` is the exception: it writes the project rules, `.kicad_dru`, and the solder-mask lines in the board setup, then reloads are required. Read numbers and violations from the command output. MCP tools from `pcbcraft mcp` are the same commands. Each one requires `cwd`, an absolute project directory.
+Use the `pcbcraft` binary. These instructions are bundled in that binary. `pcbcraft skills install cursor` writes them under `.cursor/skills/pcbcraft`. `pcbcraft skills install claude` writes them under `.claude/skills/pcbcraft`. `--global` writes them under `~/.cursor/skills/pcbcraft` or `~/.claude/skills/pcbcraft`. Do not edit `.kicad_sch`, `.kicad_pcb`, or `.kicad_pro` to produce these outputs. `pcbcraft board setup` and `pcbcraft board net-classes add|remove` are the exceptions. `board setup` writes the project rules, `.kicad_dru`, and the solder-mask lines in the board setup, then reloads are required. Read numbers and violations from the command output. MCP tools from `pcbcraft mcp` are the same commands. Each one requires `cwd`, an absolute project directory.
 
 ## Board setup
 
 `pcbcraft board setup jlcpcb [board.kicad_pro]` and `pcbcraft board setup pcbway` raise KiCad's design rules to that fabricator's floors. Values that are already tighter stay. `pcbcraft board setup custom profile.json` reads a JSON profile with the same fields; `tracks` is required and `name` may contain letters, digits, and a hyphen. `--mask` defaults to `green`. `pcbcraft board setup show` prints the current copper, design rules, net classes, solder-mask clearances, and custom-rule names. It does not write a file. The MCP tool is `board_setup`. Pass `profile` as `jlcpcb`, `pcbway`, `custom`, or `show`, and pass `file` when the profile is `custom`.
 
 The command checks the written files with `kicad-cli`. If the board or the rules do not load, it restores the three files from its own backup. Reload the board afterwards. An open KiCad overwrites the files on save.
+
+## Net classes
+
+`pcbcraft board net-classes list [board.kicad_pro] [--format json]` prints the classes and the nets that patterns or assignments put in them. `pcbcraft board net-classes add NAME --track-width 0.5mm --clearance 0.2` adds a class to `.kicad_pro`. A length you leave out comes from `Default`. Other flags: `--via-diameter`, `--via-drill`, `--microvia-diameter`, `--microvia-drill`, `--diff-pair-width`, `--diff-pair-gap`, `--diff-pair-via-gap`, and `--priority`. `--pattern "VBUS*"` (repeatable) assigns nets to the class through `netclass_patterns`. An existing name is refused unless you pass `--replace`, which changes only the given fields and adds new patterns. `pcbcraft board net-classes remove NAME` refuses `Default`, and refuses a class that patterns or assignments still name unless you pass `--force`. The MCP tools are `board_net_classes_list`, `board_net_classes_add`, and `board_net_classes_remove`.
 
 ## Export
 
@@ -38,7 +42,7 @@ Coordinates are millimetres in the board file. Y grows downward, as in pcbnew.
 - `pcbcraft geometry is-occupied --x 12.5 --y 8` says whether that point sits inside a blocking shape, and how far the free space reaches in each direction. `--size` is the square around it, 10 mm by default. `--layer F.Cu` counts only those layers; the board edge and drills always count.
 - `pcbcraft geometry find-symbol J1` prints the shapes of that one footprint.
 - `pcbcraft geometry get-distance-between R1 R2` prints the edge-to-edge gap and the centre-to-centre distance between two footprints, plus every object within `--neighbours-dist` (2 mm by default) of either one, split into same side, opposite side, and inner layers. A symbol's edge is its courtyard, or its body bounding box when it has none. Overlapping outlines report `0.00 mm` and how far one must move to come clear. One object is one entry, so a via and its drill, or every segment of one net on one layer, collapse into a single line. An object reaching both faces is listed in both side groups, so do not add the lists together. `--format json` gives the numbers alone.
-- `pcbcraft geometry dump` prints blocking outlines for the whole board. A window such as `10-30x0-20` limits it, and `--format png` draws it.
+- `pcbcraft geometry dump` prints blocking outlines for the whole board. A window such as `10-30x0-20` limits it, `--layer F.Cu` keeps one layer (plus edge and drills), and `--format png` draws it.
 
 ## Tests
 

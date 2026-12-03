@@ -50,7 +50,7 @@ Neighbours are grouped by side. `same side` and `opposite side` are relative to 
 
 ### Dumping the whole board
 
-`pcbcraft geometry dump` prints blocking outlines for the whole board. A window such as `10-30x0-20` limits it. `--format png` draws the same view. The picture adds 1 mm of margin around the window.
+`pcbcraft geometry dump` prints blocking outlines for the whole board. A window such as `10-30x0-20` limits it. `--layer F.Cu` keeps only that layer; several layers are comma-separated, and the board edge and drills are always kept. `--format png` draws the same view. The picture adds 1 mm of margin around the window.
 
 
 ### PNG export
@@ -62,5 +62,7 @@ pcbcraft geometry dump 22-37x24.3-39.3 board.kicad_pro --format png --output cor
 ```
 
 That window is the top-left 15 mm of the outline: x from 22 to 37, y from 24.3 to 39.3.
+
+Each layer is drawn as one merged area with a thin dark rim, so round pads and cut-outs have round edges and straight ones stay straight. The layers lie in board order: back layers, `B.Cu`, inner copper from the deepest up, `F.Cu`, then the front layers. Zones are lighter than tracks and pads of the same layer, so routing inside a pour stays visible. Faint halos show the clearance around blocking copper and drills. Courtyards are thin magenta (front) and cyan (back) lines, and the board edge is yellow. A small window is enlarged up to 200 px/mm; the longer side is at most 4096 px. To compare with one layer in pcbnew, add `--layer F.Cu`. `--detailed` marks the sampled points with dots at least 4 px apart.
 
 ![Top-left 15 mm of the outline](images/left-corner.png)

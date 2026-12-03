@@ -7,7 +7,7 @@ use anyhow::{bail, Context, Result};
 
 use super::{format_mm, Change};
 
-pub(super) fn object_fields(text: &str, object: (usize, usize)) -> Result<Vec<(String, String)>> {
+pub(crate) fn object_fields(text: &str, object: (usize, usize)) -> Result<Vec<(String, String)>> {
     let mut fields = Vec::new();
     let mut index = object.0 + 1;
     while index < object.1 {
@@ -34,7 +34,7 @@ pub(super) fn object_fields(text: &str, object: (usize, usize)) -> Result<Vec<(S
     Ok(fields)
 }
 
-pub(super) fn class_object(
+pub(crate) fn class_object(
     text: &str,
     path: &[&str],
     name: &str,
@@ -60,7 +60,7 @@ pub(super) fn class_object(
     Ok(None)
 }
 
-pub(super) fn raise_number(
+pub(crate) fn raise_number(
     text: &mut String,
     path: &[&str],
     key: &str,
@@ -72,7 +72,7 @@ pub(super) fn raise_number(
     raise_inside(text, object, key, floor, label, changes, true)
 }
 
-pub(super) fn set_number(
+pub(crate) fn set_number(
     text: &mut String,
     path: &[&str],
     key: &str,
@@ -84,7 +84,7 @@ pub(super) fn set_number(
     force_inside(text, object, key, value, label, changes)
 }
 
-pub(super) fn raise_inside(
+pub(crate) fn raise_inside(
     text: &mut String,
     object: (usize, usize),
     key: &str,
@@ -125,7 +125,7 @@ pub(super) fn raise_inside(
     Ok(())
 }
 
-fn force_inside(
+pub(crate) fn force_inside(
     text: &mut String,
     object: (usize, usize),
     key: &str,
@@ -153,7 +153,7 @@ fn force_inside(
     Ok(())
 }
 
-pub(super) fn bump(
+pub(crate) fn bump(
     text: &mut String,
     path: &[&str],
     key: &str,
@@ -198,7 +198,12 @@ fn rank(value: &str) -> u8 {
     }
 }
 
-fn insert_key(text: &mut String, object: (usize, usize), key: &str, literal: &str) -> Result<()> {
+pub(crate) fn insert_key(
+    text: &mut String,
+    object: (usize, usize),
+    key: &str,
+    literal: &str,
+) -> Result<()> {
     let end = object.1;
     let close = end
         .checked_sub(1)
@@ -214,11 +219,11 @@ fn insert_key(text: &mut String, object: (usize, usize), key: &str, literal: &st
     Ok(())
 }
 
-pub(super) fn object_exists(text: &str, path: &[&str]) -> bool {
+pub(crate) fn object_exists(text: &str, path: &[&str]) -> bool {
     find_value(text, path).is_ok()
 }
 
-pub(super) fn find_value(text: &str, path: &[&str]) -> Result<(usize, usize)> {
+pub(crate) fn find_value(text: &str, path: &[&str]) -> Result<(usize, usize)> {
     let mut span = (skip_ws(text, 0), text.len());
     if text.as_bytes().get(span.0) != Some(&b'{') {
         bail!("project JSON must be an object");
@@ -267,7 +272,7 @@ fn object_key_span(
     Ok(None)
 }
 
-pub(super) fn object_number_token(object_text: &str, key: &str) -> Option<(usize, String)> {
+pub(crate) fn object_number_token(object_text: &str, key: &str) -> Option<(usize, String)> {
     let span = object_key_span(object_text, (0, object_text.len()), key).ok()??;
     let token = object_text[span.0..span.1].trim().to_string();
     if token.starts_with('"') {
@@ -288,11 +293,11 @@ fn object_string_token(object_text: &str, key: &str) -> Option<(usize, String)> 
     Some((inner, value))
 }
 
-pub(super) fn object_string(object_text: &str, key: &str) -> Option<String> {
+pub(crate) fn object_string(object_text: &str, key: &str) -> Option<String> {
     object_string_token(object_text, key).map(|(_, value)| value)
 }
 
-pub(super) fn end_of_value(text: &str, start: usize) -> Result<usize> {
+pub(crate) fn end_of_value(text: &str, start: usize) -> Result<usize> {
     let bytes = text.as_bytes();
     match bytes.get(start) {
         Some(b'{') => end_of_container(text, start, b'{', b'}'),
@@ -317,7 +322,7 @@ pub(super) fn end_of_value(text: &str, start: usize) -> Result<usize> {
     }
 }
 
-pub(super) fn end_of_container(text: &str, start: usize, open: u8, close: u8) -> Result<usize> {
+pub(crate) fn end_of_container(text: &str, start: usize, open: u8, close: u8) -> Result<usize> {
     let bytes = text.as_bytes();
     let mut depth = 0_i32;
     let mut index = start;
@@ -341,7 +346,7 @@ pub(super) fn end_of_container(text: &str, start: usize, open: u8, close: u8) ->
     bail!("unclosed JSON value")
 }
 
-pub(super) fn parse_string(text: &str, start: usize) -> Result<(String, usize)> {
+pub(crate) fn parse_string(text: &str, start: usize) -> Result<(String, usize)> {
     let bytes = text.as_bytes();
     if bytes.get(start) != Some(&b'"') {
         bail!("expected a string at {start}");
@@ -366,7 +371,7 @@ pub(super) fn parse_string(text: &str, start: usize) -> Result<(String, usize)> 
     bail!("unclosed string")
 }
 
-pub(super) fn skip_ws(text: &str, mut index: usize) -> usize {
+pub(crate) fn skip_ws(text: &str, mut index: usize) -> usize {
     while text
         .as_bytes()
         .get(index)
@@ -375,6 +380,112 @@ pub(super) fn skip_ws(text: &str, mut index: usize) -> usize {
         index += 1;
     }
     index
+}
+
+/// One entry of an array or object: where it starts (the key for an object),
+/// the key, and the span of its value.
+pub(crate) struct Member {
+    pub start: usize,
+    pub key: Option<String>,
+    pub value: (usize, usize),
+}
+
+/// Entries of the array or object at `container`.
+pub(crate) fn members(text: &str, container: (usize, usize)) -> Result<Vec<Member>> {
+    let is_object = text.as_bytes().get(container.0) == Some(&b'{');
+    let close = container.1 - 1;
+    let mut out = Vec::new();
+    let mut index = container.0 + 1;
+    loop {
+        index = skip_ws(text, index);
+        if index >= close {
+            break;
+        }
+        let start = index;
+        let mut key = None;
+        if is_object {
+            let (name, after) = parse_string(text, index)?;
+            index = skip_ws(text, after);
+            if text.as_bytes().get(index) != Some(&b':') {
+                bail!("expected ':' after {name}");
+            }
+            index = skip_ws(text, index + 1);
+            key = Some(name);
+        }
+        let end = end_of_value(text, index)?;
+        out.push(Member {
+            start,
+            key,
+            value: (index, end),
+        });
+        index = skip_ws(text, end);
+        if text.as_bytes().get(index) == Some(&b',') {
+            index += 1;
+        }
+    }
+    Ok(out)
+}
+
+/// Removes entry `which` of `container` with the comma that separates it.
+pub(crate) fn remove_member(
+    text: &mut String,
+    container: (usize, usize),
+    which: usize,
+) -> Result<()> {
+    let all = members(text, container)?;
+    let member = all.get(which).context("no such entry")?;
+    let range = if all.len() == 1 {
+        container.0 + 1..container.1 - 1
+    } else if let Some(next) = all.get(which + 1) {
+        member.start..next.start
+    } else {
+        let previous = &all[which - 1];
+        previous.value.1..member.value.1
+    };
+    text.replace_range(range, "");
+    Ok(())
+}
+
+/// Appends `literal` to the array at `array`, indented like its last entry.
+/// `literal` is written with `{indent}` where each of its lines should start
+/// one level deeper than the entry; see [`indent_of`].
+pub(crate) fn append_array_item(
+    text: &mut String,
+    array: (usize, usize),
+    literal: &str,
+) -> Result<()> {
+    let all = members(text, array)?;
+    match all.last() {
+        Some(last) => {
+            let indent = indent_of(text, last.start);
+            text.insert_str(last.value.1, &format!(",{indent}{literal}"));
+        }
+        None => {
+            let close_indent = indent_of(text, array.0);
+            let indent = format!("{close_indent}  ");
+            text.replace_range(
+                array.0 + 1..array.1 - 1,
+                &format!("{indent}{literal}{close_indent}"),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The newline and spaces before the line that holds `index`, or one space
+/// when the JSON is on one line.
+pub(crate) fn indent_of(text: &str, index: usize) -> String {
+    let line_start = text[..index].rfind('\n').map(|i| i + 1);
+    match line_start {
+        Some(start) => {
+            let spaces = text[start..]
+                .chars()
+                .take_while(|c| *c == ' ' || *c == '\t')
+                .collect::<String>();
+            format!("\n{spaces}")
+        }
+        None => " ".into(),
+    }
 }
 
 #[cfg(test)]
@@ -459,6 +570,36 @@ mod tests {
         assert_eq!(text, r#"{"rules": {"a": 1, "b": 0.5}, "empty": {"c": 2}}"#);
         assert_eq!(changes.len(), 2);
         assert_eq!(changes[0].from, "missing");
+    }
+
+    #[test]
+    fn removing_an_entry_keeps_the_rest_valid_json() {
+        for (which, want) in [(0, "[2, 3]"), (1, "[1, 3]"), (2, "[1, 2]")] {
+            let mut text = "[1, 2, 3]".to_string();
+            remove_member(&mut text, (0, 9), which).unwrap();
+            assert_eq!(text, want);
+        }
+        let mut one = "{\"a\": [ 1 ]}".to_string();
+        let array = find_value(&one, &["a"]).unwrap();
+        remove_member(&mut one, array, 0).unwrap();
+        assert_eq!(one, "{\"a\": []}");
+        let mut object = "{\"a\": 1, \"b\": 2}".to_string();
+        let whole = (0, object.len());
+        remove_member(&mut object, whole, 1).unwrap();
+        assert_eq!(object, "{\"a\": 1}");
+    }
+
+    #[test]
+    fn an_appended_entry_follows_the_last_entry_indent() {
+        let mut text = "{\n  \"c\": [\n    1\n  ],\n  \"e\": []\n}".to_string();
+        let array = find_value(&text, &["c"]).unwrap();
+        append_array_item(&mut text, array, "2").unwrap();
+        let empty = find_value(&text, &["e"]).unwrap();
+        append_array_item(&mut text, empty, "3").unwrap();
+        assert_eq!(
+            text,
+            "{\n  \"c\": [\n    1,\n    2\n  ],\n  \"e\": [\n    3\n  ]\n}"
+        );
     }
 
     #[test]

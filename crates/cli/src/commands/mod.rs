@@ -9,6 +9,7 @@ use clap::ValueEnum;
 
 use self::args::{
     BoardProfile, OutputFormat, ALTERNATIVES_FORMATS, DISTANCE_FORMATS, DUMP_FORMATS,
+    NET_CLASS_FORMATS,
 };
 use self::geometry::GeometryKind;
 use self::output::CommandOutput;
@@ -93,6 +94,55 @@ fn registry() -> Vec<Tool> {
                 &["profile"],
             ),
             run: |cwd, args: args::BoardSetupArgs| board::setup(cwd, &args),
+        },
+        tool! {
+            name: "board_net_classes_list",
+            description: "List the net classes in the KiCad project, with the patterns and assignments that put nets in them.",
+            input_schema: schema(
+                json!({
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file."},
+                    "format": format_property(NET_CLASS_FORMATS, "human or json. Defaults to human. text is an older name for human.")
+                }),
+                &[],
+            ),
+            run: |cwd, args: args::NetClassListArgs| board::net_classes_list(cwd, &args),
+        },
+        tool! {
+            name: "board_net_classes_add",
+            description: "Add a net class to the KiCad project. Lengths are millimetres, for example 0.2 or 0.2mm; an omitted length comes from Default. pattern adds net name patterns that assign nets to the class. An existing name is refused unless replace is true, which changes only the given fields and adds the new patterns.",
+            input_schema: schema(
+                json!({
+                    "name": {"type": "string", "description": "Class name, for example Power."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file."},
+                    "clearance": length("Copper clearance."),
+                    "track_width": length("Track width."),
+                    "via_diameter": length("Via pad diameter."),
+                    "via_drill": length("Via drill."),
+                    "microvia_diameter": length("Microvia pad diameter."),
+                    "microvia_drill": length("Microvia drill."),
+                    "diff_pair_width": length("Differential pair track width."),
+                    "diff_pair_gap": length("Differential pair gap."),
+                    "diff_pair_via_gap": length("Differential pair via gap."),
+                    "pattern": {"type": "array", "items": {"type": "string"}, "description": "Net name patterns that put nets in the class, for example [\"VBUS*\", \"+5V\"]. * is any run of characters and ? is one. Patterns already on the class are kept."},
+                    "priority": {"type": "integer", "description": "Lower numbers win when several classes match a net. Defaults to after the last class."},
+                    "replace": {"type": "boolean", "description": "Change an existing class. Fields not given are kept."}
+                }),
+                &["name"],
+            ),
+            run: |cwd, args: args::NetClassAddArgs| board::net_classes_add(cwd, &args),
+        },
+        tool! {
+            name: "board_net_classes_remove",
+            description: "Remove a net class from the KiCad project. Default cannot be removed. A class still named by net patterns or assignments is refused unless force is true, which removes those too.",
+            input_schema: schema(
+                json!({
+                    "name": {"type": "string", "description": "Class name."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file."},
+                    "force": {"type": "boolean", "description": "Also remove the net patterns and assignments that name the class."}
+                }),
+                &["name"],
+            ),
+            run: |cwd, args: args::NetClassRemoveArgs| board::net_classes_remove(cwd, &args),
         },
         tool! {
             name: "export_bom",
@@ -350,6 +400,7 @@ fn registry() -> Vec<Tool> {
                     "all": {"type": "boolean"},
                     "detailed": {"type": "boolean"},
                     "detailed_precision": {"type": "number", "description": "Sampling step in millimetres. Defaults to 0.01."},
+                    "layer": {"type": "array", "items": {"type": "string"}, "description": "Layers to keep, for example [\"F.Cu\"]. Edge.Cuts and drills are always kept. Omit it to keep every layer."},
                     "format": format_property(DUMP_FORMATS, "json or png. Defaults to json."),
                     "output": {"type": "string", "description": "JSON defaults to stdout. PNG defaults to pcb-geometry.png."},
                     "board": {"type": "string"},
@@ -468,6 +519,10 @@ fn format_property(allowed: &[OutputFormat], description: &str) -> Value {
         names.push("text");
     }
     json!({"type": "string", "enum": names, "description": description})
+}
+
+fn length(description: &str) -> Value {
+    json!({"type": "string", "description": format!("{description} Millimetres, for example 0.2 or 0.2mm.")})
 }
 
 fn profile_names() -> Vec<String> {

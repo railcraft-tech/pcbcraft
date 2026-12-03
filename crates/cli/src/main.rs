@@ -7,8 +7,9 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::commands::args::{
     type_list_help, AltArgs, BoardProfile, BoardSetupArgs, CplArgs, DatasheetArgs, DownloadArgs,
-    DrawingArgs, FileArgs, InitTypeArgs, InstallSkillsArgs, NetDumpArgs, RunArgs, SearchArgs,
-    ShowArgs, SingleRunArgs, SyncArgs, TestsDir, TwoDArgs,
+    DrawingArgs, FileArgs, InitTypeArgs, InstallSkillsArgs, NetClassAddArgs, NetClassListArgs,
+    NetClassRemoveArgs, NetDumpArgs, RunArgs, SearchArgs, ShowArgs, SingleRunArgs, SyncArgs,
+    TestsDir, TwoDArgs,
 };
 use crate::commands::output::CommandOutput;
 
@@ -91,6 +92,21 @@ enum BoardKind {
         #[command(subcommand)]
         profile: SetupProfile,
     },
+    /// Net classes in the project file.
+    NetClasses {
+        #[command(subcommand)]
+        kind: NetClassesKind,
+    },
+}
+
+#[derive(Subcommand)]
+enum NetClassesKind {
+    /// Add a net class, or change one with --replace.
+    Add(Box<NetClassAddArgs>),
+    /// Print the net classes and the nets assigned to them.
+    List(NetClassListArgs),
+    /// Remove a net class.
+    Remove(NetClassRemoveArgs),
 }
 
 #[derive(Subcommand)]
@@ -249,6 +265,13 @@ fn run() -> Result<()> {
                 };
                 emit(commands::board::setup(&cwd, &args))
             }
+            BoardKind::NetClasses { kind } => match kind {
+                NetClassesKind::Add(args) => emit(commands::board::net_classes_add(&cwd, &args)),
+                NetClassesKind::List(args) => emit(commands::board::net_classes_list(&cwd, &args)),
+                NetClassesKind::Remove(args) => {
+                    emit(commands::board::net_classes_remove(&cwd, &args))
+                }
+            },
         },
         Command::Export { kind } => match kind {
             ExportKind::Bom(args) => emit(commands::export::bom(&cwd, &args)),

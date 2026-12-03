@@ -12,7 +12,7 @@ use pcbcraft_application::geometry::{
 use pcbcraft_domain::geometry::{parse_millimetres, parse_window, GeometryError, Point};
 use pcbcraft_kicad::geometry::{load_cached, read_clearance_rules};
 use pcbcraft_kicad::project::{require_file, resolve_in};
-use pcbcraft_render::geometry_png;
+use pcbcraft_render::{geometry_png, PICTURE_MARGIN_MM};
 use serde::Deserialize;
 
 use super::args::{
@@ -58,6 +58,11 @@ pub struct DumpArgs {
     #[arg(long, default_value_t = 0.01)]
     #[serde(default = "default_precision")]
     detailed_precision: f64,
+    /// Comma-separated layers to keep, for example `F.Cu` or `F.Cu,F.CrtYd`.
+    /// Edge.Cuts and drills are always kept. Omit it to keep every layer.
+    #[arg(long, value_delimiter = ',')]
+    #[serde(default)]
+    layer: Option<Vec<String>>,
     /// `json` prints the outlines. `png` draws them.
     #[arg(long, value_parser = OutputFormat::parser(DUMP_FORMATS), default_value = "json")]
     #[serde(default = "json", deserialize_with = "dump_format")]
@@ -156,8 +161,9 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<CommandOutput> {
                 all: args.all,
                 detailed: args.detailed,
                 precision: args.detailed_precision,
+                layers: args.layer,
             };
-            write_dump(cwd, &board, window, options, format, output.as_deref())
+            write_dump(cwd, &board, window, &options, format, output.as_deref())
         }
         GeometryKind::IsOccupied(args) => {
             if !args.size.is_finite() || args.size <= 0.0 {
@@ -226,20 +232,24 @@ fn write_dump(
     cwd: &Path,
     board: &pcbcraft_domain::geometry::BoardGeometry,
     window: Option<pcbcraft_domain::geometry::Window>,
-    options: DumpOptions,
+    options: &DumpOptions,
     format: OutputFormat,
     output: Option<&Path>,
 ) -> Result<CommandOutput> {
-    let view = dump_view(board, window, options).map_err(anyhow_geometry)?;
     match format {
         OutputFormat::Png => {
+            // The picture shows a margin around the window, so shapes that reach
+            // only the margin are drawn too. Otherwise a zone shows the cut-out
+            // of a via that was left out as an empty hole.
+            let picture = window.map(|window| window.grown(PICTURE_MARGIN_MM));
+            let view = dump_view(board, picture, options).map_err(anyhow_geometry)?;
             let path = match dump_destination(format, output)? {
                 DumpDestination::Stdout => bail!("png output cannot be stdout"),
                 DumpDestination::File(path) => place(cwd, &path),
             };
             let bytes = geometry_png(
                 &view.shapes,
-                view.window,
+                window.unwrap_or(view.window),
                 options.detailed,
                 options.precision,
             )?;

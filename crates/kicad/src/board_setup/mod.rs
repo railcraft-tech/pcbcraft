@@ -4,7 +4,7 @@
 //! other rule is left byte for byte. A copy is checked with `kicad-cli pcb drc`
 //! before the new files are kept.
 
-mod json_edit;
+pub(crate) mod json_edit;
 mod probe;
 mod profile;
 mod sexp_edit;

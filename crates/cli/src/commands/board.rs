@@ -9,7 +9,15 @@ use pcbcraft_kicad::board_setup::{self, read_copper};
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::KiCadCli;
 
-use super::args::{BoardProfile, BoardSetupArgs};
+use pcbcraft_application::board::net_classes::{self, AddReport};
+use pcbcraft_domain::geometry::parse_millimetres;
+use pcbcraft_domain::net_class::{format_mm, validate, NetClass, NetClassTable};
+use pcbcraft_kicad::net_classes::KicadNetClasses;
+
+use super::args::{
+    BoardProfile, BoardSetupArgs, NetClassAddArgs, NetClassListArgs, NetClassRemoveArgs,
+    OutputFormat,
+};
 use super::output::{place, CommandOutput};
 
 pub fn show(cwd: &Path, input: Option<&Path>) -> CommandOutput {
@@ -58,6 +66,16 @@ fn project_files(
     cwd: &Path,
     input: Option<&Path>,
 ) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let (pro, board) = project_and_board(cwd, input)?;
+    require_file(&board, "board")?;
+    Ok((pro, board))
+}
+
+/// The `.kicad_pro`, and the board path it implies (which may not exist).
+fn project_and_board(
+    cwd: &Path,
+    input: Option<&Path>,
+) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
     let project = resolve_in(cwd, input, None, None)?;
     let pro = match &project.pro {
         Some(pro) => pro.clone(),
@@ -76,8 +94,146 @@ fn project_files(
         .clone()
         .unwrap_or_else(|| pro.with_extension("kicad_pcb"));
     require_file(&pro, "project")?;
-    require_file(&board, "board")?;
     Ok((pro, board))
+}
+
+pub fn net_classes_list(cwd: &Path, args: &NetClassListArgs) -> CommandOutput {
+    let result = (|| {
+        let (pro, _) = project_and_board(cwd, args.input.as_deref())?;
+        let table = net_classes::list(&KicadNetClasses, &pro)?;
+        Ok(match args.format {
+            OutputFormat::Json => format!("{}\n", serde_json::to_string_pretty(&table)?),
+            _ => render_classes(&table),
+        })
+    })();
+    finish(result, 1)
+}
+
+pub fn net_classes_add(cwd: &Path, args: &NetClassAddArgs) -> CommandOutput {
+    let class = match class_from_args(args) {
+        Ok(class) => class,
+        Err(err) => return CommandOutput::error(2, format!("{err:#}\n")),
+    };
+    let result = (|| {
+        let (pro, _) = project_and_board(cwd, args.input.as_deref())?;
+        let report = net_classes::add(&KicadNetClasses, &pro, &class, &args.pattern, args.replace)?;
+        Ok(match report {
+            AddReport::Added { class, patterns } => {
+                let mut line = format!("added {}", class.name);
+                for (field, value) in class.lengths() {
+                    line.push_str(&format!("  {field} {}", format_mm(value)));
+                }
+                if let Some(priority) = class.priority {
+                    line.push_str(&format!("  priority {priority}"));
+                }
+                format!("{line}\n{}", pattern_lines(&class.name, &patterns))
+            }
+            AddReport::Updated {
+                name,
+                changes,
+                patterns,
+            } => {
+                let mut text = String::new();
+                if !changes.is_empty() {
+                    let mut line = format!("updated {name}");
+                    for (field, from, to) in changes {
+                        let from = from.unwrap_or_else(|| "(Default)".into());
+                        let to = to.unwrap_or_else(|| "(Default)".into());
+                        line.push_str(&format!("  {field} {from} -> {to}"));
+                    }
+                    text.push_str(&format!("{line}\n"));
+                }
+                text.push_str(&pattern_lines(&name, &patterns));
+                text
+            }
+            AddReport::Unchanged(name) => format!("{name} already has these values\n"),
+        })
+    })();
+    finish(result, 1)
+}
+
+pub fn net_classes_remove(cwd: &Path, args: &NetClassRemoveArgs) -> CommandOutput {
+    let result = (|| {
+        let (pro, _) = project_and_board(cwd, args.input.as_deref())?;
+        let report = net_classes::remove(&KicadNetClasses, &pro, &args.name, args.force)?;
+        let mut text = format!("removed {}\n", report.name);
+        for reference in &report.references {
+            text.push_str(&format!(
+                "removed {} {} -> {}\n",
+                net_classes::kind_name(reference),
+                reference.text,
+                reference.class
+            ));
+        }
+        Ok(text)
+    })();
+    finish(result, 1)
+}
+
+fn pattern_lines(class: &str, patterns: &[String]) -> String {
+    patterns
+        .iter()
+        .map(|pattern| format!("added pattern {pattern} -> {class}\n"))
+        .collect()
+}
+
+fn finish(result: Result<String>, code: i32) -> CommandOutput {
+    match result {
+        Ok(text) => CommandOutput::text(text),
+        Err(err) => CommandOutput::error(code, format!("{err:#}\n")),
+    }
+}
+
+fn class_from_args(args: &NetClassAddArgs) -> Result<NetClass> {
+    let mut class = NetClass::named(args.name.clone());
+    class.priority = args.priority;
+    for (field, text) in [
+        ("clearance", &args.clearance),
+        ("track_width", &args.track_width),
+        ("via_diameter", &args.via_diameter),
+        ("via_drill", &args.via_drill),
+        ("microvia_diameter", &args.microvia_diameter),
+        ("microvia_drill", &args.microvia_drill),
+        ("diff_pair_width", &args.diff_pair_width),
+        ("diff_pair_gap", &args.diff_pair_gap),
+        ("diff_pair_via_gap", &args.diff_pair_via_gap),
+    ] {
+        if let Some(text) = text {
+            let mm = parse_millimetres(text)
+                .with_context(|| format!("--{}", field.replace('_', "-")))?;
+            class.set_length(field, Some(mm));
+        }
+    }
+    validate(&class)?;
+    Ok(class)
+}
+
+fn render_classes(table: &NetClassTable) -> String {
+    let mut lines = Vec::new();
+    for class in &table.classes {
+        let mut line = class.name.clone();
+        if let Some(priority) = class.priority {
+            line.push_str(&format!("  priority {priority}"));
+        }
+        let lengths = class.lengths();
+        if lengths.is_empty() {
+            line.push_str("  (all from Default)");
+        }
+        for (field, value) in lengths {
+            line.push_str(&format!("  {field} {}", format_mm(value)));
+        }
+        let refs = table.references_to(&class.name);
+        if !refs.is_empty() {
+            let names = refs.iter().map(|r| r.text.as_str()).collect::<Vec<_>>();
+            line.push_str(&format!("  nets {}", names.join(", ")));
+        }
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        lines.push("no net classes".into());
+    }
+    lines.push(String::new());
+    lines.join("\n")
 }
 
 fn builtin(args: &BoardSetupArgs, name: &str, profile: FabProfile) -> Result<FabProfile> {

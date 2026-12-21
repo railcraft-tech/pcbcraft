@@ -1,0 +1,158 @@
+# Scripting
+
+[User guide](README.md)
+
+`pcbcraft script run` runs a [Rhai](https://rhai.rs/book/) script in the project directory. Every MCP tool is a function in the script with the same name and the same arguments, given as a map. A script can therefore do in one call what would otherwise take an agent many tool calls: loop over parts, combine geometry queries, compute, and draw the result on a picture of the board.
+
+```sh
+pcbcraft script run route-hint.rhai --arg net=SIG
+pcbcraft script run -e 'geometry_find_symbol(#{ reference: "R1" }).window'
+echo 'export_pos().text()' | pcbcraft script run -
+pcbcraft script api            # every name a script can use
+pcbcraft script api Image      # one page, with signatures
+```
+
+Over MCP the tool is `script_run`, with `source` or `file`, `arg`, `timeout`, and `output_dir`. Images the script emits come back as image content, so the agent sees them. `script_api` returns the documentation pages. See [MCP](../MCP.md).
+
+The full reference is [Scripting API](scripting-api/README.md). In short:
+
+- `export_bom()`, `geometry_dump(#{ layer: ["F.Cu"] })`: each tool is a function. Tools that write a file return an [`Artifact`](scripting-api/Artifact.md) in memory instead, and a PNG returns an [`Image`](scripting-api/Image.md). Passing `output` also writes the file where the CLI would.
+- An artifact passed where a tool expects a path is written to a temporary file for it: `export_cpl(#{ input: export_pos(), bom: export_bom() })`.
+- Tools with a `format` return data (maps and arrays) unless the call asks for `format: "human"`.
+- A failing tool throws a [`ToolError`](scripting-api/ToolError.md), which `try` / `catch` can handle.
+- `emit(value)` and the script's last expression are what the run returns: text, JSON, files, or images.
+- A script sees nothing else: no clock, no `eval`, no network or process access, and files only through the tools and `read_text`/`write_text`. It runs for at most 300 seconds unless `--timeout` says otherwise.
+
+## Named scripts
+
+A project can name its scripts in `pcbcraft.yaml`, so they run by name and an agent can discover them:
+
+```yaml
+scripts:
+  route-hint:
+    file: scripts/route-hint.rhai
+    description: Draw the route of one net on the board render. Arg net.
+```
+
+`pcbcraft script run --name route-hint --arg net=SIG` runs it, and `pcbcraft script list` lists them. Over MCP, `script_run` takes `name`, and `script_list` lists them. A named script's `import` reads files next to it.
+
+## Uses
+
+The examples below run on a board with a schematic, or say what else they need on their first line. `crates/cli/src/script/tests.rs` runs the ones that need only the board.
+
+### Drawing pictures for the user
+
+Mark the pads of a net, number them, and draw the route order on the real render of the board. Coordinates are board millimetres, so shapes from `geometry_dump` land on their pixels.
+
+```rhai
+// needs: kicad-cli
+let net = ARGS.net ?? "SIG";
+let img = export_2d(#{ width: 1200 });
+let copper = geometry_dump(#{ layer: ["F.Cu"] });
+let pads = copper.layers["F.Cu"].filter(|s| s.source == "pad" && s.net == net);
+if pads.len() < 2 { throw `net ${net} has fewer than two front pads`; }
+for (pad, i) in pads {
+    img.outline(pad.occupied, #{ color: "yellow", width: "3px" });
+    img.marker(centre(pad.occupied), i + 1);
+    if i > 0 {
+        img.arrow(centre(pads[i - 1].occupied), centre(pad.occupied), #{ color: "cyan", width: "4px" });
+    }
+}
+img.label(img.to_mm([16, 16]), `Route ${net}: follow 1 → ${pads.len()}`, #{ text_size: "20px", color: "white" });
+img
+```
+
+The same works without KiCad on the geometry picture, which shows clearances:
+
+```rhai
+let img = geometry_dump(#{ format: "png", layer: ["F.Cu", "F.CrtYd"] });
+let gap = geometry_get_distance_between(#{ symbol1: "R1", symbol2: "R2" });
+img.circle(gap.edgeAt, "10px", #{ color: "magenta", width: "3px" });
+img.label([gap.edgeAt.x, gap.edgeAt.y - 1.5], `${gap.edgeToEdgeMm} mm`, #{ color: "magenta" });
+img.scale(1024);
+img
+```
+
+### Calculating electrical parameters
+
+Read the values once and compute in the script, instead of passing the whole BOM through the agent's context. `parse_value` uses the same rules as the validators: `4k7`, `100nF`, `1/16W`.
+
+```rhai
+// needs: schematic
+let rows = parse_csv(export_bom());
+let value = |designator| {
+    let row = rows.find(|row| designator in row.Designator.split(","));
+    if row == () { throw `no ${designator} in the BOM`; }
+    parse_value(row.Comment)
+};
+let top = value.call("R1");
+let bottom = value.call("R2");
+let cap = value.call("C1");
+let ratio = bottom / (top + bottom);
+#{
+    divider_ratio: ratio,
+    out_at_5v: 5.0 * ratio,
+    tau_ms: 1000.0 * cap * top * bottom / (top + bottom),
+}
+```
+
+Where a validator already exists, call it instead of repeating its rule: `tests_single_run(#{ type_name: "ResistorPower", spec: #{ ... } })` returns its report, and throws a `ToolError` with code 1 when it fails.
+
+### Your own search for alternatives
+
+Loop over the BOM rows without a stock part, build a catalog query from each row, widen it step by step, and score the hits by your own weights. `parts_alternatives` uses fixed rules from a YAML file; a script can use any.
+
+```rhai
+// needs: schematic, network
+let best = #{};
+for row in parse_csv(export_bom()) {
+    if row["LCSC Part #"] != "" { continue; }
+    let name = row.Footprint.split(":")[-1].split("_");   // R_0805_2012Metric
+    let size = if name.len() > 1 { name[1] } else { "" };
+    let hits = [];
+    for query in [#{ basic: true }, #{}] {
+        query.supplier = "jlcpcb";
+        query.query = row.Comment;
+        query.param = [`package=${size}`];
+        hits = parts_search(query);
+        if hits.len() > 0 { break; }
+    }
+    let score = |hit| (hit.stock ?? 0) / 1000.0 - (hit.price ?? 1.0) * 100.0;
+    hits.sort(|a, b| if score.call(b) > score.call(a) { 1 } else { -1 });
+    best[row.Designator] = hits.extract(0, 3).map(|hit| `${hit.part} ${hit.mpn} stock ${hit.stock}`);
+}
+best
+```
+
+### Geometry and simulations
+
+Combine geometry queries in loops. This scans the board on a grid for the front-side spot with the most free space around it, for a new SMD part, and marks the result on the picture. Only front copper and courtyards count, so a ground pour on the back does not block it.
+
+```rhai
+let edges = geometry_dump(#{ layer: [] }).window;
+let best = #{ room: -1.0 };
+let step = 5.0;
+let y = edges.yMin + step;
+while y < edges.yMax {
+    let x = edges.xMin + step;
+    while x < edges.xMax {
+        let spot = geometry_is_occupied(#{ x: x, y: y, size: 20.0, layer: ["F.Cu", "F.CrtYd"] });
+        if !spot.occupied {
+            let sides = [spot.free.up.mm, spot.free.down.mm, spot.free.left.mm, spot.free.right.mm];
+            let room = sides.reduce(|least, mm| if mm < least { mm } else { least }, 1e9);
+            if room > best.room { best = #{ x: x, y: y, room: room }; }
+        }
+        x += step;
+    }
+    y += step;
+}
+if best.room < 0.0 { throw "no free spot on the front"; }
+let img = geometry_dump(#{ format: "png" });
+img.circle([best.x, best.y], best.room, #{ color: "lime", fill: "#32d74b40" });
+img.label([best.x, best.y], `${best.room} mm free`, #{ color: "lime" });
+img.scale(1024);
+emit(best);
+img
+```
+
+Other checks follow the same pattern: the distance from every decoupling capacitor to its IC with `geometry_get_distance_between`, a footprint swept along an edge with `geometry_is_occupied`, or the copper of one net from its outlines with `bounds`.

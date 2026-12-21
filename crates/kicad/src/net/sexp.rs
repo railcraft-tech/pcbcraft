@@ -69,7 +69,12 @@ impl<I: Iterator<Item = char>> Parser<I> {
                 '"' => return Ok(out),
                 '\\' => {
                     if let Some(next) = self.chars.next() {
-                        out.push(next);
+                        out.push(match next {
+                            'n' => '\n',
+                            'r' => '\r',
+                            't' => '\t',
+                            other => other,
+                        });
                     }
                 }
                 _ => out.push(c),

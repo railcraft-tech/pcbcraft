@@ -6,7 +6,7 @@ mod schematic;
 mod sexp;
 
 pub(crate) use load::collect_sheets;
-pub use load::load_graph;
+pub use load::{load_graph, project_name};
 
 pub use board::track_widths;
 pub use build::{assemble, PinGroup};

@@ -5,17 +5,18 @@ use pcbcraft_application::ports::{SchematicSymbol, SchematicSymbols, UsedPart, U
 use pcbcraft_domain::parts::Supplier;
 
 use crate::fabrication::KiCad;
-use crate::net::{collect_sheets, components_and_sheets, placed_symbols};
+use crate::net::{collect_sheets, components_and_sheets, placed_symbols, project_name};
 
 impl UsedParts for KiCad {
     fn list(&self, project: &Path) -> Result<Vec<UsedPart>> {
         let schematic = schematic_of(project);
+        let name = project_name(&schematic);
         let sheets = collect_sheets(&schematic)?;
         let mut parts = Vec::new();
         for sheet in sheets {
             let text = std::fs::read_to_string(&sheet)
                 .with_context(|| format!("cannot read {}", sheet.display()))?;
-            let (components, _) = components_and_sheets(&text)?;
+            let (components, _) = components_and_sheets(&text, &name)?;
             for component in components {
                 if let Some(id) = nonempty(component.lcsc) {
                     parts.push(UsedPart {
@@ -44,6 +45,7 @@ impl UsedParts for KiCad {
 impl SchematicSymbols for KiCad {
     fn symbols(&self, project: &Path) -> Result<Vec<SchematicSymbol>> {
         let schematic = schematic_of(project);
+        let name = project_name(&schematic);
         let sheets = collect_sheets(&schematic)?;
         let mut symbols = Vec::new();
         for sheet in sheets {
@@ -53,7 +55,7 @@ impl SchematicSymbols for KiCad {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| sheet.display().to_string());
-            for symbol in placed_symbols(&text)? {
+            for symbol in placed_symbols(&text, &name)? {
                 symbols.push(SchematicSymbol {
                     reference: symbol.reference,
                     value: symbol.value,

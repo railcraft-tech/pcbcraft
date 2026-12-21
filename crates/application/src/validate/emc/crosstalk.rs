@@ -172,11 +172,15 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             (
                 status,
                 format!(
-                    "{} and {} run {:.1} mm with {:.2} mm between the edges",
+                    "{} and {} on {} run {:.1} mm with {:.2} mm between the edges, under {:.2} mm, near {:.2},{:.2}",
                     left.net,
                     right.net,
+                    left.layer,
                     pair.overlap,
-                    pair.gap.max(0.0)
+                    pair.gap.max(0.0),
+                    limit(left, right),
+                    (left.a.x + left.b.x) / 2.0,
+                    (left.a.y + left.b.y) / 2.0
                 ),
             )
         })
@@ -245,7 +249,7 @@ mod tests {
         assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
         assert_eq!(
             found.details,
-            vec!["MISO and MOSI run 18.0 mm with 0.30 mm between the edges"]
+            vec!["MISO and MOSI on F.Cu run 18.0 mm with 0.30 mm between the edges, under 0.40 mm, near 22.00,40.50"]
         );
     }
 
@@ -259,7 +263,7 @@ mod tests {
         let found = line(&lines, "crosstalk");
         assert_eq!(
             found.details,
-            vec!["SCL and SDA run 18.0 mm with 0.15 mm between the edges"]
+            vec!["SCL and SDA on F.Cu run 18.0 mm with 0.15 mm between the edges, under 0.40 mm, near 22.00,40.35"]
         );
     }
 

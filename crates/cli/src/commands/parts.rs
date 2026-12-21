@@ -14,14 +14,14 @@ use pcbcraft_kicad::EasyedaLibrary;
 use pcbcraft_suppliers::{EasyedaClient, LcscCatalog, LcscDatasheets, PcbwayCatalog};
 
 use super::args::{AltArgs, DatasheetArgs, DownloadArgs, OutputFormat, SearchArgs};
-use super::output::{place, CommandOutput};
+use super::output::{place, Outcome};
 use crate::show_part;
 
-pub fn alternatives(cwd: &Path, args: &AltArgs) -> CommandOutput {
-    CommandOutput::from_result(alternatives_result(cwd, args))
+pub fn alternatives(cwd: &Path, args: &AltArgs) -> Outcome {
+    Outcome::from_result(alternatives_result(cwd, args))
 }
 
-fn alternatives_result(cwd: &Path, args: &AltArgs) -> Result<CommandOutput> {
+fn alternatives_result(cwd: &Path, args: &AltArgs) -> Result<Outcome> {
     let text = fs::read_to_string(place(cwd, &args.spec))?;
     let spec = parse_spec(&text)?;
     let lcsc = LcscCatalog {
@@ -29,9 +29,11 @@ fn alternatives_result(cwd: &Path, args: &AltArgs) -> Result<CommandOutput> {
         basic_only: args.basic,
     };
     let found = search_all(&spec.items, &lcsc, &PcbwayCatalog, args.limit)?;
-    let stdout = if args.format == OutputFormat::Yaml {
-        to_yaml(&found)?
-    } else {
+    let _ = Query::Lcsc;
+    if args.format == OutputFormat::Yaml {
+        return Ok(Outcome::data(alternatives_json(&found), to_yaml(&found)));
+    }
+    {
         let mut out = String::new();
         for item in &found {
             out.push_str(&item.name);
@@ -53,10 +55,8 @@ fn alternatives_result(cwd: &Path, args: &AltArgs) -> Result<CommandOutput> {
                 ));
             }
         }
-        out
-    };
-    let _ = Query::Lcsc;
-    Ok(CommandOutput::text(stdout))
+        Ok(Outcome::text(out))
+    }
 }
 
 /// A non-empty pipe is the attribute document. An empty pipe leaves a file in place.
@@ -74,11 +74,11 @@ pub fn read_piped_attributes(args: &mut SearchArgs, piped: Option<String>) -> Re
     Ok(())
 }
 
-pub fn search(cwd: &Path, args: &SearchArgs) -> CommandOutput {
-    CommandOutput::from_result(search_result(cwd, args))
+pub fn search(cwd: &Path, args: &SearchArgs) -> Outcome {
+    Outcome::from_result(search_result(cwd, args))
 }
 
-fn search_result(cwd: &Path, args: &SearchArgs) -> Result<CommandOutput> {
+fn search_result(cwd: &Path, args: &SearchArgs) -> Result<Outcome> {
     if !args.supplier.eq_ignore_ascii_case("jlcpcb") {
         bail!(
             "unknown supplier '{}'. parts search supports jlcpcb",
@@ -97,7 +97,7 @@ fn search_result(cwd: &Path, args: &SearchArgs) -> Result<CommandOutput> {
         basic_only: args.basic,
     };
     let found = catalog.search_attributes(&args.query, &attributes, args.limit as u32)?;
-    Ok(CommandOutput::text(show_part::render_list(&found)?))
+    Outcome::json(show_part::list_json(&found))
 }
 
 fn attributes_empty(attributes: &ProductAttributes) -> bool {
@@ -137,7 +137,23 @@ fn load_attributes(cwd: &Path, args: &SearchArgs) -> Result<ProductAttributes> {
     Ok(parsed)
 }
 
-fn to_yaml(found: &[pcbcraft_application::parts::Found]) -> Result<String> {
+/// The same items and matches as [`to_yaml`], as data.
+fn alternatives_json(found: &[pcbcraft_application::parts::Found]) -> serde_json::Value {
+    let items = found.iter().map(|item| {
+        let matches = item.hits.iter().map(|hit| {
+            serde_json::json!({
+                "supplier": hit.supplier.to_string(),
+                "id": hit.part_id,
+                "mpn": hit.mpn,
+                "package": hit.package,
+            })
+        });
+        serde_json::json!({"name": item.name, "matches": matches.collect::<Vec<_>>()})
+    });
+    serde_json::json!({"items": items.collect::<Vec<_>>()})
+}
+
+fn to_yaml(found: &[pcbcraft_application::parts::Found]) -> String {
     let mut out = String::from("items:\n");
     for item in found {
         out.push_str(&format!("  - name: {}\n    matches:\n", item.name));
@@ -148,14 +164,14 @@ fn to_yaml(found: &[pcbcraft_application::parts::Found]) -> Result<String> {
             ));
         }
     }
-    Ok(out)
+    out
 }
 
-pub fn download_datasheet(cwd: &Path, args: &DatasheetArgs) -> CommandOutput {
-    CommandOutput::from_result(download_datasheet_result(cwd, args))
+pub fn download_datasheet(cwd: &Path, args: &DatasheetArgs) -> Outcome {
+    Outcome::from_result(download_datasheet_result(cwd, args))
 }
 
-fn download_datasheet_result(cwd: &Path, args: &DatasheetArgs) -> Result<CommandOutput> {
+fn download_datasheet_result(cwd: &Path, args: &DatasheetArgs) -> Result<Outcome> {
     if !args.supplier.eq_ignore_ascii_case("lcsc") {
         bail!(
             "unknown supplier '{}'. parts download-datasheet supports lcsc",
@@ -181,14 +197,14 @@ fn download_datasheet_result(cwd: &Path, args: &DatasheetArgs) -> Result<Command
         Some(warning) => format!("{warning}\n"),
         None => String::new(),
     };
-    Ok(CommandOutput::status(0, stdout, stderr))
+    Ok(Outcome::status(0, stdout, stderr))
 }
 
-pub fn download(cwd: &Path, args: &DownloadArgs, color: bool) -> CommandOutput {
-    CommandOutput::from_result(download_result(cwd, args, color))
+pub fn download(cwd: &Path, args: &DownloadArgs, color: bool) -> Outcome {
+    Outcome::from_result(download_result(cwd, args, color))
 }
 
-fn download_result(cwd: &Path, args: &DownloadArgs, color: bool) -> Result<CommandOutput> {
+fn download_result(cwd: &Path, args: &DownloadArgs, color: bool) -> Result<Outcome> {
     if args.lcsc.is_empty() {
         bail!("pass at least one LCSC number");
     }
@@ -233,7 +249,7 @@ fn download_result(cwd: &Path, args: &DownloadArgs, color: bool) -> Result<Comma
         .iter()
         .any(|part| part.kind == PartKind::Failed)
         || report.register_error.is_some();
-    Ok(CommandOutput::status(
+    Ok(Outcome::status(
         if failed { 1 } else { 0 },
         format_report(cwd, &report, color),
         "",
@@ -337,6 +353,7 @@ fn dim_line(text: &str, color: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::output::Frontend;
     use serde_json::json;
 
     fn args() -> SearchArgs {
@@ -409,7 +426,7 @@ mod tests {
 
         let mut unknown = args();
         unknown.supplier = "pcbway".into();
-        let output = search(&dir, &unknown);
+        let output = search(&dir, &unknown).deliver(Frontend::Cli);
         assert_eq!(output.code, 1);
         assert!(output.stderr.contains("jlcpcb"), "{}", output.stderr);
         let _ = std::fs::remove_dir_all(&dir);
@@ -468,7 +485,8 @@ mod tests {
                 project: Some(std::path::PathBuf::from("missing-pcbcraft.kicad_pro")),
             },
             false,
-        );
+        )
+        .deliver(Frontend::Cli);
         assert_eq!(output.code, 1);
         assert!(output.stderr.contains("does not exist"));
         assert!(output.stdout.is_empty());
@@ -492,7 +510,8 @@ mod tests {
                 part: "C55266".into(),
                 output_dir: dir.join("out"),
             },
-        );
+        )
+        .deliver(Frontend::Cli);
         assert_eq!(output.code, 1);
         assert!(output.stderr.contains("lcsc"), "{}", output.stderr);
         assert!(!dir.join("out").exists());

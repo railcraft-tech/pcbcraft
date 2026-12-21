@@ -8,16 +8,16 @@ use clap::{Args, Parser, Subcommand};
 use crate::commands::args::{
     type_list_help, AltArgs, BoardProfile, BoardSetupArgs, CplArgs, DatasheetArgs, DownloadArgs,
     DrawingArgs, FileArgs, InitTypeArgs, InstallSkillsArgs, NetClassAddArgs, NetClassListArgs,
-    NetClassRemoveArgs, NetDumpArgs, RunArgs, SearchArgs, ShowArgs, SingleRunArgs, SyncArgs,
-    TestsDir, TwoDArgs,
+    NetClassRemoveArgs, NetDumpArgs, RunArgs, ScriptApiArgs, ScriptListArgs, ScriptRunArgs,
+    SearchArgs, ShowArgs, SingleRunArgs, SyncArgs, TestsDir, TwoDArgs,
 };
-use crate::commands::output::CommandOutput;
+use crate::commands::output::{Frontend, Outcome};
 
 mod commands;
 mod junit;
-mod net_dump;
 mod pdf2md;
 mod printer;
+mod script;
 mod show_part;
 
 const CPL_HELP: &str = "\
@@ -70,6 +70,11 @@ enum Command {
         #[command(subcommand)]
         kind: commands::geometry::GeometryKind,
     },
+    /// Rhai scripts over the same commands.
+    Script {
+        #[command(subcommand)]
+        kind: ScriptKind,
+    },
     /// Editor skills bundled in this binary.
     Skills {
         #[command(subcommand)]
@@ -80,6 +85,16 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum ScriptKind {
+    /// Run a script. Every MCP tool is a function in it.
+    Run(ScriptRunArgs),
+    /// List the scripts named in pcbcraft.yaml.
+    List(ScriptListArgs),
+    /// Document the names a script can use.
+    Api(ScriptApiArgs),
+}
+
+#[derive(Subcommand)]
 enum SkillsKind {
     /// Write the bundled skills into the editor skill directory.
     Install(InstallSkillsArgs),
@@ -87,6 +102,8 @@ enum SkillsKind {
 
 #[derive(Subcommand)]
 enum BoardKind {
+    /// The outline, copper layers, footprints with their positions, and nets.
+    Summary(commands::geometry::SummaryArgs),
     /// Apply a fabrication profile so KiCad DRC uses the fab floors.
     Setup {
         #[command(subcommand)]
@@ -239,6 +256,7 @@ fn run() -> Result<()> {
     let color = io::stdout().is_terminal();
     match Cli::parse().command {
         Command::Board { kind } => match kind {
+            BoardKind::Summary(args) => emit(commands::geometry::summary(&cwd, &args)),
             BoardKind::Setup { profile } => {
                 let args = match profile {
                     SetupProfile::Jlcpcb(target) => BoardSetupArgs {
@@ -312,6 +330,17 @@ fn run() -> Result<()> {
             NetKind::Dump => emit(commands::net::dump(&cwd, &args.dump)),
         },
         Command::Geometry { kind } => emit(commands::geometry::run(&cwd, kind)),
+        Command::Script { kind } => match kind {
+            ScriptKind::Run(mut args) => {
+                if args.file.as_deref() == Some(std::path::Path::new("-")) {
+                    args.file = None;
+                    args.source = piped_stdin()?;
+                }
+                emit(commands::script::run(&cwd, &args, Frontend::Cli))
+            }
+            ScriptKind::List(args) => emit(commands::script::list(&cwd, &args)),
+            ScriptKind::Api(args) => emit(commands::script::api(&cwd, &args)),
+        },
         Command::Skills { kind } => match kind {
             SkillsKind::Install(args) => emit(commands::skills::install(&cwd, &args)),
         },
@@ -329,7 +358,8 @@ fn piped_stdin() -> Result<Option<String>> {
     Ok(Some(text))
 }
 
-fn emit(output: CommandOutput) -> Result<()> {
+fn emit(outcome: Outcome) -> Result<()> {
+    let output = outcome.deliver(Frontend::Cli);
     if !output.stdout.is_empty() {
         let mut stdout = io::stdout();
         write!(stdout, "{}", output.stdout)?;

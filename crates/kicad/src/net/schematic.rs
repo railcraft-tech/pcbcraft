@@ -8,17 +8,22 @@ pub struct SheetRef {
     pub file: String,
 }
 
-pub fn components_and_sheets(text: &str) -> Result<(Vec<Component>, Vec<SheetRef>)> {
+/// Components and sub-sheets of one schematic file. A symbol on a sheet that
+/// is used several times yields one component per instance. `project` is the
+/// project name: instances recorded for another project that shares the file
+/// are left out.
+pub fn components_and_sheets(text: &str, project: &str) -> Result<(Vec<Component>, Vec<SheetRef>)> {
     let expr = parse(text)?;
     let mut components = Vec::new();
     let mut sheets = Vec::new();
-    walk(&expr, false, &mut components, &mut sheets);
+    walk(&expr, false, project, &mut components, &mut sheets);
     Ok((components, sheets))
 }
 
 fn walk(
     expr: &SExpr,
     in_library: bool,
+    project: &str,
     components: &mut Vec<Component>,
     sheets: &mut Vec<SheetRef>,
 ) {
@@ -29,9 +34,7 @@ fn walk(
         return;
     }
     if !in_library && name == "symbol" {
-        if let Some(component) = component_from(expr) {
-            components.push(component);
-        }
+        components.extend(component_from(expr, project));
     }
     if name == "property" {
         if let (Some(key), Some(value)) = (atom_at(expr, 1), atom_at(expr, 2)) {
@@ -43,13 +46,14 @@ fn walk(
         }
     }
     for child in children(expr).iter().skip(1) {
-        walk(child, in_library, components, sheets);
+        walk(child, in_library, project, components, sheets);
     }
 }
 
-fn component_from(expr: &SExpr) -> Option<Component> {
+fn component_from(expr: &SExpr, project: &str) -> Vec<Component> {
     let mut symbol = String::new();
     let mut props = Vec::new();
+    let mut instances = Vec::new();
     let mut dnp = false;
     let mut in_bom = true;
     let mut in_pos_files = true;
@@ -74,25 +78,34 @@ fn component_from(expr: &SExpr) -> Option<Component> {
                     props.push((key.to_string(), value.to_string()));
                 }
             }
+            Some("instances") => instances.extend(instance_refs(child, project)),
             _ => {}
         }
     }
-    let reference = prop(&props, &["Reference"])?;
-    if reference.starts_with('#') {
-        return None;
-    }
-    Some(Component {
-        reference,
-        symbol,
-        value: prop(&props, &["Value"]).unwrap_or_default(),
-        footprint: prop(&props, &["Footprint"]).unwrap_or_default(),
-        description: prop(&props, &["Description", "Datasheet"]).unwrap_or_default(),
-        lcsc: prop(&props, &["LCSC", "LCSC Part #", "LCSC Part Number"]),
-        pcbway: prop(&props, &["PCBWay", "PCBWay Part #", "PCBWay Part Number"]),
-        dnp,
-        in_bom,
-        in_pos_files,
-    })
+    let references: Vec<String> = if instances.is_empty() {
+        prop(&props, &["Reference"]).into_iter().collect()
+    } else {
+        instances
+            .into_iter()
+            .map(|(_, reference)| reference)
+            .collect()
+    };
+    references
+        .into_iter()
+        .filter(|reference| !reference.starts_with('#'))
+        .map(|reference| Component {
+            reference,
+            symbol: symbol.clone(),
+            value: prop(&props, &["Value"]).unwrap_or_default(),
+            footprint: prop(&props, &["Footprint"]).unwrap_or_default(),
+            description: prop(&props, &["Description", "Datasheet"]).unwrap_or_default(),
+            lcsc: prop(&props, &["LCSC", "LCSC Part #", "LCSC Part Number"]),
+            pcbway: prop(&props, &["PCBWay", "PCBWay Part #", "PCBWay Part Number"]),
+            dnp,
+            in_bom,
+            in_pos_files,
+        })
+        .collect()
 }
 
 /// One placed symbol, including a power symbol. Instance references win over the property.
@@ -105,15 +118,16 @@ pub struct PlacedSymbol {
     pub path: String,
 }
 
-/// Placed symbols outside `lib_symbols`. A symbol with several instances yields one entry each.
-pub fn placed_symbols(text: &str) -> Result<Vec<PlacedSymbol>> {
+/// Placed symbols outside `lib_symbols`. A symbol with several instances
+/// yields one entry each; `project` works as in [`components_and_sheets`].
+pub fn placed_symbols(text: &str, project: &str) -> Result<Vec<PlacedSymbol>> {
     let expr = parse(text)?;
     let mut symbols = Vec::new();
-    collect_placed(&expr, &mut symbols);
+    collect_placed(&expr, project, &mut symbols);
     Ok(symbols)
 }
 
-fn collect_placed(expr: &SExpr, symbols: &mut Vec<PlacedSymbol>) {
+fn collect_placed(expr: &SExpr, project: &str, symbols: &mut Vec<PlacedSymbol>) {
     let Some(name) = head(expr) else {
         return;
     };
@@ -121,15 +135,15 @@ fn collect_placed(expr: &SExpr, symbols: &mut Vec<PlacedSymbol>) {
         return;
     }
     if name == "symbol" {
-        symbols.extend(placed_from(expr));
+        symbols.extend(placed_from(expr, project));
         return;
     }
     for child in children(expr).iter().skip(1) {
-        collect_placed(child, symbols);
+        collect_placed(child, project, symbols);
     }
 }
 
-fn placed_from(expr: &SExpr) -> Vec<PlacedSymbol> {
+fn placed_from(expr: &SExpr, project: &str) -> Vec<PlacedSymbol> {
     let mut lib_id = false;
     let mut value = String::new();
     let mut property_reference = None;
@@ -152,7 +166,7 @@ fn placed_from(expr: &SExpr) -> Vec<PlacedSymbol> {
                     }
                 }
             }
-            Some("instances") => instances.extend(instance_refs(child)),
+            Some("instances") => instances.extend(instance_refs(child, project)),
             _ => {}
         }
     }
@@ -178,15 +192,33 @@ fn placed_from(expr: &SExpr) -> Vec<PlacedSymbol> {
         .collect()
 }
 
-fn instance_refs(instances: &SExpr) -> Vec<(String, String)> {
+/// `(path, reference)` of each instance. When some instances belong to
+/// `project`, only those are kept; otherwise (a renamed project) all are.
+fn instance_refs(instances: &SExpr, project: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
-    walk_instance(instances, String::new(), &mut found);
+    walk_instance(instances, "", String::new(), &mut found);
+    if found.iter().any(|(owner, _, _)| owner == project) {
+        found.retain(|(owner, _, _)| owner == project);
+    }
     found
+        .into_iter()
+        .map(|(_, path, reference)| (path, reference))
+        .collect()
 }
 
-fn walk_instance(expr: &SExpr, path: String, found: &mut Vec<(String, String)>) {
+fn walk_instance(
+    expr: &SExpr,
+    project: &str,
+    path: String,
+    found: &mut Vec<(String, String, String)>,
+) {
     let Some(name) = head(expr) else {
         return;
+    };
+    let project = if name == "project" {
+        atom_at(expr, 1).unwrap_or("")
+    } else {
+        project
     };
     let path = if name == "path" {
         atom_at(expr, 1).unwrap_or("").to_string()
@@ -195,12 +227,12 @@ fn walk_instance(expr: &SExpr, path: String, found: &mut Vec<(String, String)>) 
     };
     if name == "reference" {
         if let Some(reference) = atom_at(expr, 1) {
-            found.push((path.clone(), reference.to_string()));
+            found.push((project.to_string(), path.clone(), reference.to_string()));
         }
     }
     for child in children(expr).iter().skip(1) {
         if matches!(child, SExpr::List(_)) {
-            walk_instance(child, path.clone(), found);
+            walk_instance(child, project, path.clone(), found);
         }
     }
 }
@@ -244,7 +276,7 @@ mod tests {
   )
 )
 "#;
-        let (components, sheets) = components_and_sheets(text).unwrap();
+        let (components, sheets) = components_and_sheets(text, "board").unwrap();
         assert_eq!(components.len(), 1);
         assert_eq!(components[0].reference, "R1");
         assert_eq!(components[0].lcsc.as_deref(), Some("C17414"));
@@ -265,7 +297,7 @@ mod tests {
   )
 )
 "#;
-        let (components, _) = components_and_sheets(text).unwrap();
+        let (components, _) = components_and_sheets(text, "board").unwrap();
         assert!(components[0].dnp);
     }
 
@@ -283,7 +315,7 @@ mod tests {
   )
 )
 "#;
-        let (components, _) = components_and_sheets(text).unwrap();
+        let (components, _) = components_and_sheets(text, "board").unwrap();
         assert!(!components[0].in_bom);
         assert!(!components[0].in_pos_files);
         assert_eq!(
@@ -302,7 +334,7 @@ mod tests {
   )
 )
 "#;
-        let (components, _) = components_and_sheets(text).unwrap();
+        let (components, _) = components_and_sheets(text, "board").unwrap();
         assert!(components[0].in_bom);
         assert!(components[0].in_pos_files);
     }
@@ -331,13 +363,13 @@ mod tests {
   )
 )
 "##;
-        let symbols = placed_symbols(text).unwrap();
+        let symbols = placed_symbols(text, "board").unwrap();
         assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].reference, "R1");
         assert_eq!(symbols[0].value, "10k");
         assert_eq!(symbols[0].uuid, "11111111-2222-3333-4444-555555555555");
         assert_eq!(symbols[1].reference, "#PWR057");
-        let (components, _) = components_and_sheets(text).unwrap();
+        let (components, _) = components_and_sheets(text, "board").unwrap();
         assert_eq!(components.len(), 1);
         assert_eq!(components[0].reference, "R1");
     }
@@ -366,7 +398,7 @@ mod tests {
   )
 )
 "#;
-        let symbols = placed_symbols(text).unwrap();
+        let symbols = placed_symbols(text, "board").unwrap();
         assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].reference, "R2");
         assert_eq!(symbols[0].path, "/root/sheet-a");
@@ -374,6 +406,35 @@ mod tests {
         assert_eq!(symbols[1].reference, "R?");
         assert_eq!(symbols[1].path, "/root/sheet-b");
         assert_eq!(symbols[1].uuid, "00fe1dd8-4c48-4789-80fe-ae1092b4e42f");
+    }
+
+    #[test]
+    fn a_sheet_used_twice_gives_one_component_per_instance() {
+        let text = r#"
+(kicad_sch
+  (symbol
+    (lib_id "Device:R")
+    (property "Reference" "R1" (at 0 0 0))
+    (property "Value" "10k" (at 0 0 0))
+    (property "LCSC" "C25804" (at 0 0 0))
+    (instances
+      (project "board"
+        (path "/root/channel-a" (reference "R1") (unit 1))
+        (path "/root/channel-b" (reference "R101") (unit 1))
+      )
+      (project "other-board"
+        (path "/x/channel" (reference "R7") (unit 1))
+      )
+    )
+  )
+)
+"#;
+        let (components, _) = components_and_sheets(text, "board").unwrap();
+        let references: Vec<&str> = components.iter().map(|c| c.reference.as_str()).collect();
+        assert_eq!(references, ["R1", "R101"]);
+        assert_eq!(components[1].lcsc.as_deref(), Some("C25804"));
+        let (renamed, _) = components_and_sheets(text, "renamed").unwrap();
+        assert_eq!(renamed.len(), 3);
     }
 
     #[test]
@@ -387,7 +448,7 @@ mod tests {
   )
 )
 "##;
-        let symbols = placed_symbols(text).unwrap();
+        let symbols = placed_symbols(text, "board").unwrap();
         assert_eq!(symbols.len(), 1);
         assert_eq!(symbols[0].reference, "#PWR?");
         assert!(symbols[0].path.is_empty());

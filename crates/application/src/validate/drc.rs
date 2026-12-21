@@ -5,7 +5,6 @@ use pcbcraft_domain::validate::Report;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::erc::design_or_empty;
 use super::scheduler::TestContext;
 use super::validator::{project_schema, Job, ValidatorInterface};
 use crate::ports::Fabrication;
@@ -21,15 +20,17 @@ impl DrcValidator {
     pub fn validate(&self, spec: &Value, fab: &dyn Fabrication) -> Result<Report> {
         let spec: Spec = serde_json::from_value(spec.clone()).context("spec DRC")?;
         let path = Path::new(&spec.project);
-        let design = design_or_empty(fab, path)?;
-        let violations = fab.drc(path)?;
-        Ok(Report::from_design(design, violations))
+        Ok(Report::new(fab.drc(path)?))
     }
 }
 
 impl ValidatorInterface for DrcValidator {
     fn type_name(&self) -> &'static str {
         "DRCValidator"
+    }
+
+    fn groups(&self) -> &'static [&'static str] {
+        &[]
     }
 
     fn schema(&self) -> Value {

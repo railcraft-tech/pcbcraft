@@ -22,6 +22,10 @@ impl ValidatorInterface for Enumeration {
         "Enumeration"
     }
 
+    fn groups(&self) -> &'static [&'static str] {
+        &["schematics", "quick"]
+    }
+
     fn schema(&self) -> Value {
         project_schema()
     }

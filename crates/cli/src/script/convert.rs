@@ -1,0 +1,124 @@
+//! The only conversions between Rust values and script values.
+//!
+//! A script receives `()`, booleans, numbers, strings, arrays, maps, `Blob`,
+//! and the allowlisted types. Nothing else leaves Rust.
+
+use rhai::{Dynamic, Map};
+use serde_json::Value;
+
+use crate::commands::output::{
+    write_file, wrote, Artifact, MediaType, Product, Target, Written, EMITTED_IMAGE_SIDE,
+};
+
+use super::values::Image;
+use super::Session;
+
+/// A command's product as a script value. A file sent to a path the script
+/// asked for is written there too.
+pub fn into_script(session: &Session, product: Product) -> Result<Dynamic, String> {
+    match product {
+        Product::Nothing => Ok(Dynamic::UNIT),
+        Product::Text(text) => Ok(text.into()),
+        Product::Data { value, .. } => {
+            rhai::serde::to_dynamic(value).map_err(|err| err.to_string())
+        }
+        Product::File { artifact, target } => {
+            session.charge(artifact.bytes.len())?;
+            if let Target::Given(_) = target {
+                if let Written::Path(path) =
+                    write_file(&artifact, &target).map_err(|err| format!("{err:#}"))?
+                {
+                    session.note(&wrote(&path));
+                }
+            }
+            if artifact.media == MediaType::Png {
+                Ok(Dynamic::from(Image::new(*artifact)))
+            } else {
+                Ok(Dynamic::from(*artifact))
+            }
+        }
+        Product::Many(items) => items
+            .into_iter()
+            .map(|item| into_script(session, item))
+            .collect::<Result<rhai::Array, _>>()
+            .map(Dynamic::from),
+    }
+}
+
+/// Tool arguments as JSON. An `Artifact` anywhere inside becomes the path of
+/// a file holding it, so every argument that takes a path also takes data.
+pub fn from_script(session: &Session, value: Dynamic) -> Result<Value, String> {
+    let materialized = materialize(session, value)?;
+    to_json(&materialized)
+}
+
+/// A plain script value as JSON.
+pub fn to_json(value: &Dynamic) -> Result<Value, String> {
+    rhai::serde::from_dynamic(value).map_err(|err| err.to_string())
+}
+
+fn materialize(session: &Session, value: Dynamic) -> Result<Dynamic, String> {
+    if value.is::<Image>() {
+        let path = session.materialize(&value.cast::<Image>().painted()?)?;
+        return Ok(path.display().to_string().into());
+    }
+    if value.is::<Artifact>() {
+        let path = session.materialize(&value.cast::<Artifact>())?;
+        return Ok(path.display().to_string().into());
+    }
+    if value.is_map() {
+        let map = value
+            .cast::<Map>()
+            .into_iter()
+            .map(|(key, item)| Ok((key, materialize(session, item)?)))
+            .collect::<Result<Map, String>>()?;
+        return Ok(map.into());
+    }
+    if value.is_array() {
+        let array = value
+            .cast::<rhai::Array>()
+            .into_iter()
+            .map(|item| materialize(session, item))
+            .collect::<Result<rhai::Array, String>>()?;
+        return Ok(array.into());
+    }
+    Ok(value)
+}
+
+/// An array with an `Artifact` or `Image` in it, which `emit` takes item by item.
+pub fn holds_files(value: &Dynamic) -> bool {
+    value.read_lock::<rhai::Array>().is_some_and(|array| {
+        array
+            .iter()
+            .any(|item| item.is::<Artifact>() || item.is::<Image>())
+    })
+}
+
+/// What `emit` turns a script value into.
+pub fn emitted(value: Dynamic) -> Result<Product, String> {
+    if value.is_unit() {
+        return Ok(Product::Nothing);
+    }
+    if value.is::<Image>() {
+        let mut image = value.cast::<Image>();
+        image.scale(EMITTED_IMAGE_SIDE)?;
+        return Ok(Product::File {
+            artifact: Box::new(image.painted()?),
+            target: Target::Inline,
+        });
+    }
+    if value.is::<Artifact>() {
+        return Ok(Product::File {
+            artifact: Box::new(value.cast::<Artifact>()),
+            target: Target::Inline,
+        });
+    }
+    if value.is_string() {
+        let mut text = value.into_string().map_err(|kind| kind.to_string())?;
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        return Ok(Product::Text(text));
+    }
+    Product::json(to_json(&value)?).map_err(|err| err.to_string())
+}

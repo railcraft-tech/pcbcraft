@@ -222,6 +222,10 @@ impl ValidatorInterface for EMCValidator {
         "EMCValidator"
     }
 
+    fn scaffold(&self, project: &str) -> Value {
+        json!({ "project": project, "checks": scaffold_checks() })
+    }
+
     fn schema(&self) -> Value {
         let mut checks = Map::new();
         for check in CHECKS {

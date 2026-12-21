@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::args::InstallSkillsArgs;
-use super::output::CommandOutput;
+use super::output::Outcome;
 
 mod bundle {
     include!(concat!(env!("OUT_DIR"), "/skills_bundle.rs"));
@@ -15,27 +15,25 @@ pub fn files() -> &'static [bundle::SkillFile] {
     bundle::SKILLS
 }
 
-pub fn install(cwd: &Path, args: &InstallSkillsArgs) -> CommandOutput {
+pub fn install(cwd: &Path, args: &InstallSkillsArgs) -> Outcome {
     install_with_home(cwd, args, home_dir().as_deref())
 }
 
-fn install_with_home(cwd: &Path, args: &InstallSkillsArgs, home: Option<&Path>) -> CommandOutput {
+fn install_with_home(cwd: &Path, args: &InstallSkillsArgs, home: Option<&Path>) -> Outcome {
     let folder = match args.target.as_str() {
         "cursor" => ".cursor/skills",
         "claude" => ".claude/skills",
         other => {
-            return CommandOutput::error(2, format!("unknown skills target '{other}'\n"));
+            return Outcome::error(2, format!("unknown skills target '{other}'\n"));
         }
     };
     if files().is_empty() {
-        return CommandOutput::error(2, "no skills in this binary\n".to_string());
+        return Outcome::error(2, "no skills in this binary\n".to_string());
     }
     let base = if args.global {
         match home {
             Some(home) => home.to_path_buf(),
-            None => {
-                return CommandOutput::error(2, "pcbcraft: home directory is not set\n".to_string())
-            }
+            None => return Outcome::error(2, "pcbcraft: home directory is not set\n".to_string()),
         }
     } else {
         cwd.to_path_buf()
@@ -46,18 +44,18 @@ fn install_with_home(cwd: &Path, args: &InstallSkillsArgs, home: Option<&Path>) 
     for file in files() {
         let dest = match skill_destination(&root, file.path) {
             Ok(dest) => dest,
-            Err(message) => return CommandOutput::error(2, message),
+            Err(message) => return Outcome::error(2, message),
         };
         if let Some(parent) = dest.parent() {
             if let Err(err) = fs::create_dir_all(parent) {
-                return CommandOutput::error(
+                return Outcome::error(
                     1,
                     format!("pcbcraft: cannot create {}: {err}\n", parent.display()),
                 );
             }
         }
         if let Err(err) = fs::write(&dest, file.bytes) {
-            return CommandOutput::error(
+            return Outcome::error(
                 1,
                 format!("pcbcraft: cannot write {}: {err}\n", dest.display()),
             );
@@ -65,9 +63,9 @@ fn install_with_home(cwd: &Path, args: &InstallSkillsArgs, home: Option<&Path>) 
         stderr.push_str(&format!("Wrote {}\n", dest.display()));
     }
     if let Err(message) = remove_previous_install(&skills_dir) {
-        return CommandOutput::error(1, message);
+        return Outcome::error(1, message);
     }
-    CommandOutput::note(stderr)
+    Outcome::note(stderr)
 }
 
 /// Drop copies from before skills were grouped under `skills/pcbcraft/`.
@@ -134,6 +132,7 @@ fn skill_destination(root: &Path, rel: &str) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use crate::commands::output::scratch;
+    use crate::commands::output::Frontend;
 
     #[test]
     fn the_binary_contains_the_dist_skills() {
@@ -147,6 +146,10 @@ mod tests {
         );
         assert!(bundled.contains(&"lcsc/SKILL.md"), "{bundled:?}");
         assert!(bundled.contains(&"emc/SKILL.md"), "{bundled:?}");
+        assert!(
+            bundled.contains(&"pcbcraft-scripting/SKILL.md"),
+            "{bundled:?}"
+        );
         for file in files() {
             let on_disk = fs::read(root.join(file.path)).unwrap();
             assert_eq!(on_disk, file.bytes, "{}", file.path);
@@ -162,7 +165,8 @@ mod tests {
                 target: "cursor".into(),
                 global: false,
             },
-        );
+        )
+        .deliver(Frontend::Cli);
         assert_eq!(cursor.code, 0, "{}", cursor.stderr);
         assert!(cursor
             .stderr
@@ -199,7 +203,8 @@ mod tests {
                 target: "cursor".into(),
                 global: false,
             },
-        );
+        )
+        .deliver(Frontend::Cli);
         assert_eq!(again.code, 0, "{}", again.stderr);
         assert_eq!(
             fs::read(cwd.join(".cursor/skills/pcbcraft/pcbcraft/SKILL.md")).unwrap(),
@@ -218,7 +223,8 @@ mod tests {
                 target: "claude".into(),
                 global: false,
             },
-        );
+        )
+        .deliver(Frontend::Cli);
         assert_eq!(claude.code, 0, "{}", claude.stderr);
         assert!(cwd
             .join(".claude/skills/pcbcraft/pcbcraft/reference.md")
@@ -235,7 +241,8 @@ mod tests {
                 target: "vim".into(),
                 global: false,
             },
-        );
+        )
+        .deliver(Frontend::Cli);
         assert_eq!(unknown.code, 2, "{}", unknown.stderr);
         assert!(unknown.stderr.contains("vim"), "{}", unknown.stderr);
         let _ = fs::remove_dir_all(&cwd);
@@ -258,7 +265,8 @@ mod tests {
                 global: true,
             },
             Some(&home),
-        );
+        )
+        .deliver(Frontend::Cli);
         assert_eq!(cursor.code, 0, "{}", cursor.stderr);
         assert!(home
             .join(".cursor/skills/pcbcraft/pcbcraft/SKILL.md")
@@ -277,7 +285,8 @@ mod tests {
                 global: true,
             },
             Some(&home),
-        );
+        )
+        .deliver(Frontend::Cli);
         assert_eq!(claude.code, 0, "{}", claude.stderr);
         assert!(home
             .join(".claude/skills/pcbcraft/pcbcraft/reference.md")
@@ -291,7 +300,8 @@ mod tests {
                 global: true,
             },
             None,
-        );
+        )
+        .deliver(Frontend::Cli);
         assert_eq!(missing.code, 2, "{}", missing.stderr);
         assert!(
             missing.stderr.contains("home directory"),

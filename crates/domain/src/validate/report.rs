@@ -68,18 +68,12 @@ pub struct Design {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Report {
-    pub symbols: Vec<Symbol>,
-    pub nets: Vec<Net>,
     pub violations: Vec<Violation>,
 }
 
 impl Report {
-    pub fn from_design(design: Design, violations: Vec<Violation>) -> Self {
-        Self {
-            symbols: design.symbols,
-            nets: design.nets,
-            violations,
-        }
+    pub fn new(violations: Vec<Violation>) -> Self {
+        Self { violations }
     }
 
     pub fn has_error(&self) -> bool {
@@ -96,8 +90,6 @@ mod tests {
     #[test]
     fn a_warning_does_not_fail_the_report() {
         let report = Report {
-            symbols: Vec::new(),
-            nets: Vec::new(),
             violations: vec![Violation {
                 check: "erc".into(),
                 severity: Severity::parse("warning"),

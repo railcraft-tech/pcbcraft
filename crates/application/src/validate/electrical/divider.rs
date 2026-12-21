@@ -12,6 +12,10 @@ impl ValidatorInterface for Divider {
         "Divider"
     }
 
+    fn scaffold(&self, project: &str) -> Value {
+        serde_json::json!({ "project": project, "rails": {} })
+    }
+
     fn schema(&self) -> Value {
         spec_schema(with_rails(expect_schema()), &["project", "rails"])
     }

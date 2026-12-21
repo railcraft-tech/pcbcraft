@@ -1,6 +1,6 @@
 //! Centerlines of routed tracks and the bend where two of them meet.
 
-use super::Point;
+use super::{Outline, Point};
 
 pub const JOIN_MM: f64 = 0.001;
 
@@ -38,6 +38,8 @@ pub struct ViaAt {
     pub net: String,
     pub at: Point,
     pub layers: Vec<String>,
+    /// Copper diameter in mm; 0 when the file gives none.
+    pub size: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +50,9 @@ pub struct PadAt {
     pub number: String,
     pub at: Point,
     pub layers: Vec<String>,
+    /// The pad's copper on the board. Empty when its shape could not be read;
+    /// then only `at` counts.
+    pub outlines: Vec<Outline>,
 }
 
 /// Bend away from a straight line, in degrees. `0` is straight and `180` doubles back.

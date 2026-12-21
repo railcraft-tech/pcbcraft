@@ -44,7 +44,7 @@ pub struct FitError {
 /// `sides` empty means both faces, side above back.
 pub fn layout(sides: &[Side], bounds: Bounds) -> Result<Page, FitError> {
     let faces: Vec<Side> = if sides.is_empty() {
-        vec![Side::Side, Side::Back]
+        vec![Side::Front, Side::Back]
     } else {
         sides.to_vec()
     };
@@ -112,14 +112,14 @@ mod tests {
     fn both_faces_stack_side_above_back() {
         let page = layout(&[], bounds(20.0, 10.0)).unwrap();
         assert_eq!(page.views.len(), 2);
-        assert_eq!(page.views[0].side, Side::Side);
+        assert_eq!(page.views[0].side, Side::Front);
         assert_eq!(page.views[1].side, Side::Back);
         assert!(page.views[0].band_y > page.views[1].band_y);
     }
 
     #[test]
     fn oversized_board_is_rejected() {
-        let err = layout(&[Side::Side], bounds(400.0, 10.0)).unwrap_err();
+        let err = layout(&[Side::Front], bounds(400.0, 10.0)).unwrap_err();
         assert!(err.board_w > err.slot_w);
     }
 }

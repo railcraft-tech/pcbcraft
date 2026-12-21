@@ -8,11 +8,11 @@ use pcbcraft_application::ports::{BoardSource, Fabrication, NetGraphSource};
 use crate::memo::Memo;
 use pcbcraft_domain::drawing::Side;
 use pcbcraft_domain::net::NetGraph;
-use pcbcraft_domain::validate::{Design, Violation};
+use pcbcraft_domain::validate::Violation;
 
 use crate::command::KiCadCli;
 use crate::erc::parse_report;
-use crate::netlist::parse_design;
+use crate::scratch::ScratchDir;
 
 /// Value is part of the key: parts sharing a footprint but no LCSC number
 /// would otherwise merge into one row with a comma-joined value.
@@ -29,14 +29,14 @@ impl KiCad {
         }
     }
 
-    /// Orthographic top view of the 3D board. `frame` aims the camera at one square.
+    /// Orthographic top view of the 3D board, with the camera aimed by `frame`.
     pub fn render_top(
         &self,
         board: &Path,
         output: &Path,
         pixels: u32,
         side: &str,
-        frame: Option<pcbcraft_domain::geometry::RenderFrame>,
+        frame: pcbcraft_domain::geometry::RenderFrame,
     ) -> Result<()> {
         let mut args = vec![
             "pcb".into(),
@@ -54,12 +54,10 @@ impl KiCad {
             "--output".into(),
             output.display().to_string(),
         ];
-        if let Some(frame) = frame {
-            args.push("--pivot".into());
-            args.push(format!("{},{},0", frame.pivot_x_cm, frame.pivot_y_cm));
-            args.push("--zoom".into());
-            args.push(frame.zoom.to_string());
-        }
+        args.push("--pivot".into());
+        args.push(format!("{},{},0", frame.pivot_x_cm, frame.pivot_y_cm));
+        args.push("--zoom".into());
+        args.push(frame.zoom.to_string());
         args.push(board.display().to_string());
         self.cli.run_to_file(&args)
     }
@@ -243,9 +241,9 @@ impl Fabrication for KiCad {
 
     fn export_svg(&self, board: &Path, side: Side, full: bool, output: &Path) -> Result<()> {
         let layers = match (side, full) {
-            (Side::Side, false) => "Edge.Cuts",
+            (Side::Front, false) => "Edge.Cuts",
             (Side::Back, false) => "Edge.Cuts",
-            (Side::Side, true) => "F.Cu,F.Mask,F.SilkS,F.Paste,Edge.Cuts",
+            (Side::Front, true) => "F.Cu,F.Mask,F.SilkS,F.Paste,Edge.Cuts",
             (Side::Back, true) => "B.Cu,B.Mask,B.SilkS,B.Paste,Edge.Cuts",
         };
         let mut args = vec![
@@ -274,8 +272,7 @@ impl Fabrication for KiCad {
 
     fn erc(&self, schematic: &Path) -> Result<Vec<Violation>> {
         let path = schematic_file(schematic);
-        let dir = std::env::temp_dir().join(format!("pcbcraft-erc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = ScratchDir::new("erc");
         let output = dir.join("erc.json");
         self.cli.run_to_file(&[
             "sch".into(),
@@ -289,16 +286,14 @@ impl Fabrication for KiCad {
             output.display().to_string(),
             path.display().to_string(),
         ])?;
-        let text = std::fs::read_to_string(&output)?;
-        parse_report(&text, "erc")
+        read_report(&output, "erc")
     }
 
     fn drc(&self, board: &Path) -> Result<Vec<Violation>> {
         let path = board_file(board);
-        let dir = std::env::temp_dir().join(format!("pcbcraft-drc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = ScratchDir::new("drc");
         let output = dir.join("drc.json");
-        self.cli.run_to_file(&[
+        let mut args: Vec<String> = vec![
             "pcb".into(),
             "drc".into(),
             "--format".into(),
@@ -307,32 +302,23 @@ impl Fabrication for KiCad {
             "--units".into(),
             "mm".into(),
             "--refill-zones".into(),
-            "--output".into(),
-            output.display().to_string(),
-            path.display().to_string(),
-        ])?;
-        let text = std::fs::read_to_string(&output)?;
-        parse_report(&text, "drc")
+        ];
+        // Parity needs the schematic; a board on its own is still checked.
+        if path.with_extension("kicad_sch").is_file() {
+            args.push("--schematic-parity".into());
+        }
+        args.push("--output".into());
+        args.push(output.display().to_string());
+        args.push(path.display().to_string());
+        self.cli.run_to_file(&args)?;
+        read_report(&output, "drc")
     }
+}
 
-    fn design(&self, schematic: &Path) -> Result<Design> {
-        let path = schematic_file(schematic);
-        let dir = std::env::temp_dir().join(format!("pcbcraft-net-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
-        let output = dir.join("net.xml");
-        self.cli.run_to_file(&[
-            "sch".into(),
-            "export".into(),
-            "netlist".into(),
-            "--format".into(),
-            "kicadxml".into(),
-            "--output".into(),
-            output.display().to_string(),
-            path.display().to_string(),
-        ])?;
-        let text = std::fs::read_to_string(&output)?;
-        Ok(parse_design(&text)?.0)
-    }
+fn read_report(path: &Path, check: &str) -> Result<Vec<Violation>> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("cannot read the {check} report {}", path.display()))?;
+    parse_report(&text, check)
 }
 
 fn schematic_file(path: &Path) -> PathBuf {

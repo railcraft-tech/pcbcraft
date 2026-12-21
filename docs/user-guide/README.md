@@ -6,6 +6,7 @@
 - [Parts](parts.md) — search the JLCPCB catalog, and find a drop-in alternative
 - [Nets](nets.md) — inspect nets
 - [AI](ai.md) — how to use with AI
+- [Scripting](scripting.md) — Rhai scripts that call every command, compute, and draw on the board picture; the [API](scripting-api/README.md) lists every name a script can use
 - [Board setup](board-setup.md) — raise KiCad rules to a JLCPCB, PCBWay, or custom profile
 - [Net classes](net-classes.md) — add, list, and remove KiCad net classes
 - [JLCPCB DFM](jlcpcb.md) — automated review to better prepare for JLCPCB order

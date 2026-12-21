@@ -136,9 +136,12 @@ pub(super) fn hole_in_pad_line(board: &BoardGeometry, holes: &[Hole<'_>]) -> Lin
                     && contains(&pad.occupied, hole.center)
             })?;
             band.site(0.0, || {
+                let hole_name = match hole.shape.reference {
+                    Some(_) => format!("{} hole", shape_name(hole.shape)),
+                    None => "via hole".to_string(),
+                };
                 format!(
-                    "{} hole inside {} at {:.2},{:.2}",
-                    shape_name(hole.shape),
+                    "{hole_name} inside {} at {:.2},{:.2}",
                     shape_name(pad),
                     hole.center.x,
                     hole.center.y

@@ -1,44 +1,54 @@
 use std::fmt::Write as _;
 
 use pcbcraft_domain::geometry::TrackLayout;
+use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net::{direct_connections, CopperNet, NetGraph, Pin};
 use thiserror::Error;
 
+/// A net name that is not in the netlist. The message suggests close names.
 #[derive(Debug, Error, PartialEq, Eq)]
-#[error("no net '{0}'")]
+#[error("{0}")]
 pub struct DumpError(pub String);
 
-/// Replace each net's star with the copper joins between its pins.
-pub fn use_direct_links(graph: &mut NetGraph, layout: &TrackLayout) {
-    for net in &mut graph.nets {
-        let pins = pins_of(net);
-        net.connections = direct_connections(&net.name, &pins, layout);
+impl DumpError {
+    fn unknown(graph: &NetGraph, name: &str) -> Self {
+        let names: Vec<&str> = graph.nets.iter().map(|net| net.name.as_str()).collect();
+        Self(unknown("net", name, &names))
     }
 }
 
-fn pins_of(net: &CopperNet) -> Vec<Pin> {
-    let mut pins = Vec::new();
-    for connection in &net.connections {
-        remember(&mut pins, &connection.from);
-        remember(&mut pins, &connection.to);
+/// Replace the star of each net called `name` with the copper joins between
+/// its pins. Other nets keep their star.
+pub fn use_direct_links(graph: &mut NetGraph, name: &str, layout: &TrackLayout) {
+    for net in graph.nets.iter_mut().filter(|net| net.name == name) {
+        net.connections = direct_connections(&net.name, &net.pins, layout);
     }
-    pins
 }
 
-fn remember(pins: &mut Vec<Pin>, pin: &Pin) {
-    if pins
+/// Pins of a net of two or more that no track or via run reaches. A pin
+/// joined only through a pour is here too: a pour is not a join.
+fn unjoined(net: &CopperNet) -> Vec<&Pin> {
+    if net.pins.len() < 2 {
+        return Vec::new();
+    }
+    net.pins
         .iter()
-        .any(|have| have.reference == pin.reference && have.number == pin.number)
-    {
-        return;
-    }
-    pins.push(pin.clone());
+        .filter(|pin| {
+            !net.connections
+                .iter()
+                .any(|connection| same(&connection.from, pin) || same(&connection.to, pin))
+        })
+        .collect()
+}
+
+fn same(left: &Pin, right: &Pin) -> bool {
+    left.reference == right.reference && left.number == right.number
 }
 
 pub fn render_dump(graph: &NetGraph, name: &str) -> Result<String, DumpError> {
     let nets: Vec<&CopperNet> = graph.named(name).collect();
     if nets.is_empty() {
-        return Err(DumpError(name.to_string()));
+        return Err(DumpError::unknown(graph, name));
     }
     let mut out = String::new();
     for (index, net) in nets.iter().enumerate() {
@@ -47,9 +57,10 @@ pub fn render_dump(graph: &NetGraph, name: &str) -> Result<String, DumpError> {
         }
         let _ = writeln!(
             out,
-            "{}  tracks: {}",
+            "{}  tracks: {}  pins: {}",
             net.name,
-            widths(&net.track_widths_mm)
+            widths(&net.track_widths_mm),
+            net.pins.len()
         );
         out.push('\n');
         if net.connections.is_empty() {
@@ -64,8 +75,41 @@ pub fn render_dump(graph: &NetGraph, name: &str) -> Result<String, DumpError> {
                 );
             }
         }
+        let loose = unjoined(net);
+        if !loose.is_empty() {
+            let labels: Vec<String> = loose.iter().map(|pin| end_label(pin)).collect();
+            let _ = writeln!(out, "\nno track join: {}", labels.join(" "));
+        }
     }
     Ok(out)
+}
+
+/// The same nets as [`render_dump`], as data: each net with its track widths,
+/// its pins, its pin-to-pin joins, and the pins no join reaches.
+pub fn dump_json(graph: &NetGraph, name: &str) -> Result<serde_json::Value, DumpError> {
+    let nets: Vec<&CopperNet> = graph.named(name).collect();
+    if nets.is_empty() {
+        return Err(DumpError::unknown(graph, name));
+    }
+    let pin = |pin: &Pin| serde_json::json!({"ref": pin.reference, "pin": pin.number, "name": pin.label()});
+    let nets = nets
+        .iter()
+        .map(|net| {
+            let connections: Vec<_> = net
+                .connections
+                .iter()
+                .map(|connection| serde_json::json!({"from": pin(&connection.from), "to": pin(&connection.to)}))
+                .collect();
+            serde_json::json!({
+                "name": net.name,
+                "trackWidthsMm": net.track_widths_mm,
+                "pins": net.pins.iter().map(pin).collect::<Vec<_>>(),
+                "connections": connections,
+                "unjoined": unjoined(net).into_iter().map(pin).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(serde_json::Value::Array(nets))
 }
 
 fn widths(values: &[f64]) -> String {
@@ -108,6 +152,7 @@ mod tests {
             nets: vec![CopperNet {
                 name: "GND".into(),
                 track_widths_mm: vec![0.25, 0.5],
+                pins: vec![pin("C1", "2", ""), pin("R1", "2", ""), pin("R2", "1", "")],
                 connections: vec![
                     Connection {
                         name: "GND".into(),
@@ -128,11 +173,75 @@ mod tests {
         assert!(text.contains("R2.1 ---- C1.2"));
         assert!(!text.contains("R1.2 ---- C1.2"), "{text}");
         assert_eq!(text.matches("R1.2 ---- R2.1").count(), 1, "{text}");
+        let value = dump_json(&graph, "GND").unwrap();
+        assert_eq!(value[0]["name"], "GND");
+        assert_eq!(value[0]["pins"].as_array().unwrap().len(), 3);
+        assert_eq!(value[0]["connections"][0]["from"]["ref"], "R1");
+        assert_eq!(value[0]["connections"][0]["to"]["pin"], "1");
+        assert!(dump_json(&graph, "VBUS").is_err());
     }
 
     #[test]
-    fn a_missing_name_is_an_error() {
-        let err = render_dump(&NetGraph::default(), "GND").unwrap_err();
-        assert!(err.to_string().contains("GND"));
+    fn a_missing_name_suggests_the_close_one() {
+        let graph = NetGraph {
+            components: Vec::new(),
+            nets: vec![pcbcraft_domain::net::copper_net(
+                "GND",
+                Vec::new(),
+                Vec::new(),
+            )],
+        };
+        let err = render_dump(&graph, "gnd").unwrap_err();
+        assert_eq!(err.to_string(), "no net 'gnd'; did you mean 'GND'?");
+    }
+
+    #[test]
+    fn a_pin_without_a_join_is_listed_and_kept_in_the_pins() {
+        use pcbcraft_domain::geometry::{PadAt, PieceKind, Point, TrackPiece};
+        let at = |reference: &str, number: &str, x: f64| PadAt {
+            net: "ADC".into(),
+            reference: reference.into(),
+            number: number.into(),
+            at: Point::new(x, 0.0),
+            layers: vec!["F.Cu".into()],
+            outlines: vec![pcbcraft_domain::geometry::rectangle(
+                Point::new(x, 0.0),
+                1.0,
+                1.0,
+            )],
+        };
+        let layout = TrackLayout {
+            // The track ends 0.4 mm from the centre of R2.1, still on its copper.
+            pieces: vec![TrackPiece {
+                net: "ADC".into(),
+                layer: "F.Cu".into(),
+                width: 0.2,
+                kind: PieceKind::Segment {
+                    start: Point::new(0.0, 0.0),
+                    end: Point::new(9.6, 0.0),
+                },
+            }],
+            vias: Vec::new(),
+            pads: vec![
+                at("R1", "1", 0.0),
+                at("R2", "1", 10.0),
+                at("U1", "42", 20.0),
+            ],
+        };
+        let mut graph = NetGraph {
+            components: Vec::new(),
+            nets: vec![pcbcraft_domain::net::copper_net(
+                "ADC",
+                vec![pin("R1", "1", ""), pin("R2", "1", ""), pin("U1", "42", "")],
+                vec![0.2],
+            )],
+        };
+        use_direct_links(&mut graph, "ADC", &layout);
+        let text = render_dump(&graph, "ADC").unwrap();
+        assert!(text.contains("R1.1 ---- R2.1"), "{text}");
+        assert!(text.ends_with("no track join: U1.42\n"), "{text}");
+        let value = dump_json(&graph, "ADC").unwrap();
+        assert_eq!(value[0]["pins"].as_array().unwrap().len(), 3);
+        assert_eq!(value[0]["unjoined"][0]["ref"], "U1");
     }
 }

@@ -1,5 +1,7 @@
 # pcbcraft
 
+`ARCHITECTURE.md` describes the crates, front ends, data flow, and caches as they are now. Update it in the same change as any architectural change: a new crate, module, port, front end, or result type, or a new rule about where code goes.
+
 ## Architecture / layering
 
 Dependencies point inward: `cli` → adapters → `application` → `domain`. Put new code in the innermost crate that can hold it.

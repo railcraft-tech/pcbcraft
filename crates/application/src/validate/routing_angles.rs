@@ -12,10 +12,14 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::scheduler::TestContext;
-use super::validator::{ready_jobs, spec_schema, worse, Job, Line, ValidatorInterface};
+use super::validator::{
+    cap_details, ready_jobs, spec_schema, worse, Job, Line, ValidatorInterface,
+};
 use crate::ports::TestStatus;
 
 const SLACK_DEG: f64 = 0.5;
+/// Bends printed per net; the rest are counted.
+const DETAIL_CAP: usize = 25;
 const DEFAULT_MIN: f64 = 0.0;
 const DEFAULT_MAX: f64 = 45.0;
 const DEFAULT_MIN_ERROR: f64 = 90.0;
@@ -80,6 +84,8 @@ struct Bend {
     layer: String,
     at: Point,
     degrees: f64,
+    /// The largest bend that passes on this net.
+    max: f64,
     status: TestStatus,
     left: String,
     right: String,
@@ -88,6 +94,20 @@ struct Bend {
 impl ValidatorInterface for RoutingAngles {
     fn type_name(&self) -> &'static str {
         "RoutingAngles"
+    }
+
+    fn scaffold(&self, project: &str) -> Value {
+        serde_json::json!({
+            "project": project,
+            "min": "0deg",
+            "max": "45deg",
+            "minError": "90deg",
+            "nets": {}
+        })
+    }
+
+    fn groups(&self) -> &'static [&'static str] {
+        &["quick", "pcb"]
     }
 
     fn schema(&self) -> Value {
@@ -195,6 +215,40 @@ fn degrees(text: &str) -> Result<f64> {
 }
 
 fn lines(file_name: &str, layout: &TrackLayout, bands: &Bands) -> Vec<Line> {
+    let unknown = unknown_nets(layout, bands);
+    let mut lines = routed_lines(file_name, layout, bands);
+    if !unknown.is_empty() {
+        // The board's own lines stay; a passing summary line would hide the typo.
+        lines.retain(|line| line.subtest || line.status != TestStatus::Passed);
+        lines.splice(0..0, unknown);
+    }
+    lines
+}
+
+/// A per-net override naming a net the board does not have fails, with the
+/// closest names: the net it meant is then checked against the default band.
+fn unknown_nets(layout: &TrackLayout, bands: &Bands) -> Vec<Line> {
+    let mut known: Vec<&str> = layout
+        .pieces
+        .iter()
+        .map(|piece| piece.net.as_str())
+        .collect();
+    known.extend(layout.pads.iter().map(|pad| pad.net.as_str()));
+    bands
+        .nets
+        .keys()
+        .filter(|net| !known.contains(&net.as_str()))
+        .map(|net| Line {
+            name: format!("nets.{net}"),
+            subtest: true,
+            status: TestStatus::Failed,
+            details: vec![pcbcraft_domain::names::unknown("net", net, &known)],
+            assertions: 1,
+        })
+        .collect()
+}
+
+fn routed_lines(file_name: &str, layout: &TrackLayout, bands: &Bands) -> Vec<Line> {
     let bends = bends(layout, bands);
     let checked = bends.len();
     let mut offending: Vec<&Bend> = bends
@@ -229,6 +283,7 @@ fn lines(file_name: &str, layout: &TrackLayout, bands: &Bands) -> Vec<Line> {
                 .fold(TestStatus::Passed, |worst, bend| worse(worst, bend.status));
             let mut details: Vec<String> = group.iter().map(|bend| bend.detail()).collect();
             details.sort();
+            let details = cap_details(details, DETAIL_CAP);
             Line {
                 name: if net.is_empty() { "(none)".into() } else { net },
                 subtest: true,
@@ -251,13 +306,14 @@ fn count_detail(count: usize) -> String {
 impl Bend {
     fn detail(&self) -> String {
         format!(
-            "{} {} at {:.2} {:.2} {} {}",
+            "{} on {} at {:.2},{:.2} between {} and {}, passes up to {}",
             format_deg(self.degrees),
             self.layer,
             self.at.x,
             self.at.y,
             self.left,
-            self.right
+            self.right,
+            format_deg(self.max)
         )
     }
 }
@@ -338,6 +394,7 @@ fn bends(layout: &TrackLayout, bands: &Bands) -> Vec<Bend> {
                 layer: left_piece.layer.clone(),
                 at: a.at,
                 degrees,
+                max: bands.for_net(&left_piece.net).max,
                 status: classify(degrees, bands.for_net(&left_piece.net)),
                 left: symbol(
                     &ends,
@@ -425,6 +482,7 @@ fn arc_bend(ends: &Ends, bands: &Bands, index: usize, piece: &TrackPiece) -> Opt
         layer: piece.layer.clone(),
         at: mid,
         degrees,
+        max: limits.max,
         status: if smooth {
             TestStatus::Passed
         } else {
@@ -618,6 +676,7 @@ mod tests {
             number: "1".into(),
             at: Point::new(at.0, at.1),
             layers: vec!["F.Cu".into()],
+            outlines: Vec::new(),
         }
     }
 
@@ -679,7 +738,7 @@ mod tests {
         assert_eq!(lines[0].status, TestStatus::Warning);
         assert_eq!(
             lines[0].details,
-            vec!["90deg F.Cu at 1.00 0.00 R1 U3".to_string()]
+            vec!["90deg on F.Cu at 1.00,0.00 between R1 and U3, passes up to 45deg".to_string()]
         );
     }
 
@@ -705,6 +764,7 @@ mod tests {
             net: "GND".into(),
             at: Point::new(0.0, 0.2),
             layers: vec!["F.Cu".into(), "B.Cu".into()],
+            size: 0.6,
         });
         board.pads.push(PadAt {
             net: "GND".into(),
@@ -712,6 +772,7 @@ mod tests {
             number: "1".into(),
             at: Point::new(0.0, 2.0),
             layers: vec!["B.Cu".into()],
+            outlines: Vec::new(),
         });
         let lines = lines("angles", &board, &defaults());
         assert_eq!(lines[0].name, "GND");

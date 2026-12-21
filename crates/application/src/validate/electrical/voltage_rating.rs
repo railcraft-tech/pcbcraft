@@ -12,6 +12,10 @@ impl ValidatorInterface for VoltageRating {
         "VoltageRating"
     }
 
+    fn scaffold(&self, project: &str) -> Value {
+        json!({ "project": project, "rails": {} })
+    }
+
     fn schema(&self) -> Value {
         spec_schema(
             with_rails(json!({ "voltageHeadroom": { "type": "number", "minimum": 1 } })),

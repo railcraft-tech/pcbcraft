@@ -2,51 +2,42 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{bail, Context, Result};
 
 use super::json_edit::set_number;
 use super::profile::NPTH_PAD;
+use crate::scratch::scratch;
 
 const CANARY: &str = "pcbcraft-load-check";
 const CONDITION_CANARY: &str = "pcbcraft-condition-check";
 const PROBE_TRACK_MM: f64 = 20.0;
 
-/// Runs DRC on a scratch copy. Three things must show up in the report: the
-/// raised project track width, an unconditional custom rule, and a custom rule
-/// gated on the same NPTH condition the profile emits, hit by an added NPTH pad.
-pub(super) fn probe(
-    pro_path: &Path,
-    board_path: &Path,
-    dru_path: &Path,
-    kicad_bin: &Path,
-) -> Result<()> {
-    probe_with(pro_path, board_path, dru_path, kicad_bin, NPTH_PAD)
+/// The three project files as `board setup` would write them.
+pub(super) struct Edited<'a> {
+    /// The project name, which the files in the scratch copy share.
+    pub stem: &'a str,
+    pub pro: &'a str,
+    pub board: &'a str,
+    pub dru: &'a str,
 }
 
-fn probe_with(
-    pro_path: &Path,
-    board_path: &Path,
-    dru_path: &Path,
-    kicad_bin: &Path,
-    condition: &str,
-) -> Result<()> {
-    let dir = scratch("probe");
-    let stem = pro_path
-        .file_stem()
-        .context("project name")?
-        .to_string_lossy()
-        .into_owned();
+/// Runs DRC on a scratch copy of the edited files, before the real ones are
+/// touched. Three things must show up in the report: the raised project track
+/// width, an unconditional custom rule, and a custom rule gated on the same
+/// NPTH condition the profile emits, hit by an added NPTH pad.
+pub(super) fn probe(edited: &Edited<'_>, kicad_bin: &Path) -> Result<()> {
+    probe_with(edited, kicad_bin, NPTH_PAD)
+}
+
+fn probe_with(edited: &Edited<'_>, kicad_bin: &Path, condition: &str) -> Result<()> {
+    let dir = crate::scratch::ScratchDir::new("board-setup-probe");
+    let stem = edited.stem;
     let pro = dir.join(format!("{stem}.kicad_pro"));
     let board = dir.join(format!("{stem}.kicad_pcb"));
     let dru = dir.join(format!("{stem}.kicad_dru"));
-    fs::copy(pro_path, &pro)?;
-    fs::copy(board_path, &board)?;
-    fs::copy(dru_path, &dru)?;
 
-    let mut pro_text = fs::read_to_string(&pro)?;
+    let mut pro_text = edited.pro.to_string();
     let mut changes = Vec::new();
     set_number(
         &mut pro_text,
@@ -58,7 +49,7 @@ fn probe_with(
     )?;
     fs::write(&pro, pro_text)?;
 
-    let mut dru_text = fs::read_to_string(&dru)?;
+    let mut dru_text = edited.dru.to_string();
     if !dru_text.ends_with('\n') {
         dru_text.push('\n');
     }
@@ -68,7 +59,7 @@ fn probe_with(
     ));
     fs::write(&dru, dru_text)?;
 
-    let mut board_text = fs::read_to_string(&board)?;
+    let mut board_text = edited.board.to_string();
     if !board_text.contains("(segment") && !board_text.contains("(arc") {
         insert_before_close(&mut board_text, PROBE_SEGMENT)?;
     }
@@ -76,29 +67,26 @@ fn probe_with(
     fs::write(&board, board_text)?;
 
     let report = dir.join("drc.json");
-    let output = Command::new(kicad_bin)
-        .args([
-            "pcb",
-            "drc",
-            "--format",
-            "json",
-            "--severity-error",
-            "--units",
-            "mm",
-            "--output",
-            &report.display().to_string(),
-            &board.display().to_string(),
-        ])
-        .output()
-        .with_context(|| format!("cannot run {}", kicad_bin.display()))?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let code = output.status.code();
+    let (status, _, stderr) = crate::command::output(
+        kicad_bin,
+        &[
+            "pcb".into(),
+            "drc".into(),
+            "--format".into(),
+            "json".into(),
+            "--severity-error".into(),
+            "--units".into(),
+            "mm".into(),
+            "--output".into(),
+            report.display().to_string(),
+            board.display().to_string(),
+        ],
+    )?;
+    let code = status.code();
     if code == Some(3) || !report.is_file() {
-        let _ = fs::remove_dir_all(&dir);
         bail!("kicad-cli could not load the board (exit {code:?})\n{stderr}");
     }
     let text = fs::read_to_string(&report).unwrap_or_default();
-    let _ = fs::remove_dir_all(&dir);
     let track_seen = text.contains("20,0000") || text.contains("20.0000");
     if !text.contains(CANARY) || !track_seen {
         bail!("kicad-cli did not apply the project rules or the custom rules\n{stderr}{text}");
@@ -129,7 +117,7 @@ pub(super) struct Backup {
 
 impl Backup {
     pub(super) fn capture(pro: &Path, board: &Path, dru: Option<&Path>) -> Result<Self> {
-        let dir = scratch("backup");
+        let dir = scratch("board-setup-backup");
         fs::copy(pro, dir.join(pro.file_name().context("pro name")?))?;
         fs::copy(board, dir.join(board.file_name().context("board name")?))?;
         let dru_existed = if let Some(dru) = dru {
@@ -158,18 +146,6 @@ impl Backup {
     }
 }
 
-fn scratch(label: &str) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "pcbcraft-board-setup-{label}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&path);
-    fs::create_dir_all(&path).ok();
-    path
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::fixtures::{sample_pro, two_layer};
@@ -193,7 +169,7 @@ mod tests {
     /// `None` when no runnable kicad-cli is installed; the test then has nothing to check.
     fn installed_kicad() -> Option<PathBuf> {
         let bin = PathBuf::from(std::env::var("KICAD_CLI").unwrap_or_else(|_| "kicad-cli".into()));
-        let runs = Command::new(&bin)
+        let runs = std::process::Command::new(&bin)
             .arg("--version")
             .output()
             .is_ok_and(|output| output.status.success());
@@ -214,6 +190,19 @@ mod tests {
         (dir, pro, board, dru)
     }
 
+    fn read_all(pro: &Path, board: &Path, dru: &Path) -> [String; 3] {
+        [pro, board, dru].map(|path| fs::read_to_string(path).unwrap())
+    }
+
+    fn edited(texts: &[String; 3]) -> Edited<'_> {
+        Edited {
+            stem: "radio",
+            pro: &texts[0],
+            board: &texts[1],
+            dru: &texts[2],
+        }
+    }
+
     #[test]
     #[ignore = "runs the installed kicad-cli, about 15 s of CPU each"]
     fn installed_kicad_loads_the_profile_rules_and_fires_the_npth_condition() {
@@ -221,7 +210,8 @@ mod tests {
             return;
         };
         let (dir, pro, board, dru) = project("ok");
-        let result = probe(&pro, &board, &dru, &kicad);
+        let texts = read_all(&pro, &board, &dru);
+        let result = probe(&edited(&texts), &kicad);
         let _ = fs::remove_dir_all(&dir);
         result.unwrap();
     }
@@ -233,10 +223,9 @@ mod tests {
             return;
         };
         let (dir, pro, board, dru) = project("bare");
+        let texts = read_all(&pro, &board, &dru);
         let result = probe_with(
-            &pro,
-            &board,
-            &dru,
+            &edited(&texts),
             &kicad,
             "A.Type == 'Pad' && A.Pad_Type == 'NPTH'",
         );

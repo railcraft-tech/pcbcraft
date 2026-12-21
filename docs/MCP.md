@@ -4,7 +4,13 @@
 
 Each tool requires `cwd`, an absolute project directory. Relative paths and `pcbcraft.yaml` are resolved from that directory, and the server does not change its own directory between calls. JSON keys use underscores where the flag uses a hyphen (`around_space`, `include_out_of_stock`). An omitted field means the same thing as an omitted flag.
 
+Replies are sized for a model. JSON comes back compact (the CLI prints it indented). A text reply over 256 kB is refused with an error that says how to narrow it: geometry tools take `window`, `layer`, and `net`, `output` writes the reply to a file, and `script_run` can read it and return only the answer. A cancelled call stops a running script at its next step; a `kicad-cli` run already started is not interrupted, and is stopped after 10 minutes at most.
+
+A name that matches nothing (a net, a footprint reference, a layer, a test, a test group) is an error that names the closest ones, for example `no net 'gnd'; did you mean 'GND'?`. Start a board session with `board_summary`: it lists the footprints and nets the other tools take.
+
 `format` takes the same words in every tool that has it: `human` for a printed report, `json`, `yaml`, or `png`. Each tool accepts only some of them, and its schema lists which. `text` is an older name for `human` and is still accepted. A value outside the list is refused before the command runs, the same as an unknown flag value.
+
+`board_summary` is `pcbcraft board summary`. It returns the board outline, the copper layers, every footprint (`ref`, `value`, `footprint`, `side`, anchor `at`, `rotation`, `courtyard`, `pads`), every net (`name`, `pads`, `copper`), and `board`, `savedSecondsAgo`, and `openInKicad`. pcbcraft reads the saved file; when `openInKicad` is true, pcbnew may hold changes that are not in it.
 
 `board_setup` is `pcbcraft board setup PROFILE`. `profile` is `jlcpcb`, `pcbway`, `custom`, or `show`. Any other value is refused. Pass `file` when the profile is `custom`.
 
@@ -20,7 +26,19 @@ Each tool requires `cwd`, an absolute project directory. Relative paths and `pcb
 
 `tests_run` is `pcbcraft tests run`. `group` is `--group`. It runs the file names listed under `tests.groups` in `pcbcraft.yaml`, resolved from `cwd`. Omit `group` to run every file. Do not pass `group` and `name` together. `junit_xml` is `--junit-xml`, a path for a JUnit XML report. A relative path is from `cwd`. The console output stays. `supplier` is the availability check. `quick` is the other local checks, not ERC, DRC, or availability.
 
-`geometry_get_distance_between` is `pcbcraft geometry get-distance-between`. `symbol1` and `symbol2` are footprint references. `neighbours_dist` is `--neighbours-dist`, a length such as `2mm`, and defaults to 2 mm. `format` is `human` or `json` and defaults to `human` for both the flag and the tool, so pass `format: "json"` to get the numbers rather than the printed report.
+`geometry_is_occupied` answers with `occupied`, `blockedBy` (every object that blocks the point, with its layer, kind, part, pad, and net), and `free` (how far the free space reaches each way). `nearby: true` adds the shapes inside the square, which are most of the reply. A point outside the board outline is blocked by the edge.
+
+`geometry_find_symbol` returns where one footprint sits (`at`, `rotation`, `side`, `courtyard`, `window`) and a `pads` table with each pad's net, layers, centre, and size. `outlines: true` adds every shape.
+
+`geometry_get_distance_between` is `pcbcraft geometry get-distance-between`. `symbol1` and `symbol2` are footprint references. `neighbours_dist` is `--neighbours-dist`, a length such as `2mm`, and defaults to 2 mm. Neighbours are parts, keepouts, and the board edge, in four groups: same side, opposite side, both sides (through objects), and inner layers. `all_objects: true` adds tracks, vias, pours, and free holes. `format` is `human` or `json` and defaults to `human` for both the flag and the tool, so pass `format: "json"` to get the numbers rather than the printed report.
+
+`script_run` is `pcbcraft script run`. It runs a Rhai script in `cwd`. Pass the script as `source`, as `file` relative to `cwd`, or as `name`, a script named under `scripts` in `pcbcraft.yaml`. `script_list` lists those names. Every other tool is a function in the script with the same name, taking a map of the same arguments without `cwd`. `arg` is a list of `key=value` pairs, available as `ARGS`, and a value that parses as JSON keeps its type. `timeout` is in seconds and defaults to 300. The result is what the script printed, then what it emitted. Emitted maps and arrays are JSON text, and emitted PNGs are `image` content blocks, shrunk to at most 2048 px on the longer side. `output_dir` also writes emitted files into that directory; they are still returned. A compile error is exit code 2. A runtime error, a failed tool, or the time limit is exit code 1, with the line and column. See [Scripting](user-guide/scripting.md).
+
+`script_api` documents what a script can use. Without `object` it returns the index. With `object` it returns that page and its signatures: an allowlist name such as `Image` or `tools`, or a tool name such as `export_2d`. `format: "json"` returns the allowlist as data. The pages are [docs/user-guide/scripting-api](user-guide/scripting-api/README.md).
+
+`output: "inline"` returns a file in the response instead of writing it: a PNG from `export_2d` or `geometry_dump` comes back as an image you can see, and a CSV or JSON file as text. `./inline` is a file named inline.
+
+`export_2d` and `geometry_dump` with `format: "png"` take `mark`, a list of marks drawn on the picture in board millimetres, such as `{"kind": "arrow", "from": [10, 20], "to": [15, 20], "color": "cyan"}`. `script_api` with `object: "Mark"` documents them. `geometry_dump` takes `net`, a list of nets to keep; a net or layer the board does not have is an error. `net_dump` takes `format: "json"` for the pins, the joins, and `unjoined`, the pins no track or via reaches. `output: "inline"` on a PDF or zip is an error: pass a path.
 
 `skills_install` is `pcbcraft skills install`. `target` is `cursor` or `claude`. `cursor` writes the skills bundled in the binary into `.cursor/skills/pcbcraft` under `cwd`. `claude` writes them into `.claude/skills/pcbcraft`. `global` is `--global`. It writes `~/.cursor/skills/pcbcraft` or `~/.claude/skills/pcbcraft` instead. Omit `global` to write into the project.
 

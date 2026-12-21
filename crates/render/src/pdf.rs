@@ -1,7 +1,3 @@
-use std::fs::File;
-use std::io::BufWriter;
-use std::path::Path;
-
 use anyhow::{Context, Result};
 use pcbcraft_domain::drawing::{BoardGeometry, Hole, Page, PathSeg, Placement, Point, Slot};
 use printpdf::{Color, Line, Mm, PdfDocument, Point as PdfPoint, Rgb, Svg, SvgTransform};
@@ -11,7 +7,8 @@ use crate::svg_page::size_mm;
 pub struct PdfRenderer;
 
 impl PdfRenderer {
-    pub fn mechanical(&self, page: &Page, geometry: &BoardGeometry, output: &Path) -> Result<()> {
+    /// The mechanical drawing as PDF bytes.
+    pub fn mechanical(&self, page: &Page, geometry: &BoardGeometry) -> Result<Vec<u8>> {
         let (doc, page_id, layer_id) = PdfDocument::new(
             "pcbcraft",
             Mm(page.width_mm as f32),
@@ -37,24 +34,15 @@ impl PdfRenderer {
                 stroke_slot(&layer, placement, slot);
             }
         }
-        if let Some(parent) = output.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
-        }
-        doc.save(&mut BufWriter::new(File::create(output).with_context(
-            || format!("cannot create {}", output.display()),
-        )?))
-        .context("writing PDF")?;
-        Ok(())
+        doc.save_to_bytes().context("writing PDF")
     }
 
+    /// The colour drawing as PDF bytes.
     pub fn color(
         &self,
         page: &Page,
         svgs: &[(pcbcraft_domain::drawing::Side, String)],
-        output: &Path,
-    ) -> Result<()> {
+    ) -> Result<Vec<u8>> {
         let (doc, page_id, layer_id) = PdfDocument::new(
             "pcbcraft",
             Mm(page.width_mm as f32),
@@ -90,16 +78,7 @@ impl PdfRenderer {
                 },
             );
         }
-        if let Some(parent) = output.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
-        }
-        doc.save(&mut BufWriter::new(File::create(output).with_context(
-            || format!("cannot create {}", output.display()),
-        )?))
-        .context("writing PDF")?;
-        Ok(())
+        doc.save_to_bytes().context("writing PDF")
     }
 }
 

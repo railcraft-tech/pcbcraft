@@ -4,7 +4,7 @@
 
 `pcbcraft export drawing board.kicad_pro` writes `board-drawing.pdf`: the board outline and drills at 1:1, front above back, on one A4 page. Print it and sit the THT parts on the holes as a first, preliminary check before you order any prototype.
 
-`--side side` keeps the front. `--side back` keeps the back. `--full` adds color. `-o file.pdf` sets the path.
+`--side front` keeps the front (`side` is the older name). `--side back` keeps the back. `--full` adds color. `-o file.pdf` sets the path.
 
 ## JLCPCB order files
 

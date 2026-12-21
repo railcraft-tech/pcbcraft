@@ -70,13 +70,16 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             vec![(TestStatus::Warning, "no ground stitching vias".into())],
         );
     }
+    let (gap, at) = gap;
     if gap > limit + 1e-6 {
         finish(
             NAME,
             vec![(
                 TestStatus::Warning,
                 format!(
-                    "farthest ground copper is {gap:.1} mm from a ground via, above {limit:.1} mm at {:.0} MHz",
+                    "farthest ground copper, at {:.2},{:.2}, is {gap:.1} mm from a ground via, above {limit:.1} mm at {:.0} MHz",
+                    at.x,
+                    at.y,
                     settings.frequency_mhz
                 ),
             )],
@@ -92,8 +95,9 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
 /// Largest distance from a sample inside any ground pour to the nearest
 /// ground via. Each sample row is answered by one scanline over the pour's
 /// boundary. `None` when no sample lands inside a ground pour.
-fn ground_pour_gap(model: &Model<'_>, vias: &PointGrid) -> Option<f64> {
-    let mut worst: f64 = 0.0;
+/// The ground copper farthest from a ground via: the distance and the point.
+fn ground_pour_gap(model: &Model<'_>, vias: &PointGrid) -> Option<(f64, Point)> {
+    let mut worst: (f64, Point) = (0.0, Point::new(0.0, 0.0));
     let mut any = false;
     for pour in model.zones.iter().filter(|zone| is_ground(&zone.net)) {
         let segments = pour.segments();
@@ -113,7 +117,9 @@ fn ground_pour_gap(model: &Model<'_>, vias: &PointGrid) -> Option<f64> {
                 if passed % 2 == 1 {
                     any = true;
                     let nearest = vias.nearest(Point::new(x, y)).unwrap_or(f64::MAX);
-                    worst = worst.max(nearest);
+                    if nearest > worst.0 {
+                        worst = (nearest, Point::new(x, y));
+                    }
                 }
                 x += STEP_MM;
             }

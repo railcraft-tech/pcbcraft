@@ -40,14 +40,29 @@ impl Line {
     }
 
     /// A subtest built from `(status, text)` findings: the status is the worst
-    /// finding, and at most `cap` detail lines are kept, followed by
-    /// "N more" when some were dropped.
-    pub fn from_findings(name: &str, findings: Vec<(TestStatus, String)>, cap: usize) -> Self {
+    /// finding, and at most `cap` detail lines are kept, failures first,
+    /// followed by "N more" when some were dropped. When the line fails, the
+    /// kept warnings say so, so a reader can tell which lines failed it.
+    pub fn from_findings(name: &str, mut findings: Vec<(TestStatus, String)>, cap: usize) -> Self {
         let status = findings
             .iter()
             .fold(TestStatus::Passed, |acc, (status, _)| worse(acc, *status));
         let assertions = 1 + findings.len();
-        let details = cap_details(findings.into_iter().map(|(_, text)| text).collect(), cap);
+        findings.sort_by_key(|(status, _)| severity_rank(*status));
+        let failed = status == TestStatus::Failed;
+        let details = cap_details(
+            findings
+                .into_iter()
+                .map(|(status, text)| {
+                    if failed && status == TestStatus::Warning {
+                        format!("warning: {text}")
+                    } else {
+                        text
+                    }
+                })
+                .collect(),
+            cap,
+        );
         Self {
             name: name.into(),
             subtest: true,
@@ -55,6 +70,15 @@ impl Line {
             details,
             assertions,
         }
+    }
+}
+
+fn severity_rank(status: TestStatus) -> u8 {
+    match status {
+        TestStatus::Failed => 0,
+        TestStatus::Warning => 1,
+        TestStatus::Passed => 2,
+        TestStatus::Skipped => 3,
     }
 }
 
@@ -78,9 +102,20 @@ pub struct Job {
     pub run: JobRun,
 }
 
+/// One test type. Adding one is a file with this trait, an entry in
+/// [`validators`], and a documentation page; the type list, the starter file
+/// `tests init type` writes, and its `pcbcraft.yaml` groups come from here.
 pub trait ValidatorInterface: Sync {
     fn type_name(&self) -> &'static str;
     fn schema(&self) -> Value;
+    /// The `spec` `tests init type` writes. It must pass [`Self::schema`].
+    fn scaffold(&self, project: &str) -> Value {
+        json!({ "project": project })
+    }
+    /// The `tests.groups` in `pcbcraft.yaml` a new file of this type joins.
+    fn groups(&self) -> &'static [&'static str] {
+        &["quick"]
+    }
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>>;
 }
 
@@ -163,4 +198,22 @@ pub fn find(type_name: &str) -> Option<&'static dyn ValidatorInterface> {
         .iter()
         .copied()
         .find(|validator| validator.type_name() == type_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_is_kept_when_warnings_fill_the_cap() {
+        let mut findings: Vec<(TestStatus, String)> = (0..5)
+            .map(|index| (TestStatus::Warning, format!("via {index} far from ground")))
+            .collect();
+        findings.push((TestStatus::Failed, "clock via far from ground".into()));
+        let line = Line::from_findings("return-path", findings, 3);
+        assert_eq!(line.status, TestStatus::Failed);
+        assert_eq!(line.details[0], "clock via far from ground");
+        assert_eq!(line.details[1], "warning: via 0 far from ground");
+        assert_eq!(line.details.last().unwrap(), "3 more");
+    }
 }

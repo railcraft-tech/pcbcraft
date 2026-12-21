@@ -178,6 +178,10 @@ fn footprint(
         footprints.push(FootprintName {
             reference: reference.clone(),
             name: name.to_string(),
+            value: property(expr, "Value").unwrap_or_default(),
+            at,
+            rotation: rot,
+            back: child_atom(expr, "layer") == Some("B.Cu"),
         });
     }
     let mut yard: Vec<YardSeg> = Vec::new();

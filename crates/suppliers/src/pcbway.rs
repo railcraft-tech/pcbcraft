@@ -1,6 +1,7 @@
 use anyhow::{bail, Result};
 use pcbcraft_domain::parts::{PartRecord, PcbwayQuery, Supplier, SupplierCatalog};
 
+#[derive(Default)]
 pub struct PcbwayCatalog;
 
 impl SupplierCatalog for PcbwayCatalog {

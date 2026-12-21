@@ -1,21 +1,16 @@
-use std::io::Write;
+use std::io::{Cursor, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
-pub fn zip_dir(dir: &Path, destination: &Path) -> Result<()> {
-    if let Some(parent) = destination.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-    let file = std::fs::File::create(destination)
-        .with_context(|| format!("cannot create {}", destination.display()))?;
-    let mut zip = ZipWriter::new(file);
+/// The files directly inside `dir`, sorted by name, as one deflated zip.
+pub fn zip_bytes(dir: &Path) -> Result<Vec<u8>> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let mut paths = std::fs::read_dir(dir)?
+    let mut paths = std::fs::read_dir(dir)
+        .with_context(|| format!("cannot read {}", dir.display()))?
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
         .filter(|path| path.is_file())
@@ -29,6 +24,5 @@ pub fn zip_dir(dir: &Path, destination: &Path) -> Result<()> {
         zip.start_file(&name, options)?;
         zip.write_all(&std::fs::read(&path)?)?;
     }
-    zip.finish()?;
-    Ok(())
+    Ok(zip.finish()?.into_inner())
 }

@@ -18,22 +18,22 @@ use super::args::{
     BoardProfile, BoardSetupArgs, NetClassAddArgs, NetClassListArgs, NetClassRemoveArgs,
     OutputFormat,
 };
-use super::output::{place, CommandOutput};
+use super::output::{place, Outcome};
 
-pub fn show(cwd: &Path, input: Option<&Path>) -> CommandOutput {
+pub fn show(cwd: &Path, input: Option<&Path>) -> Outcome {
     match show_result(cwd, input) {
-        Ok(text) => CommandOutput::text(text),
-        Err(err) => CommandOutput::error(1, format!("{err:#}\n")),
+        Ok(text) => Outcome::text(text),
+        Err(err) => Outcome::error(1, format!("{err:#}\n")),
     }
 }
 
-pub fn setup(cwd: &Path, args: &BoardSetupArgs) -> CommandOutput {
+pub fn setup(cwd: &Path, args: &BoardSetupArgs) -> Outcome {
     match setup_result(cwd, args) {
-        Ok(text) => CommandOutput::text(text),
+        Ok(text) => Outcome::text(text),
         Err(err) => {
             let message = format!("{err:#}\n");
             let code = if is_profile_error(&err) { 2 } else { 1 };
-            CommandOutput::error(code, message)
+            Outcome::error(code, message)
         }
     }
 }
@@ -97,27 +97,27 @@ fn project_and_board(
     Ok((pro, board))
 }
 
-pub fn net_classes_list(cwd: &Path, args: &NetClassListArgs) -> CommandOutput {
+pub fn net_classes_list(cwd: &Path, args: &NetClassListArgs) -> Outcome {
     let result = (|| {
         let (pro, _) = project_and_board(cwd, args.input.as_deref())?;
         let table = net_classes::list(&KicadNetClasses, &pro)?;
-        Ok(match args.format {
-            OutputFormat::Json => format!("{}\n", serde_json::to_string_pretty(&table)?),
-            _ => render_classes(&table),
-        })
+        match args.format {
+            OutputFormat::Json => Outcome::serialized(&table),
+            _ => Ok(Outcome::text(render_classes(&table))),
+        }
     })();
-    finish(result, 1)
+    result.unwrap_or_else(|err| Outcome::error(1, format!("{err:#}\n")))
 }
 
-pub fn net_classes_add(cwd: &Path, args: &NetClassAddArgs) -> CommandOutput {
+pub fn net_classes_add(cwd: &Path, args: &NetClassAddArgs) -> Outcome {
     let class = match class_from_args(args) {
         Ok(class) => class,
-        Err(err) => return CommandOutput::error(2, format!("{err:#}\n")),
+        Err(err) => return Outcome::error(2, format!("{err:#}\n")),
     };
     let result = (|| {
-        let (pro, _) = project_and_board(cwd, args.input.as_deref())?;
+        let (pro, board) = project_and_board(cwd, args.input.as_deref())?;
         let report = net_classes::add(&KicadNetClasses, &pro, &class, &args.pattern, args.replace)?;
-        Ok(match report {
+        let text = match report {
             AddReport::Added { class, patterns } => {
                 let mut line = format!("added {}", class.name);
                 for (field, value) in class.lengths() {
@@ -147,14 +147,15 @@ pub fn net_classes_add(cwd: &Path, args: &NetClassAddArgs) -> CommandOutput {
                 text
             }
             AddReport::Unchanged(name) => format!("{name} already has these values\n"),
-        })
+        };
+        Ok(text + open_note(&board).as_str())
     })();
     finish(result, 1)
 }
 
-pub fn net_classes_remove(cwd: &Path, args: &NetClassRemoveArgs) -> CommandOutput {
+pub fn net_classes_remove(cwd: &Path, args: &NetClassRemoveArgs) -> Outcome {
     let result = (|| {
-        let (pro, _) = project_and_board(cwd, args.input.as_deref())?;
+        let (pro, board) = project_and_board(cwd, args.input.as_deref())?;
         let report = net_classes::remove(&KicadNetClasses, &pro, &args.name, args.force)?;
         let mut text = format!("removed {}\n", report.name);
         for reference in &report.references {
@@ -165,9 +166,18 @@ pub fn net_classes_remove(cwd: &Path, args: &NetClassRemoveArgs) -> CommandOutpu
                 reference.class
             ));
         }
-        Ok(text)
+        Ok(text + open_note(&board).as_str())
     })();
     finish(result, 1)
+}
+
+/// A line saying KiCad has the project open, whose next save would undo this.
+fn open_note(board: &std::path::Path) -> String {
+    if pcbcraft_kicad::board_setup::open_in_kicad(board) {
+        "KiCad has this project open: close it without saving and open it again, or its next save puts the old net classes back\n".into()
+    } else {
+        String::new()
+    }
 }
 
 fn pattern_lines(class: &str, patterns: &[String]) -> String {
@@ -177,10 +187,10 @@ fn pattern_lines(class: &str, patterns: &[String]) -> String {
         .collect()
 }
 
-fn finish(result: Result<String>, code: i32) -> CommandOutput {
+fn finish(result: Result<String>, code: i32) -> Outcome {
     match result {
-        Ok(text) => CommandOutput::text(text),
-        Err(err) => CommandOutput::error(code, format!("{err:#}\n")),
+        Ok(text) => Outcome::text(text),
+        Err(err) => Outcome::error(code, format!("{err:#}\n")),
     }
 }
 

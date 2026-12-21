@@ -20,7 +20,8 @@ pub fn agent() -> &'static ureq::Agent {
     AGENT.get_or_init(|| ureq::AgentBuilder::new().build())
 }
 
-/// Sends a request, retrying a few times with backoff on HTTP 429 and 5xx.
+/// Sends a request, retrying a few times with backoff on HTTP 429 and 5xx,
+/// and on a transport failure such as a timeout or a reset connection.
 /// `request` builds a fresh request per attempt; `body` is sent as the payload.
 pub fn send_with_retry(
     request: impl Fn() -> ureq::Request,
@@ -42,6 +43,11 @@ pub fn send_with_retry(
                     Some(delay) => std::thread::sleep(delay),
                     None => return Err(Box::new(ureq::Error::Status(code, response))),
                 }
+            }
+            Err(ureq::Error::Transport(_)) if attempt < ATTEMPTS => {
+                std::thread::sleep(Duration::from_millis(
+                    500 * 2u64.pow(attempt.saturating_sub(1).min(4)),
+                ));
             }
             other => return other.map_err(Box::new),
         }

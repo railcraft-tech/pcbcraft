@@ -83,7 +83,7 @@ impl<'a> Copper<'a> {
                     continue;
                 }
                 let (distance, at) = edges.gap(self.items[zone], shape);
-                if distance > SEARCH {
+                if distance > SEARCH || self.filled(zone, index, distance, at) {
                     continue;
                 }
                 hits.push(hit(self.items[zone], shape, distance, at));
@@ -91,6 +91,25 @@ impl<'a> Copper<'a> {
         }
         hits.retain(|hit| hit.distance >= CONTACT || !hit.same_net);
         hits
+    }
+
+    /// Whether the gap between two shapes of one net is not there on the board,
+    /// because a third shape of that net covers its middle: two tracks that
+    /// meet through a short piece between them, or that lie in a pour.
+    fn filled(&self, left: usize, right: usize, distance: f64, at: Point) -> bool {
+        let a = self.items[left];
+        if distance < CONTACT || a.net.is_none() || a.net != self.items[right].net {
+            return false;
+        }
+        let here = segment_window(at, at);
+        self.grid.near(here, 0.0).into_iter().any(|index| {
+            let shape = self.items[index];
+            index != left
+                && index != right
+                && shape.net == a.net
+                && shape.layer == a.layer
+                && contains(&shape.occupied, at)
+        })
     }
 
     fn consider(&self, left: usize, right: usize, hits: &mut Vec<Hit>) {
@@ -103,7 +122,7 @@ impl<'a> Copper<'a> {
             return;
         }
         let gap = filled_separation(&a.occupied, &b.occupied);
-        if gap.distance > SEARCH {
+        if gap.distance > SEARCH || self.filled(left, right, gap.distance, gap.at) {
             return;
         }
         hits.push(hit(a, b, gap.distance, gap.at));

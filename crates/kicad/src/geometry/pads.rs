@@ -76,24 +76,18 @@ pub(super) fn pad_shapes(
 ) -> Result<Vec<Shape>> {
     let number = atom_at(expr, 1).unwrap_or("").to_string();
     let form = pad_form(atom_at(expr, 2).unwrap_or(""));
-    let kind = atom_at(expr, 3).unwrap_or("");
     let (pad_at, pad_rot) = at_pair(child(expr, "at")).unwrap_or((Point::new(0.0, 0.0), 0.0));
-    let (width, height) = size_of(expr).unwrap_or((0.0, 0.0));
+    let pad_rot = -(pad_rot - place.rot);
     let who = format!(
         "pad {number} of {} (footprint \"{footprint_name}\")",
         reference.as_deref().unwrap_or("an unnamed footprint")
     );
-    let locals = pad_outlines(expr, kind, width, height, &who)?;
-    let offset = shape_offset(expr);
-    // The pad angle in the file is absolute and already includes the footprint
-    // rotation, which `place` applies again, so only the difference goes here.
-    let pad_rot = -(pad_rot - place.rot);
+    let copper_outlines = placed_copper(expr, place, &who)?;
     let mut shapes = Vec::new();
     let net = net_of(expr, nets);
     let layers = listed_copper(&layer_tokens(expr), copper);
     let expansion = child_number(expr, "solder_mask_margin").unwrap_or(board_mask_expansion);
-    for local in locals {
-        let placed = place_pad(translate_outline(local, offset), pad_at, pad_rot, place);
+    for placed in copper_outlines {
         for layer in &layers {
             let mut shape = make_shape(
                 Source::Pad,
@@ -239,7 +233,23 @@ fn place_pad(outline: Outline, at: Point, rot: f64, place: &Place) -> Outline {
     place.map_outline(translated)
 }
 
-/// Pad anchors for the track graph: where a track may end on a pad.
+/// The copper of one pad on the board, one outline per primitive.
+fn placed_copper(expr: &SExpr, place: &Place, who: &str) -> Result<Vec<Outline>> {
+    let kind = atom_at(expr, 3).unwrap_or("");
+    let (pad_at, pad_rot) = at_pair(child(expr, "at")).unwrap_or((Point::new(0.0, 0.0), 0.0));
+    let (width, height) = size_of(expr).unwrap_or((0.0, 0.0));
+    let offset = shape_offset(expr);
+    // The pad angle in the file is absolute and already includes the footprint
+    // rotation, which `place` applies again, so only the difference goes here.
+    let pad_rot = -(pad_rot - place.rot);
+    Ok(pad_outlines(expr, kind, width, height, who)?
+        .into_iter()
+        .map(|local| place_pad(translate_outline(local, offset), pad_at, pad_rot, place))
+        .collect())
+}
+
+/// Pad anchors for the track graph: where a track may end on a pad, and the
+/// copper a track or via may land anywhere on.
 pub(super) fn footprint_pads(
     expr: &SExpr,
     copper: &[String],
@@ -268,12 +278,16 @@ pub(super) fn footprint_pads(
         let Some(net) = net_of(item, nets) else {
             continue;
         };
+        let number = atom_at(item, 1).unwrap_or("").to_string();
+        // A pad whose shape cannot be read still joins at its centre.
+        let outlines = placed_copper(item, &place, &number).unwrap_or_default();
         pads.push(PadAt {
             net,
             reference: reference.clone(),
-            number: atom_at(item, 1).unwrap_or("").to_string(),
+            number,
             at: place.map_point(local),
             layers,
+            outlines,
         });
     }
     pads

@@ -7,6 +7,7 @@ pub mod config;
 pub mod export;
 pub mod geometry;
 pub mod net;
+pub mod overlay;
 pub mod parts;
 pub mod ports;
 pub mod validate;

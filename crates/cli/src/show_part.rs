@@ -3,23 +3,17 @@
 use pcbcraft_domain::parts::PartRecord;
 use serde_json::{json, Value};
 
-pub fn render(records: &[PartRecord]) -> anyhow::Result<String> {
-    let value = match records {
+/// One card as an object, or several as an array.
+pub fn cards_json(records: &[PartRecord]) -> Value {
+    match records {
         [one] => record_json(one),
-        many => Value::Array(many.iter().map(record_json).collect()),
-    };
-    pretty(&value)
+        many => list_json(many),
+    }
 }
 
 /// Search results are always an array, including when one part matched.
-pub fn render_list(records: &[PartRecord]) -> anyhow::Result<String> {
-    pretty(&Value::Array(records.iter().map(record_json).collect()))
-}
-
-fn pretty(value: &Value) -> anyhow::Result<String> {
-    let mut text = serde_json::to_string_pretty(value)?;
-    text.push('\n');
-    Ok(text)
+pub fn list_json(records: &[PartRecord]) -> Value {
+    Value::Array(records.iter().map(record_json).collect())
 }
 
 fn record_json(record: &PartRecord) -> Value {
@@ -50,7 +44,7 @@ mod tests {
 
     #[test]
     fn one_card_is_a_json_object_with_every_parameter() {
-        let text = render(&[PartRecord {
+        let value = cards_json(&[PartRecord {
             supplier: Supplier::Lcsc,
             part_id: "C123".into(),
             mpn: "RC0603".into(),
@@ -74,9 +68,7 @@ mod tests {
                     si: None,
                 },
             ],
-        }])
-        .unwrap();
-        let value: Value = serde_json::from_str(&text).unwrap();
+        }]);
         assert_eq!(value["supplier"], "lcsc");
         assert_eq!(value["part"], "C123");
         assert_eq!(value["parameters"][0]["name"], "Resistance");

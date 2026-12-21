@@ -674,3 +674,28 @@ fn a_trapezoid_pad_error_names_the_footprint_and_the_pad() {
         "{err}"
     );
 }
+
+#[test]
+fn a_bezier_is_drawn_as_lines_on_silk_and_closes_an_outline() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_curve (pts (xy 1 1) (xy 2 1) (xy 3 2) (xy 4 2)) (stroke (width 0.1)) (layer "F.SilkS"))
+          (gr_line (start 0 0) (end 20 0) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_curve (pts (xy 20 0) (xy 30 5) (xy 30 15) (xy 20 20)) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_line (start 20 20) (end 0 20) (stroke (width 0.05)) (layer "Edge.Cuts"))
+          (gr_line (start 0 20) (end 0 0) (stroke (width 0.05)) (layer "Edge.Cuts")))"#,
+        0.5,
+    );
+    let silk: Vec<_> = board
+        .shapes
+        .iter()
+        .filter(|shape| shape.layer == "F.SilkS")
+        .collect();
+    assert_eq!(silk.len(), 24);
+    let edges = of(&board, Source::Edge);
+    assert_eq!(edges.len(), 1);
+    assert!(edges[0].inward);
+    // Inside the bulge of the curve, and well outside it.
+    assert!(!blocked(&board, 25.0, 10.0));
+    assert!(blocked(&board, 29.0, 10.0));
+}

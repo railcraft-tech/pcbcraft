@@ -14,7 +14,7 @@ use pcbcraft_domain::geometry::{
 
 const MAGIC: &[u8; 4] = b"PCBG";
 /// Bump when the layout below changes.
-const FORMAT: u8 = 1;
+const FORMAT: u8 = 2;
 
 const SOURCES: [Source; 9] = [
     Source::Track,
@@ -48,6 +48,11 @@ pub fn encode(board: &BoardGeometry) -> Vec<u8> {
     for footprint in &board.footprints {
         writer.string(&footprint.reference);
         writer.string(&footprint.name);
+        writer.string(&footprint.value);
+        writer.f64(footprint.at.x);
+        writer.f64(footprint.at.y);
+        writer.f64(footprint.rotation);
+        writer.u8(u8::from(footprint.back));
     }
     writer.varint(board.shapes.len() as u64);
     for shape in &board.shapes {
@@ -62,10 +67,14 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
     let copper_layers = reader.list(1, |reader| reader.string())?;
     let outer_copper_mm = reader.opt_f64()?;
     let inner_copper_mm = reader.opt_f64()?;
-    let footprints = reader.list(2, |reader| {
+    let footprints = reader.list(28, |reader| {
         Some(FootprintName {
             reference: reader.string()?,
             name: reader.string()?,
+            value: reader.string()?,
+            at: Point::new(reader.f64()?, reader.f64()?),
+            rotation: reader.f64()?,
+            back: reader.u8()? != 0,
         })
     })?;
     let shapes = reader.list(30, |reader| reader.shape())?;

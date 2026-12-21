@@ -51,7 +51,8 @@ fn load_from_disk(
     let record = hash_record(&hash, stamp.as_deref());
     if matches!(&stored, Some((seen, _)) if *seen == hash) {
         if let Some(geometry) = read_cache(&cache_path)? {
-            write_new(&hash_path, record.as_bytes())?;
+            // Only the stamp is refreshed; without it the next call hashes again.
+            let _ = write_new(&hash_path, record.as_bytes());
             return Ok(geometry);
         }
     }
@@ -59,7 +60,9 @@ fn load_from_disk(
         .with_context(|| format!("cannot read {}", board_path.display()))?;
     let mut geometry = parse_board(&text)?;
     apply_clearance(&mut geometry, rules);
-    write_cache(&cache_path, &hash_path, &record, &geometry)?;
+    // The cache only saves time. A read-only checkout or a full disk must not
+    // fail a query whose board was parsed.
+    let _ = write_cache(&cache_path, &hash_path, &record, &geometry);
     Ok(geometry)
 }
 
@@ -161,14 +164,14 @@ fn temp_beside(path: &Path) -> PathBuf {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "geometry".into());
-    path.with_file_name(format!(".{name}.{}.tmp", std::process::id()))
+    path.with_file_name(format!(".{name}.{}.tmp", crate::scratch::unique_suffix()))
 }
 
 /// Bump when the parser or the stored shape changes, so old caches are rebuilt.
 /// 4: pads resolve their net through the board's net table, so every cache
 /// written before that holds net numbers and the wrong netclass clearance.
 /// 5: rotated rectangles, multi-layer keepouts, drill offsets and other parser fixes.
-const CACHE_VERSION: u32 = 5;
+const CACHE_VERSION: u32 = 6;
 
 fn rules_digest(rules: &ClearanceRules) -> String {
     let mut hasher = Sha256::new();

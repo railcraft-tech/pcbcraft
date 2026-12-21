@@ -2,15 +2,18 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 use pcbcraft_domain::net::NetGraph;
-use pcbcraft_domain::parts::{PartRecord, Supplier, SupplierCatalog};
+use pcbcraft_domain::parts::{Supplier, SupplierCatalog};
 
 use crate::ports::{ComponentStore, Usage};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncStats {
     pub fetched: usize,
     pub kept: usize,
     pub used: usize,
+    /// Part numbers that could not be fetched, with the reason. The others
+    /// are stored anyway, so one bad number does not lose the rest.
+    pub failed: Vec<(Supplier, String, String)>,
 }
 
 pub fn usages_from_graph(graph: &NetGraph) -> Vec<Usage> {
@@ -49,6 +52,7 @@ where
     let mut fetched = Vec::new();
     let mut fetched_count = 0;
     let mut kept = 0;
+    let mut failed = Vec::new();
     for supplier in [Supplier::Lcsc, Supplier::Pcbway] {
         let ids: Vec<String> = usage
             .iter()
@@ -64,24 +68,31 @@ where
         if need.is_empty() {
             continue;
         }
-        let records = match supplier {
-            Supplier::Lcsc => lcsc.fetch(&need)?,
-            Supplier::Pcbway => pcbway.fetch(&need)?,
-        };
-        fetched_count += records.len();
-        fetched.extend(records);
+        let mut need = need;
+        need.sort();
+        for id in need {
+            let one = [id.clone()];
+            let answer = match supplier {
+                Supplier::Lcsc => lcsc.fetch(&one),
+                Supplier::Pcbway => pcbway.fetch(&one),
+            };
+            match answer {
+                Ok(records) if !records.is_empty() => {
+                    fetched_count += records.len();
+                    fetched.extend(records);
+                }
+                Ok(_) => failed.push((supplier, id, "not in the catalog".into())),
+                Err(err) => failed.push((supplier, id, format!("{err:#}"))),
+            }
+        }
     }
     store.replace(usage, &fetched, true)?;
     Ok(SyncStats {
         fetched: fetched_count,
         kept,
         used: usage.len(),
+        failed,
     })
-}
-
-#[allow(dead_code)]
-fn touch(record: &PartRecord) -> &str {
-    record.part_id.as_str()
 }
 
 #[cfg(test)]
@@ -198,5 +209,35 @@ mod tests {
         sync_components(&usage, &store, &lcsc, &Pcbway, false).unwrap();
         assert_eq!(*lcsc.calls.borrow(), 1);
         assert_eq!(store.saved.borrow()[0].parameters[0].name, "Resistance");
+    }
+
+    #[test]
+    fn a_number_the_catalog_lacks_does_not_lose_the_others() {
+        let store = FakeStore {
+            ids: RefCell::new(Vec::new()),
+            saved: RefCell::new(Vec::new()),
+        };
+        let lcsc = Lcsc {
+            calls: RefCell::new(0),
+        };
+        let usage = vec![
+            Usage {
+                reference: "R1".into(),
+                supplier: Supplier::Lcsc,
+                part_id: "C1".into(),
+            },
+            Usage {
+                reference: "U1".into(),
+                supplier: Supplier::Pcbway,
+                part_id: "PW9".into(),
+            },
+        ];
+        let stats = sync_components(&usage, &store, &lcsc, &Pcbway, false).unwrap();
+        assert_eq!(stats.fetched, 1);
+        assert_eq!(store.saved.borrow().len(), 1);
+        assert_eq!(
+            stats.failed,
+            vec![(Supplier::Pcbway, "PW9".into(), "not in the catalog".into())]
+        );
     }
 }

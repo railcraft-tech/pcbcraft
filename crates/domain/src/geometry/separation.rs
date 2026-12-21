@@ -14,16 +14,34 @@ pub struct Separation {
     pub at: Point,
 }
 
+/// Gap between two filled outlines; 0 when they touch, cross, or one holds
+/// the other. When one holds the other, `at` is the middle of the inner one,
+/// so a via inside a courtyard is reported where the via is.
 pub fn filled_separation(a: &Outline, b: &Outline) -> Separation {
     // `boundary_gap` is symmetric and, for two paths, the costly part. Measure once.
     let gap = boundary_gap(a, b);
-    if contains_other(a, b, gap.distance) || contains_other(b, a, gap.distance) {
-        return Separation {
+    let inner = if contains_other(a, b, gap.distance) {
+        Some(b)
+    } else if contains_other(b, a, gap.distance) {
+        Some(a)
+    } else {
+        None
+    };
+    match inner {
+        Some(inner) => Separation {
             distance: 0.0,
-            at: anchor(a),
-        };
+            at: middle(inner),
+        },
+        None => gap,
     }
-    gap
+}
+
+fn middle(outline: &Outline) -> Point {
+    let window = super::outline_window(outline);
+    Point::new(
+        (window.x_min + window.x_max) / 2.0,
+        (window.y_min + window.y_max) / 2.0,
+    )
 }
 
 /// Straight edges stay exact. Arcs become chords within 0.01 mm of the curve.
@@ -50,7 +68,7 @@ pub fn boundary_segments(outline: &Outline) -> Vec<(Point, Point)> {
                     Curve::Line { to } => out.push((cursor, *to)),
                     Curve::Arc { to, mid } => {
                         if let Some((center, radius)) = circle_through(cursor, *mid, *to) {
-                            let sweep = signed_sweep_public(cursor, *mid, *to, center);
+                            let sweep = super::signed_sweep(cursor, *mid, *to, center);
                             let step = 0.01_f64.max(radius.abs() * 0.05);
                             let count = (sweep.abs() * radius / step).ceil().max(1.0) as usize;
                             let mut previous = cursor;
@@ -77,10 +95,6 @@ pub fn boundary_segments(outline: &Outline) -> Vec<(Point, Point)> {
             out
         }
     }
-}
-
-fn signed_sweep_public(start: Point, mid: Point, end: Point, center: Point) -> f64 {
-    super::signed_sweep(start, mid, end, center)
 }
 
 /// Shortest distance one outline must move to stop overlapping the other.
@@ -529,11 +543,6 @@ fn anchor(outline: &Outline) -> Point {
     }
 }
 
-#[allow(dead_code)]
-fn _angle(point: Point) -> f64 {
-    angle_of(point)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -838,10 +847,16 @@ mod tests {
             let contained = |outer: &Outline, inner: &Outline| {
                 contains_other(outer, inner, boundary_gap(outer, inner).distance)
             };
-            if contained(a, b) || contained(b, a) {
+            if contained(a, b) {
                 return Separation {
                     distance: 0.0,
-                    at: anchor(a),
+                    at: middle(b),
+                };
+            }
+            if contained(b, a) {
+                return Separation {
+                    distance: 0.0,
+                    at: middle(a),
                 };
             }
             boundary_gap(a, b)

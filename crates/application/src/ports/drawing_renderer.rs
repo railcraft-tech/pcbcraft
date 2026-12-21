@@ -1,19 +1,12 @@
-use std::path::Path;
-
 use pcbcraft_domain::drawing::{BoardGeometry, Page};
 
+/// Places a drawing page on PDF. Both methods return the PDF bytes.
 pub trait DrawingRenderer {
-    fn render_mechanical(
-        &self,
-        page: &Page,
-        geometry: &BoardGeometry,
-        output: &Path,
-    ) -> anyhow::Result<()>;
+    fn render_mechanical(&self, page: &Page, geometry: &BoardGeometry) -> anyhow::Result<Vec<u8>>;
 
     fn render_color(
         &self,
         page: &Page,
         svgs: &[(pcbcraft_domain::drawing::Side, String)],
-        output: &Path,
-    ) -> anyhow::Result<()>;
+    ) -> anyhow::Result<Vec<u8>>;
 }

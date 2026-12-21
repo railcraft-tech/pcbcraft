@@ -49,6 +49,7 @@ pub(super) fn via_at(
         net: net_of(expr, nets).unwrap_or_default(),
         at,
         layers,
+        size: child_number(expr, "size").unwrap_or(0.0),
     })
 }
 

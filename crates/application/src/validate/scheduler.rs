@@ -82,31 +82,20 @@ pub fn order(mut tests: Vec<LoadedTest>) -> Vec<LoadedTest> {
     tests
 }
 
+/// Every test type, in the order a run prints them.
 pub fn known_types() -> &'static [&'static str] {
-    KNOWN_TYPES
+    use std::sync::OnceLock;
+    static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        super::validator::validators()
+            .iter()
+            .map(|validator| validator.type_name())
+            .collect()
+    })
 }
 
-const KNOWN_TYPES: &[&str] = &[
-    "ERCValidator",
-    "DRCValidator",
-    "JLCPCBDFM",
-    "RoutingAngles",
-    "Attributes",
-    "Enumeration",
-    "NetNames",
-    "PartAvailability",
-    "CatalogValue",
-    "ResistorPower",
-    "VoltageRating",
-    "Divider",
-    "TimeConstant",
-    "ParallelPassives",
-    "SeriesPassives",
-    "EMCValidator",
-];
-
 fn type_rank(type_name: &str) -> u8 {
-    KNOWN_TYPES
+    known_types()
         .iter()
         .position(|name| *name == type_name)
         .map(|index| index as u8)
@@ -154,18 +143,25 @@ pub fn run_tests_skipping(
             printer.separator();
         }
         let validator = super::validator::find(&group).expect("schema checked");
-        let mut jobs = Vec::new();
+        // Most validators do their work in `run` and hand back finished
+        // lines, so that time is counted on the first line of the file.
+        let mut jobs: Vec<(super::validator::Job, Duration)> = Vec::new();
         for test in &tests[index..end] {
-            match validator.run(&test.name, &test.spec, ctx) {
-                Ok(batch) => jobs.extend(batch),
-                Err(err) => jobs.push(failed_job(&test.name, err.to_string())),
+            let prepared = Instant::now();
+            let batch = match validator.run(&test.name, &test.spec, ctx) {
+                Ok(batch) => batch,
+                Err(err) => vec![failed_job(&test.name, format!("{err:#}"))],
+            };
+            let mut spent = prepared.elapsed();
+            for job in batch {
+                jobs.push((job, std::mem::take(&mut spent)));
             }
         }
         printer.suite(&SuiteHeader {
             name: group.clone(),
             count: jobs.len(),
         });
-        for job in jobs {
+        for (job, prepared) in jobs {
             let label = job.label.clone();
             let subtest = job.subtest;
             if skips.would_match(&group, &label, subtest) {
@@ -182,11 +178,11 @@ pub fn run_tests_skipping(
             match (job.run)(ctx) {
                 Ok(line) => {
                     let mut item = finished_line(&group, line);
-                    item.line.duration = started.elapsed();
+                    item.line.duration = prepared + started.elapsed();
                     record(item, printer, &mut totals, &mut skips);
                 }
                 Err(err) => record(
-                    finished_line(&group, failed_line(&label, subtest, err.to_string())),
+                    finished_line(&group, failed_line(&label, subtest, format!("{err:#}"))),
                     printer,
                     &mut totals,
                     &mut skips,
@@ -320,7 +316,7 @@ mod tests {
     use pcbcraft_domain::drawing::Side;
     use pcbcraft_domain::net::NetGraph;
     use pcbcraft_domain::parts::{PartRecord, Supplier};
-    use pcbcraft_domain::validate::{Design, Violation};
+    use pcbcraft_domain::validate::Violation;
     use std::cell::RefCell;
     use std::path::Path;
     use std::rc::Rc;
@@ -446,9 +442,6 @@ mod tests {
             self.log.borrow_mut().push("drc".into());
             Ok(Vec::new())
         }
-        fn design(&self, _: &Path) -> Result<Design> {
-            Ok(Design::default())
-        }
     }
 
     struct MemoryPrinter {
@@ -466,6 +459,18 @@ mod tests {
         fn test_line(&mut self, _: &TestLine) {}
         fn separator(&mut self) {}
         fn summary(&mut self, _: &crate::ports::RunSummary) {}
+    }
+
+    #[test]
+    fn every_starter_file_passes_its_own_schema() {
+        for validator in super::super::validator::validators() {
+            let spec = validator.scaffold("board.kicad_pro");
+            let schema = JsonValidator::options()
+                .with_draft(Draft::Draft7)
+                .build(&validator.schema())
+                .unwrap();
+            assert!(schema.is_valid(&spec), "{}: {spec}", validator.type_name());
+        }
     }
 
     #[test]

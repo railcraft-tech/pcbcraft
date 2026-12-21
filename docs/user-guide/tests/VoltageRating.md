@@ -23,3 +23,5 @@ Run `pcbcraft components sync` first. `DNP` parts are skipped.
 ```
 
 The line starts with the reference, so a skip is `VoltageRating.C21`. No rated part between the declared rails fails the file.
+
+A rail that names no net fails as `rail NAME`, with the closest net names: KiCad writes a local net as `/VBAT`, and a rail written `VBAT` would otherwise match nothing.

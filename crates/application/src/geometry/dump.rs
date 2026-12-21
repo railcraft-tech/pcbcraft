@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
 use pcbcraft_domain::geometry::{
-    clip_outline, format_points, sample_outline, union_window, BoardGeometry, Curve, GeometryError,
-    Outline, Shape, Source, Window,
+    clip_outline, format_points, outline_window, sample_outline, union_window, BoardGeometry,
+    Curve, GeometryError, Outline, PathOutline, Point, Shape, Source, Window,
 };
+use pcbcraft_domain::names::unknown;
 use serde_json::{json, Map, Value};
 
 #[derive(Debug, Clone)]
@@ -13,6 +14,8 @@ pub struct DumpOptions {
     pub precision: f64,
     /// Only shapes on these layers. Board outline and drills are always kept.
     pub layers: Option<Vec<String>>,
+    /// Only shapes on these nets. The board outline is always kept.
+    pub nets: Option<Vec<String>>,
 }
 
 impl Default for DumpOptions {
@@ -22,6 +25,7 @@ impl Default for DumpOptions {
             detailed: false,
             precision: 0.01,
             layers: None,
+            nets: None,
         }
     }
 }
@@ -50,14 +54,53 @@ pub fn dump_view<'a>(
     if options.detailed && !(options.precision > 0.0 && options.precision.is_finite()) {
         return Err(GeometryError::BadPrecision);
     }
+    check_filters(board, options)?;
     let mut shapes = selected(board, window, options.all);
     if let Some(layers) = &options.layers {
         shapes.retain(|shape| {
             matches!(shape.source, Source::Edge | Source::Hole) || layers.contains(&shape.layer)
         });
     }
+    if let Some(nets) = &options.nets {
+        shapes.retain(|shape| {
+            shape.source == Source::Edge || shape.net.as_ref().is_some_and(|net| nets.contains(net))
+        });
+    }
     let window = window.unwrap_or_else(|| union_window(&shapes));
     Ok(DumpView { window, shapes })
+}
+
+/// A `layer` or `net` filter naming something the board does not have would
+/// leave only the outline, which reads as "nothing there". Refuse it instead.
+fn check_filters(board: &BoardGeometry, options: &DumpOptions) -> Result<(), GeometryError> {
+    let unmatched = |kind: &str, wanted: &[String], have: Vec<&str>| {
+        wanted
+            .iter()
+            .find(|name| !have.contains(&name.as_str()))
+            .map(|name| GeometryError::Unknown(unknown(kind, name, &have)))
+    };
+    if let Some(layers) = &options.layers {
+        let mut have: Vec<&str> = board
+            .shapes
+            .iter()
+            .map(|shape| shape.layer.as_str())
+            .collect();
+        have.extend(board.copper_layers.iter().map(String::as_str));
+        if let Some(err) = unmatched("layer", layers, have) {
+            return Err(err);
+        }
+    }
+    if let Some(nets) = &options.nets {
+        let have: Vec<&str> = board
+            .shapes
+            .iter()
+            .filter_map(|shape| shape.net.as_deref())
+            .collect();
+        if let Some(err) = unmatched("net with copper", nets, have) {
+            return Err(err);
+        }
+    }
+    Ok(())
 }
 
 pub fn dump_json(
@@ -138,13 +181,16 @@ pub fn view_json(view: &DumpView<'_>, options: &DumpOptions) -> Result<Value, Ge
     }))
 }
 
+/// Shapes that show in `window`. The board outline is always kept: it blocks
+/// everything outside it, so a window wholly off the board still meets it.
 pub(crate) fn selected(board: &BoardGeometry, window: Option<Window>, all: bool) -> Vec<&Shape> {
     board
         .shapes
         .iter()
         .enumerate()
         .filter(|(index, shape)| {
-            (all || shape.blocks) && window.is_none_or(|window| board.shape_meets(*index, window))
+            (all || shape.blocks)
+                && window.is_none_or(|window| shape.inward || board.shape_meets(*index, window))
         })
         .map(|(_, shape)| shape)
         .collect()
@@ -220,6 +266,71 @@ fn outline_json(outline: &Outline, options: &DumpOptions) -> Result<Value, Geome
     Ok(value)
 }
 
+/// The outline that [`outline_json`] printed: `circle` or `filled`. `points`
+/// is ignored, because the segments are exact.
+pub fn outline_from_json(value: &Value) -> Result<Outline, GeometryError> {
+    let bad = |text: &str| GeometryError::BadOutline(text.to_string());
+    match value["kind"].as_str() {
+        Some("circle") => Ok(Outline::Circle {
+            // `centre` is how marks spell it; both are read.
+            center: point_from_json(if value.get("center").is_some() {
+                &value["center"]
+            } else {
+                &value["centre"]
+            })?,
+            radius: value["radius"]
+                .as_f64()
+                .ok_or_else(|| bad("a circle needs a radius"))?,
+        }),
+        Some("filled") => {
+            let segments = value["segments"]
+                .as_array()
+                .ok_or_else(|| bad("a filled outline needs segments"))?
+                .iter()
+                .map(|segment| {
+                    let to = point_from_json(&segment["to"])?;
+                    match segment["kind"].as_str() {
+                        Some("line") => Ok(Curve::Line { to }),
+                        Some("arc") => Ok(Curve::Arc {
+                            to,
+                            mid: point_from_json(&segment["mid"])?,
+                        }),
+                        _ => Err(bad("a segment is a line or an arc")),
+                    }
+                })
+                .collect::<Result<_, _>>()?;
+            Ok(Outline::Path(PathOutline {
+                start: point_from_json(&value["start"])?,
+                segments,
+            }))
+        }
+        _ => Err(bad("kind must be circle or filled")),
+    }
+}
+
+/// `[x, y]` in millimetres, as the dump prints points.
+/// A point as the dump prints it, `[x, y]`, or as `is-occupied` and
+/// `get-distance-between` print it, `{"x": …, "y": …}`.
+pub fn point_from_json(value: &Value) -> Result<Point, GeometryError> {
+    let (x, y) = match value {
+        Value::Array(pair) if pair.len() == 2 => (&pair[0], &pair[1]),
+        Value::Object(map) if map.contains_key("x") && map.contains_key("y") => {
+            (&map["x"], &map["y"])
+        }
+        _ => {
+            return Err(GeometryError::BadOutline(
+                "a point is [x, y] or {x, y}".into(),
+            ))
+        }
+    };
+    match (x.as_f64(), y.as_f64()) {
+        (Some(x), Some(y)) => Ok(Point::new(x, y)),
+        _ => Err(GeometryError::BadOutline(
+            "a point is [x, y] numbers".into(),
+        )),
+    }
+}
+
 /// Shapes that belong to one footprint, with a window around their occupied outlines.
 pub fn symbol_view<'a>(
     board: &'a BoardGeometry,
@@ -231,30 +342,111 @@ pub fn symbol_view<'a>(
         .filter(|shape| shape.reference.as_deref() == Some(reference))
         .collect();
     let window = pcbcraft_domain::geometry::occupied_window(&shapes)
-        .ok_or_else(|| GeometryError::NoSymbol(reference.to_string()))?;
+        .ok_or_else(|| board.no_symbol(reference))?;
     Ok((window, shapes))
 }
 
-pub fn find_symbol(board: &BoardGeometry, reference: &str) -> Result<Value, GeometryError> {
+/// One footprint: where it is, how it is turned, which face, its courtyard
+/// box, and a table of its pads. `outlines` adds every shape, as the dump
+/// prints them, under `layers`.
+pub fn find_symbol(
+    board: &BoardGeometry,
+    reference: &str,
+    outlines: bool,
+) -> Result<Value, GeometryError> {
     let (window, shapes) = symbol_view(board, reference)?;
-    let mut layers: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    for shape in shapes {
-        layers
-            .entry(shape.layer.clone())
-            .or_default()
-            .push(shape_json(shape, &DumpOptions::default())?);
-    }
-    Ok(json!({
+    let mut value = json!({
         "unit": "mm",
         "reference": reference,
-        "window": {
-            "xMin": round_mm(window.x_min),
-            "xMax": round_mm(window.x_max),
-            "yMin": round_mm(window.y_min),
-            "yMax": round_mm(window.y_max),
-        },
-        "layers": layers,
-    }))
+        "window": window_json(window),
+    });
+    let object = value.as_object_mut().expect("object");
+    if let Some(footprint) = board
+        .footprints
+        .iter()
+        .find(|footprint| footprint.reference == reference)
+    {
+        object.insert("footprint".into(), json!(footprint.name));
+        object.insert("value".into(), json!(footprint.value));
+        object.insert(
+            "at".into(),
+            json!([round_mm(footprint.at.x), round_mm(footprint.at.y)]),
+        );
+        object.insert("rotation".into(), json!(round_mm(footprint.rotation)));
+        object.insert(
+            "side".into(),
+            json!(if footprint.back { "back" } else { "front" }),
+        );
+    }
+    let yard: Vec<&Shape> = shapes
+        .iter()
+        .copied()
+        .filter(|shape| shape.source == Source::Courtyard)
+        .collect();
+    if let Some(courtyard) = pcbcraft_domain::geometry::occupied_window(&yard) {
+        object.insert("courtyard".into(), window_json(courtyard));
+    }
+    object.insert("pads".into(), Value::Array(pad_table(&shapes)));
+    if outlines {
+        let mut layers: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        for shape in shapes {
+            layers
+                .entry(shape.layer.clone())
+                .or_default()
+                .push(shape_json(shape, &DumpOptions::default())?);
+        }
+        object.insert("layers".into(), json!(layers));
+    }
+    Ok(value)
+}
+
+fn window_json(window: Window) -> Value {
+    json!({
+        "xMin": round_mm(window.x_min),
+        "xMax": round_mm(window.x_max),
+        "yMin": round_mm(window.y_min),
+        "yMax": round_mm(window.y_max),
+    })
+}
+
+/// One row per pad number: its net, copper layers, centre, and size. The
+/// centre and size are of the copper's bounding box.
+fn pad_table(shapes: &[&Shape]) -> Vec<Value> {
+    /// Net, copper layers, and the copper's box of one pad number.
+    type PadRow = (Option<String>, Vec<String>, Window);
+    let mut pads: BTreeMap<(String, String), PadRow> = BTreeMap::new();
+    for shape in shapes.iter().filter(|shape| shape.source == Source::Pad) {
+        let number = shape.pad.clone().unwrap_or_default();
+        let bounds = outline_window(&shape.occupied);
+        // Numbers sort as numbers: 2 before 10.
+        let key = (format!("{:>8}", number), number);
+        let entry = pads
+            .entry(key)
+            .or_insert_with(|| (shape.net.clone(), Vec::new(), bounds));
+        if !entry.1.contains(&shape.layer) {
+            entry.1.push(shape.layer.clone());
+        }
+        entry.2 = Window {
+            x_min: entry.2.x_min.min(bounds.x_min),
+            x_max: entry.2.x_max.max(bounds.x_max),
+            y_min: entry.2.y_min.min(bounds.y_min),
+            y_max: entry.2.y_max.max(bounds.y_max),
+        };
+    }
+    pads.into_iter()
+        .map(|((_, number), (net, layers, bounds))| {
+            json!({
+                "pad": number,
+                "net": net,
+                "layers": layers,
+                "at": [
+                    round_mm((bounds.x_min + bounds.x_max) / 2.0),
+                    round_mm((bounds.y_min + bounds.y_max) / 2.0)
+                ],
+                "size": [round_mm(bounds.x_max - bounds.x_min), round_mm(bounds.y_max - bounds.y_min)],
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -268,10 +460,78 @@ mod tests {
     use crate::geometry::occupied_json;
     use crate::geometry::OccupiedOptions;
 
+    #[test]
+    fn a_net_filter_keeps_that_net_and_the_board_outline() {
+        let board = track_board();
+        let options = DumpOptions {
+            nets: Some(vec!["GND".into()]),
+            ..DumpOptions::default()
+        };
+        let view = dump_view(&board, None, &options).unwrap();
+        assert!(!view.shapes.is_empty());
+        assert!(view
+            .shapes
+            .iter()
+            .all(|shape| shape.source == Source::Edge || shape.net.as_deref() == Some("GND")));
+        let none = DumpOptions {
+            nets: Some(vec!["VBUS".into()]),
+            ..DumpOptions::default()
+        };
+        let err = dump_view(&board, None, &none)
+            .err()
+            .expect("VBUS has no copper");
+        assert!(
+            err.to_string().starts_with("no net with copper 'VBUS'"),
+            "{err}"
+        );
+        let typo = DumpOptions {
+            layers: Some(vec!["F.Cuu".into()]),
+            ..DumpOptions::default()
+        };
+        let err = dump_view(&board, None, &typo).err().expect("no such layer");
+        assert_eq!(err.to_string(), "no layer 'F.Cuu'; did you mean 'F.Cu'?");
+    }
+
+    #[test]
+    fn an_outline_reads_back_from_its_json() {
+        let options = DumpOptions {
+            all: false,
+            detailed: true,
+            precision: 0.01,
+            layers: None,
+            nets: None,
+        };
+        let arc = Outline::Path(PathOutline {
+            start: Point::new(0.0, 0.0),
+            segments: vec![
+                Curve::Line {
+                    to: Point::new(2.0, 0.0),
+                },
+                Curve::Arc {
+                    to: Point::new(2.0, 2.0),
+                    mid: Point::new(3.0, 1.0),
+                },
+                Curve::Line {
+                    to: Point::new(0.0, 0.0),
+                },
+            ],
+        });
+        let circle = Outline::Circle {
+            center: Point::new(1.5, -2.0),
+            radius: 0.25,
+        };
+        for outline in [arc, circle] {
+            let value = outline_json(&outline, &options).unwrap();
+            assert_eq!(outline_from_json(&value).unwrap(), outline);
+        }
+        assert!(outline_from_json(&json!({"kind": "square"})).is_err());
+        assert!(outline_from_json(&json!({"kind": "circle", "center": [1], "radius": 1})).is_err());
+    }
+
     fn track_board() -> BoardGeometry {
         let mut board = BoardGeometry {
             windows: Default::default(),
-            copper_layers: vec!["F.Cu".into()],
+            copper_layers: vec!["F.Cu".into(), "B.Cu".into()],
             outer_copper_mm: None,
             inner_copper_mm: None,
             footprints: Vec::new(),
@@ -376,6 +636,7 @@ mod tests {
                 detailed: true,
                 precision: 0.01,
                 layers: None,
+                nets: None,
             },
         )
         .unwrap();
@@ -446,6 +707,7 @@ mod tests {
                 detailed: true,
                 precision,
                 layers: None,
+                nets: None,
             };
             assert!(
                 matches!(
@@ -464,6 +726,7 @@ mod tests {
                 detailed: false,
                 precision: f64::NAN,
                 layers: None,
+                nets: None,
             }
         )
         .is_ok());
@@ -549,14 +812,17 @@ mod tests {
             ],
             windows: Default::default(),
         };
-        let value = find_symbol(&board, "J1").unwrap();
+        let value = find_symbol(&board, "J1", false).unwrap();
         assert_eq!(value["reference"], "J1");
         assert!((value["window"]["xMin"].as_f64().unwrap() - 4.0).abs() < 1e-9);
         assert!((value["window"]["xMax"].as_f64().unwrap() - 6.0).abs() < 1e-9);
-        let pads = value["layers"]["F.Cu"].as_array().unwrap();
+        assert!(value.get("layers").is_none());
+        let full = find_symbol(&board, "J1", true).unwrap();
+        let pads = full["layers"]["F.Cu"].as_array().unwrap();
         assert_eq!(pads.len(), 1);
         assert_eq!(pads[0]["ref"], "J1");
-        assert!(find_symbol(&board, "U1").is_err());
+        let err = find_symbol(&board, "j1", false).unwrap_err();
+        assert_eq!(err.to_string(), "no footprint 'j1'; did you mean 'J1'?");
     }
 
     #[test]
@@ -621,5 +887,17 @@ mod tests {
         let report =
             occupied_json(&board, Point::new(0.0, 3.0), OccupiedOptions::default()).unwrap();
         assert_eq!(report["occupied"], json!(true));
+        assert!(report.get("nearby").is_none());
+        assert_eq!(report["blockedBy"][0]["source"], json!("zone"));
+        let with_nearby = occupied_json(
+            &board,
+            Point::new(0.0, 3.0),
+            OccupiedOptions {
+                nearby: true,
+                ..OccupiedOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(with_nearby["nearby"]["layers"].is_object());
     }
 }

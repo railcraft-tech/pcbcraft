@@ -118,6 +118,22 @@ fn a_courtyard_turned_45_degrees_follows_its_footprint() {
 fn the_outline_blocks_outside_the_board_and_layers_filter_the_pour() {
     let board = Board::new("occupied");
     assert!(board.occupied(9.0, 9.0, None), "outside the outline");
+    assert!(
+        board.occupied(100.0, 100.0, None),
+        "far outside, where the square does not reach the board"
+    );
+    let report = board.json(&[
+        "geometry",
+        "is-occupied",
+        "--x",
+        "100",
+        "--y",
+        "100",
+        "--size",
+        "1",
+    ]);
+    assert_eq!(report["blockedBy"][0]["source"], "edge", "{report}");
+    assert!(report.get("nearby").is_none(), "{report}");
     assert!(board.occupied(15.0, 15.0, None), "the back pour");
     assert!(!board.occupied(15.0, 15.0, Some("F.Cu")));
     assert!(board.occupied(19.2, 20.0, Some("F.Cu")), "R1 pad 1");
@@ -283,4 +299,232 @@ fn net_classes_are_added_listed_replaced_and_removed() {
         text.contains("Default") && !text.contains("Power"),
         "{text}"
     );
+}
+
+#[test]
+fn a_json_dump_is_the_same_on_stdout_and_in_a_file() {
+    let board = Board::new("dump-file");
+    let printed = board.run(&["geometry", "dump", "board.kicad_pro"], None);
+    assert!(printed.status.success());
+    let written = board.run(
+        &[
+            "geometry",
+            "dump",
+            "--output",
+            "out/d.json",
+            "board.kicad_pro",
+        ],
+        None,
+    );
+    assert!(written.status.success());
+    assert!(String::from_utf8_lossy(&written.stderr).starts_with("Wrote "));
+    let file = std::fs::read(board.0.join("out/d.json")).unwrap();
+    assert_eq!(
+        String::from_utf8(printed.stdout).unwrap().trim_end(),
+        String::from_utf8(file).unwrap()
+    );
+    let png = board.run(
+        &["geometry", "dump", "--format", "png", "--output", "-"],
+        None,
+    );
+    assert_eq!(png.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&png.stderr).contains("png output cannot be stdout"));
+}
+
+/// Needs `kicad-cli`: `cargo test -p pcbcraft --test fixture_board -- --ignored`.
+#[test]
+#[ignore]
+fn exports_write_the_same_bytes_they_print_and_refuse_binary_stdout() {
+    let board = Board::new("exports");
+    let printed = board.run(&["export", "pos", "board.kicad_pcb", "-o", "-"], None);
+    assert!(printed.status.success(), "{printed:?}");
+    let written = board.run(&["export", "pos", "board.kicad_pcb"], None);
+    assert!(written.status.success(), "{written:?}");
+    assert_eq!(
+        printed.stdout,
+        std::fs::read(board.0.join("board-pos.csv")).unwrap()
+    );
+
+    let zip = board.run(
+        &["export", "gerbers", "board.kicad_pcb", "-o", "g/b.zip"],
+        None,
+    );
+    assert!(zip.status.success(), "{zip:?}");
+    assert!(std::fs::read(board.0.join("g/b.zip"))
+        .unwrap()
+        .starts_with(b"PK"));
+    let refused = board.run(&["export", "gerbers", "board.kicad_pcb", "-o", "-"], None);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("zip output cannot be stdout"));
+
+    let render = board.run(&["export", "2d", "board.kicad_pcb", "--width", "128"], None);
+    assert!(render.status.success(), "{render:?}");
+    assert!(std::fs::read(board.0.join("board-2d.png"))
+        .unwrap()
+        .starts_with(b"\x89PNG"));
+}
+
+#[test]
+fn an_mcp_script_returns_its_output_and_images() {
+    let board = Board::new("mcp-script");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn pcbcraft mcp");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let _guard = KillOnDrop(&mut child);
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#,
+    );
+    read_line(&mut stdout);
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    );
+    let call = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": "script_run",
+            "arguments": {
+                "cwd": board.0.display().to_string(),
+                "arg": ["window=15-25x15-25"],
+                "source": "print(`window ${ARGS.window}`);\nemit(geometry_find_symbol(#{ reference: \"R1\" }).reference);\ngeometry_dump(#{ format: \"png\", window: ARGS.window })"
+            }
+        }
+    });
+    send(&mut stdin, &call.to_string());
+    let reply: Value = serde_json::from_str(&read_line(&mut stdout)).unwrap();
+    assert_ne!(reply["result"]["isError"], Value::Bool(true), "{reply}");
+    let content = reply["result"]["content"].as_array().unwrap();
+    assert_eq!(content[0]["type"], "text");
+    assert_eq!(content[0]["text"], "window 15-25x15-25\nR1\n");
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["mimeType"], "image/png");
+    assert!(content[1]["data"]
+        .as_str()
+        .unwrap()
+        .starts_with("iVBORw0KGgo"));
+    assert!(!board.0.join("pcb-geometry.png").exists());
+}
+
+#[test]
+fn dump_filters_nets_and_draws_marks_without_a_script() {
+    let board = Board::new("marks");
+    let sig = board.json(&["geometry", "dump", "--net", "SIG", "board.kicad_pro"]);
+    let shapes: Vec<&Value> = sig["layers"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|shapes| shapes.as_array().unwrap())
+        .collect();
+    assert!(shapes.iter().any(|shape| shape["net"] == "SIG"));
+    assert!(shapes
+        .iter()
+        .all(|shape| shape["net"] == "SIG" || shape["source"] == "edge"));
+
+    let marked = board.run(
+        &[
+            "geometry",
+            "dump",
+            "--format",
+            "png",
+            "--output",
+            "m.png",
+            "--mark",
+            r#"{"kind":"marker","at":[20,20],"text":"1"}"#,
+            "board.kicad_pro",
+        ],
+        None,
+    );
+    assert!(marked.status.success(), "{marked:?}");
+    let plain = board.run(
+        &[
+            "geometry",
+            "dump",
+            "--format",
+            "png",
+            "--output",
+            "p.png",
+            "board.kicad_pro",
+        ],
+        None,
+    );
+    assert!(plain.status.success());
+    assert_ne!(
+        std::fs::read(board.0.join("m.png")).unwrap(),
+        std::fs::read(board.0.join("p.png")).unwrap()
+    );
+
+    let json_with_mark = board.run(
+        &[
+            "geometry",
+            "dump",
+            "--mark",
+            r#"{"kind":"line","from":[0,0],"to":[1,1]}"#,
+        ],
+        None,
+    );
+    assert_eq!(json_with_mark.status.code(), Some(1));
+    let bad_mark = board.run(
+        &[
+            "geometry",
+            "dump",
+            "--format",
+            "png",
+            "--mark",
+            r#"{"kind":"star"}"#,
+        ],
+        None,
+    );
+    assert_eq!(bad_mark.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad_mark.stderr).contains("mark 1"));
+}
+
+#[test]
+fn an_inline_output_comes_back_over_mcp_as_an_image() {
+    let board = Board::new("inline");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn pcbcraft mcp");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let _guard = KillOnDrop(&mut child);
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#,
+    );
+    read_line(&mut stdout);
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    );
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "geometry_dump", "arguments": {
+            "cwd": board.0.display().to_string(), "format": "png", "output": "inline",
+            "window": "15-25x15-25",
+            "mark": [{"kind": "arrow", "from": [16, 20], "to": [19, 20], "color": "cyan"}]
+        }}
+    });
+    send(&mut stdin, &call.to_string());
+    let reply: Value = serde_json::from_str(&read_line(&mut stdout)).unwrap();
+    assert_ne!(reply["result"]["isError"], Value::Bool(true), "{reply}");
+    let content = reply["result"]["content"].as_array().unwrap();
+    assert!(
+        content.iter().any(|block| block["type"] == "image"),
+        "{reply}"
+    );
+    assert!(!board.0.join("pcb-geometry.png").exists());
+    assert!(!board.0.join("inline").exists());
 }

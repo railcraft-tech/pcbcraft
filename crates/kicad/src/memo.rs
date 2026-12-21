@@ -40,14 +40,20 @@ impl Stamp {
 
 type Entry<T> = (Stamp, Arc<T>);
 
+type Key = (PathBuf, String);
+
 pub(crate) struct Memo<T> {
-    entries: Mutex<BTreeMap<(PathBuf, String), Entry<T>>>,
+    entries: Mutex<BTreeMap<Key, Entry<T>>>,
+    /// One lock per key while it is built, so parallel calls after a save
+    /// parse the board once and do not race on its cache files.
+    building: Mutex<BTreeMap<Key, Arc<Mutex<()>>>>,
 }
 
 impl<T> Memo<T> {
     pub const fn new() -> Self {
         Self {
             entries: Mutex::new(BTreeMap::new()),
+            building: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -59,13 +65,27 @@ impl<T> Memo<T> {
         key: &str,
         build: impl FnOnce() -> Result<T>,
     ) -> Result<Arc<T>> {
-        let stamp = Stamp::of(path)?;
         let id = (path.to_path_buf(), key.to_string());
-        if let Some((seen, value)) = self.lock().get(&id) {
-            if *seen == stamp && stamp.modified.is_some() {
-                return Ok(Arc::clone(value));
-            }
+        if let Some(value) = self.fresh(path, &id)? {
+            return Ok(value);
         }
+        let gate = {
+            let mut building = self
+                .building
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // Drop the gates nobody holds, so the map stays small.
+            if building.len() >= CAPACITY {
+                building.retain(|_, gate| Arc::strong_count(gate) > 1);
+            }
+            Arc::clone(building.entry(id.clone()).or_default())
+        };
+        let _building = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Another call may have built it while this one waited.
+        if let Some(value) = self.fresh(path, &id)? {
+            return Ok(value);
+        }
+        let stamp = Stamp::of(path)?;
         let value = Arc::new(build()?);
         let mut entries = self.lock();
         if entries.len() >= CAPACITY && !entries.contains_key(&id) {
@@ -75,7 +95,16 @@ impl<T> Memo<T> {
         Ok(value)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<(PathBuf, String), Entry<T>>> {
+    fn fresh(&self, path: &Path, id: &Key) -> Result<Option<Arc<T>>> {
+        let stamp = Stamp::of(path)?;
+        Ok(self
+            .lock()
+            .get(id)
+            .filter(|(seen, _)| *seen == stamp && stamp.modified.is_some())
+            .map(|(_, value)| Arc::clone(value)))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<Key, Entry<T>>> {
         // A panic while holding the lock leaves only a cache behind; keep using it.
         self.entries
             .lock()
@@ -113,5 +142,28 @@ mod tests {
         memo.get_or_build(&path, "other", build).unwrap();
         assert_eq!(builds.get(), 3, "a different key is a different value");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn parallel_calls_build_a_changed_file_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = crate::scratch::ScratchDir::new("memo-parallel");
+        let path = dir.join("board.txt");
+        fs::write(&path, "one").unwrap();
+        let memo: Memo<String> = Memo::new();
+        let builds = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    memo.get_or_build(&path, "", || {
+                        builds.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        Ok(fs::read_to_string(&path).unwrap())
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        assert_eq!(builds.load(Ordering::SeqCst), 1);
     }
 }

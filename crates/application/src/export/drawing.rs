@@ -30,6 +30,6 @@ mod tests {
         };
         let page = mechanical_page(&[], &geometry).unwrap();
         assert_eq!(page.views.len(), 2);
-        assert!(mechanical_page(&[Side::Side], &BoardGeometry::default()).is_err());
+        assert!(mechanical_page(&[Side::Front], &BoardGeometry::default()).is_err());
     }
 }

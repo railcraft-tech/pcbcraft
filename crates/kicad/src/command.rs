@@ -1,7 +1,14 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
+
+/// The longest a single `kicad-cli` run may take. A DRC with zone refill on a
+/// large board takes minutes; anything far beyond that is a hung process,
+/// which in the MCP server would hold a thread and pile up on retries.
+const DEADLINE: Duration = Duration::from_secs(600);
 
 pub struct KiCadCli {
     pub bin: PathBuf,
@@ -16,19 +23,19 @@ impl KiCadCli {
     }
 
     pub fn run(&self, args: &[String]) -> Result<String> {
-        let output = Command::new(&self.bin)
-            .args(args)
-            .output()
-            .with_context(|| format!("cannot run {}", self.bin.display()))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
+        self.run_within(args, DEADLINE)
+    }
+
+    fn run_within(&self, args: &[String], deadline: Duration) -> Result<String> {
+        let (status, stdout, stderr) = output_within(&self.bin, args, deadline)?;
+        if !status.success() {
             bail!(
                 "{} {} failed:\n{stderr}",
                 self.bin.display(),
                 args.join(" ")
             );
         }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        Ok(stdout)
     }
 
     pub fn run_to_file(&self, args: &[String]) -> Result<()> {
@@ -36,6 +43,117 @@ impl KiCadCli {
     }
 }
 
+/// Run `kicad-cli` under the usual deadline and hand back its exit status,
+/// stdout, and stderr, for a caller that reads the status itself.
+pub(crate) fn output(bin: &Path, args: &[String]) -> Result<(ExitStatus, String, String)> {
+    output_within(bin, args, DEADLINE)
+}
+
+fn output_within(
+    bin: &Path,
+    args: &[String],
+    deadline: Duration,
+) -> Result<(ExitStatus, String, String)> {
+    let child = Command::new(bin)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| {
+            let hint = if err.kind() == std::io::ErrorKind::NotFound {
+                "; install KiCad 10, or set KICAD_CLI to the kicad-cli binary"
+            } else {
+                ""
+            };
+            anyhow::anyhow!("cannot run {}: {err}{hint}", bin.display())
+        })?;
+    wait(child, deadline).with_context(|| format!("{} {}", bin.display(), args.join(" ")))
+}
+
+/// Wait for `child`, reading its output as it comes so a full pipe cannot
+/// stall it, and kill it once `deadline` has passed.
+fn wait(mut child: Child, deadline: Duration) -> Result<(ExitStatus, String, String)> {
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut text);
+            }
+            String::from_utf8_lossy(&text).into_owned()
+        })
+    };
+    let stdout = drain(
+        child
+            .stdout
+            .take()
+            .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+    );
+    let stderr = drain(
+        child
+            .stderr
+            .take()
+            .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+    );
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if started.elapsed() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!(
+                "did not finish within {} s and was stopped",
+                deadline.as_secs()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
+    Ok((status, stdout, stderr))
+}
+
 pub fn arg(flag: &str, value: impl AsRef<Path>) -> [String; 2] {
     [flag.to_string(), value.as_ref().display().to_string()]
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_binary_says_how_to_fix_it() {
+        let cli = KiCadCli {
+            bin: PathBuf::from("/nonexistent/kicad-cli"),
+        };
+        let err = cli.run(&["version".into()]).unwrap_err();
+        assert!(err.to_string().contains("set KICAD_CLI"), "{err:#}");
+    }
+
+    #[test]
+    fn a_hung_run_is_stopped_at_the_deadline() {
+        let cli = KiCadCli {
+            bin: PathBuf::from("/bin/sh"),
+        };
+        let started = Instant::now();
+        let err = cli
+            .run_within(&["-c".into(), "sleep 5".into()], Duration::from_millis(200))
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("did not finish"), "{err:#}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn output_and_failures_come_back() {
+        let cli = KiCadCli {
+            bin: PathBuf::from("/bin/sh"),
+        };
+        assert_eq!(cli.run(&["-c".into(), "printf hi".into()]).unwrap(), "hi");
+        let err = cli
+            .run(&["-c".into(), "echo bad >&2; exit 2".into()])
+            .unwrap_err();
+        assert!(err.to_string().contains("bad"), "{err:#}");
+    }
 }

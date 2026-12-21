@@ -8,7 +8,9 @@
 use std::collections::BTreeMap;
 
 use anyhow::{bail, Result};
-use pcbcraft_domain::geometry::{sample_outline, Outline, Point, Shape, Source, Window};
+use pcbcraft_domain::geometry::{
+    sample_outline, Outline, PixelFrame, Point, Shape, Source, Window,
+};
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 
 /// Longest side of the picture in pixels.
@@ -27,15 +29,8 @@ const ZONE_OPACITY: f32 = 0.6;
 const DOT_SPACING_PX: f32 = 4.0;
 const DOT_RADIUS_PX: f32 = 1.2;
 
-struct Frame {
-    origin_x: f64,
-    origin_y: f64,
-    scale: f64,
-    width: u32,
-    height: u32,
-}
-
-/// Draws `shapes` over `window` plus [`PICTURE_MARGIN_MM`] on each side.
+/// Draws `shapes` over `window` plus [`PICTURE_MARGIN_MM`] on each side, and
+/// returns the PNG with the frame that maps board millimetres to its pixels.
 /// Callers should select shapes against `window.grown(PICTURE_MARGIN_MM)`, or
 /// a large zone shows its cut-outs for items that were left out.
 pub fn geometry_png(
@@ -43,14 +38,15 @@ pub fn geometry_png(
     window: Window,
     detailed: bool,
     precision: f64,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, PixelFrame)> {
     if detailed && !(precision > 0.0 && precision.is_finite()) {
         bail!("detailed precision must be a positive number of millimetres");
     }
-    draw(shapes, &frame(window), detailed, precision)
+    let frame = frame(window);
+    Ok((draw(shapes, &frame, detailed, precision)?, frame))
 }
 
-fn draw(shapes: &[&Shape], frame: &Frame, detailed: bool, precision: f64) -> Result<Vec<u8>> {
+fn draw(shapes: &[&Shape], frame: &PixelFrame, detailed: bool, precision: f64) -> Result<Vec<u8>> {
     let mut pixmap = new_pixmap(frame)?;
     pixmap.fill(Color::WHITE);
     let mut scratch = new_pixmap(frame)?;
@@ -122,25 +118,13 @@ fn draw(shapes: &[&Shape], frame: &Frame, detailed: bool, precision: f64) -> Res
     encode(&pixmap)
 }
 
-fn new_pixmap(frame: &Frame) -> Result<Pixmap> {
+fn new_pixmap(frame: &PixelFrame) -> Result<Pixmap> {
     Pixmap::new(frame.width, frame.height)
         .ok_or_else(|| anyhow::anyhow!("cannot allocate a {}x{} image", frame.width, frame.height))
 }
 
-fn frame(window: Window) -> Frame {
-    let span_x = (window.x_max - window.x_min).abs() + 2.0 * PICTURE_MARGIN_MM;
-    let span_y = (window.y_max - window.y_min).abs() + 2.0 * PICTURE_MARGIN_MM;
-    let span = span_x.max(span_y).max(0.1);
-    let scale = (MAX_SIDE / span).min(MAX_PIXELS_PER_MM);
-    let width = ((span_x * scale).ceil() as u32).clamp(1, MAX_SIDE as u32);
-    let height = ((span_y * scale).ceil() as u32).clamp(1, MAX_SIDE as u32);
-    Frame {
-        origin_x: window.x_min.min(window.x_max) - PICTURE_MARGIN_MM,
-        origin_y: window.y_min.min(window.y_max) - PICTURE_MARGIN_MM,
-        scale,
-        width,
-        height,
-    }
+fn frame(window: Window) -> PixelFrame {
+    PixelFrame::fit(window, PICTURE_MARGIN_MM, MAX_SIDE, MAX_PIXELS_PER_MM)
 }
 
 /// Paint order of filled layers, back of the board first.
@@ -242,15 +226,15 @@ fn darker(rgb: (u8, u8, u8)) -> (u8, u8, u8) {
     (rgb.0 / 2, rgb.1 / 2, rgb.2 / 2)
 }
 
-fn outline_path(frame: &Frame, outline: &Outline) -> Option<tiny_skia::Path> {
+pub(crate) fn outline_path(frame: &PixelFrame, outline: &Outline) -> Option<tiny_skia::Path> {
     let mut path = PathBuilder::new();
     match outline {
         Outline::Circle { center, radius } => {
             let (x, y) = to_px(frame, *center);
-            path.push_circle(x, y, (*radius * frame.scale) as f32);
+            path.push_circle(x, y, (*radius * frame.px_per_mm) as f32);
         }
         Outline::Path(_) => {
-            let tolerance = CURVE_TOLERANCE_PX / frame.scale;
+            let tolerance = CURVE_TOLERANCE_PX / frame.px_per_mm;
             let points = sample_outline(outline, tolerance);
             if points.len() < 2 {
                 return None;
@@ -268,7 +252,7 @@ fn outline_path(frame: &Frame, outline: &Outline) -> Option<tiny_skia::Path> {
     path.finish()
 }
 
-fn fill_outline(pixmap: &mut Pixmap, frame: &Frame, outline: &Outline, rgb: (u8, u8, u8)) {
+fn fill_outline(pixmap: &mut Pixmap, frame: &PixelFrame, outline: &Outline, rgb: (u8, u8, u8)) {
     let Some(path) = outline_path(frame, outline) else {
         return;
     };
@@ -284,7 +268,7 @@ fn fill_outline(pixmap: &mut Pixmap, frame: &Frame, outline: &Outline, rgb: (u8,
     );
 }
 
-fn stroke_outline(pixmap: &mut Pixmap, frame: &Frame, shape: &Shape) {
+fn stroke_outline(pixmap: &mut Pixmap, frame: &PixelFrame, shape: &Shape) {
     let Some(path) = outline_path(frame, &shape.occupied) else {
         return;
     };
@@ -293,7 +277,7 @@ fn stroke_outline(pixmap: &mut Pixmap, frame: &Frame, shape: &Shape) {
     paint.set_color(Color::from_rgba8(rgb.0, rgb.1, rgb.2, 255));
     paint.anti_alias = true;
     let stroke = Stroke {
-        width: stroke_width_px(shape.source, frame.scale),
+        width: stroke_width_px(shape.source, frame.px_per_mm),
         ..Stroke::default()
     };
     pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
@@ -354,7 +338,7 @@ fn outline_edges(layer: &mut Pixmap, dark: (u8, u8, u8)) {
 
 /// Adds `--detailed` sample dots, skipping those that would crowd the previous
 /// one, and returns how many were added.
-fn push_samples(dots: &mut PathBuilder, frame: &Frame, samples: &[Point]) -> usize {
+fn push_samples(dots: &mut PathBuilder, frame: &PixelFrame, samples: &[Point]) -> usize {
     let mut added = 0;
     let mut last: Option<(f32, f32)> = None;
     for point in samples {
@@ -396,13 +380,12 @@ fn paint_dots(pixmap: &mut Pixmap, dots: PathBuilder) {
     );
 }
 
-fn to_px(frame: &Frame, point: Point) -> (f32, f32) {
-    let x = (point.x - frame.origin_x) * frame.scale;
-    let y = (point.y - frame.origin_y) * frame.scale;
+fn to_px(frame: &PixelFrame, point: Point) -> (f32, f32) {
+    let (x, y) = frame.to_px(point);
     (x as f32, y as f32)
 }
 
-fn encode(pixmap: &Pixmap) -> Result<Vec<u8>> {
+pub(crate) fn encode(pixmap: &Pixmap) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, pixmap.width(), pixmap.height());
     encoder.set_color(png::ColorType::Rgba);
@@ -553,13 +536,13 @@ mod tests {
 
     /// The real frame enlarges small windows to 200 px/mm, which is slow to
     /// test in a debug build; 20 px/mm shows the same things.
-    fn test_frame(window: Window) -> Frame {
+    fn test_frame(window: Window) -> PixelFrame {
         let real = frame(window);
         let scale = 20.0;
-        Frame {
-            scale,
-            width: ((real.width as f64) * scale / real.scale).ceil() as u32,
-            height: ((real.height as f64) * scale / real.scale).ceil() as u32,
+        PixelFrame {
+            px_per_mm: scale,
+            width: ((real.width as f64) * scale / real.px_per_mm).ceil() as u32,
+            height: ((real.height as f64) * scale / real.px_per_mm).ceil() as u32,
             ..real
         }
     }
@@ -573,7 +556,7 @@ mod tests {
         }
     }
 
-    fn pixel_at(pixels: &[u8], width: u32, frame: &Frame, point: Point) -> [u8; 4] {
+    fn pixel_at(pixels: &[u8], width: u32, frame: &PixelFrame, point: Point) -> [u8; 4] {
         let (x, y) = to_px(frame, point);
         let index = ((y as u32 * width + x as u32) * 4) as usize;
         [
@@ -623,7 +606,7 @@ mod tests {
             &pixels,
             width,
             &frame,
-            Point::new(10.0 - 0.5 / frame.scale, 5.0),
+            Point::new(10.0 - 0.5 / frame.px_per_mm, 5.0),
         );
         assert!(rim[0] < middle[0], "rim {rim:?} middle {middle:?}");
     }
@@ -644,7 +627,7 @@ mod tests {
             &pixels,
             width,
             &frame,
-            Point::new(6.0 - 0.5 / frame.scale, 5.0),
+            Point::new(6.0 - 0.5 / frame.px_per_mm, 5.0),
         );
         assert_eq!(inner_edge, both);
     }
@@ -674,10 +657,13 @@ mod tests {
         };
         drill.clearance = drill.occupied.clone();
         let window = window(-0.5, 0.5);
-        let bytes = geometry_png(&[&drill], window, false, 0.01).unwrap();
+        let (bytes, frame) = geometry_png(&[&drill], window, false, 0.01).unwrap();
         let (width, _, pixels) = decode(&bytes);
-        let frame = frame(window);
-        assert_eq!(frame.scale, MAX_PIXELS_PER_MM, "a small window is enlarged");
+        assert_eq!(frame, super::frame(window));
+        assert_eq!(
+            frame.px_per_mm, MAX_PIXELS_PER_MM,
+            "a small window is enlarged"
+        );
         // A square through four points of the circle would leave this point out.
         let between = 0.14 * std::f64::consts::FRAC_1_SQRT_2;
         let [red, ..] = pixel_at(&pixels, width, &frame, Point::new(between, between));
@@ -705,7 +691,7 @@ mod tests {
         });
         let samples = sample_outline(&circle().occupied, 0.0001);
         let drawn = push_samples(&mut PathBuilder::new(), &around, &samples);
-        let circumference_px = std::f64::consts::TAU * 2.0 * around.scale;
+        let circumference_px = std::f64::consts::TAU * 2.0 * around.px_per_mm;
         let most = (circumference_px / f64::from(DOT_SPACING_PX)).ceil() as usize + 1;
         assert!(samples.len() > most, "{} samples", samples.len());
         assert!(drawn > 10 && drawn <= most, "{drawn} of {}", samples.len());

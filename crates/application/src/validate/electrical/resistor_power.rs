@@ -12,6 +12,10 @@ impl ValidatorInterface for ResistorPower {
         "ResistorPower"
     }
 
+    fn scaffold(&self, project: &str) -> Value {
+        json!({ "project": project, "rails": {} })
+    }
+
     fn schema(&self) -> Value {
         spec_schema(
             with_rails(json!({ "powerHeadroom": { "type": "number", "minimum": 1 } })),

@@ -72,10 +72,29 @@ impl PartAvailability {
             })]);
         }
         let names = display_names(&used);
-        Ok(used
+        // A minimum for a part number that is not on the schematic is a typo,
+        // and the part it meant is then checked against the default.
+        let ids: Vec<&str> = used.iter().map(|part| part.part_id.as_str()).collect();
+        let unknown: Vec<Check> = spec
+            .part
+            .keys()
+            .filter(|id| !ids.iter().any(|have| have.eq_ignore_ascii_case(id)))
+            .map(|id| {
+                Check::Done(Case {
+                    name: id.clone(),
+                    subtest: true,
+                    passed: false,
+                    details: vec![pcbcraft_domain::names::unknown(
+                        "part number on the schematic",
+                        id,
+                        &ids,
+                    )],
+                })
+            })
+            .collect();
+        Ok(unknown
             .into_iter()
-            .zip(names)
-            .map(|(part, name)| {
+            .chain(used.into_iter().zip(names).map(|(part, name)| {
                 let minimum = spec
                     .part
                     .get(&part.part_id)
@@ -86,7 +105,7 @@ impl PartAvailability {
                     part,
                     minimum,
                 }
-            })
+            }))
             .collect())
     }
 }
@@ -94,6 +113,14 @@ impl PartAvailability {
 impl ValidatorInterface for PartAvailability {
     fn type_name(&self) -> &'static str {
         "PartAvailability"
+    }
+
+    fn scaffold(&self, project: &str) -> Value {
+        serde_json::json!({ "project": project, "defaultMinimum": 10, "part": {} })
+    }
+
+    fn groups(&self) -> &'static [&'static str] {
+        &["supplier"]
     }
 
     fn schema(&self) -> Value {
@@ -220,7 +247,7 @@ fn judge(name: &str, part: &UsedPart, minimum: u64, stock: &dyn PartStock) -> Ca
             name: name.to_string(),
             subtest: true,
             passed: false,
-            details: vec![err.to_string()],
+            details: vec![format!("{err:#}")],
         },
     }
 }

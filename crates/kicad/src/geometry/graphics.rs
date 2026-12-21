@@ -1,6 +1,6 @@
 //! Lines, shapes, and text on any layer, and courtyards drawn from them.
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use pcbcraft_domain::geometry::{
     offset_outline, polygon, rectangle, stadium, ClearanceClass, Outline, Point, Shape, Source,
 };
@@ -131,10 +131,78 @@ pub(super) fn graphic(
             placed_text_box(expr, place, text)
         }
         "fp_curve" | "gr_curve" => {
-            bail!("unsupported curve primitive on {layer}");
+            let Some(points) = bezier_points(expr) else {
+                return Ok(());
+            };
+            let points: Vec<Point> = points.iter().map(|point| place.map_point(*point)).collect();
+            for piece in points.windows(2) {
+                let (start, end) = (piece[0], piece[1]);
+                if edge {
+                    edge_lines.push((start, end, None));
+                } else if courtyard {
+                    shapes.push(courtyard_stroke(
+                        &layer,
+                        reference,
+                        (start, end, None),
+                        width,
+                    ));
+                } else {
+                    push_graphic(
+                        shapes,
+                        &layer,
+                        reference,
+                        width,
+                        stadium(start, end, width.max(0.0)),
+                    );
+                }
+            }
+            return Ok(());
         }
         _ => return Ok(()),
     };
+    push_graphic(shapes, &layer, reference, width, outline);
+    Ok(())
+}
+
+/// Pieces a bezier is drawn with. KiCad itself flattens to a similar count.
+const BEZIER_PIECES: usize = 24;
+
+/// The cubic bezier of `(pts (xy …) ×4)` as a polyline of [`BEZIER_PIECES`] lines.
+fn bezier_points(expr: &SExpr) -> Option<Vec<Point>> {
+    let pts = child(expr, "pts")?;
+    let controls: Vec<Point> = children(pts)
+        .iter()
+        .skip(1)
+        .filter(|item| head(item) == Some("xy"))
+        .filter_map(|item| Some(Point::new(number_at(item, 1)?, number_at(item, 2)?)))
+        .collect();
+    let [p0, p1, p2, p3] = controls.as_slice() else {
+        return None;
+    };
+    Some(
+        (0..=BEZIER_PIECES)
+            .map(|step| {
+                let t = step as f64 / BEZIER_PIECES as f64;
+                let u = 1.0 - t;
+                let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                Point::new(
+                    a * p0.x + b * p1.x + c * p2.x + d * p3.x,
+                    a * p0.y + b * p1.y + c * p2.y + d * p3.y,
+                )
+            })
+            .collect(),
+    )
+}
+
+fn push_graphic(
+    shapes: &mut Vec<Shape>,
+    layer: &str,
+    reference: Option<&str>,
+    width: f64,
+    outline: Outline,
+) {
+    let courtyard = layer.contains("CrtYd");
+    let edge = layer == "Edge.Cuts";
     let source = if courtyard {
         Source::Courtyard
     } else if edge {
@@ -153,7 +221,7 @@ pub(super) fn graphic(
     };
     shapes.push(make_shape(
         source,
-        layer,
+        layer.to_string(),
         reference.map(str::to_string),
         None,
         None,
@@ -163,7 +231,6 @@ pub(super) fn graphic(
         edge,
         outline,
     ));
-    Ok(())
 }
 
 fn edge_outline(layer: String, width: f64, outline: Outline) -> Shape {

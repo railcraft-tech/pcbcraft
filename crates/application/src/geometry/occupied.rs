@@ -12,6 +12,8 @@ pub struct OccupiedOptions {
     pub precision: f64,
     /// Only shapes on these layers count. Board outline and drills always do.
     pub layers: Option<Vec<String>>,
+    /// Add the shapes inside the window. They are most of the reply.
+    pub nearby: bool,
 }
 
 impl Default for OccupiedOptions {
@@ -21,6 +23,7 @@ impl Default for OccupiedOptions {
             detailed: false,
             precision: 0.01,
             layers: None,
+            nearby: false,
         }
     }
 }
@@ -39,38 +42,62 @@ pub fn occupied_json(
         detailed: options.detailed,
         precision: options.precision,
         layers: options.layers,
+        nets: None,
     };
     let view = dump_view(board, Some(window), &dump_options)?;
     // Only the window matters here, so big polygons are cut down to it first.
     let owned = clipped(&view.shapes, window);
     let shapes: Vec<&Shape> = owned.iter().collect();
-    let nearby = view_json(
-        &DumpView {
-            window: view.window,
-            shapes: shapes.clone(),
-        },
-        &dump_options,
-    )?;
-    let shapes = &shapes;
-    let inside = shapes
+    let blockers: Vec<&Shape> = shapes
         .iter()
         .copied()
-        .find(|shape| point_blocked(shape, point));
-    let occupied = inside.is_some();
-    Ok(json!({
+        .filter(|shape| point_blocked(shape, point))
+        .collect();
+    let inside = blockers.first().copied();
+    let shapes_ref = &shapes;
+    let mut value = json!({
         "unit": "mm",
         "point": { "x": round_mm(point.x), "y": round_mm(point.y) },
-        "window": nearby["window"].clone(),
-        "occupied": occupied,
-        "free": {
-            "left": direction_json(shapes, inside, point, window, Point::new(-1.0, 0.0)),
-            "right": direction_json(shapes, inside, point, window, Point::new(1.0, 0.0)),
-            // Y grows downward in the board file, so screen "up" is -Y.
-            "up": direction_json(shapes, inside, point, window, Point::new(0.0, -1.0)),
-            "down": direction_json(shapes, inside, point, window, Point::new(0.0, 1.0)),
+        "window": {
+            "xMin": round_mm(view.window.x_min),
+            "xMax": round_mm(view.window.x_max),
+            "yMin": round_mm(view.window.y_min),
+            "yMax": round_mm(view.window.y_max),
         },
-        "nearby": { "clipped": true, "layers": nearby["layers"].clone() },
-    }))
+        "occupied": inside.is_some(),
+        "blockedBy": blocked_by(&blockers),
+        "free": {
+            "left": direction_json(shapes_ref, inside, point, window, Point::new(-1.0, 0.0)),
+            "right": direction_json(shapes_ref, inside, point, window, Point::new(1.0, 0.0)),
+            // Y grows downward in the board file, so screen "up" is -Y.
+            "up": direction_json(shapes_ref, inside, point, window, Point::new(0.0, -1.0)),
+            "down": direction_json(shapes_ref, inside, point, window, Point::new(0.0, 1.0)),
+        },
+    });
+    if options.nearby {
+        let nearby = view_json(
+            &DumpView {
+                window: view.window,
+                shapes: shapes.clone(),
+            },
+            &dump_options,
+        )?;
+        value["nearby"] = json!({ "clipped": true, "layers": nearby["layers"].clone() });
+    }
+    Ok(value)
+}
+
+/// What blocks the point, one entry per object and layer. A shape blocks
+/// with its clearance, so a point near a pad is blocked by that pad too.
+fn blocked_by(blockers: &[&Shape]) -> Value {
+    let mut entries: Vec<Value> = Vec::new();
+    for shape in blockers {
+        let entry = described(json!({}), shape);
+        if !entries.contains(&entry) {
+            entries.push(entry);
+        }
+    }
+    Value::Array(entries)
 }
 
 fn direction_json(
@@ -118,23 +145,29 @@ fn direction_json(
 }
 
 fn hit_json(mm: f64, limited: bool, shape: Option<&Shape>) -> Value {
-    let mut value = json!({
+    let value = json!({
         "mm": round_mm(mm),
         "limitedByWindow": limited,
     });
-    if let Some(shape) = shape {
-        let object = value.as_object_mut().expect("object");
-        object.insert("layer".into(), json!(shape.layer));
-        object.insert("source".into(), json!(shape.source.as_str()));
-        if let Some(reference) = &shape.reference {
-            object.insert("ref".into(), json!(reference));
-        }
-        if let Some(pad) = &shape.pad {
-            object.insert("pad".into(), json!(pad));
-        }
-        if let Some(net) = &shape.net {
-            object.insert("net".into(), json!(net));
-        }
+    match shape {
+        Some(shape) => described(value, shape),
+        None => value,
+    }
+}
+
+/// `value` with the layer, kind, part, pad and net of `shape`.
+fn described(mut value: Value, shape: &Shape) -> Value {
+    let object = value.as_object_mut().expect("object");
+    object.insert("layer".into(), json!(shape.layer));
+    object.insert("source".into(), json!(shape.source.as_str()));
+    if let Some(reference) = &shape.reference {
+        object.insert("ref".into(), json!(reference));
+    }
+    if let Some(pad) = &shape.pad {
+        object.insert("pad".into(), json!(pad));
+    }
+    if let Some(net) = &shape.net {
+        object.insert("net".into(), json!(net));
     }
     value
 }

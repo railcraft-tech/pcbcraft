@@ -1,8 +1,18 @@
 //! Board outlines in the coordinates of the `.kicad_pcb` file: millimetres, Y grows
 //! downward on screen, as in pcbnew.
 
+mod clearance;
+mod frame;
+mod offset;
+pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern};
+use offset::offset_path;
 mod routing;
 mod separation;
+
+pub use frame::{
+    render_frame, square_around, PixelFrame, RenderFrame, KICAD_FIT, KICAD_MIN_ZOOM,
+    KICAD_WHOLE_BOARD_MARGIN,
+};
 
 pub use routing::{
     arc_sweep_degrees, arc_travel, corner_degrees, PadAt, PieceKind, TrackLayout, TrackPiece,
@@ -24,10 +34,17 @@ pub enum GeometryError {
     BadPrecision,
     #[error("window '{0}' is not XMIN-XMAXxYMIN-YMAX")]
     BadWindow(String),
-    #[error("no symbol '{0}'")]
-    NoSymbol(String),
+    /// A footprint reference that is not on the board. `message` names the
+    /// close references.
+    #[error("{message}")]
+    NoSymbol { reference: String, message: String },
+    /// A layer or net filter that matches nothing on the board.
+    #[error("{0}")]
+    Unknown(String),
     #[error("length '{0}' is not a number of millimetres")]
     BadLength(String),
+    #[error("outline: {0}")]
+    BadOutline(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -149,10 +166,33 @@ pub struct Shape {
     pub clearance: Outline,
 }
 
+/// One footprint placed on the board, as pcbnew's properties show it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FootprintName {
     pub reference: String,
+    /// Library footprint, for example `Resistor_SMD:R_0402_1005Metric`.
     pub name: String,
+    pub value: String,
+    /// The footprint anchor in board millimetres.
+    pub at: Point,
+    /// Degrees counter-clockwise on screen, as pcbnew shows it.
+    pub rotation: f64,
+    /// Mounted on the back face.
+    pub back: bool,
+}
+
+impl FootprintName {
+    /// A footprint known only by reference and library name, at the origin.
+    pub fn named(reference: &str, name: &str) -> Self {
+        Self {
+            reference: reference.into(),
+            name: name.into(),
+            value: String::new(),
+            at: Point::new(0.0, 0.0),
+            rotation: 0.0,
+            back: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -187,6 +227,24 @@ impl PartialEq for WindowCache {
 }
 
 impl BoardGeometry {
+    /// The error for a reference that is not on this board, with close ones.
+    pub fn no_symbol(&self, reference: &str) -> GeometryError {
+        let mut references: Vec<&str> = self
+            .footprints
+            .iter()
+            .map(|footprint| footprint.reference.as_str())
+            .collect();
+        references.extend(
+            self.shapes
+                .iter()
+                .filter_map(|shape| shape.reference.as_deref()),
+        );
+        GeometryError::NoSymbol {
+            reference: reference.to_string(),
+            message: crate::names::unknown("footprint", reference, &references),
+        }
+    }
+
     /// Boxes of `shapes[index]`. Computed once per board, so repeated window
     /// tests do not walk every outline again.
     pub fn shape_window(&self, index: usize) -> ShapeWindows {
@@ -275,6 +333,11 @@ impl Window {
         self.y_max - self.y_min
     }
 
+    /// The longer of the width and the height.
+    pub fn longer_side(&self) -> f64 {
+        (self.x_max - self.x_min).max(self.y_max - self.y_min)
+    }
+
     /// Grow the window by `margin` on every side.
     pub fn grown(&self, margin: f64) -> Self {
         Self {
@@ -291,93 +354,6 @@ pub fn window_gap(a: Window, b: Window) -> f64 {
     let dx = (b.x_min - a.x_max).max(a.x_min - b.x_max).max(0.0);
     let dy = (b.y_min - a.y_max).max(a.y_min - b.y_max).max(0.0);
     (dx * dx + dy * dy).sqrt()
-}
-
-#[derive(Debug, Clone)]
-pub struct NetClass {
-    pub name: String,
-    pub clearance: f64,
-    pub priority: i64,
-}
-
-#[derive(Debug, Clone)]
-pub struct NetPattern {
-    pub class_name: String,
-    pub pattern: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct ClearanceRules {
-    pub min_clearance: f64,
-    pub min_hole_clearance: f64,
-    pub min_copper_edge_clearance: f64,
-    pub classes: Vec<NetClass>,
-    pub patterns: Vec<NetPattern>,
-}
-
-impl ClearanceRules {
-    pub fn for_net(&self, net: Option<&str>) -> f64 {
-        let Some(net) = net else {
-            return self.fallback();
-        };
-        let mut best: Option<&NetClass> = None;
-        for pattern in &self.patterns {
-            if !glob_match(&pattern.pattern, net) {
-                continue;
-            }
-            let Some(class) = self
-                .classes
-                .iter()
-                .find(|class| class.name == pattern.class_name)
-            else {
-                continue;
-            };
-            let replace = best
-                .map(|current| class.priority < current.priority)
-                .unwrap_or(true);
-            if replace {
-                best = Some(class);
-            }
-        }
-        best.map(|class| class.clearance)
-            .unwrap_or_else(|| self.fallback())
-    }
-
-    fn fallback(&self) -> f64 {
-        self.classes
-            .iter()
-            .find(|class| class.name == "Default")
-            .map(|class| class.clearance)
-            .unwrap_or(self.min_clearance)
-    }
-}
-
-pub fn apply_clearance(board: &mut BoardGeometry, rules: &ClearanceRules) {
-    board.windows = WindowCache::default();
-    for shape in &mut board.shapes {
-        let distance = match &shape.clearance_class {
-            ClearanceClass::Copper { net } => rules.for_net(net.as_deref()),
-            ClearanceClass::Hole => rules.min_hole_clearance,
-            ClearanceClass::Edge => rules.min_copper_edge_clearance,
-            ClearanceClass::None => 0.0,
-        };
-        shape.clearance_mm = distance;
-        if matches!(shape.clearance_class, ClearanceClass::None)
-            || (distance.abs() < EPS && !shape.inset)
-        {
-            shape.clearance_mm = 0.0;
-            shape.inward = false;
-            shape.clearance = shape.occupied.clone();
-            continue;
-        }
-        if shape.inset {
-            shape.inward = true;
-            shape.clearance = offset_outline(&shape.occupied, -distance);
-        } else {
-            shape.inward = false;
-            shape.clearance = offset_outline(&shape.occupied, distance);
-        }
-    }
 }
 
 pub fn parse_window(text: &str) -> Result<Window, GeometryError> {
@@ -461,51 +437,6 @@ pub fn occupied_window(shapes: &[&Shape]) -> Option<Window> {
         y_min: bounds.min_y,
         y_max: bounds.max_y,
     })
-}
-
-/// Square that contains `bounds` plus `margin_mm` on every side.
-/// The centre stays the centre of `bounds`.
-pub fn square_around(bounds: Window, margin_mm: f64) -> Window {
-    let width = (bounds.x_max - bounds.x_min) + 2.0 * margin_mm;
-    let height = (bounds.y_max - bounds.y_min) + 2.0 * margin_mm;
-    let side = width.max(height);
-    let center_x = (bounds.x_min + bounds.x_max) / 2.0;
-    let center_y = (bounds.y_min + bounds.y_max) / 2.0;
-    let half = side / 2.0;
-    Window {
-        x_min: center_x - half,
-        x_max: center_x + half,
-        y_min: center_y - half,
-        y_max: center_y + half,
-    }
-}
-
-/// Camera for an orthographic `pcb render` that fills the image with `square`.
-/// Pivot is centimetres from the board centre, matching `kicad-cli pcb render --pivot`.
-/// Zoom 1 shows the whole board, so the zoom is the board span divided by the square side.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RenderFrame {
-    pub pivot_x_cm: f64,
-    pub pivot_y_cm: f64,
-    pub zoom: f64,
-}
-
-pub fn render_frame(board: Window, square: Window) -> RenderFrame {
-    let board_x = (board.x_min + board.x_max) / 2.0;
-    let board_y = (board.y_min + board.y_max) / 2.0;
-    let square_x = (square.x_min + square.x_max) / 2.0;
-    let square_y = (square.y_min + square.y_max) / 2.0;
-    let board_span = (board.x_max - board.x_min).max(board.y_max - board.y_min);
-    let side = (square.x_max - square.x_min).max(square.y_max - square.y_min);
-    RenderFrame {
-        pivot_x_cm: (square_x - board_x) / 10.0,
-        pivot_y_cm: (square_y - board_y) / 10.0,
-        zoom: if side.abs() < EPS {
-            1.0
-        } else {
-            board_span / side
-        },
-    }
 }
 
 /// `2`, `2mm`, and `2 mm` are millimetres. Any other unit is rejected.
@@ -1113,42 +1044,6 @@ fn take_number(text: &str) -> Result<(f64, &str), ()> {
     Ok((number, &text[end..]))
 }
 
-fn glob_match(pattern: &str, text: &str) -> bool {
-    let pattern: Vec<char> = pattern.chars().collect();
-    let text: Vec<char> = text.chars().collect();
-    glob_at(&pattern, &text)
-}
-
-/// The wildcards KiCad matches `netclass_patterns` with: `*` is any run of
-/// characters, `?` is exactly one. Characters, not bytes, so a net name outside
-/// ASCII counts the same way KiCad counts it.
-fn glob_at(pattern: &[char], text: &[char]) -> bool {
-    let mut index = 0;
-    let mut text_at = 0;
-    while index < pattern.len() {
-        if pattern[index] == '*' {
-            if index + 1 == pattern.len() {
-                return true;
-            }
-            for skip in text_at..=text.len() {
-                if glob_at(&pattern[index + 1..], &text[skip..]) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        if text_at >= text.len() {
-            return false;
-        }
-        if pattern[index] != '?' && pattern[index] != text[text_at] {
-            return false;
-        }
-        index += 1;
-        text_at += 1;
-    }
-    text_at == text.len()
-}
-
 fn point_in_path(path: &PathOutline, point: Point) -> bool {
     if distance_to_path(path, point) <= 1e-6 {
         return true;
@@ -1362,288 +1257,6 @@ fn circle_through(a: Point, b: Point, c: Point) -> Option<(Point, f64)> {
     Some((center, distance(center, a)))
 }
 
-fn offset_path(path: &PathOutline, distance: f64) -> PathOutline {
-    let edges = path_edges(path);
-    if edges.is_empty() {
-        return path.clone();
-    }
-    if edges.iter().all(|edge| matches!(edge, Edge::Line { .. })) {
-        let mut points: Vec<Point> = Vec::new();
-        if let Edge::Line { a, .. } = &edges[0] {
-            points.push(*a);
-        }
-        for edge in &edges {
-            if let Edge::Line { b, .. } = edge {
-                if distance_pts(*points.last().unwrap(), *b) > 1e-7 {
-                    points.push(*b);
-                }
-            }
-        }
-        if points.len() >= 2 && distance_pts(points[0], *points.last().unwrap()) < 1e-7 {
-            points.pop();
-        }
-        if points.len() >= 3 {
-            return offset_polygon(&points, distance);
-        }
-    }
-    // The offset helpers assume a counterclockwise outline, so a positive distance grows it.
-    let edges = if path_area(path) < 0.0 {
-        reverse_edges(edges)
-    } else {
-        edges
-    };
-    offset_curved(&edges, distance).unwrap_or_else(|| path.clone())
-}
-
-fn path_area(path: &PathOutline) -> f64 {
-    let mut points = vec![path.start];
-    for curve in &path.segments {
-        match curve {
-            Curve::Line { to } => points.push(*to),
-            Curve::Arc { to, mid } => {
-                points.push(*mid);
-                points.push(*to);
-            }
-        }
-    }
-    signed_area(&points)
-}
-
-fn reverse_edges(edges: Vec<Edge>) -> Vec<Edge> {
-    edges
-        .into_iter()
-        .rev()
-        .map(|edge| match edge {
-            Edge::Line { a, b } => Edge::Line { a: b, b: a },
-            Edge::Arc { a, b, mid } => Edge::Arc { a: b, b: a, mid },
-        })
-        .collect()
-}
-
-enum Edge {
-    Line { a: Point, b: Point },
-    Arc { a: Point, b: Point, mid: Point },
-}
-
-fn path_edges(path: &PathOutline) -> Vec<Edge> {
-    let mut cursor = path.start;
-    let mut edges = Vec::new();
-    for curve in &path.segments {
-        match curve {
-            Curve::Line { to } => {
-                if distance(cursor, *to) > 1e-9 {
-                    edges.push(Edge::Line { a: cursor, b: *to });
-                }
-                cursor = *to;
-            }
-            Curve::Arc { to, mid } => {
-                edges.push(Edge::Arc {
-                    a: cursor,
-                    b: *to,
-                    mid: *mid,
-                });
-                cursor = *to;
-            }
-        }
-    }
-    edges
-}
-
-struct Corner {
-    arrive: Point,
-    leave: Point,
-    mid: Option<Point>,
-}
-
-fn offset_polygon(points: &[Point], distance: f64) -> PathOutline {
-    let points = if signed_area(points) < 0.0 {
-        let mut reversed = points.to_vec();
-        reversed.reverse();
-        reversed
-    } else {
-        points.to_vec()
-    };
-    let count = points.len();
-    let mut corners = Vec::with_capacity(count);
-    for index in 0..count {
-        let prev = points[(index + count - 1) % count];
-        let current = points[index];
-        let next = points[(index + 1) % count];
-        let inward_dir = norm(sub(current, prev));
-        let outward_dir = norm(sub(next, current));
-        let n_in = right_normal(inward_dir);
-        let n_out = right_normal(outward_dir);
-        let arrive = add(current, scale(n_in, distance));
-        let leave = add(current, scale(n_out, distance));
-        let turn = cross(inward_dir, outward_dir);
-        let convex = turn > 1e-8;
-        let use_arc = if distance >= 0.0 { convex } else { !convex };
-        if use_arc && distance_pts(arrive, leave) > 1e-7 {
-            let bisector = norm(add(n_in, n_out));
-            let mid = add(current, scale(bisector, distance.abs()));
-            corners.push(Corner {
-                arrive,
-                leave,
-                mid: Some(mid),
-            });
-        } else {
-            let hit = line_intersect(
-                add(prev, scale(n_in, distance)),
-                inward_dir,
-                add(current, scale(n_out, distance)),
-                outward_dir,
-            )
-            .unwrap_or(arrive);
-            corners.push(Corner {
-                arrive: hit,
-                leave: hit,
-                mid: None,
-            });
-        }
-    }
-    corners_to_path(&corners)
-}
-
-fn corners_to_path(corners: &[Corner]) -> PathOutline {
-    let start = corners[0].arrive;
-    let mut segments = Vec::new();
-    let mut cursor = start;
-    for (index, corner) in corners.iter().enumerate() {
-        if index > 0 && distance_pts(cursor, corner.arrive) > 1e-7 {
-            segments.push(Curve::Line { to: corner.arrive });
-            cursor = corner.arrive;
-        }
-        if let Some(mid) = corner.mid {
-            if distance_pts(cursor, corner.leave) > 1e-7 {
-                segments.push(Curve::Arc {
-                    to: corner.leave,
-                    mid,
-                });
-                cursor = corner.leave;
-            }
-        }
-    }
-    if distance_pts(cursor, start) > 1e-7 {
-        segments.push(Curve::Line { to: start });
-    }
-    PathOutline { start, segments }
-}
-
-/// One offset edge. `circle` is set for arcs, so corners can be intersected exactly.
-struct Offset {
-    a: Point,
-    b: Point,
-    mid: Option<Point>,
-    circle: Option<(Point, f64)>,
-}
-
-#[allow(clippy::needless_range_loop)]
-fn offset_curved(edges: &[Edge], distance: f64) -> Option<PathOutline> {
-    let mut offsets = Vec::new();
-    for edge in edges {
-        offsets.push(offset_edge(edge, distance)?);
-    }
-    let count = offsets.len();
-    // Corners: round on the outer side, intersected on the inner side.
-    let mut rounds: Vec<Option<Point>> = vec![None; count];
-    for index in 0..count {
-        let next = (index + 1) % count;
-        let gap = distance_pts(offsets[index].b, offsets[next].a);
-        if gap <= 1e-6 {
-            continue;
-        }
-        let vertex = edge_end(&edges[index]);
-        let turn = cross(
-            edge_tangent(&edges[index], true),
-            edge_tangent(&edges[next], false),
-        );
-        let convex = turn > 0.0;
-        let outer = if distance >= 0.0 { convex } else { !convex };
-        let from = offsets[index].b;
-        let to = offsets[next].a;
-        if outer {
-            let toward = norm(add(sub(from, vertex), sub(to, vertex)));
-            rounds[index] = Some(add(vertex, scale(toward, distance.abs())));
-            continue;
-        }
-        let hint = Point::new((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
-        if let Some(hit) = intersect_offsets(&offsets[index], &offsets[next], hint) {
-            offsets[index].b = hit;
-            offsets[next].a = hit;
-        }
-    }
-    let start = offsets[0].a;
-    let mut segments = Vec::new();
-    let mut cursor = start;
-    for index in 0..count {
-        let offset = &offsets[index];
-        if distance_pts(cursor, offset.a) > 1e-6 {
-            match index.checked_sub(1).and_then(|previous| rounds[previous]) {
-                Some(mid) => segments.push(Curve::Arc { to: offset.a, mid }),
-                None => segments.push(Curve::Line { to: offset.a }),
-            }
-        }
-        match offset.mid {
-            Some(mid) => segments.push(Curve::Arc { to: offset.b, mid }),
-            None => segments.push(Curve::Line { to: offset.b }),
-        }
-        cursor = offset.b;
-    }
-    if distance_pts(cursor, start) > 1e-6 {
-        match rounds[count - 1] {
-            Some(mid) => segments.push(Curve::Arc { to: start, mid }),
-            None => segments.push(Curve::Line { to: start }),
-        }
-    }
-    Some(PathOutline { start, segments })
-}
-
-fn edge_end(edge: &Edge) -> Point {
-    match edge {
-        Edge::Line { b, .. } | Edge::Arc { b, .. } => *b,
-    }
-}
-
-/// Unit direction of travel at the end (`at_end`) or the start of an edge.
-fn edge_tangent(edge: &Edge, at_end: bool) -> Point {
-    match edge {
-        Edge::Line { a, b } => norm(sub(*b, *a)),
-        Edge::Arc { a, b, mid } => {
-            let Some((center, _)) = circle_through(*a, *mid, *b) else {
-                return norm(sub(*b, *a));
-            };
-            let ccw = cross(sub(*mid, *a), sub(center, *a)) > 0.0;
-            let point = if at_end { *b } else { *a };
-            let radial = norm(sub(point, center));
-            if ccw {
-                Point::new(-radial.y, radial.x)
-            } else {
-                Point::new(radial.y, -radial.x)
-            }
-        }
-    }
-}
-
-/// Where two offset edges meet, taken from the candidates nearest to `hint`.
-fn intersect_offsets(first: &Offset, second: &Offset, hint: Point) -> Option<Point> {
-    let candidates: Vec<Point> = match (first.circle, second.circle) {
-        (None, None) => {
-            let one = norm(sub(first.b, first.a));
-            let two = norm(sub(second.b, second.a));
-            line_intersect(first.a, one, second.a, two)
-                .into_iter()
-                .collect()
-        }
-        (Some((center, radius)), None) => line_circle(second.a, second.b, center, radius),
-        (None, Some((center, radius))) => line_circle(first.a, first.b, center, radius),
-        (Some(one), Some(two)) => circle_circle(one, two),
-    };
-    candidates
-        .into_iter()
-        .min_by(|left, right| distance_pts(*left, hint).total_cmp(&distance_pts(*right, hint)))
-        .filter(|hit| distance_pts(*hit, hint) < 1.0 + distance_pts(first.b, second.a))
-}
-
 fn line_circle(a: Point, b: Point, center: Point, radius: f64) -> Vec<Point> {
     let direction = norm(sub(b, a));
     let offset = sub(a, center);
@@ -1662,7 +1275,7 @@ fn line_circle(a: Point, b: Point, center: Point, radius: f64) -> Vec<Point> {
 fn circle_circle(one: (Point, f64), two: (Point, f64)) -> Vec<Point> {
     let (c0, r0) = one;
     let (c1, r1) = two;
-    let d = distance_pts(c0, c1);
+    let d = distance(c0, c1);
     if d < EPS || d > r0 + r1 || d < (r0 - r1).abs() {
         return Vec::new();
     }
@@ -1675,33 +1288,6 @@ fn circle_circle(one: (Point, f64), two: (Point, f64)) -> Vec<Point> {
         add(base, scale(side, height)),
         add(base, scale(side, -height)),
     ]
-}
-
-fn offset_edge(edge: &Edge, distance: f64) -> Option<Offset> {
-    match edge {
-        Edge::Line { a, b } => {
-            let normal = right_normal(norm(sub(*b, *a)));
-            Some(Offset {
-                a: add(*a, scale(normal, distance)),
-                b: add(*b, scale(normal, distance)),
-                mid: None,
-                circle: None,
-            })
-        }
-        Edge::Arc { a, b, mid } => {
-            let (center, radius) = circle_through(*a, *mid, *b)?;
-            let ccw = cross(sub(*mid, *a), sub(center, *a)) > 0.0;
-            let grow = if ccw { distance } else { -distance };
-            let grown = (radius + grow).max(0.0);
-            let place = |point: Point| add(center, scale(norm(sub(point, center)), grown));
-            Some(Offset {
-                a: place(*a),
-                b: place(*b),
-                mid: Some(place(*mid)),
-                circle: Some((center, grown)),
-            })
-        }
-    }
 }
 
 fn signed_area(points: &[Point]) -> f64 {
@@ -1738,10 +1324,6 @@ fn angle_of(point: Point) -> f64 {
 pub fn distance(a: Point, b: Point) -> f64 {
     let d = sub(a, b);
     (d.x * d.x + d.y * d.y).sqrt()
-}
-
-fn distance_pts(a: Point, b: Point) -> f64 {
-    distance(a, b)
 }
 
 fn sub(a: Point, b: Point) -> Point {
@@ -1874,8 +1456,37 @@ mod tests {
         };
         let frame = render_frame(board, square);
         assert!((frame.pivot_x_cm - -0.3).abs() < 1e-9);
-        assert!(frame.pivot_y_cm.abs() < 1e-9);
-        assert!((frame.zoom - 100.0 / 14.0).abs() < 1e-9);
+        assert!((frame.pivot_y_cm - -0.0).abs() < 1e-9);
+        assert!((frame.zoom - 100.0 / (KICAD_FIT * 14.0)).abs() < 1e-9);
+
+        let lower = Window {
+            y_min: 30.0,
+            y_max: 44.0,
+            ..square
+        };
+        let frame = render_frame(board, lower);
+        assert!((frame.pivot_y_cm - -1.2).abs() < 1e-9, "3D Y points up");
+
+        let pixels = frame.pixels(board, 1000, 984, 984, false);
+        let (x, y) = pixels.to_px(Point::new(47.0, 37.0));
+        assert!((x - 492.0).abs() < 1e-6 && (y - 492.0).abs() < 1e-6);
+        let (left, _) = pixels.to_px(Point::new(40.0, 37.0));
+        assert!(
+            (left - (492.0 - 500.0)).abs() < 1e-6,
+            "the square is as wide as requested"
+        );
+    }
+
+    #[test]
+    fn a_square_larger_than_the_board_stops_at_the_linear_zoom() {
+        let board = Window {
+            x_min: 0.0,
+            x_max: 10.0,
+            y_min: 0.0,
+            y_max: 10.0,
+        };
+        let square = square_around(board, 50.0);
+        assert_eq!(render_frame(board, square).zoom, KICAD_MIN_ZOOM);
     }
 
     #[test]

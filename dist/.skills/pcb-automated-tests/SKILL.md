@@ -27,3 +27,7 @@ Quick is the local checks. ERC, DRC, and the supplier stock check are not in thi
 ## Result
 
 Read the command output. Exit code 1 is a failed check. Exit code 2 is a setup error: an unknown group, an empty group, or a missing file. Report failures from the output.
+
+## Scripts
+
+A check that combines many values or positions, such as divider ratios and RC constants from the BOM or the distance from each decoupling capacitor to its IC, can run in one `script_run` call. A failed test inside a script throws a `ToolError` with code 1. See the pcbcraft-scripting skill.

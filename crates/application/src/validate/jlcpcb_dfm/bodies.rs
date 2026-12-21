@@ -1,6 +1,6 @@
 //! Component bodies: distance to the board edge and to each other.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use pcbcraft_domain::geometry::{
     filled_separation, outline_window, window_gap, BoardGeometry, FootprintName, Outline, Shape,
@@ -17,8 +17,18 @@ pub(super) fn body_edge_line(board: &BoardGeometry, spec: &Spec) -> Line {
     let Some(board_box) = board_box(board) else {
         return Line::passed("body-to-edge", Vec::new());
     };
+    let bodies = bodies(board);
     let mut sites = Vec::new();
-    for body in bodies(board) {
+    // An exemption for a part that is not on the board is a typo; the part it
+    // meant is then held to the edge rule. Warn, with the close references.
+    let references: Vec<&str> = bodies.iter().map(|body| body.reference.as_str()).collect();
+    for name in &spec.allow_overhang {
+        if !references.contains(&name.as_str()) {
+            let message = pcbcraft_domain::names::unknown("footprint", name, &references);
+            sites.extend(Band::warn("", 0.0).site(-1.0, || format!("allowOverhang: {message}")));
+        }
+    }
+    for body in bodies {
         if spec.allow_overhang.contains(&body.reference) {
             continue;
         }
@@ -53,7 +63,8 @@ pub(super) fn body_spacing_line(board: &BoardGeometry) -> Line {
     let mut sites = Vec::new();
     for (index, body) in bodies.iter().enumerate() {
         for other in bodies.iter().skip(index + 1) {
-            if window_gap(body.bounds, other.bounds) > 2.0 {
+            // Parts on opposite faces share the plan view but never touch.
+            if body.back != other.back || window_gap(body.bounds, other.bounds) > 2.0 {
                 continue;
             }
             let mut best = f64::INFINITY;
@@ -83,13 +94,16 @@ pub(super) fn body_spacing_line(board: &BoardGeometry) -> Line {
 }
 struct Body {
     reference: String,
+    /// On the back face: its fab or courtyard drawing is on a `B.` layer.
+    back: bool,
     package: Option<Package>,
     outlines: Vec<Outline>,
     bounds: Window,
 }
 
 fn bodies(board: &BoardGeometry) -> Vec<Body> {
-    let mut groups: HashMap<String, Vec<&Shape>> = HashMap::new();
+    // Sorted by reference, so the report lists pairs in the same order every run.
+    let mut groups: BTreeMap<String, Vec<&Shape>> = BTreeMap::new();
     for shape in &board.shapes {
         let Some(reference) = shape.reference.clone() else {
             continue;
@@ -122,6 +136,7 @@ fn bodies(board: &BoardGeometry) -> Vec<Body> {
                 bounds.y_max = bounds.y_max.max(next.y_max);
             }
             Some(Body {
+                back: chosen.iter().all(|shape| shape.layer.starts_with("B.")),
                 package: names.get(&reference).and_then(|name| package(name)),
                 reference,
                 outlines,

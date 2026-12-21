@@ -132,10 +132,7 @@ fn smd_pads_closer_than_0_15_mm_fail() {
     let right = pad("U4", "5", "GND", Point::new(0.63, 0.0));
     let mut board = board(&["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"], vec![left, right]);
     board.inner_copper_mm = Some(0.015);
-    board.footprints = vec![FootprintName {
-        reference: "U4".into(),
-        name: "XDFN".into(),
-    }];
+    board.footprints = vec![FootprintName::named("U4", "XDFN")];
     let lines = report(&board, &spec()).unwrap();
     let spacing = lines
         .iter()
@@ -486,4 +483,41 @@ fn a_nan_distance_does_not_panic_the_report() {
     let line = line_from_sites("x", sites);
     assert_eq!(line.status, TestStatus::Failed);
     assert_eq!(line.details[0], "x minimum is 1.000 mm");
+}
+
+fn body(reference: &str, layer: &str, center: Point) -> Shape {
+    Shape {
+        reference: Some(reference.into()),
+        clearance_class: ClearanceClass::None,
+        ..shape(Source::Graphic, layer, None, rectangle(center, 2.0, 1.0))
+    }
+}
+
+#[test]
+fn bodies_on_opposite_faces_do_not_overlap() {
+    let board = two_layer(vec![
+        body("C1", "F.Fab", Point::new(10.0, 10.0)),
+        body("D1", "B.Fab", Point::new(10.0, 10.0)),
+        body("C2", "F.Fab", Point::new(10.5, 10.0)),
+    ]);
+    let spacing = line(&board, &spec(), "body-spacing");
+    assert_eq!(
+        spacing.details,
+        vec!["C1 overlaps C2".to_string()],
+        "{spacing:?}"
+    );
+}
+
+#[test]
+fn a_same_net_gap_filled_by_a_third_track_is_not_a_gap() {
+    let at = Point::new;
+    let mut shapes = vec![
+        track("F.Cu", "SIG", at(0.0, 0.0), at(5.0, 0.0)),
+        track("F.Cu", "SIG", at(5.25, 0.0), at(5.25, 5.0)),
+    ];
+    let open = line(&two_layer(shapes.clone()), &spec(), "same-net-spacing");
+    assert_eq!(open.status, TestStatus::Failed, "{open:?}");
+    shapes.push(track("F.Cu", "SIG", at(5.0, 0.0), at(5.25, 0.0)));
+    let joined = line(&two_layer(shapes), &spec(), "same-net-spacing");
+    assert_eq!(joined.status, TestStatus::Passed, "{joined:?}");
 }

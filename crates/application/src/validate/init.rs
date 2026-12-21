@@ -12,32 +12,7 @@ const STARTER: &[(&str, &str)] = &[
 ];
 
 pub fn scaffold_body(validator: &str, project: &str) -> Option<String> {
-    let spec = match validator {
-        "PartAvailability" => json!({ "project": project, "defaultMinimum": 10, "part": {} }),
-        "ResistorPower" | "VoltageRating" | "Divider" => json!({ "project": project, "rails": {} }),
-        "JLCPCBDFM" => json!({
-            "project": project,
-            "maskColor": "green",
-            "rails": [],
-            "allowOverhang": []
-        }),
-        "RoutingAngles" => json!({
-            "project": project,
-            "min": "0deg",
-            "max": "45deg",
-            "minError": "90deg",
-            "nets": {}
-        }),
-        "EMCValidator" => json!({
-            "project": project,
-            "checks": super::emc::scaffold_checks()
-        }),
-        "ERCValidator" | "DRCValidator" | "Attributes" | "Enumeration" | "NetNames"
-        | "CatalogValue" | "TimeConstant" | "ParallelPassives" | "SeriesPassives" => {
-            json!({ "project": project })
-        }
-        _ => return None,
-    };
+    let spec = super::validator::find(validator)?.scaffold(project);
     let value = json!({
         "type": validator,
         "spec": spec

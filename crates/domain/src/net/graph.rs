@@ -1,10 +1,13 @@
 use super::component::Component;
-use super::connection::{star, Connection, Pin};
+use super::connection::{pin_ord, star, Connection, Pin};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CopperNet {
     pub name: String,
     pub track_widths_mm: Vec<f64>,
+    /// Every pin of the net, from the schematic, sorted. A net of one pin has
+    /// one pin here and no connection.
+    pub pins: Vec<Pin>,
     pub connections: Vec<Connection>,
 }
 
@@ -21,13 +24,16 @@ impl NetGraph {
 }
 
 /// One electrical KiCad net: a shared name, its pins, and the track widths on that copper.
-pub fn copper_net(name: &str, pins: Vec<Pin>, mut widths: Vec<f64>) -> CopperNet {
+pub fn copper_net(name: &str, mut pins: Vec<Pin>, mut widths: Vec<f64>) -> CopperNet {
     widths.sort_by(f64::total_cmp);
     widths.dedup_by(|left, right| (*left - *right).abs() < 1e-9);
+    pins.sort_by_key(pin_ord);
+    pins.dedup_by(|left, right| left.reference == right.reference && left.number == right.number);
     CopperNet {
         name: name.to_string(),
         track_widths_mm: widths,
-        connections: star(name, pins),
+        connections: star(name, pins.clone()),
+        pins,
     }
 }
 

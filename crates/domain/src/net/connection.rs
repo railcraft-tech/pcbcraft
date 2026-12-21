@@ -24,7 +24,8 @@ pub struct Connection {
     pub to: Pin,
 }
 
-fn pin_ord(pin: &Pin) -> (String, u8, u64, String) {
+/// Reference, then a numeric pin number before a named one.
+pub(crate) fn pin_ord(pin: &Pin) -> (String, u8, u64, String) {
     let number = pin.number.trim();
     if let Ok(value) = number.parse::<u64>() {
         (pin.reference.to_ascii_uppercase(), 0, value, String::new())

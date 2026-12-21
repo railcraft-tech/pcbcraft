@@ -73,7 +73,10 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         };
         findings.push((
             status,
-            format!("{0} via has no ground via within {radius:.1} mm", via.net),
+            format!(
+                "{} via at {:.2},{:.2} has no ground via within {radius:.1} mm",
+                via.net, via.at.x, via.at.y
+            ),
         ));
     }
     if findings.len() == changing.len()

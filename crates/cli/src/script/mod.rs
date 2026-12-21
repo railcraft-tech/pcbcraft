@@ -1,0 +1,400 @@
+//! Rhai scripts that call the command registry.
+//!
+//! Every name a script can use is on the allowlist in [`api`], and each one
+//! is documented in `docs/user-guide/scripting-api/`.
+
+mod api;
+mod convert;
+mod engine;
+mod helpers;
+mod tools;
+mod values;
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Duration;
+
+use rhai::{Dynamic, EvalAltResult, Position, Scope};
+
+use crate::commands::output::{
+    write_file, wrote, Artifact, Frontend, Outcome, Product, ScratchDir, Target,
+};
+
+pub use api::describe;
+pub use engine::Limits;
+
+/// One script run.
+pub struct Request {
+    pub source: String,
+    /// `import "x"` reads `x.rhai` from here.
+    pub imports: PathBuf,
+    /// ARGS, as JSON so the request can move to the script thread.
+    pub args: serde_json::Map<String, serde_json::Value>,
+    pub limits: Limits,
+    /// Emitted files are also written here.
+    pub output_dir: Option<PathBuf>,
+    /// The CLI prints as the script runs and writes emitted files; MCP
+    /// collects the output and returns the files.
+    pub frontend: Frontend,
+}
+
+/// Stack of the thread a script runs on. Rhai recurses on the native stack,
+/// and an MCP blocking thread has only 2 MiB, which deep but allowed
+/// recursion overflows, taking the whole server down.
+const SCRIPT_STACK: usize = 256 << 20;
+
+thread_local! {
+    /// Set by the MCP server while it runs one call, so a script started by
+    /// that call stops when the client cancels it.
+    static CANCEL: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `work` with `flag` as the cancel flag of any script it starts.
+pub fn with_cancel<T>(flag: Arc<AtomicBool>, work: impl FnOnce() -> T) -> T {
+    CANCEL.with(|cell| *cell.borrow_mut() = Some(flag));
+    let result = work();
+    CANCEL.with(|cell| *cell.borrow_mut() = None);
+    result
+}
+
+/// Run `request` in `cwd` on a thread of its own. Compile errors are code 2;
+/// runtime errors, a failed tool, the time limit, and a cancel are code 1.
+pub fn run(cwd: &Path, request: Request) -> Outcome {
+    let cwd = cwd.to_path_buf();
+    let cancel = CANCEL.with(|cell| cell.borrow().clone());
+    let worker = std::thread::Builder::new()
+        .name("pcbcraft-script".into())
+        .stack_size(SCRIPT_STACK)
+        .spawn(move || run_here(&cwd, request, cancel));
+    match worker {
+        Ok(handle) => handle
+            .join()
+            .unwrap_or_else(|_| Outcome::error(1, "pcbcraft: script: the run crashed\n")),
+        Err(err) => Outcome::error(1, format!("pcbcraft: script: cannot start: {err}\n")),
+    }
+}
+
+fn run_here(cwd: &Path, request: Request, cancel: Option<Arc<AtomicBool>>) -> Outcome {
+    let args = match rhai::serde::to_dynamic(serde_json::Value::Object(request.args)) {
+        Ok(args) => args,
+        Err(err) => return Outcome::error(2, format!("pcbcraft: script: ARGS: {err}\n")),
+    };
+    let session = Rc::new(Session::new(cwd, request.frontend, request.output_dir));
+    let outcome = {
+        let engine = engine::build(&session, &request.limits, &request.imports, cancel);
+        match engine.compile(&request.source) {
+            Err(err) => return Outcome::error(2, format!("pcbcraft: script: {err}\n")),
+            Ok(ast) => {
+                let mut scope = Scope::new();
+                scope.push_constant(api::constant("ARGS"), args);
+                engine.eval_ast_with_scope::<Dynamic>(&mut scope, &ast)
+            }
+        }
+    };
+    let code = match outcome.and_then(|value| session.emit(value)) {
+        Ok(()) => 0,
+        Err(err) => {
+            session.note(&error_text(&err, &request.source, &request.limits));
+            1
+        }
+    };
+    session.finish(code)
+}
+
+/// What one run shares between the functions registered for it.
+pub struct Session {
+    cwd: PathBuf,
+    frontend: Frontend,
+    /// Bytes of files and output the run has made so far.
+    spent: Cell<usize>,
+    output_dir: Option<PathBuf>,
+    scratch: ScratchDir,
+    next_file: Cell<u32>,
+    printed: RefCell<String>,
+    notes: RefCell<String>,
+    emitted: RefCell<Vec<Product>>,
+    names: RefCell<BTreeSet<String>>,
+}
+
+impl Session {
+    fn new(cwd: &Path, frontend: Frontend, output_dir: Option<PathBuf>) -> Self {
+        Self {
+            cwd: cwd.to_path_buf(),
+            frontend,
+            spent: Cell::new(0),
+            output_dir,
+            scratch: ScratchDir::new("script"),
+            next_file: Cell::new(0),
+            printed: RefCell::new(String::new()),
+            notes: RefCell::new(String::new()),
+            emitted: RefCell::new(Vec::new()),
+            names: RefCell::new(BTreeSet::new()),
+        }
+    }
+
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// A path a script names, resolved in the project directory. An absolute
+    /// path, or one that climbs out with `..`, is refused.
+    pub fn path(&self, path: &str) -> Result<PathBuf, String> {
+        let relative = Path::new(path);
+        let escapes = relative.components().any(|part| {
+            !matches!(
+                part,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        });
+        if escapes || path.is_empty() {
+            return Err(format!(
+                "'{path}' is not a path inside the project directory"
+            ));
+        }
+        Ok(self.cwd.join(relative))
+    }
+
+    /// Count `bytes` of files or output against the run's budget.
+    pub fn charge(&self, bytes: usize) -> Result<(), String> {
+        let spent = self.spent.get().saturating_add(bytes);
+        if spent > OUTPUT_BUDGET {
+            return Err(format!(
+                "the run made more than {} MiB of files and output",
+                OUTPUT_BUDGET >> 20
+            ));
+        }
+        self.spent.set(spent);
+        Ok(())
+    }
+
+    /// A line from `print` or `debug`. Output past the budget is dropped, once noted.
+    fn print(&self, line: &str) {
+        if self.frontend == Frontend::Cli {
+            println!("{line}");
+        } else if let Err(err) = self.charge(line.len() + 1) {
+            if !self.printed.borrow().ends_with(TRUNCATED) {
+                self.note(&err);
+                self.printed.borrow_mut().push_str(TRUNCATED);
+            }
+        } else {
+            let mut printed = self.printed.borrow_mut();
+            printed.push_str(line);
+            printed.push('\n');
+        }
+    }
+
+    /// Text for stderr. A missing final newline is added.
+    fn note(&self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let mut notes = self.notes.borrow_mut();
+        notes.push_str(text);
+        if !text.ends_with('\n') {
+            notes.push('\n');
+        }
+    }
+
+    /// Write `artifact` into the run's scratch directory and return its path,
+    /// so a command that takes a path can read it.
+    fn materialize(&self, artifact: &Artifact) -> Result<PathBuf, String> {
+        let n = self.next_file.get();
+        self.next_file.set(n + 1);
+        let dir = self.scratch.join(n.to_string());
+        let path = dir.join(file_name(&artifact.name));
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&path, &artifact.bytes))
+            .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
+        Ok(path)
+    }
+
+    /// Add `value` to what the run returns. `()` adds nothing, and an array
+    /// holding files emits each item.
+    fn emit(&self, value: Dynamic) -> Result<(), Box<EvalAltResult>> {
+        if convert::holds_files(&value) {
+            for item in value.cast::<rhai::Array>() {
+                self.emit(item)?;
+            }
+            return Ok(());
+        }
+        let fail = |err: String| runtime(err, Position::NONE);
+        let product = match convert::emitted(value).map_err(fail)? {
+            Product::Nothing => return Ok(()),
+            Product::File { mut artifact, .. } => {
+                self.charge(artifact.bytes.len()).map_err(fail)?;
+                artifact.name = self.unique_name(&artifact.name);
+                Product::File {
+                    target: self.emitted_target(&artifact).map_err(fail)?,
+                    artifact,
+                }
+            }
+            other => other,
+        };
+        self.emitted.borrow_mut().push(product);
+        Ok(())
+    }
+
+    /// Where an emitted file goes. With `output_dir` it is written there too:
+    /// by delivery on the CLI, and here on MCP, which still returns it.
+    fn emitted_target(&self, artifact: &Artifact) -> Result<Target, String> {
+        let Some(dir) = &self.output_dir else {
+            return Ok(Target::Inline);
+        };
+        let path = dir.join(&artifact.name);
+        if self.frontend == Frontend::Cli {
+            return Ok(Target::Given(path));
+        }
+        write_file(artifact, &Target::Given(path.clone())).map_err(|err| format!("{err:#}"))?;
+        self.note(&wrote(&path));
+        Ok(Target::Inline)
+    }
+
+    /// `name`, or `name-2.ext` and so on when an earlier file took it.
+    fn unique_name(&self, name: &str) -> String {
+        let mut names = self.names.borrow_mut();
+        let name = file_name(name);
+        let path = Path::new(&name);
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let ext = path
+            .extension()
+            .map(|ext| format!(".{}", ext.to_string_lossy()))
+            .unwrap_or_default();
+        let mut candidate = name.clone();
+        let mut n = 2;
+        while names.contains(&candidate) {
+            candidate = format!("{stem}-{n}{ext}");
+            n += 1;
+        }
+        names.insert(candidate.clone());
+        candidate
+    }
+
+    fn finish(&self, code: i32) -> Outcome {
+        let mut products = Vec::new();
+        let printed = self.printed.take();
+        if !printed.is_empty() {
+            products.push(Product::Text(printed));
+        }
+        products.extend(self.emitted.take());
+        Outcome {
+            product: Product::Many(products),
+            notes: self.notes.take(),
+            code,
+        }
+    }
+}
+
+/// What a run may make in files and collected output, so a loop cannot
+/// exhaust the memory of the MCP server.
+const OUTPUT_BUDGET: usize = 512 << 20;
+
+const TRUNCATED: &str = "[output truncated]\n";
+
+/// The last part of `name`, so a file name never names a directory.
+pub fn file_name(name: &str) -> String {
+    Path::new(name)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "file".into())
+}
+
+/// What a registered function returns when it can fail.
+pub type Fallible<T> = Result<T, Box<EvalAltResult>>;
+
+/// A runtime error at no particular position.
+pub fn fail(message: impl std::fmt::Display) -> Box<EvalAltResult> {
+    runtime(message.to_string(), Position::NONE)
+}
+
+/// A runtime error a script can catch.
+pub fn runtime(message: impl Into<String>, position: Position) -> Box<EvalAltResult> {
+    EvalAltResult::ErrorRuntime(Dynamic::from(message.into()), position).into()
+}
+
+/// The error with its position and source line. A thrown `ToolError` shows its message.
+fn error_text(outer: &EvalAltResult, source: &str, limits: &Limits) -> String {
+    // A failure inside a script function or a module is wrapped; the message
+    // is the innermost error. Inside a function of this script the line is
+    // where it failed, followed by the line that called it. Inside a module
+    // the inner line belongs to another file, so the line is the call.
+    let mut err = outer;
+    let mut in_module = false;
+    while let EvalAltResult::ErrorInFunctionCall(_, _, inner, _)
+    | EvalAltResult::ErrorInModule(_, inner, _) = err
+    {
+        in_module |= matches!(err, EvalAltResult::ErrorInModule(..));
+        err = inner;
+    }
+    let message = match err {
+        EvalAltResult::ErrorTerminated(reason, _) if reason.to_string() == engine::CANCELLED => {
+            "cancelled by the client".to_string()
+        }
+        EvalAltResult::ErrorTerminated(..) => {
+            format!("timed out after {} s", limits.timeout.as_secs())
+        }
+        EvalAltResult::ErrorRuntime(value, _) => match value.read_lock::<rhai::Map>() {
+            Some(map) if map.contains_key("message") => map["message"].to_string(),
+            _ => value.to_string(),
+        },
+        // Rhai ends the message with its own position; the line below says it once.
+        other => {
+            let text = other.to_string();
+            let suffix = format!(" ({})", other.position());
+            text.strip_suffix(&suffix).unwrap_or(&text).to_string()
+        }
+    };
+    let called_from = (!in_module && !std::ptr::eq(err, outer) && !err.position().is_none())
+        .then(|| outer.position());
+    let position = if called_from.is_some() {
+        err.position()
+    } else {
+        outer.position()
+    };
+    let mut text = format!("pcbcraft: script: {}", message.trim_end());
+    if let Some(line) = position.line() {
+        text.push_str(&format!(" (line {line}"));
+        if let Some(column) = position.position() {
+            text.push_str(&format!(", column {column}"));
+        }
+        text.push(')');
+        if let Some(code) = source.lines().nth(line - 1) {
+            text.push_str(&format!("\n  {}", code.trim_end()));
+        }
+    }
+    if let Some(line) = called_from.and_then(|call| call.line()) {
+        text.push_str(&format!("\n  called from line {line}"));
+        if let Some(code) = source.lines().nth(line - 1) {
+            text.push_str(&format!(": {}", code.trim()));
+        }
+    }
+    text.push('\n');
+    text
+}
+
+/// How long a run may take when the caller does not say.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Signatures of everything the allowlist registers, without the Rhai packages.
+fn signatures(cwd: &Path) -> Vec<String> {
+    let session = Rc::new(Session::new(cwd, Frontend::Mcp, None));
+    let engine = engine::build(&session, &Limits::default(), cwd, None);
+    let mut packages = rhai::Engine::new_raw();
+    api::Registrar::new(&mut packages).packages();
+    let library: BTreeSet<String> = packages.gen_fn_signatures(false).into_iter().collect();
+    let mut own: Vec<String> = engine
+        .gen_fn_signatures(false)
+        .into_iter()
+        .filter(|signature| !library.contains(signature))
+        .collect();
+    own.sort();
+    own.dedup();
+    own
+}
+
+#[cfg(test)]
+mod tests;

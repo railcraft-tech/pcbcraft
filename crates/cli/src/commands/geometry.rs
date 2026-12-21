@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use pcbcraft_application::geometry::{
-    distance_between, distance_json, dump_json, dump_view, find_symbol, occupied_json,
-    render_distance, DistanceOptions, DumpOptions, OccupiedOptions,
+    board_summary, distance_between, distance_json, dump_json, dump_view, find_symbol,
+    occupied_json, render_distance, DistanceOptions, DumpOptions, OccupiedOptions,
 };
 use pcbcraft_domain::geometry::{parse_millimetres, parse_window, GeometryError, Point};
 use pcbcraft_kicad::geometry::{load_cached, read_clearance_rules};
@@ -18,7 +18,8 @@ use serde::Deserialize;
 use super::args::{
     distance_format, dump_format, human, json, OutputFormat, DISTANCE_FORMATS, DUMP_FORMATS,
 };
-use super::output::{place, CommandOutput};
+use super::marks;
+use super::output::{place, MediaType, Outcome, Target};
 
 #[derive(Subcommand)]
 pub enum GeometryKind {
@@ -63,10 +64,20 @@ pub struct DumpArgs {
     #[arg(long, value_delimiter = ',')]
     #[serde(default)]
     layer: Option<Vec<String>>,
+    /// Comma-separated nets to keep, for example `GND` or `GND,VBUS`.
+    /// The board outline is always kept. Omit it to keep every net.
+    #[arg(long, value_delimiter = ',')]
+    #[serde(default)]
+    net: Option<Vec<String>>,
     /// `json` prints the outlines. `png` draws them.
     #[arg(long, value_parser = OutputFormat::parser(DUMP_FORMATS), default_value = "json")]
     #[serde(default = "json", deserialize_with = "dump_format")]
     format: OutputFormat,
+    /// A mark drawn on the PNG in board millimetres, as JSON, for example
+    /// `{"kind":"marker","at":[20,20],"text":"1"}`. Repeatable. Needs `--format png`.
+    #[arg(long, value_parser = marks::mark_json)]
+    #[serde(default)]
+    mark: Vec<serde_json::Value>,
     /// Output file. JSON defaults to stdout. PNG defaults to pcb-geometry.png.
     #[arg(long)]
     #[serde(default)]
@@ -82,17 +93,26 @@ pub struct DumpArgs {
 #[derive(Args, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OccupiedArgs {
+    /// X in board millimetres, as pcbnew shows it with the page origin.
     #[arg(long, allow_negative_numbers = true)]
     x: f64,
+    /// Y in board millimetres. Y grows downward.
     #[arg(long, allow_negative_numbers = true)]
     y: f64,
-    /// Side of the square around the point, in millimetres.
+    /// Side of the square around the point, in millimetres. The free-space
+    /// rays stop at its edge.
     #[arg(long, default_value_t = 10.0)]
     #[serde(default = "default_size")]
     size: f64,
+    /// Add the shapes inside the square under `nearby`. They are most of the reply.
+    #[arg(long)]
+    #[serde(default)]
+    nearby: bool,
+    /// With `--nearby`, add a sampled `points` list beside each outline.
     #[arg(long)]
     #[serde(default)]
     detailed: bool,
+    /// Sampling step in millimetres for `--detailed`.
     #[arg(long, default_value_t = 0.01)]
     #[serde(default = "default_precision")]
     detailed_precision: f64,
@@ -114,6 +134,10 @@ pub struct OccupiedArgs {
 pub struct FindSymbolArgs {
     /// Footprint reference, for example U1.
     reference: String,
+    /// Add every shape of the footprint under `layers`, as `dump` prints them.
+    #[arg(long)]
+    #[serde(default)]
+    outlines: bool,
     #[arg(long)]
     #[serde(default)]
     board: Option<PathBuf>,
@@ -134,6 +158,11 @@ pub struct DistanceArgs {
     #[arg(long)]
     #[serde(default)]
     neighbours_dist: Option<String>,
+    /// List tracks, vias, pours, and free holes among the neighbours too.
+    /// Without it only footprints, keepouts, and the board edge are listed.
+    #[arg(long)]
+    #[serde(default)]
+    all_objects: bool,
     /// `human` prints the report. `json` prints the same numbers.
     #[arg(long, value_parser = OutputFormat::parser(DISTANCE_FORMATS), default_value = "human")]
     #[serde(default = "human", deserialize_with = "distance_format")]
@@ -146,15 +175,49 @@ pub struct DistanceArgs {
     input: Option<PathBuf>,
 }
 
-pub fn run(cwd: &Path, kind: GeometryKind) -> CommandOutput {
-    CommandOutput::from_result(execute(cwd, kind))
+#[derive(Args, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummaryArgs {
+    #[arg(long)]
+    #[serde(default)]
+    board: Option<PathBuf>,
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    #[serde(default)]
+    input: Option<PathBuf>,
 }
 
-fn execute(cwd: &Path, kind: GeometryKind) -> Result<CommandOutput> {
+/// `board summary`: the outline, copper layers, footprints, and nets, plus
+/// which file was read, when it was saved, and whether KiCad has it open.
+pub fn summary(cwd: &Path, args: &SummaryArgs) -> Outcome {
+    Outcome::from_result((|| {
+        let (board, path) = load_named(cwd, &args.input, args.board.as_deref())?;
+        let mut value = board_summary(&board);
+        value["board"] = serde_json::json!(path.display().to_string());
+        if let Some(age) = fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|saved| saved.elapsed().ok())
+        {
+            value["savedSecondsAgo"] = serde_json::json!(age.as_secs());
+        }
+        value["openInKicad"] = serde_json::json!(pcbcraft_kicad::board_setup::open_in_kicad(&path));
+        Outcome::json(value)
+    })())
+}
+
+pub fn run(cwd: &Path, kind: GeometryKind) -> Outcome {
+    Outcome::from_result(execute(cwd, kind))
+}
+
+fn execute(cwd: &Path, kind: GeometryKind) -> Result<Outcome> {
     match kind {
         GeometryKind::Dump(args) => {
             let format = args.format;
             let output = args.output.clone();
+            if !args.mark.is_empty() && format != OutputFormat::Png {
+                bail!("mark needs format png");
+            }
+            let marks = marks::parse(&args.mark)?;
             let (window, input) = dump_target(cwd, args.window, args.input)?;
             let board = load(cwd, &input, args.board.as_deref())?;
             let options = DumpOptions {
@@ -162,8 +225,17 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<CommandOutput> {
                 detailed: args.detailed,
                 precision: args.detailed_precision,
                 layers: args.layer,
+                nets: args.net,
             };
-            write_dump(cwd, &board, window, &options, format, output.as_deref())
+            write_dump(
+                cwd,
+                &board,
+                window,
+                &options,
+                format,
+                output.as_deref(),
+                &marks,
+            )
         }
         GeometryKind::IsOccupied(args) => {
             if !args.size.is_finite() || args.size <= 0.0 {
@@ -178,21 +250,17 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<CommandOutput> {
                     detailed: args.detailed,
                     precision: args.detailed_precision,
                     layers: args.layer,
+                    nearby: args.nearby,
                 },
             )
             .map_err(anyhow_geometry)?;
-            Ok(CommandOutput::text(format!(
-                "{}\n",
-                serde_json::to_string_pretty(&value)?
-            )))
+            Outcome::json(value)
         }
         GeometryKind::FindSymbol(args) => {
             let board = load(cwd, &args.input, args.board.as_deref())?;
-            let value = find_symbol(&board, &args.reference).map_err(anyhow_geometry)?;
-            Ok(CommandOutput::text(format!(
-                "{}\n",
-                serde_json::to_string_pretty(&value)?
-            )))
+            let value =
+                find_symbol(&board, &args.reference, args.outlines).map_err(anyhow_geometry)?;
+            Outcome::json(value)
         }
         GeometryKind::GetDistanceBetween(args) => {
             if args.symbol1 == args.symbol2 {
@@ -207,21 +275,21 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<CommandOutput> {
                 &board,
                 &args.symbol1,
                 &args.symbol2,
-                DistanceOptions { neighbours_mm },
+                DistanceOptions {
+                    neighbours_mm,
+                    all_objects: args.all_objects,
+                },
             )
             .map_err(anyhow_geometry)?;
             match args.format {
-                OutputFormat::Json => Ok(CommandOutput::text(format!(
-                    "{}\n",
-                    serde_json::to_string_pretty(&distance_json(&report))?
-                ))),
+                OutputFormat::Json => Outcome::json(distance_json(&report)),
                 _ => {
                     let name = path
                         .file_name()
                         .unwrap_or_default()
                         .to_string_lossy()
                         .to_string();
-                    Ok(CommandOutput::text(render_distance(&report, &name)))
+                    Ok(Outcome::text(render_distance(&report, &name)))
                 }
             }
         }
@@ -235,7 +303,9 @@ fn write_dump(
     options: &DumpOptions,
     format: OutputFormat,
     output: Option<&Path>,
-) -> Result<CommandOutput> {
+    marks: &[pcbcraft_domain::overlay::Mark],
+) -> Result<Outcome> {
+    let target = dump_file_target(cwd, format, output);
     match format {
         OutputFormat::Png => {
             // The picture shows a margin around the window, so shapes that reach
@@ -243,59 +313,44 @@ fn write_dump(
             // of a via that was left out as an empty hole.
             let picture = window.map(|window| window.grown(PICTURE_MARGIN_MM));
             let view = dump_view(board, picture, options).map_err(anyhow_geometry)?;
-            let path = match dump_destination(format, output)? {
-                DumpDestination::Stdout => bail!("png output cannot be stdout"),
-                DumpDestination::File(path) => place(cwd, &path),
-            };
-            let bytes = geometry_png(
+            let (bytes, frame) = geometry_png(
                 &view.shapes,
                 window.unwrap_or(view.window),
                 options.detailed,
                 options.precision,
             )?;
-            write_bytes(&path, &bytes)?;
-            Ok(CommandOutput::note(format!("Wrote {}\n", path.display())))
+            let target = target.expect("png is always a file");
+            let bytes = marks::paint(bytes, &frame, marks)?;
+            Ok(Outcome::image(PNG_NAME, bytes, frame, target))
         }
         _ => {
             let value = dump_json(board, window, options).map_err(anyhow_geometry)?;
-            let text = serde_json::to_string_pretty(&value)?;
-            match dump_destination(format, output)? {
-                DumpDestination::Stdout => Ok(CommandOutput::text(format!("{text}\n"))),
-                DumpDestination::File(path) => {
-                    let path = place(cwd, &path);
-                    write_bytes(&path, text.as_bytes())?;
-                    Ok(CommandOutput::note(format!("Wrote {}\n", path.display())))
+            match target {
+                Some(target) => {
+                    let text = serde_json::to_string_pretty(&value)?;
+                    Ok(Outcome::file(
+                        JSON_NAME,
+                        MediaType::Json,
+                        text.into_bytes(),
+                        target,
+                    ))
                 }
+                None => Outcome::json(value),
             }
         }
     }
 }
 
-enum DumpDestination {
-    Stdout,
-    File(PathBuf),
-}
+const PNG_NAME: &str = "pcb-geometry.png";
+const JSON_NAME: &str = "pcb-geometry.json";
 
-fn dump_destination(format: OutputFormat, output: Option<&Path>) -> Result<DumpDestination> {
+/// The file a dump goes to. `None` prints the JSON on stdout.
+fn dump_file_target(cwd: &Path, format: OutputFormat, output: Option<&Path>) -> Option<Target> {
     match (format, output) {
-        (OutputFormat::Png, Some(path)) if path == Path::new("-") => {
-            bail!("png output cannot be stdout")
-        }
-        (OutputFormat::Png, Some(path)) => Ok(DumpDestination::File(path.to_path_buf())),
-        (OutputFormat::Png, None) => Ok(DumpDestination::File(PathBuf::from("pcb-geometry.png"))),
-        (_, Some(path)) if path == Path::new("-") => Ok(DumpDestination::Stdout),
-        (_, Some(path)) => Ok(DumpDestination::File(path.to_path_buf())),
-        (_, None) => Ok(DumpDestination::Stdout),
+        (OutputFormat::Png, output) => Some(Target::of(cwd, output, PNG_NAME)),
+        (_, Some(path)) if path != Path::new("-") => Some(Target::of(cwd, Some(path), JSON_NAME)),
+        _ => None,
     }
-}
-
-fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
-    }
-    fs::write(path, bytes).with_context(|| format!("cannot write {}", path.display()))
 }
 
 fn dump_target(
@@ -321,14 +376,6 @@ fn looks_like_project(cwd: &Path, text: &str) -> bool {
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| matches!(ext, "kicad_pcb" | "kicad_pro" | "kicad_sch"))
         || place(cwd, path).exists()
-}
-
-pub fn load_geometry(
-    cwd: &Path,
-    input: Option<&Path>,
-    board: Option<&Path>,
-) -> Result<std::sync::Arc<pcbcraft_domain::geometry::BoardGeometry>> {
-    load(cwd, &input.map(Path::to_path_buf), board)
 }
 
 fn load(
@@ -391,8 +438,9 @@ fn anyhow_geometry(err: GeometryError) -> anyhow::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{dump_destination, DistanceArgs, DumpArgs, DumpDestination, GeometryKind};
+    use super::{dump_file_target, DistanceArgs, DumpArgs, GeometryKind};
     use crate::commands::args::OutputFormat;
+    use crate::commands::output::Target;
     use clap::Parser;
     use std::path::Path;
 
@@ -491,18 +539,27 @@ mod tests {
 
     #[test]
     fn json_defaults_to_stdout_and_png_defaults_to_the_picture_file() {
-        assert!(matches!(
-            dump_destination(OutputFormat::Json, None).unwrap(),
-            DumpDestination::Stdout
-        ));
-        match dump_destination(OutputFormat::Png, None).unwrap() {
-            DumpDestination::File(path) => assert_eq!(path, Path::new("pcb-geometry.png")),
-            DumpDestination::Stdout => panic!("png must be a file"),
-        }
-        assert!(dump_destination(OutputFormat::Png, Some(Path::new("-"))).is_err());
-        match dump_destination(OutputFormat::Png, Some(Path::new("board.png"))).unwrap() {
-            DumpDestination::File(path) => assert_eq!(path, Path::new("board.png")),
-            DumpDestination::Stdout => panic!("named png must be a file"),
-        }
+        let cwd = Path::new("/project");
+        assert_eq!(dump_file_target(cwd, OutputFormat::Json, None), None);
+        assert_eq!(
+            dump_file_target(cwd, OutputFormat::Json, Some(Path::new("-"))),
+            None
+        );
+        assert_eq!(
+            dump_file_target(cwd, OutputFormat::Json, Some(Path::new("d.json"))),
+            Some(Target::Given(cwd.join("d.json")))
+        );
+        assert_eq!(
+            dump_file_target(cwd, OutputFormat::Png, None),
+            Some(Target::Default(cwd.join("pcb-geometry.png")))
+        );
+        assert_eq!(
+            dump_file_target(cwd, OutputFormat::Png, Some(Path::new("-"))),
+            Some(Target::Stdout)
+        );
+        assert_eq!(
+            dump_file_target(cwd, OutputFormat::Png, Some(Path::new("board.png"))),
+            Some(Target::Given(cwd.join("board.png")))
+        );
     }
 }

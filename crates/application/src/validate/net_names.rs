@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use pcbcraft_domain::net::{CopperNet, Pin};
+use pcbcraft_domain::net::CopperNet;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -21,6 +21,10 @@ struct Spec {
 impl ValidatorInterface for NetNames {
     fn type_name(&self) -> &'static str {
         "NetNames"
+    }
+
+    fn groups(&self) -> &'static [&'static str] {
+        &["schematics", "quick"]
     }
 
     fn schema(&self) -> Value {
@@ -100,21 +104,14 @@ fn line_name(name: &str) -> String {
 }
 
 fn pin_list(net: &CopperNet) -> String {
-    let mut pins = Vec::new();
-    for connection in &net.connections {
-        remember(&mut pins, &connection.from);
-        remember(&mut pins, &connection.to);
-    }
+    let mut pins: Vec<String> = net
+        .pins
+        .iter()
+        .map(|pin| format!("{}.{}", pin.reference, pin.number))
+        .collect();
     pins.sort();
     pins.dedup();
     pins.join(" ")
-}
-
-fn remember(pins: &mut Vec<String>, pin: &Pin) {
-    let label = format!("{}.{}", pin.reference, pin.number);
-    if !pins.iter().any(|have| have == &label) {
-        pins.push(label);
-    }
 }
 
 #[cfg(test)]

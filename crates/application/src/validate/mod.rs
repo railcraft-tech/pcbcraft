@@ -22,3 +22,4 @@ pub use jlcpcb_dfm::{evaluate, JLCPCBDFM};
 pub use scheduler::{
     known_types, order, run_tests, run_tests_skipping, LoadedTest, ScheduleFailure, TestContext,
 };
+pub use validator::{find as find_validator, ValidatorInterface};

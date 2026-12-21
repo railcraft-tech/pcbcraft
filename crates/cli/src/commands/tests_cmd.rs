@@ -2,39 +2,39 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_application::ports::{PartStock, RunSummary, TestPrinter};
+use pcbcraft_application::ports::{RunSummary, TestPrinter};
 use pcbcraft_application::validate::{
     known_types, order, relative_path, run_tests_skipping, write_one, write_scaffold, LoadedTest,
     TestContext,
 };
-use pcbcraft_domain::parts::SupplierCatalog;
+use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::validate::TestFile;
 use pcbcraft_kicad::{KiCad, ProjectCards};
-use pcbcraft_suppliers::{LcscCatalog, PcbwayCatalog};
+use pcbcraft_suppliers::LiveStock;
 
 use super::args::{InitTypeArgs, RunArgs, SingleRunArgs, TestsDir};
-use super::output::{place, CommandOutput};
+use super::output::{place, Outcome};
 use crate::junit::{self, Capture, Report};
 use crate::printer::{memory_label, ConsolePrinter};
 
-pub fn run(cwd: &Path, args: &RunArgs, color: bool) -> CommandOutput {
-    CommandOutput::from_result(run_result(cwd, args, color))
+pub fn run(cwd: &Path, args: &RunArgs, color: bool) -> Outcome {
+    Outcome::from_result(run_result(cwd, args, color))
 }
 
-pub fn list(cwd: &Path, args: &TestsDir) -> CommandOutput {
-    CommandOutput::from_result(list_result(cwd, args))
+pub fn list(cwd: &Path, args: &TestsDir) -> Outcome {
+    Outcome::from_result(list_result(cwd, args))
 }
 
-pub fn init_defaults(cwd: &Path, args: &TestsDir) -> CommandOutput {
-    CommandOutput::from_result(init_defaults_result(cwd, args))
+pub fn init_defaults(cwd: &Path, args: &TestsDir) -> Outcome {
+    Outcome::from_result(init_defaults_result(cwd, args))
 }
 
-pub fn init_type(cwd: &Path, args: &InitTypeArgs) -> CommandOutput {
-    CommandOutput::from_result(init_type_result(cwd, args))
+pub fn init_type(cwd: &Path, args: &InitTypeArgs) -> Outcome {
+    Outcome::from_result(init_type_result(cwd, args))
 }
 
-pub fn single_run(cwd: &Path, args: &SingleRunArgs, color: bool) -> CommandOutput {
-    CommandOutput::from_result(single_run_result(cwd, args, color))
+pub fn single_run(cwd: &Path, args: &SingleRunArgs, color: bool) -> Outcome {
+    Outcome::from_result(single_run_result(cwd, args, color))
 }
 
 /// Store a piped spec, including an empty pipe, so the command can reject it.
@@ -46,12 +46,12 @@ pub fn read_piped_spec(args: &mut SingleRunArgs, piped: Option<String>) -> Resul
     Ok(())
 }
 
-fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<CommandOutput> {
+fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<Outcome> {
     if args.name.is_some() && args.group.is_some() {
         return Ok(noted(
             cwd,
             args,
-            CommandOutput::error(2, "pass name or group, not both\n".to_string()),
+            Outcome::error(2, "pass name or group, not both\n".to_string()),
         ));
     }
     let directory = test_dir(cwd, args.directory.as_deref());
@@ -59,58 +59,64 @@ fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<CommandOutput> 
         return Ok(noted(
             cwd,
             args,
-            CommandOutput::error(2, format!("no directory {}\n", directory.display())),
+            Outcome::error(2, format!("no directory {}\n", directory.display())),
         ));
     }
-    let config = match load_config(cwd) {
+    let config = match super::load_config(cwd) {
         Ok(config) => config,
         Err(err) => {
             return Ok(noted(
                 cwd,
                 args,
-                CommandOutput::error(2, format!("pcbcraft: {err:#}\n")),
+                Outcome::error(2, format!("pcbcraft: {err:#}\n")),
             ));
         }
     };
     let mut files = Vec::new();
     collect_json(&directory, &directory, &mut files)?;
+    let known: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
+    let known: Vec<&str> = known.iter().map(String::as_str).collect();
     if let Some(name) = &args.name {
         let wanted = keep_named(&mut files, name);
         if files.is_empty() {
             return Ok(noted(
                 cwd,
                 args,
-                CommandOutput::error(2, format!("no test '{wanted}'\n")),
+                Outcome::error(2, format!("{}\n", unknown("test", &wanted, &known))),
             ));
         }
     } else if let Some(group) = &args.group {
         let Some(names) = config.groups.get(group) else {
+            let groups: Vec<&str> = config.groups.keys().map(String::as_str).collect();
             return Ok(noted(
                 cwd,
                 args,
-                CommandOutput::error(2, format!("no test group '{group}'\n")),
+                Outcome::error(2, format!("{}\n", unknown("test group", group, &groups))),
             ));
         };
         if names.is_empty() {
             return Ok(noted(
                 cwd,
                 args,
-                CommandOutput::error(2, format!("no test in group '{group}'\n")),
+                Outcome::error(2, format!("no test in group '{group}'\n")),
             ));
         }
         let missing = keep_grouped(&mut files, names);
         if !missing.is_empty() {
             let mut message = String::new();
             for name in missing {
-                message.push_str(&format!("no test '{name}'\n"));
+                message.push_str(&format!(
+                    "group '{group}': {}\n",
+                    unknown("test", &name, &known)
+                ));
             }
-            return Ok(noted(cwd, args, CommandOutput::error(2, message)));
+            return Ok(noted(cwd, args, Outcome::error(2, message)));
         }
     } else if files.is_empty() {
         return Ok(noted(
             cwd,
             args,
-            CommandOutput::error(2, format!("no JSON files in {}\n", directory.display())),
+            Outcome::error(2, format!("no JSON files in {}\n", directory.display())),
         ));
     }
     let mut tests = Vec::new();
@@ -137,7 +143,7 @@ fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<CommandOutput> 
             cwd,
             args.junit_xml.as_deref(),
             &Report::schema(parse_errors),
-            CommandOutput::status(2, utf8(stdout), ""),
+            Outcome::status(2, utf8(stdout), ""),
         ));
     }
     execute(
@@ -149,39 +155,39 @@ fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<CommandOutput> 
     )
 }
 
-fn noted(cwd: &Path, args: &RunArgs, output: CommandOutput) -> CommandOutput {
+fn noted(cwd: &Path, args: &RunArgs, output: Outcome) -> Outcome {
     attach_junit(
         cwd,
         args.junit_xml.as_deref(),
-        &Report::setup(&output.stderr),
+        &Report::setup(&output.notes),
         output,
     )
 }
 
-fn single_run_result(cwd: &Path, args: &SingleRunArgs, color: bool) -> Result<CommandOutput> {
+fn single_run_result(cwd: &Path, args: &SingleRunArgs, color: bool) -> Result<Outcome> {
     let test = match load_single(cwd, args) {
         Ok(test) => test,
         Err(output) => return Ok(output),
     };
-    let skipped = match load_config(cwd) {
+    let skipped = match super::load_config(cwd) {
         Ok(config) => config.skipped,
         Err(err) => {
-            return Ok(CommandOutput::error(2, format!("pcbcraft: {err:#}\n")));
+            return Ok(Outcome::error(2, format!("pcbcraft: {err:#}\n")));
         }
     };
     execute(cwd, None, vec![test], color, &skipped)
 }
 
-fn load_single(cwd: &Path, args: &SingleRunArgs) -> Result<LoadedTest, CommandOutput> {
+fn load_single(cwd: &Path, args: &SingleRunArgs) -> Result<LoadedTest, Outcome> {
     if !known_types().contains(&args.type_name.as_str()) {
-        return Err(CommandOutput::error(
+        return Err(Outcome::error(
             2,
             format!("unknown test type '{}'\n", args.type_name),
         ));
     }
     let mut spec = match spec_object(args) {
         Ok(spec) => spec,
-        Err(message) => return Err(CommandOutput::error(2, message)),
+        Err(message) => return Err(Outcome::error(2, message)),
     };
     absolutize_project(cwd, &mut spec);
     Ok(LoadedTest {
@@ -223,15 +229,11 @@ fn execute(
     tests: Vec<LoadedTest>,
     color: bool,
     skipped: &[String],
-) -> Result<CommandOutput> {
+) -> Result<Outcome> {
     let mut stdout = Vec::new();
     let mut printer = Capture::new(ConsolePrinter::new(&mut stdout, color));
     let kicad = KiCad::from_env();
-    let stock = LiveStock {
-        lcsc: LcscCatalog::default(),
-        pcbway: PcbwayCatalog,
-        seen: StockMemo::default(),
-    };
+    let stock = LiveStock::default();
     let cards = ProjectCards;
     let ctx = TestContext {
         fabrication: &kicad,
@@ -258,30 +260,25 @@ fn execute(
     drop(printer);
     let stdout = utf8(stdout);
     let output = if totals.blocked {
-        CommandOutput::status(2, stdout, String::new())
+        Outcome::status(2, stdout, String::new())
     } else {
         let mut stderr = String::new();
         for entry in &totals.unmatched_skips {
             stderr.push_str(&format!("skipped entry '{entry}' did not match a test\n"));
         }
         let code = if totals.failed == 0 { 0 } else { 1 };
-        CommandOutput::status(code, stdout, stderr)
+        Outcome::status(code, stdout, stderr)
     };
     Ok(attach_junit(cwd, junit, &report, output))
 }
 
-fn attach_junit(
-    cwd: &Path,
-    path: Option<&Path>,
-    report: &Report,
-    mut output: CommandOutput,
-) -> CommandOutput {
+fn attach_junit(cwd: &Path, path: Option<&Path>, report: &Report, mut output: Outcome) -> Outcome {
     let Some(path) = path else {
         return output;
     };
     let path = place(cwd, path);
     if let Err(err) = junit::write_report(&path, report) {
-        output.stderr.push_str(&format!("pcbcraft: {err:#}\n"));
+        output.notes.push_str(&format!("pcbcraft: {err:#}\n"));
         if output.code == 0 {
             output.code = 1;
         }
@@ -289,7 +286,7 @@ fn attach_junit(
     output
 }
 
-fn list_result(cwd: &Path, args: &TestsDir) -> Result<CommandOutput> {
+fn list_result(cwd: &Path, args: &TestsDir) -> Result<Outcome> {
     let directory = test_dir(cwd, args.directory.as_deref());
     let mut loaded = Vec::new();
     let mut broken = Vec::new();
@@ -309,14 +306,14 @@ fn list_result(cwd: &Path, args: &TestsDir) -> Result<CommandOutput> {
         }
     }
     broken.sort_by(|left, right| left.0.cmp(&right.0));
-    Ok(CommandOutput::text(format_test_list(
+    Ok(Outcome::text(format_test_list(
         &order(loaded),
         &broken,
         known_types(),
     )))
 }
 
-fn init_defaults_result(cwd: &Path, args: &TestsDir) -> Result<CommandOutput> {
+fn init_defaults_result(cwd: &Path, args: &TestsDir) -> Result<Outcome> {
     let directory = test_dir(cwd, args.directory.as_deref());
     if directory.is_file() {
         bail!("{} is a file, not a directory", directory.display());
@@ -346,12 +343,12 @@ fn init_defaults_result(cwd: &Path, args: &TestsDir) -> Result<CommandOutput> {
             stderr.push_str("Set spec.project in those files to your .kicad_pro.\n");
         }
     }
-    Ok(CommandOutput::note(stderr))
+    Ok(Outcome::note(stderr))
 }
 
-fn init_type_result(cwd: &Path, args: &InitTypeArgs) -> Result<CommandOutput> {
+fn init_type_result(cwd: &Path, args: &InitTypeArgs) -> Result<Outcome> {
     let (Some(type_name), Some(name)) = (args.type_name.as_deref(), args.name.as_deref()) else {
-        return Ok(CommandOutput::error(2, missing_type_choice()));
+        return Ok(Outcome::error(2, missing_type_choice()));
     };
     let directory = test_dir(cwd, args.directory.as_deref());
     if directory.is_file() {
@@ -397,25 +394,21 @@ fn init_type_result(cwd: &Path, args: &InitTypeArgs) -> Result<CommandOutput> {
             return Ok(output);
         }
     }
-    Ok(CommandOutput::note(stderr))
+    Ok(Outcome::note(stderr))
 }
 
 fn groups_for_type(type_name: &str) -> &'static [&'static str] {
-    match type_name {
-        "ERCValidator" | "DRCValidator" => &[],
-        "PartAvailability" => &["supplier"],
-        "Enumeration" | "NetNames" => &["schematics", "quick"],
-        "RoutingAngles" => &["quick", "pcb"],
-        _ => &["quick"],
-    }
+    pcbcraft_application::validate::find_validator(type_name)
+        .map(|validator| validator.groups())
+        .unwrap_or(&[])
 }
 
 /// `Err` is an output the command should return. The YAML file is left unchanged on failure.
-fn write_group_file(cwd: &Path, additions: &[(&str, &[&str])]) -> Result<(), CommandOutput> {
+fn write_group_file(cwd: &Path, additions: &[(&str, &[&str])]) -> Result<(), Outcome> {
     let path = cwd.join("pcbcraft.yaml");
     let text = if path.is_file() {
         fs::read_to_string(&path).map_err(|err| {
-            CommandOutput::error(
+            Outcome::error(
                 1,
                 format!("pcbcraft: cannot read {}: {err}\n", path.display()),
             )
@@ -424,10 +417,10 @@ fn write_group_file(cwd: &Path, additions: &[(&str, &[&str])]) -> Result<(), Com
         String::new()
     };
     let updated = pcbcraft_application::config::ensure_groups(&text, additions)
-        .map_err(|err| CommandOutput::error(2, format!("pcbcraft: {err}\n")))?;
+        .map_err(|err| Outcome::error(2, format!("pcbcraft: {err}\n")))?;
     if updated != text {
         fs::write(&path, updated).map_err(|err| {
-            CommandOutput::error(
+            Outcome::error(
                 1,
                 format!("pcbcraft: cannot write {}: {err}\n", path.display()),
             )
@@ -448,16 +441,6 @@ fn test_dir(cwd: &Path, directory: Option<&Path>) -> PathBuf {
         Some(path) => place(cwd, path),
         None => cwd.join("tests/pcbcraft"),
     }
-}
-
-fn load_config(cwd: &Path) -> Result<pcbcraft_application::config::Config> {
-    let path = cwd.join("pcbcraft.yaml");
-    if !path.is_file() {
-        return Ok(pcbcraft_application::config::Config::default());
-    }
-    let text =
-        fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
-    pcbcraft_application::config::parse_config(&text).map_err(|err| anyhow::anyhow!(err))
 }
 
 fn discover_project(cwd: &Path) -> Result<Option<PathBuf>> {
@@ -538,96 +521,6 @@ fn utf8(bytes: Vec<u8>) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-struct LiveStock {
-    lcsc: LcscCatalog,
-    pcbway: PcbwayCatalog,
-    seen: StockMemo,
-}
-
-impl PartStock for LiveStock {
-    fn lookup(
-        &self,
-        supplier: pcbcraft_domain::parts::Supplier,
-        part_id: &str,
-    ) -> Result<Option<u64>> {
-        self.seen.get_or(supplier, part_id, || {
-            let records = match supplier {
-                pcbcraft_domain::parts::Supplier::Lcsc => {
-                    self.lcsc.fetch(&[part_id.to_string()])?
-                }
-                pcbcraft_domain::parts::Supplier::Pcbway => {
-                    self.pcbway.fetch(&[part_id.to_string()])?
-                }
-            };
-            Ok(records.into_iter().next().and_then(|record| record.stock))
-        })
-    }
-}
-
-/// One catalog request per part id per run, however many tests or rows name it.
-#[derive(Default)]
-struct StockMemo(StockAnswers);
-
-type StockAnswers = std::sync::Mutex<
-    std::collections::HashMap<
-        (pcbcraft_domain::parts::Supplier, String),
-        Result<Option<u64>, String>,
-    >,
->;
-
-impl StockMemo {
-    fn get_or(
-        &self,
-        supplier: pcbcraft_domain::parts::Supplier,
-        part_id: &str,
-        lookup: impl FnOnce() -> Result<Option<u64>>,
-    ) -> Result<Option<u64>> {
-        let key = (supplier, part_id.trim().to_ascii_uppercase());
-        if let Some(answer) = self.0.lock().expect("stock memo").get(&key) {
-            return answer.clone().map_err(anyhow::Error::msg);
-        }
-        let answer = lookup().map_err(|err| format!("{err:#}"));
-        self.0
-            .lock()
-            .expect("stock memo")
-            .insert(key, answer.clone());
-        answer.map_err(anyhow::Error::msg)
-    }
-}
-
-#[cfg(test)]
-mod live_stock_tests {
-    use super::StockMemo;
-    use pcbcraft_domain::parts::Supplier;
-    use std::cell::Cell;
-
-    #[test]
-    fn a_part_id_is_looked_up_once_per_run() {
-        let memo = StockMemo::default();
-        let calls = Cell::new(0);
-        let lookup = || {
-            calls.set(calls.get() + 1);
-            Ok(Some(7))
-        };
-        assert_eq!(memo.get_or(Supplier::Lcsc, "C1", lookup).unwrap(), Some(7));
-        assert_eq!(memo.get_or(Supplier::Lcsc, "c1", lookup).unwrap(), Some(7));
-        assert_eq!(
-            memo.get_or(Supplier::Pcbway, "C1", lookup).unwrap(),
-            Some(7)
-        );
-        assert_eq!(calls.get(), 2);
-
-        let failing = || {
-            calls.set(calls.get() + 1);
-            anyhow::bail!("LCSC has no part C2")
-        };
-        assert!(memo.get_or(Supplier::Lcsc, "C2", failing).is_err());
-        let err = memo.get_or(Supplier::Lcsc, "C2", failing).unwrap_err();
-        assert!(err.to_string().contains("no part C2"), "{err}");
-        assert_eq!(calls.get(), 3);
-    }
-}
-
 pub fn format_test_list(
     tests: &[LoadedTest],
     broken: &[(String, String)],
@@ -656,6 +549,7 @@ mod tests {
     use super::{format_test_list, keep_grouped, keep_named};
     use crate::commands::args::{InitTypeArgs, RunArgs, SingleRunArgs, TestsDir};
     use crate::commands::output::scratch;
+    use crate::commands::output::Frontend;
     use pcbcraft_application::validate::{known_types, order, LoadedTest};
     use serde_json::json;
     use std::fs;
@@ -753,7 +647,7 @@ DRCValidator
             spec: None,
             stdin_json: None,
         };
-        let output = super::single_run(Path::new("."), &missing, false);
+        let output = super::single_run(Path::new("."), &missing, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2);
         assert!(output.stderr.contains("stdin"), "{}", output.stderr);
 
@@ -763,7 +657,7 @@ DRCValidator
             stdin_json: None,
         };
         super::read_piped_spec(&mut empty, Some(" \n".into())).unwrap();
-        let output = super::single_run(Path::new("."), &empty, false);
+        let output = super::single_run(Path::new("."), &empty, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
         assert!(output.stderr.contains("stdin"), "{}", output.stderr);
 
@@ -772,7 +666,7 @@ DRCValidator
             spec: None,
             stdin_json: Some("[1]".into()),
         };
-        let output = super::single_run(Path::new("."), &array, false);
+        let output = super::single_run(Path::new("."), &array, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
         assert!(output.stderr.contains("object"), "{}", output.stderr);
 
@@ -781,7 +675,7 @@ DRCValidator
             spec: None,
             stdin_json: Some("{".into()),
         };
-        let output = super::single_run(Path::new("."), &broken, false);
+        let output = super::single_run(Path::new("."), &broken, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
         assert!(output.stderr.contains("test spec"), "{}", output.stderr);
 
@@ -790,7 +684,7 @@ DRCValidator
             spec: Some(json!({"project": "a.kicad_pro"})),
             stdin_json: Some(r#"{"project":"a.kicad_pro"}"#.into()),
         };
-        let output = super::single_run(Path::new("."), &both, false);
+        let output = super::single_run(Path::new("."), &both, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
         assert!(output.stderr.contains("not both"), "{}", output.stderr);
     }
@@ -823,7 +717,7 @@ DRCValidator
             spec: Some(json!({"project": "a.kicad_pro"})),
             stdin_json: None,
         };
-        let output = super::single_run(Path::new("."), &args, false);
+        let output = super::single_run(Path::new("."), &args, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
         assert!(output.stderr.contains("Nope"), "{}", output.stderr);
     }
@@ -836,7 +730,8 @@ DRCValidator
             "tests:\n  skipped:\n    - VoltageRating.C21\n  groups:\n    fab:\n      - drc-test\n    quick:\n      - resistor-power\n",
         )
         .unwrap();
-        let output = super::init_defaults(&cwd, &TestsDir { directory: None });
+        let output =
+            super::init_defaults(&cwd, &TestsDir { directory: None }).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
         let config = read_groups(&cwd);
         assert_eq!(config.skipped, vec!["VoltageRating.C21".to_string()]);
@@ -853,7 +748,8 @@ DRCValidator
             Some(["drc-test".to_string()].as_slice())
         );
 
-        let again = super::init_defaults(&cwd, &TestsDir { directory: None });
+        let again =
+            super::init_defaults(&cwd, &TestsDir { directory: None }).deliver(Frontend::Cli);
         assert_eq!(again.code, 0, "{}", again.stderr);
         let config = read_groups(&cwd);
         assert_eq!(
@@ -871,7 +767,8 @@ DRCValidator
         let cwd = scratch("groups-broken");
         let original = "tests: [\n";
         fs::write(cwd.join("pcbcraft.yaml"), original).unwrap();
-        let output = super::init_defaults(&cwd, &TestsDir { directory: None });
+        let output =
+            super::init_defaults(&cwd, &TestsDir { directory: None }).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
         assert_eq!(
             fs::read_to_string(cwd.join("pcbcraft.yaml")).unwrap(),
@@ -888,7 +785,7 @@ DRCValidator
             name: Some("power.json".into()),
             directory: None,
         };
-        let output = super::init_type(&cwd, &power);
+        let output = super::init_type(&cwd, &power).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
         let config = read_groups(&cwd);
         assert_eq!(
@@ -897,7 +794,7 @@ DRCValidator
         );
         assert!(!config.groups.contains_key("supplier"));
 
-        let again = super::init_type(&cwd, &power);
+        let again = super::init_type(&cwd, &power).deliver(Frontend::Cli);
         assert_eq!(again.code, 0, "{}", again.stderr);
         let config = read_groups(&cwd);
         assert_eq!(config.groups["quick"], vec!["power".to_string()]);
@@ -907,7 +804,7 @@ DRCValidator
             name: Some("stock".into()),
             directory: None,
         };
-        let output = super::init_type(&cwd, &stock);
+        let output = super::init_type(&cwd, &stock).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
         let config = read_groups(&cwd);
         assert_eq!(
@@ -922,7 +819,7 @@ DRCValidator
             name: Some("my-erc".into()),
             directory: None,
         };
-        let output = super::init_type(&erc_dir, &erc);
+        let output = super::init_type(&erc_dir, &erc).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
         assert!(!erc_dir.join("pcbcraft.yaml").exists());
         assert!(erc_dir.join("tests/pcbcraft/my-erc.json").is_file());
@@ -932,7 +829,7 @@ DRCValidator
             name: Some("enumeration".into()),
             directory: None,
         };
-        let output = super::init_type(&cwd, &enumeration);
+        let output = super::init_type(&cwd, &enumeration).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
         let config = read_groups(&cwd);
         assert_eq!(
@@ -943,7 +840,7 @@ DRCValidator
             config.groups.get("quick").map(Vec::as_slice),
             Some(["power".to_string(), "enumeration".to_string()].as_slice())
         );
-        let again = super::init_type(&cwd, &enumeration);
+        let again = super::init_type(&cwd, &enumeration).deliver(Frontend::Cli);
         assert_eq!(again.code, 0, "{}", again.stderr);
         let config = read_groups(&cwd);
         assert_eq!(config.groups["schematics"], vec!["enumeration".to_string()]);
@@ -957,7 +854,7 @@ DRCValidator
             name: Some("net-names".into()),
             directory: None,
         };
-        let output = super::init_type(&cwd, &net_names);
+        let output = super::init_type(&cwd, &net_names).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
         let config = read_groups(&cwd);
         assert_eq!(
@@ -980,7 +877,7 @@ DRCValidator
             name: Some("angles".into()),
             directory: None,
         };
-        let output = super::init_type(&cwd, &angles);
+        let output = super::init_type(&cwd, &angles).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
         let config = read_groups(&cwd);
         assert_eq!(
@@ -1005,7 +902,7 @@ DRCValidator
             group: Some("quick".into()),
             junit_xml: None,
         };
-        let output = super::run(&cwd, &both, false);
+        let output = super::run(&cwd, &both, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
         assert!(output.stderr.contains("not both"), "{}", output.stderr);
 
@@ -1015,7 +912,7 @@ DRCValidator
             group: Some("fab".into()),
             junit_xml: Some(cwd.join("report.xml")),
         };
-        let output = super::run(&cwd, &missing_group, false);
+        let output = super::run(&cwd, &missing_group, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
         assert!(
             output.stderr.contains("no test group 'fab'"),
@@ -1033,7 +930,7 @@ DRCValidator
         )
         .unwrap();
         fs::write(cwd.join("tests/pcbcraft/erc-test.json"), "{}\n").unwrap();
-        let output = super::run(&cwd, &missing_group, false);
+        let output = super::run(&cwd, &missing_group, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
         assert!(
             output.stderr.contains("no test group 'fab'"),
@@ -1047,7 +944,7 @@ DRCValidator
             group: Some("quick".into()),
             junit_xml: None,
         };
-        let output = super::run(&cwd, &quick, false);
+        let output = super::run(&cwd, &quick, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
         assert!(
             output.stderr.contains("no test 'power'"),

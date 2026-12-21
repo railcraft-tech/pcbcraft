@@ -1,47 +1,51 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_application::export::{correct_position, mechanical_page, rewrite_comments};
-use pcbcraft_application::ports::{Fabrication, RotationDb};
+use pcbcraft_application::geometry::symbol_view;
+use pcbcraft_application::ports::{BoardSource, Fabrication, RotationDb};
 use pcbcraft_domain::drawing::Side;
+use pcbcraft_domain::geometry::{
+    board_window, parse_millimetres, render_frame, square_around, symbol_face, Face,
+    KICAD_WHOLE_BOARD_MARGIN,
+};
 use pcbcraft_kicad::dxf::parse_outline;
 use pcbcraft_kicad::excellon;
-use pcbcraft_kicad::gerbers::zip_dir;
+use pcbcraft_kicad::gerbers::zip_bytes;
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::rotation_db::{read_overlay, CachedRotationDb};
 use pcbcraft_kicad::KiCad;
-use pcbcraft_render::PdfRenderer;
+use pcbcraft_render::{png_size, PdfRenderer};
 
 use super::args::{CplArgs, DrawingArgs, FileArgs, TwoDArgs};
-use super::output::{place, scratch, CommandOutput};
-use crate::commands::geometry::load_geometry;
+use super::output::{place, MediaType, Outcome, ScratchDir, Target};
 
-pub fn bom(cwd: &Path, args: &FileArgs) -> CommandOutput {
-    CommandOutput::from_result(bom_result(cwd, args))
+pub fn bom(cwd: &Path, args: &FileArgs) -> Outcome {
+    Outcome::from_result(bom_result(cwd, args))
 }
 
-pub fn pos(cwd: &Path, args: &FileArgs) -> CommandOutput {
-    CommandOutput::from_result(pos_result(cwd, args))
+pub fn pos(cwd: &Path, args: &FileArgs) -> Outcome {
+    Outcome::from_result(pos_result(cwd, args))
 }
 
-pub fn cpl(cwd: &Path, args: &CplArgs) -> CommandOutput {
-    CommandOutput::from_result(cpl_result(cwd, args))
+pub fn cpl(cwd: &Path, args: &CplArgs) -> Outcome {
+    Outcome::from_result(cpl_result(cwd, args))
 }
 
-pub fn gerbers(cwd: &Path, args: &FileArgs) -> CommandOutput {
-    CommandOutput::from_result(gerbers_result(cwd, args))
+pub fn gerbers(cwd: &Path, args: &FileArgs) -> Outcome {
+    Outcome::from_result(gerbers_result(cwd, args))
 }
 
-pub fn drawing(cwd: &Path, args: &DrawingArgs) -> CommandOutput {
-    CommandOutput::from_result(drawing_result(cwd, args))
+pub fn drawing(cwd: &Path, args: &DrawingArgs) -> Outcome {
+    Outcome::from_result(drawing_result(cwd, args))
 }
 
-pub fn two_d(cwd: &Path, args: &TwoDArgs) -> CommandOutput {
-    CommandOutput::from_result(two_d_result(cwd, args))
+pub fn two_d(cwd: &Path, args: &TwoDArgs) -> Outcome {
+    Outcome::from_result(two_d_result(cwd, args))
 }
 
-fn bom_result(cwd: &Path, args: &FileArgs) -> Result<CommandOutput> {
+fn bom_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let project = resolve_in(
         cwd,
         args.input.as_deref(),
@@ -50,20 +54,19 @@ fn bom_result(cwd: &Path, args: &FileArgs) -> Result<CommandOutput> {
     )?;
     let schematic = project.schematic.as_ref().context("no schematic")?;
     require_file(schematic, "schematic")?;
-    let output = place(
-        cwd,
-        &args
-            .output
-            .clone()
-            .unwrap_or_else(|| PathBuf::from(format!("{}-bom.csv", project.stem()))),
-    );
-    let temp = scratch("bom").join("bom.csv");
+    let dir = ScratchDir::new("bom");
+    let temp = dir.join("bom.csv");
     KiCad::from_env().export_bom(schematic, &temp)?;
-    let text = fs::read_to_string(&temp)?;
-    write_out(&output, &rewrite_comments(&text)?)
+    let text = rewrite_comments(&fs::read_to_string(&temp)?)?;
+    Ok(csv_file(
+        cwd,
+        args.output.as_deref(),
+        format!("{}-bom.csv", project.stem()),
+        text,
+    ))
 }
 
-fn pos_result(cwd: &Path, args: &FileArgs) -> Result<CommandOutput> {
+fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let project = resolve_in(
         cwd,
         args.input.as_deref(),
@@ -72,18 +75,19 @@ fn pos_result(cwd: &Path, args: &FileArgs) -> Result<CommandOutput> {
     )?;
     let board = project.board.as_ref().context("no board")?;
     require_file(board, "board")?;
-    let output = place(
+    let dir = ScratchDir::new("pos");
+    let temp = dir.join("pos.csv");
+    KiCad::from_env().export_pos(board, &temp)?;
+    let text = fs::read_to_string(&temp)?;
+    Ok(csv_file(
         cwd,
-        &args
-            .output
-            .clone()
-            .unwrap_or_else(|| PathBuf::from(format!("{}-pos.csv", project.stem()))),
-    );
-    KiCad::from_env().export_pos(board, &output)?;
-    Ok(CommandOutput::note(format!("Wrote {}\n", output.display())))
+        args.output.as_deref(),
+        format!("{}-pos.csv", project.stem()),
+        text,
+    ))
 }
 
-fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<CommandOutput> {
+fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
     let input = args.input.as_ref().map(|path| place(cwd, path));
     let input_is_csv = input
         .as_ref()
@@ -113,7 +117,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<CommandOutput> {
         let board = project.board.as_ref().context("no board")?;
         require_file(schematic, "schematic")?;
         require_file(board, "board")?;
-        let dir = scratch("cpl");
+        let dir = ScratchDir::new("cpl");
         let kicad = KiCad::from_env();
         let bom_path = dir.join("bom.csv");
         let pos_path = dir.join("pos.csv");
@@ -147,27 +151,24 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<CommandOutput> {
         local.as_deref(),
         &extras,
     )?;
-    let mut stderr = String::new();
-    if !args.quiet && !produced.report.is_empty() {
-        stderr.push_str(&produced.report);
-    }
+    let report = if args.quiet {
+        ""
+    } else {
+        produced.report.as_str()
+    };
     if args.dry_run {
-        stderr.push_str("Not writing (dry-run).\n");
-        return Ok(CommandOutput::note(stderr));
+        return Ok(Outcome::note(format!("{report}Not writing (dry-run).\n")));
     }
-    let output = place(
+    let file = csv_file(
         cwd,
-        &args
-            .output
-            .clone()
-            .unwrap_or_else(|| PathBuf::from(format!("{stem}-cpl.csv"))),
+        args.output.as_deref(),
+        format!("{stem}-cpl.csv"),
+        produced.csv,
     );
-    let mut written = write_out(&output, &produced.csv)?;
-    written.stderr.insert_str(0, &stderr);
-    Ok(written)
+    Ok(file.after(report))
 }
 
-fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<CommandOutput> {
+fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let project = resolve_in(
         cwd,
         args.input.as_deref(),
@@ -176,42 +177,29 @@ fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<CommandOutput> {
     )?;
     let board = project.board.as_ref().context("no board")?;
     require_file(board, "board")?;
-    let dir = scratch("gerber");
+    let dir = ScratchDir::new("gerber");
     let kicad = KiCad::from_env();
     kicad.export_gerbers(board, &dir)?;
     kicad.export_drill_split(board, &dir)?;
-    let output = place(
-        cwd,
-        &args
-            .output
-            .clone()
-            .unwrap_or_else(|| PathBuf::from(format!("{}-gerbers.zip", project.stem()))),
-    );
-    zip_dir(&dir, &output)?;
-    let _ = fs::remove_dir_all(&dir);
-    Ok(CommandOutput::note(format!("Wrote {}\n", output.display())))
+    let bytes = zip_bytes(&dir)?;
+    let name = format!("{}-gerbers.zip", project.stem());
+    let target = Target::of(cwd, args.output.as_deref(), &name);
+    Ok(Outcome::file(name, MediaType::Zip, bytes, target))
 }
 
-fn drawing_result(cwd: &Path, args: &DrawingArgs) -> Result<CommandOutput> {
+fn drawing_result(cwd: &Path, args: &DrawingArgs) -> Result<Outcome> {
     let project = resolve_in(cwd, args.input.as_deref(), None, args.board.as_deref())?;
     let board = project.board.as_ref().context("no board")?;
     require_file(board, "board")?;
     let sides = match &args.side {
         Some(text) => {
-            let side = Side::parse(text).context("side must be side or back")?;
+            let side = Side::parse(text).context("side must be front or back")?;
             vec![side]
         }
         None => Vec::new(),
     };
     let kicad = KiCad::from_env();
-    let dir = scratch("draw");
-    let output = place(
-        cwd,
-        &args
-            .output
-            .clone()
-            .unwrap_or_else(|| PathBuf::from(format!("{}-drawing.pdf", project.stem()))),
-    );
+    let dir = ScratchDir::new("draw");
     let dxf_path = dir.join("outline.dxf");
     let drill_path = dir.join("drills.drl");
     kicad.export_dxf_outline(board, &dxf_path)?;
@@ -221,9 +209,9 @@ fn drawing_result(cwd: &Path, args: &DrawingArgs) -> Result<CommandOutput> {
     geometry.holes = drills.holes;
     geometry.slots = drills.slots;
     let page = mechanical_page(&sides, &geometry)?;
-    if args.full {
+    let bytes = if args.full {
         let faces: Vec<Side> = if sides.is_empty() {
-            vec![Side::Side, Side::Back]
+            vec![Side::Front, Side::Back]
         } else {
             sides.clone()
         };
@@ -233,61 +221,173 @@ fn drawing_result(cwd: &Path, args: &DrawingArgs) -> Result<CommandOutput> {
             kicad.export_svg(board, side, true, &path)?;
             svgs.push((side, fs::read_to_string(&path)?));
         }
-        PdfRenderer.color(&page, &svgs, &output)?;
+        PdfRenderer.color(&page, &svgs)?
     } else {
-        PdfRenderer.mechanical(&page, &geometry, &output)?;
-    }
-    Ok(CommandOutput::note(format!("Wrote {}\n", output.display())))
+        PdfRenderer.mechanical(&page, &geometry)?
+    };
+    let name = format!("{}-drawing.pdf", project.stem());
+    let target = Target::of(cwd, args.output.as_deref(), &name);
+    Ok(Outcome::file(name, MediaType::Pdf, bytes, target))
 }
 
-fn two_d_result(cwd: &Path, args: &TwoDArgs) -> Result<CommandOutput> {
+fn two_d_result(cwd: &Path, args: &TwoDArgs) -> Result<Outcome> {
     if args.around_space.is_some() && args.symbol.is_none() {
         bail!("--around-space requires --symbol");
     }
     let project = resolve_in(cwd, args.input.as_deref(), None, args.board.as_deref())?;
     let board = project.board.as_ref().context("no board")?;
     require_file(board, "board")?;
-    let requested = pcbcraft_domain::geometry::Face::parse(&args.side)
+    let marks = super::marks::parse(&args.mark)?;
+    let requested = Face::parse(&args.side)
         .with_context(|| format!("--side must be front or back, not '{}'", args.side))?;
-    let (frame, face) = if let Some(symbol) = &args.symbol {
-        let margin = match &args.around_space {
-            Some(text) => pcbcraft_domain::geometry::parse_millimetres(text)?,
-            None => 5.0,
-        };
-        let geometry = load_geometry(cwd, args.input.as_deref(), args.board.as_deref())?;
-        let (bounds, shapes) = pcbcraft_application::geometry::symbol_view(&geometry, symbol)?;
-        let square = pcbcraft_domain::geometry::square_around(bounds, margin);
-        let board_window = pcbcraft_domain::geometry::board_window(&geometry);
-        let frame = pcbcraft_domain::geometry::render_frame(board_window, square);
-        let face = pcbcraft_domain::geometry::symbol_face(&shapes);
-        (Some(frame), face)
-    } else {
-        (None, requested)
-    };
-    let output = place(
-        cwd,
-        &args.output.clone().unwrap_or_else(|| {
-            let suffix = match (&args.symbol, face) {
-                (Some(symbol), _) => format!("{symbol}-2d.png"),
-                (None, pcbcraft_domain::geometry::Face::Back) => "back-2d.png".into(),
-                (None, pcbcraft_domain::geometry::Face::Front) => "2d.png".into(),
+    // Framing needs only outlines, not clearance rules, so a lone .kicad_pcb
+    // renders and no geometry cache is written.
+    let kicad = KiCad::from_env();
+    let geometry = kicad.load(board)?;
+    let board_window = board_window(&geometry);
+    let (square, face) = match &args.symbol {
+        Some(symbol) => {
+            let margin = match &args.around_space {
+                Some(text) => parse_millimetres(text)?,
+                None => 5.0,
             };
-            PathBuf::from(format!("{}-{suffix}", project.stem()))
-        }),
-    );
-    KiCad::from_env().render_top(board, &output, args.width, face.render_side(), frame)?;
-    Ok(CommandOutput::note(format!("Wrote {}\n", output.display())))
+            let (bounds, shapes) = symbol_view(&geometry, symbol)?;
+            (square_around(bounds, margin), symbol_face(&shapes))
+        }
+        // KiCad writes an image a few percent smaller than requested and keeps
+        // the centre, so a margin keeps the board edges in the picture.
+        None => (
+            square_around(
+                board_window,
+                KICAD_WHOLE_BOARD_MARGIN * board_window.longer_side(),
+            ),
+            requested,
+        ),
+    };
+    // The camera is always aimed explicitly, so the pixel frame does not
+    // depend on how KiCad fits a whole board by itself.
+    let camera = render_frame(board_window, square);
+    let suffix = match (&args.symbol, face) {
+        (Some(symbol), _) => format!("{symbol}-2d.png"),
+        (None, Face::Back) => "back-2d.png".into(),
+        (None, Face::Front) => "2d.png".into(),
+    };
+    let name = format!("{}-{suffix}", project.stem());
+    let dir = ScratchDir::new("2d");
+    let temp = dir.join("render.png");
+    kicad.render_top(board, &temp, args.width, face.render_side(), camera)?;
+    let bytes = fs::read(&temp)?;
+    let (width, height) = png_size(&bytes)?;
+    let frame = camera.pixels(board_window, args.width, width, height, face == Face::Back);
+    let bytes = super::marks::paint(bytes, &frame, &marks)?;
+    let target = Target::of(cwd, args.output.as_deref(), &name);
+    Ok(Outcome::image(name, bytes, frame, target))
 }
 
-fn write_out(path: &Path, text: &str) -> Result<CommandOutput> {
-    if path == Path::new("-") {
-        return Ok(CommandOutput::text(text.to_string()));
-    }
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
+/// A CSV the command made, going to `output` or to `name` in `cwd`.
+fn csv_file(cwd: &Path, output: Option<&Path>, name: String, text: String) -> Outcome {
+    let target = Target::of(cwd, output, &name);
+    Outcome::file(name, MediaType::Csv, text.into_bytes(), target)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use pcbcraft_domain::geometry::{board_window, Point};
+    use serde_json::json;
+
+    use super::two_d;
+    use crate::commands::args::TwoDArgs;
+    use crate::commands::output::{Product, ScratchDir};
+    use pcbcraft_application::ports::BoardSource;
+    use pcbcraft_kicad::KiCad;
+
+    const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/two-resistors");
+
+    /// Bounding box of the pixels KiCad painted: the background is transparent.
+    fn painted_box(png_bytes: &[u8]) -> (f64, f64, f64, f64) {
+        let decoder = png::Decoder::new(png_bytes);
+        let mut reader = decoder.read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!(
+            info.color_type,
+            png::ColorType::Rgba,
+            "a transparent render"
+        );
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+        for y in 0..info.height {
+            for x in 0..info.width {
+                if pixels[((y * info.width + x) * 4 + 3) as usize] > 128 {
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+                }
+            }
         }
+        (x0.into(), y0.into(), x1.into(), y1.into())
     }
-    fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))?;
-    Ok(CommandOutput::note(format!("Wrote {}\n", path.display())))
+
+    /// KiCad draws the board where the pixel frame says it is.
+    /// Needs `kicad-cli`: `cargo test -p pcbcraft -- --ignored render_frame`.
+    #[test]
+    #[ignore = "needs kicad-cli"]
+    fn the_render_frame_matches_the_board_kicad_draws() {
+        let dir = ScratchDir::new("render-frame");
+        for file in ["board.kicad_pcb", "board.kicad_pro"] {
+            std::fs::copy(Path::new(FIXTURE).join(file), dir.join(file)).unwrap();
+        }
+        let geometry = KiCad::from_env()
+            .load(&dir.join("board.kicad_pcb"))
+            .unwrap();
+        let edges = board_window(&geometry);
+        let views = [
+            json!({"input": "board.kicad_pcb", "side": "front", "width": 400}),
+            json!({"input": "board.kicad_pcb", "side": "back", "width": 400}),
+            json!({"input": "board.kicad_pcb", "width": 1024}),
+            // R1 sits 10 mm from the left and top edges, so both edges are in view.
+            json!({"input": "board.kicad_pcb", "symbol": "R1", "around_space": "14mm", "width": 400}),
+        ];
+        for view in views {
+            let args: TwoDArgs = serde_json::from_value(view.clone()).unwrap();
+            let outcome = two_d(&dir, &args);
+            assert_eq!(outcome.code, 0, "{}", outcome.notes);
+            let Product::File { artifact, .. } = outcome.product else {
+                panic!("a file");
+            };
+            let frame = artifact.frame.expect("a framed picture");
+            let (ax, ay) = frame.to_px(Point::new(edges.x_min, edges.y_min));
+            let (bx, by) = frame.to_px(Point::new(edges.x_max, edges.y_max));
+            let (w, h) = (f64::from(frame.width), f64::from(frame.height));
+            let expected = (
+                ax.min(bx).max(0.0),
+                ay.min(by).max(0.0),
+                ax.max(bx).min(w),
+                ay.max(by).min(h),
+            );
+            let painted = painted_box(&artifact.bytes);
+            let off = [
+                painted.0 - expected.0,
+                painted.1 - expected.1,
+                painted.2 - expected.2,
+                painted.3 - expected.3,
+            ];
+            assert!(
+                off.iter().all(|d| d.abs() <= 3.0),
+                "{view}: painted {painted:?}, expected {expected:?}"
+            );
+        }
+
+        // A lone board renders too: framing needs no clearance rules, and no cache is written.
+        let lone = ScratchDir::new("render-lone");
+        std::fs::copy(
+            Path::new(FIXTURE).join("board.kicad_pcb"),
+            lone.join("board.kicad_pcb"),
+        )
+        .unwrap();
+        let args: TwoDArgs =
+            serde_json::from_value(json!({"input": "board.kicad_pcb", "width": 256})).unwrap();
+        let outcome = two_d(&lone, &args);
+        assert_eq!(outcome.code, 0, "{}", outcome.notes);
+        assert!(!lone.join(".pcbcraft").exists());
+    }
 }

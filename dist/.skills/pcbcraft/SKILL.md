@@ -30,19 +30,30 @@ The command checks the written files with `kicad-cli`. If the board or the rules
 - `pcbcraft export pos <project.kicad_pro>` writes the raw KiCad position CSV.
 - `pcbcraft export cpl <project.kicad_pro> --local corrections.yaml` writes the five-column JLCPCB CPL. A second run on an already corrected file mirrors the bottom again. Pass a fresh KiCad position file, not the previous CPL.
 - `pcbcraft export gerbers <project.kicad_pro> -o board.zip`
-- `pcbcraft export drawing <project.kicad_pro>` puts side above back on one A4 page. `--side side` or `--side back` selects one face. `--full` asks for color.
+- `pcbcraft export drawing <project.kicad_pro>` puts front above back on one A4 page. `--side front` or `--side back` selects one face. `--full` asks for color.
 - `pcbcraft export 2d <project.kicad_pro>` writes a square PNG of the orthographic 3D view. `--side front` or `--side back` selects the face and defaults to `front`. `--symbol J1` frames that footprint and picks the face from its geometry. `--around-space` defaults to 5 mm.
 
-`--local` points at a YAML file of the same shape as `longfred-v1a.yaml`.
+`--local corrections.yaml` holds the project's own fixes, applied after JLCPCB's rotation database and winning over it. `x` and `y` are millimetres in the position-file axes (X right, Y up), `rotation` is degrees counter-clockwise added after the bottom is mirrored, and an entry names a `ref` (exact, wins) or a `footprint` (that name, or it followed by `-` or `_`):
+
+```yaml
+transformations:
+  - ref: [Q1, Q2]
+    rotation: -180
+  - footprint: USB
+    x: 1.24
+```
+
+`--dry-run` prints the moves without writing. `--db` uses another rotation database CSV, `--corrections` lays more CSVs of that format over it, and `--update` downloads it again.
 
 ## Geometry
 
-Coordinates are millimetres in the board file. Y grows downward, as in pcbnew.
+Coordinates are millimetres in the board file. Y grows downward, as in pcbnew. pcbcraft reads the saved board: changes in an open pcbnew count after a save.
 
-- `pcbcraft geometry is-occupied --x 12.5 --y 8` says whether that point sits inside a blocking shape, and how far the free space reaches in each direction. `--size` is the square around it, 10 mm by default. `--layer F.Cu` counts only those layers; the board edge and drills always count.
-- `pcbcraft geometry find-symbol J1` prints the shapes of that one footprint.
-- `pcbcraft geometry get-distance-between R1 R2` prints the edge-to-edge gap and the centre-to-centre distance between two footprints, plus every object within `--neighbours-dist` (2 mm by default) of either one, split into same side, opposite side, and inner layers. A symbol's edge is its courtyard, or its body bounding box when it has none. Overlapping outlines report `0.00 mm` and how far one must move to come clear. One object is one entry, so a via and its drill, or every segment of one net on one layer, collapse into a single line. An object reaching both faces is listed in both side groups, so do not add the lists together. `--format json` gives the numbers alone.
-- `pcbcraft geometry dump` prints blocking outlines for the whole board. A window such as `10-30x0-20` limits it, `--layer F.Cu` keeps one layer (plus edge and drills), and `--format png` draws it.
+- `pcbcraft board summary` (MCP `board_summary`) lists the outline, every footprint with its position, rotation, side, and courtyard, and every net with its pad count. Call it first; the other tools take these names, and a wrong name is answered with the closest ones.
+- `pcbcraft geometry is-occupied --x 12.5 --y 8` says whether that point sits inside a blocking shape, what blocks it (`blockedBy`), and how far the free space reaches in each direction. `--size` is the square around it, 10 mm by default. `--layer F.Cu` counts only those layers; the board edge and drills always count. `--nearby` adds the shapes in the square, which are large.
+- `pcbcraft geometry find-symbol J1` prints where that footprint sits and its pads table. `--outlines` adds every shape.
+- `pcbcraft geometry get-distance-between R1 R2` prints the edge-to-edge gap and the centre-to-centre distance between two footprints, plus the parts, keepouts, and board edge within `--neighbours-dist` (2 mm by default) of either one, split into same side, opposite side, both sides, and inner layers. `--all-objects` adds tracks, vias, and pours. A symbol's edge is its courtyard, or its body bounding box when it has none. Overlapping outlines report `0.00 mm` and how far one must move to come clear. `--format json` gives the numbers alone.
+- `pcbcraft geometry dump` prints blocking outlines. A whole board is megabytes: give a window such as `10-30x0-20`, `--layer F.Cu` (plus edge and drills), or `--net GND`, or use `--format png`. Over MCP a reply above 256 kB is refused.
 
 ## Tests
 
@@ -88,4 +99,8 @@ Rails are objects with string `min` and `max`, both required, for example `"3.3V
 
 ## Nets
 
-`pcbcraft net GND dump` prints track widths and the direct pin-to-pin joins. A join is tracks, arcs, and vias between two pins with no other pin between them. A pour is not a join. The pin list is cached in `.pcbcraft/net.sqlite` and rebuilt when a schematic or the board changes. The same net name can appear as more than one component.
+`pcbcraft net GND dump` prints track widths, the pin count, and the direct pin-to-pin joins. A join is tracks, arcs, and vias between two pins with no other pin between them; a track or via joins a pad when its copper touches the pad. A pour is not a join, so `no track join:` lists the pins nothing routed reaches: unrouted pins, or pins tied by a pour. The pin list is cached in `.pcbcraft/net.sqlite` and rebuilt when a schematic or the board changes. The same net name can appear as more than one component.
+
+## Scripts
+
+`pcbcraft script run FILE` (or `-e SOURCE`, or `-` for stdin) runs a Rhai script in which every command is a function with its MCP name and arguments. The MCP tools are `script_run` and `script_api`. Use a script when an answer needs a loop over parts, nets, or points, more than a few dependent calls, or a picture with marks drawn on the board. See the pcbcraft-scripting skill, and call `script_api` before writing one.

@@ -94,3 +94,7 @@ Turn `harmonic-limits` on only with numbers the user provides, and record where 
 ## Limits of the screen
 
 The board file does not carry switching current, capacitor bias curves, filter L and C, or the enclosure. There is no PDN impedance check, no filter-cutoff check, no MLCC derating check, and no connector-aperture resonance check. Emission numbers from `cavity-resonance` are cavity frequencies, not field strength. After a layout change, run `pcbcraft tests run --name emc` again.
+
+## Scripts
+
+A check that combines many values or positions, such as divider ratios and RC constants from the BOM or the distance from each decoupling capacitor to its IC, can run in one `script_run` call. A failed test inside a script throws a `ToolError` with code 1. See the pcbcraft-scripting skill.

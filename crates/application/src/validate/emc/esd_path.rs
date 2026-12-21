@@ -109,10 +109,9 @@ mod tests {
     #[test]
     fn a_tvs_needs_ground_vias_beside_it() {
         let mut board = bare();
-        board.footprints.push(FootprintName {
-            reference: "D1".into(),
-            name: "Package_TO_SOT_SMD:SOT-23_TVS".into(),
-        });
+        board
+            .footprints
+            .push(FootprintName::named("D1", "Package_TO_SOT_SMD:SOT-23_TVS"));
         board
             .shapes
             .push(pad("J1", "USB_D+", Point::new(10.0, 10.0)));

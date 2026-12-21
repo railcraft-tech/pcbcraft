@@ -187,7 +187,7 @@ fn power(
         Err(message) => return Ok(vec![failed_file(file_name, &message)]),
     };
     let board = load_board(&spec.project, graph, cards)?;
-    let mut lines = Vec::new();
+    let mut lines = unknown_rails(&rails, &board);
     for part in board
         .parts
         .iter()
@@ -259,7 +259,7 @@ fn voltage(
         Err(message) => return Ok(vec![failed_file(file_name, &message)]),
     };
     let board = load_board(&spec.project, graph, cards)?;
-    let mut lines = Vec::new();
+    let mut lines = unknown_rails(&rails, &board);
     for part in &board.parts {
         let Some((left, right)) = rail_pair(&part.nets, &rails) else {
             continue;
@@ -330,7 +330,7 @@ fn divider(
         .iter()
         .filter(|part| part.kind == Kind::Resistor)
         .collect();
-    let mut lines = Vec::new();
+    let mut lines = unknown_rails(&rails, &board);
     let mut seen = BTreeSet::new();
     let outputs = divider_outputs(&resistors, &rails);
     for (output, pair) in outputs {
@@ -848,6 +848,23 @@ fn expect_line(name: &str, key: &str, span: Span, expect: &BTreeMap<String, Span
     }
 }
 
+/// A declared rail that names no net fails, with the closest net names: a
+/// rail written `VBAT` for the net `/VBAT` would otherwise skip every part on
+/// it and still pass.
+fn unknown_rails(rails: &BTreeMap<String, Span>, board: &Board) -> Vec<Line> {
+    let nets: Vec<&str> = board.pin_counts.keys().map(String::as_str).collect();
+    rails
+        .keys()
+        .filter(|rail| !board.pin_counts.contains_key(rail.as_str()))
+        .map(|rail| {
+            failed(
+                &format!("rail {rail}"),
+                &pcbcraft_domain::names::unknown("net", rail, &nets),
+            )
+        })
+        .collect()
+}
+
 fn missing_expect(expect: &BTreeMap<String, Span>, seen: &BTreeSet<String>) -> Vec<Line> {
     expect
         .keys()
@@ -859,9 +876,7 @@ fn missing_expect(expect: &BTreeMap<String, Span>, seen: &BTreeSet<String>) -> V
 fn nets_of(graph: &NetGraph, reference: &str) -> BTreeSet<String> {
     let mut nets = BTreeSet::new();
     for net in &graph.nets {
-        let hit = net.connections.iter().any(|connection| {
-            connection.from.reference == reference || connection.to.reference == reference
-        });
+        let hit = net.pins.iter().any(|pin| pin.reference == reference);
         if hit {
             nets.insert(net.name.clone());
         }
@@ -872,18 +887,7 @@ fn nets_of(graph: &NetGraph, reference: &str) -> BTreeSet<String> {
 fn pin_counts(graph: &NetGraph) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
     for net in &graph.nets {
-        let mut pins = BTreeSet::new();
-        for connection in &net.connections {
-            pins.insert((
-                connection.from.reference.clone(),
-                connection.from.number.clone(),
-            ));
-            pins.insert((
-                connection.to.reference.clone(),
-                connection.to.number.clone(),
-            ));
-        }
-        counts.insert(net.name.clone(), pins.len());
+        *counts.entry(net.name.clone()).or_insert(0) += net.pins.len();
     }
     counts
 }
@@ -1025,7 +1029,7 @@ mod tests {
     use pcbcraft_domain::drawing::Side;
     use pcbcraft_domain::net::{copper_net, Component, Pin};
     use pcbcraft_domain::parts::{ElecParam, PartRecord, Supplier};
-    use pcbcraft_domain::validate::{Design, Violation};
+    use pcbcraft_domain::validate::Violation;
 
     struct NoBoard;
     impl crate::ports::BoardSource for NoBoard {
@@ -1115,9 +1119,6 @@ mod tests {
         }
         fn drc(&self, _: &std::path::Path) -> Result<Vec<Violation>> {
             Ok(Vec::new())
-        }
-        fn design(&self, _: &std::path::Path) -> Result<Design> {
-            Ok(Design::default())
         }
     }
     struct NoParts;
@@ -1361,6 +1362,28 @@ mod tests {
         .unwrap();
         assert_eq!(lines[0].status, crate::ports::TestStatus::Failed);
         assert!(lines[0].name.starts_with("R1 "));
+    }
+
+    #[test]
+    fn a_rail_that_names_no_net_fails_with_the_close_name() {
+        let graph = between("R1", "/VBAT", "GND", "1", "2");
+        let lines = run(
+            "ResistorPower",
+            "power",
+            &json!({
+                "project": "board.kicad_pro",
+                "rails": {
+                    "VBAT": { "min": "3.0V", "max": "4.2V" },
+                    "GND": { "min": "0V", "max": "0V" }
+                }
+            }),
+            &FixedGraph(graph),
+            &FixedCards(vec![card("C10", "10k", "1%", "0.25W", "")]),
+        )
+        .unwrap();
+        assert_eq!(lines[0].name, "rail VBAT");
+        assert_eq!(lines[0].status, crate::ports::TestStatus::Failed);
+        assert_eq!(lines[0].details, ["no net 'VBAT'; did you mean '/VBAT'?"]);
     }
 
     #[test]

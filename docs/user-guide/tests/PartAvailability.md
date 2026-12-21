@@ -4,7 +4,7 @@
 
 Stock of every LCSC and PCBWay number on the schematic. A quantity below the minimum fails. A number with no stock figure fails. A lookup error fails. A schematic with no catalog numbers fails the file.
 
-`pcbcraft tests init defaults` writes `availability-test.json` with `defaultMinimum` set to 10. Omitting that field later means 100. `part` maps one catalog number to its own minimum.
+`pcbcraft tests init defaults` writes `availability-test.json` with `defaultMinimum` set to 10. Omitting that field later means 100. `part` maps one catalog number to its own minimum. A number that is not on the schematic fails its own line, with the closest numbers that are.
 
 ```json
 {

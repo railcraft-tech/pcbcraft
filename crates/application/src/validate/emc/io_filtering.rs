@@ -137,10 +137,9 @@ mod tests {
     use pcbcraft_domain::geometry::{BoardGeometry, FootprintName, Point};
 
     fn usb(board: &mut BoardGeometry, nets: &[&str]) {
-        board.footprints.push(FootprintName {
-            reference: "J1".into(),
-            name: "Connector_USB:USB_Micro-B".into(),
-        });
+        board
+            .footprints
+            .push(FootprintName::named("J1", "Connector_USB:USB_Micro-B"));
         for (index, net) in nets.iter().enumerate() {
             board.shapes.extend(numbered_pad(
                 "J1",

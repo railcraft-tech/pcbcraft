@@ -25,3 +25,5 @@ Run `pcbcraft components sync` first. `DNP` parts are skipped. Rails need at lea
 ```
 
 The line starts with the two references, so a skip is `Divider.R1/R2`. No divider on the declared rails fails the file.
+
+A rail that names no net fails as `rail NAME`, with the closest net names: KiCad writes a local net as `/VBAT`, and a rail written `VBAT` would otherwise match nothing.

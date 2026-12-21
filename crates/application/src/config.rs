@@ -10,6 +10,17 @@ use thiserror::Error;
 pub struct Config {
     pub skipped: Vec<String>,
     pub groups: BTreeMap<String, Vec<String>>,
+    /// Scripts the project names, for `pcbcraft script run --name`.
+    pub scripts: BTreeMap<String, NamedScript>,
+}
+
+/// One entry under `scripts`: a file relative to the project directory.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamedScript {
+    pub file: String,
+    #[serde(default)]
+    pub description: String,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -24,6 +35,8 @@ pub enum ConfigError {
     EmptyGroupEntry,
     #[error("pcbcraft.yaml: group '{group}' repeats '{name}'")]
     RepeatedGroupEntry { group: String, name: String },
+    #[error("pcbcraft.yaml: script '{0}' needs a name and a file")]
+    EmptyScript(String),
 }
 
 #[derive(Debug, Deserialize)]
@@ -31,6 +44,8 @@ pub enum ConfigError {
 struct FileConfig {
     #[serde(default)]
     tests: TestsConfig,
+    #[serde(default)]
+    scripts: BTreeMap<String, NamedScript>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -56,9 +71,17 @@ pub fn parse_config(text: &str) -> Result<Config, ConfigError> {
     {
         return Err(ConfigError::EmptySkip);
     }
+    if let Some((name, _)) = file
+        .scripts
+        .iter()
+        .find(|(name, script)| name.trim().is_empty() || script.file.trim().is_empty())
+    {
+        return Err(ConfigError::EmptyScript(name.clone()));
+    }
     Ok(Config {
         skipped: file.tests.skipped,
         groups: normalize_groups(file.tests.groups)?,
+        scripts: file.scripts,
     })
 }
 
@@ -202,6 +225,22 @@ fn ensure_sequence(parent: &mut Mapping, key: &str) -> Result<(), ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_named_scripts() {
+        let config = parse_config(
+            "scripts:\n  route-hint:\n    file: scripts/route.rhai\n    description: Draw a route\n  bare:\n    file: b.rhai\n",
+        )
+        .unwrap();
+        assert_eq!(config.scripts["route-hint"].file, "scripts/route.rhai");
+        assert_eq!(config.scripts["route-hint"].description, "Draw a route");
+        assert_eq!(config.scripts["bare"].description, "");
+        assert_eq!(
+            parse_config("scripts:\n  x:\n    file: ''\n").unwrap_err(),
+            ConfigError::EmptyScript("x".into())
+        );
+        assert!(parse_config("scripts:\n  x:\n    path: a.rhai\n").is_err());
+    }
 
     #[test]
     fn reads_skipped_ids() {

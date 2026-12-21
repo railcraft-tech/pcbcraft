@@ -20,7 +20,7 @@ use crate::sexp_util::{child, layer_thickness};
 use json_edit::{
     end_of_value, find_value, object_fields, object_number_token, object_string, skip_ws,
 };
-use probe::{probe, Backup};
+use probe::{probe, Backup, Edited};
 use profile::{edit_board, edit_project, edit_rules};
 use sexp_edit::{sexp_number, split_forms, Piece};
 
@@ -113,6 +113,24 @@ pub fn apply(
         return Ok(format!("{header}\nalready at the profile floors\n"));
     }
 
+    let stem = pro_path
+        .file_stem()
+        .context("project name")?
+        .to_string_lossy()
+        .into_owned();
+    // Checked on a copy first: a failure, a kill, or a Ctrl-C during the slow
+    // DRC run leaves the project as it was.
+    probe(
+        &Edited {
+            stem: &stem,
+            pro: &pro_next,
+            board: &board_next,
+            dru: &dru_next,
+        },
+        kicad_bin,
+    )
+    .context("kicad-cli does not load the edited rules; the project files were not changed")?;
+
     let backup = Backup::capture(
         pro_path,
         board_path,
@@ -120,15 +138,15 @@ pub fn apply(
     )?;
     let wrote = (|| -> Result<()> {
         if pro_next != pro {
-            fs::write(pro_path, &pro_next)?;
+            replace(pro_path, &pro_next)?;
         }
         if board_next != board {
-            fs::write(board_path, &board_next)?;
+            replace(board_path, &board_next)?;
         }
         if dru_next != dru {
-            fs::write(&dru_path, &dru_next)?;
+            replace(&dru_path, &dru_next)?;
         }
-        probe(pro_path, board_path, &dru_path, kicad_bin)
+        Ok(())
     })();
     if let Err(err) = wrote {
         match backup.restore(pro_path, board_path, &dru_path) {
@@ -153,8 +171,33 @@ pub fn apply(
     if dru_changed {
         lines.push(format!("wrote {}", dru_path.display()));
     }
+    if open_in_kicad(board_path) {
+        lines.push(
+            "KiCad has this board open: close it without saving and open it again, or its next save puts the old rules back".into(),
+        );
+    }
     lines.push(String::new());
     Ok(lines.join("\n"))
+}
+
+/// Write `text` beside `path`, then rename it over: a reader never sees half a file.
+fn replace(path: &Path, text: &str) -> Result<()> {
+    let name = path.file_name().context("file name")?.to_string_lossy();
+    let temp = path.with_file_name(format!(".{name}.{}.tmp", crate::scratch::unique_suffix()));
+    fs::write(&temp, text).with_context(|| format!("cannot write {}", temp.display()))?;
+    fs::rename(&temp, path).with_context(|| format!("cannot replace {}", path.display()))
+}
+
+/// KiCad leaves `~name.kicad_pcb.lck` beside a board it has open, and
+/// `~name.kicad_pro.lck` beside an open project.
+pub fn open_in_kicad(board: &Path) -> bool {
+    let Some(stem) = board.file_stem().and_then(|stem| stem.to_str()) else {
+        return false;
+    };
+    let dir = board.parent().unwrap_or_else(|| Path::new("."));
+    ["kicad_pcb", "kicad_pro"]
+        .iter()
+        .any(|extension| dir.join(format!("~{stem}.{extension}.lck")).exists())
 }
 
 fn render(name: &str, pro: &str, board: &str, dru: &str) -> Result<String> {
@@ -395,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_probe_restores_the_backup_and_a_passing_probe_keeps_the_raise() {
+    fn a_failed_probe_leaves_the_files_and_a_passing_probe_keeps_the_raise() {
         let dir = std::env::temp_dir().join(format!("pcbcraft-setup-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -414,7 +457,7 @@ mod tests {
             fs::set_permissions(&script, permissions).unwrap();
         }
         let err = apply(&pro, &board, &two_layer(), &script).unwrap_err();
-        assert!(err.to_string().contains("restored"), "{err}");
+        assert!(format!("{err:#}").contains("were not changed"), "{err:#}");
         assert_eq!(fs::read_to_string(&pro).unwrap(), original_pro);
         assert!(!dir.join("radio.kicad_dru").exists());
 
@@ -444,7 +487,7 @@ exit 0
     }
 
     #[test]
-    fn a_silent_rules_drop_restores_the_files() {
+    fn a_silent_rules_drop_leaves_the_files() {
         let dir = std::env::temp_dir().join(format!("pcbcraft-setup-drop-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -475,7 +518,7 @@ exit 0
             fs::set_permissions(&script, permissions).unwrap();
         }
         let err = apply(&pro, &board, &two_layer(), &script).unwrap_err();
-        assert!(err.to_string().contains("restored"), "{err}");
+        assert!(format!("{err:#}").contains("were not changed"), "{err:#}");
         assert!(!fs::read_to_string(&pro)
             .unwrap()
             .contains("\"min_track_width\": 0.1"));
@@ -483,7 +526,7 @@ exit 0
     }
 
     #[test]
-    fn a_condition_rule_that_matches_nothing_restores_the_files() {
+    fn a_condition_rule_that_matches_nothing_leaves_the_files() {
         let dir = std::env::temp_dir().join(format!("pcbcraft-setup-cond-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -514,7 +557,7 @@ exit 0
             fs::set_permissions(&script, permissions).unwrap();
         }
         let err = apply(&pro, &board, &two_layer(), &script).unwrap_err();
-        assert!(err.to_string().contains("restored"), "{err}");
+        assert!(format!("{err:#}").contains("were not changed"), "{err:#}");
         assert!(
             format!("{err:#}").contains("matched no NPTH pad"),
             "{err:#}"

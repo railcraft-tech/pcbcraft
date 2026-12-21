@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use pcbcraft_domain::drawing::Side;
-use pcbcraft_domain::validate::{Design, Violation};
+use pcbcraft_domain::validate::Violation;
 
 /// What a use case needs from KiCad. The adapter runs `kicad-cli`.
 pub trait Fabrication {
@@ -15,5 +15,4 @@ pub trait Fabrication {
         -> anyhow::Result<()>;
     fn erc(&self, schematic: &Path) -> anyhow::Result<Vec<Violation>>;
     fn drc(&self, board: &Path) -> anyhow::Result<Vec<Violation>>;
-    fn design(&self, schematic: &Path) -> anyhow::Result<Design>;
 }

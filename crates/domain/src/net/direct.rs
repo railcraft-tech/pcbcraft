@@ -2,10 +2,16 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::geometry::{PieceKind, Point, TrackLayout, TrackPiece, JOIN_MM};
+use crate::geometry::{
+    contains, distance_to_segment, filled_separation, stadium, Outline, PieceKind, Point,
+    TrackLayout, TrackPiece, JOIN_MM,
+};
+use crate::net::connection::pin_ord;
 use crate::net::{Connection, Pin};
 
-/// A track end this close to a pad still lands on that pad.
+/// A track end this close to a pad centre still lands on that pad. Ends
+/// anywhere on the pad's copper land on it too, which covers a via in the pad
+/// and a track that stops at the pad edge.
 const PAD_SNAP_MM: f64 = 0.05;
 
 /// Undirected copper joins between pins of `name`. A pour is not a join.
@@ -14,14 +20,14 @@ pub fn direct_connections(name: &str, pins: &[Pin], layout: &TrackLayout) -> Vec
     if terminals.len() < 2 {
         return Vec::new();
     }
-    let graph = copper_graph(name, layout);
+    let graph = copper_graph(name, layout, &terminals);
     let mut attached: Vec<Vec<Key>> = Vec::new();
     let mut pins_at: HashMap<Key, Vec<usize>> = HashMap::new();
     for (index, terminal) in terminals.iter().enumerate() {
         let mut keys = Vec::new();
-        for key in &graph.nodes {
+        for (node, key) in graph.nodes.iter().enumerate() {
             if terminal.layers.iter().any(|layer| layer == &key.layer)
-                && distance(terminal.at, key.point()) <= PAD_SNAP_MM
+                && terminal.reaches(key.point(), graph.reach[node])
             {
                 keys.push(key.clone());
                 pins_at.entry(key.clone()).or_default().push(index);
@@ -58,13 +64,39 @@ pub fn direct_connections(name: &str, pins: &[Pin], layout: &TrackLayout) -> Vec
 
 struct Terminal {
     pin: Pin,
-    at: Point,
+    /// Centres of the pads with this number; a part can repeat a number.
+    anchors: Vec<Point>,
+    outlines: Vec<Outline>,
     layers: Vec<String>,
+}
+
+impl Terminal {
+    /// Whether copper of radius `reach` around `point` (a track end or a via)
+    /// touches this pad.
+    fn reaches(&self, point: Point, reach: f64) -> bool {
+        if self
+            .anchors
+            .iter()
+            .any(|anchor| distance(*anchor, point) <= PAD_SNAP_MM)
+        {
+            return true;
+        }
+        let copper = Outline::Circle {
+            center: point,
+            radius: reach.max(JOIN_MM),
+        };
+        self.outlines.iter().any(|outline| {
+            contains(outline, point) || filled_separation(&copper, outline).distance <= JOIN_MM
+        })
+    }
 }
 
 struct Graph {
     nodes: Vec<Key>,
     adjacent: Vec<Vec<usize>>,
+    /// Radius of the copper at each node: half the widest track ending there,
+    /// or the via radius.
+    reach: Vec<f64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -91,6 +123,8 @@ fn terminals(name: &str, pins: &[Pin], layout: &TrackLayout) -> Vec<Terminal> {
                     existing.layers.push(layer.clone());
                 }
             }
+            existing.anchors.push(pad.at);
+            existing.outlines.extend(pad.outlines.iter().cloned());
             continue;
         }
         let name_on_pin = pins
@@ -104,26 +138,28 @@ fn terminals(name: &str, pins: &[Pin], layout: &TrackLayout) -> Vec<Terminal> {
                 number: pad.number.clone(),
                 name: name_on_pin,
             },
-            at: pad.at,
+            anchors: vec![pad.at],
+            outlines: pad.outlines.clone(),
             layers: pad.layers.clone(),
         });
     }
     terminals
 }
 
-fn copper_graph(name: &str, layout: &TrackLayout) -> Graph {
+fn copper_graph(name: &str, layout: &TrackLayout, terminals: &[Terminal]) -> Graph {
     let mut index_of: HashMap<Key, usize> = HashMap::new();
     let mut nodes = Vec::new();
     let mut adjacent: Vec<Vec<usize>> = Vec::new();
     for piece in layout.pieces.iter().filter(|piece| piece.net == name) {
         let (start, end, layer) = ends(piece);
-        connect(
-            key(start, &layer),
-            key(end, &layer),
-            &mut index_of,
-            &mut nodes,
-            &mut adjacent,
-        );
+        let (start, end) = (key(start, &layer), key(end, &layer));
+        if matches!(piece.kind, PieceKind::Arc { .. }) {
+            connect(start, end, &mut index_of, &mut nodes, &mut adjacent);
+        } else {
+            // Straight tracks are joined below, through what lies on them.
+            node(start, &mut index_of, &mut nodes, &mut adjacent);
+            node(end, &mut index_of, &mut nodes, &mut adjacent);
+        }
     }
     for via in layout.vias.iter().filter(|via| via.net == name) {
         let mut previous: Option<Key> = None;
@@ -141,7 +177,84 @@ fn copper_graph(name: &str, layout: &TrackLayout) -> Graph {
             previous = Some(here);
         }
     }
-    Graph { nodes, adjacent }
+    // Copper overlaps that are not shared end points: a track end on a via's
+    // annulus, and along a straight track, the ends of others (a T) and the
+    // pads it runs over. The track is a chain through them in order, so a pad
+    // in the middle splits the run.
+    let mut extra = Vec::new();
+    for node in &nodes {
+        let point = node.point();
+        for via in layout.vias.iter().filter(|via| via.net == name) {
+            if via.layers.iter().any(|layer| layer == &node.layer)
+                && distance(point, via.at) <= via.size / 2.0 + JOIN_MM
+            {
+                extra.push((node.clone(), key(via.at, &node.layer)));
+            }
+        }
+    }
+    for piece in layout.pieces.iter().filter(|piece| piece.net == name) {
+        let PieceKind::Segment { start, end } = piece.kind else {
+            continue;
+        };
+        let touches =
+            |point: Point| distance_to_segment(point, start, end) <= piece.width / 2.0 + JOIN_MM;
+        let mut stops: Vec<Key> = nodes
+            .iter()
+            .filter(|node| node.layer == piece.layer && touches(node.point()))
+            .cloned()
+            .collect();
+        let copper = stadium(start, end, piece.width.max(JOIN_MM));
+        for terminal in terminals
+            .iter()
+            .filter(|terminal| terminal.layers.contains(&piece.layer))
+        {
+            let crossed = terminal
+                .outlines
+                .iter()
+                .any(|outline| filled_separation(&copper, outline).distance <= JOIN_MM);
+            for anchor in &terminal.anchors {
+                // A repeated pad number has several anchors; only the one the
+                // track runs over is on it.
+                if touches(*anchor) || (crossed && terminal.anchors.len() == 1) {
+                    stops.push(key(*anchor, &piece.layer));
+                }
+            }
+        }
+        let along = |stop: &Key| {
+            let point = stop.point();
+            (point.x - start.x) * (end.x - start.x) + (point.y - start.y) * (end.y - start.y)
+        };
+        stops.sort_by(|left, right| along(left).total_cmp(&along(right)));
+        extra.extend(
+            stops
+                .windows(2)
+                .map(|pair| (pair[0].clone(), pair[1].clone())),
+        );
+    }
+    for (left, right) in extra {
+        connect(left, right, &mut index_of, &mut nodes, &mut adjacent);
+    }
+    let mut reach = vec![0.0_f64; nodes.len()];
+    let mut widen = |key: Key, radius: f64| {
+        if let Some(index) = index_of.get(&key) {
+            reach[*index] = reach[*index].max(radius);
+        }
+    };
+    for piece in layout.pieces.iter().filter(|piece| piece.net == name) {
+        let (start, end, layer) = ends(piece);
+        widen(key(start, &layer), piece.width / 2.0);
+        widen(key(end, &layer), piece.width / 2.0);
+    }
+    for via in layout.vias.iter().filter(|via| via.net == name) {
+        for layer in &via.layers {
+            widen(key(via.at, layer), via.size / 2.0);
+        }
+    }
+    Graph {
+        nodes,
+        adjacent,
+        reach,
+    }
 }
 
 fn connect(
@@ -235,20 +348,6 @@ fn distance(left: Point, right: Point) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
-fn pin_ord(pin: &Pin) -> (String, u8, u64, String) {
-    let number = pin.number.trim();
-    if let Ok(value) = number.parse::<u64>() {
-        (pin.reference.to_ascii_uppercase(), 0, value, String::new())
-    } else {
-        (
-            pin.reference.to_ascii_uppercase(),
-            1,
-            0,
-            number.to_ascii_uppercase(),
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,6 +360,7 @@ mod tests {
             number: "1".into(),
             at: Point::new(at.0, at.1),
             layers: vec!["F.Cu".into()],
+            outlines: Vec::new(),
         }
     }
 
@@ -351,13 +451,79 @@ mod tests {
                     number: "1".into(),
                     at: Point::new(1.0, 1.0),
                     layers: vec!["B.Cu".into()],
+                    outlines: Vec::new(),
                 },
             ],
             vec![ViaAt {
                 net: "GND".into(),
                 at: Point::new(1.0, 0.0),
                 layers: vec!["F.Cu".into(), "B.Cu".into()],
+                size: 0.6,
             }],
+        );
+        assert_eq!(joined(&layout), vec![("R1".into(), "R2".into())]);
+    }
+
+    fn round_pad(reference: &str, at: (f64, f64), radius: f64, layer: &str) -> PadAt {
+        let center = Point::new(at.0, at.1);
+        PadAt {
+            net: "GND".into(),
+            reference: reference.into(),
+            number: "1".into(),
+            at: center,
+            layers: vec![layer.into()],
+            outlines: vec![Outline::Circle { center, radius }],
+        }
+    }
+
+    #[test]
+    fn a_track_end_on_a_via_annulus_and_a_via_overlapping_a_pad_join() {
+        // R1 on F.Cu, a track to x=4.9 ending 0.1 mm off the via centre;
+        // the via's copper reaches R2 on B.Cu though its centre is outside it.
+        let layout = layout(
+            vec![segment((0.0, 0.0), (4.9, 0.0))],
+            vec![
+                round_pad("R1", (0.0, 0.0), 0.3, "F.Cu"),
+                round_pad("R2", (5.5, 0.0), 0.4, "B.Cu"),
+            ],
+            vec![ViaAt {
+                net: "GND".into(),
+                at: Point::new(5.0, 0.0),
+                layers: vec!["F.Cu".into(), "B.Cu".into()],
+                size: 0.35,
+            }],
+        );
+        assert_eq!(joined(&layout), vec![("R1".into(), "R2".into())]);
+    }
+
+    #[test]
+    fn a_track_running_over_a_pad_joins_it_and_is_split_by_it() {
+        let layout = layout(
+            vec![segment((0.0, 0.0), (10.0, 0.0))],
+            vec![
+                round_pad("R1", (0.0, 0.0), 0.4, "F.Cu"),
+                // Off the centre line, but its copper is under the track.
+                round_pad("R2", (5.0, 0.3), 0.4, "F.Cu"),
+                round_pad("R3", (10.0, 0.0), 0.4, "F.Cu"),
+                round_pad("R4", (7.0, 0.0), 0.4, "B.Cu"),
+            ],
+            vec![],
+        );
+        assert_eq!(
+            joined(&layout),
+            vec![("R1".into(), "R2".into()), ("R2".into(), "R3".into())]
+        );
+    }
+
+    #[test]
+    fn a_track_ending_on_the_middle_of_another_joins_it() {
+        let layout = layout(
+            vec![
+                segment((0.0, 0.0), (2.0, 0.0)),
+                segment((1.0, 1.0), (1.0, 0.05)),
+            ],
+            vec![pad("R1", (0.0, 0.0)), pad("R2", (1.0, 1.0))],
+            vec![],
         );
         assert_eq!(joined(&layout), vec![("R1".into(), "R2".into())]);
     }

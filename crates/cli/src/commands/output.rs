@@ -1,50 +1,460 @@
-//! What one command returns. Callers print it or hand it to MCP.
+//! What a command produces, and how a front end delivers it.
+//!
+//! A command returns an [`Outcome`]: a [`Product`] that is not yet written,
+//! notes for stderr, and an exit code. [`Outcome::deliver`] is the only code
+//! that writes a product, so the CLI and MCP print and save it the same way.
 
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+use anyhow::{bail, Context, Result};
+use pcbcraft_domain::geometry::PixelFrame;
+use serde_json::Value;
+
+/// What a front end prints or hands to MCP.
+#[derive(Debug, Clone, PartialEq)]
 pub struct CommandOutput {
     pub stdout: String,
     pub stderr: String,
     pub code: i32,
+    /// PNGs MCP returns as image content. The CLI writes them instead.
+    pub images: Vec<Artifact>,
 }
 
 impl CommandOutput {
-    pub fn text(stdout: impl Into<String>) -> Self {
-        Self {
-            stdout: stdout.into(),
-            stderr: String::new(),
-            code: 0,
-        }
-    }
-
-    pub fn note(stderr: impl Into<String>) -> Self {
+    pub fn error(code: i32, stderr: impl Into<String>) -> Self {
         Self {
             stdout: String::new(),
             stderr: stderr.into(),
-            code: 0,
+            code,
+            images: Vec::new(),
         }
     }
 
-    pub fn status(code: i32, stdout: impl Into<String>, stderr: impl Into<String>) -> Self {
+    fn take(&mut self, product: Product, frontend: Frontend) {
+        self.take_from(product, frontend, false);
+    }
+
+    /// `scripted` is set for what a script emitted: a file it cannot return
+    /// is a note, because the script can save it. A file a tool was asked to
+    /// return inline and cannot is a failure.
+    fn take_from(&mut self, product: Product, frontend: Frontend, scripted: bool) {
+        match product {
+            Product::Nothing => {}
+            Product::Data {
+                compact: Some(compact),
+                ..
+            } if frontend == Frontend::Mcp => self.print(&compact),
+            Product::Text(text) | Product::Data { text, .. } => self.print(&text),
+            Product::Many(items) => {
+                for item in items {
+                    self.take_from(item, frontend, true);
+                }
+            }
+            Product::File {
+                artifact,
+                target: Target::Inline,
+            } if frontend == Frontend::Mcp => self.attach(*artifact, scripted),
+            Product::File { artifact, target } => match write_file(&artifact, &target) {
+                Ok(Written::Stdout(text)) => self.print(&text),
+                Ok(Written::Path(path)) => self.stderr.push_str(&wrote(&path)),
+                Err(err) => self.fail(&format!("{err:#}")),
+            },
+        }
+    }
+
+    /// A delivery error: noted, and exit code 1 unless the command already failed.
+    fn fail(&mut self, message: &str) {
+        self.stderr.push_str(&format!("pcbcraft: {message}\n"));
+        if self.code == 0 {
+            self.code = 1;
+        }
+    }
+
+    /// Text after earlier text starts on its own line.
+    fn print(&mut self, text: &str) {
+        if !self.stdout.is_empty() && !self.stdout.ends_with('\n') {
+            self.stdout.push('\n');
+        }
+        self.stdout.push_str(text);
+    }
+
+    fn attach(&mut self, artifact: Artifact, scripted: bool) {
+        if artifact.media == MediaType::Png {
+            match pcbcraft_render::shrink_png(&artifact.bytes, EMITTED_IMAGE_SIDE) {
+                Ok((bytes, _)) => self.images.push(Artifact {
+                    bytes: bytes.into(),
+                    ..artifact
+                }),
+                Err(err) => self.fail(&format!("{}: {err:#}", artifact.name)),
+            }
+            let total: usize = self.images.iter().map(|image| image.bytes.len()).sum();
+            if total > MCP_IMAGE_BYTES {
+                self.images.clear();
+                self.fail(&format!(
+                    "the images come to more than {} MiB. Shrink them with img.scale() or save them instead",
+                    MCP_IMAGE_BYTES >> 20
+                ));
+            }
+        } else if let Some(text) = artifact.text() {
+            self.print(text);
+        } else if !scripted {
+            self.fail(&format!(
+                "{} is a {} file, which cannot be returned inline; pass output as a path",
+                artifact.name,
+                artifact.media.label()
+            ));
+        } else {
+            self.stderr.push_str(&format!(
+                "{} ({} bytes) is not returned over MCP. Save it from the script.\n",
+                artifact.name,
+                artifact.bytes.len()
+            ));
+        }
+    }
+}
+
+/// MCP refuses a text reply longer than this. A model reads every byte of it,
+/// and a whole-board dump is megabytes.
+pub const MCP_TEXT_BYTES: usize = 256 << 10;
+
+/// Emitted and MCP images are shrunk to at most this many pixels on the longer side.
+pub const EMITTED_IMAGE_SIDE: u32 = 2048;
+/// MCP refuses images that add up to more than this.
+const MCP_IMAGE_BYTES: usize = 8 << 20;
+
+/// The `output` that returns a file in the response instead of writing it.
+/// `./inline` names a file called inline.
+pub const INLINE: &str = "inline";
+
+/// Which front end receives a product. They differ only for [`Target::Inline`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Frontend {
+    Cli,
+    Mcp,
+}
+
+/// What one command made, before anything is written.
+#[derive(Debug, Clone)]
+pub struct Outcome {
+    pub product: Product,
+    /// What goes to stderr: progress, reports, warnings.
+    pub notes: String,
+    /// 0 ok, 1 failure, 2 schema or setup error.
+    pub code: i32,
+}
+
+#[derive(Debug, Clone)]
+pub enum Product {
+    Nothing,
+    /// A report for a person.
+    Text(String),
+    /// Machine-readable data. `text` is how the CLI prints it, and MCP too
+    /// unless there is a `compact` form, which MCP prints instead.
+    Data {
+        value: Value,
+        text: String,
+        compact: Option<String>,
+    },
+    /// A file the command made but did not write.
+    /// Boxed, so an `Outcome` stays small.
+    File {
+        artifact: Box<Artifact>,
+        target: Target,
+    },
+    /// What a script emitted, in order.
+    Many(Vec<Product>),
+}
+
+/// File contents in memory.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Artifact {
+    /// Default file name, for example `board-bom.csv`.
+    pub name: String,
+    pub media: MediaType,
+    pub bytes: Arc<[u8]>,
+    /// Board millimetres to pixels, for a picture of the board.
+    pub frame: Option<PixelFrame>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaType {
+    Csv,
+    Json,
+    Text,
+    Png,
+    Pdf,
+    Zip,
+}
+
+impl MediaType {
+    /// The type a file name's extension names. Anything unknown is text.
+    pub fn of_name(name: &str) -> Self {
+        Self::of_extension(name).unwrap_or(Self::Text)
+    }
+
+    /// The type a known extension names: csv, json, png, pdf, or zip.
+    pub fn of_extension(name: &str) -> Option<Self> {
+        let extension = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
+        match extension.as_str() {
+            "csv" => Some(Self::Csv),
+            "json" => Some(Self::Json),
+            "png" => Some(Self::Png),
+            "pdf" => Some(Self::Pdf),
+            "zip" => Some(Self::Zip),
+            "txt" => Some(Self::Text),
+            _ => None,
+        }
+    }
+
+    /// Text that can go to a terminal.
+    pub fn is_text(self) -> bool {
+        matches!(self, Self::Csv | Self::Json | Self::Text)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Json => "json",
+            Self::Text => "text",
+            Self::Png => "png",
+            Self::Pdf => "pdf",
+            Self::Zip => "zip",
+        }
+    }
+}
+
+/// Where a file product goes when a front end writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// The command's default path, because `output` was not given.
+    Default(PathBuf),
+    /// `output` was given.
+    Given(PathBuf),
+    /// `output` was `-`.
+    Stdout,
+    /// Emitted by a script, or `output` was `inline`. MCP returns it; the
+    /// CLI writes it under its name.
+    Inline,
+}
+
+impl Target {
+    /// `output` resolved against `cwd`. `-` is stdout, and `inline` returns the
+    /// file in the response. No `output` is `default`.
+    pub fn of(cwd: &Path, output: Option<&Path>, default: impl AsRef<Path>) -> Self {
+        match output {
+            Some(path) if path == Path::new("-") => Self::Stdout,
+            Some(path) if path == Path::new(INLINE) => Self::Inline,
+            Some(path) => Self::Given(place(cwd, path)),
+            None => Self::Default(place(cwd, default.as_ref())),
+        }
+    }
+}
+
+impl Outcome {
+    fn new(product: Product, notes: impl Into<String>, code: i32) -> Self {
         Self {
-            stdout: stdout.into(),
-            stderr: stderr.into(),
+            product,
+            notes: notes.into(),
             code,
         }
     }
 
-    pub fn error(code: i32, stderr: impl Into<String>) -> Self {
-        Self::status(code, "", stderr)
+    pub fn text(stdout: impl Into<String>) -> Self {
+        Self::status(0, stdout, "")
     }
 
-    pub fn from_result(result: anyhow::Result<Self>) -> Self {
-        match result {
-            Ok(output) => output,
-            Err(err) => Self::error(1, format!("pcbcraft: {err:#}\n")),
+    pub fn note(stderr: impl Into<String>) -> Self {
+        Self::new(Product::Nothing, stderr, 0)
+    }
+
+    pub fn status(code: i32, stdout: impl Into<String>, stderr: impl Into<String>) -> Self {
+        let stdout = stdout.into();
+        let product = if stdout.is_empty() {
+            Product::Nothing
+        } else {
+            Product::Text(stdout)
+        };
+        Self::new(product, stderr, code)
+    }
+
+    pub fn error(code: i32, stderr: impl Into<String>) -> Self {
+        Self::new(Product::Nothing, stderr, code)
+    }
+
+    /// Data printed as indented JSON, and as compact JSON over MCP.
+    pub fn json(value: Value) -> Result<Self> {
+        Ok(Self::new(Product::json(value)?, "", 0))
+    }
+
+    /// Data printed as JSON in the field order of `data`'s own type.
+    /// `Value` sorts object keys, so it is used only for the data, not the text.
+    pub fn serialized(data: &impl serde::Serialize) -> Result<Self> {
+        let (text, compact) = json_texts(data)?;
+        Ok(Self::new(
+            Product::Data {
+                value: serde_json::to_value(data)?,
+                text,
+                compact: Some(compact),
+            },
+            "",
+            0,
+        ))
+    }
+
+    /// Data printed as `text`, for formats whose field order `Value` would lose.
+    pub fn data(value: Value, text: impl Into<String>) -> Self {
+        Self::new(
+            Product::Data {
+                value,
+                text: text.into(),
+                compact: None,
+            },
+            "",
+            0,
+        )
+    }
+
+    /// A file named `name` with `bytes`, going to `target` when it is delivered.
+    pub fn file(
+        name: impl Into<String>,
+        media: MediaType,
+        bytes: impl Into<Arc<[u8]>>,
+        target: Target,
+    ) -> Self {
+        let artifact = Artifact {
+            name: name.into(),
+            media,
+            bytes: bytes.into(),
+            frame: None,
+        };
+        Self::new(
+            Product::File {
+                artifact: Box::new(artifact),
+                target,
+            },
+            "",
+            0,
+        )
+    }
+
+    /// A PNG of the board whose pixels map to board millimetres through `frame`.
+    pub fn image(
+        name: impl Into<String>,
+        bytes: impl Into<Arc<[u8]>>,
+        frame: PixelFrame,
+        target: Target,
+    ) -> Self {
+        let mut outcome = Self::file(name, MediaType::Png, bytes, target);
+        if let Product::File { artifact, .. } = &mut outcome.product {
+            artifact.frame = Some(frame);
+        }
+        outcome
+    }
+
+    /// Notes that come before the ones this outcome already has.
+    pub fn after(mut self, notes: &str) -> Self {
+        self.notes.insert_str(0, notes);
+        self
+    }
+
+    pub fn from_result(result: Result<Self>) -> Self {
+        result.unwrap_or_else(|err| Self::error(1, format!("pcbcraft: {err:#}\n")))
+    }
+
+    /// Write or print the product. A file that cannot be written is exit code 1.
+    pub fn deliver(self, frontend: Frontend) -> CommandOutput {
+        let mut output = CommandOutput {
+            stdout: String::new(),
+            stderr: self.notes,
+            code: self.code,
+            images: Vec::new(),
+        };
+        output.take(self.product, frontend);
+        if frontend == Frontend::Mcp && output.stdout.len() > MCP_TEXT_BYTES {
+            let size = output.stdout.len();
+            output.stdout.clear();
+            output.fail(&format!(
+                "the reply is {} kB, more than the {} kB returned over MCP. Narrow the request \
+                 (geometry tools take window, layer, and net), pass output to write it to a \
+                 file, or read it inside script_run and return only the answer",
+                size >> 10,
+                MCP_TEXT_BYTES >> 10
+            ));
+        }
+        output
+    }
+}
+
+impl Product {
+    /// Data printed as indented JSON, and as compact JSON over MCP.
+    pub fn json(value: Value) -> Result<Self> {
+        let (text, compact) = json_texts(&value)?;
+        Ok(Self::Data {
+            value,
+            text,
+            compact: Some(compact),
+        })
+    }
+}
+
+/// Indented JSON for a terminal, and compact JSON for a model, each ending in a newline.
+fn json_texts(data: &impl serde::Serialize) -> Result<(String, String)> {
+    let mut text = serde_json::to_string_pretty(data)?;
+    text.push('\n');
+    let mut compact = serde_json::to_string(data)?;
+    compact.push('\n');
+    Ok((text, compact))
+}
+
+impl Artifact {
+    /// The contents when the media type is text and the bytes are UTF-8.
+    pub fn text(&self) -> Option<&str> {
+        if self.media.is_text() {
+            std::str::from_utf8(&self.bytes).ok()
+        } else {
+            None
         }
     }
+}
+
+pub enum Written {
+    Stdout(String),
+    Path(PathBuf),
+}
+
+/// Write `artifact` to `target`. An inline artifact goes under its own name
+/// in the current directory, which is the project directory on the CLI.
+pub fn write_file(artifact: &Artifact, target: &Target) -> Result<Written> {
+    let inline;
+    let path = match target {
+        Target::Stdout => {
+            if !artifact.media.is_text() {
+                bail!("{} output cannot be stdout", artifact.media.label());
+            }
+            let text = std::str::from_utf8(&artifact.bytes)
+                .with_context(|| format!("{} is not UTF-8", artifact.name))?;
+            return Ok(Written::Stdout(text.to_string()));
+        }
+        Target::Default(path) | Target::Given(path) => path,
+        Target::Inline => {
+            inline = std::env::current_dir()?.join(&artifact.name);
+            &inline
+        }
+    };
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    fs::write(path, &artifact.bytes).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(Written::Path(path.clone()))
+}
+
+/// The note for a written file, the same wherever a file is written.
+pub fn wrote(path: &Path) -> String {
+    format!("Wrote {}\n", path.display())
 }
 
 /// Join `path` onto `cwd` when it is relative. `-` stays `-` so stdout outputs still work.
@@ -56,12 +466,105 @@ pub fn place(cwd: &Path, path: &Path) -> PathBuf {
     }
 }
 
-/// A fresh directory for one command. Parallel calls do not share it.
-pub fn scratch(label: &str) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("pcbcraft-{label}-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).ok();
-    path
+#[cfg(test)]
+pub use pcbcraft_kicad::scratch::scratch;
+pub use pcbcraft_kicad::scratch::ScratchDir;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = scratch(label);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn text_and_data_go_to_stdout_and_notes_to_stderr() {
+        let text = Outcome::text("report\n")
+            .after("progress\n")
+            .deliver(Frontend::Cli);
+        assert_eq!(text.stdout, "report\n");
+        assert_eq!(text.stderr, "progress\n");
+        assert_eq!(text.code, 0);
+
+        let data = Outcome::json(json!({"a": 1}))
+            .unwrap()
+            .deliver(Frontend::Cli);
+        assert_eq!(data.stdout, "{\n  \"a\": 1\n}\n");
+
+        let nothing = Outcome::error(2, "bad\n").deliver(Frontend::Cli);
+        assert_eq!((nothing.stdout.as_str(), nothing.code), ("", 2));
+    }
+
+    #[test]
+    fn mcp_gets_compact_json_and_no_reply_too_big_to_read() {
+        let data = Outcome::json(json!({"a": [1, 2]}))
+            .unwrap()
+            .deliver(Frontend::Mcp);
+        assert_eq!(data.stdout, "{\"a\":[1,2]}\n");
+
+        let big = json!({"points": vec![1.5; MCP_TEXT_BYTES / 2]});
+        let cli = Outcome::json(big.clone()).unwrap().deliver(Frontend::Cli);
+        assert_eq!(cli.code, 0);
+        let mcp = Outcome::json(big).unwrap().deliver(Frontend::Mcp);
+        assert_eq!(mcp.code, 1);
+        assert!(mcp.stdout.is_empty());
+        assert!(mcp.stderr.contains("Narrow the request"), "{}", mcp.stderr);
+    }
+
+    #[test]
+    fn a_file_is_written_to_its_target_and_noted() {
+        let dir = temp_dir("deliver-file");
+        let target = Target::of(&dir, Some(Path::new("out/x.csv")), "default.csv");
+        assert_eq!(target, Target::Given(dir.join("out/x.csv")));
+        let output = Outcome::file("default.csv", MediaType::Csv, b"a,b\n".to_vec(), target)
+            .after("report\n")
+            .deliver(Frontend::Cli);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        assert_eq!(fs::read(dir.join("out/x.csv")).unwrap(), b"a,b\n");
+        assert_eq!(
+            output.stderr,
+            format!("report\nWrote {}\n", dir.join("out/x.csv").display())
+        );
+
+        let default = Target::of(&dir, None, "default.csv");
+        assert_eq!(default, Target::Default(dir.join("default.csv")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stdout_takes_text_files_and_refuses_binary_ones() {
+        let dir = temp_dir("deliver-stdout");
+        let target = Target::of(&dir, Some(Path::new("-")), "x.csv");
+        assert_eq!(target, Target::Stdout);
+        let csv = Outcome::file("x.csv", MediaType::Csv, b"a\n".to_vec(), target.clone())
+            .deliver(Frontend::Cli);
+        assert_eq!(csv.stdout, "a\n");
+
+        let png =
+            Outcome::file("x.png", MediaType::Png, vec![0x89, b'P'], target).deliver(Frontend::Cli);
+        assert_eq!(png.code, 1);
+        assert!(
+            png.stderr.contains("png output cannot be stdout"),
+            "{}",
+            png.stderr
+        );
+        assert!(fs::read_dir(&dir).unwrap().next().is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_write_is_exit_code_one() {
+        let dir = temp_dir("deliver-fail");
+        fs::write(dir.join("blocker"), "").unwrap();
+        let target = Target::Given(dir.join("blocker/x.csv"));
+        let output =
+            Outcome::file("x.csv", MediaType::Csv, b"a".to_vec(), target).deliver(Frontend::Cli);
+        assert_eq!(output.code, 1);
+        assert!(output.stderr.starts_with("pcbcraft: "), "{}", output.stderr);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

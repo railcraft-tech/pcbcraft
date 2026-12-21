@@ -60,7 +60,8 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     );
     let limit = settings.height_factor * height;
     let clock = clock_tokens();
-    let mut closest: BTreeMap<&str, f64> = BTreeMap::new();
+    // Per net, the closest gap and the track it was measured on.
+    let mut closest: BTreeMap<&str, (f64, &str, Point)> = BTreeMap::new();
     for track in &model.tracks {
         if !is_outer(&track.layer) || is_ground(&track.net) || is_power(&track.net) {
             continue;
@@ -73,11 +74,18 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         if gap + 1e-6 >= limit {
             continue;
         }
-        let entry = closest.entry(track.net.as_str()).or_insert(f64::INFINITY);
-        *entry = entry.min(gap);
+        let middle = Point::new((track.a.x + track.b.x) / 2.0, (track.a.y + track.b.y) / 2.0);
+        let entry = closest.entry(track.net.as_str()).or_insert((
+            f64::INFINITY,
+            track.layer.as_str(),
+            middle,
+        ));
+        if gap < entry.0 {
+            *entry = (gap, track.layer.as_str(), middle);
+        }
     }
     let mut findings = Vec::new();
-    for (net, gap) in closest {
+    for (net, (gap, layer, at)) in closest {
         let status = if net_has_token(net, &clock) {
             TestStatus::Failed
         } else {
@@ -86,8 +94,10 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         findings.push((
             status,
             format!(
-                "{net} is {:.2} mm from the board edge, under {limit:.2} mm",
-                gap.max(0.0)
+                "{net} is {:.2} mm from the board edge, under {limit:.2} mm, on {layer} near {:.2},{:.2}",
+                gap.max(0.0),
+                at.x,
+                at.y
             ),
         ));
     }
@@ -194,7 +204,7 @@ mod tests {
         assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
         assert_eq!(
             found.details,
-            vec!["SDA is 0.90 mm from the board edge, under 4.80 mm"]
+            vec!["SDA is 0.90 mm from the board edge, under 4.80 mm, on F.Cu near 40.00,19.00"]
         );
     }
 
@@ -239,7 +249,7 @@ mod tests {
         assert_eq!(found.status, TestStatus::Failed, "{:?}", found.details);
         assert_eq!(
             found.details,
-            vec!["SPI_CLK is 1.90 mm from the board edge, under 4.80 mm"]
+            vec!["SPI_CLK is 1.90 mm from the board edge, under 4.80 mm, on F.Cu near 35.00,2.00"]
         );
         let lines = run(
             &board,

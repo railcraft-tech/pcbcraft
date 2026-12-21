@@ -1,8 +1,17 @@
 #![forbid(unsafe_code)]
 
 mod geometry_png;
+mod overlay;
 mod pdf;
 mod svg_page;
+mod text;
 
 pub use geometry_png::{geometry_png, PICTURE_MARGIN_MM};
+pub use overlay::{overlay_png, paint_marks, pixel_frame, shrink_png};
 pub use pdf::PdfRenderer;
+
+/// Width and height from a PNG header.
+pub fn png_size(bytes: &[u8]) -> anyhow::Result<(u32, u32)> {
+    let info = png::Decoder::new(bytes).read_info()?.info().clone();
+    Ok((info.width, info.height))
+}

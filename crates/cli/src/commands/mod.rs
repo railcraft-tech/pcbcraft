@@ -9,20 +9,22 @@ use clap::ValueEnum;
 
 use self::args::{
     BoardProfile, OutputFormat, ALTERNATIVES_FORMATS, DISTANCE_FORMATS, DUMP_FORMATS,
-    NET_CLASS_FORMATS,
+    NET_CLASS_FORMATS, NET_DUMP_FORMATS, SCRIPT_API_FORMATS, SCRIPT_LIST_FORMATS,
 };
 use self::geometry::GeometryKind;
-use self::output::CommandOutput;
+use self::output::Outcome;
 
 pub mod args;
 pub mod board;
 pub mod components;
 pub mod export;
 pub mod geometry;
+pub mod marks;
 pub mod mcp;
 pub mod net;
 pub mod output;
 pub mod parts;
+pub mod script;
 pub mod skills;
 pub mod tests_cmd;
 
@@ -30,7 +32,8 @@ pub struct Tool {
     pub name: &'static str,
     pub description: &'static str,
     pub input_schema: Value,
-    pub call: fn(&Value) -> CommandOutput,
+    /// Parses the arguments, `cwd` included, and runs the command. Nothing is delivered yet.
+    pub run: fn(&Value) -> Outcome,
     /// Field names of the argument struct, for the schema congruence test.
     #[cfg(test)]
     fields: fn() -> &'static [&'static str],
@@ -51,7 +54,7 @@ macro_rules! tool {
             name: $name,
             description: $description,
             input_schema: $schema,
-            call: |value| invoke(value, |$cwd: &Path, $args: $ty| $body),
+            run: |value| invoke(value, |$cwd: &Path, $args: $ty| $body),
             #[cfg(test)]
             fields: tests::field_names::<$ty>,
             #[cfg(test)]
@@ -72,15 +75,27 @@ pub fn tools() -> &'static [Tool] {
 
 fn registry() -> Vec<Tool> {
     let files = json!({
-        "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file."},
-        "output": {"type": "string", "description": "Output file. Use - for stdout where the command allows it."},
-        "schematic": {"type": "string"},
-        "board": {"type": "string"}
+        "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+        "output": {"type": "string", "description": "Output file, relative to cwd. Omit it for the default name next to the project. - prints a text file, and inline returns the file in the response."},
+        "schematic": {"type": "string", "description": "The .kicad_sch file, when it is not next to the project file."},
+        "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
     });
     let directory = json!({
         "directory": {"type": "string", "description": "Directory of JSON files. Defaults to tests/pcbcraft."}
     });
     vec![
+        tool! {
+            name: "board_summary",
+            description: "What is on the board, in one small reply: the outline window, the copper layers, every footprint (ref, value, footprint, side, anchor at, rotation in degrees, courtyard window, pad count), and every net with its pad count and whether it has copper. Also the board file, how many seconds ago it was saved, and whether KiCad has it open (unsaved edits in pcbnew are not in the file). Millimetres in board coordinates, Y downward. Call it first; the other geometry tools take these names.",
+            input_schema: schema(
+                json!({
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &[],
+            ),
+            run: |cwd, args: geometry::SummaryArgs| geometry::summary(cwd, &args),
+        },
         tool! {
             name: "board_setup",
             description: "Raise KiCad board rules to a JLCPCB, PCBWay, or custom JSON profile, or pass profile show to print the current rules. A write checks the files with kicad-cli and restores them if they do not load.",
@@ -158,21 +173,21 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "export_cpl",
-            description: "Correct rotation and offset, then write the five JLCPCB columns.",
+            description: "Write the five-column JLCPCB CPL (Designator, Mid X, Mid Y, Layer, Rotation): the KiCad positions with JLCPCB's rotation database applied, then the project's own corrections, which win. Pass the project or a fresh position file, never a CPL this command wrote: the bottom would be mirrored again.",
             input_schema: schema(
                 json!({
-                    "input": {"type": "string", "description": "A project, a board, or an existing position CSV."},
-                    "output": {"type": "string"},
-                    "bom": {"type": "string"},
-                    "local": {"type": "string"},
-                    "db": {"type": "string"},
-                    "corrections": {"type": "array", "items": {"type": "string"}},
-                    "update": {"type": "boolean"},
-                    "cache_dir": {"type": "string"},
-                    "dry_run": {"type": "boolean"},
-                    "quiet": {"type": "boolean"},
-                    "schematic": {"type": "string"},
-                    "board": {"type": "string"}
+                    "input": {"type": "string", "description": "A project, a board, or an existing KiCad position CSV. Defaults to the project in cwd."},
+                    "output": {"type": "string", "description": "Output CSV, relative to cwd. Defaults to <project>-cpl.csv. - prints it, and inline returns it in the response."},
+                    "bom": {"type": "string", "description": "A JLCPCB BOM CSV to read footprints from, when input is a position CSV. With a project the BOM is exported."},
+                    "local": {"type": "string", "description": "The project's corrections.yaml: transformations by ref or footprint, with x and y in millimetres and rotation in degrees. They are applied last and win. Its format is in the user guide, exporting.md."},
+                    "db": {"type": "string", "description": "A rotation database CSV to use instead of the downloaded JLCPCB one."},
+                    "corrections": {"type": "array", "items": {"type": "string"}, "description": "More CSV files in the rotation database's format, laid over it in order."},
+                    "update": {"type": "boolean", "description": "Download the rotation database again instead of using the cached copy."},
+                    "cache_dir": {"type": "string", "description": "Where the downloaded rotation database is kept. Defaults to $XDG_CACHE_HOME/pcbcraft or ~/.cache/pcbcraft."},
+                    "dry_run": {"type": "boolean", "description": "Print the corrections it would make and write nothing."},
+                    "quiet": {"type": "boolean", "description": "Leave out the report of the corrections made."},
+                    "schematic": {"type": "string", "description": "The .kicad_sch file, when it is not next to the project file."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
                 }),
                 &[],
             ),
@@ -186,14 +201,14 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "export_drawing",
-            description: "Write a 2D drawing on one A4 page.",
+            description: "Write a 2D drawing of the board on one A4 PDF page: the front above the back, or one face.",
             input_schema: schema(
                 json!({
-                    "input": {"type": "string"},
-                    "output": {"type": "string"},
-                    "side": {"type": "string", "description": "side or back. Omit it to put both faces on one page."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "output": {"type": "string", "description": "Output PDF, relative to cwd. Defaults to <project>-drawing.pdf."},
+                    "side": {"type": "string", "enum": ["front", "back", "side"], "description": "front or back. Omit it to put both faces on one page. side is an older name for front."},
                     "full": {"type": "boolean", "description": "Full color for the selected face."},
-                    "board": {"type": "string"}
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
                 }),
                 &[],
             ),
@@ -201,16 +216,17 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "export_2d",
-            description: "Write a square PNG of the orthographic 3D view.",
+            description: "Write a square PNG of KiCad's orthographic 3D view of one face, or framed on one footprint. The picture carries a board-millimetre frame, so marks are placed in board coordinates.",
             input_schema: schema(
                 json!({
-                    "input": {"type": "string"},
-                    "board": {"type": "string"},
-                    "symbol": {"type": "string", "description": "Footprint reference to frame, for example J1."},
-                    "side": {"type": "string", "description": "front or back. Defaults to front."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."},
+                    "symbol": {"type": "string", "description": "Footprint reference to frame, for example J1. Its face is chosen from the footprint."},
+                    "side": {"type": "string", "enum": ["front", "back"], "description": "front or back. Defaults to front."},
                     "around_space": {"type": "string", "description": "Extra space around the symbol. Defaults to 5mm. Requires symbol."},
                     "width": {"type": "integer", "description": "Square image side in pixels. Defaults to 1024."},
-                    "output": {"type": "string"}
+                    "mark": marks_property(),
+                    "output": {"type": "string", "description": "Output file. inline returns the PNG in the response as an image."}
                 }),
                 &[],
             ),
@@ -275,13 +291,13 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "parts_alternatives",
-            description: "Search supplier catalogs from a YAML spec.",
+            description: "Search LCSC and PCBWay for alternatives to the parts listed in a YAML spec, one block per item.",
             input_schema: schema(
                 json!({
-                    "spec": {"type": "string"},
-                    "limit": {"type": "integer", "description": "Defaults to 10."},
-                    "include_out_of_stock": {"type": "boolean"},
-                    "basic": {"type": "boolean"},
+                    "spec": {"type": "string", "description": "YAML file of items, relative to cwd. Each item names its supplier and that supplier's parameters; the skill's reference.md lists them."},
+                    "limit": {"type": "integer", "description": "Hits per item. Defaults to 10."},
+                    "include_out_of_stock": {"type": "boolean", "description": "Keep parts with no stock."},
+                    "basic": {"type": "boolean", "description": "JLCPCB basic parts only."},
                     "format": format_property(ALTERNATIVES_FORMATS, "human prints a report, yaml the same data. Defaults to human. text is an older name for human.")
                 }),
                 &["spec"],
@@ -312,7 +328,7 @@ fn registry() -> Vec<Tool> {
                         }
                     },
                     "limit": {"type": "integer", "description": "Maximum hits. Defaults to 10. At most 50."},
-                    "include_out_of_stock": {"type": "boolean"},
+                    "include_out_of_stock": {"type": "boolean", "description": "Keep parts with no stock."},
                     "basic": {"type": "boolean", "description": "Basic parts only."}
                 }),
                 &["supplier", "query"],
@@ -357,11 +373,11 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "components_sync",
-            description: "Fetch LCSC and PCBWay cards for parts on the schematic.",
+            description: "Fetch the LCSC and PCBWay catalog cards, with electrical parameters, of every part number on the schematic into .pcbcraft/components.sqlite3. The electrical tests read them.",
             input_schema: schema(
                 json!({
-                    "input": {"type": "string"},
-                    "refresh": {"type": "boolean"}
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "refresh": {"type": "boolean", "description": "Fetch every part again, not only the ones the database lacks."}
                 }),
                 &[],
             ),
@@ -373,7 +389,7 @@ fn registry() -> Vec<Tool> {
             input_schema: schema(
                 json!({
                     "part": {"type": "string", "description": "LCSC or PCBWay catalog number, for example C12345."},
-                    "input": {"type": "string"}
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."}
                 }),
                 &["part"],
             ),
@@ -381,11 +397,12 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "net_dump",
-            description: "Print the graph and pin list of one net.",
+            description: "Print one net: its track widths, every pin on it from the schematic, the pin-to-pin joins along tracks and vias, and the pins no track or via reaches (a pour is not a join, so a pin tied only by a zone is listed there too). board_summary lists the net names.",
             input_schema: schema(
                 json!({
-                    "name": {"type": "string"},
-                    "project": {"type": "string"}
+                    "name": {"type": "string", "description": "Net name as KiCad writes it, for example GND or /USB_P. An unknown name is answered with the closest ones."},
+                    "project": {"type": "string", "description": "A .kicad_pro file. Defaults to the project in cwd."},
+                    "format": format_property(NET_DUMP_FORMATS, "human prints the joins, json the pins and joins as data. Defaults to human.")
                 }),
                 &["name"],
             ),
@@ -393,18 +410,20 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "geometry_dump",
-            description: "Print outlines on the whole board, or inside a window.",
+            description: "Print the blocking outlines (copper with its clearance, courtyards, holes, keepouts, the board edge) of the whole board or a window, as JSON or a PNG. Millimetres in board coordinates, Y downward. A whole board is megabytes of JSON: narrow it with window, layer, or net, use format png, or read it inside script_run.",
             input_schema: schema(
                 json!({
-                    "window": {"type": "string", "description": "XMIN-XMAXxYMIN-YMAX, for example 0-50x0-40."},
-                    "all": {"type": "boolean"},
-                    "detailed": {"type": "boolean"},
+                    "window": {"type": "string", "description": "XMIN-XMAXxYMIN-YMAX in board millimetres, for example 0-50x0-40."},
+                    "all": {"type": "boolean", "description": "Also include silk, fab, mask, paste, and text, which do not block."},
+                    "detailed": {"type": "boolean", "description": "Add a sampled points list beside each outline."},
                     "detailed_precision": {"type": "number", "description": "Sampling step in millimetres. Defaults to 0.01."},
                     "layer": {"type": "array", "items": {"type": "string"}, "description": "Layers to keep, for example [\"F.Cu\"]. Edge.Cuts and drills are always kept. Omit it to keep every layer."},
+                    "net": {"type": "array", "items": {"type": "string"}, "description": "Nets to keep, for example [\"GND\"]. The board outline is always kept. Omit it to keep every net."},
                     "format": format_property(DUMP_FORMATS, "json or png. Defaults to json."),
-                    "output": {"type": "string", "description": "JSON defaults to stdout. PNG defaults to pcb-geometry.png."},
-                    "board": {"type": "string"},
-                    "input": {"type": "string"}
+                    "mark": marks_property(),
+                    "output": {"type": "string", "description": "JSON defaults to stdout. PNG defaults to pcb-geometry.png. inline returns the file in the response: a PNG as an image."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."}
                 }),
                 &[],
             ),
@@ -412,17 +431,18 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "geometry_is_occupied",
-            description: "Report whether a point is inside a blocking area.",
+            description: "Report whether a point is inside a blocking area, what blocks it (blockedBy), and how far the free space reaches left, right, up, and down. Coordinates are millimetres in the board file, Y downward, as pcbnew shows them. A point outside the board outline is blocked by the edge.",
             input_schema: schema(
                 json!({
-                    "x": {"type": "number"},
-                    "y": {"type": "number"},
-                    "size": {"type": "number", "description": "Side of the square around the point, in millimetres. Defaults to 10."},
-                    "detailed": {"type": "boolean"},
-                    "detailed_precision": {"type": "number", "description": "Defaults to 0.01."},
+                    "x": {"type": "number", "description": "X in board millimetres."},
+                    "y": {"type": "number", "description": "Y in board millimetres. Y grows downward."},
+                    "size": {"type": "number", "description": "Side of the square around the point, in millimetres. The free-space rays stop at its edge. Defaults to 10."},
+                    "nearby": {"type": "boolean", "description": "Add the shapes inside the square under nearby. They are most of the reply; leave it off unless you need the outlines."},
+                    "detailed": {"type": "boolean", "description": "With nearby, add a sampled points list beside each outline."},
+                    "detailed_precision": {"type": "number", "description": "Sampling step in millimetres for detailed. Defaults to 0.01."},
                     "layer": {"type": "array", "items": {"type": "string"}, "description": "Layers that count, for example [\"F.Cu\"]. Edge.Cuts and drills always count. Omit it to count every layer."},
-                    "board": {"type": "string"},
-                    "input": {"type": "string"}
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."}
                 }),
                 &["x", "y"],
             ),
@@ -430,12 +450,13 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "geometry_find_symbol",
-            description: "Print the shapes of one footprint placed on the board.",
+            description: "Describe one footprint placed on the board: its anchor (at), rotation in degrees, side (front or back), footprint and value, the courtyard and whole-footprint windows, and a pads table with each pad's net, layers, centre, and size. Millimetres in board coordinates, Y downward. outlines adds every shape.",
             input_schema: schema(
                 json!({
-                    "reference": {"type": "string", "description": "Footprint reference, for example U1."},
-                    "board": {"type": "string"},
-                    "input": {"type": "string"}
+                    "reference": {"type": "string", "description": "Footprint reference, for example U1. An unknown one is answered with the closest references."},
+                    "outlines": {"type": "boolean", "description": "Add every shape of the footprint under layers, in the same form as geometry_dump. Large for a big part."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."}
                 }),
                 &["reference"],
             ),
@@ -443,19 +464,59 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "geometry_get_distance_between",
-            description: "Report the edge-to-edge gap and centre-to-centre distance between two footprints, with every object that sits within a radius of each. Pass format json for the same numbers as JSON.",
+            description: "Report the edge-to-edge gap (courtyard to courtyard) and centre-to-centre distance between two footprints, and the parts, keepouts, and board edge within a radius of each, grouped as same side, opposite side, both sides (through objects), and inner layers. Millimetres in board coordinates, Y downward. Pass format json for the same numbers as JSON.",
             input_schema: schema(
                 json!({
                     "symbol1": {"type": "string", "description": "Footprint reference, for example R1."},
                     "symbol2": {"type": "string", "description": "The other footprint reference, for example R2."},
                     "neighbours_dist": {"type": "string", "description": "Radius around each footprint whose objects are listed, for example 2mm. Defaults to 2mm."},
+                    "all_objects": {"type": "boolean", "description": "List tracks, vias, pours, and free holes among the neighbours too. Long on a dense board."},
                     "format": format_property(DISTANCE_FORMATS, "human or json. Defaults to human. text is an older name for human."),
-                    "board": {"type": "string"},
-                    "input": {"type": "string"}
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."}
                 }),
                 &["symbol1", "symbol2"],
             ),
             run: |cwd, args: geometry::DistanceArgs| geometry::run(cwd, GeometryKind::GetDistanceBetween(args)),
+        },
+        tool! {
+            name: "script_run",
+            description: "Run a Rhai script in cwd. Every other tool of this server is a script function with the same name that takes a map of its arguments without cwd, for example export_2d(#{symbol: \"J1\"}). File exports return an Artifact and write nothing unless output is given. emit(value) or the last expression returns data, text, or files; PNGs come back as images. Only the names script_api lists exist: call script_api first, and script_api with object for one page.",
+            input_schema: schema(
+                json!({
+                    "file": {"type": "string", "description": "Script file, relative to cwd. Pass one of file, source, and name."},
+                    "source": {"type": "string", "description": "Script source. Pass one of file, source, and name."},
+                    "name": {"type": "string", "description": "A script named under scripts in pcbcraft.yaml. script_list lists them."},
+                    "arg": {"type": "array", "items": {"type": "string"}, "description": "key=value pairs, available as ARGS.key. A value that parses as JSON keeps its type."},
+                    "timeout": {"type": "integer", "description": "Wall-clock limit in seconds. Defaults to 300."},
+                    "output_dir": {"type": "string", "description": "Also write emitted files into this directory, relative to cwd."}
+                }),
+                &[],
+            ),
+            run: |cwd, args: args::ScriptRunArgs| script::run(cwd, &args, output::Frontend::Mcp),
+        },
+        tool! {
+            name: "script_list",
+            description: "List the scripts named under scripts in pcbcraft.yaml, which script_run runs by name.",
+            input_schema: schema(
+                json!({
+                    "format": format_property(SCRIPT_LIST_FORMATS, "human prints one line per script, json the same as data. Defaults to human.")
+                }),
+                &[],
+            ),
+            run: |cwd, args: args::ScriptListArgs| script::list(cwd, &args),
+        },
+        tool! {
+            name: "script_api",
+            description: "Document the scripting API of script_run. Without object, the index of every name a script can use. With object, that page and its signatures; object may also be a tool name.",
+            input_schema: schema(
+                json!({
+                    "object": {"type": "string", "description": "An allowlist name such as Artifact or tools, or a tool name such as export_2d."},
+                    "format": format_property(SCRIPT_API_FORMATS, "human prints the page, json the allowlist entries. Defaults to human.")
+                }),
+                &[],
+            ),
+            run: |cwd, args: args::ScriptApiArgs| script::api(cwd, &args),
         },
         tool! {
             name: "skills_install",
@@ -472,10 +533,22 @@ fn registry() -> Vec<Tool> {
     ]
 }
 
-fn invoke<T, F>(value: &Value, run: F) -> CommandOutput
+/// `pcbcraft.yaml` in `cwd`, or the defaults when there is none.
+pub fn load_config(cwd: &Path) -> anyhow::Result<pcbcraft_application::config::Config> {
+    use anyhow::Context;
+    let path = cwd.join("pcbcraft.yaml");
+    if !path.is_file() {
+        return Ok(pcbcraft_application::config::Config::default());
+    }
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    pcbcraft_application::config::parse_config(&text).map_err(|err| anyhow::anyhow!(err))
+}
+
+fn invoke<T, F>(value: &Value, run: F) -> Outcome
 where
     T: DeserializeOwned,
-    F: FnOnce(&Path, T) -> CommandOutput,
+    F: FnOnce(&Path, T) -> Outcome,
 {
     let (cwd, rest) = match split_cwd(value) {
         Ok(pair) => pair,
@@ -483,26 +556,26 @@ where
     };
     match serde_json::from_value(rest) {
         Ok(args) => run(&cwd, args),
-        Err(err) => CommandOutput::error(2, format!("{err}\n")),
+        Err(err) => Outcome::error(2, format!("{err}\n")),
     }
 }
 
-fn split_cwd(value: &Value) -> Result<(PathBuf, Value), CommandOutput> {
+fn split_cwd(value: &Value) -> Result<(PathBuf, Value), Outcome> {
     let Some(object) = value.as_object() else {
-        return Err(CommandOutput::error(2, "arguments must be an object\n"));
+        return Err(Outcome::error(2, "arguments must be an object\n"));
     };
     let Some(cwd) = object.get("cwd") else {
-        return Err(CommandOutput::error(2, "cwd is required\n"));
+        return Err(Outcome::error(2, "cwd is required\n"));
     };
     let Some(text) = cwd.as_str() else {
-        return Err(CommandOutput::error(2, "cwd must be a string\n"));
+        return Err(Outcome::error(2, "cwd must be a string\n"));
     };
     let path = PathBuf::from(text);
     if !path.is_absolute() {
-        return Err(CommandOutput::error(2, "cwd must be an absolute path\n"));
+        return Err(Outcome::error(2, "cwd must be an absolute path\n"));
     }
     if !path.is_dir() {
-        return Err(CommandOutput::error(
+        return Err(Outcome::error(
             2,
             format!("cwd is not a directory: {}\n", path.display()),
         ));
@@ -519,6 +592,15 @@ fn format_property(allowed: &[OutputFormat], description: &str) -> Value {
         names.push("text");
     }
     json!({"type": "string", "enum": names, "description": description})
+}
+
+/// `mark` on the commands that make board pictures.
+fn marks_property() -> Value {
+    json!({
+        "type": "array",
+        "items": {"type": "object", "additionalProperties": true},
+        "description": "Marks drawn on the picture in board millimetres, each a map with a kind, for example {\"kind\": \"arrow\", \"from\": [10, 20], \"to\": [15, 20], \"color\": \"cyan\"}. Kinds: line, polyline, arrow, circle, rect, polygon, outline, label, marker. Style keys: color, width, fill, opacity, dash, text_size. script_api with object Mark documents them."
+    })
 }
 
 fn length(description: &str) -> Value {
@@ -554,6 +636,7 @@ fn schema(mut properties: Value, extra_required: &[&str]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::tools;
+    use crate::commands::output::Frontend;
     use serde::de::{DeserializeOwned, Error as _, Visitor};
     use serde_json::{json, Map, Value};
     use std::collections::BTreeSet;
@@ -608,6 +691,26 @@ mod tests {
             Some("object") => json!({}),
             other => panic!("no sample for type {other:?}"),
         }
+    }
+
+    #[test]
+    fn every_tool_argument_is_described() {
+        let mut missing = Vec::new();
+        for tool in tools() {
+            for (key, property) in tool.input_schema["properties"].as_object().unwrap() {
+                if !property["description"]
+                    .as_str()
+                    .is_some_and(|text| !text.trim().is_empty())
+                {
+                    missing.push(format!("{}.{key}", tool.name));
+                }
+            }
+            assert!(!tool.description.trim().is_empty(), "{}", tool.name);
+        }
+        assert!(
+            missing.is_empty(),
+            "arguments without a description: {missing:#?}"
+        );
     }
 
     #[test]
@@ -729,48 +832,52 @@ mod tests {
             .as_object()
             .unwrap()
             .contains_key("group"));
-        let output = (run.call)(&json!({
+        let output = (run.run)(&json!({
             "cwd": dir.display().to_string(),
             "directory": dir.display().to_string()
-        }));
+        }))
+        .deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
         assert!(output.stderr.contains("no JSON"), "{}", output.stderr);
 
-        let missing = (run.call)(&json!({}));
+        let missing = (run.run)(&json!({})).deliver(Frontend::Cli);
         assert_eq!(missing.code, 2);
         assert!(missing.stderr.contains("cwd is required"));
 
-        let relative = (run.call)(&json!({"cwd": "tests"}));
+        let relative = (run.run)(&json!({"cwd": "tests"})).deliver(Frontend::Cli);
         assert_eq!(relative.code, 2);
         assert!(relative.stderr.contains("absolute"));
 
-        let unknown = (run.call)(&json!({
+        let unknown = (run.run)(&json!({
             "cwd": dir.display().to_string(),
             "nope": true
-        }));
+        }))
+        .deliver(Frontend::Cli);
         assert_eq!(unknown.code, 2, "{}", unknown.stderr);
 
         let search = tools
             .iter()
             .find(|tool| tool.name == "parts_search")
             .unwrap();
-        let bad_supplier = (search.call)(&json!({
+        let bad_supplier = (search.run)(&json!({
             "cwd": dir.display().to_string(),
             "supplier": "pcbway",
             "query": "resistor"
-        }));
+        }))
+        .deliver(Frontend::Cli);
         assert_eq!(bad_supplier.code, 1, "{}", bad_supplier.stderr);
         assert!(
             bad_supplier.stderr.contains("jlcpcb"),
             "{}",
             bad_supplier.stderr
         );
-        let bare = (search.call)(&json!({
+        let bare = (search.run)(&json!({
             "cwd": dir.display().to_string(),
             "supplier": "jlcpcb",
             "query": "resistor",
             "attributes": {"Resistance": 10000}
-        }));
+        }))
+        .deliver(Frontend::Cli);
         assert_eq!(bare.code, 1, "{}", bare.stderr);
         assert!(bare.stderr.contains("bare number"), "{}", bare.stderr);
         let _ = std::fs::remove_dir_all(&dir);
@@ -799,11 +906,12 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let output = (single.call)(&json!({
+        let output = (single.run)(&json!({
             "cwd": dir.display().to_string(),
             "type_name": "ERCValidator",
             "spec": {}
-        }));
+        }))
+        .deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}{}", output.stdout, output.stderr);
         let text = format!("{}{}", output.stdout, output.stderr);
         assert!(text.contains("ERCValidator"), "{text}");

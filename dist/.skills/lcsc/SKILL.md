@@ -78,6 +78,10 @@ items:
 
 Read `package` and the parameters before treating a hit as a drop-in. The same package name can hide a different pad layout. `pcbcraft parts download-model C2040` saves the EasyEDA footprint under `.pcbcraft/EasyEDA.pretty` and the STEP model, when EasyEDA has one, under `.pcbcraft/EasyEDA.3dshapes`. A missing model still saves the footprint. The report uses one word per number: `model` when both files were written, `footprint` when only the footprint was written, and `failed` when nothing was saved. `--library` changes the parent directory. `--project board.kicad_pro` registers the library in that project's `fp-lib-table`. The MCP tool is `parts_download_model`, with `lcsc` as the list of numbers.
 
+## Scripted search
+
+To rank substitutes by your own rules over many BOM rows, run one `script_run` that loops `parts_search` per row and scores the hits. See the pcbcraft-scripting skill, section "Your own algorithm for finding alternatives".
+
 ## Ordering
 
 Write the chosen `Cxxxxx` number into the schematic LCSC property, then run `pcbcraft export bom`. Prefer `library: basic` when JLCPCB will assemble the board. Leave that property empty when the part is ordered from another distributor.

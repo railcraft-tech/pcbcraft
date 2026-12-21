@@ -140,6 +140,15 @@ impl ValidatorInterface for JLCPCBDFM {
         "JLCPCBDFM"
     }
 
+    fn scaffold(&self, project: &str) -> Value {
+        serde_json::json!({
+            "project": project,
+            "maskColor": "green",
+            "rails": [],
+            "allowOverhang": []
+        })
+    }
+
     fn schema(&self) -> Value {
         spec_schema(
             json!({

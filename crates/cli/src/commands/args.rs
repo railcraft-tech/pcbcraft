@@ -28,6 +28,9 @@ pub const DUMP_FORMATS: &[OutputFormat] = &[OutputFormat::Json, OutputFormat::Pn
 pub const DISTANCE_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 pub const ALTERNATIVES_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Yaml];
 pub const NET_CLASS_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
+pub const NET_DUMP_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
+pub const SCRIPT_LIST_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
+pub const SCRIPT_API_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 
 impl OutputFormat {
     pub fn name(self) -> &'static str {
@@ -80,6 +83,18 @@ pub fn alternatives_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputForm
 
 pub fn net_class_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
     OutputFormat::restricted(d, NET_CLASS_FORMATS)
+}
+
+pub fn net_dump_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
+    OutputFormat::restricted(d, NET_DUMP_FORMATS)
+}
+
+pub fn script_list_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
+    OutputFormat::restricted(d, SCRIPT_LIST_FORMATS)
+}
+
+pub fn script_api_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
+    OutputFormat::restricted(d, SCRIPT_API_FORMATS)
 }
 
 /// Fabrication profile of `board setup`. `show` prints the current rules.
@@ -161,10 +176,13 @@ pub struct CplArgs {
 #[derive(Debug, Args, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct DrawingArgs {
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
     pub input: Option<PathBuf>,
+    /// Output PDF. Defaults to `<project>-drawing.pdf`.
     #[arg(short, long)]
     pub output: Option<PathBuf>,
-    /// `side` or `back`. Without it, both faces share one page.
+    /// `front` or `back`. Without it, both faces share one page. `side` is an
+    /// older name for `front`.
     #[arg(long)]
     pub side: Option<String>,
     /// Full color for the selected face.
@@ -199,6 +217,11 @@ pub struct TwoDArgs {
     #[arg(long, default_value_t = 1024)]
     #[serde(default = "default_width")]
     pub width: u32,
+    /// A mark drawn on the picture in board millimetres, as JSON, for example
+    /// `{"kind":"arrow","from":[10,20],"to":[15,20]}`. Repeatable.
+    #[arg(long, value_parser = super::marks::mark_json)]
+    #[serde(default)]
+    pub mark: Vec<serde_json::Value>,
     #[arg(short, long)]
     #[serde(default)]
     pub output: Option<PathBuf>,
@@ -213,6 +236,7 @@ impl Default for TwoDArgs {
             side: default_side(),
             around_space: None,
             width: default_width(),
+            mark: Vec::new(),
             output: None,
         }
     }
@@ -426,6 +450,10 @@ pub struct NetDumpArgs {
     #[arg(long)]
     #[serde(default)]
     pub project: Option<PathBuf>,
+    /// `human` prints the joins. `json` prints the pins and joins as data.
+    #[arg(long, value_parser = OutputFormat::parser(NET_DUMP_FORMATS), default_value = "human")]
+    #[serde(default = "human", deserialize_with = "net_dump_format")]
+    pub format: OutputFormat,
 }
 
 #[derive(Debug, Args, Deserialize)]
@@ -488,4 +516,50 @@ pub struct NetClassRemoveArgs {
     /// Also remove the net patterns and assignments that name the class.
     #[arg(long)]
     pub force: bool,
+}
+
+#[derive(Debug, Args, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScriptRunArgs {
+    /// Script file, relative to the project directory. On the CLI, `-` reads standard input.
+    pub file: Option<PathBuf>,
+    /// Script source given inline. Pass one of file, source, and name.
+    #[arg(short = 'e', long)]
+    pub source: Option<String>,
+    /// A script named under `scripts` in pcbcraft.yaml.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// `key=value`, repeatable, available as ARGS.key. A value that parses as
+    /// JSON is that JSON value; anything else is a string.
+    #[arg(long)]
+    pub arg: Vec<String>,
+    /// Wall-clock limit in seconds. Defaults to 300.
+    #[arg(long)]
+    pub timeout: Option<u64>,
+    /// Also write emitted files here. Without it the CLI writes them into the
+    /// current directory and MCP returns them only inline.
+    #[arg(long)]
+    pub output_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Args, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptApiArgs {
+    /// An allowlist name or a tool name, for example Artifact or export_2d.
+    /// Omit it for the index.
+    #[serde(default)]
+    pub object: Option<String>,
+    /// `human` prints the documentation page. `json` prints the allowlist.
+    #[arg(long, value_parser = OutputFormat::parser(SCRIPT_API_FORMATS), default_value = "human")]
+    #[serde(default = "human", deserialize_with = "script_api_format")]
+    pub format: OutputFormat,
+}
+
+#[derive(Debug, Args, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptListArgs {
+    /// `human` prints one line per script. `json` prints them as data.
+    #[arg(long, value_parser = OutputFormat::parser(SCRIPT_LIST_FORMATS), default_value = "human")]
+    #[serde(default = "human", deserialize_with = "script_list_format")]
+    pub format: OutputFormat,
 }

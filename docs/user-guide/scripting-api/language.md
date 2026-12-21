@@ -1,0 +1,52 @@
+# rhai — the language
+
+[Scripting API](README.md)
+
+Scripts are [Rhai](https://rhai.rs/book/). The engine starts empty (`Engine::new_raw`) and gets these packages of Rhai's library, documented in the Rhai Book:
+
+| Package | Gives |
+|---|---|
+| `CorePackage` | the language core, arithmetic, basic strings, iterators and ranges, function pointers and closures, `parse_json`, `type_of` |
+| `LogicPackage` | comparison and logic operators for every number type |
+| `BasicMathPackage` | `sqrt`, `sin`, `abs`, `round`, `parse_int`, `parse_float`, and the rest of the math functions |
+| `BasicArrayPackage` | array methods: `map`, `filter`, `reduce`, `sort`, `len`, `push`, and the rest |
+| `BasicBlobPackage` | `Blob`, a byte array |
+| `BasicMapPackage` | map methods: `keys`, `values`, `contains`, `to_json`, and the rest |
+| `MoreStringPackage` | string methods: `split`, `trim`, `contains`, `replace`, `sub_string`, and the rest |
+
+`BasicTimePackage` is off, so a script has no clock and its output does not depend on when it runs. `BitFieldPackage` is off too.
+
+## JSON
+
+`parse_json(text)` turns JSON into a map. `map.to_json()` turns a map back into JSON. Both are Rhai's own.
+
+## What is turned off
+
+- `eval` is disabled.
+- A script has no filesystem, process, or network access except through the tools and [`files.md`](files.md), whose paths stay inside the project directory.
+- `import "lib"` reads `lib.rhai` next to the script file, or from the project directory for inline source. An absolute path or `..` is refused.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Time | 300 s, or `timeout` (`--timeout` on the CLI) |
+| Operations | 500 million |
+| Call depth | 64 |
+| Expression depth | 64 |
+| String size | 64 MiB |
+| Array, map, and `Blob` size | 1,048,576 items, so a `Blob` holds at most 1 MiB. Keep larger files as an [`Artifact`](Artifact.md) |
+| Files and output made by the run | 512 MiB: artifacts, tool results, emitted values, and collected `print` output |
+
+The time limit is checked on every script operation, and `timeout` is from 1 second to one day. A tool call that is already running, such as `kicad-cli`, finishes first. The script runs on a thread of its own with a large stack, so deep recursion within the limits cannot crash the MCP server.
+
+## Errors
+
+A compile error ends the run with exit code 2. A runtime error, an uncaught `throw`, a failed tool, or the time limit ends it with exit code 1. The message gives the line, the column, and the source line. `try { ... } catch (err) { ... }` catches runtime errors, including a [`ToolError`](ToolError.md).
+
+```rhai
+let n = parse_int("12");
+let total = [1, 2, 3].reduce(|sum, x| sum + x, 0);
+let data = parse_json(`{"a": [1, 2]}`);
+print(data.to_json());
+```

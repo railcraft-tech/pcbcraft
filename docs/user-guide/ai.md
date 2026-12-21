@@ -21,7 +21,7 @@
 
 ### Finding free spot for a track or part placement
 
-Ask for a free spot for a part or a track. The model calls `geometry_find_symbol` on a neighbour, then `geometry_is_occupied` on candidate points. `occupied: false` means the point is clear. `free` is the millimetres to the next blocker in each direction. Pass `layer: ["F.Cu"]` for a track. Omit `layer` when the question is whether a part body fits.
+Ask for a free spot for a part or a track. The model calls `board_summary` for the parts and their positions, `geometry_find_symbol` on a neighbour, then `geometry_is_occupied` on candidate points. `occupied: false` means the point is clear; otherwise `blockedBy` names what is there. `free` is the millimetres to the next blocker in each direction. Pass `layer: ["F.Cu"]` for a track. Omit `layer` when the question is whether a part body fits.
 
 ### How far apart two parts are
 
@@ -40,7 +40,7 @@ Ask what the board orders. `export_bom` is the JLCPCB bill. `components_show C12
 
 ### Find a Symbol on the board
 
-Ask where a part sits. `geometry_find_symbol` returns the bounding window and, per layer, the pads, nets, and outlines.
+Ask where a part sits. `geometry_find_symbol` returns its anchor, rotation, side, courtyard, and a table of its pads with their nets and centres. `outlines: true` adds every shape. `board_summary` lists every part at once.
 
 ### Fix incorrect placements when placing an order to JLCPCB
 

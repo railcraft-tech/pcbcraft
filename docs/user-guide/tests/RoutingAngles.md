@@ -30,8 +30,8 @@ An arc track is a smooth turn and passes whatever its sweep when its radius is a
 }
 ```
 
-`min`, `max`, `minError`, and `arcMinRadius` may be omitted. A bare number of degrees is accepted, and so is `45°`. `arcMinRadius` is millimetres, a bare number or with `mm`. `nets` maps a net name to its own `min`, `max`, `minError`, and `arcMinRadius`. A field left out of a net uses the value from the top of the spec.
+`min`, `max`, `minError`, and `arcMinRadius` may be omitted. A bare number of degrees is accepted, and so is `45°`. `arcMinRadius` is millimetres, a bare number or with `mm`. `nets` maps a net name to its own `min`, `max`, `minError`, and `arcMinRadius`. A field left out of a net uses the value from the top of the spec. A net name that is not on the board fails as `nets.NAME`, with the closest names.
 
-One subtest per net that has a bend outside the pass band. The name is only the net, `RoutingAngles.GND`, so a skip is `RoutingAngles.GND`. The line's status is the worst bend on that net. Each such bend is one detail line: the angle, the layer, the corner in millimetres, and the symbols reached by walking the copper both ways, including through a via. `90deg F.Cu at 12.70 8.40 R1 U3`. An end with no symbol is `(none)`.
+One subtest per net that has a bend outside the pass band. The name is only the net, `RoutingAngles.GND`, so a skip is `RoutingAngles.GND`. The line's status is the worst bend on that net. Each such bend is one detail line: the angle, the layer, the corner in millimetres, the symbols reached by walking the copper both ways, including through a via, and the largest angle that passes on that net. `90deg on F.Cu at 12.70,8.40 between R1 and U3, passes up to 45deg`. An end with no symbol is `(none)`. At most 25 bends are printed per net, then a count of the rest.
 
 A net whose bends all pass has no line. When nothing is worth reporting, the file is one passing line and the report gives the number of bends. A board with no bends passes.

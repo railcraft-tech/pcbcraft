@@ -1,0 +1,140 @@
+# tools
+
+[Scripting API](README.md)
+
+Every MCP tool except `script_run` is a script function with the same name. It takes one map with the tool's MCP arguments, without `cwd`, which the run sets. `name()` is the same as `name(#{})`. The arguments, their defaults, and their errors are the same as the CLI flags and the MCP tool. A key the tool does not know is an error.
+
+Three rules differ from MCP:
+
+- **Files stay in memory.** A tool that writes a file returns an [`Artifact`](Artifact.md) instead. Passing `output` also writes the file where the CLI would. An artifact passed as an argument becomes a path to it.
+- **Data by default.** When a tool has a `format` argument and the call does not set it, a script gets `json`, or `yaml` when the tool has no `json`. Both come back as maps and arrays. Pass `format: "human"` for the printed report.
+- **Failures throw.** A tool that ends with a non-zero exit code throws a [`ToolError`](ToolError.md).
+
+Notes the tool writes to stderr go to the run's log. `pcbcraft script api tools` and `script_api` with `object: "tools"` list every tool's arguments from its schema, and `object: "export_2d"` lists one tool's arguments.
+
+```rhai
+let report = geometry_get_distance_between(#{ symbol1: "R1", symbol2: "R2" });
+print(report.edgeToEdgeMm);
+let picture = geometry_dump(#{ format: "png", window: "0-20x0-20" });
+picture
+```
+
+## board_summary
+
+Returns data: the board `outline`, `copperLayers`, every footprint under `footprints` (`ref`, `value`, `footprint`, `side`, `at`, `rotation`, `courtyard`, `pads`), every net under `nets` (`name`, `pads`, `copper`), and `board`, `savedSecondsAgo`, and `openInKicad`. See [geometry.md](../geometry.md#what-is-on-the-board).
+
+## board_setup
+
+Returns text: the rules written, or with `profile: "show"` the current rules. See [board-setup.md](../board-setup.md).
+
+## board_net_classes_list
+
+Returns data: the net class table, because scripts default to `format: "json"`. See [net-classes.md](../net-classes.md).
+
+## board_net_classes_add
+
+Returns text: what was added or changed. It writes `.kicad_pro`. See [net-classes.md](../net-classes.md).
+
+## board_net_classes_remove
+
+Returns text: what was removed. It writes `.kicad_pro`. See [net-classes.md](../net-classes.md).
+
+## export_bom
+
+Returns an `Artifact` (CSV): the JLCPCB bill of materials. See [exporting.md](../exporting.md).
+
+## export_pos
+
+Returns an `Artifact` (CSV): the raw KiCad position file. See [exporting.md](../exporting.md).
+
+## export_cpl
+
+Returns an `Artifact` (CSV): the five JLCPCB columns. The correction report goes to the log. With `dry_run: true` it returns `()`. `input` and `bom` take artifacts from `export_pos` and `export_bom`. See [exporting.md](../exporting.md).
+
+## export_gerbers
+
+Returns an `Artifact` (zip) of the Gerbers and drill files. See [exporting.md](../exporting.md).
+
+## export_drawing
+
+Returns an `Artifact` (PDF): the A4 drawing. See [exporting.md](../exporting.md).
+
+## export_2d
+
+Returns an [`Image`](Image.md) of the orthographic 3D view, framed in board millimetres. It needs `kicad-cli`. See [geometry.md](../geometry.md#export-2d).
+
+## tests_run
+
+Returns text: the test report. A failed test throws a `ToolError` with code 1, and a schema or setup error throws one with code 2. See [tests.md](../tests.md).
+
+## tests_list
+
+Returns text: the test files, then the types this program can run. See [tests.md](../tests.md).
+
+## tests_init_defaults
+
+Returns `()`: it writes the default test files and notes them. See [tests.md](../tests.md).
+
+## tests_init_type
+
+Returns `()`: it writes one test file and notes it. See [tests.md](../tests.md).
+
+## tests_single_run
+
+Returns text: the report for one spec. `spec` is a map. A failure throws a `ToolError`. See [tests.md](../tests.md).
+
+## parts_alternatives
+
+Returns data: `#{ items: [#{ name, matches: [#{ supplier, id, mpn, package }] }] }`, because scripts default to `format: "yaml"`, which is data. See [parts.md](../parts.md).
+
+## parts_search
+
+Returns data: an array of part cards with `supplier`, `part`, `mpn`, `package`, `stock`, `price`, and `parameters`. It needs the network. See [parts.md](../parts.md).
+
+## parts_download_model
+
+Returns text: what was downloaded. It writes the EasyEDA library. See [parts.md](../parts.md).
+
+## parts_download_datasheet
+
+Returns text: where the datasheet was written. See [parts.md](../parts.md).
+
+## components_sync
+
+Returns text: the database path and counts. It writes `.pcbcraft/components.sqlite3`. See [parts.md](../parts.md).
+
+## components_show
+
+Returns data: one catalog card, or an array of cards. See [parts.md](../parts.md).
+
+## net_dump
+
+Returns data: each net named `name` with `trackWidthsMm`, `pins` (`#{ ref, pin, name }`), and `connections` (`#{ from, to }` pins), because scripts default to `format: "json"`. See [nets.md](../nets.md).
+
+## geometry_dump
+
+`net: ["GND"]` keeps only those nets and the board outline. `mark` draws marks on a PNG, but a script draws on the returned [`Image`](Image.md) instead. Returns data: `#{ unit, window, layers }`, where `layers` maps a layer name to its shapes. Each shape has `source`, `ref`, `pad`, `net`, and an [`Outline`](Outline.md) in `occupied` and `clearance`. With `format: "png"` it returns an [`Image`](Image.md) instead, and with `output` set it returns the JSON as an [`Artifact`](Artifact.md) besides writing it. See [geometry.md](../geometry.md#geometry-dump).
+
+## geometry_is_occupied
+
+Returns data: whether the point is blocked, and how far the free space reaches in each direction. See [geometry.md](../geometry.md#geometry-is-occupied).
+
+## geometry_find_symbol
+
+Returns data: where one footprint sits (`at`, `rotation`, `side`, `courtyard`, `window`) and its `pads` table. With `outlines: true`, also its shapes under `layers`, in the same form as `geometry_dump`. See [geometry.md](../geometry.md#finding-a-symbol).
+
+## geometry_get_distance_between
+
+Returns data: the gaps, the centre distance, and the neighbours, because scripts default to `format: "json"`. See [geometry.md](../geometry.md#geometry-get-distance-between).
+
+## script_list
+
+Returns data: the scripts named in `pcbcraft.yaml`, each `#{ name, file, description }`, because scripts default to `format: "json"`. See [scripting.md](../scripting.md#named-scripts).
+
+## script_api
+
+Returns data: the allowlist entries, because scripts default to `format: "json"`. Pass `format: "human"` for the page text. See [README.md](README.md).
+
+## skills_install
+
+Returns `()`: it writes the bundled skills and notes them. See [ai.md](../ai.md).

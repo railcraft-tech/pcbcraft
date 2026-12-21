@@ -24,11 +24,17 @@ const CONTACT: f64 = 0.005;
 pub struct DistanceOptions {
     /// Radius around each symbol whose objects are listed.
     pub neighbours_mm: f64,
+    /// List tracks, vias, pours, and free holes too. Without it the list holds
+    /// footprints, keepouts, and the board edge: what decides where a part fits.
+    pub all_objects: bool,
 }
 
 impl Default for DistanceOptions {
     fn default() -> Self {
-        Self { neighbours_mm: 2.0 }
+        Self {
+            neighbours_mm: 2.0,
+            all_objects: false,
+        }
     }
 }
 
@@ -74,14 +80,6 @@ impl Side {
             Face::Back => Self::Back,
         }
     }
-
-    /// Does this object belong in the list for `face`? `Both` belongs in both.
-    pub fn meets(self, face: Face) -> bool {
-        matches!(
-            (self, face),
-            (Self::Both, _) | (Self::Front, Face::Front) | (Self::Back, Face::Back)
-        )
-    }
 }
 
 /// One object near a symbol. Objects are not shapes: a footprint, a zone net on
@@ -104,10 +102,14 @@ pub struct Neighbour {
     pub pair_member: bool,
 }
 
+/// Neighbours by the face they are on, relative to the symbol's own face.
+/// `both_sides` holds what reaches both faces: vias, drills, through-hole
+/// parts, and the board edge.
 #[derive(Debug, Clone, Default)]
 pub struct SymbolNeighbours {
     pub same_side: Vec<Neighbour>,
     pub opposite_side: Vec<Neighbour>,
+    pub both_sides: Vec<Neighbour>,
     pub inner: Vec<Neighbour>,
 }
 
@@ -171,9 +173,9 @@ pub fn distance_between(
     }
     let overlapping = best.distance <= CONTACT;
     let (edge_gap_mm, edge_at, overlap_mm) = if overlapping {
-        // filled_separation reports the first outline's path start under
-        // containment, which is a corner rather than a contact point, so take
-        // the touching point from the boundaries and the depth from the axes.
+        // Under containment filled_separation reports the middle of the inner
+        // outline, so take the touching point from the boundaries and the
+        // depth from the axes.
         let mut touch = Separation {
             distance: f64::MAX,
             at: left.center,
@@ -199,8 +201,8 @@ pub fn distance_between(
     let has_inner_layers = board.copper_layers.len() > 2;
 
     let faces = faces_by_reference(board);
-    let first_neighbours = neighbours(board, &left, second, options.neighbours_mm, &faces);
-    let second_neighbours = neighbours(board, &right, first, options.neighbours_mm, &faces);
+    let first_neighbours = neighbours(board, &left, second, &options, &faces);
+    let second_neighbours = neighbours(board, &right, first, &options, &faces);
 
     Ok(DistanceReport {
         first: left.into_symbol(first_neighbours),
@@ -260,8 +262,7 @@ fn measured(board: &BoardGeometry, reference: &str) -> Result<Body, GeometryErro
         .collect();
 
     let (outline_source, outlines, window) = if !yard.is_empty() {
-        let window =
-            occupied_window(&yard).ok_or_else(|| GeometryError::NoSymbol(reference.into()))?;
+        let window = occupied_window(&yard).ok_or_else(|| board.no_symbol(reference))?;
         let outlines = yard.iter().map(|shape| shape.occupied.clone()).collect();
         (OutlineSource::Courtyard, outlines, window)
     } else {
@@ -272,8 +273,7 @@ fn measured(board: &BoardGeometry, reference: &str) -> Result<Body, GeometryErro
             .filter(|shape| shape.blocks)
             .collect();
         let pool = if body.is_empty() { &shapes } else { &body };
-        let window =
-            occupied_window(pool).ok_or_else(|| GeometryError::NoSymbol(reference.into()))?;
+        let window = occupied_window(pool).ok_or_else(|| board.no_symbol(reference))?;
         let outlines = vec![rectangle(window.center(), window.width(), window.height())];
         (OutlineSource::Bbox, outlines, window)
     };
@@ -421,9 +421,10 @@ fn neighbours(
     board: &BoardGeometry,
     me: &Body,
     other: &str,
-    radius: f64,
+    options: &DistanceOptions,
     faces: &BTreeMap<&str, Face>,
 ) -> SymbolNeighbours {
+    let radius = options.neighbours_mm;
     let search = me.window.grown(radius);
     let mut found: BTreeMap<Key, Neighbour> = BTreeMap::new();
 
@@ -432,6 +433,11 @@ fn neighbours(
             continue;
         }
         if shape.reference.as_deref() == Some(me.reference.as_str()) {
+            continue;
+        }
+        let placement =
+            shape.reference.is_some() || matches!(shape.source, Source::Edge | Source::Keepout);
+        if !options.all_objects && !placement {
             continue;
         }
         // Cheap box test first; the exact separation is the expensive part.
@@ -504,22 +510,14 @@ fn neighbours(
         Face::Front => Face::Back,
         Face::Back => Face::Front,
     };
+    let on = |side: Side| -> Vec<Neighbour> {
+        entries.iter().filter(|n| n.side == side).cloned().collect()
+    };
     SymbolNeighbours {
-        same_side: entries
-            .iter()
-            .filter(|n| n.side.meets(me.face))
-            .cloned()
-            .collect(),
-        opposite_side: entries
-            .iter()
-            .filter(|n| n.side.meets(opposite))
-            .cloned()
-            .collect(),
-        inner: entries
-            .iter()
-            .filter(|n| n.side == Side::Inner)
-            .cloned()
-            .collect(),
+        same_side: on(Side::of_face(me.face)),
+        opposite_side: on(Side::of_face(opposite)),
+        both_sides: on(Side::Both),
+        inner: on(Side::Inner),
     }
 }
 
@@ -589,6 +587,7 @@ fn neighbours_json(neighbours: &SymbolNeighbours) -> Value {
     json!({
         "sameSide": group_json(&neighbours.same_side),
         "oppositeSide": group_json(&neighbours.opposite_side),
+        "bothSides": group_json(&neighbours.both_sides),
         "innerLayers": group_json(&neighbours.inner),
     })
 }
@@ -708,6 +707,7 @@ pub fn render_distance(report: &DistanceReport, board: &str) -> String {
             [
                 &symbol.neighbours.same_side,
                 &symbol.neighbours.opposite_side,
+                &symbol.neighbours.both_sides,
                 &symbol.neighbours.inner,
             ]
         })
@@ -738,6 +738,7 @@ pub fn render_distance(report: &DistanceReport, board: &str) -> String {
             &symbol.neighbours.opposite_side,
             width,
         );
+        write_group(&mut out, "both sides", &symbol.neighbours.both_sides, width);
         if report.has_inner_layers {
             write_group(&mut out, "inner layers", &symbol.neighbours.inner, width);
         }
@@ -982,6 +983,7 @@ mod tests {
             b,
             DistanceOptions {
                 neighbours_mm: radius,
+                all_objects: true,
             },
         )
         .unwrap()
@@ -1075,7 +1077,7 @@ mod tests {
         let edge = found
             .first
             .neighbours
-            .same_side
+            .both_sides
             .iter()
             .find(|n| n.source == Source::Edge);
         assert!(
@@ -1086,7 +1088,7 @@ mod tests {
         let edge = wide
             .first
             .neighbours
-            .same_side
+            .both_sides
             .iter()
             .find(|n| n.source == Source::Edge)
             .expect("board edge within 20 mm");
@@ -1100,7 +1102,10 @@ mod tests {
         let board = pair_board();
         let found = report(&board, "R1", "R2", 2.0);
         let same = &found.first.neighbours.same_side;
-        let vias: Vec<&Neighbour> = same
+        let vias: Vec<&Neighbour> = found
+            .first
+            .neighbours
+            .both_sides
             .iter()
             .filter(|n| matches!(n.source, Source::Via | Source::Hole))
             .collect();
@@ -1228,11 +1233,31 @@ mod tests {
     }
 
     #[test]
+    fn by_default_only_parts_keepouts_and_the_edge_are_listed() {
+        let board = pair_board();
+        let found = distance_between(&board, "R1", "R2", DistanceOptions::default()).unwrap();
+        let groups = &found.first.neighbours;
+        for entry in groups
+            .same_side
+            .iter()
+            .chain(&groups.opposite_side)
+            .chain(&groups.both_sides)
+            .chain(&groups.inner)
+        {
+            assert!(
+                entry.reference.is_some() || matches!(entry.source, Source::Edge | Source::Keepout),
+                "{entry:?}"
+            );
+        }
+        assert!(groups.same_side.iter().any(|n| n.name == "R2"));
+    }
+
+    #[test]
     fn a_missing_symbol_names_it() {
         let board = pair_board();
         let err = distance_between(&board, "R9", "R1", DistanceOptions::default()).unwrap_err();
         assert!(
-            matches!(&err, GeometryError::NoSymbol(name) if name == "R9"),
+            matches!(&err, GeometryError::NoSymbol { reference, .. } if reference == "R9"),
             "{err:?}"
         );
     }
@@ -1246,6 +1271,7 @@ mod tests {
             "R2",
             DistanceOptions {
                 neighbours_mm: -1.0,
+                ..DistanceOptions::default()
             },
         )
         .unwrap_err();

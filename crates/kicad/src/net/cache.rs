@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use pcbcraft_domain::net::{Component, Connection, CopperNet, NetGraph, Pin};
+use pcbcraft_domain::net::{copper_net, Component, NetGraph, Pin};
 use rusqlite::{params, Connection as Sql, OptionalExtension};
 
-const PARSER_VERSION: &str = "2";
+const PARSER_VERSION: &str = "4";
 
 pub struct NetCache {
     sql: Sql,
@@ -38,15 +38,13 @@ impl NetCache {
                 name TEXT NOT NULL,
                 widths TEXT NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS connections (
+            CREATE TABLE IF NOT EXISTS net_pins (
                 net_id INTEGER NOT NULL,
-                from_ref TEXT NOT NULL,
-                from_num TEXT NOT NULL,
-                from_name TEXT NOT NULL,
-                to_ref TEXT NOT NULL,
-                to_num TEXT NOT NULL,
-                to_name TEXT NOT NULL
+                reference TEXT NOT NULL,
+                number TEXT NOT NULL,
+                name TEXT NOT NULL
             );
+            DROP TABLE IF EXISTS connections;
             ",
         )?;
         migrate(&sql)?;
@@ -72,7 +70,7 @@ impl NetCache {
         tx.execute("DELETE FROM source_files", [])?;
         tx.execute("DELETE FROM components", [])?;
         tx.execute("DELETE FROM copper_nets", [])?;
-        tx.execute("DELETE FROM connections", [])?;
+        tx.execute("DELETE FROM net_pins", [])?;
         for (path, hash) in hashes {
             tx.execute(
                 "INSERT INTO source_files (path, hash) VALUES (?1, ?2)",
@@ -101,24 +99,14 @@ impl NetCache {
         {
             let mut insert_net =
                 tx.prepare("INSERT INTO copper_nets (name, widths) VALUES (?1, ?2)")?;
-            let mut insert_connection = tx.prepare(
-                "INSERT INTO connections
-                 (net_id, from_ref, from_num, from_name, to_ref, to_num, to_name)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            let mut insert_pin = tx.prepare(
+                "INSERT INTO net_pins (net_id, reference, number, name) VALUES (?1, ?2, ?3, ?4)",
             )?;
             for net in &graph.nets {
                 insert_net.execute(params![net.name, encode_widths(&net.track_widths_mm)])?;
                 let net_id = tx.last_insert_rowid();
-                for connection in &net.connections {
-                    insert_connection.execute(params![
-                        net_id,
-                        connection.from.reference,
-                        connection.from.number,
-                        connection.from.name,
-                        connection.to.reference,
-                        connection.to.number,
-                        connection.to.name
-                    ])?;
+                for pin in &net.pins {
+                    insert_pin.execute(params![net_id, pin.reference, pin.number, pin.name])?;
                 }
             }
         }
@@ -150,10 +138,9 @@ impl NetCache {
             components.push(row?);
         }
         let mut nets = Vec::new();
-        let mut conn_stmt = self.sql.prepare(
-            "SELECT from_ref, from_num, from_name, to_ref, to_num, to_name
-             FROM connections WHERE net_id = ?1",
-        )?;
+        let mut pin_stmt = self
+            .sql
+            .prepare("SELECT reference, number, name FROM net_pins WHERE net_id = ?1")?;
         let mut net_stmt = self
             .sql
             .prepare("SELECT id, name, widths FROM copper_nets ORDER BY id")?;
@@ -166,30 +153,16 @@ impl NetCache {
         })?;
         for row in net_rows {
             let (id, name, widths) = row?;
-            let connections = conn_stmt.query_map([id], |row| {
-                Ok(Connection {
-                    name: name.clone(),
-                    from: Pin {
+            let pins = pin_stmt
+                .query_map([id], |row| {
+                    Ok(Pin {
                         reference: row.get(0)?,
                         number: row.get(1)?,
                         name: row.get(2)?,
-                    },
-                    to: Pin {
-                        reference: row.get(3)?,
-                        number: row.get(4)?,
-                        name: row.get(5)?,
-                    },
-                })
-            })?;
-            let mut arms = Vec::new();
-            for connection in connections {
-                arms.push(connection?);
-            }
-            nets.push(CopperNet {
-                name,
-                track_widths_mm: decode_widths(&widths),
-                connections: arms,
-            });
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            nets.push(copper_net(&name, pins, decode_widths(&widths)));
         }
         Ok(NetGraph { components, nets })
     }
@@ -353,15 +326,18 @@ mod tests {
                 copper_net("GND", vec![pin("R1", "1"), pin("C1", "2")], vec![0.25]),
                 copper_net("VCC", vec![pin("R1", "2"), pin("C2", "1")], vec![0.5]),
                 copper_net("NC", Vec::new(), Vec::new()),
+                copper_net("unconnected-(U1-Pad5)", vec![pin("U1", "5")], Vec::new()),
             ],
         };
         let mut cache = NetCache::open(&path).unwrap();
         cache.store(&hashes, &graph).unwrap();
         let loaded = cache.load_if_fresh(&hashes).unwrap().unwrap();
-        assert_eq!(loaded.nets.len(), 3);
+        assert_eq!(loaded.nets.len(), 4);
+        assert_eq!(loaded.nets[3].pins, vec![pin("U1", "5")]);
         for (stored, read) in graph.nets.iter().zip(&loaded.nets) {
             assert_eq!(read.name, stored.name);
             assert_eq!(read.connections, stored.connections, "{}", stored.name);
+            assert_eq!(read.pins, stored.pins, "{}", stored.name);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -12,6 +12,16 @@ use super::cache::NetCache;
 use super::schematic::components_and_sheets;
 use crate::command::KiCadCli;
 use crate::netlist::parse_design;
+use crate::scratch::ScratchDir;
+
+/// The project name KiCad records in `(instances (project …))`: the stem of
+/// the root schematic.
+pub fn project_name(schematic: &Path) -> String {
+    schematic
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
 
 pub fn load_graph(cli: &KiCadCli, project: &Project) -> Result<NetGraph> {
     let schematic = project
@@ -30,6 +40,7 @@ pub fn load_graph(cli: &KiCadCli, project: &Project) -> Result<NetGraph> {
     if let Some(graph) = cache.load_if_fresh(&hashes)? {
         return Ok(graph);
     }
+    let name = project_name(schematic);
     let mut components = Vec::new();
     for path in files
         .iter()
@@ -37,11 +48,10 @@ pub fn load_graph(cli: &KiCadCli, project: &Project) -> Result<NetGraph> {
     {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read {}", path.display()))?;
-        let (found, _) = components_and_sheets(&text)?;
+        let (found, _) = components_and_sheets(&text, &name)?;
         merge_components(&mut components, found);
     }
-    let dir = std::env::temp_dir().join(format!("pcbcraft-graph-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = ScratchDir::new("graph");
     let net_path = dir.join("net.xml");
     cli.run(&[
         "sch".into(),
@@ -53,7 +63,8 @@ pub fn load_graph(cli: &KiCadCli, project: &Project) -> Result<NetGraph> {
         net_path.display().to_string(),
         schematic.display().to_string(),
     ])?;
-    let xml = std::fs::read_to_string(&net_path)?;
+    let xml = std::fs::read_to_string(&net_path)
+        .with_context(|| format!("cannot read the netlist {}", net_path.display()))?;
     let (_design, groups) = parse_design(&xml)?;
     let board_text = std::fs::read_to_string(board)
         .with_context(|| format!("cannot read {}", board.display()))?;
@@ -72,7 +83,7 @@ pub(crate) fn collect_sheets(root: &Path) -> Result<Vec<PathBuf>> {
         }
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("cannot read {}", path.display()))?;
-        let (_, sheets) = components_and_sheets(&text)?;
+        let (_, sheets) = components_and_sheets(&text, "")?;
         seen.push(path.clone());
         let dir = path.parent().unwrap_or_else(|| Path::new("."));
         for sheet in sheets {

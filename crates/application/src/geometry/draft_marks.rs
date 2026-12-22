@@ -12,9 +12,9 @@ use super::draft::Draft;
 use super::dump::round_mm;
 
 const FADE: f64 = 0.6;
-const BROKEN: Rgba = Rgba(255, 45, 32, 255);
+pub(super) const BROKEN: Rgba = Rgba(255, 45, 32, 255);
 const WHITE: Rgba = Rgba(255, 255, 255, 255);
-const OLD_PLACE: Rgba = Rgba(110, 110, 110, 255);
+pub(super) const OLD_PLACE: Rgba = Rgba(110, 110, 110, 255);
 /// Colours of the copper layers from front to back. None is close to the red
 /// of a broken rule.
 const FRONT: Rgba = Rgba(0, 102, 255, 255);
@@ -28,6 +28,32 @@ const INNER: [Rgba; 4] = [
 /// Broken rules that get their numbers written beside them.
 const NOTED: usize = 8;
 
+/// A draft as a picture shows it.
+#[derive(Debug, Clone, Copy)]
+pub struct DraftPicture<'a> {
+    pub draft: &'a Draft,
+    /// Show the attempts that are not on the draft too.
+    pub attempts: bool,
+}
+
+impl DraftPicture<'_> {
+    pub fn marks(&self, frame: &PixelFrame, layers: Option<&[String]>) -> Vec<Mark> {
+        let mut marks = Vec::new();
+        if self.attempts {
+            marks = self.draft.attempt_marks(frame, layers);
+            if self.draft.is_empty() && !marks.is_empty() {
+                marks.insert(0, fade(frame));
+            }
+        }
+        let mut own = self.draft.marks(frame, layers);
+        // The board is faded first, and the proposal lies over the attempts.
+        let rest = own.split_off(own.len().min(1));
+        own.append(&mut marks);
+        own.extend(rest);
+        own
+    }
+}
+
 impl Draft {
     /// The marks of the proposal for a picture with this `frame`. `layers` are
     /// the layers it shows; `None` means all of them.
@@ -37,14 +63,7 @@ impl Draft {
         }
         let copper = &self.board().copper_layers;
         let shown = |layer: &str| layers.is_none_or(|layers| layers.iter().any(|own| own == layer));
-        let window = frame.window();
-        let mut marks = vec![Mark {
-            shape: MarkShape::Rect {
-                min: Point::new(window.x_min, window.y_min),
-                max: Point::new(window.x_max, window.y_max),
-            },
-            style: solid(WHITE, FADE),
-        }];
+        let mut marks = vec![fade(frame)];
         let mut lengths: BTreeMap<usize, f64> = BTreeMap::new();
         let mut tracks: Vec<(usize, Mark)> = Vec::new();
         let mut vias = Vec::new();
@@ -215,6 +234,17 @@ impl Draft {
     }
 }
 
+fn fade(frame: &PixelFrame) -> Mark {
+    let window = frame.window();
+    Mark {
+        shape: MarkShape::Rect {
+            min: Point::new(window.x_min, window.y_min),
+            max: Point::new(window.x_max, window.y_max),
+        },
+        style: solid(WHITE, FADE),
+    }
+}
+
 /// The colours in use, with what lies on each layer.
 fn legend(
     frame: &PixelFrame,
@@ -245,11 +275,11 @@ fn legend(
     }
 }
 
-fn text_px(frame: &PixelFrame) -> f64 {
+pub(super) fn text_px(frame: &PixelFrame) -> f64 {
     (f64::from(frame.width.max(frame.height)) / 75.0).max(11.0)
 }
 
-fn tag(frame: &PixelFrame, x: f64, y: f64, text: &str, color: Rgba) -> Mark {
+pub(super) fn tag(frame: &PixelFrame, x: f64, y: f64, text: &str, color: Rgba) -> Mark {
     Mark {
         shape: MarkShape::Label {
             at: frame.to_mm(x, y),
@@ -272,7 +302,7 @@ fn layer_color(depth: usize, layers: usize) -> Rgba {
     }
 }
 
-fn outline(outline: &Outline, style: Style) -> Mark {
+pub(super) fn outline(outline: &Outline, style: Style) -> Mark {
     Mark {
         shape: MarkShape::Outline(outline.clone()),
         style,
@@ -289,7 +319,7 @@ fn solid(color: Rgba, opacity: f64) -> Style {
     }
 }
 
-fn stroke(color: Rgba, px: f64) -> Style {
+pub(super) fn stroke(color: Rgba, px: f64) -> Style {
     Style {
         color,
         width: Length::Px(px),

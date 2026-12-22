@@ -227,7 +227,7 @@ impl FootprintName {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct BoardGeometry {
     pub copper_layers: Vec<String>,
     pub shapes: Vec<Shape>,

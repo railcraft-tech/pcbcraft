@@ -11,6 +11,7 @@ use crate::commands::output::{
 };
 
 use super::board::Shape;
+use super::draft::Draft;
 use super::values::Image;
 use super::Session;
 
@@ -53,9 +54,10 @@ pub fn from_script(session: &Session, value: Dynamic) -> Result<Value, String> {
     to_json(&materialized)
 }
 
-/// A script value as JSON. A `Shape` anywhere inside becomes its map.
+/// A script value as JSON. A `Shape` anywhere inside becomes its map, and a
+/// `Draft` the list of its changes.
 pub fn to_json(value: &Dynamic) -> Result<Value, String> {
-    if holds_shapes(value) {
+    if holds_models(value) {
         rhai::serde::from_dynamic(&with_maps(value.flatten_clone())?)
     } else {
         rhai::serde::from_dynamic(value)
@@ -63,19 +65,22 @@ pub fn to_json(value: &Dynamic) -> Result<Value, String> {
     .map_err(|err| err.to_string())
 }
 
-fn holds_shapes(value: &Dynamic) -> bool {
+fn holds_models(value: &Dynamic) -> bool {
     if let Some(map) = value.read_lock::<Map>() {
-        return map.values().any(holds_shapes);
+        return map.values().any(holds_models);
     }
     if let Some(array) = value.read_lock::<rhai::Array>() {
-        return array.iter().any(holds_shapes);
+        return array.iter().any(holds_models);
     }
-    value.is::<Shape>()
+    value.is::<Shape>() || value.is::<Draft>()
 }
 
 fn with_maps(value: Dynamic) -> Result<Dynamic, String> {
     if value.is::<Shape>() {
         return value.cast::<Shape>().to_map();
+    }
+    if value.is::<Draft>() {
+        return value.cast::<Draft>().to_items();
     }
     each_item(value, &with_maps)
 }

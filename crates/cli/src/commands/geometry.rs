@@ -11,7 +11,8 @@ use pcbcraft_application::board::rules::{self, NetRules};
 use pcbcraft_application::geometry::{
     board_summary, check_json, distance_between, distance_json, dump_json, dump_view, find_symbol,
     free_json, occupied_json, parse_point, render_distance, unrouted_json, verify, Candidate,
-    DistanceOptions, DistanceReport, Draft, DumpOptions, Fit, FreeOptions, Guides, OccupiedOptions,
+    DistanceOptions, DistanceReport, Draft, DraftPicture, DumpOptions, Fit, FreeOptions, Guides,
+    OccupiedOptions,
 };
 use pcbcraft_application::ports::NetClassStore;
 use pcbcraft_domain::geometry::{
@@ -584,7 +585,7 @@ pub(crate) fn dump(
     loaded: &Loaded,
     window: Option<Window>,
     args: DumpArgs,
-    draft: Option<&Draft>,
+    draft: Option<DraftPicture>,
 ) -> Result<Outcome> {
     let png = args.format == OutputFormat::Png;
     if !args.mark.is_empty() && !png {

@@ -4,7 +4,7 @@
 
 The board with proposed tracks, vias, and moved parts on it. Every new piece is checked against the board and against everything proposed before it, which `check` of a [`Board`](Board.md) cannot do. Use it to work out a route or a placement, to compare options, and to show the user a proposal.
 
-A draft is a guide and a picture. It never writes to a KiCad file. Whoever edits the board works from `d.items()`.
+A draft is a guide and a picture. It never writes to a KiCad file. Whoever edits the board works from `d.items()`. A draft that a script emits becomes that list.
 
 ```rhai
 let d = board().draft();
@@ -82,6 +82,79 @@ Take back the last change. Returns its number, or `()` when there is nothing lef
 
 Take back one change by its number. The other numbers stay the same, and a number is never used again.
 
+## Attempts
+
+An attempt is a block of changes that stays whole or not at all. The first change that does not fit ends the block and takes back what it did, so one script can try many ways:
+
+```rhai
+let b = board();
+let d = b.draft();
+let from = b.pad("R1", 1).at;
+let to = b.pad("R3", 1).at;
+for y in [18.5, 22.0, 26.0, 28.0] {
+    d.attempt(`y=${y}`, #{ keep: false, joins: "SIG" }, |t| {
+        t.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: [from, [22, y], [27, y], to] });
+    });
+}
+d.choose();                          // the best one that fits
+emit(d.report());
+d.picture(#{ attempts: true })
+```
+
+The report of this script:
+
+```text
+4 attempts: 3 fit, 1 do not. On the draft: 1.
+  y=28.0  kept     17.75 mm, 0 vias, 0.857 mm to spare
+  y=26.0  fits     17.75 mm, 0 vias, 0.356 mm to spare
+  y=18.5  fits     21.53 mm, 0 vias, 0.356 mm to spare
+  y=22.0  blocked  piece 1, track on F.Cu: via of GND at [26.00, 21.88], 0.575 mm too close, and 2 more
+```
+
+In the block use the draft that the function is given, here `t`, not `d`. A mistake, such as a net that does not exist, is an error of the script and not a failed attempt. The draft is then as it was before the block.
+
+### .attempt(name, function)
+
+Run one block. `d.attempt(name, options, function)` takes:
+
+| Option | Meaning |
+|---|---|
+| `joins: "SIG"` | The attempt fits only when all pads of the net, or of each net in an array, are connected at the end, by tracks or by the pours as they were last filled |
+| `keep: false` | Take the changes back even when they fit, to compare with others and use `choose` |
+
+It returns what became of the block: `ok`, `name`, `pieces`, the number of its changes, and `result`:
+
+| `result` | With |
+|---|---|
+| `kept`, `fits` | `lengthMm`, `vias`, `smallestMargin`, and `brokenRules`, which counts what `force` let through. `fits` means that it is not on the draft |
+| `blocked` | `blockedAt`, the number of the piece that did not fit, `change`, that piece, and `obstacles`, up to three, with `what`, `rule`, `at`, and `missingMm`. `missingMm` of the attempt is the largest: how much farther away the piece would have to be |
+| `rejected` | `reason`, from `t.reject` |
+| `not joined` | `net` and `separate`, the groups of pads that are still apart |
+
+An attempt can hold another one with `t.attempt(...)`. A failed inner attempt does not end the outer one.
+
+### .variants(functions)
+
+Try every function of a map from the same state and keep none: `d.variants(#{ joins: "SIG" }, #{ front: |t| { ... }, back: |t| { ... } })`. The options come first and can be left out. It returns the results of `attempt` as an array, in alphabetical order.
+
+Write the map out as above. For variants made in a loop call `attempt` with `keep: false`: functions that a loop puts into a map [all see the last value](language.md#functions-made-in-a-loop) of the loop variable.
+
+### .choose(name)
+
+Put an attempt that fits on the draft, and return its result. `d.choose()` takes the best one: no broken rule, then the fewest vias, then the shortest, then the one with the most room. It returns `()` when none fits. The pieces are checked again, and it is an error when they do not fit any more.
+
+### .reject(reason)
+
+End the attempt because its result is not good enough, though it is legal: `if t.summary("SIG").lengthMm > 20.0 { t.reject("longer than 20 mm"); }`.
+
+### .attempts()
+
+The results of all attempts on this draft, in the order they were made, as data.
+
+### .report()
+
+The same as text for reading: those that fit from the best on, those that failed by least, and the objects that were in the way of more than one attempt. That last part says which part or track to move when nothing fits. With many attempts it lists eight of each kind.
+
 ## Reading the draft
 
 ### .items()
@@ -111,6 +184,8 @@ What the draft adds up to for one net. `d.summary()` has the same for every net 
 ### .picture(args)
 
 An [`Image`](Image.md) of the proposal: the board faded, new copper in a strong colour per layer, moved parts with an arrow from their old place, and broken rules in red. It shows the part of the board with the changes. `around: "SIG"` or `around: "U1"` shows one net or part, and the other keys are those of `geometry_dump`: `window`, `layer`, `labels`, `grid`.
+
+`attempts: true` adds the attempts that are not on the draft: those that fit as thin lines, each in its own colour with its name, and those that do not as dashed lines, red where they were blocked. It draws the 24 best and names 8.
 
 ### .verify()
 

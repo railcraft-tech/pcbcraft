@@ -28,6 +28,21 @@ let places = parts.map(|p| b.part(p.ref).at);
 
 A `for` loop has no such limit: `for p in b.parts { print(b.part(p.ref).at); }`.
 
+## Functions made in a loop
+
+A function sees the variables around it, and all functions made in a loop share the loop variable. When they are called after the loop, each sees its last value. Copy it first:
+
+```rhai
+let ways = #{};
+for y in [18, 19, 20] {
+    let own = y;
+    ways[`y=${y}`] = || own;
+}
+let first = ways["y=18"].call();      // 18; with y itself it would be 20
+```
+
+A function that is called at once, as in `d.attempt(...)`, does not have this problem.
+
 ## JSON
 
 `parse_json(text)` turns JSON into a map. `map.to_json()` turns a map back into JSON. Both are Rhai's own.

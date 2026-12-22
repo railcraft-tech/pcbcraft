@@ -203,6 +203,21 @@ Test board A, release build, calls from a script:
 
 ## Phase 4: variants and the loop
 
+Status: the first part, attempts and their report, was implemented on 2026-12-22. Saving drafts between calls is not started. With several tries in one script it is needed less often.
+
+### Attempts
+
+The user asked for blocks that can be rolled back, so one script can try several ways, with a good output. `d.attempt(name, |t| { ... })` is such a block:
+
+- **The first piece that does not fit ends the block** and takes the rest back. Outside of a block a refused piece only returns `ok: false`, which a script can forget to check.
+- **An error is not a failed attempt.** A misspelled net stops the script. Otherwise the report would say that nothing fits.
+- **`joins`** makes an attempt fail that leaves the net in pieces, and `t.reject(reason)` one that is legal but poor.
+- **`missingMm`** says how far the piece would have to move. For an overlap this includes the way out of it, because the gap is 0 for a graze and for a crossing alike.
+- **The report sums up what was in the way,** which says what to move when nothing fits.
+- **Cost:** an attempt with a track and a via takes 10 ms on test board A, so 200 of them take 2 s.
+- **`choose` replaces `compare`.** The report is the table, `picture(#{ attempts: true })` shows all variants in one frame, and `choose` takes the best or the one the user picked.
+- **Functions made in a loop share the loop variable in Rhai,** so a map of variants built in a loop would try the last one several times. In a loop `attempt` with `keep: false` runs each at once.
+
 ### Inside one script
 
 The script is the fast loop. It adds a piece, reads the answer, and tries the next option when it fails. At 1 to 2 ms a check, a script can try hundreds of steps in a second. Going back to the agent for every step would cost a model turn each time.

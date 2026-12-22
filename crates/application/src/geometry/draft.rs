@@ -12,6 +12,7 @@ use pcbcraft_domain::geometry::{
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
 
+use super::attempt::{Attempt, Block};
 use super::check::{
     check_among, close, measure_json, near, place, reach, violations_json, Candidate, Measure,
     Owners, Placed,
@@ -38,15 +39,18 @@ pub struct DraftItem {
 /// A copy costs next to nothing until one of the two changes.
 #[derive(Debug, Clone)]
 pub struct Draft {
-    base: Arc<BoardGeometry>,
-    rules: Arc<ClearanceRules>,
+    pub(super) base: Arc<BoardGeometry>,
+    pub(super) rules: Arc<ClearanceRules>,
     /// The base with every change applied. Shapes of the base keep their
     /// indexes, moved ones too; proposed copper follows them.
-    board: Arc<BoardGeometry>,
+    pub(super) board: Arc<BoardGeometry>,
     /// The change each shape past the base belongs to.
     owners: Vec<u32>,
-    items: Vec<DraftItem>,
-    next: u32,
+    pub(super) items: Vec<DraftItem>,
+    pub(super) next: u32,
+    pub(super) attempts: Vec<Attempt>,
+    /// The attempt that is running on this draft.
+    pub(super) block: Option<Block>,
 }
 
 impl Draft {
@@ -62,6 +66,8 @@ impl Draft {
             owners: Vec::new(),
             items: Vec::new(),
             next: 1,
+            attempts: Vec::new(),
+            block: None,
         }
     }
 
@@ -92,7 +98,7 @@ impl Draft {
             .collect()
     }
 
-    fn owners(&self, skip: Option<u32>) -> Owners<'_> {
+    pub(super) fn owners(&self, skip: Option<u32>) -> Owners<'_> {
         Owners {
             first: self.base.shapes.len(),
             ids: &self.owners,
@@ -167,19 +173,40 @@ impl Draft {
                 points: points.clone(),
             },
         };
-        let id = (force || answer["ok"] == true).then(|| {
-            let shapes = change.shapes(&self.base.copper_layers, &self.rules);
-            let id = self.remember(change);
-            let board = Arc::make_mut(&mut self.board);
-            for shape in shapes {
-                board.push_shape(shape);
-                self.owners.push(id);
+        let id = if force || answer["ok"] == true {
+            Some(self.put(change))
+        } else {
+            if self.in_attempt() {
+                let item = DraftItem { id: 0, change };
+                let measures = self.measures(&item).0;
+                self.refuse(&item.change, &measures);
             }
-            id
-        });
+            None
+        };
         answer["added"] = json!(id.is_some());
         answer["id"] = json!(id);
         answer
+    }
+
+    /// Apply a change without asking whether it fits.
+    pub(super) fn put(&mut self, change: Change) -> u32 {
+        if let Change::Move {
+            reference,
+            at,
+            rotation,
+        } = &change
+        {
+            self.place_part(reference, (*at, *rotation));
+            return self.remember(change);
+        }
+        let shapes = change.shapes(&self.base.copper_layers, &self.rules);
+        let id = self.remember(change);
+        let board = Arc::make_mut(&mut self.board);
+        for shape in shapes {
+            board.push_shape(shape);
+            self.owners.push(id);
+        }
+        id
     }
 
     fn remember(&mut self, change: Change) -> u32 {
@@ -211,13 +238,15 @@ impl Draft {
         self.place_part(reference, to);
         let loose = self.loose(reference, attached);
         let checked = self.check_part(reference);
+        let change = Change::Move {
+            reference: reference.into(),
+            at: to.0,
+            rotation: to.1,
+        };
         let id = if force || checked.violations.is_empty() {
-            Some(self.remember(Change::Move {
-                reference: reference.into(),
-                at: to.0,
-                rotation: to.1,
-            }))
+            Some(self.remember(change))
         } else {
+            self.refuse(&change, &checked.measures);
             self.place_part(reference, from);
             None
         };
@@ -276,7 +305,7 @@ impl Draft {
         }
     }
 
-    fn part_shapes<'a>(&'a self, reference: &'a str) -> impl Iterator<Item = &'a Shape> {
+    pub(super) fn part_shapes<'a>(&'a self, reference: &'a str) -> impl Iterator<Item = &'a Shape> {
         self.board.shapes[..self.base.shapes.len()]
             .iter()
             .filter(move |shape| shape.reference.as_deref() == Some(reference))
@@ -467,7 +496,7 @@ impl Draft {
     }
 
     /// Every rule between one change and the rest of the board and the draft.
-    fn measures(&self, item: &DraftItem) -> (Vec<Measure>, Vec<Value>, Vec<Value>) {
+    pub(super) fn measures(&self, item: &DraftItem) -> (Vec<Measure>, Vec<Value>, Vec<Value>) {
         let board = &*self.board;
         let owners = self.owners(Some(item.id));
         let (net, candidate) = match &item.change {
@@ -521,15 +550,7 @@ impl Draft {
     /// vias, the tightest place, what it breaks, and whether nets are joined.
     pub fn summary(&self, net: Option<&str>) -> Result<Value, GeometryError> {
         if let Some(net) = net {
-            let nets: Vec<&str> = self
-                .board
-                .shapes
-                .iter()
-                .filter_map(|shape| shape.net.as_deref())
-                .collect();
-            if !nets.contains(&net) {
-                return Err(GeometryError::Unknown(unknown("net", net, &nets)));
-            }
+            self.known_net(net)?;
             let mut value = self.net_summary(net);
             value["unit"] = json!("mm");
             return Ok(value);
@@ -565,6 +586,15 @@ impl Draft {
             "nets": nets,
             "parts": parts,
         }))
+    }
+
+    pub(super) fn known_net(&self, net: &str) -> Result<(), GeometryError> {
+        let shapes = self.board.shapes.iter();
+        let nets: Vec<&str> = shapes.filter_map(|shape| shape.net.as_deref()).collect();
+        if nets.contains(&net) {
+            return Ok(());
+        }
+        Err(GeometryError::Unknown(unknown("net", net, &nets)))
     }
 
     fn net_summary(&self, net: &str) -> Value {
@@ -629,7 +659,10 @@ impl Draft {
 
     /// The tightest rule of several changes. Null when nothing is within a
     /// millimetre of what the rules ask for.
-    fn smallest(&self, measured: impl IntoIterator<Item = (u32, Vec<Measure>)>) -> Value {
+    pub(super) fn smallest(
+        &self,
+        measured: impl IntoIterator<Item = (u32, Vec<Measure>)>,
+    ) -> Value {
         measured
             .into_iter()
             .flat_map(|(id, measures)| measures.into_iter().map(move |measure| (id, measure)))
@@ -675,7 +708,7 @@ impl Draft {
 
     /// How far the net is connected: by tracks, vias, and pads alone, and with
     /// the pours as KiCad last filled them.
-    fn joined(&self, net: &str) -> Value {
+    pub(super) fn joined(&self, net: &str) -> Value {
         let groups = |pours: bool| -> Vec<BTreeSet<(String, String)>> {
             let mut groups: Vec<BTreeSet<(String, String)>> =
                 joined_copper(&self.board, net, pours)
@@ -733,63 +766,39 @@ impl Draft {
     }
 
     fn item_json(&self, item: &DraftItem) -> Value {
-        match &item.change {
-            Change::Track {
-                net,
-                layer,
-                width,
-                points,
-            } => json!({
-                "id": item.id,
-                "kind": "track",
-                "net": net,
-                "layer": layer,
-                "width": width,
-                "points": points.iter().map(|point| point_json(*point)).collect::<Vec<_>>(),
-                "lengthMm": round_mm(length(points)),
-            }),
-            Change::Via {
-                net,
-                at,
-                diameter,
-                drill,
-            } => json!({
-                "id": item.id,
-                "kind": "via",
-                "net": net,
-                "at": point_json(*at),
-                "diameter": diameter,
-                "drill": drill,
-                "layers": [self.base.copper_layers.first(), self.base.copper_layers.last()],
-            }),
-            Change::Move {
-                reference,
-                at,
-                rotation,
-            } => {
-                let home = self
-                    .base
-                    .footprints
-                    .iter()
-                    .find(|part| part.reference == *reference)
-                    .expect("the part is on the board");
-                json!({
-                    "id": item.id,
-                    "kind": "move",
-                    "ref": reference,
-                    "at": point_json(*at),
-                    "rotation": round_mm(*rotation),
-                    "side": if home.back { "back" } else { "front" },
-                    "from": {"at": point_json(home.at), "rotation": round_mm(home.rotation)},
-                })
-            }
+        let mut value = change_json(&item.change, &self.base.copper_layers);
+        value["id"] = json!(item.id);
+        if let Change::Move { reference, .. } = &item.change {
+            let parts = &mut self.base.footprints.iter();
+            let home = parts
+                .find(|part| part.reference == *reference)
+                .expect("the part is on the board");
+            value["side"] = json!(if home.back { "back" } else { "front" });
+            value["from"] = json!({"at": point_json(home.at), "rotation": round_mm(home.rotation)});
         }
+        value
     }
 
     /// The part of the board a picture should show: around one net or part, or
     /// around every change. `None` is the whole board.
-    pub fn window(&self, around: Option<&str>) -> Result<Option<Window>, GeometryError> {
+    pub fn window(
+        &self,
+        around: Option<&str>,
+        attempts: bool,
+    ) -> Result<Option<Window>, GeometryError> {
         let first = self.base.shapes.len();
+        let tried: Vec<Shape> = if attempts && around.is_none() {
+            let absent = self.absent();
+            let changes = absent.iter().flat_map(|attempt| {
+                let blocked = attempt.blocked().map(|(change, _)| change);
+                attempt.changes().iter().chain(blocked)
+            });
+            changes
+                .flat_map(|change| change.shapes(&self.base.copper_layers, &self.rules))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let copper = |net: Option<&str>| -> Vec<&Shape> {
             self.board.shapes[first..]
                 .iter()
@@ -799,6 +808,7 @@ impl Draft {
         let shapes: Vec<&Shape> = match around {
             None => {
                 let mut shapes = copper(None);
+                shapes.extend(&tried);
                 for item in &self.items {
                     if let Change::Move { reference, .. } = &item.change {
                         shapes.extend(self.part_shapes(reference));
@@ -876,14 +886,55 @@ struct PartCheck {
     pours: Vec<Value>,
 }
 
-fn length(points: &[Point]) -> f64 {
+pub(super) fn change_json(change: &Change, copper_layers: &[String]) -> Value {
+    match change {
+        Change::Track {
+            net,
+            layer,
+            width,
+            points,
+        } => json!({
+            "kind": "track",
+            "net": net,
+            "layer": layer,
+            "width": width,
+            "points": points.iter().map(|point| point_json(*point)).collect::<Vec<_>>(),
+            "lengthMm": round_mm(length(points)),
+        }),
+        Change::Via {
+            net,
+            at,
+            diameter,
+            drill,
+        } => json!({
+            "kind": "via",
+            "net": net,
+            "at": point_json(*at),
+            "diameter": diameter,
+            "drill": drill,
+            "layers": [copper_layers.first(), copper_layers.last()],
+        }),
+        Change::Move {
+            reference,
+            at,
+            rotation,
+        } => json!({
+            "kind": "move",
+            "ref": reference,
+            "at": point_json(*at),
+            "rotation": round_mm(*rotation),
+        }),
+    }
+}
+
+pub(super) fn length(points: &[Point]) -> f64 {
     points
         .windows(2)
         .map(|pair| distance(pair[0], pair[1]))
         .sum()
 }
 
-fn point_json(point: Point) -> Value {
+pub(super) fn point_json(point: Point) -> Value {
     json!([round_mm(point.x), round_mm(point.y)])
 }
 

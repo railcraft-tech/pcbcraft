@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pcbcraft_application::geometry::{
     board_summary, centre_json, distance_json, find_pad, find_symbol, net_pads, outline_map,
-    point_from_json, round_mm, select_shapes, shape_map, window_json, ShapeFilter,
+    point_from_json, round_mm, select_shapes, shape_map, window_json, DraftPicture, ShapeFilter,
 };
 use pcbcraft_domain::geometry::{self as domain, parse_window, BoardGeometry, Window};
 use pcbcraft_domain::validate::Violation;
@@ -394,7 +394,7 @@ impl Board {
     pub(super) fn draw(
         &self,
         mut args: Map,
-        draft: Option<&draft::Model>,
+        draft: Option<DraftPicture>,
     ) -> anyhow::Result<Dynamic> {
         let session = &self.0.session;
         if args.contains_key("format") {
@@ -407,7 +407,7 @@ impl Board {
         let window = args.window.take();
         let window = match (window, draft) {
             (Some(text), _) => Some(parse_window(&text)?),
-            (None, Some(draft)) => draft.window(None)?,
+            (None, Some(shown)) => shown.draft.window(None, shown.attempts)?,
             (None, None) => None,
         };
         let Outcome { product, .. } =

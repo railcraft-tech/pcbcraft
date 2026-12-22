@@ -12,7 +12,7 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 
 - [`board`](Board.md#board): open the project's board once. Start here for anything that asks the board more than one question.
 - [`Board`](Board.md): the open board: `parts`, `nets`, `part`, `pad`, `pads`, `shapes`, `rules`, `check`, `find_free`, `is_occupied`, `distance`, `picture`, `unrouted`, `draft`.
-- [`Draft`](Draft.md): proposed tracks, vias, and moved parts that are checked against the board and each other: `track`, `via`, `move`, `undo`, `remove`, `items`, `summary`, `picture`, `verify`, `as_board`.
+- [`Draft`](Draft.md): proposed tracks, vias, and moved parts that are checked against the board and each other: `track`, `via`, `move`, `undo`, `remove`, `items`, `summary`, `picture`, `verify`, `as_board`. Whole blocks that stay or go together: `attempt`, `variants`, `reject`, `choose`, `attempts`, `report`.
 - [`Shape`](Shape.md): one pad, track, via, or pour from `b.shapes(...)`.
 
 ## Types

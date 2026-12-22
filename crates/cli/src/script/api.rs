@@ -192,8 +192,8 @@ pub static EXPOSED: &[Exposed] = &[
         summary: "Proposed tracks, vias, and moved parts over a Board. It never writes to KiCad files.",
         page: page!("Draft.md"),
         members: Members::Listed(&[
-            "track", "via", "move", "undo", "remove", "items", "summary", "picture", "verify",
-            "as_board",
+            "track", "via", "move", "undo", "remove", "attempt", "variants", "reject", "choose",
+            "attempts", "report", "items", "summary", "picture", "verify", "as_board",
         ]),
     },
     Exposed {
@@ -603,6 +603,8 @@ pub fn readable(signature: &str) -> String {
         ("alloc::string::String", "string"),
         ("rhai::types::dynamic::Dynamic", "value"),
         ("types::dynamic::Dynamic", "value"),
+        ("rhai::types::fn_ptr::FnPtr", "function"),
+        ("types::fn_ptr::FnPtr", "function"),
         ("_: ", ""),
     ] {
         text = text.replace(rust, rhai);

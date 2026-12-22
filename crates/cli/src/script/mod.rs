@@ -351,6 +351,9 @@ fn error_text(outer: &EvalAltResult, source: &str, limits: &Limits) -> String {
         EvalAltResult::ErrorTerminated(reason, _) if reason.to_string() == engine::CANCELLED => {
             "cancelled by the client".to_string()
         }
+        EvalAltResult::ErrorTerminated(reason, _) if !reason.is_string() => {
+            "a draft taken out of its attempt was changed after the attempt had ended".to_string()
+        }
         EvalAltResult::ErrorTerminated(..) => {
             format!("timed out after {} s", limits.timeout.as_secs())
         }
@@ -360,7 +363,8 @@ fn error_text(outer: &EvalAltResult, source: &str, limits: &Limits) -> String {
         },
         EvalAltResult::ErrorDataRace(..) => "a function uses the variable that its call is \
              working on, as in b.parts.map(|p| b.part(p.ref)); take the list first: \
-             let parts = b.parts; parts.map(|p| b.part(p.ref))"
+             let parts = b.parts; parts.map(|p| b.part(p.ref)). In an attempt use the draft \
+             the function is given: |t| { t.track(...); }"
             .to_string(),
         // Rhai ends the message with its own position; the line below says it once.
         other => {

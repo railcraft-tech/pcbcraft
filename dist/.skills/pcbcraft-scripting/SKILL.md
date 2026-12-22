@@ -73,13 +73,14 @@ for track in b.shapes(#{ source: "track", net: net }) {
 
 `b.draft()` is the board with your proposed tracks, vias, and moved parts on it. It is a guide for you and a picture for the user. Nothing is written to the KiCad files, and no pcbcraft command writes it there.
 
-Work in small steps inside one script: add a piece, read the answer, try the next option when it does not fit.
+Try several ways in one script, not one way per script. `d.attempt(name, |t| { ... })` is a block of changes that stays whole or is taken back whole, and the report says why the others failed:
 
 1. Read the net first: `b.rules(net)`, `b.pads(net)`, and `b.draft().summary(net).joined`, which lists the groups of pads that are still separate.
-2. Add pieces with `d.track(#{ net, layer, points, width })`, `d.via(#{ net, at })`, and `d.move("C6", #{ at, rotation })`. Each returns `ok`, and `violations` with what is in the way, the gap, and the gap it needs. Only legal pieces are kept. Tracks run at 45 degrees by default: give the pads and the points to pass, and `track` adds the bends, tries them both ways, and cuts right angles. Do not compute the bends yourself, and use `angle: 90` or `"free"` only when the user asks for it.
-3. On a violation move away from the named object, change the layer, or ask `d.as_board().find_free(#{ near, net })` for a via. `d.undo()` and `d.remove(id)` take pieces back.
-4. Return `d.summary(net)` and `d.picture(#{ around: net })`, look at both, and improve the route in the next script.
-5. When a draft is finished, run `d.verify()` once. KiCad checks a temporary copy, which takes seconds. Only this covers `.kicad_dru` rules, solder mask bridges, and refilled pours.
+2. Write one attempt per idea, or a loop over a coordinate, a layer, or a place for a via. In it, add pieces with `t.track(#{ net, layer, points, width })`, `t.via(#{ net, at })`, and `t.move("C6", #{ at, rotation })`. The first piece that does not fit ends the attempt, so there is nothing to check by hand. Tracks run at 45 degrees by default: give the pads and the points to pass, and `track` adds the bends, tries them both ways, and cuts right angles. Do not compute the bends yourself, and use `angle: 90` or `"free"` only when the user asks for it.
+3. Pass `joins: net`, so an attempt fits only when the net is connected, and `keep: false`, so all of them start from the same state. Turn down what is legal but poor with `t.reject("reason")`.
+4. `d.choose()` puts the best one on the draft: fewest vias, then shortest. Return `d.report()` and `d.picture(#{ attempts: true })`, and look at both.
+5. When nothing fits, read the report. "0.04 mm too close" means a small shift, a millimetre or more another way or another layer. An object listed under "In the way" stopped several attempts: go around it, or propose moving it.
+6. When the draft is finished, run `d.verify()` once. KiCad checks a temporary copy, which takes seconds. Only this covers `.kicad_dru` rules, solder mask bridges, and refilled pours.
 
 ```rhai
 let b = board();
@@ -87,24 +88,31 @@ let d = b.draft();
 let net = "SIG";
 let width = 0.25;                                  // or leave it out for the net class
 let from = b.pad("R1", 1).at;
-let to = b.pad("R2", 1).at;
-let options = [
-    [from, to],
-    [from, [from[0], from[1] - 1.5], [to[0], to[1] - 1.5], to],
-    [from, [from[0], from[1] + 1.5], [to[0], to[1] + 1.5], to],
-];
-let blocked = [];
-for points in options {
-    let answer = d.track(#{ net: net, layer: "F.Cu", points: points, width: width });
-    if answer.ok { break; }
-    let first = answer.violations[0];
-    blocked.push(`${first.rule} to ${first.ref ?? first.net}: ${first.gapMm} of ${first.requiredMm} mm`);
+let to = b.pad("R3", 1).at;
+let options = #{ keep: false, joins: net };
+for y in [18.5, 22.0, 26.0, 28.0] {
+    d.attempt(`front y=${y}`, options, |t| {
+        t.track(#{ net: net, layer: "F.Cu", width: width, points: [from, [22, y], [27, y], to] });
+    });
 }
-emit(#{ blocked: blocked, summary: d.summary(net), items: d.items() });
-d.picture(#{ around: net })
+d.attempt("back", options, |t| {
+    let down = [17.5, 20.0];
+    let up = [27.0, 30.5];
+    for at in [down, up] { t.via(#{ net: net, at: at, diameter: 0.6, drill: 0.3 }); }
+    t.track(#{ net: net, layer: "F.Cu", width: width, points: [from, down] });
+    t.track(#{ net: net, layer: "B.Cu", width: width, points: [down, up] });
+    t.track(#{ net: net, layer: "F.Cu", width: width, points: [up, to] });
+});
+d.choose();
+emit(d.report());
+emit(d.items());
+d.picture(#{ attempts: true, labels: true })
 ```
 
-- `let other = d;` copies a draft. Build the common part once, copy it, and try variants. A function gets a copy as well, so return the draft from it.
+- In an attempt use the draft it is given, `t`, never `d`. Do not collect functions from a loop in a map for `d.variants`: they would all see the last value. Call `d.attempt` in the loop.
+- To let the user pick, show the picture with `attempts: true` and the report, and put their choice on the draft with `d.choose("name")`.
+- Outside of attempts `d.track`, `d.via`, and `d.move` return `ok` and `violations`, and keep only what is legal. `d.undo()` and `d.remove(id)` take pieces back. `d.as_board().find_free(#{ near, net })` finds a place for a via that the draft leaves free.
+- `let other = d;` copies a draft. A function gets a copy as well, so return the draft from it.
 - `looseEnds` in the summary are track ends that reach nothing, usually a wrong coordinate. Take pad centres from `b.pad(...)` and never read positions off a picture.
 - `force: true` keeps a piece that breaks a rule. Use it only to show a conflict, and say so.
 - Tell the user that a draft is a proposal and is not on the board, and whether KiCad verified it (`verified` in the summary). `ok` alone is not a passed DRC.

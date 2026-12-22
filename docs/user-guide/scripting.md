@@ -62,22 +62,25 @@ The methods and the tools share their code, so they give the same answers. Use t
 
 ## Proposing a route or a placement
 
-`b.draft()` starts a [`Draft`](scripting-api/Draft.md): the board with proposed tracks, vias, and moved parts on it. Each piece is checked as it is added, against the board and the pieces before it, so a script can react and try the next option:
+`b.draft()` starts a [`Draft`](scripting-api/Draft.md): the board with proposed tracks, vias, and moved parts on it. Each piece is checked as it is added, against the board and the pieces before it, so a script can try several ways and compare them:
 
 ```rhai
-let d = board().draft();
-let from = board().pad("R1", 1).at;
-let to = board().pad("R2", 1).at;
-let tried = 0;
-for y in [20.0, 19.5, 19.0, 18.5, 18.0] {          // straight first, then around
-    tried += 1;
-    let points = if y == from[1] { [from, to] } else { [from, [from[0], y], [to[0], y], to] };
-    if d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: points }).ok { break; }
+let b = board();
+let d = b.draft();
+let from = b.pad("R1", 1).at;
+let to = b.pad("R3", 1).at;
+for y in [18.5, 22.0, 26.0, 28.0] {
+    d.attempt(`y=${y}`, #{ keep: false, joins: "SIG" }, |t| {
+        t.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: [from, [22, y], [27, y], to] });
+    });
 }
-let sum = d.summary("SIG");
-emit(#{ tried: tried, length: sum.lengthMm, margin: sum.smallestMargin?.marginMm, tracks: d.items() });
-d.picture(#{ labels: true })
+if d.choose() == () { print("nothing fits"); }
+emit(d.report());
+emit(d.items());
+d.picture(#{ attempts: true, labels: true })
 ```
+
+An attempt is a block of changes that stays whole or not at all: the first piece that does not fit takes the others back. So one script tries many ways, `choose` takes the best, and `report` says for each of the others what was in the way and by how much.
 
 Tracks run in 45 degree steps, as KiCad routes them: a script gives the points to pass, and `track` adds the bends and cuts right angles. `angle: 90` and `angle: "free"` turn that off.
 
@@ -98,6 +101,7 @@ The board is parsed once and shared by every call of a run, and over MCP also be
 | `geometry_dump` of a 10 × 10 mm window on one layer | 25 ms |
 | `geometry_dump` of a whole layer | 0.5 s |
 | `b.picture`, whole board; `geometry_dump` as a PNG | 1.3 s; 1.3 s with `output: "inline"`, 4.6 s without |
+| `d.attempt` with one or two pieces | 10 ms |
 | `d.picture`, one part or net | 0.6 s |
 | `export_2d` | 4 s |
 | `b.unrouted`, `board_unrouted`, a DRC test | 10 s |

@@ -1,5 +1,7 @@
 //! Windowed geometry reports. The board parser stays in the KiCad adapter.
 
+mod attempt;
+mod attempt_marks;
 mod check;
 mod distance;
 mod draft;
@@ -13,12 +15,14 @@ mod summary;
 mod unrouted;
 mod verify;
 
+pub use attempt::{Attempt, AttemptOptions, Interrupted, Refusal, Stop};
 pub use check::{check_json, parse_point, Candidate};
 pub use distance::{
     distance_between, distance_json, render_distance, DistanceOptions, DistanceReport, Neighbour,
     OutlineSource, Side, SymbolDistance, SymbolNeighbours,
 };
 pub use draft::{Draft, DraftItem};
+pub use draft_marks::DraftPicture;
 pub use dump::{
     dump_json, dump_view, find_symbol, outline_from_json, point_from_json, round_mm, symbol_view,
     view_json, DumpOptions, DumpView,

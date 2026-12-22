@@ -1152,6 +1152,34 @@ fn a_draft_member_fails_like_a_tool() {
             "Draft.picture: no net or footprint 'R9'",
         ),
         ("d.verify()", "the draft has no changes to check"),
+        (
+            r#"d.attempt("a", |t| { t.via(#{ net: "sig", at: [1, 1] }) })"#,
+            "Draft.via: no net 'sig'",
+        ),
+        (r#"d.attempt("a", || 5)"#, "takes the draft: |t|"),
+        (
+            r#"d.attempt("a", |t| { t = board().draft(); })"#,
+            "put another draft in place",
+        ),
+        (
+            r#"d.attempt("a", |t| { t = 5; })"#,
+            "put another draft in place",
+        ),
+        (
+            r#"d.attempt("a", #{ join: "SIG" }, |t| {})"#,
+            "unknown field `join`",
+        ),
+        (
+            r#"d.attempt("a", #{ joins: "sig" }, |t| {})"#,
+            "did you mean 'SIG'?",
+        ),
+        ("d.variants(#{ a: 5 })", "'a' is not a function"),
+        (r#"d.reject("no")"#, "outside of attempt"),
+        (r#"d.choose("a")"#, "Draft.choose: no attempt 'a'"),
+        (
+            r#"d.picture(#{ attempts: 1 })"#,
+            "attempts is true or false",
+        ),
         ("d.as_board().draft()", "copy the draft instead"),
         ("d.as_board().unrouted()", "use verify() of the draft"),
     ] {
@@ -1167,6 +1195,78 @@ fn a_draft_member_fails_like_a_tool() {
         assert!(text.contains(message), "{call}: {error}");
         assert!(text.starts_with(error["tool"].as_str().unwrap()), "{error}");
     }
+}
+
+#[test]
+fn an_attempt_keeps_all_of_it_or_nothing() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        let base = #{ net: "SIG", layer: "F.Cu", width: 0.25 };
+        let line = |points| { let args = base; args.points = points; args };
+        // The second piece crosses a pad of GND: the first one goes too.
+        let r = d.attempt("through R1", |t| {
+            t.track(line.call([[19.175, 20], [19.175, 18]]));
+            try { t.track(line.call([[19.175, 18], [20.825, 20]])); } catch { print("caught"); }
+            throw "never reached";
+        });
+        emit([[r.ok, r.result, r.blockedAt], [false, "blocked", 2]]);
+        emit([r.obstacles[0].what, "pad R1.2 (GND)"]);
+        emit([d.items().len(), 0]);
+        // A function of the script works on a copy and gives it back.
+        fn up(t, args) { t.track(args); t }
+        let r = d.attempt("up", |t| { t = up(t, line.call([[19.175, 20], [19.175, 18]])); });
+        emit([[r.result, r.pieces, d.items().len()], ["kept", 1, 1]]);
+        let r = d.attempt("up and through", |t| { t = up(t, line.call([[19.175, 18], [20.825, 20]])); });
+        emit([[r.result, d.items().len()], ["blocked", 1]]);
+        let r = d.attempt("own rule", |t| {
+            t.track(line.call([[19.175, 18], [23.175, 18]]));
+            if t.summary("SIG").lengthMm > 5.0 { t.reject("too long"); }
+        });
+        emit([[r.result, r.reason, d.items().len()], ["rejected", "too long", 1]]);
+        // A loop makes each try at once, and the best is chosen later.
+        for x in [27.0, 25.0, 26.0] {
+            d.attempt(`x=${x}`, #{ keep: false }, |t| { t.track(line.call([[19.175, 18], [x, 18]])); });
+        }
+        emit([d.items().len(), 1]);
+        emit([[d.choose().name, d.choose("up").name], ["up", "up"]]);
+        emit([d.choose("x=25.0").result, "kept"]);
+        emit([d.attempts().map(|one| one.result), ["blocked", "kept", "blocked", "rejected", "fits", "kept", "fits"]]);
+        emit([d.report().contains("On the draft: 2."), true]);
+        // A draft that leaves the script is the list of its changes.
+        emit([#{ draft: d }, #{ draft: d.items() }]);
+        "#,
+        12,
+    );
+}
+
+#[test]
+fn variants_start_from_the_same_state() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let d = board().draft();
+        let line = |points| #{ net: "SIG", layer: "F.Cu", width: 0.25, points: points };
+        let from = [19.175, 20];
+        let rows = d.variants(#{ joins: "SIG" }, #{
+            a: |t| { t.track(line.call([from, [19.175, 17], [27, 17], [29.416637, 30.583363]])); },
+            b: |t| { t.track(line.call([from, [19.175, 27], [29.416637, 30.583363]])); },
+            c: |t| { t.track(line.call([from, [15, 20]])); },
+        });
+        emit([rows.map(|row| row.result), ["fits", "fits", "not joined"]]);
+        emit([d.items().len(), 0]);
+        let best = d.choose();
+        emit([[best.name, d.summary("SIG").joined.byTracks], ["b", true]]);
+        let plain = d.picture();
+        let all = d.picture(#{ attempts: true });
+        emit([plain.width != all.width || plain.height != all.height, true]);
+        "#,
+        4,
+    );
 }
 
 /// `Image.width` is not on the page of `Shape`, which has a `width` too.

@@ -71,6 +71,8 @@ for track in b.shapes(#{ source: "track", net: net }) {
 
 ## Propose a route or a placement
 
+What a good route is, by net type: [routing](../pcbcraft/knowledge/routing.md). Around a converter also [power-converters](../pcbcraft/knowledge/power-converters.md).
+
 `b.draft()` is the board with your proposed tracks, vias, and moved parts on it. It is a guide for you and a picture for the user. Nothing is written to the KiCad files, and no pcbcraft command writes it there.
 
 Try several ways in one script, not one way per script. `d.attempt(name, |t| { ... })` is a block of changes that stays whole or is taken back whole, and the report says why the others failed:

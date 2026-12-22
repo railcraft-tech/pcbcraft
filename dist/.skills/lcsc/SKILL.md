@@ -60,6 +60,8 @@ Call the command once per LCSC number. Set `--output-dir` to that number's direc
 
 ## Substitutes
 
+Which properties a substitute has to share, such as capacitance under bias, saturation current, or gate voltage: [components](../pcbcraft/knowledge/components.md). Read it before you accept one that differs in more than its number.
+
 When the MPN is absent from the catalog, search by the electrical parameters and the package. `pcbcraft parts alternatives spec.yaml` reads a YAML file and does not open the KiCad project. An LCSC item requires `category`. `package` is a string or a list. Every other LCSC parameter is a `min`/`max` pair or a list of accepted strings. Both ends of a range are strings, for example `"10k"`. A bare number is rejected. PCBWay keys (`mpn`, `manufacturer`, `description`) are an error on an `lcsc` item. A package matches with a prefix or a detail added (`0805` and `R0805`, `LQFP-48` and `LQFP-48(7x7)`), and not with another lead count: `SOT-23` does not find `SOT-23-6`.
 
 `--limit` defaults to 10. `--include-out-of-stock` keeps empty stock. `--basic` keeps basic and preferred parts only and applies to LCSC items. `--format yaml` prints YAML. The default, `--format human` (`text` is accepted too), is one block per item and one line per hit: supplier, id, mpn, package, and `stock`. An item with no hit prints `(none)`. The MCP tool is `parts_alternatives`. Pass the spec path as `spec`.

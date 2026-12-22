@@ -15,7 +15,17 @@
 
 ## Skills
 
-`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. `pcbcraft skills install claude` writes the same files into `.claude/skills/pcbcraft`. Each skill keeps its own folder inside that `pcbcraft` directory: `pcbcraft`, `pcb-automated-tests`, `lcsc`, and `emc`. `--global` writes them for every project: `~/.cursor/skills/pcbcraft` or `~/.claude/skills/pcbcraft`. Both editors read skills from the home directory. An existing copy of a bundled file is replaced. A skill that an older install left directly in `skills/` is removed. Other skill directories are left in place. The MCP tool is `skills_install`, with `target` set to `cursor` or `claude`. `global` is the `--global` flag.
+`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are five: `pcbcraft`, `pcbcraft-scripting`, `pcb-automated-tests`, `lcsc`, and `emc`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `--global` writes them for every project: `~/.cursor/skills/pcbcraft` or `~/.claude/skills`. Both editors read skills from the home directory.
+
+An existing copy of a bundled file is replaced, and copies in the layout of an older version are removed. Other skill directories are left in place. For Claude, `.claude/skills/pcbcraft/.installed-skills` lists the folders that pcbcraft wrote. If a skill of the same name is there that pcbcraft did not write, for example your own `emc`, the command writes nothing and names it. `--force` replaces its files.
+
+The MCP tool is `skills_install`, with `target` set to `cursor` or `claude`. `global` and `force` are the flags.
+
+### Design knowledge
+
+The `pcbcraft` skill also teaches the agent how to design a board. `knowledge/` holds one file for each subject: design flow, stackup and impedance, routing, noise, components, converters, power input, charging, heat, USB, other interfaces, antennas, Wi-Fi and roaming, EMC, testing, EU rules, DCC, and manufacturing. A table in the skill tells the agent which one to read, so it reads one to three for a task. Ask for it by subject: "route the USB pair", "review the converter layout", "what do we need for CE?".
+
+The files give starting values, not guarantees. The datasheet of a part and the limits of the fabricator come first. Law and standards carry the date of the last check; check them again before you sign a declaration.
 
 ## Examples
 

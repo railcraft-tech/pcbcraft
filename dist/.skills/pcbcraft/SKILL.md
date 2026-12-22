@@ -1,18 +1,49 @@
 ---
 name: pcbcraft
 description: >
-  Runs the pcbcraft CLI for KiCad board exports, JLCPCB CPL, Gerbers,
-  A4 drawings, ERC/DRC tests, LCSC and PCBWay alternatives, JLCPCB catalog
-  search, LCSC datasheets, the project component database, net dumps, and
-  KiCad board-setup profiles for JLCPCB, PCBWay, or a custom JSON file.
-  Use when the user mentions BOM, CPL, Gerbers, JLCPCB, PCBWay, a board
-  drawing, ERC, DRC, board setup, a fabrication profile, a part alternative,
-  a part search, a datasheet, a net, or a pin dump.
+  Design knowledge for electronics and PCBs, and the pcbcraft CLI for KiCad.
+  Use when the user designs, routes, reviews, or debugs a board, with or
+  without a KiCad file: stackup, impedance, grounding, noise, buck or boost
+  converter, Li-ion charger, heat, USB, CAN, RS-485, Ethernet, antenna,
+  Wi-Fi, roaming, DCC model railway decoder or booster, PluX22, 21MTC. Use
+  when a product fails an EMC or ESD test, or is to be sold in the EU: CE,
+  RED, RoHS, cybersecurity, a certified radio module. Also use for exports
+  (BOM, CPL, Gerbers, drawings), JLCPCB, PCBWay, ERC and DRC tests, board
+  setup and fabrication profiles, part search and alternatives, datasheets,
+  nets, and pin dumps.
 ---
 
 # pcbcraft
 
-Use the `pcbcraft` binary. These instructions are bundled in that binary. `pcbcraft skills install cursor` writes them under `.cursor/skills/pcbcraft`. `pcbcraft skills install claude` writes them under `.claude/skills/pcbcraft`. `--global` writes them under `~/.cursor/skills/pcbcraft` or `~/.claude/skills/pcbcraft`. Do not edit `.kicad_sch`, `.kicad_pcb`, or `.kicad_pro` to produce these outputs. `pcbcraft board setup` and `pcbcraft board net-classes add|remove` are the exceptions. `board setup` writes the project rules, `.kicad_dru`, and the solder-mask lines in the board setup, then reloads are required. Read numbers and violations from the command output. MCP tools from `pcbcraft mcp` are the same commands. Each one requires `cwd`, an absolute project directory.
+Use the `pcbcraft` binary. These instructions are bundled in that binary. `pcbcraft skills install cursor` writes them under `.cursor/skills/pcbcraft`. `pcbcraft skills install claude` writes each under `.claude/skills/<skill>`. `--global` writes them under the home directory instead. Do not edit `.kicad_sch`, `.kicad_pcb`, or `.kicad_pro` to produce these outputs. `pcbcraft board setup` and `pcbcraft board net-classes add|remove` are the exceptions. `board setup` writes the project rules, `.kicad_dru`, and the solder-mask lines in the board setup, then reloads are required. Read numbers and violations from the command output. MCP tools from `pcbcraft mcp` are the same commands. Each one requires `cwd`, an absolute project directory.
+
+## Design knowledge
+
+Read the file before you propose a schematic, a placement, or a route, and before you review one. One to three files are enough for a task. Do not read them for exports, lookups, or small moves of a part or a track.
+
+| Task | File |
+|---|---|
+| Start a board, review a whole board, find the right file | [knowledge/design-flow.md](knowledge/design-flow.md) |
+| Choose layers; 50, 90, or 100 Ω; termination | [knowledge/stackup-impedance.md](knowledge/stackup-impedance.md) |
+| Route, move, or check tracks, vias, pours, pairs | [knowledge/routing.md](knowledge/routing.md) |
+| Noise, ground, decoupling, ADC, op-amp, audio, current sensing | [knowledge/grounding-noise.md](knowledge/grounding-noise.md) |
+| Choose or replace a part, derating | [knowledge/components.md](knowledge/components.md) |
+| Buck, boost, buck-boost, LDO, snubber | [knowledge/power-converters.md](knowledge/power-converters.md) |
+| Fuse, reverse polarity, inrush, hot plug, input filter, two supplies | [knowledge/power-input.md](knowledge/power-input.md) |
+| Charge or protect a Li-ion cell, power path | [knowledge/battery-charging.md](knowledge/battery-charging.md) |
+| Track width, vias, heat, motors, LEDs, relays | [knowledge/thermal-current.md](knowledge/thermal-current.md) |
+| USB 2.0, USB-C, VBUS, connector shield | [knowledge/usb.md](knowledge/usb.md) |
+| Crystal, reset, boot pins, I2C, SPI, SD, UART, CAN, RS-485, Ethernet | [knowledge/interfaces.md](knowledge/interfaces.md) |
+| Radio module, antenna, 50 Ω feed, matching | [knowledge/rf-antenna.md](knowledge/rf-antenna.md) |
+| Wi-Fi 6, bands, range, roaming (802.11k/v/r/w) | [knowledge/wifi.md](knowledge/wifi.md) |
+| Emissions, ESD, surge, cables, plastic and metal cases, failed EMC test | [knowledge/emc-design.md](knowledge/emc-design.md) |
+| First power-up, measuring, fault finding, limits, laboratory | [knowledge/testing.md](knowledge/testing.md) |
+| CE, RED, EMC, RoHS, cybersecurity, certified modules | [knowledge/compliance-eu.md](knowledge/compliance-eu.md) |
+| DCC decoder, booster, command station, RailCom, turnouts | [knowledge/dcc-electrical.md](knowledge/dcc-electrical.md) |
+| PluX22, 21MTC, Next18, E24, SUSI, vehicle board | [knowledge/dcc-interfaces.md](knowledge/dcc-interfaces.md) |
+| Footprints, cost, panels, assembly, before ordering | [knowledge/manufacturing.md](knowledge/manufacturing.md) |
+
+The datasheet of the exact part comes before these files, and so do the limits of the fabricator. Say which rules you could not check.
 
 ## Board setup
 

@@ -52,7 +52,7 @@ A picture comes with a line that says which millimetres it shows. `labels: true`
 
 `export_2d` and `geometry_dump` with `format: "png"` take `mark`, a list of marks drawn on the picture in board millimetres, such as `{"kind": "arrow", "from": [10, 20], "to": [15, 20], "color": "cyan"}`. `script_api` with `object: "Mark"` documents them. `geometry_dump` takes `net`, a list of nets to keep; a net or layer the board does not have is an error. `net_dump` takes `format: "json"` for the pins, the joins, and `unjoined`, the pins no track or via reaches. `output: "inline"` on a PDF or zip is an error: pass a path.
 
-`skills_install` is `pcbcraft skills install`. `target` is `cursor` or `claude`. `cursor` writes the skills bundled in the binary into `.cursor/skills/pcbcraft` under `cwd`. `claude` writes them into `.claude/skills/pcbcraft`. `global` is `--global`. It writes `~/.cursor/skills/pcbcraft` or `~/.claude/skills/pcbcraft` instead. Omit `global` to write into the project.
+`skills_install` is `pcbcraft skills install`. `target` is `cursor` or `claude`. `cursor` writes the skills bundled in the binary into `.cursor/skills/pcbcraft` under `cwd`. `claude` writes each skill into its own folder in `.claude/skills`. `global` is `--global`. It writes `~/.cursor/skills/pcbcraft` or `~/.claude/skills` instead. Omit `global` to write into the project. `force` is `--force`: for `claude`, it replaces a skill of the same name that pcbcraft did not write. Without it such a skill is an error and nothing is written.
 
 ## Cursor
 

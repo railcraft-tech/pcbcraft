@@ -130,7 +130,8 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 
 ## Skills and docs
 
-- `dist/.skills/` is embedded by `crates/cli/build.rs`, and `pcbcraft skills install` writes it out.
+- `dist/.skills/` is embedded by `crates/cli/build.rs`, and `pcbcraft skills install` writes it out: grouped in `.cursor/skills/pcbcraft/` for Cursor, flat in `.claude/skills/` for Claude Code, which looks one level deep. Links between skills are relative to a sibling folder, so they work in both. `.claude/skills/pcbcraft/.installed-skills` tells pcbcraft's folders from others of the same name.
+- `dist/.skills/pcbcraft/knowledge/` holds the design knowledge, one file for each subject, at most 2,500 words. The table in `pcbcraft/SKILL.md` leads to them. They name no source outside the skill, because it is not shipped. A limit that a check applies stays in the skill of that check; the knowledge file gives the design goal. Tests in `commands/skills.rs` hold the table, the links, and the names of commands and tests to what exists.
 - `docs/` is the user guide. `docs/MCP.md` documents the tools. `docs/user-guide/scripting-api/` documents the script allowlist, one page per entry, and is compiled into the binary. `context/plans/` holds design plans, numbered in order.
 
 ## Tests

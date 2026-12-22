@@ -14,6 +14,8 @@ description: >
 
 # EMC
 
+A product that failed a test, or a design before layout: read [emc-design](../pcbcraft/knowledge/emc-design.md) first, then use the check below. CE, RED, and RoHS: [compliance-eu](../pcbcraft/knowledge/compliance-eu.md). Measuring and limits: [testing](../pcbcraft/knowledge/testing.md).
+
 This is a layout risk screen. It does not decide FCC, CISPR, CE, or MIL-STD compliance. A failed subtest is a layout problem to fix or accept. A warning stays in the report and does not fail the run.
 
 Use `pcbcraft tests`. The MCP tools are `tests_run` and `tests_single_run`. Pass `cwd`, the absolute project directory. `pcbcraft tests init type EMCValidator emc` writes `tests/pcbcraft/emc.json` and adds `emc` to the `quick` group. `pcbcraft tests run --name emc` runs that file.
@@ -49,6 +51,8 @@ A part is judged by its reference, its footprint name, and its value. The librar
 
 - A TVS or ESD part has `TVS`, `ESD`, `USBLC`, `RCLAMP`, `PRTR`, `SRV05`, or `SP050` in the footprint name, or a value of a known family, such as `USBLC6-2SC6`, `SMBJ24A`, `PESD5V0S1BA`, or `TPD4E05`.
 - A ferrite has `FERRITE`, `BEAD`, or `CHOKE` in the footprint name or the value, an `FB` reference, or a value such as `600R@100MHz`.
+
+How to repair a finding: [emc-design](../pcbcraft/knowledge/emc-design.md), [routing](../pcbcraft/knowledge/routing.md), and [grounding-noise](../pcbcraft/knowledge/grounding-noise.md). Their numbers are design goals and often stricter than the limits here.
 
 ## Subtests
 

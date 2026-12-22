@@ -1,0 +1,117 @@
+# Interfaces
+
+**Read this when** a crystal, reset, I2C, SPI, SD card, UART, CAN, RS-485, or Ethernet is on the board. USB: [usb](usb.md).
+
+**Ask or look up first:** speed, cable length, number of participants, whether the other end has its own supply, and the levels: 1.8, 3.3, or 5 V.
+
+## Any line that leaves the board
+
+At the connector, in this order: clamp → series element (resistor or bead) → controller. Start value for slow inputs: clamp, 100 Ω to 1 kΩ, 1 to 10 nF. Every such line needs it, the supply too. See [emc-design](emc-design.md). Between boards with separate supplies: common ground first, or isolation.
+
+## Crystal
+
+- **Load capacitors:** C1 = C2 = 2 · (CL − C_stray), C_stray 3 to 5 pF. Example: CL 10 pF, stray 4 pF → 12 pF. C0G, 5 %. CL is a property of the *crystal*, given in its order number.
+- **Does it start?** Gain margin = g_m / (4 · R · (2πf)² · (C0 + CL)²) with R as ESR (plus series resistor). **At least 5.** The chip's datasheet gives g_m, or directly the highest ESR and CL. Small crystals have more ESR.
+- Drive level below the limit of the crystal; otherwise a series resistor at the output.
+- 32.768 kHz: very weak drive. ESR below 70 kΩ for many chips, CL 6 to 9 pF usually, clean board, nothing beside it.
+- Radio chips need ±10 ppm or as specified, capacitors tuned on the finished board. Modules have the crystal inside.
+
+**Layout:** within 5 mm of the pins, both tracks short and alike, no vias. Capacitors beside the crystal, ground directly into the plane. Ground plane below stays whole, no other track below or beside. For a radio chip keep a few millimetres between crystal and chip when its guide asks for it.
+
+## Reset and boot
+
+- Defined level: 10 kΩ pull-up and 100 nF to 1 µF at the pin. Never an open reset pin, never a long line to a button without the capacitor at the chip.
+- The RC is only good for supplies that rise fast. With a slow or sagging supply use a supervisor.
+- **Boot pins** (strapping): look up which level is read at reset, and check what the attached circuit does at that moment: LEDs, pull-ups of an I2C bus, a card, a display. No large capacitor at them.
+- Example ESP32-C6: GPIO8, GPIO9, GPIO15, MTMS, MTDI are strapping pins. GPIO9 high starts normally; GPIO9 low with GPIO8 high starts download; both low is not allowed.
+- Automatic reset by the serial adapter: the circuit of the reference board, and buttons in addition.
+
+## I2C
+
+- **Pull-ups once for each bus**, not on each module. R_min = (VDD − 0.4 V) / 3 mA: about 1 kΩ at 3.3 V. R_max = t_r / (0.85 · C_bus).
+
+| Speed | Rise time | R_max at 100 pF | at 200 pF |
+|---|---|---|---|
+| 100 kHz | 1000 ns | 11.8 kΩ | 5.9 kΩ |
+| 400 kHz | 300 ns | 3.5 kΩ | 1.8 kΩ |
+| 1 MHz | 120 ns | 1.4 kΩ | needs a stronger driver |
+
+- Start value: 4.7 kΩ at 100 kHz, 2.2 kΩ at 400 kHz. Bus capacitance: 5 to 10 pF for each device, 1 pF for 10 mm track, 50 to 100 pF for 1 m cable.
+- Pull-up to the lowest voltage of all participants, or a level shifter. Two addresses must not be equal.
+- It is made for one board. For a cable above about 0.5 m: 100 kHz or slower, ground between SDA and SCL, or a buffer or differential driver.
+- A participant without supply can block the bus. Provide a reset or a way to clock the bus free.
+
+## SPI
+
+- **Series resistor of 22 to 33 Ω at the driver** of clock, and at MOSI. MISO: at the *peripheral*.
+- Clock not beside chip-select or analog. Pull-up on each chip select, so that nothing is selected during start.
+- Several devices: pass from one to the next, no star. Above about 20 MHz or 100 mm look at the timing: the way there and back counts.
+- Some devices do not release MISO when unselected.
+- Quad flash: as short as possible, equal within some millimetres, supply capacitor at the flash.
+
+## SD card
+
+- 10 kΩ pull-up on CMD and DAT0 to DAT3, also in SPI or one-bit mode. DAT3 decides the mode at start. Check the pull-ups against boot pins.
+- 22 to 33 Ω in the clock at the controller. Lines 50 Ω, equal within about 1 to 2 mm at high speed, one layer, below 50 mm if possible.
+- Supply: 100 to 200 mA peaks and more, 10 to 22 µF and 100 nF at the socket. A MOSFET for the supply lets a hanging card be restarted.
+- Clamp array at the socket: the user touches the card.
+
+## UART
+
+- **TX to RX.** Mark on the silkscreen from which side it is named.
+- 100 to 470 Ω in series in both lines: protects against feeding an unpowered board and slows edges.
+- 5 V at a 3.3 V input only when the pin tolerates it.
+- For cables above about 1 m: RS-232, RS-485, or CAN.
+
+## CAN
+
+- **120 Ω at both ends of the bus, nowhere else.** For one's own board: switchable by jumper. Better *split*: 2 × 60 Ω with 4.7 nF from the middle to ground.
+- Line, not star. Stubs below 0.3 m at 1 Mbps. Lengths: 40 m at 1 Mbps, 100 m at 500 kbps, 500 m at 100 kbps. Above 100 m: Mbps × m ≤ 50.
+- Clamp for CAN with 24 V working voltage at the connector, common-mode choke prepared and bridged.
+- 3.3 V and 5 V transceivers understand each other. Ground line in the cable. CAN FD needs a transceiver for that speed and shorter stubs.
+- Slope control where the speed permits it.
+
+## RS-485
+
+- Twisted pair, 120 Ω at both ends. **Third wire for ground.** "Two wires are enough" works until the potential between the devices exceeds −7 to +12 V.
+- **Idle level:** when nobody sends, A−B must be above +200 mV. Either a transceiver with fail-safe for *open, shorted, and terminated idle* lines, or bias resistors, once on the bus, about 560 Ω to 5 V and to ground with two 120 Ω terminations.
+- 32 unit loads. Transceivers with 1/8 load permit 256, bias resistors take up to 20 of the 32.
+- Stub: travel time below a tenth of the rise time. 10 ns: 0.2 m; 100 ns: 2 m. **Choose a slow transceiver** when the speed permits it.
+- Length × bits per second below 10⁷ m·bit/s as a careful rule: 100 m at 100 kbps.
+- A and B are named differently by manufacturers. Write + and − on the board.
+- Driver enable with pull-down, so that the bus is free during start. Receiver enable so that RX is not open: pull-up at RX.
+- Clamp made for −7 to +12 V. Between buildings: isolation and surge protection.
+
+## Ethernet
+
+- 100 Ω pairs from chip to transformer, below 50 mm, equal within 1.3 mm for 10/100 and 0.5 mm for Gigabit, 0.8 mm and more between pairs. MII or RGMII lines 50 Ω, below 150 mm, the receive group equal in itself and the transmit group in itself. RGMII needs a clock delay: either in the chip or in the layout, once.
+- Terminations as in the datasheet: many chips have them inside.
+- **Connector with integrated transformer** is the default. With a separate transformer: no copper on any layer below it, and between transformer and connector only the pairs.
+- Chassis area below the connector, at least 0.5 mm from ground on all layers. Metal case: to the case. Plastic case: joined to ground near the connector by 1 nF 2 kV and 1 MΩ, or directly; prepare both.
+- Bob Smith termination (75 Ω with 1 nF 2 kV) for unused pairs and centre taps, when the connector does not contain it.
+- Clamps between chip and transformer. Reset and clock of the PHY, address pins and LED pins are often boot pins.
+- Power over Ethernet: buy the module, or a full reference design including isolation.
+
+## Buttons, encoders, LEDs
+
+- Button: pull-up 10 kΩ, 1 kΩ in series and 100 nF at the controller, clamp when it goes to the outside.
+- LEDs at outputs: total current of the chip and of the port. An LED at a boot pin changes its level.
+
+## Isolation
+
+Digital isolators need a supply on both sides. The gap below is free on all layers. For safety against mains distances and approval of the part count: use the safety standard for the product.
+
+## Check it with pcbcraft
+
+- `io-filtering`, `esd-path`, `clock-routing`, `crosstalk`, `diff-pair-skew` (CAN and RS-485 only warn; Ethernet fails above 50 ps when the net or sheet name has ETH or RJ45).
+- `ParallelPassives` finds two pull-ups or terminations on the same nets. `TimeConstant` for reset. `Divider` for levels.
+- `net_dump` for stubs and lengths. `geometry_get_distance_between` for crystal and chip.
+- `ERCValidator` for open inputs, as far as the symbols have correct pin types.
+- Not measured: start of the crystal, bus timing, boot pin levels.
+
+## Usual mistakes
+
+- Load capacitors chosen equal to CL.
+- Three modules with 4.7 kΩ each, plus the pull-ups of the board.
+- CAN terminated on every board.
+- LED or card at a boot pin: starts only without the card.

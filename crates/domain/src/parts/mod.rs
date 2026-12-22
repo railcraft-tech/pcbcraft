@@ -6,6 +6,9 @@ mod search;
 mod supplier;
 mod units;
 
+/// Symbol fields that hold the LCSC number, the first filled one wins.
+pub const LCSC_FIELDS: [&str; 4] = ["LCSC", "LCSC Part #", "LCSC Part Number", "LCSC Part"];
+
 pub use attributes::{
     add_param, parse_product_attributes, parse_product_attributes_text, AttrError,
     ProductAttributes,

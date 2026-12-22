@@ -97,6 +97,18 @@ fn registry() -> Vec<Tool> {
             run: |cwd, args: geometry::SummaryArgs| geometry::summary(cwd, &args),
         },
         tool! {
+            name: "board_unrouted",
+            description: "What is left to route: every connection KiCad's DRC reports as missing, grouped by net, with both ends (ref, pad, layers, at) and the straight-line distance. Pours count as connections and are refilled first, so this is the ratsnest pcbnew shows. unrouted is the total; 0 means the board is routed. Takes as long as a DRC, several seconds.",
+            input_schema: schema(
+                json!({
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &[],
+            ),
+            run: |cwd, args: geometry::SummaryArgs| geometry::unrouted(cwd, &args),
+        },
+        tool! {
             name: "board_setup",
             description: "Raise KiCad board rules to a JLCPCB, PCBWay, or custom JSON profile, or pass profile show to print the current rules. A write checks the files with kicad-cli and restores them if they do not load.",
             input_schema: schema(
@@ -478,6 +490,47 @@ fn registry() -> Vec<Tool> {
                 &["symbol1", "symbol2"],
             ),
             run: |cwd, args: geometry::DistanceArgs| geometry::run(cwd, GeometryKind::GetDistanceBetween(args)),
+        },
+        tool! {
+            name: "geometry_check",
+            description: "May I put this here? Checks a via or a track that is not on the board yet, for its net, against copper, holes, keepouts, the board edge, and the board minimums. ok is the answer; violations names each rule broken, the other object, gapMm, requiredMm, and at. connects lists same-net copper it would touch. Pours of other nets are refilled around new copper, so they are listed under cutsPours and do not count against it. Sizes left out come from the net class. customRules true means the project has .kicad_dru rules, which only a DRC checks. Millimetres in board coordinates, Y downward.",
+            input_schema: schema(
+                json!({
+                    "net": {"type": "string", "description": "Net the new copper belongs to, for example GND."},
+                    "via": {"type": "string", "description": "Centre of a new through via, as \"X,Y\". Give via or track."},
+                    "track": {"type": "array", "items": {"type": "string"}, "description": "Corners of a new track in order, each \"X,Y\", at least two, for example [\"10,20\", \"15,20\", \"15,25\"]. Needs layer."},
+                    "layer": {"type": "string", "description": "Copper layer of the track, for example F.Cu."},
+                    "width": {"type": "number", "description": "Track width in millimetres. Defaults to the net class."},
+                    "diameter": {"type": "number", "description": "Via diameter in millimetres. Defaults to the net class."},
+                    "drill": {"type": "number", "description": "Via drill in millimetres. Defaults to the net class."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &["net"],
+            ),
+            run: |cwd, args: geometry::CheckArgs| geometry::run(cwd, GeometryKind::Check(args)),
+        },
+        tool! {
+            name: "geometry_find_free",
+            description: "The nearest places to a point where a via of a net, or a part of a given size, fits. For a via (net) every rule of geometry_check holds there. For a part (size) its courtyard clears the courtyards, pads, holes, and keepouts of that face and stays inside the board; tracks and vias under it are not counted, since they can be routed again. free is sorted by distance and empty when nothing fits within radius. Millimetres in board coordinates, Y downward.",
+            input_schema: schema(
+                json!({
+                    "near": {"type": "string", "description": "Where to look around, as \"X,Y\"."},
+                    "net": {"type": "string", "description": "Look for a via of this net. Give net or size."},
+                    "diameter": {"type": "number", "description": "Via diameter in millimetres. Defaults to the net class."},
+                    "drill": {"type": "number", "description": "Via drill in millimetres. Defaults to the net class."},
+                    "size": {"type": "string", "description": "Courtyard of the part as it lies on the board, WIDTHxHEIGHT in millimetres, for example 2.4x1.2."},
+                    "side": {"type": "string", "enum": ["front", "back"], "description": "Face of the part. Defaults to front."},
+                    "ignore": {"type": "array", "items": {"type": "string"}, "description": "Parts that do not count, for example the one being moved, [\"C6\"]."},
+                    "radius": {"type": "number", "description": "How far from the point to look, in millimetres. Defaults to 5."},
+                    "step": {"type": "number", "description": "Distance between tried places, in millimetres. Defaults to 0.1."},
+                    "count": {"type": "integer", "description": "Places returned at most. Defaults to 5."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &["near"],
+            ),
+            run: |cwd, args: geometry::FindFreeArgs| geometry::run(cwd, GeometryKind::FindFree(args)),
         },
         tool! {
             name: "script_run",

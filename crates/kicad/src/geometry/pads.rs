@@ -65,6 +65,14 @@ fn shape_offset(expr: &SExpr) -> Point {
         .unwrap_or(Point::new(0.0, 0.0))
 }
 
+/// A non-plated pad no larger than its hole is only a hole: KiCad writes a
+/// size for it, but the drill leaves no copper.
+fn drill_takes_the_pad(expr: &SExpr) -> bool {
+    let (width, height) = size_of(expr).unwrap_or((0.0, 0.0));
+    Drill::read(expr)
+        .is_some_and(|drill| width <= drill.width + 1e-6 && height <= drill.height + 1e-6)
+}
+
 pub(super) fn pad_shapes(
     expr: &SExpr,
     place: &Place,
@@ -85,7 +93,10 @@ pub(super) fn pad_shapes(
     let copper_outlines = placed_copper(expr, place, &who)?;
     let mut shapes = Vec::new();
     let net = net_of(expr, nets);
-    let layers = listed_copper(&layer_tokens(expr), copper);
+    let mut layers = listed_copper(&layer_tokens(expr), copper);
+    if form == Some(PadForm::NonPlated) && drill_takes_the_pad(expr) {
+        layers.clear();
+    }
     let expansion = child_number(expr, "solder_mask_margin").unwrap_or(board_mask_expansion);
     for placed in copper_outlines {
         for layer in &layers {

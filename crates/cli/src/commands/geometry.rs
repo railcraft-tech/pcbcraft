@@ -6,10 +6,14 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use pcbcraft_application::geometry::{
-    board_summary, distance_between, distance_json, dump_json, dump_view, find_symbol,
-    occupied_json, render_distance, DistanceOptions, DumpOptions, OccupiedOptions,
+    board_summary, check_json, distance_between, distance_json, dump_json, dump_view, find_symbol,
+    free_json, occupied_json, parse_point, render_distance, unrouted_json, Candidate,
+    DistanceOptions, DumpOptions, Fit, FreeOptions, OccupiedOptions,
 };
-use pcbcraft_domain::geometry::{parse_millimetres, parse_window, GeometryError, Point};
+use pcbcraft_application::ports::Fabrication;
+use pcbcraft_domain::geometry::{
+    parse_millimetres, parse_window, ClearanceRules, GeometryError, Point,
+};
 use pcbcraft_kicad::geometry::{load_cached, read_clearance_rules};
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_render::{geometry_png, PICTURE_MARGIN_MM};
@@ -31,6 +35,10 @@ pub enum GeometryKind {
     FindSymbol(FindSymbolArgs),
     /// Distance between two footprints, and what sits around each of them.
     GetDistanceBetween(DistanceArgs),
+    /// Whether a via or a track that is not on the board yet can go there.
+    Check(CheckArgs),
+    /// The nearest places to a point where a via or a part fits.
+    FindFree(FindFreeArgs),
 }
 
 fn default_precision() -> f64 {
@@ -177,6 +185,192 @@ pub struct DistanceArgs {
 
 #[derive(Args, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct CheckArgs {
+    /// Net the new copper belongs to, for example GND.
+    #[arg(long)]
+    net: String,
+    /// Centre of a new via, `X,Y` in board millimetres.
+    #[arg(long, allow_hyphen_values = true, conflicts_with = "track")]
+    #[serde(default)]
+    via: Option<String>,
+    /// A corner of a new track, `X,Y` in board millimetres. Repeat it for
+    /// every corner, at least twice. Needs `--layer`.
+    #[arg(long, allow_hyphen_values = true)]
+    #[serde(default)]
+    track: Vec<String>,
+    /// Copper layer of the track, for example F.Cu.
+    #[arg(long)]
+    #[serde(default)]
+    layer: Option<String>,
+    /// Track width in millimetres. Defaults to the net class.
+    #[arg(long)]
+    #[serde(default)]
+    width: Option<f64>,
+    /// Via diameter in millimetres. Defaults to the net class.
+    #[arg(long)]
+    #[serde(default)]
+    diameter: Option<f64>,
+    /// Via drill in millimetres. Defaults to the net class.
+    #[arg(long)]
+    #[serde(default)]
+    drill: Option<f64>,
+    #[arg(long)]
+    #[serde(default)]
+    board: Option<PathBuf>,
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    #[serde(default)]
+    input: Option<PathBuf>,
+}
+
+fn default_radius() -> f64 {
+    5.0
+}
+
+fn default_step() -> f64 {
+    0.1
+}
+
+fn default_count() -> usize {
+    5
+}
+
+fn front() -> String {
+    "front".into()
+}
+
+#[derive(Args, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FindFreeArgs {
+    /// Where to look around, `X,Y` in board millimetres.
+    #[arg(long, allow_hyphen_values = true)]
+    near: String,
+    /// Look for a via of this net.
+    #[arg(long, conflicts_with = "size")]
+    #[serde(default)]
+    net: Option<String>,
+    /// Via diameter in millimetres. Defaults to the net class.
+    #[arg(long)]
+    #[serde(default)]
+    diameter: Option<f64>,
+    /// Via drill in millimetres. Defaults to the net class.
+    #[arg(long)]
+    #[serde(default)]
+    drill: Option<f64>,
+    /// Look for a part whose courtyard is `WIDTHxHEIGHT` millimetres, as it
+    /// lies on the board.
+    #[arg(long)]
+    #[serde(default)]
+    size: Option<String>,
+    /// Face of the part: `front` or `back`.
+    #[arg(long, default_value = "front")]
+    #[serde(default = "front")]
+    side: String,
+    /// Comma-separated parts that do not count, such as the one being moved.
+    #[arg(long, value_delimiter = ',')]
+    #[serde(default)]
+    ignore: Vec<String>,
+    /// How far from the point to look, in millimetres.
+    #[arg(long, default_value_t = 5.0)]
+    #[serde(default = "default_radius")]
+    radius: f64,
+    /// Distance between tried places, in millimetres.
+    #[arg(long, default_value_t = 0.1)]
+    #[serde(default = "default_step")]
+    step: f64,
+    /// Places returned at most.
+    #[arg(long, default_value_t = 5)]
+    #[serde(default = "default_count")]
+    count: usize,
+    #[arg(long)]
+    #[serde(default)]
+    board: Option<PathBuf>,
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    #[serde(default)]
+    input: Option<PathBuf>,
+}
+
+fn candidate(args: &CheckArgs) -> Result<Candidate> {
+    match (&args.via, args.track.as_slice()) {
+        (Some(at), []) => {
+            if args.layer.is_some() || args.width.is_some() {
+                bail!("layer and width are for a track; a via goes through every layer");
+            }
+            Ok(Candidate::Via {
+                at: parse_point(at)?,
+                diameter: args.diameter,
+                drill: args.drill,
+            })
+        }
+        (None, [_, ..]) => {
+            if args.diameter.is_some() || args.drill.is_some() {
+                bail!("diameter and drill are for a via");
+            }
+            let points = args
+                .track
+                .iter()
+                .map(|text| parse_point(text))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Candidate::Track {
+                points,
+                layer: args.layer.clone().context("a track needs layer")?,
+                width: args.width,
+            })
+        }
+        _ => bail!("give either via (one X,Y) or track (two or more X,Y)"),
+    }
+}
+
+fn fit(args: &FindFreeArgs) -> Result<Fit> {
+    match (&args.net, &args.size) {
+        (Some(net), None) => Ok(Fit::Via {
+            net: net.clone(),
+            diameter: args.diameter,
+            drill: args.drill,
+        }),
+        (None, Some(size)) => {
+            let sides = size
+                .split_once(['x', 'X'])
+                .and_then(|(width, height)| {
+                    Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+                })
+                .with_context(|| format!("size '{size}' is not WIDTHxHEIGHT in millimetres"))?;
+            let back = match args.side.as_str() {
+                "front" => false,
+                "back" => true,
+                other => bail!("side must be front or back, not '{other}'"),
+            };
+            Ok(Fit::Part {
+                width: sides.0,
+                height: sides.1,
+                back,
+                ignore: args.ignore.clone(),
+            })
+        }
+        _ => bail!("give either net (to place a via) or size (to place a part)"),
+    }
+}
+
+/// Custom rules can ask for more than the net classes; only KiCad reads them.
+fn has_custom_rules(board: &Path) -> bool {
+    fs::read_to_string(board.with_extension("kicad_dru")).is_ok_and(|text| text.contains("(rule"))
+}
+
+/// `board unrouted`: what KiCad still reports as not connected.
+pub fn unrouted(cwd: &Path, args: &SummaryArgs) -> Outcome {
+    Outcome::from_result((|| {
+        let project = resolve_in(cwd, args.input.as_deref(), None, args.board.as_deref())?;
+        let board = project.board.context("project has no board")?;
+        require_file(&board, "board")?;
+        let text = fs::read_to_string(&board)
+            .with_context(|| format!("cannot read {}", board.display()))?;
+        let items = pcbcraft_kicad::geometry::board_items(&text)?;
+        let violations = pcbcraft_kicad::KiCad::from_env().drc(&board)?;
+        Outcome::json(unrouted_json(&violations, &items))
+    })())
+}
+
+#[derive(Args, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SummaryArgs {
     #[arg(long)]
     #[serde(default)]
@@ -260,6 +454,28 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<Outcome> {
             let board = load(cwd, &args.input, args.board.as_deref())?;
             let value =
                 find_symbol(&board, &args.reference, args.outlines).map_err(anyhow_geometry)?;
+            Outcome::json(value)
+        }
+        GeometryKind::Check(args) => {
+            let candidate = candidate(&args)?;
+            let (board, rules, path) = load_with_rules(cwd, &args.input, args.board.as_deref())?;
+            let mut value =
+                check_json(&board, &rules, &args.net, &candidate).map_err(anyhow_geometry)?;
+            value["customRules"] = serde_json::json!(has_custom_rules(&path));
+            Outcome::json(value)
+        }
+        GeometryKind::FindFree(args) => {
+            let fit = fit(&args)?;
+            let near = parse_point(&args.near)?;
+            let (board, rules, path) = load_with_rules(cwd, &args.input, args.board.as_deref())?;
+            let options = FreeOptions {
+                radius: args.radius,
+                step: args.step,
+                count: args.count,
+            };
+            let mut value =
+                free_json(&board, &rules, near, &fit, &options).map_err(anyhow_geometry)?;
+            value["customRules"] = serde_json::json!(has_custom_rules(&path));
             Outcome::json(value)
         }
         GeometryKind::GetDistanceBetween(args) => {
@@ -395,6 +611,19 @@ fn load_named(
     std::sync::Arc<pcbcraft_domain::geometry::BoardGeometry>,
     PathBuf,
 )> {
+    load_with_rules(cwd, input, board).map(|(geometry, _, path)| (geometry, path))
+}
+
+/// Same as [`load_named`], and also the clearance rules of the project.
+fn load_with_rules(
+    cwd: &Path,
+    input: &Option<PathBuf>,
+    board: Option<&Path>,
+) -> Result<(
+    std::sync::Arc<pcbcraft_domain::geometry::BoardGeometry>,
+    ClearanceRules,
+    PathBuf,
+)> {
     let project = resolve_in(cwd, input.as_deref(), None, board)?;
     let board_path = project.board.clone().context("project has no board")?;
     require_file(&board_path, "board")?;
@@ -403,7 +632,7 @@ fn load_named(
         fs::read_to_string(&pro).with_context(|| format!("cannot read {}", pro.display()))?;
     let rules = read_clearance_rules(&rules_text)?;
     let geometry = load_cached(&project.cache_dir(), &board_path, &rules)?;
-    Ok((geometry, board_path))
+    Ok((geometry, rules, board_path))
 }
 
 fn project_file(project: &pcbcraft_domain::project::Project, board: &Path) -> Result<PathBuf> {

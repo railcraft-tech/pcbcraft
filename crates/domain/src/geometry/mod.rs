@@ -4,7 +4,7 @@
 mod clearance;
 mod frame;
 mod offset;
-pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern};
+pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
 use offset::offset_path;
 mod routing;
 mod separation;
@@ -1367,19 +1367,22 @@ mod tests {
             classes: vec![
                 NetClass {
                     name: "Default".into(),
-                    clearance: 0.2,
+                    clearance: Some(0.2),
                     priority: 100,
+                    ..Default::default()
                 },
                 NetClass {
                     name: "Power".into(),
-                    clearance: 0.3,
+                    clearance: Some(0.3),
                     priority: 2,
+                    ..Default::default()
                 },
             ],
             patterns: vec![NetPattern {
                 class_name: "Power".into(),
                 pattern: "/VB*".into(),
             }],
+            ..Default::default()
         }
     }
 
@@ -1401,24 +1404,29 @@ mod tests {
             classes: vec![
                 NetClass {
                     name: "Default".into(),
-                    clearance: 0.2,
+                    clearance: Some(0.2),
                     priority: 100,
+                    ..Default::default()
                 },
                 NetClass {
                     name: "Fast".into(),
-                    clearance: 0.4,
+                    clearance: Some(0.4),
                     priority: 1,
+                    ..Default::default()
                 },
             ],
             patterns: vec![NetPattern {
                 class_name: "Fast".into(),
                 pattern: "/D?".into(),
             }],
+            ..Default::default()
         };
         assert!((one_digit.for_net(Some("/D0")) - 0.4).abs() < 1e-9);
         assert!((one_digit.for_net(Some("/D7")) - 0.4).abs() < 1e-9);
-        // Exactly one character: neither none of them nor two.
-        assert!((one_digit.for_net(Some("/D")) - 0.2).abs() < 1e-9);
+        // As a wildcard, `?` is exactly one character, so not two.
+        // KiCad 10 also reads the pattern as a regular expression, so `/D?`
+        // takes `/D` as well.
+        assert!((one_digit.for_net(Some("/D")) - 0.4).abs() < 1e-9);
         assert!((one_digit.for_net(Some("/D12")) - 0.2).abs() < 1e-9);
         // A star still spans a run: `rules()` carries the pattern `/VB*`.
         assert!((rules().for_net(Some("/VBUS")) - 0.3).abs() < 1e-9);

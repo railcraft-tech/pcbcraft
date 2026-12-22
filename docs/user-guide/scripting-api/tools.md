@@ -23,6 +23,10 @@ picture
 
 Returns data: the board `outline`, `copperLayers`, every footprint under `footprints` (`ref`, `value`, `footprint`, `side`, `at`, `rotation`, `courtyard`, `pads`), every net under `nets` (`name`, `pads`, `copper`), and `board`, `savedSecondsAgo`, and `openInKicad`. See [geometry.md](../geometry.md#what-is-on-the-board).
 
+## board_unrouted
+
+Returns data: `unrouted`, the number of missing connections, and `nets`, each with `net` and its `missing` pairs (`from`, `to`, `distanceMm`). It runs a KiCad DRC, so call it once per script. See [geometry.md](../geometry.md#what-is-left-to-route).
+
 ## board_setup
 
 Returns text: the rules written, or with `profile: "show"` the current rules. See [board-setup.md](../board-setup.md).
@@ -122,6 +126,14 @@ Returns data: whether the point is blocked, and how far the free space reaches i
 ## geometry_find_symbol
 
 Returns data: where one footprint sits (`at`, `rotation`, `side`, `courtyard`, `window`) and its `pads` table. With `outlines: true`, also its shapes under `layers`, in the same form as `geometry_dump`. See [geometry.md](../geometry.md#finding-a-symbol).
+
+## geometry_check
+
+Returns data: `ok`, `violations`, `connects`, `cutsPours`, and the sizes used under `candidate`. See [geometry.md](../geometry.md#may-i-put-this-here).
+
+## geometry_find_free
+
+Returns data: `free`, the places that fit, nearest first, each with `at` and `distanceMm`. See [geometry.md](../geometry.md#may-i-put-this-here).
 
 ## geometry_get_distance_between
 

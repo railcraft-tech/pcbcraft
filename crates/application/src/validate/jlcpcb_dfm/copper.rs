@@ -264,6 +264,12 @@ pub(super) fn copper_edge_line(
             }
         }
     }
+    if outer.is_none() {
+        let missing = Band::fail("", CONTACT);
+        sites.extend(missing.site(0.0, || {
+            "Edge.Cuts has no closed outline, so nothing was measured to the board edge".into()
+        }));
+    }
     line_from_sites("copper-to-edge", sites)
 }
 

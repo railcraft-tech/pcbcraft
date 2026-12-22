@@ -833,10 +833,12 @@ mod tests {
             min_copper_edge_clearance: 0.0,
             classes: vec![NetClass {
                 name: "Default".into(),
-                clearance: 0.0,
+                clearance: Some(0.0),
                 priority: 1,
+                ..Default::default()
             }],
             patterns: Vec::new(),
+            ..Default::default()
         }
     }
 

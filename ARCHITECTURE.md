@@ -55,6 +55,12 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 - Exit codes: 0 means success, 1 means a failure (for example a failed test or a command error), and 2 means a schema or setup error.
 - A relative path is resolved from the current directory. Over MCP it is resolved from the `cwd` argument, which is required and must be absolute. The server never changes its own directory.
 
+## Questions about copper that is not there yet
+
+- `application::geometry::check` measures a `Candidate` (a via or a track of a net) against the board shapes with the project's `ClearanceRules`. `free` repeats it over a grid. Pours of other nets do not block: KiCad refills them.
+- `ClearanceRules::net_rule` resolves a net to its classes as KiCad does: assignments and patterns (wildcard or anchored regular expression), lower priority number first, each class filling what the ones before it leave out, `Default` last. `.kicad_dru` rules are not read; the replies say when there are any.
+- `board unrouted` takes the missing connections from KiCad's DRC and names their ends with `kicad::geometry::board_items`, a map from uuid to pad, track, via, or zone.
+
 ## Pictures of the board
 
 `domain::geometry::PixelFrame` maps board millimetres to the pixels of an image. It holds the origin, the pixels per millimetre, the size, and `mirror_x` for back views. Every board picture carries one: `File` artifacts have `frame: Option<PixelFrame>`.

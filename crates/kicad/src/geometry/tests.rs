@@ -47,10 +47,12 @@ fn loaded() -> BoardGeometry {
             min_copper_edge_clearance: 0.5,
             classes: vec![pcbcraft_domain::geometry::NetClass {
                 name: "Default".into(),
-                clearance: 0.15,
+                clearance: Some(0.15),
                 priority: 100,
+                ..Default::default()
             }],
             patterns: Vec::new(),
+            ..Default::default()
         },
     );
     board
@@ -143,6 +145,7 @@ fn parsed(text: &str, edge: f64) -> BoardGeometry {
             min_copper_edge_clearance: edge,
             classes: Vec::new(),
             patterns: Vec::new(),
+            ..Default::default()
         },
     );
     board
@@ -328,19 +331,22 @@ fn a_pad_resolves_its_net_name_and_netclass_clearance() {
             classes: vec![
                 pcbcraft_domain::geometry::NetClass {
                     name: "Default".into(),
-                    clearance: 0.2,
+                    clearance: Some(0.2),
                     priority: 100,
+                    ..Default::default()
                 },
                 pcbcraft_domain::geometry::NetClass {
                     name: "Power".into(),
-                    clearance: 0.5,
+                    clearance: Some(0.5),
                     priority: 1,
+                    ..Default::default()
                 },
             ],
             patterns: vec![pcbcraft_domain::geometry::NetPattern {
                 class_name: "Power".into(),
                 pattern: "/VB*".into(),
             }],
+            ..Default::default()
         },
     );
     let named = |source: Source, pad: &str| {
@@ -698,4 +704,22 @@ fn a_bezier_is_drawn_as_lines_on_silk_and_closes_an_outline() {
     // Inside the bulge of the curve, and well outside it.
     assert!(!blocked(&board, 25.0, 10.0));
     assert!(blocked(&board, 29.0, 10.0));
+}
+
+#[test]
+fn a_non_plated_pad_has_copper_only_beyond_its_hole() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+          (footprint "H" (layer "F.Cu") (at 10 10) (property "Reference" "H1" (at 0 0) (layer "F.SilkS"))
+            (pad "" np_thru_hole circle (at 0 0) (size 3 3) (drill 3) (layers "*.Cu" "*.Mask")))
+          (footprint "H" (layer "F.Cu") (at 30 10) (property "Reference" "H2" (at 0 0) (layer "F.SilkS"))
+            (pad "" np_thru_hole circle (at 0 0) (size 5 5) (drill 3) (layers "*.Cu" "*.Mask"))))"#,
+        0.5,
+    );
+    let copper: Vec<_> = of(&board, Source::Pad)
+        .iter()
+        .map(|shape| shape.reference.clone().unwrap())
+        .collect();
+    assert_eq!(copper, ["H2", "H2"]);
+    assert_eq!(of(&board, Source::Hole).len(), 2);
 }

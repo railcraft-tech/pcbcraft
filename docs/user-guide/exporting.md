@@ -14,9 +14,9 @@ pcbcraft export pos board.kicad_pro
 pcbcraft export cpl board.kicad_pro --local corrections.yaml
 ```
 
-`bom` is the JLCPCB bill (`Designator`, `Comment`, `Footprint`, `LCSC Part #`). A comment that contains a comma is replaced with the footprint name.
+`bom` is the JLCPCB bill (`Designator`, `Comment`, `Footprint`, `LCSC Part #`). A comment that contains a comma is replaced with the footprint name. The LCSC number is read from the symbol field `LCSC`, `LCSC Part #`, `LCSC Part Number`, or `LCSC Part`, the first one that is filled. Parts with none are named in a note.
 
-`pos` is the raw KiCad position file. `cpl` is the five-column file JLCPCB wants (`Designator`, `Mid X`, `Mid Y`, `Layer`, `Rotation`). It applies the rotation database, then `corrections.yaml`, which wins. Pass the project, or a fresh position file. A second run on an already corrected CPL mirrors the bottom again. `--dry-run` prints the moves and writes nothing.
+`pos` is the raw KiCad position file, measured from the drill/place origin when the board plots its gerbers from there, so the two line up. A part that is in only one of the BOM and the CPL is a warning. `cpl` is the five-column file JLCPCB wants (`Designator`, `Mid X`, `Mid Y`, `Layer`, `Rotation`). It applies the rotation database, then `corrections.yaml`, which wins. Pass the project, or a fresh position file. A second run on an already corrected CPL mirrors the bottom again. `--dry-run` prints the moves and writes nothing.
 
 Defaults: `board-bom.csv`, `board-pos.csv`, `board-cpl.csv`.
 

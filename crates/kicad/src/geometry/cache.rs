@@ -171,7 +171,7 @@ fn temp_beside(path: &Path) -> PathBuf {
 /// 4: pads resolve their net through the board's net table, so every cache
 /// written before that holds net numbers and the wrong netclass clearance.
 /// 5: rotated rectangles, multi-layer keepouts, drill offsets and other parser fixes.
-const CACHE_VERSION: u32 = 6;
+const CACHE_VERSION: u32 = 7;
 
 fn rules_digest(rules: &ClearanceRules) -> String {
     let mut hasher = Sha256::new();
@@ -208,10 +208,12 @@ mod tests {
             min_copper_edge_clearance: 0.5,
             classes: vec![pcbcraft_domain::geometry::NetClass {
                 name: "Default".into(),
-                clearance: 0.15,
+                clearance: Some(0.15),
                 priority: 1,
+                ..Default::default()
             }],
             patterns: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -274,7 +276,7 @@ mod tests {
         let cache = dir.join(".pcbcraft");
         let first = load_from_disk(&cache, &board, &rules()).unwrap();
         let mut wider = rules();
-        wider.classes[0].clearance = 1.0;
+        wider.classes[0].clearance = Some(1.0);
         let second = load_from_disk(&cache, &board, &wider).unwrap();
         assert_ne!(first, second);
         let cache_path = cache.join("geometry").join("b.kicad_pcb.bin");
@@ -305,7 +307,7 @@ mod tests {
 
         // Other rules change the stamp line, so the hash decides again.
         let mut wider = rules();
-        wider.classes[0].clearance = 1.0;
+        wider.classes[0].clearance = Some(1.0);
         assert_ne!(load_from_disk(&cache, &board, &wider).unwrap(), first);
 
         let shared = load_cached(&cache, &board, &rules()).unwrap();

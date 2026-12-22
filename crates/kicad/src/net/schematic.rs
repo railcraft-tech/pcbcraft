@@ -1,5 +1,6 @@
 use anyhow::Result;
 use pcbcraft_domain::net::Component;
+use pcbcraft_domain::parts::LCSC_FIELDS;
 
 use super::sexp::{atom_at, children, head, parse, SExpr};
 
@@ -99,7 +100,7 @@ fn component_from(expr: &SExpr, project: &str) -> Vec<Component> {
             value: prop(&props, &["Value"]).unwrap_or_default(),
             footprint: prop(&props, &["Footprint"]).unwrap_or_default(),
             description: prop(&props, &["Description", "Datasheet"]).unwrap_or_default(),
-            lcsc: prop(&props, &["LCSC", "LCSC Part #", "LCSC Part Number"]),
+            lcsc: prop(&props, &LCSC_FIELDS),
             pcbway: prop(&props, &["PCBWay", "PCBWay Part #", "PCBWay Part Number"]),
             dnp,
             in_bom,

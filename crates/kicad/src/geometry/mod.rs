@@ -4,12 +4,14 @@ mod binary;
 mod cache;
 mod edges;
 mod graphics;
+mod items;
 mod outline;
 mod pads;
 mod tracks;
 mod zones;
 
 pub use cache::{cache_name, load_cached};
+pub use items::board_items;
 
 use std::collections::HashMap;
 
@@ -121,12 +123,13 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
             let Some(name) = class.get("name").and_then(Value::as_str) else {
                 continue;
             };
+            let length = |key: &str| class.get(key).and_then(Value::as_f64);
             classes.push(pcbcraft_domain::geometry::NetClass {
                 name: name.to_string(),
-                clearance: class
-                    .get("clearance")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(min_clearance),
+                clearance: length("clearance"),
+                track_width: length("track_width"),
+                via_diameter: length("via_diameter"),
+                via_drill: length("via_drill"),
                 priority: class.get("priority").and_then(Value::as_i64).unwrap_or(0),
             });
         }
@@ -149,8 +152,33 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
             });
         }
     }
+    // A net can be assigned to one class (older files) or to a list of them.
+    let mut assignments = Vec::new();
+    if let Some(map) = value
+        .pointer("/net_settings/netclass_assignments")
+        .and_then(Value::as_object)
+    {
+        for (net, classes) in map {
+            let names = match classes {
+                Value::Array(names) => names.iter().filter_map(Value::as_str).collect(),
+                Value::String(name) => vec![name.as_str()],
+                _ => Vec::new(),
+            };
+            assignments.extend(
+                names
+                    .into_iter()
+                    .map(|name| (net.clone(), name.to_string())),
+            );
+        }
+    }
     Ok(ClearanceRules {
         min_clearance,
+        min_hole_to_hole: number("min_hole_to_hole", 0.0),
+        min_track_width: number("min_track_width", 0.0),
+        min_via_diameter: number("min_via_diameter", 0.0),
+        min_via_drill: number("min_through_hole_diameter", 0.0),
+        min_via_annular_width: number("min_via_annular_width", 0.0),
+        assignments,
         min_hole_clearance: number("min_hole_clearance", min_clearance),
         min_copper_edge_clearance: number("min_copper_edge_clearance", min_clearance),
         classes,

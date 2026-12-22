@@ -449,6 +449,23 @@ fn pad_table(shapes: &[&Shape]) -> Vec<Value> {
         .collect()
 }
 
+/// `value` with the layer, kind, part, pad and net of `shape`.
+pub(crate) fn described(mut value: Value, shape: &Shape) -> Value {
+    let object = value.as_object_mut().expect("object");
+    object.insert("layer".into(), json!(shape.layer));
+    object.insert("source".into(), json!(shape.source.as_str()));
+    if let Some(reference) = &shape.reference {
+        object.insert("ref".into(), json!(reference));
+    }
+    if let Some(pad) = &shape.pad {
+        object.insert("pad".into(), json!(pad));
+    }
+    if let Some(net) = &shape.net {
+        object.insert("net".into(), json!(net));
+    }
+    value
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -586,10 +603,12 @@ mod tests {
                 min_copper_edge_clearance: 0.5,
                 classes: vec![NetClass {
                     name: "Default".into(),
-                    clearance: 0.15,
+                    clearance: Some(0.15),
                     priority: 1,
+                    ..Default::default()
                 }],
                 patterns: Vec::new(),
+                ..Default::default()
             },
         );
         board

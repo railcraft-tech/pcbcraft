@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use pcbcraft_domain::net::{copper_net, Component, NetGraph, Pin};
 use rusqlite::{params, Connection as Sql, OptionalExtension};
 
-const PARSER_VERSION: &str = "4";
+const PARSER_VERSION: &str = "5";
 
 pub struct NetCache {
     sql: Sql,

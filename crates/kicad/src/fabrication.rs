@@ -8,15 +8,12 @@ use pcbcraft_application::ports::{BoardSource, Fabrication, NetGraphSource};
 use crate::memo::Memo;
 use pcbcraft_domain::drawing::Side;
 use pcbcraft_domain::net::NetGraph;
+use pcbcraft_domain::parts::LCSC_FIELDS;
 use pcbcraft_domain::validate::Violation;
 
 use crate::command::KiCadCli;
 use crate::erc::parse_report;
 use crate::scratch::ScratchDir;
-
-/// Value is part of the key: parts sharing a footprint but no LCSC number
-/// would otherwise merge into one row with a comma-joined value.
-const BOM_GROUP_BY: &str = "Footprint,Value,LCSC Part #";
 
 pub struct KiCad {
     pub cli: KiCadCli,
@@ -64,6 +61,10 @@ impl KiCad {
 }
 
 /// Whether the board's saved plot settings place output at the auxiliary origin.
+fn plots_from_aux_origin(board: &Path) -> bool {
+    std::fs::read_to_string(board).is_ok_and(|text| uses_aux_origin(&text))
+}
+
 fn uses_aux_origin(board: &str) -> bool {
     let Ok(expr) = crate::net::parse_sexp(board) else {
         return false;
@@ -124,6 +125,9 @@ impl NetGraphSource for KiCad {
 
 impl Fabrication for KiCad {
     fn export_bom(&self, schematic: &Path, output: &Path) -> Result<()> {
+        // Projects name the LCSC field differently, so every known name is
+        // exported and `jlcpcb_bom` keeps the filled one.
+        let numbers = LCSC_FIELDS.join(",");
         self.cli.run_to_file(&[
             "sch".into(),
             "export".into(),
@@ -132,11 +136,13 @@ impl Fabrication for KiCad {
             output.display().to_string(),
             "--exclude-dnp".into(),
             "--fields".into(),
-            "Reference,Value,Footprint,LCSC Part #".into(),
+            format!("Reference,Value,Footprint,{numbers}"),
             "--labels".into(),
-            "Designator,Comment,Footprint,LCSC Part #".into(),
+            format!("Designator,Comment,Footprint,{numbers}"),
             "--group-by".into(),
-            BOM_GROUP_BY.into(),
+            // Value is part of the key: parts sharing a footprint but no LCSC
+            // number would otherwise merge into one row with a comma-joined value.
+            format!("Footprint,Value,{numbers}"),
             "--ref-delimiter".into(),
             ",".into(),
             "--ref-range-delimiter".into(),
@@ -146,7 +152,7 @@ impl Fabrication for KiCad {
     }
 
     fn export_pos(&self, board: &Path, output: &Path) -> Result<()> {
-        self.cli.run_to_file(&[
+        let mut args: Vec<String> = vec![
             "pcb".into(),
             "export".into(),
             "pos".into(),
@@ -159,8 +165,13 @@ impl Fabrication for KiCad {
             "--side".into(),
             "both".into(),
             "--exclude-dnp".into(),
-            board.display().to_string(),
-        ])
+        ];
+        // Placements must be measured from the same origin as the gerbers.
+        if plots_from_aux_origin(board) {
+            args.push("--use-drill-file-origin".into());
+        }
+        args.push(board.display().to_string());
+        self.cli.run_to_file(&args)
     }
 
     fn export_gerbers(&self, board: &Path, output_dir: &Path) -> Result<()> {
@@ -178,9 +189,10 @@ impl Fabrication for KiCad {
 
     fn export_drill_split(&self, board: &Path, output_dir: &Path) -> Result<()> {
         // The gerbers follow the board's plot settings, so the drills must use the same origin.
-        let origin = match std::fs::read_to_string(board) {
-            Ok(text) if uses_aux_origin(&text) => "plot",
-            _ => "absolute",
+        let origin = if plots_from_aux_origin(board) {
+            "plot"
+        } else {
+            "absolute"
         };
         self.cli.run_to_file(&[
             "pcb".into(),
@@ -383,7 +395,7 @@ mod tests {
         let args = recorded(&log);
         assert_eq!(
             value_after(&args, "--group-by").as_deref(),
-            Some("Footprint,Value,LCSC Part #")
+            Some("Footprint,Value,LCSC,LCSC Part #,LCSC Part Number,LCSC Part")
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -435,6 +447,25 @@ mod tests {
             value_after(&args, "--drill-origin").as_deref(),
             Some("plot")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn positions_follow_the_gerbers_onto_the_aux_origin() {
+        let (kicad, dir, log) = recording_cli("pos-aux");
+        let board = dir.join("radio.kicad_pcb");
+        for (flag, expected) in [("yes", true), ("no", false)] {
+            std::fs::write(
+                &board,
+                format!("(kicad_pcb (setup (pcbplotparams (useauxorigin {flag}))))"),
+            )
+            .unwrap();
+            kicad.export_pos(&board, &dir.join("pos.csv")).unwrap();
+            assert_eq!(
+                recorded(&log).contains(&"--use-drill-file-origin".to_string()),
+                expected
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

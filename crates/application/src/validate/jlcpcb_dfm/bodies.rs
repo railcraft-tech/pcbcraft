@@ -35,8 +35,9 @@ pub(super) fn body_edge_line(board: &BoardGeometry, spec: &Spec) -> Line {
         let gaps = [
             ("left", body.bounds.x_min - board_box.x_min),
             ("right", board_box.x_max - body.bounds.x_max),
-            ("bottom", body.bounds.y_min - board_box.y_min),
-            ("top", board_box.y_max - body.bounds.y_max),
+            // Y grows downward: the smallest Y is the top edge in pcbnew.
+            ("top", body.bounds.y_min - board_box.y_min),
+            ("bottom", board_box.y_max - body.bounds.y_max),
         ];
         for (side, gap) in gaps {
             let railed = spec.rails.iter().any(|rail| rail == side);
@@ -161,7 +162,9 @@ enum Package {
 }
 
 fn package(name: &str) -> Option<Package> {
-    let name = name.to_ascii_lowercase();
+    // Without the library, whose name can hold another package:
+    // `Package_TO_SOT_SMD:TO-252-2` is not a SOT.
+    let name = name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase();
     if name.contains("0201") {
         Some(Package::C0201)
     } else if name.contains("0402") {

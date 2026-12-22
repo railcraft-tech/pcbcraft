@@ -3,7 +3,7 @@ use pcbcraft_domain::geometry::{
 };
 use serde_json::{json, Value};
 
-use super::dump::{clipped, dump_view, round_mm, view_json, DumpOptions, DumpView};
+use super::dump::{clipped, described, dump_view, round_mm, view_json, DumpOptions, DumpView};
 
 #[derive(Debug, Clone)]
 pub struct OccupiedOptions {
@@ -153,23 +153,6 @@ fn hit_json(mm: f64, limited: bool, shape: Option<&Shape>) -> Value {
         Some(shape) => described(value, shape),
         None => value,
     }
-}
-
-/// `value` with the layer, kind, part, pad and net of `shape`.
-fn described(mut value: Value, shape: &Shape) -> Value {
-    let object = value.as_object_mut().expect("object");
-    object.insert("layer".into(), json!(shape.layer));
-    object.insert("source".into(), json!(shape.source.as_str()));
-    if let Some(reference) = &shape.reference {
-        object.insert("ref".into(), json!(reference));
-    }
-    if let Some(pad) = &shape.pad {
-        object.insert("pad".into(), json!(pad));
-    }
-    if let Some(net) = &shape.net {
-        object.insert("net".into(), json!(net));
-    }
-    value
 }
 
 fn window_limit(origin: Point, direction: Point, window: Window) -> f64 {

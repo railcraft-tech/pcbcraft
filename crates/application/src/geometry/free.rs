@@ -1,0 +1,270 @@
+//! The nearest places to a point where a via or a part fits.
+
+use pcbcraft_domain::geometry::{
+    boundary_gap, contains, distance, filled_separation, outline_window, rectangle, window_gap,
+    BoardGeometry, ClearanceRules, GeometryError, Point, Shape, Source, Window,
+};
+use serde_json::{json, Value};
+
+use super::check::{near, place, reach, Candidate};
+use super::dump::round_mm;
+
+/// What has to fit.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Fit {
+    Via {
+        net: String,
+        diameter: Option<f64>,
+        drill: Option<f64>,
+    },
+    /// A courtyard of this size on one face. `ignore` names parts that will
+    /// move away, such as the part itself.
+    Part {
+        width: f64,
+        height: f64,
+        back: bool,
+        ignore: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FreeOptions {
+    /// How far from the point to look.
+    pub radius: f64,
+    /// Distance between tried places.
+    pub step: f64,
+    /// Places returned at most.
+    pub count: usize,
+}
+
+/// Places tried at most, so a fine step over a large radius cannot run on.
+const TRIES: f64 = 250_000.0;
+
+pub fn free_json(
+    board: &BoardGeometry,
+    rules: &ClearanceRules,
+    around: Point,
+    fit: &Fit,
+    options: &FreeOptions,
+) -> Result<Value, GeometryError> {
+    for (name, value) in [("radius", options.radius), ("step", options.step)] {
+        if !value.is_finite() || value <= 0.0 {
+            return Err(GeometryError::BadLength(format!("{name} {value}")));
+        }
+    }
+    let side = (options.radius / options.step).floor();
+    if (2.0 * side + 1.0).powi(2) > TRIES {
+        return Err(GeometryError::BadLength(format!(
+            "step {} (too fine for a radius of {})",
+            options.step, options.radius
+        )));
+    }
+    let mut points = Vec::new();
+    let side = side as i64;
+    for row in -side..=side {
+        for column in -side..=side {
+            let point = Point::new(
+                around.x + column as f64 * options.step,
+                around.y + row as f64 * options.step,
+            );
+            if distance(point, around) <= options.radius {
+                points.push(point);
+            }
+        }
+    }
+    points.sort_by(|left, right| distance(*left, around).total_cmp(&distance(*right, around)));
+
+    let mut found: Vec<Point> = Vec::new();
+    // Two answers closer than the thing itself would be the same answer.
+    let apart;
+    match fit {
+        Fit::Via {
+            net,
+            diameter,
+            drill,
+        } => {
+            let via = Candidate::Via {
+                at: around,
+                diameter: *diameter,
+                drill: *drill,
+            };
+            let (mut placed, sizes, _) = place(board, rules, net, &via)?;
+            if let Some(small) = sizes.first() {
+                return Err(GeometryError::BadLength(format!(
+                    "{} {} (the board minimum is {})",
+                    small.rule, small.gap, small.required
+                )));
+            }
+            let window = placed.window();
+            apart = window.width();
+            let reach = reach(board, rules);
+            let among = near(board, window.grown(options.radius), reach);
+            for at in points {
+                if found.len() == options.count {
+                    break;
+                }
+                if found.iter().any(|have| distance(*have, at) < apart) {
+                    continue;
+                }
+                placed.move_via(at);
+                if placed.fits(board, &among, rules, reach) {
+                    found.push(at);
+                }
+            }
+        }
+        Fit::Part {
+            width,
+            height,
+            back,
+            ignore,
+        } => {
+            for value in [width, height] {
+                if !value.is_finite() || *value <= 0.0 {
+                    return Err(GeometryError::BadLength(format!("size {value}")));
+                }
+            }
+            for name in ignore {
+                if !board.footprints.iter().any(|part| part.reference == *name) {
+                    return Err(board.no_symbol(name));
+                }
+            }
+            apart = width.min(*height);
+            let blockers: Vec<(&Shape, Window)> = board
+                .shapes
+                .iter()
+                .filter(|shape| blocks_part(shape, *back))
+                .filter(|shape| {
+                    !shape
+                        .reference
+                        .as_ref()
+                        .is_some_and(|reference| ignore.contains(reference))
+                })
+                .map(|shape| (shape, outline_window(&shape.occupied)))
+                .collect();
+            for at in points {
+                if found.len() == options.count {
+                    break;
+                }
+                if found.iter().any(|have| distance(*have, at) < apart) {
+                    continue;
+                }
+                let body = rectangle(at, *width, *height);
+                let window = outline_window(&body);
+                let free = blockers.iter().all(|(shape, bounds)| {
+                    if shape.source == Source::Edge && shape.inset {
+                        return contains(&shape.occupied, at)
+                            && boundary_gap(&body, &shape.occupied).distance > 1e-6;
+                    }
+                    window_gap(window, *bounds) > 1e-6
+                        || filled_separation(&body, &shape.occupied).distance > 1e-6
+                });
+                if free {
+                    found.push(at);
+                }
+            }
+        }
+    }
+    let places: Vec<Value> = found
+        .iter()
+        .map(|at| {
+            json!({
+                "at": [round_mm(at.x), round_mm(at.y)],
+                "distanceMm": round_mm(distance(*at, around))
+            })
+        })
+        .collect();
+    Ok(json!({
+        "unit": "mm",
+        "near": [round_mm(around.x), round_mm(around.y)],
+        "radiusMm": options.radius,
+        "stepMm": options.step,
+        "free": places,
+    }))
+}
+
+/// Courtyards on the same face, pads that reach it, holes, keepouts, and the
+/// board edge. Tracks and vias do not block: they can be routed again.
+fn blocks_part(shape: &Shape, back: bool) -> bool {
+    let face = if back { "B." } else { "F." };
+    match shape.source {
+        Source::Edge | Source::Keepout => {
+            shape.source == Source::Edge || (shape.blocks && shape.layer.starts_with(face))
+        }
+        Source::Hole => shape.reference.is_some(),
+        Source::Courtyard | Source::Pad => shape.layer.starts_with(face),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::check::tests::{board, rules, shape};
+    use super::*;
+
+    const OPTIONS: FreeOptions = FreeOptions {
+        radius: 5.0,
+        step: 0.1,
+        count: 3,
+    };
+
+    #[test]
+    fn a_via_moves_off_the_track_to_the_nearest_legal_place() {
+        let fit = Fit::Via {
+            net: "GND".into(),
+            diameter: None,
+            drill: None,
+        };
+        let found = free_json(&board(), &rules(), Point::new(0.0, 0.0), &fit, &OPTIONS).unwrap();
+        let first = &found["free"][0];
+        // Half the track, the clearance, and half the via: 0.625 mm, on a 0.1 grid.
+        assert_eq!(first["distanceMm"], 0.7, "{found}");
+        assert_eq!(found["free"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_part_avoids_courtyards_of_its_own_face_only() {
+        let mut board = board();
+        let mut yard = shape(
+            Source::Courtyard,
+            "F.CrtYd",
+            None,
+            rectangle(Point::new(0.0, 0.0), 4.0, 2.0),
+        );
+        yard.reference = Some("U1".into());
+        board.shapes.push(yard);
+        board
+            .footprints
+            .push(pcbcraft_domain::geometry::FootprintName::named("U1", "X"));
+        let part = |back: bool, ignore: Vec<String>| Fit::Part {
+            width: 2.0,
+            height: 1.0,
+            back,
+            ignore,
+        };
+        let nearest = |fit: Fit| {
+            free_json(&board, &rules(), Point::new(0.0, 0.0), &fit, &OPTIONS).unwrap()["free"][0]
+                ["distanceMm"]
+                .as_f64()
+                .unwrap()
+        };
+        assert!((nearest(part(false, vec![])) - 1.6).abs() < 1e-9);
+        assert_eq!(nearest(part(true, vec![])), 0.0);
+        assert_eq!(nearest(part(false, vec!["U1".into()])), 0.0);
+        let unknown = part(false, vec!["u1".into()]);
+        assert!(free_json(&board, &rules(), Point::new(0.0, 0.0), &unknown, &OPTIONS).is_err());
+    }
+
+    #[test]
+    fn a_step_too_fine_for_the_radius_is_refused() {
+        let fit = Fit::Via {
+            net: "GND".into(),
+            diameter: None,
+            drill: None,
+        };
+        let options = FreeOptions {
+            step: 0.001,
+            ..OPTIONS
+        };
+        assert!(free_json(&board(), &rules(), Point::new(0.0, 0.0), &fit, &options).is_err());
+    }
+}

@@ -12,6 +12,8 @@ A name that matches nothing (a net, a footprint reference, a layer, a test, a te
 
 `board_summary` is `pcbcraft board summary`. It returns the board outline, the copper layers, every footprint (`ref`, `value`, `footprint`, `side`, anchor `at`, `rotation`, `courtyard`, `pads`), every net (`name`, `pads`, `copper`), and `board`, `savedSecondsAgo`, and `openInKicad`. pcbcraft reads the saved file; when `openInKicad` is true, pcbnew may hold changes that are not in it.
 
+`board_unrouted` is `pcbcraft board unrouted`: the connections KiCad still reports as missing, with both ends. `geometry_check` and `geometry_find_free` answer "may I put this here" and "where does it fit" for a via, a track, or a part before it is on the board. Points are strings, `"X,Y"`. See [Geometry](user-guide/geometry.md#may-i-put-this-here).
+
 `board_setup` is `pcbcraft board setup PROFILE`. `profile` is `jlcpcb`, `pcbway`, `custom`, or `show`. Any other value is refused. Pass `file` when the profile is `custom`.
 
 `board_net_classes_list`, `board_net_classes_add`, and `board_net_classes_remove` are `pcbcraft board net-classes list|add|remove`. Lengths are strings in millimetres, for example `"0.2"` or `"0.2mm"`. `pattern` is a list of net name patterns that `add` assigns to the class. `add` needs `replace: true` to change an existing class. `remove` needs `force: true` when net patterns or assignments still name the class.

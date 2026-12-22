@@ -335,3 +335,34 @@ A check of the applied fixes found these gaps, now closed. 566 tests passed, 6 i
 - **`same-net-spacing`:** 733 findings on `rp2350-decoder` became 138. The rest of the gaps were filled by a third shape of the same net. Those left, such as two GND vias 0.010 mm apart at 21.30,14.80, are open in the file.
 - **S-expressions:** `\n`, `\t`, and `\r` in quoted text were read as the letters n, t, and r. This came up in the review pass but was left out of the findings above.
 - **W7:** checked on two hierarchical KiCad demos, `complex_hierarchy` (68 components) and `multichannel` (114). Both match KiCad's netlist.
+
+### Third pass: DFM, CPL, and F2/F3 (2026-12-22)
+
+The DFM rule bodies, the CPL and BOM export, and the net-class resolution were read and run on four boards. 582 tests passed, 5 ignored. Clippy: 0 warnings.
+
+**Would have reached the fab**
+
+- **BOM without part numbers.** `export bom` read only the field `LCSC Part #`. The projects here use `LCSC`. On `rp2350-decoder` 1 row of the BOM had a number, now 29 do. The four known field names are read, and parts with no number are named in a note.
+- **CPL on another origin than the gerbers.** On a board that plots from the drill/place origin (`rp2350-decoder` does), the gerbers and drills used it and the positions did not. They now do. A part that is in only one of the BOM and the CPL is a warning.
+
+**Wrong DFM results**
+
+- `body-to-edge` had top and bottom swapped, so `rails: ["bottom"]` relaxed the top edge.
+- A mounting hole was reported against itself (`J15 to J15 0.000 mm`). A non-plated pad no larger than its hole has no copper.
+- The hole-to-copper lines counted copper of the hole's own net. KiCad does not.
+- A via beside a pad hole was not checked at all. On `longfred-v1b` that hid a via inside the hole of `J16.5`.
+- `Package_TO_SOT_SMD:TO-252` was taken for a SOT because of its library name.
+- A board with no closed outline passed every line.
+- Hole findings had no position.
+
+**Net classes**
+
+- Patterns were matched as wildcards only. KiCad 10 also tries them as anchored regular expressions, checked with `kicad-cli sch export netlist`. `netclass_assignments` were ignored, and a class with no clearance took the board minimum instead of the next class. All clearances depend on this.
+
+**New: F2 and F3**
+
+- `board unrouted`, `geometry check`, and `geometry find-free`, in the CLI, MCP, and scripts.
+- `geometry check` was compared with KiCad's DRC on 176 random vias and tracks on two boards. 163 agree. In the other 13 the new copper lies on copper of another net: `check` reports it and KiCad does not. In 6 of them KiCad's report shows the item renamed to the net it landed on; the other 7 are not in the report. No candidate that KiCad rejects was accepted.
+- `check` and `find-free` do not read `.kicad_dru` rules. Their reply says when a project has some.
+
+**Not covered:** the physics of the EMC checks, the EasyEDA converter, part downloads, and F4 to F7. The symbol field `JLCPCB_CORRECTION`, found in some projects, is not read by `export cpl`.

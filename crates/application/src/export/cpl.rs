@@ -1,6 +1,6 @@
 //! Five-column JLCPCB CPL on top of the jlc-cpl correction engine.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -46,11 +46,56 @@ pub fn correct_position(
     };
     let (cpl, mut report) = correct(&db, &local, &pos, &bom)?;
     report.warnings.extend(warnings);
-    let wide = cpl.to_csv()?;
+    let csv = five_columns(&cpl.to_csv()?)?;
+    if let Some(bom_csv) = bom_csv {
+        report.warnings.extend(mismatches(bom_csv, &csv)?);
+    }
     Ok(CplOutput {
-        csv: five_columns(&wide)?,
+        csv,
         report: report.to_string(),
     })
+}
+
+/// Parts in only one of the two files. JLCPCB orders from the BOM and places
+/// from the CPL, so such a part is bought and left off, or has nothing to place.
+fn mismatches(bom_csv: &str, cpl_csv: &str) -> Result<Vec<String>> {
+    let names = |text: &str| -> Result<BTreeSet<String>> {
+        let text = text.trim_start_matches('\u{feff}');
+        let mut reader = csv::ReaderBuilder::new()
+            .flexible(true)
+            .from_reader(text.as_bytes());
+        let headers = reader.headers()?.clone();
+        // A BOM from elsewhere may name the column differently; it is then not compared.
+        let Some(column) = headers.iter().position(|name| name == "Designator") else {
+            return Ok(BTreeSet::new());
+        };
+        let mut found = BTreeSet::new();
+        for record in reader.records() {
+            found.extend(super::bom::designators(record?.get(column).unwrap_or("")));
+        }
+        Ok(found)
+    };
+    let (bom, cpl) = (names(bom_csv)?, names(cpl_csv)?);
+    if bom.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut warnings = Vec::new();
+    for (only, text) in [
+        (
+            bom.difference(&cpl),
+            "in the BOM but not placed (excluded from position files, or not on the board)",
+        ),
+        (cpl.difference(&bom), "placed but not in the BOM"),
+    ] {
+        let only: Vec<&str> = only
+            .map(String::as_str)
+            .filter(|name| !is_fiducial(name))
+            .collect();
+        if !only.is_empty() {
+            warnings.push(format!("{text}: {}", only.join(" ")));
+        }
+    }
+    Ok(warnings)
 }
 
 fn is_empty(text: &str) -> bool {
@@ -112,10 +157,13 @@ pub fn five_columns(csv_text: &str) -> Result<String> {
     Ok(text)
 }
 
+/// `FP1` or `FID1`: a mark for the machine, not a part.
 fn is_fiducial(reference: &str) -> bool {
-    reference.len() > 2
-        && reference.starts_with("FP")
-        && reference[2..].chars().all(|c| c.is_ascii_digit())
+    ["FP", "FID"].iter().any(|prefix| {
+        reference
+            .strip_prefix(prefix)
+            .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
+    })
 }
 
 #[allow(dead_code)]
@@ -126,6 +174,19 @@ pub fn unused_path(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parts_in_only_one_file_are_named() {
+        let bom = "Designator,Comment\n\"R1,R2\",1k\nJ1,USB\nFID1,x\n";
+        let cpl = "Designator,Mid X\nR1,1\nR2,2\nU9,3\n";
+        assert_eq!(
+            mismatches(bom, cpl).unwrap(),
+            [
+                "in the BOM but not placed (excluded from position files, or not on the board): J1",
+                "placed but not in the BOM: U9"
+            ]
+        );
+    }
 
     #[test]
     fn drops_fiducials_and_normalizes_the_layer() {

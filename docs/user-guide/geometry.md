@@ -8,6 +8,18 @@ A footprint reference, net, or layer that is not on the board is an error naming
 
 `pcbcraft board summary` prints the board in one small JSON reply: the `outline` window, `copperLayers`, every footprint under `footprints` (`ref`, `value`, `footprint`, `side`, the anchor `at`, `rotation` in degrees, the `courtyard` window, and the number of `pads`), and every net under `nets` (`name`, the number of `pads`, and whether it has `copper`: tracks, vias, or a pour). `board` is the file read, `savedSecondsAgo` how long ago it was saved, and `openInKicad` whether KiCad has it open. pcbcraft reads the saved file, so changes in an open pcbnew count only after a save.
 
+### What is left to route
+
+`pcbcraft board unrouted` lists the connections KiCad still reports as missing. `unrouted` is the total. `nets` has the nets with the most missing first, and each `missing` pair has `from`, `to` (`source`, `ref`, `pad`, `layers`, `at`), and `distanceMm`, shortest first. Zones are refilled first and count as connections. `at` of a zone is a corner of its outline, not the nearest copper, so a pair with a zone has no distance and comes last. It runs a DRC, so it takes several seconds and needs `kicad-cli`.
+
+### May I put this here
+
+`pcbcraft geometry check --net GND --via 20.5,17` checks a via that is not on the board yet. `pcbcraft geometry check --net SDA --layer F.Cu --track 10,20 --track 15,20 --track 15,25` checks a track through those corners. `--diameter`, `--drill`, and `--width` default to the net class. `ok` is the answer. `violations` has one entry per rule and object: `rule` (`clearance`, `hole-clearance`, `hole-to-hole`, `board-edge`, `keepout`, `via-diameter`, `via-drill`, `annular-ring`, `track-width`), `gapMm`, `requiredMm`, `at`, and what is in the way. `connects` is the copper of the same net it would touch. A pour of another net is refilled around new copper, so it is listed under `cutsPours` and is not a violation. The needed clearance is the larger of the two nets' classes.
+
+`pcbcraft geometry find-free --near 20,17 --net GND` returns the nearest places where such a via passes the same check. `--size 2.4x1.2 --side back` looks for a part instead: its courtyard must clear the courtyards, pads, holes, and keepouts of that face and stay inside the board. Tracks and vias under it are not counted. `--ignore C6` leaves out a part that is being moved. `--radius` (5 mm), `--step` (0.1 mm), and `--count` (5) bound the search.
+
+`customRules` is true when the project has a `.kicad_dru` file with rules. These commands do not read them; run `DRCValidator` for the final word.
+
 ### Checking for free space at given coordinates
 
 `pcbcraft geometry is-occupied --x 12.5 --y 8` says whether that point sits inside a blocking shape. `occupied` is true or false, and `blockedBy` lists what blocks it: one entry per object and layer, with `layer`, `source`, `ref`, `pad`, and `net`. A shape blocks with its clearance, so a point just beside a pad is blocked by that pad. A point outside the board outline is blocked by the edge. `free.left`, `right`, `up`, and `down` are the millimetres to the next blocker, or to the edge of the square when `limitedByWindow` is true. Each hit names the `layer`, `source`, `ref`, `pad`, and `net`. The square side defaults to 10 mm (`--size`). `--nearby` adds the shapes inside that square under `nearby`; they are most of the reply. `--layer F.Cu` counts only those layers. The board edge and drills always count. Omit `--layer` to count every layer: copper when checking a track, every layer when checking whether a part fits.

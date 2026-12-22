@@ -1,12 +1,21 @@
 //! KiCad clearance rules: the board minimums, net classes, and net-name
 //! patterns, and how they grow each shape's clearance outline.
 
-use super::*;
+use std::collections::HashMap;
 
-#[derive(Debug, Clone)]
+use super::*;
+use crate::net_class::DEFAULT_CLASS;
+
+/// A net class of the project. An omitted length comes from the next class
+/// that matches the net, and in the end from `Default`, as in KiCad.
+#[derive(Debug, Clone, Default)]
 pub struct NetClass {
     pub name: String,
-    pub clearance: f64,
+    pub clearance: Option<f64>,
+    pub track_width: Option<f64>,
+    pub via_diameter: Option<f64>,
+    pub via_drill: Option<f64>,
+    /// The lower number wins.
     pub priority: i64,
 }
 
@@ -16,57 +25,100 @@ pub struct NetPattern {
     pub pattern: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ClearanceRules {
     pub min_clearance: f64,
     pub min_hole_clearance: f64,
     pub min_copper_edge_clearance: f64,
+    pub min_hole_to_hole: f64,
+    pub min_track_width: f64,
+    pub min_via_diameter: f64,
+    pub min_via_drill: f64,
+    pub min_via_annular_width: f64,
     pub classes: Vec<NetClass>,
     pub patterns: Vec<NetPattern>,
+    /// Net name to class, set on single nets rather than by a pattern.
+    pub assignments: Vec<(String, String)>,
+}
+
+/// What the net classes say about one net.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetRule {
+    /// Matching classes, the winning one first, `Default` last.
+    pub classes: Vec<String>,
+    pub clearance: f64,
+    pub track_width: Option<f64>,
+    pub via_diameter: Option<f64>,
+    pub via_drill: Option<f64>,
 }
 
 impl ClearanceRules {
     pub fn for_net(&self, net: Option<&str>) -> f64 {
-        let Some(net) = net else {
-            return self.fallback();
-        };
-        let mut best: Option<&NetClass> = None;
-        for pattern in &self.patterns {
-            if !glob_match(&pattern.pattern, net) {
-                continue;
-            }
-            let Some(class) = self
-                .classes
-                .iter()
-                .find(|class| class.name == pattern.class_name)
-            else {
-                continue;
-            };
-            let replace = best
-                .map(|current| class.priority < current.priority)
-                .unwrap_or(true);
-            if replace {
-                best = Some(class);
-            }
-        }
-        best.map(|class| class.clearance)
-            .unwrap_or_else(|| self.fallback())
+        self.net_rule(net).clearance
     }
 
-    fn fallback(&self) -> f64 {
-        self.classes
-            .iter()
-            .find(|class| class.name == "Default")
-            .map(|class| class.clearance)
-            .unwrap_or(self.min_clearance)
+    /// Every matching class in order of priority, each filling the lengths
+    /// the ones before it left out. No clearance is below the board minimum.
+    pub fn net_rule(&self, net: Option<&str>) -> NetRule {
+        let mut classes: Vec<&NetClass> = Vec::new();
+        if let Some(net) = net {
+            let assigned = self
+                .assignments
+                .iter()
+                .filter(|(name, _)| name == net)
+                .map(|(_, class)| class);
+            let by_pattern = self
+                .patterns
+                .iter()
+                .filter(|pattern| pattern_matches(&pattern.pattern, net))
+                .map(|pattern| &pattern.class_name);
+            for name in assigned.chain(by_pattern) {
+                let class = self.classes.iter().find(|class| class.name == *name);
+                if let Some(class) = class {
+                    if class.name != DEFAULT_CLASS
+                        && !classes.iter().any(|have| have.name == class.name)
+                    {
+                        classes.push(class);
+                    }
+                }
+            }
+            classes.sort_by_key(|class| class.priority);
+        }
+        classes.extend(
+            self.classes
+                .iter()
+                .find(|class| class.name == DEFAULT_CLASS),
+        );
+        let first =
+            |length: fn(&NetClass) -> Option<f64>| classes.iter().find_map(|class| length(class));
+        NetRule {
+            clearance: first(|class| class.clearance)
+                .unwrap_or(self.min_clearance)
+                .max(self.min_clearance),
+            track_width: first(|class| class.track_width),
+            via_diameter: first(|class| class.via_diameter),
+            via_drill: first(|class| class.via_drill),
+            classes: classes.iter().map(|class| class.name.clone()).collect(),
+        }
     }
+}
+
+/// KiCad tries a net-class pattern as a wildcard (`/USB_*`) and as a regular
+/// expression over the whole name (`/AUX([34]|1[0-2])`); either match counts.
+fn pattern_matches(pattern: &str, net: &str) -> bool {
+    glob_match(pattern, net)
+        || fancy_regex::Regex::new(&format!("^(?:{pattern})$"))
+            .is_ok_and(|regex| regex.is_match(net).unwrap_or(false))
 }
 
 pub fn apply_clearance(board: &mut BoardGeometry, rules: &ClearanceRules) {
     board.windows = WindowCache::default();
+    let mut by_net: HashMap<Option<String>, f64> = HashMap::new();
     for shape in &mut board.shapes {
         let distance = match &shape.clearance_class {
-            ClearanceClass::Copper { net } => rules.for_net(net.as_deref()),
+            ClearanceClass::Copper { net } => *by_net
+                .entry(net.clone())
+                .or_insert_with(|| rules.for_net(net.as_deref())),
             ClearanceClass::Hole => rules.min_hole_clearance,
             ClearanceClass::Edge => rules.min_copper_edge_clearance,
             ClearanceClass::None => 0.0,
@@ -124,4 +176,64 @@ fn glob_at(pattern: &[char], text: &[char]) -> bool {
         text_at += 1;
     }
     text_at == text.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn class(name: &str, priority: i64, clearance: Option<f64>, width: Option<f64>) -> NetClass {
+        NetClass {
+            name: name.into(),
+            clearance,
+            track_width: width,
+            priority,
+            ..NetClass::default()
+        }
+    }
+
+    fn rules() -> ClearanceRules {
+        ClearanceRules {
+            min_clearance: 0.1,
+            classes: vec![
+                class("Default", i64::from(i32::MAX), Some(0.2), Some(0.25)),
+                class("GPIO", 1, Some(0.05), None),
+                class("Power", 0, None, Some(1.0)),
+            ],
+            patterns: vec![
+                NetPattern {
+                    class_name: "GPIO".into(),
+                    pattern: "/AUX([34]|1[0-2])".into(),
+                },
+                NetPattern {
+                    class_name: "GPIO".into(),
+                    pattern: ".*GPIO.*".into(),
+                },
+            ],
+            assignments: vec![("/AUX4".into(), "Power".into())],
+            ..ClearanceRules::default()
+        }
+    }
+
+    #[test]
+    fn a_pattern_can_be_a_regular_expression_over_the_whole_name() {
+        let rules = rules();
+        for net in ["/AUX3", "/AUX12", "/GPIO26"] {
+            assert_eq!(
+                rules.net_rule(Some(net)).classes,
+                ["GPIO", "Default"],
+                "{net}"
+            );
+        }
+        assert_eq!(rules.net_rule(Some("/AUX33")).classes, ["Default"]);
+        assert_eq!(rules.net_rule(None).clearance, 0.2);
+    }
+
+    #[test]
+    fn classes_fill_in_for_each_other_and_the_board_minimum_holds() {
+        let rule = rules().net_rule(Some("/AUX4"));
+        assert_eq!(rule.classes, ["Power", "GPIO", "Default"]);
+        assert_eq!(rule.track_width, Some(1.0));
+        assert_eq!(rule.clearance, 0.1);
+    }
 }

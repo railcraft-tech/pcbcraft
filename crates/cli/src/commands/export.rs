@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_application::export::{correct_position, mechanical_page, rewrite_comments};
+use pcbcraft_application::export::{correct_position, jlcpcb_bom, mechanical_page};
 use pcbcraft_application::geometry::symbol_view;
 use pcbcraft_application::ports::{BoardSource, Fabrication, RotationDb};
 use pcbcraft_domain::drawing::Side;
@@ -57,13 +57,24 @@ fn bom_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let dir = ScratchDir::new("bom");
     let temp = dir.join("bom.csv");
     KiCad::from_env().export_bom(schematic, &temp)?;
-    let text = rewrite_comments(&fs::read_to_string(&temp)?)?;
-    Ok(csv_file(
+    let bom = jlcpcb_bom(&fs::read_to_string(&temp)?)?;
+    let note = if bom.without_number.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{} parts have no LCSC number (field {}): {}\n",
+            bom.without_number.len(),
+            pcbcraft_domain::parts::LCSC_FIELDS.join(", "),
+            bom.without_number.join(" ")
+        )
+    };
+    let file = csv_file(
         cwd,
         args.output.as_deref(),
         format!("{}-bom.csv", project.stem()),
-        text,
-    ))
+        bom.csv,
+    );
+    Ok(file.after(&note))
 }
 
 fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
@@ -126,7 +137,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
         let bom_raw = fs::read_to_string(&bom_path)?;
         (
             fs::read_to_string(&pos_path)?,
-            Some(rewrite_comments(&bom_raw)?),
+            Some(jlcpcb_bom(&bom_raw)?.csv),
             project.stem(),
         )
     };

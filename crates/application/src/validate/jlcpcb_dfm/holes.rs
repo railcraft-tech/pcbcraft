@@ -43,7 +43,11 @@ pub(super) fn holes(board: &BoardGeometry) -> Vec<Hole<'_>> {
 }
 
 fn hole_name(hole: &Hole<'_>) -> String {
-    shape_name(hole.shape)
+    if hole.via {
+        "via hole".to_string()
+    } else {
+        shape_name(hole.shape)
+    }
 }
 
 fn plated(hole: &Hole<'_>) -> bool {
@@ -75,9 +79,7 @@ impl<'a> Owners<'a> {
             match (shape.source, &shape.occupied) {
                 (Source::Pad, _) => {
                     if let (Some(reference), Some(pad)) = (&shape.reference, &shape.pad) {
-                        if !pad.is_empty() {
-                            pads.entry((reference, pad)).or_default().push(shape);
-                        }
+                        pads.entry((reference, pad)).or_default().push(shape);
                     }
                 }
                 (Source::Via, Outline::Circle { center, .. }) => {
@@ -106,8 +108,11 @@ impl<'a> Owners<'a> {
             (Some(reference), Some(pad)) => self
                 .pads
                 .get(&(reference.as_str(), pad.as_str()))
-                .cloned()
-                .unwrap_or_default(),
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|shape| owns_hole(hole, shape))
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -120,7 +125,16 @@ fn owns_hole(hole: &Hole<'_>, shape: &Shape) -> bool {
         };
         return distance(center, hole.center) <= VIA_MATCH_MM;
     }
-    shape.source == Source::Pad && same_pad(hole.shape, shape)
+    if shape.source != Source::Pad {
+        return false;
+    }
+    // Several pads of a part can have no number; the one around the hole is its own.
+    same_pad(hole.shape, shape)
+        || (hole.shape.reference.is_some()
+            && hole.shape.reference == shape.reference
+            && hole.shape.pad.as_deref() == Some("")
+            && shape.pad.as_deref() == Some("")
+            && contains(&shape.occupied, hole.center))
 }
 
 /// Narrowest copper ring around the hole over every layer of its pad. A pad
@@ -292,18 +306,21 @@ pub(super) fn hole_copper_lines(
             }) else {
                 continue;
             };
-            let gap = filled_separation(&hole.shape.occupied, &shape.occupied);
-            let same = hole.shape.net.is_some() && hole.shape.net == shape.net;
-            if same && gap.distance < CONTACT {
+            // A drill that wanders into copper of its own net shorts nothing.
+            // KiCad's hole clearance leaves such pairs out too.
+            if hole.shape.net.is_some() && hole.shape.net == shape.net {
                 continue;
             }
+            let gap = filled_separation(&hole.shape.occupied, &shape.occupied);
             sites[rule].extend(rules[rule].3.site(gap.distance, || {
                 format!(
-                    "{} to {} {:.3} mm on {}",
+                    "{} to {} {:.3} mm on {} at {:.2},{:.2}",
                     hole_name(hole),
                     shape_name(shape),
                     gap.distance,
-                    shape.layer
+                    shape.layer,
+                    gap.at.x,
+                    gap.at.y
                 )
             }));
         }
@@ -404,10 +421,12 @@ pub(super) fn slot_length_line(holes: &[Hole<'_>]) -> Line {
             let length = slot_length(hole)?;
             band.site(length / hole.drill, || {
                 format!(
-                    "{} slot length {:.3} mm is under twice its {:.3} mm width",
+                    "{} slot length {:.3} mm is under twice its {:.3} mm width at {:.2},{:.2}",
                     hole_name(hole),
                     length,
-                    hole.drill
+                    hole.drill,
+                    hole.center.x,
+                    hole.center.y
                 )
             })
         })
@@ -480,16 +499,14 @@ pub(super) fn castellation_line(board: &BoardGeometry, castellated: &Castellated
     line_from_sites("castellated-hole", sites)
 }
 
+/// Hole edge to hole edge. With `via`, every pair that has a via in it: the
+/// JLCPCB page gives a value for via holes and one for pad holes, and none for
+/// a via beside a pad hole, so that pair gets the smaller, via one. Without
+/// it, pairs of plated pad holes.
 pub(super) fn hole_spacing_line(holes: &[Hole<'_>], via: bool, minimum: f64) -> Line {
     let selected: Vec<(&Hole<'_>, Window)> = holes
         .iter()
-        .filter(|hole| {
-            if via {
-                hole.via
-            } else {
-                hole.shape.pad_form == Some(PadForm::Through)
-            }
-        })
+        .filter(|hole| via || (!hole.via && hole.shape.pad_form == Some(PadForm::Through)))
         .map(|hole| (hole, outline_window(&hole.shape.occupied)))
         .collect();
     let band = if via {
@@ -500,16 +517,21 @@ pub(super) fn hole_spacing_line(holes: &[Hole<'_>], via: bool, minimum: f64) -> 
     let mut sites = Vec::new();
     for (index, (hole, window)) in selected.iter().enumerate() {
         for (other, other_window) in selected.iter().skip(index + 1) {
+            if via && !hole.via && !other.via {
+                continue;
+            }
             if window_gap(*window, *other_window) + 1e-6 >= minimum {
                 continue;
             }
             let gap = filled_separation(&hole.shape.occupied, &other.shape.occupied);
             sites.extend(band.site(gap.distance, || {
                 format!(
-                    "{} to {} {:.3} mm",
+                    "{} to {} {:.3} mm at {:.2},{:.2}",
                     hole_name(hole),
                     hole_name(other),
-                    gap.distance
+                    gap.distance,
+                    gap.at.x,
+                    gap.at.y
                 )
             }));
         }

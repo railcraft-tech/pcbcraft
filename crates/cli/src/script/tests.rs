@@ -117,7 +117,11 @@ fn every_tool_but_script_run_is_a_script_function_with_a_valid_name() {
 #[test]
 fn only_plain_values_and_allowlisted_types_reach_a_script() {
     fn check(value: &Dynamic) {
-        if value.is::<Artifact>() || value.is::<super::values::Image>() {
+        if value.is::<Artifact>()
+            || value.is::<super::values::Image>()
+            || value.is::<super::board::Board>()
+            || value.is::<super::board::Shape>()
+        {
             return;
         }
         if let Some(map) = value.read_lock::<rhai::Map>() {
@@ -775,4 +779,219 @@ fn a_cancelled_call_stops_its_script() {
         outcome.notes
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+// The board object.
+
+/// Each pair is a method's answer and the answer of the tool it is named after.
+#[test]
+fn a_board_answers_like_the_tools() {
+    let dir = board();
+    let items = emitted(script(
+        &dir,
+        r#"
+        let b = board();
+        let all = board_summary();
+        emit([b.parts, all.footprints]);
+        emit([b.nets, all.nets]);
+        emit([b.layers, all.copperLayers]);
+        emit([b.outline, all.outline]);
+        emit([b.part("R1"), geometry_find_symbol(#{ reference: "R1" })]);
+        emit([b.rules("SIG"), board_rules(#{ net: "SIG" })]);
+        emit([
+            b.check(#{ net: "SIG", layer: "F.Cu", track: [[20, 20], [22.5, 20]], width: 0.2 }),
+            geometry_check(#{ net: "SIG", layer: "F.Cu", track: ["20,20", "22.5,20"], width: 0.2 }),
+        ]);
+        emit([
+            b.check(#{ net: "GND", via: [25, 25.5], diameter: 0.6, drill: 0.3 }),
+            geometry_check(#{ net: "GND", via: "25,25.5", diameter: 0.6, drill: 0.3 }),
+        ]);
+        emit([
+            b.find_free(#{ near: [20, 20], size: [3, 2.5], ignore: "R1", count: 2 }),
+            geometry_find_free(#{ near: "20,20", size: "3x2.5", ignore: ["R1"], count: 2 }),
+        ]);
+        emit([
+            b.is_occupied([20, 20], #{ layer: "F.Cu", size: 5 }),
+            geometry_is_occupied(#{ x: 20, y: 20, layer: ["F.Cu"], size: 5 }),
+        ]);
+        emit([
+            b.distance("R1", "R2", #{ neighbours_dist: 3.5, all_objects: true }),
+            geometry_get_distance_between(#{
+                symbol1: "R1", symbol2: "R2", neighbours_dist: "3.5", all_objects: true
+            }),
+        ]);
+        let window = #{ xMin: 18, xMax: 22.5, yMin: 18, yMax: 22 };
+        let drawn = b.picture(#{ window: window, layer: "F.Cu", labels: true });
+        let tool = geometry_dump(#{
+            format: "png", output: "inline", window: "18-22.5x18-22", layer: ["F.Cu"], labels: true
+        });
+        emit([drawn.frame, tool.frame]);
+        emit([drawn.width, tool.width]);
+        "#,
+    ));
+    assert_eq!(items.len(), 13);
+    for item in &items {
+        let pair = data(item).as_array().unwrap();
+        assert!(!pair[0].is_null());
+        assert_eq!(pair[0], pair[1]);
+    }
+}
+
+#[test]
+fn shapes_are_filtered_and_become_maps_when_they_leave_the_script() {
+    let dir = board();
+    let items = emitted(script(
+        &dir,
+        r#"
+        let b = board();
+        let pads = b.shapes(#{ source: "pad", net: "SIG", layer: "F.Cu" });
+        let pad = pads[0];
+        let same = geometry_dump(#{ layer: ["F.Cu"], net: ["SIG"] }).layers["F.Cu"]
+            .find(|s| s.source == "pad" && s.ref == pad.ref && s.pad == pad.pad);
+        emit([pad.occupied, same.occupied]);
+        emit([pad.clearance, same.clearance]);
+        emit([pad.clearanceMm, same.clearanceMm]);
+        emit([pad.at, b.pad(pad.ref, pad.pad).at]);
+        emit([pad.at, centre(same.occupied)]);
+        emit([pad.window, bounds(same.occupied)]);
+        emit([pads.len(), b.pads("SIG").len()]);
+        emit([pads.map(|p| p.ref + "." + p.pad), b.pads("SIG").map(|p| p.ref + "." + p.pad)]);
+        same.layer = "F.Cu";
+        emit([#{ found: [pad] }, #{ found: [same] }]);
+        emit([b.pad(pad.ref, pad.pad).at, b.pad(pad.ref, parse_int(pad.pad)).at]);
+        emit([
+            b.shapes().len(),
+            b.shapes(#{ blocks: true }).len() + b.shapes(#{ blocks: false }).len(),
+        ]);
+        emit([pad.width, ()]);
+        emit(`${pad}`);
+        pads
+        "#,
+    ));
+    // `centre` and `bounds` do not round to a nanometre as the board does.
+    fn same(left: &serde_json::Value, right: &serde_json::Value) -> bool {
+        use serde_json::Value;
+        match (left, right) {
+            (Value::Number(a), Value::Number(b)) => {
+                (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1e-6
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+            }
+            (Value::Object(a), Value::Object(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .all(|(key, a)| b.get(key).is_some_and(|b| same(a, b)))
+            }
+            _ => left == right,
+        }
+    }
+    let (text, rest) = (&items[12], &items[..12]);
+    for item in rest {
+        let pair = data(item).as_array().unwrap();
+        assert!(same(&pair[0], &pair[1]), "{} is not {}", pair[0], pair[1]);
+    }
+    let Product::Text(text) = text else {
+        panic!("{text:?}")
+    };
+    assert!(
+        text.starts_with("pad R") && text.contains(" SIG F.Cu at "),
+        "{text}"
+    );
+    assert_eq!(data(&items[13])[0]["net"], "SIG", "an array of shapes");
+}
+
+#[test]
+fn a_board_stays_as_it_was_opened() {
+    let dir = board();
+    let items = emitted(script(
+        &dir,
+        r##"
+        let b = board();
+        let rules = b.rules("SIG");
+        let changed = read_text("board.kicad_pcb");
+        changed.replace(`"R2"`, `"R77"`);
+        write_text("board.kicad_pcb", changed);
+        let later = board().parts.map(|p| p.ref);
+        write_text("board.kicad_pro", "{}");
+        let error = ();
+        try { b.unrouted() } catch (err) { error = err.message }
+        emit([b.parts.map(|p| p.ref), ["R1", "R2", "R3"]]);
+        emit([later, ["R1", "R3", "R77"]]);
+        emit([b.rules("SIG"), rules]);
+        emit([type_of(b.distance("R1", "R2")), "map"]);
+        emit([error.contains("open it again"), true]);
+        "##,
+    ));
+    for item in &items {
+        let pair = data(item).as_array().unwrap();
+        assert_eq!(pair[0], pair[1]);
+    }
+}
+
+#[test]
+fn a_board_member_fails_like_a_tool() {
+    let dir = board();
+    for (call, message) in [
+        (r#"b.part("R9")"#, "Board.part: no footprint 'R9'"),
+        (r#"b.pad("R1", 7)"#, "Board.pad: no pad on R1 '7'"),
+        (
+            r#"b.pads("sig")"#,
+            "Board.pads: no net with copper 'sig'; did you mean 'SIG'?",
+        ),
+        (
+            r#"b.shapes(#{ source: "pads" })"#,
+            "Board.shapes: no source 'pads'",
+        ),
+        (r#"b.shapes(#{ nets: "SIG" })"#, "unknown field `nets`"),
+        (
+            r#"b.shapes(#{ window: #{ xMin: 1 } })"#,
+            "a window map has xMin",
+        ),
+        (r#"b.check(#{ net: "SIG", via: [1] })"#, "a point is [x, y]"),
+        (
+            r#"b.check(#{ net: "SIG", via: [1, 1], input: "x" })"#,
+            "the board is open",
+        ),
+        (r#"b.picture(#{ format: "json" })"#, "always a PNG"),
+        (r#"board("nothing.kicad_pcb")"#, "nothing.kicad_pcb"),
+    ] {
+        let items = emitted(script(
+            &dir,
+            &format!("let b = board(); let e = (); try {{ {call} }} catch (err) {{ e = err }} e"),
+        ));
+        let error = data(&items[0]);
+        assert_eq!(error["code"], 1, "{call}");
+        assert!(
+            error["message"].as_str().unwrap().contains(message),
+            "{call}: {error}"
+        );
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .starts_with(error["tool"].as_str().unwrap()),
+            "{error}"
+        );
+    }
+}
+
+/// `Image.width` is not on the page of `Shape`, which has a `width` too.
+#[test]
+fn a_type_page_lists_only_its_own_signatures() {
+    let dir = board();
+    let page = super::describe(&dir, Some("Shape"), false)
+        .unwrap()
+        .deliver(Frontend::Cli);
+    let signatures = page.stdout.split("## Signatures").nth(1).unwrap();
+    assert!(signatures.contains("Shape.width"), "{signatures}");
+    assert!(!signatures.contains("Image."), "{signatures}");
+    let page = super::describe(&dir, Some("Board"), false)
+        .unwrap()
+        .deliver(Frontend::Cli);
+    let signatures = page.stdout.split("## Signatures").nth(1).unwrap();
+    assert!(
+        signatures.contains("Board.shapes(map) -> array"),
+        "{signatures}"
+    );
 }

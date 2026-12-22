@@ -1,0 +1,75 @@
+# Shape
+
+[Scripting API](README.md)
+
+One pad, track, via, pour, or other shape, from [`Board.shapes`](Board.md#shapesfilter). It is a light reference into the board: reading `.net` or `.at` is cheap, and the outlines become maps only when the script asks for them. A pour can have thousands of edges, so read `.occupied` only where you need it.
+
+```rhai
+let b = board();
+let img = b.picture(#{ layer: "F.Cu" });
+for pad in b.shapes(#{ source: "pad", net: "SIG", layer: "F.Cu" }) {
+    img.outline(pad.occupied, #{ color: "yellow", width: "3px" });
+    img.label(pad.at, `${pad.ref}.${pad.pad}`);
+}
+img
+```
+
+A `Shape` that is emitted, or passed to a tool inside a map, becomes the map of `.to_map()`. A script cannot change a `Shape`. A value a shape does not have is `()`.
+
+## Members
+
+### .source
+
+`pad`, `track`, `via`, `zone`, `keepout`, `courtyard`, `hole`, `edge`, or `graphic`.
+
+### .layer
+
+The layer it is on, for example `F.Cu`. A pad or via that goes through the board has one shape on every copper layer.
+
+### .ref
+
+The footprint it belongs to, or `()`.
+
+### .pad
+
+The pad number as text, or `()`.
+
+### .net
+
+The net name, or `()`.
+
+### .width
+
+The width of a track in millimetres, or `()`.
+
+### .blocks
+
+Whether it blocks new copper or parts. Silkscreen, fab, mask, and paste do not.
+
+### .clearanceMm
+
+The clearance around it in millimetres, or `()` when it does not block.
+
+### .at
+
+The centre of its box as a [`Point`](Point.md). For a round or rectangular pad and for a via that is its centre.
+
+### .window
+
+The box around its area: `#{ xMin, xMax, yMin, yMax }` in millimetres.
+
+### .occupied
+
+Its area as an [`Outline`](Outline.md), for `img.outline`, `bounds`, and `centre`.
+
+### .clearance
+
+Its area grown by the clearance, or `()` when it does not block. For the board outline it is the area that copper has to stay inside.
+
+### .to_map()
+
+The shape as a map, with the keys of `geometry_dump` and its `layer`.
+
+### .to_string()
+
+One line such as `pad R1.2 SIG F.Cu at 21.000,20.000`. `print(shape)` shows it.

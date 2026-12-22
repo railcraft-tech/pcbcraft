@@ -4,6 +4,7 @@
 //! is documented in `docs/user-guide/scripting-api/`.
 
 mod api;
+mod board;
 mod convert;
 mod engine;
 mod helpers;

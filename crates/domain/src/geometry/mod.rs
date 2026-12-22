@@ -99,6 +99,18 @@ pub enum Source {
 }
 
 impl Source {
+    pub const ALL: [Self; 9] = [
+        Self::Track,
+        Self::Pad,
+        Self::Via,
+        Self::Zone,
+        Self::Keepout,
+        Self::Courtyard,
+        Self::Hole,
+        Self::Edge,
+        Self::Graphic,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Track => "track",
@@ -114,18 +126,7 @@ impl Source {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        Some(match text {
-            "track" => Self::Track,
-            "pad" => Self::Pad,
-            "via" => Self::Via,
-            "zone" => Self::Zone,
-            "keepout" => Self::Keepout,
-            "courtyard" => Self::Courtyard,
-            "hole" => Self::Hole,
-            "edge" => Self::Edge,
-            "graphic" => Self::Graphic,
-            _ => return None,
-        })
+        Self::ALL.into_iter().find(|source| source.as_str() == text)
     }
 }
 

@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
 
 use pcbcraft_domain::geometry::{
-    clip_outline, format_points, outline_window, sample_outline, union_window, BoardGeometry,
-    Curve, GeometryError, Outline, PathOutline, Point, Shape, Source, Window,
+    clip_outline, format_points, sample_outline, union_window, BoardGeometry, Curve, GeometryError,
+    Outline, PathOutline, Point, Shape, Source, Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Map, Value};
+
+use super::shapes::{pad_rows, window_json};
 
 #[derive(Debug, Clone)]
 pub struct DumpOptions {
@@ -31,7 +33,7 @@ impl Default for DumpOptions {
 }
 
 /// Output is rounded to a nanometre, which hides float noise like 59.70000000022958.
-pub(crate) fn round_mm(value: f64) -> f64 {
+pub fn round_mm(value: f64) -> f64 {
     let rounded = (value * 1e6).round() / 1e6;
     if rounded == 0.0 {
         0.0
@@ -73,34 +75,39 @@ pub fn dump_view<'a>(
 /// A `layer` or `net` filter naming something the board does not have would
 /// leave only the outline, which reads as "nothing there". Refuse it instead.
 fn check_filters(board: &BoardGeometry, options: &DumpOptions) -> Result<(), GeometryError> {
-    let unmatched = |kind: &str, wanted: &[String], have: Vec<&str>| {
-        wanted
-            .iter()
-            .find(|name| !have.contains(&name.as_str()))
-            .map(|name| GeometryError::Unknown(unknown(kind, name, &have)))
-    };
     if let Some(layers) = &options.layers {
-        let mut have: Vec<&str> = board
-            .shapes
-            .iter()
-            .map(|shape| shape.layer.as_str())
-            .collect();
-        have.extend(board.copper_layers.iter().map(String::as_str));
-        if let Some(err) = unmatched("layer", layers, have) {
-            return Err(err);
-        }
+        known_layers(board, layers)?;
     }
     if let Some(nets) = &options.nets {
-        let have: Vec<&str> = board
-            .shapes
-            .iter()
-            .filter_map(|shape| shape.net.as_deref())
-            .collect();
-        if let Some(err) = unmatched("net with copper", nets, have) {
-            return Err(err);
-        }
+        known_nets(board, nets)?;
     }
     Ok(())
+}
+
+pub(super) fn known_layers(board: &BoardGeometry, layers: &[String]) -> Result<(), GeometryError> {
+    let mut have: Vec<&str> = board
+        .shapes
+        .iter()
+        .map(|shape| shape.layer.as_str())
+        .collect();
+    have.extend(board.copper_layers.iter().map(String::as_str));
+    all_known("layer", layers, &have)
+}
+
+pub(super) fn known_nets(board: &BoardGeometry, nets: &[String]) -> Result<(), GeometryError> {
+    let have: Vec<&str> = board
+        .shapes
+        .iter()
+        .filter_map(|shape| shape.net.as_deref())
+        .collect();
+    all_known("net with copper", nets, &have)
+}
+
+fn all_known(kind: &str, wanted: &[String], have: &[&str]) -> Result<(), GeometryError> {
+    match wanted.iter().find(|name| !have.contains(&name.as_str())) {
+        Some(name) => Err(GeometryError::Unknown(unknown(kind, name, have))),
+        None => Ok(()),
+    }
 }
 
 pub fn dump_json(
@@ -173,12 +180,7 @@ pub fn view_json(view: &DumpView<'_>, options: &DumpOptions) -> Result<Value, Ge
     }
     Ok(json!({
         "unit": "mm",
-        "window": {
-            "xMin": round_mm(view.window.x_min),
-            "xMax": round_mm(view.window.x_max),
-            "yMin": round_mm(view.window.y_min),
-            "yMax": round_mm(view.window.y_max),
-        },
+        "window": window_json(view.window),
         "layers": layers,
     }))
 }
@@ -198,7 +200,7 @@ pub(crate) fn selected(board: &BoardGeometry, window: Option<Window>, all: bool)
         .collect()
 }
 
-fn shape_json(shape: &Shape, options: &DumpOptions) -> Result<Value, GeometryError> {
+pub(super) fn shape_json(shape: &Shape, options: &DumpOptions) -> Result<Value, GeometryError> {
     let mut object = Map::new();
     object.insert("source".into(), json!(shape.source.as_str()));
     if let Some(reference) = &shape.reference {
@@ -224,7 +226,10 @@ fn shape_json(shape: &Shape, options: &DumpOptions) -> Result<Value, GeometryErr
     Ok(Value::Object(object))
 }
 
-fn outline_json(outline: &Outline, options: &DumpOptions) -> Result<Value, GeometryError> {
+pub(super) fn outline_json(
+    outline: &Outline,
+    options: &DumpOptions,
+) -> Result<Value, GeometryError> {
     let mut value = match outline {
         Outline::Circle { center, radius } => json!({
             "kind": "circle",
@@ -388,7 +393,10 @@ pub fn find_symbol(
     if let Some(courtyard) = pcbcraft_domain::geometry::occupied_window(&yard) {
         object.insert("courtyard".into(), window_json(courtyard));
     }
-    object.insert("pads".into(), Value::Array(pad_table(&shapes)));
+    object.insert(
+        "pads".into(),
+        Value::Array(pad_rows(shapes.iter().copied(), false)),
+    );
     if outlines {
         let mut layers: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         for shape in shapes {
@@ -400,55 +408,6 @@ pub fn find_symbol(
         object.insert("layers".into(), json!(layers));
     }
     Ok(value)
-}
-
-fn window_json(window: Window) -> Value {
-    json!({
-        "xMin": round_mm(window.x_min),
-        "xMax": round_mm(window.x_max),
-        "yMin": round_mm(window.y_min),
-        "yMax": round_mm(window.y_max),
-    })
-}
-
-/// One row per pad number: its net, copper layers, centre, and size. The
-/// centre and size are of the copper's bounding box.
-fn pad_table(shapes: &[&Shape]) -> Vec<Value> {
-    /// Net, copper layers, and the copper's box of one pad number.
-    type PadRow = (Option<String>, Vec<String>, Window);
-    let mut pads: BTreeMap<(String, String), PadRow> = BTreeMap::new();
-    for shape in shapes.iter().filter(|shape| shape.source == Source::Pad) {
-        let number = shape.pad.clone().unwrap_or_default();
-        let bounds = outline_window(&shape.occupied);
-        // Numbers sort as numbers: 2 before 10.
-        let key = (format!("{:>8}", number), number);
-        let entry = pads
-            .entry(key)
-            .or_insert_with(|| (shape.net.clone(), Vec::new(), bounds));
-        if !entry.1.contains(&shape.layer) {
-            entry.1.push(shape.layer.clone());
-        }
-        entry.2 = Window {
-            x_min: entry.2.x_min.min(bounds.x_min),
-            x_max: entry.2.x_max.max(bounds.x_max),
-            y_min: entry.2.y_min.min(bounds.y_min),
-            y_max: entry.2.y_max.max(bounds.y_max),
-        };
-    }
-    pads.into_iter()
-        .map(|((_, number), (net, layers, bounds))| {
-            json!({
-                "pad": number,
-                "net": net,
-                "layers": layers,
-                "at": [
-                    round_mm((bounds.x_min + bounds.x_max) / 2.0),
-                    round_mm((bounds.y_min + bounds.y_max) / 2.0)
-                ],
-                "size": [round_mm(bounds.x_max - bounds.x_min), round_mm(bounds.y_max - bounds.y_min)],
-            })
-        })
-        .collect()
 }
 
 /// `value` with the layer, kind, part, pad and net of `shape`.

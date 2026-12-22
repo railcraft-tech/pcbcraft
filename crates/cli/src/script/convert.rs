@@ -10,6 +10,7 @@ use crate::commands::output::{
     write_file, wrote, Artifact, MediaType, Product, Target, Written, EMITTED_IMAGE_SIDE,
 };
 
+use super::board::Shape;
 use super::values::Image;
 use super::Session;
 
@@ -52,9 +53,55 @@ pub fn from_script(session: &Session, value: Dynamic) -> Result<Value, String> {
     to_json(&materialized)
 }
 
-/// A plain script value as JSON.
+/// A script value as JSON. A `Shape` anywhere inside becomes its map.
 pub fn to_json(value: &Dynamic) -> Result<Value, String> {
-    rhai::serde::from_dynamic(value).map_err(|err| err.to_string())
+    if holds_shapes(value) {
+        rhai::serde::from_dynamic(&with_maps(value.flatten_clone())?)
+    } else {
+        rhai::serde::from_dynamic(value)
+    }
+    .map_err(|err| err.to_string())
+}
+
+fn holds_shapes(value: &Dynamic) -> bool {
+    if let Some(map) = value.read_lock::<Map>() {
+        return map.values().any(holds_shapes);
+    }
+    if let Some(array) = value.read_lock::<rhai::Array>() {
+        return array.iter().any(holds_shapes);
+    }
+    value.is::<Shape>()
+}
+
+fn with_maps(value: Dynamic) -> Result<Dynamic, String> {
+    if value.is::<Shape>() {
+        return value.cast::<Shape>().to_map();
+    }
+    each_item(value, &with_maps)
+}
+
+/// `value` with `change` applied to each item of a map or an array.
+fn each_item(
+    value: Dynamic,
+    change: &dyn Fn(Dynamic) -> Result<Dynamic, String>,
+) -> Result<Dynamic, String> {
+    if value.is_map() {
+        let map = value
+            .cast::<Map>()
+            .into_iter()
+            .map(|(key, item)| Ok((key, change(item)?)))
+            .collect::<Result<Map, String>>()?;
+        return Ok(map.into());
+    }
+    if value.is_array() {
+        let array = value
+            .cast::<rhai::Array>()
+            .into_iter()
+            .map(change)
+            .collect::<Result<rhai::Array, String>>()?;
+        return Ok(array.into());
+    }
+    Ok(value)
 }
 
 fn materialize(session: &Session, value: Dynamic) -> Result<Dynamic, String> {
@@ -66,23 +113,7 @@ fn materialize(session: &Session, value: Dynamic) -> Result<Dynamic, String> {
         let path = session.materialize(&value.cast::<Artifact>())?;
         return Ok(path.display().to_string().into());
     }
-    if value.is_map() {
-        let map = value
-            .cast::<Map>()
-            .into_iter()
-            .map(|(key, item)| Ok((key, materialize(session, item)?)))
-            .collect::<Result<Map, String>>()?;
-        return Ok(map.into());
-    }
-    if value.is_array() {
-        let array = value
-            .cast::<rhai::Array>()
-            .into_iter()
-            .map(|item| materialize(session, item))
-            .collect::<Result<rhai::Array, String>>()?;
-        return Ok(array.into());
-    }
-    Ok(value)
+    each_item(value, &|item| materialize(session, item))
 }
 
 /// An array with an `Artifact` or `Image` in it, which `emit` takes item by item.

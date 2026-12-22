@@ -17,6 +17,7 @@ Over MCP the tool is `script_run`, with `source` or `file`, `arg`, `timeout`, an
 The full reference is [Scripting API](scripting-api/README.md). In short:
 
 - `export_bom()`, `geometry_dump(#{ layer: ["F.Cu"] })`: each tool is a function. Tools that write a file return an [`Artifact`](scripting-api/Artifact.md) in memory instead, and a PNG returns an [`Image`](scripting-api/Image.md). Passing `output` also writes the file where the CLI would.
+- `board()` opens the board once as a [`Board`](scripting-api/Board.md). See [Working on the board](#working-on-the-board).
 - An artifact passed where a tool expects a path is written to a temporary file for it: `export_cpl(#{ input: export_pos(), bom: export_bom() })`.
 - Tools with a `format` return data (maps and arrays) unless the call asks for `format: "human"`.
 - A failing tool throws a [`ToolError`](scripting-api/ToolError.md), which `try` / `catch` can handle.
@@ -36,25 +37,48 @@ scripts:
 
 `pcbcraft script run --name route-hint --arg net=SIG` runs it, and `pcbcraft script list` lists them. Over MCP, `script_run` takes `name`, and `script_list` lists them. A named script's `import` reads files next to it.
 
+## Working on the board
+
+Open the board once and ask it with methods:
+
+```rhai
+let b = board();
+let net = ARGS.net ?? "SIG";
+let pads = b.pads(net);                       // every pad of the net, with its centre
+let rules = b.rules(net);                     // clearance, track width, via size
+let start = pads[0].at;
+let answer = b.check(#{ net: net, layer: "F.Cu", track: [start, [start[0], start[1] + 1.0]], width: 0.2 });
+let copper = b.shapes(#{ net: net, layer: "F.Cu", source: ["track", "zone"] });
+#{ pads: pads.len(), clearance: rules.clearanceMm, legal: answer.ok, pieces: copper.len() }
+```
+
+A `Board` has three advantages over calling the tools one by one:
+
+- **One state.** It stays as it was opened, even when somebody saves the board during the run.
+- **Filters in place.** `b.shapes(...)` picks shapes without copying a layer into maps, and `b.pads(net)` and `b.pad("U1", 24)` go straight to a pad.
+- **Script values.** Points are `[x, y]`, a window is a map, and one name does where a tool wants a list.
+
+The methods and the tools share their code, so they give the same answers. Use the tool functions for everything a `Board` does not have: exports, tests, the BOM, parts, and pictures larger than 2048 px.
+
 ## What calls cost
 
 The board is parsed once and shared by every call of a run, and over MCP also between runs, until the file changes. Ask small questions in a loop and keep the large answers out of it. On a dense six-layer board, with an optimised build:
 
 | Call | About |
 |---|---|
-| `geometry_find_symbol`, `board_rules` | under 1 ms |
-| `geometry_check`, `geometry_find_free` for a via, `geometry_get_distance_between` | 3 ms |
-| `geometry_is_occupied` | 10 ms |
+| `board()` again, `b.part`, `b.pad`, `b.rules`, `b.shapes` with a filter; `geometry_find_symbol`, `board_rules` | under 1 ms |
+| `b.check`, `b.find_free` for a via, `b.distance`; `geometry_check`, `geometry_find_free` for a via, `geometry_get_distance_between` | 3 ms |
+| `b.is_occupied`, `geometry_is_occupied` | 10 ms |
 | `geometry_dump` of a 10 × 10 mm window on one layer | 25 ms |
 | `geometry_dump` of a whole layer | 0.5 s |
-| `geometry_dump` as a PNG, whole board | 1.3 s with `output: "inline"`, 4.6 s without |
+| `b.picture`, whole board; `geometry_dump` as a PNG | 1.3 s; 1.3 s with `output: "inline"`, 4.6 s without |
 | `export_2d` | 4 s |
-| `board_unrouted`, a DRC test | 10 s |
+| `b.unrouted`, `board_unrouted`, a DRC test | 10 s |
 
-- Narrow a dump with `window`, `layer`, and `net`. For the pads of one part, `geometry_find_symbol` is far cheaper than a dump.
+- Go through the shapes of a layer or a net with `b.shapes`, not with a dump. When you do need a dump, narrow it with `window`, `layer`, and `net`.
 - Keep a dump or a picture in a variable and use it again. `let copy = img;` makes a second picture to draw on without rendering the board again.
-- Pass `output: "inline"` for a PNG you only want to show.
-- Call the tools that run `kicad-cli` (`export_*`, `board_unrouted`, ERC and DRC tests) outside loops.
+- For a picture you only want to show, use `b.picture`, or pass `output: "inline"` to `geometry_dump`.
+- Call what runs `kicad-cli` (`export_*`, `b.unrouted`, ERC and DRC tests) outside loops.
 
 ## Uses
 
@@ -62,20 +86,19 @@ The examples below run on a board with a schematic, or say what else they need o
 
 ### Drawing pictures for the user
 
-Mark the pads of a net, number them, and draw the route order on the real render of the board. Coordinates are board millimetres, so shapes from `geometry_dump` land on their pixels.
+Mark the pads of a net, number them, and draw the route order on the real render of the board. Coordinates are board millimetres, so shapes of the board land on their pixels.
 
 ```rhai
 // needs: kicad-cli
 let net = ARGS.net ?? "SIG";
 let img = export_2d(#{ width: 1200 });
-let copper = geometry_dump(#{ layer: ["F.Cu"] });
-let pads = copper.layers["F.Cu"].filter(|s| s.source == "pad" && s.net == net);
+let pads = board().shapes(#{ source: "pad", net: net, layer: "F.Cu" });
 if pads.len() < 2 { throw `net ${net} has fewer than two front pads`; }
 for (pad, i) in pads {
     img.outline(pad.occupied, #{ color: "yellow", width: "3px" });
-    img.marker(centre(pad.occupied), i + 1);
+    img.marker(pad.at, i + 1);
     if i > 0 {
-        img.arrow(centre(pads[i - 1].occupied), centre(pad.occupied), #{ color: "cyan", width: "4px" });
+        img.arrow(pads[i - 1].at, pad.at, #{ color: "cyan", width: "4px" });
     }
 }
 img.label(img.to_mm([16, 16]), `Route ${net}: follow 1 → ${pads.len()}`, #{ text_size: "20px", color: "white" });
@@ -85,8 +108,9 @@ img
 The same works without KiCad on the geometry picture, which shows clearances:
 
 ```rhai
-let img = geometry_dump(#{ format: "png", layer: ["F.Cu", "F.CrtYd"] });
-let gap = geometry_get_distance_between(#{ symbol1: "R1", symbol2: "R2" });
+let b = board();
+let img = b.picture(#{ layer: ["F.Cu", "F.CrtYd"] });
+let gap = b.distance("R1", "R2");
 img.circle(gap.edgeAt, "10px", #{ color: "magenta", width: "3px" });
 img.label([gap.edgeAt.x, gap.edgeAt.y - 1.5], `${gap.edgeToEdgeMm} mm`, #{ color: "magenta" });
 img.scale(1024);
@@ -149,14 +173,15 @@ best
 Combine geometry queries in loops. This scans the board on a grid for the front-side spot with the most free space around it, for a new SMD part, and marks the result on the picture. Only front copper and courtyards count, so a ground pour on the back does not block it.
 
 ```rhai
-let edges = geometry_dump(#{ layer: [] }).window;
+let b = board();
+let edges = b.outline;
 let best = #{ room: -1.0 };
 let step = 5.0;
 let y = edges.yMin + step;
 while y < edges.yMax {
     let x = edges.xMin + step;
     while x < edges.xMax {
-        let spot = geometry_is_occupied(#{ x: x, y: y, size: 20.0, layer: ["F.Cu", "F.CrtYd"] });
+        let spot = b.is_occupied([x, y], #{ size: 20.0, layer: ["F.Cu", "F.CrtYd"] });
         if !spot.occupied {
             let sides = [spot.free.up.mm, spot.free.down.mm, spot.free.left.mm, spot.free.right.mm];
             let room = sides.reduce(|least, mm| if mm < least { mm } else { least }, 1e9);
@@ -167,7 +192,7 @@ while y < edges.yMax {
     y += step;
 }
 if best.room < 0.0 { throw "no free spot on the front"; }
-let img = geometry_dump(#{ format: "png" });
+let img = b.picture();
 img.circle([best.x, best.y], best.room, #{ color: "lime", fill: "#32d74b40" });
 img.label([best.x, best.y], `${best.room} mm free`, #{ color: "lime" });
 img.scale(1024);
@@ -175,4 +200,4 @@ emit(best);
 img
 ```
 
-Other checks follow the same pattern: the distance from every decoupling capacitor to its IC with `geometry_get_distance_between`, a footprint swept along an edge with `geometry_is_occupied`, or the copper of one net from its outlines with `bounds`.
+Other checks follow the same pattern: the distance from every decoupling capacitor to its IC with `b.distance`, a footprint swept along an edge with `b.is_occupied`, or the copper of one net with `b.shapes(#{ net: ... })`.

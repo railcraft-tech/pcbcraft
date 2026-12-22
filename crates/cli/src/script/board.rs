@@ -1,0 +1,480 @@
+//! The `Board` and `Shape` types in scripts: one state of the board, asked
+//! many times. Every answer comes from the functions the geometry commands
+//! use, so a method and its tool agree.
+
+use std::cell::OnceCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use pcbcraft_application::geometry::{
+    board_summary, centre_json, distance_json, find_pad, find_symbol, net_pads, outline_map,
+    point_from_json, round_mm, select_shapes, shape_map, window_json, ShapeFilter,
+};
+use pcbcraft_domain::geometry::{self as domain, parse_window, BoardGeometry, Window};
+use rhai::{Array, Dynamic, EvalAltResult, Map, Position, INT};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::commands::geometry::{self as commands, Loaded};
+use crate::commands::output::Outcome;
+
+use super::api::Registrar;
+use super::{convert, tools, Fallible, Session};
+
+/// The board as it was when the script opened it. Copies share it.
+#[derive(Clone)]
+pub struct Board(Rc<Open>);
+
+struct Open {
+    session: Rc<Session>,
+    loaded: Loaded,
+    /// `board_summary` as a script map, for `parts`, `nets`, and the rest.
+    summary: OnceCell<Map>,
+    /// Kept, because KiCad takes seconds to answer.
+    unrouted: OnceCell<Dynamic>,
+}
+
+/// One shape of a board. Its outlines become maps only when they are read.
+#[derive(Clone)]
+pub struct Shape {
+    board: Arc<BoardGeometry>,
+    index: usize,
+}
+
+pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
+    registrar.type_::<Board>("Board");
+    let opener = Rc::clone(session);
+    registrar.function("board", move || open(&opener, None));
+    let opener = Rc::clone(session);
+    registrar.function("board", move |path: &str| open(&opener, Some(path)));
+
+    registrar.getter("Board", "path", |board: &mut Board| -> String {
+        board.0.loaded.saved.path.display().to_string()
+    });
+    for (member, key) in [
+        ("layers", "copperLayers"),
+        ("outline", "outline"),
+        ("parts", "footprints"),
+        ("nets", "nets"),
+    ] {
+        registrar.getter(
+            "Board",
+            member,
+            move |board: &mut Board| -> Fallible<Dynamic> { board.summary(key) },
+        );
+    }
+    registrar.method("Board", "part", |board: &mut Board, reference: &str| {
+        board.answer("part", || {
+            Ok(find_symbol(board.geometry(), reference, false)?)
+        })
+    });
+    registrar.method(
+        "Board",
+        "pad",
+        |board: &mut Board, reference: &str, number: &str| board.pad(reference, number),
+    );
+    registrar.method(
+        "Board",
+        "pad",
+        |board: &mut Board, reference: &str, number: INT| board.pad(reference, &number.to_string()),
+    );
+    registrar.method("Board", "pads", |board: &mut Board, net: &str| {
+        board.answer("pads", || Ok(net_pads(board.geometry(), net)?.into()))
+    });
+    registrar.method("Board", "shapes", |board: &mut Board| {
+        board.shapes(Map::new())
+    });
+    registrar.method("Board", "shapes", |board: &mut Board, filter: Map| {
+        board.shapes(filter)
+    });
+    registrar.method("Board", "rules", |board: &mut Board, net: &str| {
+        board.answer("rules", || commands::rules_json(&board.0.loaded, net))
+    });
+    registrar.method("Board", "check", |board: &mut Board, args: Map| {
+        board.answer("check", || {
+            commands::check(&board.0.loaded, &board.args(args, &[])?)
+        })
+    });
+    registrar.method("Board", "find_free", |board: &mut Board, args: Map| {
+        board.answer("find_free", || {
+            commands::find_free(&board.0.loaded, &board.args(args, &["ignore"])?)
+        })
+    });
+    registrar.method("Board", "is_occupied", |board: &mut Board, at: Dynamic| {
+        board.is_occupied(at, Map::new())
+    });
+    registrar.method(
+        "Board",
+        "is_occupied",
+        |board: &mut Board, at: Dynamic, args: Map| board.is_occupied(at, args),
+    );
+    registrar.method(
+        "Board",
+        "distance",
+        |board: &mut Board, from: &str, to: &str| board.distance(from, to, Map::new()),
+    );
+    registrar.method(
+        "Board",
+        "distance",
+        |board: &mut Board, from: &str, to: &str, args: Map| board.distance(from, to, args),
+    );
+    registrar.method("Board", "picture", |board: &mut Board| {
+        board.picture(Map::new())
+    });
+    registrar.method("Board", "picture", |board: &mut Board, args: Map| {
+        board.picture(args)
+    });
+    registrar.method("Board", "unrouted", |board: &mut Board| board.unrouted());
+    register_shape(registrar);
+}
+
+fn register_shape(registrar: &mut Registrar) {
+    registrar.type_::<Shape>("Shape");
+    let text = |value: &Option<String>| value.clone().map_or(Dynamic::UNIT, Dynamic::from);
+    registrar.getter("Shape", "source", |shape: &mut Shape| -> String {
+        shape.get().source.as_str().into()
+    });
+    registrar.getter("Shape", "layer", |shape: &mut Shape| {
+        shape.get().layer.clone()
+    });
+    registrar.getter("Shape", "ref", move |shape: &mut Shape| {
+        text(&shape.get().reference)
+    });
+    registrar.getter("Shape", "pad", move |shape: &mut Shape| {
+        text(&shape.get().pad)
+    });
+    registrar.getter("Shape", "net", move |shape: &mut Shape| {
+        text(&shape.get().net)
+    });
+    registrar.getter("Shape", "width", |shape: &mut Shape| {
+        shape
+            .get()
+            .width
+            .map_or(Dynamic::UNIT, |width| round_mm(width).into())
+    });
+    registrar.getter("Shape", "blocks", |shape: &mut Shape| shape.get().blocks);
+    registrar.getter("Shape", "clearanceMm", |shape: &mut Shape| {
+        let shape = shape.get();
+        if shape.blocks {
+            round_mm(shape.clearance_mm).into()
+        } else {
+            Dynamic::UNIT
+        }
+    });
+    registrar.getter("Shape", "at", |shape: &mut Shape| -> Fallible<Dynamic> {
+        dynamic("Shape.at", centre_json(shape.window()))
+    });
+    registrar.getter(
+        "Shape",
+        "window",
+        |shape: &mut Shape| -> Fallible<Dynamic> {
+            dynamic("Shape.window", window_json(shape.window()))
+        },
+    );
+    registrar.getter(
+        "Shape",
+        "occupied",
+        |shape: &mut Shape| -> Fallible<Dynamic> {
+            outline("Shape.occupied", &shape.get().occupied)
+        },
+    );
+    registrar.getter(
+        "Shape",
+        "clearance",
+        |shape: &mut Shape| -> Fallible<Dynamic> {
+            let shape = shape.get();
+            if shape.blocks {
+                outline("Shape.clearance", &shape.clearance)
+            } else {
+                Ok(Dynamic::UNIT)
+            }
+        },
+    );
+    registrar.method(
+        "Shape",
+        "to_map",
+        |shape: &mut Shape| -> Fallible<Dynamic> {
+            shape
+                .to_map()
+                .map_err(|message| thrown("Shape.to_map", message))
+        },
+    );
+    registrar.method("Shape", "to_string", |shape: &mut Shape| shape.describe());
+}
+
+fn open(session: &Rc<Session>, path: Option<&str>) -> Fallible<Board> {
+    let loaded = Loaded::open(session.cwd(), path.map(std::path::Path::new), None)
+        // What `rules` and `check` add from other files has to be of this
+        // moment too, not of the first call that needs it.
+        .and_then(|loaded| {
+            loaded.classes()?;
+            loaded.custom_rules();
+            Ok(loaded)
+        })
+        .map_err(|err| thrown("board", format!("{err:#}")))?;
+    session.read(vec![loaded.saved.clone()]);
+    Ok(Board(Rc::new(Open {
+        session: Rc::clone(session),
+        loaded,
+        summary: OnceCell::new(),
+        unrouted: OnceCell::new(),
+    })))
+}
+
+impl Board {
+    fn geometry(&self) -> &Arc<BoardGeometry> {
+        &self.0.loaded.board
+    }
+
+    /// What `work` answers, as a script value. A failure is thrown like that
+    /// of a tool, under the name `Board.member`.
+    fn answer(
+        &self,
+        member: &str,
+        work: impl FnOnce() -> anyhow::Result<Value>,
+    ) -> Fallible<Dynamic> {
+        let name = format!("Board.{member}");
+        match work() {
+            Ok(value) => dynamic(&name, value),
+            Err(err) => Err(thrown(&name, format!("{err:#}"))),
+        }
+    }
+
+    /// The arguments of a tool from the map given to a method. `lists` names
+    /// the keys that hold several values.
+    fn args<T: DeserializeOwned>(&self, args: Map, lists: &[&str]) -> anyhow::Result<T> {
+        let value =
+            convert::from_script(&self.0.session, args.into()).map_err(anyhow::Error::msg)?;
+        let Value::Object(mut object) = value else {
+            unreachable!("a map converts to an object");
+        };
+        for key in ["cwd", "input", "board"] {
+            if object.contains_key(key) {
+                anyhow::bail!(
+                    "{key} is set already: the board is open. Open another with board(path)"
+                );
+            }
+        }
+        as_tool_arguments(&mut object, lists)?;
+        Ok(serde_json::from_value(Value::Object(object))?)
+    }
+
+    fn summary(&self, key: &str) -> Fallible<Dynamic> {
+        if self.0.summary.get().is_none() {
+            let map = dynamic("Board", board_summary(self.geometry()))?;
+            let _ = self.0.summary.set(map.cast::<Map>());
+        }
+        let summary = self.0.summary.get().expect("just set");
+        Ok(summary.get(key).cloned().unwrap_or(Dynamic::UNIT))
+    }
+
+    fn pad(&self, reference: &str, number: &str) -> Fallible<Dynamic> {
+        self.answer("pad", || Ok(find_pad(self.geometry(), reference, number)?))
+    }
+
+    fn shapes(&self, filter: Map) -> Fallible<Array> {
+        /// The keys of the filter map.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Keys {
+            source: Option<Vec<String>>,
+            layer: Option<Vec<String>>,
+            net: Option<Vec<String>>,
+            r#ref: Option<Vec<String>>,
+            window: Option<String>,
+            blocks: Option<bool>,
+        }
+        let select = || -> anyhow::Result<Vec<usize>> {
+            let keys: Keys = self.args(filter, &["source", "layer", "net", "ref"])?;
+            let filter = ShapeFilter {
+                sources: keys.source,
+                layers: keys.layer,
+                nets: keys.net,
+                references: keys.r#ref,
+                window: keys.window.as_deref().map(parse_window).transpose()?,
+                blocks: keys.blocks,
+            };
+            Ok(select_shapes(self.geometry(), &filter)?)
+        };
+        let found = select().map_err(|err| thrown("Board.shapes", format!("{err:#}")))?;
+        Ok(found
+            .into_iter()
+            .map(|index| {
+                Dynamic::from(Shape {
+                    board: Arc::clone(self.geometry()),
+                    index,
+                })
+            })
+            .collect())
+    }
+
+    fn is_occupied(&self, at: Dynamic, args: Map) -> Fallible<Dynamic> {
+        self.answer("is_occupied", || {
+            let at = convert::to_json(&at).map_err(anyhow::Error::msg)?;
+            let at = point_from_json(&at)?;
+            let mut args = args;
+            args.insert("x".into(), at.x.into());
+            args.insert("y".into(), at.y.into());
+            commands::is_occupied(&self.0.loaded, self.args(args, &["layer"])?)
+        })
+    }
+
+    fn distance(&self, from: &str, to: &str, mut args: Map) -> Fallible<Dynamic> {
+        self.answer("distance", || {
+            args.insert("symbol1".into(), from.into());
+            args.insert("symbol2".into(), to.into());
+            let report = commands::distance(&self.0.loaded, &self.args(args, &[])?)?;
+            Ok(distance_json(&report))
+        })
+    }
+
+    /// The PNG of `geometry dump`. It is drawn at the size a reply has,
+    /// unless `output` asks for a file.
+    fn picture(&self, mut args: Map) -> Fallible<Dynamic> {
+        let session = &self.0.session;
+        let draw = || -> anyhow::Result<Dynamic> {
+            if args.contains_key("format") {
+                anyhow::bail!("a picture is always a PNG; leave out format");
+            }
+            args.insert("format".into(), "png".into());
+            args.entry("output".into()).or_insert("inline".into());
+            let mut args: commands::DumpArgs =
+                self.args(args, &["layer", "net", "highlight", "mark"])?;
+            let window = args.window.take();
+            let window = window.as_deref().map(parse_window).transpose()?;
+            let Outcome { product, .. } =
+                commands::dump(session.cwd(), &self.0.loaded, window, args)?;
+            convert::into_script(session, product).map_err(anyhow::Error::msg)
+        };
+        draw().map_err(|err| thrown("Board.picture", format!("{err:#}")))
+    }
+
+    fn unrouted(&self) -> Fallible<Dynamic> {
+        if let Some(known) = self.0.unrouted.get() {
+            return Ok(known.clone());
+        }
+        let answer = self.answer("unrouted", || {
+            // KiCad reads the files as they are now, so its answer is about
+            // this board only while nothing was saved.
+            let same = || {
+                anyhow::ensure!(
+                    !self.0.loaded.stale(),
+                    "the board was saved after this script opened it; open it again with board()"
+                );
+                Ok(())
+            };
+            same()?;
+            let value = commands::unrouted_of(&self.0.loaded.saved.path)?;
+            same()?;
+            Ok(value)
+        })?;
+        Ok(self.0.unrouted.get_or_init(|| answer).clone())
+    }
+}
+
+impl Shape {
+    fn get(&self) -> &domain::Shape {
+        &self.board.shapes[self.index]
+    }
+
+    /// The box of the occupied area.
+    fn window(&self) -> Window {
+        self.board.shape_window(self.index).occupied
+    }
+
+    /// The shape as `geometry_dump` prints it, with its layer.
+    pub fn to_map(&self) -> Result<Dynamic, String> {
+        let value = shape_map(self.get()).map_err(|err| err.to_string())?;
+        rhai::serde::to_dynamic(value).map_err(|err| err.to_string())
+    }
+
+    /// `pad R1.2 SIG F.Cu at 21.0,20.0`, for `print`.
+    fn describe(&self) -> String {
+        let shape = self.get();
+        let mut text = shape.source.as_str().to_string();
+        match (&shape.reference, &shape.pad) {
+            (Some(reference), Some(pad)) => text.push_str(&format!(" {reference}.{pad}")),
+            (Some(reference), None) => text.push_str(&format!(" {reference}")),
+            _ => {}
+        }
+        if let Some(net) = &shape.net {
+            text.push_str(&format!(" {net}"));
+        }
+        let centre = self.window().center();
+        text.push_str(&format!(
+            " {} at {:.3},{:.3}",
+            shape.layer, centre.x, centre.y
+        ));
+        text
+    }
+}
+
+/// The error a failed member throws, shaped like that of a tool.
+fn thrown(name: &str, message: impl std::fmt::Display) -> Box<EvalAltResult> {
+    tools::thrown(name, 1, &message.to_string(), "", Position::NONE)
+}
+
+fn dynamic(name: &str, value: Value) -> Fallible<Dynamic> {
+    rhai::serde::to_dynamic(value).map_err(|err| thrown(name, err))
+}
+
+fn outline(name: &str, outline: &domain::Outline) -> Fallible<Dynamic> {
+    match outline_map(outline) {
+        Ok(value) => dynamic(name, value),
+        Err(err) => Err(thrown(name, err)),
+    }
+}
+
+/// Write the values a script has at hand the way the tools read them: a point
+/// as `X,Y`, a window map and a size as their text, a number as a distance,
+/// and one name or mark as a list of one under the keys in `lists`. A value of another kind is
+/// left for the argument struct to refuse.
+fn as_tool_arguments(
+    object: &mut serde_json::Map<String, Value>,
+    lists: &[&str],
+) -> anyhow::Result<()> {
+    let point = |value: &mut Value| -> anyhow::Result<()> {
+        if !value.is_string() {
+            let at = point_from_json(value)?;
+            *value = json!(format!("{},{}", at.x, at.y));
+        }
+        Ok(())
+    };
+    for key in ["via", "near"] {
+        if let Some(value) = object.get_mut(key) {
+            point(value)?;
+        }
+    }
+    if let Some(Value::Array(corners)) = object.get_mut("track") {
+        corners.iter_mut().try_for_each(point)?;
+    }
+    if let Some(value) = object.get_mut("size") {
+        if let Some([width, height]) = value.as_array().map(Vec::as_slice) {
+            *value = json!(format!("{width}x{height}"));
+        }
+    }
+    if let Some(value @ Value::Number(_)) = object.get_mut("neighbours_dist") {
+        *value = json!(value.to_string());
+    }
+    if let Some(value @ Value::Object(_)) = object.get_mut("window") {
+        let side = |key: &str| {
+            value[key]
+                .as_f64()
+                .ok_or_else(|| anyhow::anyhow!("a window map has xMin, xMax, yMin, and yMax"))
+        };
+        *value = json!(format!(
+            "{}-{}x{}-{}",
+            side("xMin")?,
+            side("xMax")?,
+            side("yMin")?,
+            side("yMax")?
+        ));
+    }
+    for key in lists {
+        if let Some(value @ (Value::String(_) | Value::Object(_))) = object.get_mut(*key) {
+            *value = json!([value]);
+        }
+    }
+    Ok(())
+}

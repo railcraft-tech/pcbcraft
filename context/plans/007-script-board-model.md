@@ -1,6 +1,6 @@
 # Script board model, drafts, and a feedback loop
 
-Status: scope decided on 2026-12-22 (see [Decisions](#decisions)). Phase 1 was implemented on 2026-12-22 (see [Phase 1 results](#phase-1-results)). The rest is not started.
+Status: scope decided on 2026-12-22 (see [Decisions](#decisions)). Phases 1 and 2 were implemented on 2026-12-22 (see [Phase 1 results](#phase-1-results) and [Phase 2 results](#phase-2-results)). The rest is not started.
 
 The questions:
 
@@ -111,22 +111,38 @@ What came out differently from the table above:
 ## Phase 2: the `Board` object
 
 ```rhai
-// Proposed API
 let b = board();                       // the project's board, one state for the whole run
 let u3 = b.part("U3");                 // at, side, rotation, courtyard, pads
-let start = u3.pad("24").at;
+let start = b.pad("U3", 24).at;
 let gnd = b.shapes(#{ net: "GND", layer: "F.Cu", source: "pad" });
 print(`${gnd.len()} GND pads, clearance ${b.rules("GND").clearanceMm}`);
 let ok = b.check(#{ net: "GND", via: [46.0, 40.0] }).ok;
 ```
 
-- `board()` holds the shared board and its rules. Methods: `part`, `parts`, `nets`, `layers`, `outline`, `shapes`, `rules`, `check`, `find_free`, `is_occupied`, `distance`, `picture`, `unrouted`, `draft`.
+- `board()` holds the shared board and its rules. Methods: `part`, `parts`, `nets`, `layers`, `outline`, `shapes`, `rules`, `check`, `find_free`, `is_occupied`, `distance`, `picture`, `unrouted`, and `pad` and `pads(net)`. `draft` comes with phase 3.
 - **One state.** Today each tool call looks at the file again, so a save in KiCad in the middle of a script mixes two boards. A `Board` stays as it was opened.
 - **Lazy shapes.** `shapes` filters in Rust and returns light handles. A shape becomes a map only when the script reads its outline.
 - **Same answers.** `b.check` calls the same use case as `geometry_check` and returns the same map. Points are `[x, y]` numbers, not the `"x,y"` text the CLI needs.
 - **Expensive results are kept.** `unrouted` runs KiCad once per board state.
 - The tool functions stay. They match the MCP names agents know, and they share the same caches.
-- `Board`, `Part`, and `Shape` go on the allowlist in `api.rs`, with one documentation page each.
+- `Board` and `Shape` are on the allowlist in `api.rs`, with one documentation page each.
+
+### Phase 2 results
+
+Test board A, release build, calls from a script:
+
+| Question | With tools | With `Board` |
+|---|---|---|
+| Count the pads of one net on one layer | 618 ms (dump and filter) | 0.23 ms (`b.shapes`) |
+| Read the net and centre of every shape on a layer | not measured | 7 ms |
+| One part with its pads | 0.18 ms | 0.06 ms |
+| Rules of one net | 0.74 ms | 0.08 ms |
+
+- 696 answers of `check`, `is_occupied`, `rules`, and `part` were compared with the tools on that board, and none differed. 310 tool calls gave the same output before and after the refactoring.
+- **No `Part` type.** `b.part` returns the map of `geometry_find_symbol`, and `b.pad(ref, number)` finds one pad. A type of its own would have added a page and no ability.
+- **`shapes` returns only what matches.** A dump always adds the board outline and the drills, which would make `len()` wrong. An unknown name is still an error.
+- **A failed method throws the same map as a tool,** so one `catch` handles both.
+- **`unrouted` refuses a board saved after it was opened,** because KiCad reads the file as it is now.
 
 ## Phase 3: `Draft`
 
@@ -198,7 +214,7 @@ The user picks a letter in the conversation. No approval interface is needed. Th
 The `pcbcraft-scripting` skill teaches drawing, calculations, and scans today. It says nothing about cost or about working in steps. Each phase updates it together with the `script_api` pages:
 
 - **Phase 1:** which calls are slow, with rough times. Narrow a dump with `window`, `layer`, and `net`. Call KiCad once, outside loops. Pass `output: "inline"` for pictures. Done.
-- **Phase 2:** open the board once and work on the object. When to use a method and when a tool function.
+- **Phase 2:** open the board once and work on the object. When to use a method and when a tool function. Done.
 - **Phases 3 and 4:** a routing recipe with a complete script: read the net's rules and pads, add pieces and react to each answer, save the draft, look at the picture, continue in the next call, compare variants, `verify` the finished ones, and show them to the user.
 - **What to tell the user:** a draft is a proposal and is not on the board. Say whether KiCad has verified it.
 
@@ -230,7 +246,7 @@ The examples in the skill are run by the existing tests, so they cannot drift fr
 | Checking a draft, summary, comparison, the draft file format, a port for storing drafts | `application` |
 | The scratch copy, DRC difference, draft storage, memos | `kicad` |
 | Colours for proposals and violations | `render` |
-| `Board`, `Part`, `Shape`, and `Draft` script types | `cli/script` |
+| `Board`, `Shape`, and `Draft` script types | `cli/script` |
 
 `check.rs` and `free.rs` take `&BoardGeometry` today. They need to accept a board with a draft over it, which is the largest refactoring here. `ARCHITECTURE.md` changes with each phase.
 

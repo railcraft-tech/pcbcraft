@@ -133,6 +133,59 @@ pub static EXPOSED: &[Exposed] = &[
         members: Members::Tools,
     },
     Exposed {
+        name: "Board",
+        kind: Kind::Type,
+        summary: "The board as it was when the script opened it, asked with methods.",
+        page: page!("Board.md"),
+        members: Members::Listed(&[
+            "path",
+            "layers",
+            "outline",
+            "parts",
+            "nets",
+            "part",
+            "pad",
+            "pads",
+            "shapes",
+            "rules",
+            "check",
+            "find_free",
+            "is_occupied",
+            "distance",
+            "picture",
+            "unrouted",
+        ]),
+    },
+    Exposed {
+        name: "board",
+        kind: Kind::Function,
+        summary: "Open the project's board, or the board of another file, as a Board.",
+        page: page!("Board.md"),
+        members: Members::None,
+    },
+    Exposed {
+        name: "Shape",
+        kind: Kind::Type,
+        summary: "One pad, track, via, pour, or other shape from Board.shapes.",
+        page: page!("Shape.md"),
+        members: Members::Listed(&[
+            "source",
+            "layer",
+            "ref",
+            "pad",
+            "net",
+            "width",
+            "blocks",
+            "clearanceMm",
+            "at",
+            "window",
+            "occupied",
+            "clearance",
+            "to_map",
+            "to_string",
+        ]),
+    },
+    Exposed {
         name: "Artifact",
         kind: Kind::Type,
         summary: "A file a command made, held in memory: CSV, JSON, PNG, PDF, or zip.",
@@ -501,14 +554,20 @@ pub fn describe(
     Ok(Outcome::text(text))
 }
 
-/// The signatures that belong to `entry`: its own name, or its members.
+/// The signatures that belong to `entry`: its own name, or its members. Two
+/// types can have a member of the same name, so a type's are told by its name.
 fn signatures_of(entry: &Exposed, signatures: &[String]) -> Vec<String> {
     let mut names = entry.members();
     names.push(entry.name);
+    let owner = format!("{}.", entry.name);
     signatures
         .iter()
         .filter(|signature| names.contains(&function_name(signature)))
         .map(|signature| readable(signature))
+        .filter(|signature| match entry.kind {
+            Kind::Type => signature.starts_with(&owner),
+            _ => true,
+        })
         .collect()
 }
 

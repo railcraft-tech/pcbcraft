@@ -34,31 +34,63 @@ Projects can name scripts under `scripts` in `pcbcraft.yaml`. `script_list` list
 - Arguments: `arg: ["net=VBUS"]` over MCP, `--arg net=VBUS` on the CLI, read as `ARGS.net`.
 - Rhai has no tuple destructuring. `array.reduce(|acc, x| ..., initial)` needs its initial value. `try` / `catch` is a statement, not an expression.
 
+## Work on the board object
+
+For anything that asks the board more than one question, start with `let b = board();` and use its methods. It is one state of the board for the whole run, and it takes and returns script values: points as `[x, y]`, windows as maps, one name or a list.
+
+| You want | Write |
+|---|---|
+| Parts, nets, layers, the board's box | `b.parts`, `b.nets`, `b.layers`, `b.outline` |
+| One part with its pads | `b.part("U1")` |
+| One pad, or every pad of a net | `b.pad("U1", 24).at`, `b.pads("GND")` |
+| Tracks, vias, pours, or pads by filter | `b.shapes(#{ net: "GND", layer: "F.Cu", source: "via" })` |
+| Clearance, track width, and via size of a net | `b.rules("GND")` |
+| Whether new copper fits | `b.check(#{ net: "GND", via: [20, 20] })`, `b.check(#{ net: "SIG", layer: "F.Cu", track: [[20, 20], [22, 20]] })` |
+| A free place near a point | `b.find_free(#{ near: [20, 20], net: "GND" })` |
+| What is at a point | `b.is_occupied([20, 20], #{ layer: "F.Cu" })` |
+| Distance between parts | `b.distance("C1", "U1")` |
+| A picture to draw on | `b.picture(#{ window: b.part("U1").window, layer: "F.Cu" })` |
+| Missing connections (runs KiCad, seconds) | `b.unrouted()` |
+
+- `b.shapes` returns `Shape` values with `.net`, `.ref`, `.pad`, `.layer`, `.at`, `.window`, `.width`, and `.occupied`. It returns only what matches, without the board outline that a dump adds. Emit `shapes` directly and they become maps, but a pour's outline is long: return the few fields you need.
+- Use a tool function for what a `Board` does not have: exports, tests, the BOM, part searches, `export_2d`, and files on disk.
+- `check` tests against the saved board only. Two proposed tracks do not see each other.
+
+```rhai
+let b = board();
+let net = ARGS.net ?? "SIG";
+let widths = #{};
+for track in b.shapes(#{ source: "track", net: net }) {
+    let key = `${track.layer} ${track.width}`;
+    widths[key] = (widths[key] ?? 0) + 1;
+}
+#{ class: b.rules(net), pads: b.pads(net).map(|pad| `${pad.ref}.${pad.pad}`), widths: widths }
+```
+
 ## What calls cost
 
 The board is parsed once and shared by every call until the file changes, so many small questions in one script are cheap.
 
-- **Cheap, fine in a loop of hundreds:** `geometry_check`, `geometry_find_symbol`, `geometry_is_occupied`, `geometry_find_free`, `geometry_get_distance_between`, `board_rules`.
-- **Half a second or more, call once and keep the result:** `geometry_dump` of a whole layer, and any picture. Narrow a dump with `window`, `layer`, and `net`. For the pads of one part use `geometry_find_symbol`, and for lists of parts and nets `board_summary`.
-- **Seconds, never in a loop:** whatever runs KiCad: `export_2d` and the other exports, `board_unrouted`, and ERC or DRC tests.
-- **Pictures:** pass `output: "inline"` to `geometry_dump` when you only emit the picture. It is several times faster. To show variants, render the base once and copy it: `let b = base; b.polyline(...); emit(b);`.
+- **Cheap, fine in a loop of hundreds:** every `Board` method except `picture` and `unrouted`, and the geometry tools of the same names.
+- **Half a second or more, call once and keep the result:** `geometry_dump` of a whole layer, and any picture. Go through shapes with `b.shapes(...)` instead of a dump.
+- **Seconds, never in a loop:** whatever runs KiCad: `export_2d` and the other exports, `b.unrouted()`, and ERC or DRC tests.
+- **Pictures:** use `b.picture(...)`. `geometry_dump` with `format: "png"` draws a larger file and is several times slower. To show variants, render the base once and copy it: `let b = base; b.polyline(...); emit(b);`.
 
 Try many candidates in one script and return the best ones. Do not make one tool call per candidate:
 
 ```rhai
 // Where on a ring around a point a via of this net may go.
 // Leave out diameter and drill to take them from the net class.
+let b = board();
 let net = ARGS.net ?? "SIG";
 let at = [20.0, 20.0];
 let legal = [];
 for step in 0..24 {
     let angle = step.to_float() * PI() / 12.0;
-    let x = at[0] + 1.5 * angle.cos();
-    let y = at[1] + 1.5 * angle.sin();
-    let answer = geometry_check(#{ net: net, via: `${x},${y}`, diameter: 0.6, drill: 0.3 });
-    if answer.ok { legal.push([x, y]); }
+    let place = [at[0] + 1.5 * angle.cos(), at[1] + 1.5 * angle.sin()];
+    if b.check(#{ net: net, via: place, diameter: 0.6, drill: 0.3 }).ok { legal.push(place); }
 }
-let base = geometry_dump(#{ format: "png", output: "inline", window: "14-26x14-26" });
+let base = b.picture(#{ window: #{ xMin: 14, xMax: 26, yMin: 14, yMax: 26 } });
 for place in legal { base.circle(place, 0.3, #{ color: "lime", fill: true }) }
 emit(#{ legal: legal.len() });
 base
@@ -72,16 +104,16 @@ Use this when the user asks where something is, how to route a net, where a part
 // needs: kicad-cli
 let net = ARGS.net ?? "SIG";
 let img = export_2d(#{ width: 1200 });
-let pads = geometry_dump(#{ layer: ["F.Cu"] }).layers["F.Cu"].filter(|s| s.source == "pad" && s.net == net);
+let pads = board().shapes(#{ source: "pad", net: net, layer: "F.Cu" });
 for (pad, i) in pads {
-    img.marker(centre(pad.occupied), i + 1);
-    if i > 0 { img.arrow(centre(pads[i - 1].occupied), centre(pad.occupied), #{ color: "cyan", width: "4px" }) }
+    img.marker(pad.at, i + 1);
+    if i > 0 { img.arrow(pads[i - 1].at, pad.at, #{ color: "cyan", width: "4px" }) }
 }
 img.label(img.to_mm([16, 16]), `Route ${net}: 1 → ${pads.len()}`, #{ text_size: "20px", color: "white" });
 img
 ```
 
-Without `kicad-cli`, draw on `geometry_dump(#{ format: "png", output: "inline" })` instead. It shows copper and clearances. Other marks: `line`, `polyline`, `polygon`, `rect`, `circle`, `outline` (a shape's `occupied` outline, drawn exactly), and `label`. A style map can set `color`, `width` (`"3px"` or millimetres), `fill`, `opacity`, `dash`, and `text_size`. Shrink big pictures with `img.scale(1024)`.
+Without `kicad-cli`, draw on `b.picture()` instead. It shows copper and clearances. Other marks: `line`, `polyline`, `polygon`, `rect`, `circle`, `outline` (a shape's `occupied` outline, drawn exactly), and `label`. A style map can set `color`, `width` (`"3px"` or millimetres), `fill`, `opacity`, `dash`, and `text_size`. Shrink big pictures with `img.scale(1024)`.
 
 ## Calculating electrical parameters efficiently
 
@@ -116,15 +148,16 @@ out
 
 ## Complex simulations and geometric operations
 
-Loop geometry queries instead of calling them one by one. Examples: scan a grid with `geometry_is_occupied` for the largest free spot, check every decoupling capacitor's distance to its IC with `geometry_get_distance_between`, or sweep a footprint along the edge. Draw the result so the user can check it.
+Loop geometry queries instead of calling them one by one. Examples: scan a grid with `b.is_occupied` for the largest free spot, check every decoupling capacitor's distance to its IC with `b.distance`, or sweep a footprint along the edge. Draw the result so the user can check it.
 
 ```rhai
+let b = board();
 let spots = [];
 for x in [15.0, 20.0, 25.0, 30.0, 35.0] {
-    let spot = geometry_is_occupied(#{ x: x, y: 30.0, size: 10.0, layer: ["F.Cu", "F.CrtYd"] });
+    let spot = b.is_occupied([x, 30.0], #{ layer: ["F.Cu", "F.CrtYd"] });
     if !spot.occupied { spots.push([x, 30.0]); }
 }
-let img = geometry_dump(#{ format: "png", output: "inline" });
+let img = b.picture();
 for at in spots { img.circle(at, 1.0, #{ color: "lime", fill: true }) }
 img.scale(800);
 emit(#{ free: spots });

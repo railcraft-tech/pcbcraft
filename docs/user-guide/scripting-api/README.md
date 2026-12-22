@@ -8,6 +8,12 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 
 - [`tools`](tools.md): every MCP tool except `script_run`, as a function of the same name that takes a map of its arguments.
 
+## The board
+
+- [`board`](Board.md#board): open the project's board once. Start here for anything that asks the board more than one question.
+- [`Board`](Board.md): the open board: `parts`, `nets`, `part`, `pad`, `pads`, `shapes`, `rules`, `check`, `find_free`, `is_occupied`, `distance`, `picture`, `unrouted`.
+- [`Shape`](Shape.md): one pad, track, via, or pour from `b.shapes(...)`.
+
 ## Types
 
 - [`Artifact`](Artifact.md): a file a command made, held in memory: CSV, JSON, PNG, PDF, or zip.
@@ -39,7 +45,7 @@ These are plain maps and arrays. Rust reads them at the boundary, so their keys 
 - [`Style`](Style.md): how a mark is drawn: `color`, `width`, `fill`, `opacity`, `dash`, `text_size`.
 - [`Length`](Length.md): `0.2` or `"0.2mm"` is millimetres, `"3px"` is pixels.
 - [`Color`](Color.md): `#rrggbb`, `#rrggbbaa`, or a name.
-- [`ToolError`](ToolError.md): the map a failed tool throws: `tool`, `code`, `message`, and the report in `output`.
+- [`ToolError`](ToolError.md): the map a failed tool or `Board` method throws: `tool`, `code`, `message`, and the report in `output`.
 
 ## Language
 

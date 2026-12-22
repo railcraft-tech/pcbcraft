@@ -84,10 +84,21 @@ fn tool_error(tool: &Tool, outcome: &Outcome, position: Position) -> Box<EvalAlt
     let notes = outcome.notes.trim_end();
     let notes = notes.strip_prefix("pcbcraft: ").unwrap_or(notes);
     let message = if notes.is_empty() { output } else { notes };
+    thrown(tool.name, outcome.code, message, output, position)
+}
+
+/// A `ToolError` map, thrown by a tool or by a method that answers like one.
+pub fn thrown(
+    name: &str,
+    code: i32,
+    message: &str,
+    output: &str,
+    position: Position,
+) -> Box<EvalAltResult> {
     let mut map = Map::new();
-    map.insert("tool".into(), tool.name.into());
-    map.insert("code".into(), Dynamic::from(i64::from(outcome.code)));
-    map.insert("message".into(), format!("{}: {message}", tool.name).into());
+    map.insert("tool".into(), name.into());
+    map.insert("code".into(), Dynamic::from(i64::from(code)));
+    map.insert("message".into(), format!("{name}: {message}").into());
     map.insert("output".into(), output.into());
     EvalAltResult::ErrorRuntime(map.into(), position).into()
 }

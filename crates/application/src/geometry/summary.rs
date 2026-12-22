@@ -9,6 +9,7 @@ use pcbcraft_domain::geometry::{outline_window, BoardGeometry, Source, Window};
 use serde_json::{json, Value};
 
 use super::dump::round_mm;
+use super::shapes::window_json;
 
 pub fn board_summary(board: &BoardGeometry) -> Value {
     let mut courtyards: BTreeMap<&str, Window> = BTreeMap::new();
@@ -92,17 +93,8 @@ fn grow(window: &mut Window, other: Window) {
     window.y_max = window.y_max.max(other.y_max);
 }
 
-fn window_json(window: Window) -> Value {
-    json!({
-        "xMin": round_mm(window.x_min),
-        "xMax": round_mm(window.x_max),
-        "yMin": round_mm(window.y_min),
-        "yMax": round_mm(window.y_max),
-    })
-}
-
 /// `R2` before `R10`: the letters, then the number.
-fn natural(reference: &str) -> (String, u64, String) {
+pub(super) fn natural(reference: &str) -> (String, u64, String) {
     let split = reference
         .find(|c: char| c.is_ascii_digit())
         .unwrap_or(reference.len());

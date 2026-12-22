@@ -1,4 +1,7 @@
-//! No ground copper farther than λ/20 from a ground via.
+//! On boards with ground on two or more layers, no ground copper farther than
+//! λ/20 from a ground via or a plated ground pad.
+
+use std::collections::BTreeSet;
 
 use pcbcraft_domain::geometry::Point;
 use serde::Deserialize;
@@ -53,14 +56,16 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         );
     };
     let limit = settings.spacing_factor * lambda / 20.0;
-    let ground = PointGrid::new(
-        model
-            .vias
-            .iter()
-            .filter(|via| is_ground(&via.net))
-            .map(|via| via.at),
-        5.0,
-    );
+    let layers: BTreeSet<&str> = model
+        .zones
+        .iter()
+        .filter(|zone| is_ground(&zone.net))
+        .map(|zone| zone.layer.as_str())
+        .collect();
+    if layers.len() == 1 {
+        return pass(NAME, "ground is poured on one layer only");
+    }
+    let ground = model.ground_points(5.0);
     let Some(gap) = ground_pour_gap(model, &ground) else {
         return pass(NAME, "no ground zone");
     };
@@ -92,10 +97,9 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     }
 }
 
-/// Largest distance from a sample inside any ground pour to the nearest
-/// ground via. Each sample row is answered by one scanline over the pour's
-/// boundary. `None` when no sample lands inside a ground pour.
 /// The ground copper farthest from a ground via: the distance and the point.
+/// Each sample row is answered by one scanline over the pour's boundary. `None`
+/// when no sample lands inside a ground pour.
 fn ground_pour_gap(model: &Model<'_>, vias: &PointGrid) -> Option<(f64, Point)> {
     let mut worst: (f64, Point) = (0.0, Point::new(0.0, 0.0));
     let mut any = false;
@@ -138,6 +142,9 @@ mod tests {
     #[test]
     fn one_physical_via_copied_per_layer_does_not_fill_the_ground_pour() {
         let mut board = bare();
+        board
+            .shapes
+            .push(zone("GND", "F.Cu", Point::new(50.0, 40.0), 100.0, 80.0));
         for _ in 0..4 {
             board.shapes.push(via("GND", Point::new(10.0, 10.0)));
         }
@@ -164,6 +171,9 @@ mod tests {
                 Point::new(0.0, 20.0),
             ]),
         ));
+        board
+            .shapes
+            .push(zone("GND", "F.Cu", Point::new(2.0, 2.0), 4.0, 4.0));
         board.shapes.push(via("GND", Point::new(0.0, 0.0)));
         let lines = run(&board, &spec_only());
         let found = line(&lines, "via-stitching");
@@ -171,5 +181,12 @@ mod tests {
         // sample in the notch, (20, 20), would be 28.3 mm away.
         assert_eq!(found.status, TestStatus::Warning);
         assert!(found.details[0].contains(" 18.1 mm"), "{:?}", found.details);
+    }
+
+    #[test]
+    fn ground_on_one_layer_has_nothing_to_stitch() {
+        let lines = run(&bare(), &spec_only());
+        let found = line(&lines, "via-stitching");
+        assert_eq!(found.status, TestStatus::Passed, "{:?}", found.details);
     }
 }

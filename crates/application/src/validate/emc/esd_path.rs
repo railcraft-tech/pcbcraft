@@ -1,15 +1,14 @@
-//! TVS and ESD parts close to a connector, with ground vias right beside them.
+//! TVS and ESD parts close to the connector they protect, with ground vias
+//! right beside their ground pads.
 
-use pcbcraft_domain::geometry::distance;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::classify::{is_connector, is_tvs};
-use super::model::{Model, Part};
+use super::model::{pad_gap, Model, Part};
 use super::nets::is_ground;
 use super::{finish, number_schema, object_schema};
 use crate::ports::TestStatus;
-use crate::validate::spatial::PointGrid;
 use crate::validate::validator::Line;
 
 #[derive(Debug, Deserialize)]
@@ -48,25 +47,9 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         .iter()
         .filter(|part| is_connector(part))
         .collect();
-    let ground = PointGrid::new(
-        model
-            .vias
-            .iter()
-            .filter(|via| is_ground(&via.net))
-            .map(|via| via.at),
-        settings.via_radius_mm.max(1.0),
-    );
+    let ground = model.ground_points(settings.via_radius_mm.max(1.0));
     for device in model.parts.iter().filter(|part| is_tvs(part)) {
-        let nearest = connectors
-            .iter()
-            .map(|connector| {
-                (
-                    distance(device.center, connector.center),
-                    connector.reference.as_str(),
-                )
-            })
-            .min_by(|left, right| left.0.total_cmp(&right.0));
-        let Some((gap, connector)) = nearest else {
+        let Some((gap, connector)) = protected(device, &connectors) else {
             continue;
         };
         if gap > settings.search_mm + 1e-6 {
@@ -78,7 +61,16 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
                 format!("{} is {gap:.1} mm from {connector}", device.reference),
             ));
         }
-        let vias = ground.count_within(device.center, settings.via_radius_mm) as u32;
+        // A clamp between two lines has no ground of its own.
+        let Some(vias) = device
+            .pads
+            .iter()
+            .filter(|pad| is_ground(&pad.net))
+            .map(|pad| ground.count_within(pad.at, settings.via_radius_mm) as u32)
+            .max()
+        else {
+            continue;
+        };
         if vias == 0 && settings.min_vias > 0 {
             findings.push((
                 TestStatus::Failed,
@@ -98,6 +90,24 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         }
     }
     finish("esd-path", findings)
+}
+
+/// The connector a clamp protects and the distance between their pads: the
+/// nearest one on a shared line, else the nearest one at all.
+fn protected<'a>(device: &Part, connectors: &[&'a Part]) -> Option<(f64, &'a str)> {
+    let nearest = |shared: bool| {
+        connectors
+            .iter()
+            .filter_map(|connector| {
+                let gap = pad_gap(device, connector, |left, right| {
+                    !shared
+                        || (left.net == right.net && !left.net.is_empty() && !is_ground(&left.net))
+                })?;
+                Some((gap, connector.reference.as_str()))
+            })
+            .min_by(|left, right| left.0.total_cmp(&right.0))
+    };
+    nearest(true).or_else(|| nearest(false))
 }
 
 #[cfg(test)]
@@ -127,5 +137,26 @@ mod tests {
         board.shapes.push(via("GND", Point::new(14.5, 8.5)));
         let lines = run(&board, &spec_only());
         assert_eq!(line(&lines, "esd-path").status, TestStatus::Passed);
+    }
+
+    #[test]
+    fn a_clamp_is_measured_to_the_connector_it_protects() {
+        let mut board = quiet();
+        board
+            .footprints
+            .push(FootprintName::named("D1", "Package_TO_SOT_SMD:SOT-23_TVS"));
+        board.shapes.push(pad("J1", "SDA", Point::new(12.0, 10.0)));
+        board
+            .shapes
+            .push(pad("J2", "USB_D+", Point::new(44.0, 10.0)));
+        board
+            .shapes
+            .push(pad("D1", "USB_D+", Point::new(14.0, 10.0)));
+        let lines = run(&board, &spec_only());
+        // No ground pad, so nothing about vias.
+        assert_eq!(
+            line(&lines, "esd-path").details,
+            vec!["D1 is 30.0 mm from J2"]
+        );
     }
 }

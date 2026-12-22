@@ -330,7 +330,7 @@ fn registry() -> Vec<Tool> {
                     "spec": {"type": "string", "description": "YAML file of items, relative to cwd. Each item names its supplier and that supplier's parameters; the skill's reference.md lists them."},
                     "limit": {"type": "integer", "description": "Hits per item. Defaults to 10."},
                     "include_out_of_stock": {"type": "boolean", "description": "Keep parts with no stock."},
-                    "basic": {"type": "boolean", "description": "JLCPCB basic parts only."},
+                    "basic": {"type": "boolean", "description": "JLCPCB basic and preferred parts only."},
                     "format": format_property(ALTERNATIVES_FORMATS, "human prints a report, yaml the same data. Defaults to human. text is an older name for human.")
                 }),
                 &["spec"],
@@ -362,7 +362,7 @@ fn registry() -> Vec<Tool> {
                     },
                     "limit": {"type": "integer", "description": "Maximum hits. Defaults to 10. At most 50."},
                     "include_out_of_stock": {"type": "boolean", "description": "Keep parts with no stock."},
-                    "basic": {"type": "boolean", "description": "Basic parts only."}
+                    "basic": {"type": "boolean", "description": "Basic and preferred parts only: those with no loading fee in JLCPCB's Economic assembly."}
                 }),
                 &["supplier", "query"],
             ),

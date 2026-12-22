@@ -10,5 +10,6 @@ description = "LCSC and PCBWay catalog clients"
 pcbcraft-application = { path = "../application" }
 pcbcraft-domain = { path = "../domain" }
 anyhow = "1"
+flate2 = "1"
 serde_json = "1"
 ureq = { version = "2", default-features = false, features = ["tls"] }

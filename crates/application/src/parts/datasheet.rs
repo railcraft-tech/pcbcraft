@@ -61,7 +61,7 @@ pub trait PdfToMarkdown {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatasheetReport {
     pub files: Vec<PathBuf>,
-    pub warning: Option<String>,
+    pub warnings: Vec<String>,
 }
 
 pub fn download_datasheet(
@@ -79,13 +79,17 @@ pub fn download_datasheet(
         bail!("LCSC {lcsc} has no datasheet");
     }
     let (pdf, source) = load_pdf(fetch, &card.datasheet_url)?;
+    // Photos and certificates are not worth losing the datasheet for.
     let mut extras = Vec::new();
+    let mut warnings = Vec::new();
     for file in &card.extras {
         let body = fetch
             .get(&file.url)
-            .with_context(|| format!("download {}", file.url))?;
-        check_extra(file, &body)?;
-        extras.push((file.name.clone(), body.bytes));
+            .and_then(|body| check_extra(file, &body).map(|()| body));
+        match body {
+            Ok(body) => extras.push((file.name.clone(), body.bytes)),
+            Err(err) => warnings.push(format!("extra/{} was not saved: {err:#}", file.name)),
+        }
     }
 
     let scratch = Scratch::new()?;
@@ -110,10 +114,8 @@ pub fn download_datasheet(
     fs::write(scratch.path.join("datasheet.md"), markdown)
         .context("could not store datasheet.md")?;
     let files = install(&scratch.path, output_dir)?;
-    Ok(DatasheetReport {
-        files,
-        warning: converted.warning,
-    })
+    warnings.extend(converted.warning);
+    Ok(DatasheetReport { files, warnings })
 }
 
 fn load_pdf(fetch: &impl FileFetch, url: &str) -> Result<(Vec<u8>, String)> {
@@ -155,8 +157,10 @@ fn check_extra(file: &RemoteFile, body: &FileBody) -> Result<()> {
     bail!("{} is not a {kind} ({})", file.name, body.content_type);
 }
 
+/// PDF readers accept other bytes before the header, and some makers add them.
 pub fn is_pdf(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"%PDF-")
+    let head = &bytes[..bytes.len().min(1024)];
+    head.windows(5).any(|window| window == b"%PDF-")
 }
 
 fn is_svg(bytes: &[u8]) -> bool {
@@ -538,7 +542,7 @@ mod tests {
             fs::read_to_string(dir.join("TPS2553DBVR.md")).unwrap(),
             "hand note\n"
         );
-        assert!(report.warning.is_none());
+        assert!(report.warnings.is_empty());
         let names: Vec<_> = report
             .files
             .iter()
@@ -560,6 +564,39 @@ mod tests {
             ]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_photo_that_cannot_be_fetched_is_a_warning() {
+        let dir = temp_dir("extras");
+        let mut fetched = bodies();
+        fetched.remove("https://image.example/sch.svg");
+        fetched.insert(
+            "https://assets.example/front.jpg".into(),
+            FileBody {
+                bytes: b"<html>gone</html>".to_vec(),
+                content_type: "text/html".into(),
+            },
+        );
+        let source = Fixed {
+            card: card(),
+            bodies: fetched,
+        };
+        let report = download_datasheet("C55266", &dir, &source, &source, &writer()).unwrap();
+        assert!(dir.join("datasheet.md").is_file());
+        assert!(!dir.join("extra").exists());
+        assert_eq!(report.warnings.len(), 2, "{:?}", report.warnings);
+        assert_eq!(
+            report.warnings[0],
+            "extra/front.jpg was not saved: front.jpg is not a JPEG (text/html)"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pdf_may_start_after_a_few_other_bytes() {
+        assert!(is_pdf(b"\xef\xbb\xbf\n%PDF-1.7"));
+        assert!(!is_pdf(b"<html></html>"));
     }
 
     #[test]

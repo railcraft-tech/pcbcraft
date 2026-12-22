@@ -5,14 +5,16 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 
 use pcbcraft_domain::geometry::{
-    boundary_segments, distance, outline_window, BoardGeometry, Curve, Outline, PathOutline, Point,
-    Shape, Source, Window,
+    boundary_segments, contains, distance, outline_window, BoardFacts, BoardGeometry, Curve,
+    FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
 };
 
-use crate::validate::spatial::Segments;
+use super::nets::{is_ground, is_power};
+use crate::validate::spatial::{PointGrid, Segments};
 
 pub(super) struct Model<'a> {
     pub board: &'a BoardGeometry,
+    pub facts: &'a BoardFacts,
     pub parts: Vec<Part>,
     /// Bounding box of every Edge.Cuts shape.
     pub outline: Option<Window>,
@@ -23,6 +25,8 @@ pub(super) struct Model<'a> {
     pub tracks: Vec<Track>,
     pub zones: Vec<Zone<'a>>,
     pub vias: Vec<Via>,
+    /// Plated through-hole pads. They join layers as a via does.
+    plated: Vec<Via>,
     /// Schematic Value by reference. Empty when the schematic was not read.
     pub values: &'a HashMap<String, String>,
 }
@@ -30,6 +34,8 @@ pub(super) struct Model<'a> {
 pub(super) struct Part {
     pub reference: String,
     pub footprint: String,
+    /// Value field of the footprint on the board.
+    pub value: String,
     pub center: Point,
     pub pads: Vec<Pad>,
 }
@@ -80,11 +86,15 @@ pub(super) struct Via {
 }
 
 impl<'a> Model<'a> {
-    pub fn new(board: &'a BoardGeometry, values: &'a HashMap<String, String>) -> Self {
-        let names: HashMap<&str, &str> = board
+    pub fn new(
+        board: &'a BoardGeometry,
+        facts: &'a BoardFacts,
+        values: &'a HashMap<String, String>,
+    ) -> Self {
+        let names: HashMap<&str, &FootprintName> = board
             .footprints
             .iter()
-            .map(|footprint| (footprint.reference.as_str(), footprint.name.as_str()))
+            .map(|footprint| (footprint.reference.as_str(), footprint))
             .collect();
         let mut groups: BTreeMap<&str, Vec<&Shape>> = BTreeMap::new();
         let mut tracks = Vec::new();
@@ -109,9 +119,7 @@ impl<'a> Model<'a> {
                     }
                 }
                 Source::Track => {
-                    if let Some(track) = track_of(shape) {
-                        tracks.push(track);
-                    }
+                    tracks.extend(tracks_of(shape));
                 }
                 Source::Zone => {
                     if let Some(net) = shape.net.clone() {
@@ -151,12 +159,17 @@ impl<'a> Model<'a> {
                 .sort_by_key(|layer| board.copper_layers.iter().position(|name| name == layer));
             via.layers.dedup();
         }
+        let plated = groups
+            .values()
+            .flat_map(|shapes| plated_pads(shapes))
+            .collect();
         let parts = groups
             .into_iter()
             .map(|(reference, shapes)| part_of(reference, &shapes, &names))
             .collect();
         Self {
             board,
+            facts,
             parts,
             outline,
             boards,
@@ -164,23 +177,94 @@ impl<'a> Model<'a> {
             tracks,
             zones,
             vias,
+            plated,
             values,
         }
     }
 
-    /// Area inside the closed board outline; the bounding box when the
-    /// Edge.Cuts shapes never close.
+    /// Everything that joins copper layers: vias and plated pads.
+    pub fn barrels(&self) -> impl Iterator<Item = &Via> {
+        self.vias.iter().chain(&self.plated)
+    }
+
+    /// Where ground changes layers, in a grid of `cell` mm.
+    pub fn ground_points(&self, cell: f64) -> PointGrid {
+        PointGrid::new(
+            self.barrels()
+                .filter(|barrel| is_ground(&barrel.net))
+                .map(|barrel| barrel.at),
+            cell,
+        )
+    }
+
+    /// Distance from an outer layer to its neighbour: the setting, then the
+    /// board's stackup, then a guess from the number of layers.
+    pub fn dielectric_mm(&self, layer: &str, given: Option<f64>) -> f64 {
+        given.or_else(|| self.facts.under_outer(layer)).unwrap_or(
+            if self.board.copper_layers.len() <= 2 {
+                1.6
+            } else {
+                0.2
+            },
+        )
+    }
+
+    /// Whether a ground or power pour covers at least `fill` of the board, for
+    /// each copper layer. All false without a board outline.
+    pub fn planes(&self, fill: f64) -> Vec<bool> {
+        let area = self.board_area().filter(|area| *area > 1e-6);
+        self.board
+            .copper_layers
+            .iter()
+            .map(|layer| {
+                let filled: f64 = self
+                    .zones
+                    .iter()
+                    .filter(|zone| zone.layer == *layer)
+                    .filter(|zone| is_ground(&zone.net) || is_power(&zone.net))
+                    .map(|zone| zone.area)
+                    .sum();
+                area.is_some_and(|area| filled / area + 1e-9 >= fill)
+            })
+            .collect()
+    }
+
+    /// Area inside the closed board outline without its cutouts; the bounding
+    /// box when the Edge.Cuts shapes never close.
     pub fn board_area(&self) -> Option<f64> {
         if !self.boards.is_empty() {
-            return Some(
-                self.boards
-                    .iter()
-                    .map(|outline| outline_area(outline))
-                    .sum(),
-            );
+            let outer: f64 = self
+                .boards
+                .iter()
+                .map(|outline| outline_area(outline))
+                .sum();
+            return Some(outer - self.cutout_area());
         }
         self.outline
             .map(|window| window.width().max(0.0) * window.height().max(0.0))
+    }
+
+    /// Closed Edge.Cuts loops inside the board. Loose strokes are not closed
+    /// loops, but their outline is; they reach the edge or enclose nothing.
+    fn cutout_area(&self) -> f64 {
+        self.board
+            .shapes
+            .iter()
+            .filter(|shape| shape.source == Source::Edge && !shape.inset)
+            .filter(|shape| {
+                let probe = boundary_segments(&shape.occupied)
+                    .first()
+                    .map(|(from, _)| *from);
+                probe.is_some_and(|at| self.boards.iter().any(|board| contains(board, at)))
+            })
+            .map(|shape| outline_area(&shape.occupied))
+            .sum()
+    }
+
+    /// The smaller of the two outer dielectrics, for rules about both sides.
+    pub fn thinnest_outer_mm(&self) -> f64 {
+        self.dielectric_mm("F.Cu", None)
+            .min(self.dielectric_mm("B.Cu", None))
     }
 
     pub fn layer_index(&self, layer: &str) -> Option<usize> {
@@ -193,7 +277,7 @@ impl<'a> Model<'a> {
 
 /// Pads are emitted once per copper layer; a through-hole pad on four layers
 /// is still one pad.
-fn part_of(reference: &str, shapes: &[&Shape], names: &HashMap<&str, &str>) -> Part {
+fn part_of(reference: &str, shapes: &[&Shape], names: &HashMap<&str, &FootprintName>) -> Part {
     let mut seen = std::collections::HashSet::new();
     let mut pads = Vec::new();
     for shape in shapes {
@@ -218,16 +302,45 @@ fn part_of(reference: &str, shapes: &[&Shape], names: &HashMap<&str, &str>) -> P
             .fold((0.0, 0.0), |(x, y), pad| (x + pad.at.x, y + pad.at.y));
         Point::new(x / pads.len() as f64, y / pads.len() as f64)
     };
+    let footprint = names.get(reference);
+    let text = |field: fn(&FootprintName) -> &String| {
+        footprint
+            .map(|footprint| field(footprint).clone())
+            .unwrap_or_default()
+    };
     Part {
         reference: reference.to_string(),
-        footprint: names
-            .get(reference)
-            .copied()
-            .unwrap_or_default()
-            .to_string(),
+        footprint: text(|footprint| &footprint.name),
+        value: text(|footprint| &footprint.value),
         center,
         pads,
     }
+}
+
+/// Pads of one part with copper on more than one layer.
+fn plated_pads(shapes: &[&Shape]) -> Vec<Via> {
+    let mut found: BTreeMap<(Option<&str>, i64, i64), Via> = BTreeMap::new();
+    for shape in shapes {
+        let Some(net) = &shape.net else {
+            continue;
+        };
+        let at = shape_center(shape);
+        let window = outline_window(&shape.occupied);
+        found
+            .entry((shape.pad.as_deref(), nanometres(at.x), nanometres(at.y)))
+            .or_insert_with(|| Via {
+                net: net.clone(),
+                at,
+                radius: window.width().min(window.height()) / 2.0,
+                layers: Vec::new(),
+            })
+            .layers
+            .push(shape.layer.clone());
+    }
+    found
+        .into_values()
+        .filter(|pad| pad.layers.len() > 1)
+        .collect()
 }
 
 fn nanometres(mm: f64) -> i64 {
@@ -253,7 +366,59 @@ fn shape_center(shape: &Shape) -> Point {
     }
 }
 
-pub(super) fn track_of(shape: &Shape) -> Option<Track> {
+/// Pieces an arc track is split into, so that its place and direction are right
+/// along the way.
+const ARC_PIECES: usize = 12;
+
+/// The centreline of a track. An arc comes as several short pieces.
+fn tracks_of(shape: &Shape) -> Vec<Track> {
+    let Some(net) = &shape.net else {
+        return Vec::new();
+    };
+    let Some((start, mid, end)) = arc_centreline(&shape.occupied) else {
+        return track_of(shape).into_iter().collect();
+    };
+    let chords = boundary_segments(&Outline::Path(PathOutline {
+        start,
+        segments: vec![Curve::Arc { to: end, mid }],
+    }));
+    chords
+        .chunks(chords.len().div_ceil(ARC_PIECES))
+        .map(|piece| Track {
+            net: net.clone(),
+            layer: shape.layer.clone(),
+            length: piece.iter().map(|(a, b)| distance(*a, *b)).sum(),
+            width: shape.width.unwrap_or(0.0),
+            a: piece[0].0,
+            b: piece[piece.len() - 1].1,
+        })
+        .collect()
+}
+
+/// Start, middle, and end of the route when the outline is an arc track: an
+/// outer arc, an end cap, an inner arc back, and a start cap.
+fn arc_centreline(outline: &Outline) -> Option<(Point, Point, Point)> {
+    let Outline::Path(path) = outline else {
+        return None;
+    };
+    let [Curve::Arc {
+        to: end_outer,
+        mid: mid_outer,
+    }, Curve::Arc { to: end_inner, .. }, Curve::Arc {
+        to: start_inner,
+        mid: mid_inner,
+    }, Curve::Arc { .. }] = path.segments.as_slice()
+    else {
+        return None;
+    };
+    Some((
+        midpoint(path.start, *start_inner),
+        midpoint(*mid_outer, *mid_inner),
+        midpoint(*end_outer, *end_inner),
+    ))
+}
+
+fn track_of(shape: &Shape) -> Option<Track> {
     let net = shape.net.clone()?;
     let window = outline_window(&shape.occupied);
     let width = shape
@@ -358,38 +523,29 @@ fn midpoint(a: Point, b: Point) -> Point {
 pub(super) fn outline_area(outline: &Outline) -> f64 {
     match outline {
         Outline::Circle { radius, .. } => std::f64::consts::PI * radius * radius,
-        Outline::Path(path) => shoelace(&path_points(path)),
-    }
-}
-
-fn path_points(path: &PathOutline) -> Vec<Point> {
-    let mut points = vec![path.start];
-    for curve in &path.segments {
-        match curve {
-            Curve::Line { to } => points.push(*to),
-            Curve::Arc { to, mid } => {
-                points.push(*mid);
-                points.push(*to);
-            }
+        // Arcs as fine chords: a round board made of two arcs is not a square.
+        Outline::Path(_) => {
+            let sum: f64 = boundary_segments(outline)
+                .iter()
+                .map(|(a, b)| a.x * b.y - b.x * a.y)
+                .sum();
+            (sum / 2.0).abs()
         }
     }
-    if points.len() >= 2 && distance(points[0], points[points.len() - 1]) < 1e-7 {
-        points.pop();
-    }
-    points
 }
 
-fn shoelace(points: &[Point]) -> f64 {
-    if points.len() < 3 {
-        return 0.0;
-    }
-    let mut sum = 0.0;
-    for index in 0..points.len() {
-        let a = points[index];
-        let b = points[(index + 1) % points.len()];
-        sum += a.x * b.y - b.x * a.y;
-    }
-    (sum / 2.0).abs()
+/// Shortest distance between pads of two parts, over the pad pairs `wanted` accepts.
+pub(super) fn pad_gap(
+    left: &Part,
+    right: &Part,
+    wanted: impl Fn(&Pad, &Pad) -> bool,
+) -> Option<f64> {
+    left.pads
+        .iter()
+        .flat_map(|a| right.pads.iter().map(move |b| (a, b)))
+        .filter(|(a, b)| wanted(a, b))
+        .map(|(a, b)| distance(a.at, b.at))
+        .min_by(f64::total_cmp)
 }
 
 #[cfg(test)]
@@ -430,7 +586,8 @@ mod tests {
         ));
         board.shapes.push(via("SDA", Point::new(10.0, 10.0)));
         let values = HashMap::new();
-        let model = Model::new(&board, &values);
+        let facts = BoardFacts::default();
+        let model = Model::new(&board, &facts, &values);
         assert_eq!(model.vias.len(), 2);
         assert_eq!(model.vias[0].layers, four_layers());
         assert!((model.vias[0].radius - 0.3).abs() < 1e-9);
@@ -454,7 +611,8 @@ mod tests {
             &["F.Cu", "B.Cu"],
         ));
         let values = HashMap::new();
-        let model = Model::new(&board, &values);
+        let facts = BoardFacts::default();
+        let model = Model::new(&board, &facts, &values);
         assert_eq!(model.parts[0].pads.len(), 2);
     }
 
@@ -470,7 +628,135 @@ mod tests {
             Point::new(0.0, 50.0),
         ]));
         let values = HashMap::new();
-        let model = Model::new(&board, &values);
+        let facts = BoardFacts::default();
+        let model = Model::new(&board, &facts, &values);
         assert!((model.board_area().unwrap() - 1800.0).abs() < 1e-6);
+    }
+
+    fn arc_track(start: Point, mid: Point, end: Point, width: f64) -> Outline {
+        let center = Point::new(0.0, 0.0);
+        let at = |point: Point, by: f64| {
+            let radius = distance(center, point);
+            let scale = (radius + by) / radius;
+            Point::new(point.x * scale, point.y * scale)
+        };
+        let half = width / 2.0;
+        // Caps: any third point on the round end will do.
+        Outline::Path(PathOutline {
+            start: at(start, half),
+            segments: vec![
+                Curve::Arc {
+                    to: at(end, half),
+                    mid: at(mid, half),
+                },
+                Curve::Arc {
+                    to: at(end, -half),
+                    mid: Point::new(end.x - half, end.y),
+                },
+                Curve::Arc {
+                    to: at(start, -half),
+                    mid: at(mid, -half),
+                },
+                Curve::Arc {
+                    to: at(start, half),
+                    mid: Point::new(start.x, start.y - half),
+                },
+            ],
+        })
+    }
+
+    #[test]
+    fn an_arc_track_is_as_long_as_its_curve() {
+        let diagonal = 10.0 * std::f64::consts::FRAC_1_SQRT_2;
+        let occupied = arc_track(
+            Point::new(10.0, 0.0),
+            Point::new(diagonal, diagonal),
+            Point::new(0.0, 10.0),
+            0.2,
+        );
+        let pieces = tracks_of(&shape(
+            Source::Track,
+            "F.Cu",
+            None,
+            Some("SPI_CLK"),
+            occupied,
+            Some(0.2),
+        ));
+        let length: f64 = pieces.iter().map(|piece| piece.length).sum();
+        let expected = 5.0 * std::f64::consts::PI;
+        assert!((length - expected).abs() < 0.01, "{length}");
+        // Every piece stays on the curve, not on its bounding box.
+        for piece in &pieces {
+            assert!((distance(piece.a, Point::new(0.0, 0.0)) - 10.0).abs() < 1e-6);
+        }
+        assert!(pieces.len() > 5);
+    }
+
+    #[test]
+    fn a_round_board_with_a_cutout_has_the_area_of_the_ring() {
+        let circle = |radius: f64| {
+            Outline::Path(PathOutline {
+                start: Point::new(50.0 + radius, 40.0),
+                segments: vec![
+                    Curve::Arc {
+                        to: Point::new(50.0 - radius, 40.0),
+                        mid: Point::new(50.0, 40.0 + radius),
+                    },
+                    Curve::Arc {
+                        to: Point::new(50.0 + radius, 40.0),
+                        mid: Point::new(50.0, 40.0 - radius),
+                    },
+                ],
+            })
+        };
+        let mut board = bare();
+        board.shapes[0] = edge_outline(circle(20.0));
+        let mut cutout = edge_outline(circle(10.0));
+        cutout.inset = false;
+        board.shapes.push(cutout);
+        let values = HashMap::new();
+        let facts = BoardFacts::default();
+        let area = Model::new(&board, &facts, &values).board_area().unwrap();
+        let expected = std::f64::consts::PI * (400.0 - 100.0);
+        assert!((area - expected).abs() < expected * 0.005, "{area}");
+    }
+
+    #[test]
+    fn a_plated_pad_joins_ground_like_a_via_and_a_surface_pad_does_not() {
+        let mut board = bare();
+        board.shapes.extend(numbered_pad(
+            "J1",
+            "1",
+            "GND",
+            Point::new(5.0, 5.0),
+            &["F.Cu", "B.Cu"],
+        ));
+        board.shapes.extend(numbered_pad(
+            "C1",
+            "2",
+            "GND",
+            Point::new(50.0, 40.0),
+            &["F.Cu"],
+        ));
+        let values = HashMap::new();
+        let facts = BoardFacts::default();
+        let model = Model::new(&board, &facts, &values);
+        let ground = model.ground_points(2.0);
+        assert_eq!(ground.nearest(Point::new(5.0, 5.0)), Some(0.0));
+        assert!(ground.nearest(Point::new(50.0, 40.0)).unwrap() > 50.0);
+    }
+
+    #[test]
+    fn heights_come_from_the_setting_then_the_stackup_then_a_guess() {
+        let board = bare();
+        let values = HashMap::new();
+        let known = stackup(&[0.1, 1.2, 0.3]);
+        let model = Model::new(&board, &known, &values);
+        assert_eq!(model.dielectric_mm("F.Cu", None), 0.1);
+        assert_eq!(model.dielectric_mm("B.Cu", None), 0.3);
+        assert_eq!(model.dielectric_mm("F.Cu", Some(0.5)), 0.5);
+        let unknown = BoardFacts::default();
+        let model = Model::new(&board, &unknown, &values);
+        assert_eq!(model.dielectric_mm("F.Cu", None), 1.6);
     }
 }

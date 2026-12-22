@@ -4,7 +4,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::model::Model;
-use super::nets::{is_ground, is_power};
 use super::{finish, object_schema, pass};
 use crate::ports::TestStatus;
 use crate::validate::validator::Line;
@@ -34,25 +33,10 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     if model.board.copper_layers.len() <= 2 {
         return pass(NAME, "two copper layers");
     }
-    let Some(area) = model.board_area().filter(|area| *area > 1e-6) else {
+    if model.board_area().is_none_or(|area| area <= 1e-6) {
         return pass(NAME, "no board outline");
-    };
-    let plane: Vec<bool> = model
-        .board
-        .copper_layers
-        .iter()
-        .map(|layer| {
-            let filled: f64 = model
-                .zones
-                .iter()
-                .filter(|zone| {
-                    zone.layer == *layer && (is_ground(&zone.net) || is_power(&zone.net))
-                })
-                .map(|zone| zone.area)
-                .sum();
-            filled / area + 1e-9 >= settings.min_plane_fill
-        })
-        .collect();
+    }
+    let plane = model.planes(settings.min_plane_fill);
     let mut findings = Vec::new();
     for index in 0..plane.len().saturating_sub(1) {
         if !plane[index] && !plane[index + 1] {

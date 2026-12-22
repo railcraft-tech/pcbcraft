@@ -10,9 +10,8 @@ use serde_json::{json, Value};
 use super::clock_routing::clock_tokens;
 use super::model::{Model, Via};
 use super::nets::{is_ground, is_power, net_has_token};
-use super::{dielectric_mm, finish, object_schema, pass};
+use super::{finish, object_schema, pass};
 use crate::ports::TestStatus;
-use crate::validate::spatial::PointGrid;
 use crate::validate::validator::Line;
 
 /// A copper layer at least this full of ground or power pour is a plane.
@@ -21,7 +20,7 @@ const PLANE_FILL: f64 = 0.25;
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Settings {
-    /// Omitted: the larger of 1 mm and twice the layer-count dielectric height.
+    /// Omitted: the larger of 1 mm and twice the outer dielectric height.
     stitch_radius_mm: Option<f64>,
 }
 
@@ -33,16 +32,21 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     const NAME: &str = "return-path";
     let radius = settings
         .stitch_radius_mm
-        .unwrap_or_else(|| (2.0 * dielectric_mm(model.board.copper_layers.len(), None)).max(1.0));
+        .unwrap_or_else(|| (2.0 * model.thinnest_outer_mm()).max(1.0));
     let signals: Vec<&Via> = model
         .vias
         .iter()
-        .filter(|via| !is_ground(&via.net))
+        .filter(|via| !is_ground(&via.net) && !is_power(&via.net))
         .collect();
     if signals.is_empty() {
         return pass(NAME, "no signal vias");
     }
-    let planes = plane_layers(model);
+    let planes: BTreeSet<usize> = model
+        .planes(PLANE_FILL)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, plane)| plane.then_some(index))
+        .collect();
     let changing: Vec<&Via> = signals
         .iter()
         .copied()
@@ -51,14 +55,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     if changing.is_empty() {
         return pass(NAME, "no signal via changes its reference plane");
     }
-    let ground = PointGrid::new(
-        model
-            .vias
-            .iter()
-            .filter(|via| is_ground(&via.net))
-            .map(|via| via.at),
-        2.0,
-    );
+    let ground = model.ground_points(2.0);
     let clock = clock_tokens();
     let mut findings = Vec::new();
     for via in &changing {
@@ -96,32 +93,6 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         );
     }
     finish(NAME, findings)
-}
-
-/// Copper layer indexes whose ground or power pour fills at least [`PLANE_FILL`]
-/// of the board.
-fn plane_layers(model: &Model<'_>) -> BTreeSet<usize> {
-    let Some(area) = model.board_area().filter(|area| *area > 1e-6) else {
-        return BTreeSet::new();
-    };
-    model
-        .board
-        .copper_layers
-        .iter()
-        .enumerate()
-        .filter(|(_, layer)| {
-            let filled: f64 = model
-                .zones
-                .iter()
-                .filter(|zone| {
-                    zone.layer == **layer && (is_ground(&zone.net) || is_power(&zone.net))
-                })
-                .map(|zone| zone.area)
-                .sum();
-            filled / area + 1e-9 >= PLANE_FILL
-        })
-        .map(|(index, _)| index)
-        .collect()
 }
 
 /// The layers the via joins are the ones where tracks of its net end on it;
@@ -250,5 +221,14 @@ mod tests {
         ));
         let lines = run(&board, &spec_only());
         assert_eq!(line(&lines, "return-path").status, TestStatus::Passed);
+    }
+
+    #[test]
+    fn a_supply_via_needs_no_return_via() {
+        let mut board = bare();
+        board.shapes.push(via("+3V3", Point::new(40.0, 40.0)));
+        let lines = run(&board, &spec_only());
+        let found = line(&lines, "return-path");
+        assert_eq!(found.status, TestStatus::Passed, "{:?}", found.details);
     }
 }

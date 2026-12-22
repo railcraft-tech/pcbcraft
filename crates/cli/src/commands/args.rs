@@ -354,6 +354,7 @@ pub struct AltArgs {
     #[arg(long)]
     #[serde(default)]
     pub include_out_of_stock: bool,
+    /// JLCPCB basic and preferred parts only.
     #[arg(long)]
     #[serde(default)]
     pub basic: bool,
@@ -394,7 +395,7 @@ pub struct SearchArgs {
     #[arg(long)]
     #[serde(default)]
     pub include_out_of_stock: bool,
-    /// Basic parts only.
+    /// Basic and preferred parts only.
     #[arg(long)]
     #[serde(default)]
     pub basic: bool,

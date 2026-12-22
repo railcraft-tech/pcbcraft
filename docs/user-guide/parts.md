@@ -20,7 +20,9 @@ items:
 
 LCSC requires `category`. Any other LCSC parameter is a `min`/`max` pair or a list of accepted strings. A bare number is rejected. PCBWay requires an `mpn` list. `manufacturer`, `package`, and `description` are optional lists.
 
-`--limit` defaults to 10. `--include-out-of-stock` keeps empty stock. `--basic` keeps LCSC basic parts only. `--format yaml` prints the matches as YAML. The default, `--format human`, is one line per hit: supplier, id, mpn, package, stock. `--format text` is an older name for `human` and still works.
+An LCSC `package` matches with a prefix or a detail added: `0805` finds `R0805`, and `LQFP-48` finds `LQFP-48(7x7)`. Another lead count is another package: `SOT-23` finds `SOT-23-3` and not `SOT-23-6`. With several packages the catalog is searched once for each.
+
+`--limit` defaults to 10. `--include-out-of-stock` keeps empty stock. `--basic` keeps the basic and preferred parts of LCSC. `--format yaml` prints the matches as YAML, with their stock. The default, `--format human`, is one line per hit: supplier, id, mpn, package, stock. `--format text` is an older name for `human` and still works.
 
 ## Search
 
@@ -45,13 +47,21 @@ pcbcraft parts search --supplier jlcpcb --query resistor -p package=0805 -p Resi
 
 `package` and `manufacturer` filter those catalog fields. Every other key is a product attribute. The name and the value are the catalog's own spelling, the same strings `components show` prints. `10kΩ` is not `10k` or `10000`.
 
-`--limit` defaults to 10 and must be from 1 to 50. `--include-out-of-stock` keeps empty stock. `--basic` keeps basic parts only.
+`--limit` defaults to 10 and must be from 1 to 50. `--include-out-of-stock` keeps empty stock. `--basic` keeps basic and preferred parts only.
+
+`library` in each hit is `basic`, `preferred`, or `extended`. In JLCPCB's Economic assembly an extended part has a feeder loading fee, and a basic or preferred part does not. Standard assembly has the fee for basic and extended parts alike.
 
 `pcbcraft mcp` exposes this command as `parts_search`. There is no stdin on that tool. Pass the object as `attributes`, the file as `params`, and each `-p` value in `param`.
 
 ## Download a footprint
 
 `pcbcraft parts download-model C2040` saves the EasyEDA footprint to `.pcbcraft/EasyEDA.pretty` and, when EasyEDA publishes one, the STEP model to `.pcbcraft/EasyEDA.3dshapes`. Several LCSC numbers can be given. A missing 3D model still saves the footprint. The report uses one word per number: `model` when both files were written, `footprint` when only the footprint was written, and `failed` when nothing was saved. One failure does not stop the rest. The command exits 0 when every number has a footprint.
+
+The footprint has the pads, the silkscreen, the body outline on `F.Fab`, and a courtyard 0.25 mm around the pads and the body. The 3D model is placed by the outline EasyEDA draws for it. Downloading a number again replaces its footprint and its model.
+
+Footprints saved by pcbcraft before 2026-12-22 are mirrored, so most parts with more than two pads have their pins in the wrong order. Download them again, and check every board that uses one.
+
+EasyEDA refuses an address that asks for many parts in a short time, and the report then says HTTP 403. Wait a few minutes and ask for fewer numbers at a time.
 
 `--library` chooses the parent directory of the two library folders. `--project board.kicad_pro` registers the footprint library in that project's `fp-lib-table`. Without `--project`, the report prints the library entry to paste into the table. EasyEDA Pro footprints are not converted.
 
@@ -69,7 +79,7 @@ datasheets/C55266/
   extra/
 ```
 
-`datasheet.md` is the datasheet with a short header (LCSC number, manufacturer, source URL, SHA-256, page count). Figures from the PDF are PNG files in `images/`, and the markdown links them as `images/…`. Product photos, RoHS files, and the EasyEDA symbol and footprint drawings go in `extra/` and are not converted. The blank LCSC photo is skipped. A second run replaces `datasheet.pdf`, `datasheet.md`, `images/`, and `extra/`, and leaves every other file in the directory alone.
+`datasheet.md` is the datasheet with a short header (LCSC number, manufacturer, source URL, SHA-256, page count). Figures from the PDF are PNG files in `images/`, and the markdown links them as `images/…`. Product photos, RoHS files, and the EasyEDA symbol and footprint drawings go in `extra/` and are not converted. The blank LCSC photo is skipped. A file of `extra/` that cannot be fetched is a warning, and the datasheet is saved without it. A second run replaces `datasheet.pdf`, `datasheet.md`, `images/`, and `extra/`, and leaves every other file in the directory alone.
 
 The conversion runs PyMuPDF from `~/.pcbcraft/venv/download-datasheet`. The first `download-datasheet` creates that virtual environment and installs `pymupdf==2.1`. Later runs reuse it. A scanned datasheet with no text layer still saves its figures and prints a warning. An image inside a table cell is placed under the table; the words and numbers stay in the markdown.
 

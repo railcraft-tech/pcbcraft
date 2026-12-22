@@ -5,7 +5,9 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_application::ports::{FootprintStore, SavedFootprint};
-use pcbcraft_domain::easyeda::{Drill, LibraryFootprint, ModelPlacement, PadKind, PadShape, Poly};
+use pcbcraft_domain::easyeda::{
+    Drill, Layer, LibraryFootprint, ModelPlacement, PadKind, PadShape, Poly,
+};
 
 use crate::net::{atom_at, children, head, parse_sexp, SExpr};
 
@@ -46,9 +48,8 @@ pub fn render_footprint(
 ) -> String {
     let mut out = String::new();
     let mut ids = 1u32;
-    let (_min_x, _max_x, min_y, max_y) = pad_bounds(footprint);
-    let center_x =
-        footprint.pads.iter().map(|pad| pad.at.0).sum::<f64>() / footprint.pads.len().max(1) as f64;
+    let [(min_x, min_y), (max_x, max_y)] = footprint.bounds();
+    let center_x = (min_x + max_x) / 2.0;
 
     out.push_str(&format!(
         "(footprint {}\n\t(version {FORMAT_VERSION})\n\t(generator \"pcbcraft\")\n\t(generator_version \"{}\")\n\t(layer \"F.Cu\")\n",
@@ -62,7 +63,7 @@ pub fn render_footprint(
         &mut out,
         "Reference",
         "REF**",
-        (center_x, min_y - 1.2),
+        (center_x, min_y - 0.8),
         "F.SilkS",
         false,
     );
@@ -70,7 +71,7 @@ pub fn render_footprint(
         &mut out,
         "Value",
         &footprint.name,
-        (center_x, max_y + 1.2),
+        (center_x, max_y + 0.8),
         "F.Fab",
         false,
     );
@@ -133,12 +134,17 @@ pub fn render_footprint(
         if poly.filled {
             graphic(&mut out, &mut ids, &filled_poly(poly));
         } else {
+            let width = if poly.layer == Layer::Courtyard {
+                0.05
+            } else {
+                0.1
+            };
             for (start, end) in outline(poly) {
                 graphic(
                     &mut out,
                     &mut ids,
                     &format!(
-                        "(fp_line\n\t\t(start {} {})\n\t\t(end {} {})\n\t\t(stroke\n\t\t\t(width 0.05)\n\t\t\t(type solid)\n\t\t)\n\t\t(layer {})\n\t)",
+                        "(fp_line\n\t\t(start {} {})\n\t\t(end {} {})\n\t\t(stroke\n\t\t\t(width {width})\n\t\t\t(type solid)\n\t\t)\n\t\t(layer {})\n\t)",
                         num(start.0),
                         num(start.1),
                         num(end.0),
@@ -390,26 +396,6 @@ fn property(out: &mut String, name: &str, value: &str, at: (f64, f64), layer: &s
     );
 }
 
-fn pad_bounds(footprint: &LibraryFootprint) -> (f64, f64, f64, f64) {
-    let mut min_x = f64::MAX;
-    let mut max_x = f64::MIN;
-    let mut min_y = f64::MAX;
-    let mut max_y = f64::MIN;
-    for pad in &footprint.pads {
-        let half_x = pad.size.0.abs() / 2.0;
-        let half_y = pad.size.1.abs() / 2.0;
-        min_x = min_x.min(pad.at.0 - half_x);
-        max_x = max_x.max(pad.at.0 + half_x);
-        min_y = min_y.min(pad.at.1 - half_y);
-        max_y = max_y.max(pad.at.1 + half_y);
-    }
-    if footprint.pads.is_empty() {
-        (0.0, 0.0, 0.0, 0.0)
-    } else {
-        (min_x, max_x, min_y, max_y)
-    }
-}
-
 fn uuid(n: u32) -> String {
     format!("00000000-0000-4000-8000-{n:012x}")
 }
@@ -517,6 +503,36 @@ mod tests {
         assert!(text.contains("(embedded_fonts no)"));
         assert!(text.contains("${KIPRJMOD}/.pcbcraft/EasyEDA.3dshapes/R0805.step"));
         parse_sexp(&text).expect("footprint sexp");
+    }
+
+    #[test]
+    fn a_pad_above_the_origin_stays_above_it() {
+        let footprint = convert(
+            "C1",
+            &json!({
+                "packageDetail": {
+                    "title": "SOT",
+                    "dataStr": {
+                        "head": {"x": 4000, "y": 3000},
+                        "shape": [
+                            "PAD~RECT~4000~2990~4~8~1~~1~0~~90~id~0~~Y~0",
+                            "PAD~RECT~4000~3010~4~8~1~~2~0~~0~id~0~~Y~0",
+                        ]
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        let text = render_footprint(&footprint, None, "");
+        // The EasyEDA canvas and KiCad both count y downwards.
+        assert!(text.contains("(at 0 -2.54 90)"), "{text}");
+        assert!(text.contains("(at 0 2.54)"), "{text}");
+        assert_eq!(text.matches("(layer \"F.CrtYd\")").count(), 4);
+        // The reference clears the courtyard.
+        assert!(
+            text.contains("\"Reference\" \"REF**\"\n\t\t(at 0 -4.1 0)"),
+            "{text}"
+        );
     }
 
     #[test]

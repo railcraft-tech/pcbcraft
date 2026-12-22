@@ -1523,6 +1523,7 @@ name = "pcbcraft-suppliers"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "flate2",
  "pcbcraft-application",
  "pcbcraft-domain",
  "serde_json",

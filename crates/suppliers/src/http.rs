@@ -74,7 +74,10 @@ pub fn post_json(url: &str, body: &serde_json::Value) -> Result<serde_json::Valu
                 .timeout(Duration::from_secs(60))
                 .set("Content-Type", "application/json")
                 .set("Accept", "application/json")
-                .set("User-Agent", "pcbcraft/0.1.0")
+                .set(
+                    "User-Agent",
+                    concat!("pcbcraft/", env!("CARGO_PKG_VERSION")),
+                )
         },
         Some(&payload),
     )
@@ -90,8 +93,24 @@ pub fn get_json(url: &str) -> Result<serde_json::Value> {
     serde_json::from_slice(&body.bytes).with_context(|| format!("JSON {url}"))
 }
 
-/// File download. `Accept-Encoding: identity` keeps the body as the server stored it;
-/// this crate's ureq build does not decode gzip.
+/// The whole body, unpacked when the server sends it as gzip. EasyEDA and LCSC keep
+/// some files compressed and send them that way whatever `Accept-Encoding` asks.
+pub fn read_body(response: ureq::Response) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    response.into_reader().read_to_end(&mut bytes)?;
+    unpacked(bytes)
+}
+
+fn unpacked(bytes: Vec<u8>) -> std::io::Result<Vec<u8>> {
+    if !bytes.starts_with(&[0x1f, 0x8b]) {
+        return Ok(bytes);
+    }
+    let mut plain = Vec::new();
+    flate2::read::MultiGzDecoder::new(bytes.as_slice()).read_to_end(&mut plain)?;
+    Ok(plain)
+}
+
+/// File download.
 pub fn get_bytes(url: &str, timeout: Duration) -> Result<HttpBody> {
     let response = send_with_retry(
         || {
@@ -106,11 +125,7 @@ pub fn get_bytes(url: &str, timeout: Duration) -> Result<HttpBody> {
     )
     .map_err(|err| anyhow::anyhow!("{url}: {err}"))?;
     let content_type = response.header("content-type").unwrap_or("").to_string();
-    let mut bytes = Vec::new();
-    response
-        .into_reader()
-        .read_to_end(&mut bytes)
-        .with_context(|| format!("response {url}"))?;
+    let bytes = read_body(response).with_context(|| format!("response {url}"))?;
     Ok(HttpBody {
         bytes,
         content_type,
@@ -132,6 +147,15 @@ mod tests {
         assert_eq!(retry_delay(503, 2, None), Some(Duration::from_millis(1000)));
         assert_eq!(retry_delay(429, 1, Some(3)), Some(Duration::from_secs(3)));
         assert_eq!(retry_delay(429, 1, Some(600)), Some(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn a_compressed_file_is_unpacked_and_any_other_is_left_alone() {
+        use std::io::Write;
+        let mut packed = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        packed.write_all(b"v 0 0 0\n").unwrap();
+        assert_eq!(unpacked(packed.finish().unwrap()).unwrap(), b"v 0 0 0\n");
+        assert_eq!(unpacked(b"%PDF-1.7".to_vec()).unwrap(), b"%PDF-1.7");
     }
 
     #[test]

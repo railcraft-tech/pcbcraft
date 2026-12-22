@@ -110,8 +110,8 @@ fn one_part(
             (None, None)
         }
         Some(spec) => match source.step(&spec.uuid) {
-            Err(_) => {
-                notes.push("3D model download failed".to_string());
+            Err(err) => {
+                notes.push(format!("3D model download failed: {err:#}"));
                 (None, None)
             }
             Ok(None) => {
@@ -122,7 +122,9 @@ fn one_part(
                 let obj = source.obj(&spec.uuid).ok().flatten();
                 let placement = easyeda::place_model(spec, obj.as_deref());
                 if !placement.bounds_known {
-                    notes.push("3D offset has no mesh bounds".to_string());
+                    notes.push(
+                        "3D model placed without its size; check it in the 3D viewer".to_string(),
+                    );
                 }
                 (Some(placement), Some(bytes))
             }

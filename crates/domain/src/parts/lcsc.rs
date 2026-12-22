@@ -38,10 +38,10 @@ pub fn keyword(query: &LcscQuery) -> String {
 
 pub fn matches(record: &PartRecord, query: &LcscQuery) -> bool {
     if !query.package.is_empty()
-        && !query.package.iter().any(|package| {
-            package_key(&record.package).contains(&package_key(package))
-                || package_key(package).contains(&package_key(&record.package))
-        })
+        && !query
+            .package
+            .iter()
+            .any(|package| same_package(&record.package, package))
     {
         return false;
     }
@@ -66,17 +66,61 @@ pub fn matches(record: &PartRecord, query: &LcscQuery) -> bool {
                 else {
                     return false;
                 };
-                si + 1e-12 >= min.si.min(max.si) && si - 1e-12 <= min.si.max(max.si)
+                let (low, high) = (min.si.min(max.si), min.si.max(max.si));
+                // Relative: a picofarad is 1e-12.
+                let slack = high.abs() * 1e-9;
+                si + slack >= low && si - slack <= high
             }
         }
     })
 }
 
-fn package_key(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .flat_map(|c| c.to_lowercase())
-        .collect()
+/// Whether one name is the other with a prefix or a detail added: `R0805` and
+/// `0805`, `LQFP-48(7x7)` and `LQFP-48`.
+fn same_package(left: &str, right: &str) -> bool {
+    let key = |text: &str| -> String {
+        text.trim_end_matches(')')
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .map(|c| match c {
+                '(' => '_',
+                other => other.to_ascii_uppercase(),
+            })
+            .collect()
+    };
+    let (left, right) = (key(left), key(right));
+    !left.is_empty()
+        && !right.is_empty()
+        && (names_package(&left, &right) || names_package(&right, &left))
+}
+
+fn names_package(long: &str, short: &str) -> bool {
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    long.match_indices(short).any(|(at, _)| {
+        let before = long[..at].chars().next_back();
+        if digit(before) && digit(short.chars().next()) {
+            return false;
+        }
+        if !digit(short.chars().next_back()) {
+            return true;
+        }
+        let after = &long[at + short.len()..];
+        if digit(after.chars().next()) {
+            return false;
+        }
+        // A lead count makes another package, `SOT-23-6`, unless it is the count
+        // the plain name stands for, `SOT-23-3`.
+        let leads: String = after
+            .strip_prefix('-')
+            .unwrap_or_default()
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        match leads.parse::<u32>() {
+            Ok(leads) => leads <= 3 || (leads == 4 && short.ends_with("SOT-223")),
+            Err(_) => leads.is_empty(),
+        }
+    })
 }
 
 fn param_key(text: &str) -> String {
@@ -243,5 +287,52 @@ mod tests {
         assert!(matches(&record("0805", "10k"), &query));
         assert!(!matches(&record("0603", "10k"), &query));
         assert!(!matches(&record("0805", "100k"), &query));
+    }
+
+    #[test]
+    fn another_lead_count_is_another_package() {
+        for (have, want, fits) in [
+            ("SOT-23", "SOT-23", true),
+            ("SOT-23-3L", "SOT-23", true),
+            ("SOT-23", "SOT-23-3", true),
+            ("SOT-23-6", "SOT-23", false),
+            ("SOT-23", "SOT-23-6", false),
+            ("SOT-223-4", "SOT-223", true),
+            ("TO-252-2(DPAK)", "TO-252", true),
+            ("LQFP-48(7x7)", "lqfp-48", true),
+            ("LQFP-48(7x7)", "LQFP-48_7x7mm_P0.5mm", true),
+            ("QFN-32-EP(5x5)", "QFN", true),
+            ("0805", "R_0805_2012Metric", true),
+            ("", "0805", false),
+        ] {
+            assert_eq!(same_package(have, want), fits, "{have} for {want}");
+        }
+    }
+
+    #[test]
+    fn a_picofarad_range_is_not_widened() {
+        let query = LcscQuery {
+            category: "capacitor".into(),
+            package: Vec::new(),
+            constraints: BTreeMap::from([(
+                "capacitance".into(),
+                Constraint::Range {
+                    min: parse_quantity("9.9pF").unwrap(),
+                    max: parse_quantity("10.1pF").unwrap(),
+                },
+            )]),
+        };
+        let capacitor = |value: &str| {
+            let mut found = record("0402", "1k");
+            found.parameters = vec![ElecParam {
+                name: "Capacitance".into(),
+                value: value.into(),
+                si: parse_quantity(value).ok().map(|q| q.si),
+            }];
+            found
+        };
+        assert!(matches(&capacitor("10pF"), &query));
+        assert!(!matches(&capacitor("9.1pF"), &query));
+        assert!(!matches(&capacitor("11pF"), &query));
     }
 }

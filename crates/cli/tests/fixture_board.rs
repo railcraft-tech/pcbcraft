@@ -404,10 +404,19 @@ fn an_mcp_script_returns_its_output_and_images() {
     assert_ne!(reply["result"]["isError"], Value::Bool(true), "{reply}");
     let content = reply["result"]["content"].as_array().unwrap();
     assert_eq!(content[0]["type"], "text");
-    assert_eq!(content[0]["text"], "window 15-25x15-25\nR1\npcb-geometry.png: 2048×2048 px, 170.67 px/mm; x 14.00 to 26.00 mm from left to right, y 14.00 to 26.00 mm from top to bottom\n");
-    assert_eq!(content[1]["type"], "image");
-    assert_eq!(content[1]["mimeType"], "image/png");
-    assert!(content[1]["data"]
+    assert_eq!(content[0]["text"], "window 15-25x15-25\nR1\n");
+    let notes = content[1]["text"].as_str().unwrap();
+    let frame = "pcb-geometry.png: 2048×2048 px, 170.67 px/mm; x 14.00 to 26.00 mm from left to right, y 14.00 to 26.00 mm from top to bottom\n";
+    assert!(notes.starts_with(frame), "{notes}");
+    // Two tools read the board; it is named once.
+    assert_eq!(
+        notes.matches("board.kicad_pcb: saved ").count(),
+        1,
+        "{notes}"
+    );
+    assert_eq!(content[2]["type"], "image");
+    assert_eq!(content[2]["mimeType"], "image/png");
+    assert!(content[2]["data"]
         .as_str()
         .unwrap()
         .starts_with("iVBORw0KGgo"));
@@ -527,6 +536,65 @@ fn an_inline_output_comes_back_over_mcp_as_an_image() {
     );
     assert!(!board.0.join("pcb-geometry.png").exists());
     assert!(!board.0.join("inline").exists());
+}
+
+#[test]
+fn an_open_board_is_a_warning_and_the_data_stays_clean() {
+    let board = Board::new("open");
+    let find = ["geometry", "find-symbol", "R1", "board.kicad_pro"];
+    assert_eq!(board.run(&find, None).stderr, b"");
+    // The project manager alone holds no unsaved board.
+    std::fs::write(board.0.join("~board.kicad_pro.lck"), "{}").unwrap();
+    assert_eq!(board.run(&find, None).stderr, b"");
+    std::fs::write(board.0.join("~board.kicad_pcb.lck"), "{}").unwrap();
+    let output = board.run(&find, None);
+    let warning = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        warning.starts_with("board.kicad_pcb: saved ") && warning.contains("KiCad has it open"),
+        "{warning}"
+    );
+    serde_json::from_slice::<Value>(&output.stdout).expect("JSON on stdout");
+}
+
+#[test]
+fn board_rules_name_the_class_behind_each_length() {
+    let board = Board::new("rules");
+    let rules = board.json(&["board", "rules", "--net", "SIG", "--format", "json"]);
+    assert_eq!(rules["netClasses"], serde_json::json!(["Default"]));
+    assert_eq!(rules["rules"]["clearance"]["from"], "Default");
+    assert_eq!(rules["customRules"], false);
+
+    let add = [
+        "board",
+        "net-classes",
+        "add",
+        "Fast",
+        "--track-width",
+        "0.4",
+    ];
+    let mut add = add.to_vec();
+    add.extend(["--pattern", "SI*"]);
+    assert!(board.run(&add, None).status.success());
+    std::fs::write(
+        board.0.join("board.kicad_dru"),
+        "(version 1)\n(rule \"x\" (constraint clearance (min 1mm)))\n",
+    )
+    .unwrap();
+    let rules = board.json(&["board", "rules", "--net", "SIG", "--format", "json"]);
+    assert_eq!(rules["netClasses"], serde_json::json!(["Fast", "Default"]));
+    assert_eq!(rules["matchedBy"][0]["text"], "SI*");
+    let width = serde_json::json!({"mm": 0.4, "from": "Fast"});
+    assert_eq!(rules["rules"]["track_width"], width);
+    assert_eq!(rules["rules"]["clearance"]["from"], "Default");
+    assert_eq!(rules["customRules"], true);
+
+    let text = board.run(&["board", "rules", "--net", "SIG"], None);
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.starts_with("SIG  classes: Fast, Default\n"), "{text}");
+    assert!(text.contains("board.kicad_dru has custom rules"), "{text}");
+    let unknown = board.run(&["board", "rules", "--net", "sig"], None);
+    let message = String::from_utf8(unknown.stderr).unwrap();
+    assert!(message.contains("did you mean 'SIG'"), "{message}");
 }
 
 #[test]

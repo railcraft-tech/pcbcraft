@@ -103,13 +103,20 @@ fn object_schema(value: &Value) -> JsonObject {
 }
 
 fn tool_result(output: CommandOutput) -> CallToolResult {
-    let text = tool_text(&output);
-    // An image-only answer has no empty text block, which some clients refuse.
-    let mut content = if text.is_empty() && !output.images.is_empty() {
-        Vec::new()
-    } else {
-        vec![ContentBlock::text(text)]
-    };
+    // The answer and the notes about it are separate blocks, so an answer in
+    // JSON parses as it is.
+    let mut content: Vec<ContentBlock> = [&output.stdout, &output.stderr]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .map(ContentBlock::text)
+        .collect();
+    // Some clients refuse an empty text block, and some an empty answer.
+    if content.is_empty() && output.images.is_empty() {
+        content.push(ContentBlock::text(match output.code {
+            0 => String::new(),
+            code => format!("exit {code}\n"),
+        }));
+    }
     for image in &output.images {
         let data = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
         content.push(ContentBlock::image(data, "image/png"));
@@ -123,19 +130,4 @@ fn tool_result(output: CommandOutput) -> CallToolResult {
 
 fn tool_error(text: String) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(text)])
-}
-
-fn tool_text(output: &CommandOutput) -> String {
-    let mut text = String::new();
-    text.push_str(&output.stdout);
-    if !output.stderr.is_empty() {
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(&output.stderr);
-    }
-    if text.is_empty() && output.code != 0 {
-        text = format!("exit {}\n", output.code);
-    }
-    text
 }

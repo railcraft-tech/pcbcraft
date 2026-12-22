@@ -42,7 +42,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 - Each command's argument struct derives clap `Args` and serde `Deserialize`. An omitted JSON field means the same as an omitted flag.
 - `commands/mod.rs` holds the registry, `tools()`. A `Tool` has a name, which is the command path joined with `_`, a description, a JSON schema, and `run: fn(&Value) -> Outcome`. `run` parses the arguments, `cwd` included, and runs the command without delivering the result. The test `every_tool_schema_matches_its_argument_struct` keeps each schema and struct in step.
 - `format` options use `args::OutputFormat`, with a subset of formats for each command.
-- A command returns an `Outcome` (`commands/output.rs`): a `Product`, `notes` for stderr, and an exit `code`. A command does not write its own output. The product is one of these:
+- A command returns an `Outcome` (`commands/output.rs`): a `Product`, `notes` for stderr, an exit `code`, and `files`, the KiCad files the answer is about. A command does not write its own output. The product is one of these:
   - `Nothing`.
   - `Text`, a report for a person.
   - `Data { value, text, compact }`. `value` is the machine-readable form. `text` is how the CLI prints it, and `compact`, when present, how MCP prints it: `Outcome::json` and `Outcome::serialized` fill both, indented and compact. They keep the printed field order, because `serde_json::Value` sorts keys.
@@ -54,6 +54,9 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 - `ScratchDir` is a temporary directory for `kicad-cli` output. It is removed when the command returns.
 - Exit codes: 0 means success, 1 means a failure (for example a failed test or a command error), and 2 means a schema or setup error.
 - A relative path is resolved from the current directory. Over MCP it is resolved from the `cwd` argument, which is required and must be absolute. The server never changes its own directory.
+
+- A command that answers from a KiCad file attaches it with `Outcome::about`. `kicad::saved::SavedFile` is the file's save time and whether an editor holds its lock, taken before the file is read. `deliver` turns it into a note: over MCP always, on the CLI only when the file is open. It is never part of the data. A script run names each state of a file once.
+- An MCP result has the product text and the notes in separate content blocks.
 
 ## Questions about copper that is not there yet
 

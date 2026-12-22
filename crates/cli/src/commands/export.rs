@@ -15,6 +15,7 @@ use pcbcraft_kicad::excellon;
 use pcbcraft_kicad::gerbers::zip_bytes;
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::rotation_db::{read_overlay, CachedRotationDb};
+use pcbcraft_kicad::saved::SavedFile;
 use pcbcraft_kicad::KiCad;
 use pcbcraft_render::{png_size, PdfRenderer};
 
@@ -54,6 +55,7 @@ fn bom_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     )?;
     let schematic = project.schematic.as_ref().context("no schematic")?;
     require_file(schematic, "schematic")?;
+    let saved = SavedFile::of(schematic);
     let dir = ScratchDir::new("bom");
     let temp = dir.join("bom.csv");
     KiCad::from_env().export_bom(schematic, &temp)?;
@@ -74,7 +76,7 @@ fn bom_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
         format!("{}-bom.csv", project.stem()),
         bom.csv,
     );
-    Ok(file.after(&note))
+    Ok(file.after(&note).about([saved]))
 }
 
 fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
@@ -86,6 +88,7 @@ fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     )?;
     let board = project.board.as_ref().context("no board")?;
     require_file(board, "board")?;
+    let saved = SavedFile::of(board);
     let dir = ScratchDir::new("pos");
     let temp = dir.join("pos.csv");
     KiCad::from_env().export_pos(board, &temp)?;
@@ -95,7 +98,8 @@ fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
         args.output.as_deref(),
         format!("{}-pos.csv", project.stem()),
         text,
-    ))
+    )
+    .about([saved]))
 }
 
 fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
@@ -103,7 +107,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
     let input_is_csv = input
         .as_ref()
         .is_some_and(|path| path.extension().and_then(|ext| ext.to_str()) == Some("csv"));
-    let (pos_text, bom_text, stem) = if input_is_csv {
+    let (pos_text, bom_text, stem, files) = if input_is_csv {
         let path = input.as_ref().unwrap();
         let bom = args
             .bom
@@ -116,6 +120,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
             path.file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "positions".into()),
+            Vec::new(),
         )
     } else {
         let project = resolve_in(
@@ -128,6 +133,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
         let board = project.board.as_ref().context("no board")?;
         require_file(schematic, "schematic")?;
         require_file(board, "board")?;
+        let files = vec![SavedFile::of(schematic), SavedFile::of(board)];
         let dir = ScratchDir::new("cpl");
         let kicad = KiCad::from_env();
         let bom_path = dir.join("bom.csv");
@@ -139,6 +145,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
             fs::read_to_string(&pos_path)?,
             Some(jlcpcb_bom(&bom_raw)?.csv),
             project.stem(),
+            files,
         )
     };
     let db = CachedRotationDb {
@@ -168,7 +175,8 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
         produced.report.as_str()
     };
     if args.dry_run {
-        return Ok(Outcome::note(format!("{report}Not writing (dry-run).\n")));
+        let note = Outcome::note(format!("{report}Not writing (dry-run).\n"));
+        return Ok(note.about(files));
     }
     let file = csv_file(
         cwd,
@@ -176,7 +184,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
         format!("{stem}-cpl.csv"),
         produced.csv,
     );
-    Ok(file.after(report))
+    Ok(file.after(report).about(files))
 }
 
 fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
@@ -188,6 +196,7 @@ fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     )?;
     let board = project.board.as_ref().context("no board")?;
     require_file(board, "board")?;
+    let saved = SavedFile::of(board);
     let dir = ScratchDir::new("gerber");
     let kicad = KiCad::from_env();
     kicad.export_gerbers(board, &dir)?;
@@ -195,13 +204,14 @@ fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let bytes = zip_bytes(&dir)?;
     let name = format!("{}-gerbers.zip", project.stem());
     let target = Target::of(cwd, args.output.as_deref(), &name);
-    Ok(Outcome::file(name, MediaType::Zip, bytes, target))
+    Ok(Outcome::file(name, MediaType::Zip, bytes, target).about([saved]))
 }
 
 fn drawing_result(cwd: &Path, args: &DrawingArgs) -> Result<Outcome> {
     let project = resolve_in(cwd, args.input.as_deref(), None, args.board.as_deref())?;
     let board = project.board.as_ref().context("no board")?;
     require_file(board, "board")?;
+    let saved = SavedFile::of(board);
     let sides = match &args.side {
         Some(text) => {
             let side = Side::parse(text).context("side must be front or back")?;
@@ -238,7 +248,7 @@ fn drawing_result(cwd: &Path, args: &DrawingArgs) -> Result<Outcome> {
     };
     let name = format!("{}-drawing.pdf", project.stem());
     let target = Target::of(cwd, args.output.as_deref(), &name);
-    Ok(Outcome::file(name, MediaType::Pdf, bytes, target))
+    Ok(Outcome::file(name, MediaType::Pdf, bytes, target).about([saved]))
 }
 
 fn two_d_result(cwd: &Path, args: &TwoDArgs) -> Result<Outcome> {
@@ -248,6 +258,7 @@ fn two_d_result(cwd: &Path, args: &TwoDArgs) -> Result<Outcome> {
     let project = resolve_in(cwd, args.input.as_deref(), None, args.board.as_deref())?;
     let board = project.board.as_ref().context("no board")?;
     require_file(board, "board")?;
+    let saved = SavedFile::of(board);
     let marks = super::marks::parse(&args.mark)?;
     let guides = Guides {
         labels: args.labels,
@@ -306,7 +317,7 @@ fn two_d_result(cwd: &Path, args: &TwoDArgs) -> Result<Outcome> {
     all.extend(marks);
     let bytes = super::marks::paint(bytes, &frame, &all)?;
     let target = Target::of(cwd, args.output.as_deref(), &name);
-    Ok(Outcome::image(name, bytes, frame, target))
+    Ok(Outcome::image(name, bytes, frame, target).about([saved]))
 }
 
 /// A CSV the command made, going to `output` or to `name` in `cwd`.

@@ -18,6 +18,7 @@ pub mod net_classes;
 pub mod netlist;
 pub mod project;
 pub mod rotation_db;
+pub mod saved;
 pub mod scratch;
 pub mod used_parts;
 

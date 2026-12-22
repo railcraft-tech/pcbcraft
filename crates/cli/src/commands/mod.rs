@@ -109,6 +109,20 @@ fn registry() -> Vec<Tool> {
             run: |cwd, args: geometry::SummaryArgs| geometry::unrouted(cwd, &args),
         },
         tool! {
+            name: "board_rules",
+            description: "The rules that hold for one net, before you route it: clearance, track width, via, microvia, and differential pair sizes, each with the net class it comes from; the classes and the patterns that put the net in them; and the board minimums. Millimetres. Between two nets the larger clearance holds. belowMinimum marks a class size the DRC would refuse. customRules true means the project has .kicad_dru rules, which can ask for more and which only KiCad reads.",
+            input_schema: schema(
+                json!({
+                    "net": {"type": "string", "description": "Net name as KiCad writes it, for example GND or /USB_P. An unknown name is answered with the closest ones."},
+                    "format": format_property(NET_CLASS_FORMATS, "human or json. Defaults to human."),
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &["net"],
+            ),
+            run: |cwd, args: geometry::NetRulesArgs| geometry::net_rules(cwd, &args),
+        },
+        tool! {
             name: "board_setup",
             description: "Raise KiCad board rules to a JLCPCB, PCBWay, or custom JSON profile, or pass profile show to print the current rules. A write checks the files with kicad-cli and restores them if they do not load.",
             input_schema: schema(
@@ -416,7 +430,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "net_dump",
-            description: "Print one net: its track widths, every pin on it from the schematic, the pin-to-pin joins along tracks and vias, and the pins no track or via reaches (a pour is not a join, so a pin tied only by a zone is listed there too). board_summary lists the net names.",
+            description: "Print one net: its track widths, its routed length by copper layer (track centrelines, without via height) and via count, every pin on it from the schematic, the pin-to-pin joins along tracks and vias, and the pins no track or via reaches (a pour is not a join, so a pin tied only by a zone is listed there too). board_summary lists the net names.",
             input_schema: schema(
                 json!({
                     "name": {"type": "string", "description": "Net name as KiCad writes it, for example GND or /USB_P. An unknown name is answered with the closest ones."},

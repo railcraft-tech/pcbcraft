@@ -47,9 +47,10 @@ transformations:
 
 ## Geometry
 
-Coordinates are millimetres in the board file. Y grows downward, as in pcbnew. pcbcraft reads the saved board: changes in an open pcbnew count after a save.
+Coordinates are millimetres in the board file. Y grows downward, as in pcbnew. pcbcraft reads the saved board: changes in an open pcbnew count after a save. Each MCP answer names the file and when it was saved, and says when KiCad has it open. In that case ask the user to save before you rely on positions, and do not write the board file: the next save in KiCad replaces it.
 
 - `pcbcraft board summary` (MCP `board_summary`) lists the outline, every footprint with its position, rotation, side, and courtyard, and every net with its pad count. Call it first; the other tools take these names, and a wrong name is answered with the closest ones.
+- `pcbcraft board rules --net /USB_P` (MCP `board_rules`) prints the clearance, track width, via, and differential pair sizes that hold for that net, and which net class each comes from. Call it before routing a net.
 - `pcbcraft board unrouted` lists what is left to route, with both ends of each missing connection. It runs a DRC.
 - `pcbcraft geometry check --net GND --via 20.5,17`, or `--layer F.Cu --track 10,20 --track 15,20`, says whether new copper of that net may go there and what forbids it. Use it before placing a via or a track; `is-occupied` does not know the net. `pcbcraft geometry find-free --near 20,17 --net GND` gives the nearest legal places for a via, and `--size 2.4x1.2 --side front` for a part.
 - `pcbcraft geometry is-occupied --x 12.5 --y 8` says whether that point sits inside a blocking shape, what blocks it (`blockedBy`), and how far the free space reaches in each direction. `--size` is the square around it, 10 mm by default. `--layer F.Cu` counts only those layers; the board edge and drills always count. `--nearby` adds the shapes in the square, which are large.
@@ -101,7 +102,7 @@ Rails are objects with string `min` and `max`, both required, for example `"3.3V
 
 ## Nets
 
-`pcbcraft net GND dump` prints track widths, the pin count, and the direct pin-to-pin joins. A join is tracks, arcs, and vias between two pins with no other pin between them; a track or via joins a pad when its copper touches the pad. A pour is not a join, so `no track join:` lists the pins nothing routed reaches: unrouted pins, or pins tied by a pour. The pin list is cached in `.pcbcraft/net.sqlite` and rebuilt when a schematic or the board changes. The same net name can appear as more than one component.
+`pcbcraft net GND dump` prints track widths, the pin count, the routed length by layer with the via count, and the direct pin-to-pin joins. A join is tracks, arcs, and vias between two pins with no other pin between them; a track or via joins a pad when its copper touches the pad. A pour is not a join, so `no track join:` lists the pins nothing routed reaches: unrouted pins, or pins tied by a pour. The pin list is cached in `.pcbcraft/net.sqlite` and rebuilt when a schematic or the board changes. The same net name can appear as more than one component.
 
 ## Scripts
 

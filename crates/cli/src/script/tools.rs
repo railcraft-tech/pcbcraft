@@ -57,6 +57,7 @@ fn call(
     for line in outcome.notes.lines() {
         session.note(&format!("[{}] {line}", tool.name));
     }
+    session.read(outcome.files);
     convert::into_script(session, outcome.product).map_err(fail)
 }
 

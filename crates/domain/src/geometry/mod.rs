@@ -4,7 +4,9 @@
 mod clearance;
 mod frame;
 mod offset;
-pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
+pub use clearance::{
+    apply_clearance, pattern_matches, ClearanceRules, NetClass, NetPattern, NetRule,
+};
 use offset::offset_path;
 mod routing;
 mod separation;
@@ -15,8 +17,8 @@ pub use frame::{
 };
 
 pub use routing::{
-    arc_sweep_degrees, arc_travel, corner_degrees, PadAt, PieceKind, TrackLayout, TrackPiece,
-    ViaAt, JOIN_MM,
+    arc_sweep_degrees, arc_travel, corner_degrees, PadAt, PieceKind, Routed, TrackLayout,
+    TrackPiece, ViaAt, JOIN_MM,
 };
 pub use separation::{
     boundary_gap, boundary_segments, filled_separation, overlap_depth, segment_distance, Separation,

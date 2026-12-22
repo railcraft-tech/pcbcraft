@@ -375,4 +375,10 @@ The DFM rule bodies, the CPL and BOM export, and the net-class resolution were r
 - **F5:** `tests run` and `tests single-run` take `--save-baseline` and `--baseline`. On a dense board with 2587 DFM findings a second run reports 0 new and exits 0.
 - **F4:** `--labels`, `--grid`, and `--highlight` on `geometry dump` and `export 2d`. Over MCP each picture comes with its scale and the millimetres it spans. With both faces in view, labels of parts opposite each other overlap.
 
-**Still open:** F6 and F7, and the parts listed as not covered above.
+### Fifth pass: F6 and F7 (2026-12-22)
+
+- **F6:** every answer from a KiCad file names the file and its last save over MCP, and warns in both front ends when an editor has it open. It is a note beside the data, in its own MCP block, so the JSON of every tool stays as it was.
+- **F7:** `board rules --net` gives each length with the class it comes from, the matching patterns, and the board minimums. `--layer` was left out: net classes do not differ by layer, only `.kicad_dru` rules do, and pcbcraft does not read those.
+- `net dump` prints the routed length by layer and the via count. It has not been compared with the lengths pcbnew shows.
+
+**Still open:** the parts listed as not covered above.

@@ -104,6 +104,8 @@ enum SkillsKind {
 enum BoardKind {
     /// The outline, copper layers, footprints with their positions, and nets.
     Summary(commands::geometry::SummaryArgs),
+    /// Clearance, widths, and via sizes for one net, and the class each comes from.
+    Rules(commands::geometry::NetRulesArgs),
     /// The connections KiCad still reports as missing, with both ends.
     Unrouted(commands::geometry::SummaryArgs),
     /// Apply a fabrication profile so KiCad DRC uses the fab floors.
@@ -259,6 +261,7 @@ fn run() -> Result<()> {
     match Cli::parse().command {
         Command::Board { kind } => match kind {
             BoardKind::Summary(args) => emit(commands::geometry::summary(&cwd, &args)),
+            BoardKind::Rules(args) => emit(commands::geometry::net_rules(&cwd, &args)),
             BoardKind::Unrouted(args) => emit(commands::geometry::unrouted(&cwd, &args)),
             BoardKind::Setup { profile } => {
                 let args = match profile {

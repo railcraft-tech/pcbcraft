@@ -55,6 +55,67 @@ pub struct PadAt {
     pub outlines: Vec<Outline>,
 }
 
+/// How much of a net is routed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Routed {
+    /// Centreline length in mm by copper layer, front to back.
+    pub layers: Vec<(String, f64)>,
+    pub vias: usize,
+}
+
+impl Routed {
+    /// Tracks only: the height of a via and copper inside pads are not told apart.
+    pub fn total(&self) -> f64 {
+        self.layers.iter().map(|(_, length)| length).sum()
+    }
+}
+
+impl TrackLayout {
+    pub fn routed(&self, net: &str) -> Routed {
+        let mut layers: Vec<(String, f64)> = Vec::new();
+        for piece in self.pieces.iter().filter(|piece| piece.net == net) {
+            match layers.iter_mut().find(|(layer, _)| *layer == piece.layer) {
+                Some((_, length)) => *length += piece.length(),
+                None => layers.push((piece.layer.clone(), piece.length())),
+            }
+        }
+        layers.sort_by_key(|(layer, _)| depth(layer));
+        Routed {
+            layers,
+            vias: self.vias.iter().filter(|via| via.net == net).count(),
+        }
+    }
+}
+
+/// Order of a copper layer from the front: `F.Cu`, `In1.Cu`, …, `B.Cu`.
+fn depth(layer: &str) -> u32 {
+    match layer {
+        "F.Cu" => 0,
+        _ => layer
+            .strip_prefix("In")
+            .and_then(|rest| rest.strip_suffix(".Cu"))
+            .and_then(|number| number.parse().ok())
+            .unwrap_or(u32::MAX),
+    }
+}
+
+impl TrackPiece {
+    /// Length of the centreline in mm.
+    pub fn length(&self) -> f64 {
+        let chord = |a: Point, b: Point| (b.x - a.x).hypot(b.y - a.y);
+        match self.kind {
+            PieceKind::Segment { start, end } => chord(start, end),
+            PieceKind::Arc { start, mid, end } => {
+                match (circle(start, mid, end), arc_sweep_degrees(start, mid, end)) {
+                    (Some((_, radius)), Some(sweep)) => radius * sweep.to_radians(),
+                    // Three points on a line.
+                    _ => chord(start, mid) + chord(mid, end),
+                }
+            }
+        }
+    }
+}
+
 /// Bend away from a straight line, in degrees. `0` is straight and `180` doubles back.
 pub fn corner_degrees(vertex: Point, left: Point, right: Point) -> Option<f64> {
     let left = (left.x - vertex.x, left.y - vertex.y);
@@ -161,6 +222,55 @@ mod tests {
         )
         .unwrap();
         assert!((gentle - 45.0).abs() < 1e-6, "{gentle}");
+    }
+
+    #[test]
+    fn routed_length_is_summed_by_layer_from_front_to_back() {
+        let piece = |net: &str, layer: &str, kind: PieceKind| TrackPiece {
+            net: net.into(),
+            layer: layer.into(),
+            width: 0.2,
+            kind,
+        };
+        let line = |x: f64| PieceKind::Segment {
+            start: Point::new(0.0, 0.0),
+            end: Point::new(x, 0.0),
+        };
+        let diagonal = std::f64::consts::FRAC_1_SQRT_2;
+        let quarter = PieceKind::Arc {
+            start: Point::new(1.0, 0.0),
+            mid: Point::new(diagonal, diagonal),
+            end: Point::new(0.0, 1.0),
+        };
+        let layout = TrackLayout {
+            pieces: vec![
+                piece("A", "B.Cu", line(3.0)),
+                piece("A", "In10.Cu", line(1.0)),
+                piece("A", "In2.Cu", line(1.0)),
+                piece("A", "F.Cu", line(2.0)),
+                piece("A", "F.Cu", quarter),
+                piece("B", "F.Cu", line(9.0)),
+            ],
+            vias: vec![ViaAt {
+                net: "A".into(),
+                at: Point::new(0.0, 0.0),
+                layers: vec!["F.Cu".into(), "B.Cu".into()],
+                size: 0.6,
+            }],
+            pads: Vec::new(),
+        };
+        let routed = layout.routed("A");
+        let names: Vec<&str> = routed
+            .layers
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(names, ["F.Cu", "In2.Cu", "In10.Cu", "B.Cu"]);
+        let front = 2.0 + std::f64::consts::FRAC_PI_2;
+        assert!((routed.layers[0].1 - front).abs() < 1e-9, "{routed:?}");
+        assert!((routed.total() - front - 5.0).abs() < 1e-9, "{routed:?}");
+        assert_eq!(routed.vias, 1);
+        assert_eq!(layout.routed("C"), Routed::default());
     }
 
     #[test]

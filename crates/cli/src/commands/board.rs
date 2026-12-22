@@ -173,7 +173,7 @@ pub fn net_classes_remove(cwd: &Path, args: &NetClassRemoveArgs) -> Outcome {
 
 /// A line saying KiCad has the project open, whose next save would undo this.
 fn open_note(board: &std::path::Path) -> String {
-    if pcbcraft_kicad::board_setup::open_in_kicad(board) {
+    if pcbcraft_kicad::saved::open_in_kicad(board) {
         "KiCad has this project open: close it without saving and open it again, or its next save puts the old net classes back\n".into()
     } else {
         String::new()

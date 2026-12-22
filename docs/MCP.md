@@ -4,6 +4,8 @@
 
 Each tool requires `cwd`, an absolute project directory. Relative paths and `pcbcraft.yaml` are resolved from that directory, and the server does not change its own directory between calls. JSON keys use underscores where the flag uses a hyphen (`around_space`, `include_out_of_stock`). An omitted field means the same thing as an omitted flag.
 
+The answer is the first text block. Notes about it are a second block, so an answer in JSON parses as it is. An answer read from a KiCad file ends its notes with the file and the age of its last save, for example `board.kicad_pcb: saved 2026-12-22 14:02:11, 3 min ago`. When the board is open in pcbnew the line adds that edits not saved there are not in the answer.
+
 Replies are sized for a model. JSON comes back compact (the CLI prints it indented). A text reply over 256 kB is refused with an error that says how to narrow it: geometry tools take `window`, `layer`, and `net`, `output` writes the reply to a file, and `script_run` can read it and return only the answer. A cancelled call stops a running script at its next step; a `kicad-cli` run already started is not interrupted, and is stopped after 10 minutes at most.
 
 A name that matches nothing (a net, a footprint reference, a layer, a test, a test group) is an error that names the closest ones, for example `no net 'gnd'; did you mean 'GND'?`. Start a board session with `board_summary`: it lists the footprints and nets the other tools take.
@@ -13,6 +15,8 @@ A name that matches nothing (a net, a footprint reference, a layer, a test, a te
 `board_summary` is `pcbcraft board summary`. It returns the board outline, the copper layers, every footprint (`ref`, `value`, `footprint`, `side`, anchor `at`, `rotation`, `courtyard`, `pads`), every net (`name`, `pads`, `copper`), and `board`, `savedSecondsAgo`, and `openInKicad`. pcbcraft reads the saved file; when `openInKicad` is true, pcbnew may hold changes that are not in it.
 
 `board_unrouted` is `pcbcraft board unrouted`: the connections KiCad still reports as missing, with both ends. `geometry_check` and `geometry_find_free` answer "may I put this here" and "where does it fit" for a via, a track, or a part before it is on the board. Points are strings, `"X,Y"`. See [Geometry](user-guide/geometry.md#may-i-put-this-here).
+
+`board_rules` is `pcbcraft board rules --net NAME`: the clearance, track width, via, and differential pair sizes of one net, each with the net class it comes from. See [Net classes](user-guide/net-classes.md#which-rules-hold-for-a-net).
 
 `board_setup` is `pcbcraft board setup PROFILE`. `profile` is `jlcpcb`, `pcbway`, `custom`, or `show`. Any other value is refused. Pass `file` when the profile is `custom`.
 

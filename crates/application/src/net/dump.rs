@@ -1,9 +1,11 @@
 use std::fmt::Write as _;
 
-use pcbcraft_domain::geometry::TrackLayout;
+use pcbcraft_domain::geometry::{Routed, TrackLayout};
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net::{direct_connections, CopperNet, NetGraph, Pin};
 use thiserror::Error;
+
+use crate::geometry::round_mm;
 
 /// A net name that is not in the netlist. The message suggests close names.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -45,7 +47,7 @@ fn same(left: &Pin, right: &Pin) -> bool {
     left.reference == right.reference && left.number == right.number
 }
 
-pub fn render_dump(graph: &NetGraph, name: &str) -> Result<String, DumpError> {
+pub fn render_dump(graph: &NetGraph, name: &str, routed: &Routed) -> Result<String, DumpError> {
     let nets: Vec<&CopperNet> = graph.named(name).collect();
     if nets.is_empty() {
         return Err(DumpError::unknown(graph, name));
@@ -62,6 +64,7 @@ pub fn render_dump(graph: &NetGraph, name: &str) -> Result<String, DumpError> {
             widths(&net.track_widths_mm),
             net.pins.len()
         );
+        let _ = writeln!(out, "{}", routed_line(routed));
         out.push('\n');
         if net.connections.is_empty() {
             out.push_str("(no pin-to-pin connections)\n");
@@ -84,14 +87,47 @@ pub fn render_dump(graph: &NetGraph, name: &str) -> Result<String, DumpError> {
     Ok(out)
 }
 
+/// `routed: 12.4 mm (F.Cu 10 mm, B.Cu 2.4 mm)  vias: 2`
+fn routed_line(routed: &Routed) -> String {
+    let layers: Vec<String> = routed
+        .layers
+        .iter()
+        .map(|(layer, length)| format!("{layer} {} mm", trim(*length)))
+        .collect();
+    let layers = if layers.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", layers.join(", "))
+    };
+    format!(
+        "routed: {} mm{layers}  vias: {}",
+        trim(routed.total()),
+        routed.vias
+    )
+}
+
 /// The same nets as [`render_dump`], as data: each net with its track widths,
-/// its pins, its pin-to-pin joins, and the pins no join reaches.
-pub fn dump_json(graph: &NetGraph, name: &str) -> Result<serde_json::Value, DumpError> {
+/// its routed length, its pins, its pin-to-pin joins, and the pins no join reaches.
+pub fn dump_json(
+    graph: &NetGraph,
+    name: &str,
+    routed: &Routed,
+) -> Result<serde_json::Value, DumpError> {
     let nets: Vec<&CopperNet> = graph.named(name).collect();
     if nets.is_empty() {
         return Err(DumpError::unknown(graph, name));
     }
     let pin = |pin: &Pin| serde_json::json!({"ref": pin.reference, "pin": pin.number, "name": pin.label()});
+    let layers: serde_json::Map<String, serde_json::Value> = routed
+        .layers
+        .iter()
+        .map(|(layer, length)| (layer.clone(), round_mm(*length).into()))
+        .collect();
+    let routed = serde_json::json!({
+        "totalMm": round_mm(routed.total()),
+        "layersMm": layers,
+        "vias": routed.vias,
+    });
     let nets = nets
         .iter()
         .map(|net| {
@@ -103,6 +139,7 @@ pub fn dump_json(graph: &NetGraph, name: &str) -> Result<serde_json::Value, Dump
             serde_json::json!({
                 "name": net.name,
                 "trackWidthsMm": net.track_widths_mm,
+                "routed": routed,
                 "pins": net.pins.iter().map(pin).collect::<Vec<_>>(),
                 "connections": connections,
                 "unjoined": unjoined(net).into_iter().map(pin).collect::<Vec<_>>(),
@@ -167,18 +204,18 @@ mod tests {
                 ],
             }],
         };
-        let text = render_dump(&graph, "GND").unwrap();
+        let text = render_dump(&graph, "GND", &Routed::default()).unwrap();
         assert!(text.starts_with("GND  tracks: 0.25 mm, 0.5 mm"));
         assert!(text.contains("R1.2 ---- R2.1"));
         assert!(text.contains("R2.1 ---- C1.2"));
         assert!(!text.contains("R1.2 ---- C1.2"), "{text}");
         assert_eq!(text.matches("R1.2 ---- R2.1").count(), 1, "{text}");
-        let value = dump_json(&graph, "GND").unwrap();
+        let value = dump_json(&graph, "GND", &Routed::default()).unwrap();
         assert_eq!(value[0]["name"], "GND");
         assert_eq!(value[0]["pins"].as_array().unwrap().len(), 3);
         assert_eq!(value[0]["connections"][0]["from"]["ref"], "R1");
         assert_eq!(value[0]["connections"][0]["to"]["pin"], "1");
-        assert!(dump_json(&graph, "VBUS").is_err());
+        assert!(dump_json(&graph, "VBUS", &Routed::default()).is_err());
     }
 
     #[test]
@@ -191,7 +228,7 @@ mod tests {
                 Vec::new(),
             )],
         };
-        let err = render_dump(&graph, "gnd").unwrap_err();
+        let err = render_dump(&graph, "gnd", &Routed::default()).unwrap_err();
         assert_eq!(err.to_string(), "no net 'gnd'; did you mean 'GND'?");
     }
 
@@ -237,10 +274,17 @@ mod tests {
             )],
         };
         use_direct_links(&mut graph, "ADC", &layout);
-        let text = render_dump(&graph, "ADC").unwrap();
+        let routed = layout.routed("ADC");
+        let text = render_dump(&graph, "ADC", &routed).unwrap();
+        assert!(
+            text.contains("\nrouted: 9.6 mm (F.Cu 9.6 mm)  vias: 0\n"),
+            "{text}"
+        );
         assert!(text.contains("R1.1 ---- R2.1"), "{text}");
         assert!(text.ends_with("no track join: U1.42\n"), "{text}");
-        let value = dump_json(&graph, "ADC").unwrap();
+        let value = dump_json(&graph, "ADC", &routed).unwrap();
+        assert_eq!(value[0]["routed"]["layersMm"]["F.Cu"], 9.6);
+        assert_eq!(value[0]["routed"]["totalMm"], 9.6);
         assert_eq!(value[0]["pins"].as_array().unwrap().len(), 3);
         assert_eq!(value[0]["unjoined"][0]["ref"], "U1");
     }

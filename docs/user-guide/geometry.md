@@ -4,6 +4,10 @@ Coordinates are millimetres in the board file. Y grows downward, so `up` in a re
 
 A footprint reference, net, or layer that is not on the board is an error naming the closest ones: `no footprint 'u4'; did you mean 'U4'?`.
 
+### How old the answer is
+
+pcbcraft reads the saved file. When pcbnew has the board open, every command that reads it warns on stderr: `board.kicad_pcb: saved 2026-12-22 14:02:11, 3 min ago; KiCad has it open, and edits not saved there are not in this answer`. The sign is the lock file KiCad keeps beside an open board, which a crashed KiCad leaves behind. Over MCP the first part comes with every answer. The exports, `net dump`, and the tests do the same, for the schematic too where they read it.
+
 ### What is on the board
 
 `pcbcraft board summary` prints the board in one small JSON reply: the `outline` window, `copperLayers`, every footprint under `footprints` (`ref`, `value`, `footprint`, `side`, the anchor `at`, `rotation` in degrees, the `courtyard` window, and the number of `pads`), and every net under `nets` (`name`, the number of `pads`, and whether it has `copper`: tracks, vias, or a pour). `board` is the file read, `savedSecondsAgo` how long ago it was saved, and `openInKicad` whether KiCad has it open. pcbcraft reads the saved file, so changes in an open pcbnew count only after a save.

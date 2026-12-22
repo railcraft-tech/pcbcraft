@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +10,8 @@ use pcbcraft_application::validate::{
 };
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::validate::TestFile;
+use pcbcraft_kicad::project::resolve_in;
+use pcbcraft_kicad::saved::SavedFile;
 use pcbcraft_kicad::{KiCad, ProjectCards};
 use pcbcraft_suppliers::LiveStock;
 
@@ -245,6 +248,7 @@ fn execute(
         Some(Ok(known)) => Some(known),
         None => None,
     };
+    let files = project_files(cwd, &tests);
     let mut comparison = Comparison::new(known.as_ref());
     let mut stdout = Vec::new();
     let mut printer = Capture::new(ConsolePrinter::new(&mut stdout, color));
@@ -305,7 +309,20 @@ fn execute(
         let code = if totals.failed == 0 { 0 } else { 1 };
         Outcome::status(code, stdout, stderr)
     };
-    Ok(attach_junit(cwd, junit, &report, output))
+    Ok(attach_junit(cwd, junit, &report, output).about(files))
+}
+
+/// The schematic and board of every project under test, as they are now.
+fn project_files(cwd: &Path, tests: &[LoadedTest]) -> Vec<SavedFile> {
+    let paths: BTreeSet<PathBuf> = tests
+        .iter()
+        .filter_map(|test| test.spec.get("project")?.as_str())
+        .filter_map(|project| resolve_in(cwd, Some(Path::new(project)), None, None).ok())
+        .flat_map(|project| [project.schematic, project.board])
+        .flatten()
+        .filter(|path| path.is_file())
+        .collect();
+    paths.iter().map(|path| SavedFile::of(path)).collect()
 }
 
 fn read_baseline(path: &Path) -> Result<Baseline> {

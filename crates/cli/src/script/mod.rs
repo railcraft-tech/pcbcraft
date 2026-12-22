@@ -18,6 +18,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
+use pcbcraft_kicad::saved::SavedFile;
 use rhai::{Dynamic, EvalAltResult, Position, Scope};
 
 use crate::commands::output::{
@@ -118,6 +119,8 @@ pub struct Session {
     notes: RefCell<String>,
     emitted: RefCell<Vec<Product>>,
     names: RefCell<BTreeSet<String>>,
+    /// KiCad files the tools read, each state of a file once.
+    files: RefCell<Vec<SavedFile>>,
 }
 
 impl Session {
@@ -133,6 +136,7 @@ impl Session {
             notes: RefCell::new(String::new()),
             emitted: RefCell::new(Vec::new()),
             names: RefCell::new(BTreeSet::new()),
+            files: RefCell::new(Vec::new()),
         }
     }
 
@@ -196,6 +200,16 @@ impl Session {
         notes.push_str(text);
         if !text.ends_with('\n') {
             notes.push('\n');
+        }
+    }
+
+    /// Tell the reader about `files` once, however many tools read them.
+    fn read(&self, files: Vec<SavedFile>) {
+        let mut known = self.files.borrow_mut();
+        for file in files {
+            if !known.contains(&file) {
+                known.push(file);
+            }
         }
     }
 
@@ -284,6 +298,7 @@ impl Session {
             product: Product::Many(products),
             notes: self.notes.take(),
             code,
+            files: self.files.take(),
         }
     }
 }

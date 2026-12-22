@@ -16,6 +16,7 @@ use anyhow::{bail, Context, Result};
 use pcbcraft_domain::fab::Limits;
 
 use crate::net::{atom_at, children, parse_sexp};
+use crate::saved::open_in_kicad;
 use crate::sexp_util::{child, layer_thickness};
 use json_edit::{
     end_of_value, find_value, object_fields, object_number_token, object_string, skip_ws,
@@ -186,18 +187,6 @@ fn replace(path: &Path, text: &str) -> Result<()> {
     let temp = path.with_file_name(format!(".{name}.{}.tmp", crate::scratch::unique_suffix()));
     fs::write(&temp, text).with_context(|| format!("cannot write {}", temp.display()))?;
     fs::rename(&temp, path).with_context(|| format!("cannot replace {}", path.display()))
-}
-
-/// KiCad leaves `~name.kicad_pcb.lck` beside a board it has open, and
-/// `~name.kicad_pro.lck` beside an open project.
-pub fn open_in_kicad(board: &Path) -> bool {
-    let Some(stem) = board.file_stem().and_then(|stem| stem.to_str()) else {
-        return false;
-    };
-    let dir = board.parent().unwrap_or_else(|| Path::new("."));
-    ["kicad_pcb", "kicad_pro"]
-        .iter()
-        .any(|extension| dir.join(format!("~{stem}.{extension}.lck")).exists())
 }
 
 fn render(name: &str, pro: &str, board: &str, dru: &str) -> Result<String> {

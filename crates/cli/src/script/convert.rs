@@ -20,7 +20,7 @@ pub fn into_script(session: &Session, product: Product) -> Result<Dynamic, Strin
         Product::Nothing => Ok(Dynamic::UNIT),
         Product::Text(text) => Ok(text.into()),
         Product::Data { value, .. } => {
-            rhai::serde::to_dynamic(value).map_err(|err| err.to_string())
+            rhai::serde::to_dynamic(*value).map_err(|err| err.to_string())
         }
         Product::File { artifact, target } => {
             session.charge(artifact.bytes.len())?;

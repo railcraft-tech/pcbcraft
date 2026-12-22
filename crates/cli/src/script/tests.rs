@@ -140,7 +140,7 @@ fn only_plain_values_and_allowlisted_types_reach_a_script() {
         Product::Nothing,
         Product::Text("report".into()),
         Product::Data {
-            value: json!({"a": [1, 2.5, "s", null, true, {"b": []}]}),
+            value: Box::new(json!({"a": [1, 2.5, "s", null, true, {"b": []}]})),
             text: String::new(),
             compact: None,
         },

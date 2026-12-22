@@ -10,7 +10,7 @@ Three rules differ from MCP:
 - **Data by default.** When a tool has a `format` argument and the call does not set it, a script gets `json`, or `yaml` when the tool has no `json`. Both come back as maps and arrays. Pass `format: "human"` for the printed report.
 - **Failures throw.** A tool that ends with a non-zero exit code throws a [`ToolError`](ToolError.md).
 
-Notes the tool writes to stderr go to the run's log. `pcbcraft script api tools` and `script_api` with `object: "tools"` list every tool's arguments from its schema, and `object: "export_2d"` lists one tool's arguments.
+Notes the tool writes to stderr go to the run's log. The KiCad files the tools read are named there once, with the age of their last save. `pcbcraft script api tools` and `script_api` with `object: "tools"` list every tool's arguments from its schema, and `object: "export_2d"` lists one tool's arguments.
 
 ```rhai
 let report = geometry_get_distance_between(#{ symbol1: "R1", symbol2: "R2" });
@@ -26,6 +26,10 @@ Returns data: the board `outline`, `copperLayers`, every footprint under `footpr
 ## board_unrouted
 
 Returns data: `unrouted`, the number of missing connections, and `nets`, each with `net` and its `missing` pairs (`from`, `to`, `distanceMm`). It runs a KiCad DRC, so call it once per script. See [geometry.md](../geometry.md#what-is-left-to-route).
+
+## board_rules
+
+Returns data, because scripts default to `format: "json"`: `netClasses`, `matchedBy`, `rules` (each length with `mm`, `from`, and maybe `belowMinimum`), `minimums`, and `customRules` for one `net`. See [net-classes.md](../net-classes.md#which-rules-hold-for-a-net).
 
 ## board_setup
 
@@ -113,7 +117,7 @@ Returns data: one catalog card, or an array of cards. See [parts.md](../parts.md
 
 ## net_dump
 
-Returns data: each net named `name` with `trackWidthsMm`, `pins` (`#{ ref, pin, name }`), and `connections` (`#{ from, to }` pins), because scripts default to `format: "json"`. See [nets.md](../nets.md).
+Returns data: each net named `name` with `trackWidthsMm`, `routed` (`totalMm`, `layersMm`, `vias`), `pins` (`#{ ref, pin, name }`), and `connections` (`#{ from, to }` pins), because scripts default to `format: "json"`. See [nets.md](../nets.md).
 
 ## geometry_dump
 

@@ -7,9 +7,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::geometry::PixelFrame;
+use pcbcraft_kicad::saved::SavedFile;
 use serde_json::Value;
 
 /// What a front end prints or hands to MCP.
@@ -163,6 +165,8 @@ pub struct Outcome {
     pub notes: String,
     /// 0 ok, 1 failure, 2 schema or setup error.
     pub code: i32,
+    /// The KiCad files the answer is about, as they were when they were read.
+    pub files: Vec<SavedFile>,
 }
 
 #[derive(Debug, Clone)]
@@ -172,8 +176,9 @@ pub enum Product {
     Text(String),
     /// Machine-readable data. `text` is how the CLI prints it, and MCP too
     /// unless there is a `compact` form, which MCP prints instead.
+    /// `value` is boxed, so an `Outcome` stays small.
     Data {
-        value: Value,
+        value: Box<Value>,
         text: String,
         compact: Option<String>,
     },
@@ -278,6 +283,7 @@ impl Outcome {
             product,
             notes: notes.into(),
             code,
+            files: Vec::new(),
         }
     }
 
@@ -314,7 +320,7 @@ impl Outcome {
         let (text, compact) = json_texts(data)?;
         Ok(Self::new(
             Product::Data {
-                value: serde_json::to_value(data)?,
+                value: Box::new(serde_json::to_value(data)?),
                 text,
                 compact: Some(compact),
             },
@@ -327,7 +333,7 @@ impl Outcome {
     pub fn data(value: Value, text: impl Into<String>) -> Self {
         Self::new(
             Product::Data {
-                value,
+                value: Box::new(value),
                 text: text.into(),
                 compact: None,
             },
@@ -379,6 +385,12 @@ impl Outcome {
         self
     }
 
+    /// The KiCad files this outcome is about.
+    pub fn about(mut self, files: impl IntoIterator<Item = SavedFile>) -> Self {
+        self.files.extend(files);
+        self
+    }
+
     pub fn from_result(result: Result<Self>) -> Self {
         result.unwrap_or_else(|err| Self::error(1, format!("pcbcraft: {err:#}\n")))
     }
@@ -392,6 +404,15 @@ impl Outcome {
             images: Vec::new(),
         };
         output.take(self.product, frontend);
+        // An agent keeps answers from many calls and has to know how old each
+        // is. In a terminal only the warning is worth a line.
+        for file in &self.files {
+            if frontend == Frontend::Mcp || file.open {
+                output
+                    .stderr
+                    .push_str(&describe_file(file, SystemTime::now()));
+            }
+        }
         if frontend == Frontend::Mcp && output.stdout.len() > MCP_TEXT_BYTES {
             let size = output.stdout.len();
             output.stdout.clear();
@@ -407,12 +428,41 @@ impl Outcome {
     }
 }
 
+/// `board.kicad_pcb: saved 2026-12-22 14:02:11, 3 min ago`, and a warning when
+/// an editor has it open.
+fn describe_file(file: &SavedFile, now: SystemTime) -> String {
+    let name = file.path.file_name().unwrap_or_default().to_string_lossy();
+    let mut parts = Vec::new();
+    if let Some(saved) = file.saved {
+        let local = chrono::DateTime::<chrono::Local>::from(saved);
+        // A clock set back makes a save look later than now.
+        let age = now.duration_since(saved).unwrap_or_default().as_secs();
+        let age = match age {
+            0..60 => format!("{age} s"),
+            60..3600 => format!("{} min", age / 60),
+            3600..172_800 => format!("{} h", age / 3600),
+            _ => format!("{} days", age / 86_400),
+        };
+        parts.push(format!(
+            "saved {}, {age} ago",
+            local.format("%Y-%m-%d %H:%M:%S")
+        ));
+    }
+    if file.open {
+        parts.push("KiCad has it open, and edits not saved there are not in this answer".into());
+    }
+    if parts.is_empty() {
+        return String::new();
+    }
+    format!("{name}: {}\n", parts.join("; "))
+}
+
 impl Product {
     /// Data printed as indented JSON, and as compact JSON over MCP.
     pub fn json(value: Value) -> Result<Self> {
         let (text, compact) = json_texts(&value)?;
         Ok(Self::Data {
-            value,
+            value: Box::new(value),
             text,
             compact: Some(compact),
         })
@@ -533,6 +583,39 @@ mod tests {
         assert_eq!(mcp.code, 1);
         assert!(mcp.stdout.is_empty());
         assert!(mcp.stderr.contains("Narrow the request"), "{}", mcp.stderr);
+    }
+
+    #[test]
+    fn a_reply_says_how_old_its_board_is_and_warns_when_kicad_has_it_open() {
+        use std::time::Duration;
+        let now = SystemTime::now();
+        let file = |age: u64, open: bool| SavedFile {
+            path: "/boards/radio.kicad_pcb".into(),
+            saved: Some(now - Duration::from_secs(age)),
+            open,
+        };
+        for (age, text) in [
+            (5, "5 s ago"),
+            (200, "3 min ago"),
+            (7300, "2 h ago"),
+            (200_000, "2 days ago"),
+        ] {
+            let line = super::describe_file(&file(age, false), now);
+            assert!(line.starts_with("radio.kicad_pcb: saved 20"), "{line}");
+            assert!(line.ends_with(&format!(", {text}\n")), "{line}");
+        }
+        let reply = |open: bool, frontend: Frontend| {
+            let outcome = Outcome::json(json!({"a": 1})).unwrap();
+            outcome.about([file(200, open)]).deliver(frontend)
+        };
+        assert_eq!(reply(false, Frontend::Cli).stderr, "");
+        assert!(reply(true, Frontend::Cli)
+            .stderr
+            .contains("not saved there"));
+        let closed = reply(false, Frontend::Mcp);
+        assert_eq!(closed.stdout, "{\"a\":1}\n");
+        assert!(closed.stderr.contains("3 min ago"), "{}", closed.stderr);
+        assert!(!closed.stderr.contains("open"), "{}", closed.stderr);
     }
 
     #[test]

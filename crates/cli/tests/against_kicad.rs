@@ -181,6 +181,8 @@ fn every_net_has_the_pins_and_classes_kicad_gives_it() {
             .map(|class| class.as_str().unwrap())
             .collect();
         assert_eq!(&found, classes, "{net}");
+        let rules = project.json(&["board", "rules", "--net", net, "--format", "json"]);
+        assert_eq!(rules["netClasses"], check["netClasses"], "{net}");
     }
 }
 

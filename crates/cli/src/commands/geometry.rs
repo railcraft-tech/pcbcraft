@@ -2,25 +2,31 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
+use pcbcraft_application::board::rules;
 use pcbcraft_application::geometry::{
     board_summary, check_json, distance_between, distance_json, dump_json, dump_view, find_symbol,
     free_json, occupied_json, parse_point, render_distance, unrouted_json, Candidate,
     DistanceOptions, DumpOptions, Fit, FreeOptions, Guides, OccupiedOptions,
 };
-use pcbcraft_application::ports::Fabrication;
+use pcbcraft_application::ports::{Fabrication, NetClassStore};
 use pcbcraft_domain::geometry::{
-    parse_millimetres, parse_window, ClearanceRules, GeometryError, Point,
+    parse_millimetres, parse_window, BoardGeometry, ClearanceRules, GeometryError, Point,
 };
+use pcbcraft_domain::names::unknown;
 use pcbcraft_kicad::geometry::{load_cached, read_clearance_rules};
+use pcbcraft_kicad::net_classes::KicadNetClasses;
 use pcbcraft_kicad::project::{require_file, resolve_in};
+use pcbcraft_kicad::saved::{open_in_kicad, SavedFile};
 use pcbcraft_render::{geometry_png, MAX_SIDE, PICTURE_MARGIN_MM};
 use serde::Deserialize;
 
 use super::args::{
-    distance_format, dump_format, human, json, OutputFormat, DISTANCE_FORMATS, DUMP_FORMATS,
+    distance_format, dump_format, human, json, net_class_format, OutputFormat, DISTANCE_FORMATS,
+    DUMP_FORMATS, NET_CLASS_FORMATS,
 };
 use super::marks;
 use super::output::{place, MediaType, Outcome, Target, EMITTED_IMAGE_SIDE};
@@ -374,12 +380,31 @@ pub fn unrouted(cwd: &Path, args: &SummaryArgs) -> Outcome {
         let project = resolve_in(cwd, args.input.as_deref(), None, args.board.as_deref())?;
         let board = project.board.context("project has no board")?;
         require_file(&board, "board")?;
+        let saved = SavedFile::of(&board);
         let text = fs::read_to_string(&board)
             .with_context(|| format!("cannot read {}", board.display()))?;
         let items = pcbcraft_kicad::geometry::board_items(&text)?;
         let violations = pcbcraft_kicad::KiCad::from_env().drc(&board)?;
-        Outcome::json(unrouted_json(&violations, &items))
+        Ok(Outcome::json(unrouted_json(&violations, &items))?.about([saved]))
     })())
+}
+
+#[derive(Args, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetRulesArgs {
+    /// Net name as KiCad writes it, for example GND or /USB_P.
+    #[arg(long)]
+    pub net: String,
+    /// `human` prints one line per rule. `json` prints the same as data.
+    #[arg(long, value_parser = OutputFormat::parser(NET_CLASS_FORMATS), default_value = "human")]
+    #[serde(default = "human", deserialize_with = "net_class_format")]
+    pub format: OutputFormat,
+    #[arg(long)]
+    #[serde(default)]
+    pub board: Option<PathBuf>,
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    #[serde(default)]
+    pub input: Option<PathBuf>,
 }
 
 #[derive(Args, Deserialize)]
@@ -397,18 +422,14 @@ pub struct SummaryArgs {
 /// which file was read, when it was saved, and whether KiCad has it open.
 pub fn summary(cwd: &Path, args: &SummaryArgs) -> Outcome {
     Outcome::from_result((|| {
-        let (board, path) = load_named(cwd, &args.input, args.board.as_deref())?;
+        let Loaded { board, saved, .. } = load(cwd, &args.input, args.board.as_deref())?;
         let mut value = board_summary(&board);
-        value["board"] = serde_json::json!(path.display().to_string());
-        if let Some(age) = fs::metadata(&path)
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|saved| saved.elapsed().ok())
-        {
+        value["board"] = serde_json::json!(saved.path.display().to_string());
+        if let Some(age) = saved.saved.and_then(|saved| saved.elapsed().ok()) {
             value["savedSecondsAgo"] = serde_json::json!(age.as_secs());
         }
-        value["openInKicad"] = serde_json::json!(pcbcraft_kicad::board_setup::open_in_kicad(&path));
-        Outcome::json(value)
+        value["openInKicad"] = serde_json::json!(open_in_kicad(&saved.path));
+        Ok(Outcome::json(value)?.about([saved]))
     })())
 }
 
@@ -434,7 +455,7 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<Outcome> {
                 bail!("labels, grid, and highlight need format png");
             }
             let (window, input) = dump_target(cwd, args.window, args.input)?;
-            let board = load(cwd, &input, args.board.as_deref())?;
+            let Loaded { board, saved, .. } = load(cwd, &input, args.board.as_deref())?;
             let options = DumpOptions {
                 all: args.all,
                 detailed: args.detailed,
@@ -451,12 +472,13 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<Outcome> {
                 output.as_deref(),
                 (&guides, &marks),
             )
+            .map(|outcome| outcome.about([saved]))
         }
         GeometryKind::IsOccupied(args) => {
             if !args.size.is_finite() || args.size <= 0.0 {
                 bail!("size must be a positive number of millimetres");
             }
-            let board = load(cwd, &args.input, args.board.as_deref())?;
+            let Loaded { board, saved, .. } = load(cwd, &args.input, args.board.as_deref())?;
             let value = occupied_json(
                 &board,
                 Point::new(args.x, args.y),
@@ -469,26 +491,34 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<Outcome> {
                 },
             )
             .map_err(anyhow_geometry)?;
-            Outcome::json(value)
+            Ok(Outcome::json(value)?.about([saved]))
         }
         GeometryKind::FindSymbol(args) => {
-            let board = load(cwd, &args.input, args.board.as_deref())?;
+            let Loaded { board, saved, .. } = load(cwd, &args.input, args.board.as_deref())?;
             let value =
                 find_symbol(&board, &args.reference, args.outlines).map_err(anyhow_geometry)?;
-            Outcome::json(value)
+            Ok(Outcome::json(value)?.about([saved]))
         }
         GeometryKind::Check(args) => {
             let candidate = candidate(&args)?;
-            let (board, rules, path) = load_with_rules(cwd, &args.input, args.board.as_deref())?;
+            let Loaded {
+                board,
+                rules,
+                saved,
+            } = load(cwd, &args.input, args.board.as_deref())?;
             let mut value =
                 check_json(&board, &rules, &args.net, &candidate).map_err(anyhow_geometry)?;
-            value["customRules"] = serde_json::json!(has_custom_rules(&path));
-            Outcome::json(value)
+            value["customRules"] = serde_json::json!(has_custom_rules(&saved.path));
+            Ok(Outcome::json(value)?.about([saved]))
         }
         GeometryKind::FindFree(args) => {
             let fit = fit(&args)?;
             let near = parse_point(&args.near)?;
-            let (board, rules, path) = load_with_rules(cwd, &args.input, args.board.as_deref())?;
+            let Loaded {
+                board,
+                rules,
+                saved,
+            } = load(cwd, &args.input, args.board.as_deref())?;
             let options = FreeOptions {
                 radius: args.radius,
                 step: args.step,
@@ -496,8 +526,8 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<Outcome> {
             };
             let mut value =
                 free_json(&board, &rules, near, &fit, &options).map_err(anyhow_geometry)?;
-            value["customRules"] = serde_json::json!(has_custom_rules(&path));
-            Outcome::json(value)
+            value["customRules"] = serde_json::json!(has_custom_rules(&saved.path));
+            Ok(Outcome::json(value)?.about([saved]))
         }
         GeometryKind::GetDistanceBetween(args) => {
             if args.symbol1 == args.symbol2 {
@@ -507,7 +537,7 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<Outcome> {
                 Some(text) => parse_millimetres(text).map_err(anyhow_geometry)?,
                 None => 2.0,
             };
-            let (board, path) = load_named(cwd, &args.input, args.board.as_deref())?;
+            let Loaded { board, saved, .. } = load(cwd, &args.input, args.board.as_deref())?;
             let report = distance_between(
                 &board,
                 &args.symbol1,
@@ -518,24 +548,26 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<Outcome> {
                 },
             )
             .map_err(anyhow_geometry)?;
-            match args.format {
-                OutputFormat::Json => Outcome::json(distance_json(&report)),
+            let outcome = match args.format {
+                OutputFormat::Json => Outcome::json(distance_json(&report))?,
                 _ => {
-                    let name = path
+                    let name = saved
+                        .path
                         .file_name()
                         .unwrap_or_default()
                         .to_string_lossy()
                         .to_string();
-                    Ok(Outcome::text(render_distance(&report, &name)))
+                    Outcome::text(render_distance(&report, &name))
                 }
-            }
+            };
+            Ok(outcome.about([saved]))
         }
     }
 }
 
 fn write_dump(
     cwd: &Path,
-    board: &pcbcraft_domain::geometry::BoardGeometry,
+    board: &BoardGeometry,
     window: Option<pcbcraft_domain::geometry::Window>,
     options: &DumpOptions,
     format: OutputFormat,
@@ -626,45 +658,74 @@ fn looks_like_project(cwd: &Path, text: &str) -> bool {
         || place(cwd, path).exists()
 }
 
-fn load(
-    cwd: &Path,
-    input: &Option<PathBuf>,
-    board: Option<&Path>,
-) -> Result<std::sync::Arc<pcbcraft_domain::geometry::BoardGeometry>> {
-    load_named(cwd, input, board).map(|(geometry, _)| geometry)
+/// A board, the clearance rules of its project, and the file it came from.
+struct Loaded {
+    board: Arc<BoardGeometry>,
+    rules: ClearanceRules,
+    saved: SavedFile,
 }
 
-/// Same as [`load`], and also the board file the geometry came from.
-fn load_named(
-    cwd: &Path,
-    input: &Option<PathBuf>,
-    board: Option<&Path>,
-) -> Result<(
-    std::sync::Arc<pcbcraft_domain::geometry::BoardGeometry>,
-    PathBuf,
-)> {
-    load_with_rules(cwd, input, board).map(|(geometry, _, path)| (geometry, path))
-}
-
-/// Same as [`load_named`], and also the clearance rules of the project.
-fn load_with_rules(
-    cwd: &Path,
-    input: &Option<PathBuf>,
-    board: Option<&Path>,
-) -> Result<(
-    std::sync::Arc<pcbcraft_domain::geometry::BoardGeometry>,
-    ClearanceRules,
-    PathBuf,
-)> {
+fn load(cwd: &Path, input: &Option<PathBuf>, board: Option<&Path>) -> Result<Loaded> {
     let project = resolve_in(cwd, input.as_deref(), None, board)?;
-    let board_path = project.board.clone().context("project has no board")?;
-    require_file(&board_path, "board")?;
-    let pro = project_file(&project, &board_path)?;
-    let rules_text =
-        fs::read_to_string(&pro).with_context(|| format!("cannot read {}", pro.display()))?;
-    let rules = read_clearance_rules(&rules_text)?;
-    let geometry = load_cached(&project.cache_dir(), &board_path, &rules)?;
-    Ok((geometry, rules, board_path))
+    let path = project.board.clone().context("project has no board")?;
+    require_file(&path, "board")?;
+    let saved = SavedFile::of(&path);
+    let pro = project_file(&project, &path)?;
+    let rules = read_rules(&pro)?;
+    let board = load_cached(&project.cache_dir(), &path, &rules)?;
+    Ok(Loaded {
+        board,
+        rules,
+        saved,
+    })
+}
+
+fn read_rules(pro: &Path) -> Result<ClearanceRules> {
+    let text = fs::read_to_string(pro).with_context(|| format!("cannot read {}", pro.display()))?;
+    read_clearance_rules(&text)
+}
+
+/// `board rules`: what one net has to keep to, and which class says so.
+pub fn net_rules(cwd: &Path, args: &NetRulesArgs) -> Outcome {
+    Outcome::from_result((|| {
+        let Loaded {
+            board,
+            rules,
+            saved,
+        } = load(cwd, &args.input, args.board.as_deref())?;
+        let nets: Vec<&str> = board
+            .shapes
+            .iter()
+            .filter_map(|shape| shape.net.as_deref())
+            .collect();
+        if !nets.contains(&args.net.as_str()) {
+            bail!("{}", unknown("net", &args.net, &nets));
+        }
+        let project = resolve_in(cwd, args.input.as_deref(), None, args.board.as_deref())?;
+        let pro = project_file(&project, &saved.path)?;
+        let project_saved = SavedFile::of(&pro);
+        let found = rules::net_rules(&KicadNetClasses.read(&pro)?, &rules, &args.net);
+        let custom = has_custom_rules(&saved.path);
+        let outcome = match args.format {
+            OutputFormat::Json => {
+                let mut value = found.to_json();
+                value["customRules"] = serde_json::json!(custom);
+                Outcome::json(value)?
+            }
+            _ => {
+                let mut text = found.render();
+                if custom {
+                    let file = saved.path.with_extension("kicad_dru");
+                    text.push_str(&format!(
+                        "{} has custom rules, which can ask for more on some layers or areas; only KiCad reads them\n",
+                        file.file_name().unwrap_or_default().to_string_lossy()
+                    ));
+                }
+                Outcome::text(text)
+            }
+        };
+        Ok(outcome.about([project_saved, saved]))
+    })())
 }
 
 fn project_file(project: &pcbcraft_domain::project::Project, board: &Path) -> Result<PathBuf> {

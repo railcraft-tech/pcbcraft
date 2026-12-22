@@ -21,10 +21,30 @@ If a class with that name already exists, `add` exits with code 1. Pass `--repla
 
 `list` prints one line per class, followed by the nets its patterns and assignments name. `--format json` prints `classes` and `references`.
 
+## Which rules hold for a net
+
+`pcbcraft board rules --net /USB_P` works out what the list leaves to the reader:
+
+```text
+/USB_P  classes: USB, Default
+  pattern /USB_* -> USB
+
+clearance          0.15 mm  from Default
+diff_pair_gap      0.15 mm  from USB
+track_width        0.2 mm  from USB
+via_diameter       0.6 mm  from Default
+
+board minimums: clearance 0.1  track_width 0.15  …
+```
+
+Each length comes from the first class of the net that sets it, in order of priority, with `Default` last. A clearance below the board minimum is raised to it. Any other length below its minimum is marked, because the DRC refuses it. Between two nets the larger clearance holds.
+
+`--format json` prints `netClasses`, `matchedBy`, `rules` (each with `mm`, `from`, and `belowMinimum` when it applies), `minimums`, and `customRules`. The last one is true when the project has rules in a `.kicad_dru` file. They can ask for more, also on one layer or in one area, and pcbcraft does not read them.
+
 ## remove
 
 `Default` cannot be removed. If any `netclass_patterns` or `netclass_assignments` entries still name the class, `remove` lists them and exits with code 1. Pass `--force` to remove those entries along with the class.
 
 After a write, the file is read back to check the change. Close the project in KiCad first: KiCad overwrites `.kicad_pro` when it saves.
 
-MCP tools: `board_net_classes_list`, `board_net_classes_add`, and `board_net_classes_remove`. Their arguments use the flag names with underscores.
+MCP tools: `board_rules`, `board_net_classes_list`, `board_net_classes_add`, and `board_net_classes_remove`. Their arguments use the flag names with underscores.

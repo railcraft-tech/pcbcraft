@@ -105,7 +105,7 @@ impl ClearanceRules {
 
 /// KiCad tries a net-class pattern as a wildcard (`/USB_*`) and as a regular
 /// expression over the whole name (`/AUX([34]|1[0-2])`); either match counts.
-fn pattern_matches(pattern: &str, net: &str) -> bool {
+pub fn pattern_matches(pattern: &str, net: &str) -> bool {
     glob_match(pattern, net)
         || fancy_regex::Regex::new(&format!("^(?:{pattern})$"))
             .is_ok_and(|regex| regex.is_match(net).unwrap_or(false))

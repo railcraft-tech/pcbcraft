@@ -33,6 +33,7 @@ fn the_server_lists_every_command_and_rejects_an_empty_test_directory() {
     );
     let listed = read_line(&mut stdout);
     for name in [
+        "board_rules",
         "board_setup",
         "board_net_classes_list",
         "board_net_classes_add",

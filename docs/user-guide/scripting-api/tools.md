@@ -10,6 +10,8 @@ Three rules differ from MCP:
 - **Data by default.** When a tool has a `format` argument and the call does not set it, a script gets `json`, or `yaml` when the tool has no `json`. Both come back as maps and arrays. Pass `format: "human"` for the printed report.
 - **Failures throw.** A tool that ends with a non-zero exit code throws a [`ToolError`](ToolError.md).
 
+The parsed board, its rules, and its tracks are shared between calls, so asking many small questions is cheap. What costs time is a dump of a whole layer, a picture, and any tool that runs `kicad-cli`; see [what calls cost](../scripting.md#what-calls-cost).
+
 Notes the tool writes to stderr go to the run's log. The KiCad files the tools read are named there once, with the age of their last save. `pcbcraft script api tools` and `script_api` with `object: "tools"` list every tool's arguments from its schema, and `object: "export_2d"` lists one tool's arguments.
 
 ```rhai
@@ -25,7 +27,7 @@ Returns data: the board `outline`, `copperLayers`, every footprint under `footpr
 
 ## board_unrouted
 
-Returns data: `unrouted`, the number of missing connections, and `nets`, each with `net` and its `missing` pairs (`from`, `to`, `distanceMm`). It runs a KiCad DRC, so call it once per script. See [geometry.md](../geometry.md#what-is-left-to-route).
+Returns data: `unrouted`, the number of missing connections, and `nets`, each with `net` and its `missing` pairs (`from`, `to`, `distanceMm`). It runs a KiCad DRC, which takes seconds. Asking again in the same script is immediate while the board and its rules stay the same. See [geometry.md](../geometry.md#what-is-left-to-route).
 
 ## board_rules
 

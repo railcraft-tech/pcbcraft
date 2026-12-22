@@ -36,6 +36,26 @@ scripts:
 
 `pcbcraft script run --name route-hint --arg net=SIG` runs it, and `pcbcraft script list` lists them. Over MCP, `script_run` takes `name`, and `script_list` lists them. A named script's `import` reads files next to it.
 
+## What calls cost
+
+The board is parsed once and shared by every call of a run, and over MCP also between runs, until the file changes. Ask small questions in a loop and keep the large answers out of it. On a dense six-layer board, with an optimised build:
+
+| Call | About |
+|---|---|
+| `geometry_find_symbol`, `board_rules` | under 1 ms |
+| `geometry_check`, `geometry_find_free` for a via, `geometry_get_distance_between` | 3 ms |
+| `geometry_is_occupied` | 10 ms |
+| `geometry_dump` of a 10 × 10 mm window on one layer | 25 ms |
+| `geometry_dump` of a whole layer | 0.5 s |
+| `geometry_dump` as a PNG, whole board | 1.3 s with `output: "inline"`, 4.6 s without |
+| `export_2d` | 4 s |
+| `board_unrouted`, a DRC test | 10 s |
+
+- Narrow a dump with `window`, `layer`, and `net`. For the pads of one part, `geometry_find_symbol` is far cheaper than a dump.
+- Keep a dump or a picture in a variable and use it again. `let copy = img;` makes a second picture to draw on without rendering the board again.
+- Pass `output: "inline"` for a PNG you only want to show.
+- Call the tools that run `kicad-cli` (`export_*`, `board_unrouted`, ERC and DRC tests) outside loops.
+
 ## Uses
 
 The examples below run on a board with a schematic, or say what else they need on their first line. `crates/cli/src/script/tests.rs` runs the ones that need only the board.

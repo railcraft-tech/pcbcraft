@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use pcbcraft_application::ports::{BoardSource, Fabrication, NetGraphSource};
 
-use crate::memo::Memo;
+use crate::memo::{Memo, Stamp};
 use pcbcraft_domain::drawing::Side;
 use pcbcraft_domain::net::NetGraph;
 use pcbcraft_domain::parts::LCSC_FIELDS;
@@ -24,6 +25,20 @@ impl KiCad {
         Self {
             cli: KiCadCli::from_env(),
         }
+    }
+
+    /// The connections KiCad's DRC reports as missing. The last DRC of this
+    /// process answers when the board and its rules have not changed since.
+    pub fn unconnected(&self, board: &Path) -> Result<Vec<Violation>> {
+        let board = board_file(board);
+        if let Some(now) = inputs(&board) {
+            if let Some((then, found)) = remembered().get(&board) {
+                if *then == now {
+                    return Ok(found.clone());
+                }
+            }
+        }
+        Ok(missing(&self.drc(&board)?))
     }
 
     /// Orthographic top view of the 3D board, with the camera aimed by `frame`.
@@ -58,6 +73,32 @@ impl KiCad {
         args.push(board.display().to_string());
         self.cli.run_to_file(&args)
     }
+}
+
+/// What KiCad's DRC last said is not connected, by board, with the files it was
+/// asked about. Only these findings are kept: they depend on the board and its
+/// rules alone, while others also depend on libraries that can change unseen.
+static UNCONNECTED: Mutex<BTreeMap<PathBuf, (Inputs, Vec<Violation>)>> =
+    Mutex::new(BTreeMap::new());
+
+/// Boards remembered at once.
+const REMEMBERED: usize = 8;
+
+/// The board, project, and custom rules files as they were at one moment.
+type Inputs = [Option<Stamp>; 3];
+
+/// `None` when a change of the board could go unnoticed.
+fn inputs(board: &Path) -> Option<Inputs> {
+    let stamps = ["kicad_pcb", "kicad_pro", "kicad_dru"]
+        .map(|extension| Stamp::of(&board.with_extension(extension)).ok());
+    stamps[0]?.modified?;
+    Some(stamps)
+}
+
+fn remembered() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, (Inputs, Vec<Violation>)>> {
+    UNCONNECTED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Whether the board's saved plot settings place output at the auxiliary origin.
@@ -303,6 +344,7 @@ impl Fabrication for KiCad {
 
     fn drc(&self, board: &Path) -> Result<Vec<Violation>> {
         let path = board_file(board);
+        let before = inputs(&path);
         let dir = ScratchDir::new("drc");
         let output = dir.join("drc.json");
         let mut args: Vec<String> = vec![
@@ -323,8 +365,25 @@ impl Fabrication for KiCad {
         args.push(output.display().to_string());
         args.push(path.display().to_string());
         self.cli.run_to_file(&args)?;
-        read_report(&output, "drc")
+        let found = read_report(&output, "drc")?;
+        // A save during the run leaves it unclear which board was checked.
+        if let Some(checked) = before.filter(|before| inputs(&path) == Some(*before)) {
+            let mut known = remembered();
+            if known.len() >= REMEMBERED && !known.contains_key(&path) {
+                known.clear();
+            }
+            known.insert(path, (checked, missing(&found)));
+        }
+        Ok(found)
     }
+}
+
+fn missing(violations: &[Violation]) -> Vec<Violation> {
+    violations
+        .iter()
+        .filter(|violation| violation.kind == "unconnected_items")
+        .cloned()
+        .collect()
 }
 
 fn read_report(path: &Path, check: &str) -> Result<Vec<Violation>> {
@@ -479,5 +538,49 @@ mod tests {
         ));
         assert!(!uses_aux_origin("(kicad_pcb (setup))"));
         assert!(!uses_aux_origin("not a board"));
+    }
+
+    #[test]
+    fn missing_connections_come_from_the_last_drc_until_the_board_or_its_rules_change() {
+        let dir = ScratchDir::new("unconnected");
+        std::fs::create_dir_all(dir.join("")).unwrap();
+        let runs = dir.join("runs.txt");
+        let bin = dir.join("kicad-cli");
+        // Writes a report to the path after --output and counts the call.
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\necho run >> '{}'\nwhile [ \"$1\" != --output ]; do shift; done\n\
+                 printf '%s' '{}' > \"$2\"\n",
+                runs.display(),
+                r#"{"violations":[{"type":"clearance","severity":"error","description":"c","items":[]}],"unconnected_items":[{"type":"unconnected_items","severity":"error","description":"u","items":[]}],"schematic_parity":[]}"#
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let kicad = KiCad {
+            cli: KiCadCli { bin },
+        };
+        let board = dir.join("radio.kicad_pcb");
+        std::fs::write(&board, "(kicad_pcb)").unwrap();
+        let count = || std::fs::read_to_string(&runs).unwrap().lines().count();
+
+        // A full DRC keeps every finding and answers the next question.
+        assert_eq!(kicad.drc(&board).unwrap().len(), 2);
+        let missing = kicad.unconnected(&board).unwrap();
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].kind, "unconnected_items");
+        assert_eq!(count(), 1);
+        // The DRC itself always runs: libraries can change without a trace here.
+        kicad.drc(&board).unwrap();
+        assert_eq!(count(), 2);
+        // New rules, then a new board.
+        std::fs::write(dir.join("radio.kicad_dru"), "(version 1)").unwrap();
+        kicad.unconnected(&board).unwrap();
+        assert_eq!(count(), 3);
+        std::fs::write(&board, "(kicad_pcb )").unwrap();
+        kicad.unconnected(&board).unwrap();
+        kicad.unconnected(&board).unwrap();
+        assert_eq!(count(), 4);
     }
 }

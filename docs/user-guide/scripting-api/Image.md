@@ -21,7 +21,7 @@ img.label(img.to_mm([16, 16]), "Route SIG: follow 1 → 3", #{ text_size: "20px"
 img
 ```
 
-An emitted image larger than 2048 px on its longer side is shrunk to 2048 px before its marks are painted; `.save()` keeps the full size. Over MCP, images that add up to more than 8 MiB are refused; shrink them with `.scale()`.
+An emitted image larger than 2048 px on its longer side is shrunk to 2048 px before its marks are painted; `.save()` keeps the full size. `geometry_dump` draws up to 4096 px. With `output: "inline"` it draws at most 2048 px, which is several times faster and loses nothing in a picture you only emit. Over MCP, images that add up to more than 8 MiB are refused; shrink them with `.scale()`.
 
 ## read_image
 

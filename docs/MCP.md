@@ -8,6 +8,8 @@ The answer is the first text block. Notes about it are a second block, so an ans
 
 Replies are sized for a model. JSON comes back compact (the CLI prints it indented). A text reply over 256 kB is refused with an error that says how to narrow it: geometry tools take `window`, `layer`, and `net`, `output` writes the reply to a file, and `script_run` can read it and return only the answer. A cancelled call stops a running script at its next step; a `kicad-cli` run already started is not interrupted, and is stopped after 10 minutes at most.
 
+Run an optimised build as the server. `make install` puts one in `~/.local/bin`; a debug build answers several times slower. Restart the MCP client after installing, because a running server keeps the old program. The server shares parsed boards, rules, and tracks between calls until their file changes. `board_unrouted` answers from the last DRC the server ran, also one started by a test, while the board and its `.kicad_pro` and `.kicad_dru` files stay as they were.
+
 A name that matches nothing (a net, a footprint reference, a layer, a test, a test group) is an error that names the closest ones, for example `no net 'gnd'; did you mean 'GND'?`. Start a board session with `board_summary`: it lists the footprints and nets the other tools take.
 
 `format` takes the same words in every tool that has it: `human` for a printed report, `json`, `yaml`, or `png`. Each tool accepts only some of them, and its schema lists which. `text` is an older name for `human` and is still accepted. A value outside the list is refused before the command runs, the same as an unknown flag value.

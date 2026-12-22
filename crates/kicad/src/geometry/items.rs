@@ -1,13 +1,26 @@
 //! Board items by the uuid KiCad's reports name them with.
 
 use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use pcbcraft_application::geometry::BoardItem;
 
 use super::{copper_layers, listed_copper, net_of, net_table};
+use crate::memo::Memo;
 use crate::net::{atom_at, children, head, parse_sexp, SExpr};
 use crate::sexp_util::{child_atom, layer_tokens, property};
+
+/// [`board_items`] of a file, shared while it is unchanged.
+pub fn load_board_items(board: &Path) -> Result<Arc<HashMap<String, BoardItem>>> {
+    static ITEMS: Memo<HashMap<String, BoardItem>> = Memo::new();
+    ITEMS.get_or_build(board, "", || {
+        let text = std::fs::read_to_string(board)
+            .with_context(|| format!("cannot read {}", board.display()))?;
+        board_items(&text)
+    })
+}
 
 /// Pads, tracks, vias, and zones of a board, by uuid.
 pub fn board_items(text: &str) -> Result<HashMap<String, BoardItem>> {

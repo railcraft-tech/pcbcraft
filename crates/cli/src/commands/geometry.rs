@@ -12,12 +12,12 @@ use pcbcraft_application::geometry::{
     free_json, occupied_json, parse_point, render_distance, unrouted_json, Candidate,
     DistanceOptions, DumpOptions, Fit, FreeOptions, Guides, OccupiedOptions,
 };
-use pcbcraft_application::ports::{Fabrication, NetClassStore};
+use pcbcraft_application::ports::NetClassStore;
 use pcbcraft_domain::geometry::{
     parse_millimetres, parse_window, BoardGeometry, ClearanceRules, GeometryError, Point,
 };
 use pcbcraft_domain::names::unknown;
-use pcbcraft_kicad::geometry::{load_cached, read_clearance_rules};
+use pcbcraft_kicad::geometry::{load_board_items, load_cached, load_clearance_rules};
 use pcbcraft_kicad::net_classes::KicadNetClasses;
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::saved::{open_in_kicad, SavedFile};
@@ -381,10 +381,8 @@ pub fn unrouted(cwd: &Path, args: &SummaryArgs) -> Outcome {
         let board = project.board.context("project has no board")?;
         require_file(&board, "board")?;
         let saved = SavedFile::of(&board);
-        let text = fs::read_to_string(&board)
-            .with_context(|| format!("cannot read {}", board.display()))?;
-        let items = pcbcraft_kicad::geometry::board_items(&text)?;
-        let violations = pcbcraft_kicad::KiCad::from_env().drc(&board)?;
+        let items = load_board_items(&board)?;
+        let violations = pcbcraft_kicad::KiCad::from_env().unconnected(&board)?;
         Ok(Outcome::json(unrouted_json(&violations, &items))?.about([saved]))
     })())
 }
@@ -661,7 +659,7 @@ fn looks_like_project(cwd: &Path, text: &str) -> bool {
 /// A board, the clearance rules of its project, and the file it came from.
 struct Loaded {
     board: Arc<BoardGeometry>,
-    rules: ClearanceRules,
+    rules: Arc<ClearanceRules>,
     saved: SavedFile,
 }
 
@@ -671,18 +669,13 @@ fn load(cwd: &Path, input: &Option<PathBuf>, board: Option<&Path>) -> Result<Loa
     require_file(&path, "board")?;
     let saved = SavedFile::of(&path);
     let pro = project_file(&project, &path)?;
-    let rules = read_rules(&pro)?;
+    let rules = load_clearance_rules(&pro)?;
     let board = load_cached(&project.cache_dir(), &path, &rules)?;
     Ok(Loaded {
         board,
         rules,
         saved,
     })
-}
-
-fn read_rules(pro: &Path) -> Result<ClearanceRules> {
-    let text = fs::read_to_string(pro).with_context(|| format!("cannot read {}", pro.display()))?;
-    read_clearance_rules(&text)
 }
 
 /// `board rules`: what one net has to keep to, and which class says so.

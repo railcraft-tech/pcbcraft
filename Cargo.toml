@@ -15,9 +15,21 @@ license = "GPL-3.0-only"
 publish = false
 version = "0.1.0"
 
+# Every geometry command reads a board and measures its outlines, which is
+# several times slower unoptimised, so these crates are optimised even in debug
+# builds.
+[profile.dev.package.pcbcraft-domain]
+opt-level = 1
+
+[profile.dev.package.pcbcraft-application]
+opt-level = 1
+
+[profile.dev.package.pcbcraft-kicad]
+opt-level = 1
+
 # The geometry picture runs per-pixel passes over images up to 4096 px a side.
 # Unoptimised, they take well over a minute on a real board, so the raster
-# crates are optimised even in debug builds.
+# crates are optimised too.
 [profile.dev.package.pcbcraft-render]
 opt-level = 3
 

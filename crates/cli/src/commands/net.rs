@@ -1,10 +1,8 @@
 use std::path::Path;
 
-use std::fs;
-
 use anyhow::{Context, Result};
 use pcbcraft_application::net::{dump_json, render_dump, use_direct_links};
-use pcbcraft_kicad::geometry::parse_tracks;
+use pcbcraft_application::ports::BoardSource;
 use pcbcraft_kicad::net::load_graph;
 use pcbcraft_kicad::project::resolve_in;
 use pcbcraft_kicad::saved::SavedFile;
@@ -24,10 +22,10 @@ fn dump_result(cwd: &Path, args: &NetDumpArgs) -> Result<Outcome> {
         .flatten()
         .map(|path| SavedFile::of(path))
         .collect();
-    let mut graph = load_graph(&KiCad::from_env().cli, &project)?;
+    let kicad = KiCad::from_env();
+    let mut graph = load_graph(&kicad.cli, &project)?;
     let board = project.board.as_ref().context("the project has no board")?;
-    let text = fs::read_to_string(board).with_context(|| format!("read {}", board.display()))?;
-    let layout = parse_tracks(&text)?;
+    let layout = kicad.tracks(board)?;
     use_direct_links(&mut graph, &args.name, &layout);
     let routed = layout.routed(&args.name);
     let outcome = match args.format {

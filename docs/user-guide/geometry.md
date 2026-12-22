@@ -14,7 +14,7 @@ pcbcraft reads the saved file. When pcbnew has the board open, every command tha
 
 ### What is left to route
 
-`pcbcraft board unrouted` lists the connections KiCad still reports as missing. `unrouted` is the total. `nets` has the nets with the most missing first, and each `missing` pair has `from`, `to` (`source`, `ref`, `pad`, `layers`, `at`), and `distanceMm`, shortest first. Zones are refilled first and count as connections. `at` of a zone is a corner of its outline, not the nearest copper, so a pair with a zone has no distance and comes last. It runs a DRC, so it takes several seconds and needs `kicad-cli`.
+`pcbcraft board unrouted` lists the connections KiCad still reports as missing. `unrouted` is the total. `nets` has the nets with the most missing first, and each `missing` pair has `from`, `to` (`source`, `ref`, `pad`, `layers`, `at`), and `distanceMm`, shortest first. Zones are refilled first and count as connections. `at` of a zone is a corner of its outline, not the nearest copper, so a pair with a zone has no distance and comes last. It runs a DRC, so it takes several seconds and needs `kicad-cli`. Within one script or one MCP server, asking again is immediate until the board, `.kicad_pro`, or `.kicad_dru` changes.
 
 ### May I put this here
 

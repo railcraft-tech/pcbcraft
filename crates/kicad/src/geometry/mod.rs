@@ -10,8 +10,8 @@ mod pads;
 mod tracks;
 mod zones;
 
-pub use cache::{cache_name, load_cached};
-pub use items::board_items;
+pub use cache::{cache_name, load_cached, load_clearance_rules};
+pub use items::{board_items, load_board_items};
 
 use std::collections::HashMap;
 
@@ -146,10 +146,7 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
             ) else {
                 continue;
             };
-            patterns.push(pcbcraft_domain::geometry::NetPattern {
-                class_name: class_name.to_string(),
-                pattern: text.to_string(),
-            });
+            patterns.push(pcbcraft_domain::geometry::NetPattern::new(class_name, text));
         }
     }
     // A net can be assigned to one class (older files) or to a list of them.

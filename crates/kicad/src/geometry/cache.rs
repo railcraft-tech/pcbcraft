@@ -13,8 +13,18 @@ use pcbcraft_domain::geometry::{apply_clearance, BoardGeometry, ClearanceRules};
 use sha2::{Digest, Sha256};
 
 use super::binary::{decode, encode};
-use super::parse_board;
+use super::{parse_board, read_clearance_rules};
 use crate::memo::{Memo, Stamp};
+
+/// The clearance rules of a `.kicad_pro`, shared while the file is unchanged.
+pub fn load_clearance_rules(pro: &Path) -> Result<Arc<ClearanceRules>> {
+    static RULES: Memo<ClearanceRules> = Memo::new();
+    RULES.get_or_build(pro, "", || {
+        let text =
+            fs::read_to_string(pro).with_context(|| format!("cannot read {}", pro.display()))?;
+        read_clearance_rules(&text)
+    })
+}
 
 /// Load the whole board from `.pcbcraft/geometry`, rebuilding when the pcb file hash differs.
 /// Within one process the parsed board is shared while the file is unchanged.

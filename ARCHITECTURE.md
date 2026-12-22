@@ -61,6 +61,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 ## Questions about copper that is not there yet
 
 - `application::geometry::check` measures a `Candidate` (a via or a track of a net) against the board shapes with the project's `ClearanceRules`. `free` repeats it over a grid. Pours of other nets do not block: KiCad refills them.
+- Outlines are measured exactly, but `separation.rs` skips edges whose boxes are too far away to decide. A pour has thousands of edges, and a check is fast only because of this. A new measurement over outlines should do the same.
 - `ClearanceRules::net_rule` resolves a net to its classes as KiCad does: assignments and patterns (wildcard or anchored regular expression), lower priority number first, each class filling what the ones before it leave out, `Default` last. `.kicad_dru` rules are not read; the replies say when there are any.
 - `board unrouted` takes the missing connections from KiCad's DRC and names their ends with `kicad::geometry::board_items`, a map from uuid to pad, track, via, or zone.
 
@@ -108,7 +109,8 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
   - the net graph cache
   - `components.sqlite3`
   - downloaded EasyEDA libraries
-- A per-process `Memo` in `kicad` keeps parsed boards for repeated calls within one process. A changed board is built once, under a per-key lock, however many calls ask at the same time. A cache write that fails (read-only checkout, full disk) is ignored: the cache only saves time.
+- A per-process `Memo` in `kicad` keeps parsed boards, clearance rules, track layouts, and board items for repeated calls within one process. A changed board is built once, under a per-key lock, however many calls ask at the same time. A cache write that fails (read-only checkout, full disk) is ignored: the cache only saves time.
+- `KiCad::unconnected` answers from the last DRC of the process while the board, `.kicad_pro`, and `.kicad_dru` are unchanged. Only missing connections are kept. Every other DRC and ERC finding, and every render, can depend on symbol, footprint, or 3D model libraries, whose changes pcbcraft does not see, so those always run `kicad-cli`.
 - `kicad-cli` output and the files written beside a cache before a rename carry a per-call counter (`kicad::scratch`). Parallel MCP calls never share files, and scratch directories are removed afterwards.
 - The net graph cache stores each net's pins; the star of connections is rebuilt from them. `net dump` replaces the star of the asked net with the joins traced on the board: a track end or via joins a pad when its copper touches the pad's outline (`PadAt.outlines`), track ends on a via ring or on another track join them, and a straight track joins the pads it runs over.
 

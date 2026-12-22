@@ -1,12 +1,20 @@
 //! Distance between filled outlines. Arcs are measured on their circle, not as chords.
 
 use super::{
-    add, angle_of, circle_circle as crossings, circle_through, contains, distance,
-    distance_to_path, distance_to_segment, line_circle, on_arc, scale, sub, Curve, Outline,
-    PathOutline, Point,
+    add, angle_of, circle_circle as crossings, circle_through, contains, curve_box, distance,
+    distance_to_segment, line_circle, on_arc, point_window_gap, scale, sub, window_gap, Curve,
+    Outline, PathOutline, Point, Window,
 };
 
 const TOUCH: f64 = 1e-4;
+
+/// Edges are skipped only when their boxes are this much farther apart than
+/// the best gap, so rounding cannot skip the edge that decides.
+const ROUNDING: f64 = 1e-9;
+
+/// The same for a limit set before any edge is measured. An edge shorter than
+/// 0.01 mm is measured from its start, which overstates its gap by up to that.
+const SHORT_EDGE: f64 = 0.02;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Separation {
@@ -187,17 +195,17 @@ pub fn boundary_gap(a: &Outline, b: &Outline) -> Separation {
     }
 }
 
-/// `gap` is `boundary_gap(outer, inner)`, passed in so the caller measures it once.
+/// `gap` is `boundary_gap(outer, inner)`, passed in so the caller measures it
+/// once. It is tested first: walking a big outline to see what it contains is
+/// the costly part, and touching outlines do not need it.
 fn contains_other(outer: &Outline, inner: &Outline, gap: f64) -> bool {
-    match (outer, inner) {
-        (Outline::Circle { center, radius }, other) => {
-            gap > TOUCH && distance(*center, anchor(other)) < *radius
+    gap > TOUCH
+        && match (outer, inner) {
+            (Outline::Circle { center, radius }, other) => {
+                distance(*center, anchor(other)) < *radius
+            }
+            (Outline::Path(_), other) => contains(outer, anchor(other)),
         }
-        (Outline::Path(path), Outline::Circle { center, radius }) => {
-            contains(outer, *center) && distance_to_path(path, *center) > *radius + TOUCH
-        }
-        (Outline::Path(_), Outline::Path(path)) => contains(outer, path.start) && gap > TOUCH,
-    }
 }
 
 fn circle_circle(ca: Point, ra: f64, cb: Point, rb: f64) -> Separation {
@@ -255,23 +263,19 @@ fn circle_gap_mid(center: Point, radius: f64, hit: Point) -> Point {
 fn circle_path(center: Point, radius: f64, path: &PathOutline) -> Separation {
     let mut best = f64::MAX;
     let mut at = center;
-    let mut cursor = path.start;
-    for curve in &path.segments {
-        let (gap, hit, next) = match curve {
-            Curve::Line { to } => {
-                let (gap, hit) = point_segment(center, cursor, *to, radius);
-                (gap, hit, *to)
-            }
-            Curve::Arc { to, mid } => {
-                let (gap, hit) = point_arc(center, cursor, *mid, *to, radius);
-                (gap, hit, *to)
-            }
+    for (start, curve) in curves(path) {
+        // A pour has thousands of edges and only a few are near.
+        if point_window_gap(center, curve_box(start, curve)) - radius > best + ROUNDING {
+            continue;
+        }
+        let (gap, hit) = match curve {
+            Curve::Line { to } => point_segment(center, start, *to, radius),
+            Curve::Arc { to, mid } => point_arc(center, start, *mid, *to, radius),
         };
         if gap < best {
             best = gap;
             at = hit;
         }
-        cursor = next;
     }
     Separation { distance: best, at }
 }
@@ -314,12 +318,19 @@ fn point_arc(center: Point, start: Point, mid: Point, end: Point, radius: f64) -
 }
 
 fn path_path(left: &PathOutline, right: &PathOutline) -> Separation {
+    // The gap is at most the distance between any two points of the outlines.
+    // Edges farther than that from the whole other outline cannot decide, and
+    // against a pour that is nearly all of them.
+    let limit = nearest_corner(left.start, right).min(nearest_corner(right.start, left));
+    let left_edges = edges_near(left, path_box(right), limit + SHORT_EDGE);
+    let right_edges = edges_near(right, path_box(left), limit + SHORT_EDGE);
     let mut best = f64::MAX;
     let mut at = left.start;
-    let left_curves = curves(left);
-    let right_curves = curves(right);
-    for (a0, a_curve) in &left_curves {
-        for (b0, b_curve) in &right_curves {
+    for (a0, a_curve, a_box) in &left_edges {
+        for (b0, b_curve, b_box) in &right_edges {
+            if window_gap(*a_box, *b_box) > best + ROUNDING {
+                continue;
+            }
             let (gap, hit) = curve_curve(*a0, a_curve, *b0, b_curve);
             if gap < best {
                 best = gap;
@@ -330,16 +341,49 @@ fn path_path(left: &PathOutline, right: &PathOutline) -> Separation {
     Separation { distance: best, at }
 }
 
-fn curves(path: &PathOutline) -> Vec<(Point, Curve)> {
+/// Each edge with the point it starts at.
+pub(super) fn curves(path: &PathOutline) -> impl Iterator<Item = (Point, &Curve)> {
     let mut cursor = path.start;
-    let mut out = Vec::new();
-    for curve in &path.segments {
-        out.push((cursor, curve.clone()));
+    path.segments.iter().map(move |curve| {
+        let start = cursor;
         cursor = match curve {
             Curve::Line { to } | Curve::Arc { to, .. } => *to,
         };
-    }
-    out
+        (start, curve)
+    })
+}
+
+fn nearest_corner(point: Point, path: &PathOutline) -> f64 {
+    curves(path)
+        .map(|(start, _)| distance(point, start))
+        .fold(f64::MAX, f64::min)
+}
+
+/// Holds every edge; an arc counts with its whole circle.
+pub(super) fn path_box(path: &PathOutline) -> Window {
+    let empty = Window {
+        x_min: f64::MAX,
+        x_max: f64::MIN,
+        y_min: f64::MAX,
+        y_max: f64::MIN,
+    };
+    curves(path).fold(empty, |all, (start, curve)| {
+        let edge = curve_box(start, curve);
+        Window {
+            x_min: all.x_min.min(edge.x_min),
+            x_max: all.x_max.max(edge.x_max),
+            y_min: all.y_min.min(edge.y_min),
+            y_max: all.y_max.max(edge.y_max),
+        }
+    })
+}
+
+/// The edges whose box is within `limit` of `window`, in their order.
+fn edges_near(path: &PathOutline, window: Window, limit: f64) -> Vec<(Point, &Curve, Window)> {
+    curves(path)
+        .map(|(start, curve)| (start, curve, curve_box(start, curve)))
+        .filter(|(_, _, edge)| window_gap(*edge, window) <= limit)
+        .collect()
 }
 
 fn curve_curve(a0: Point, a: &Curve, b0: Point, b: &Curve) -> (f64, Point) {
@@ -881,6 +925,96 @@ mod tests {
             for b in &shapes {
                 assert_eq!(filled_separation(a, b), reference(a, b), "{a:?} vs {b:?}");
             }
+        }
+    }
+
+    /// Every edge against every edge, with nothing skipped.
+    fn every_pair(a: &Outline, b: &Outline) -> Separation {
+        let (Outline::Path(left), Outline::Path(right)) = (a, b) else {
+            panic!("two paths");
+        };
+        let mut best = Separation {
+            distance: f64::MAX,
+            at: left.start,
+        };
+        for (a0, a_curve) in curves(left) {
+            for (b0, b_curve) in curves(right) {
+                let (distance, at) = curve_curve(a0, a_curve, b0, b_curve);
+                if distance < best.distance {
+                    best = Separation { distance, at };
+                }
+            }
+        }
+        best
+    }
+
+    /// Repeatable numbers from 0 to 1.
+    fn numbers(mut seed: u64) -> impl FnMut() -> f64 {
+        move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % 1_000_000) as f64 / 1e6
+        }
+    }
+
+    /// A pour of 400 short edges with a wavy border and, grown, rounded corners.
+    fn pour(next: &mut impl FnMut() -> f64) -> Outline {
+        let points: Vec<Point> = (0..400)
+            .map(|index| {
+                let angle = std::f64::consts::TAU * f64::from(index) / 400.0;
+                let radius = 8.0 + next();
+                Point::new(radius * angle.cos(), radius * angle.sin())
+            })
+            .collect();
+        polygon(&points)
+    }
+
+    #[test]
+    fn skipping_far_edges_changes_no_answer() {
+        let mut next = numbers(11);
+        let pours: Vec<Outline> = (0..3)
+            .flat_map(|_| {
+                let pour = pour(&mut next);
+                let grown = crate::geometry::offset_outline(&pour, 0.2);
+                [pour, grown]
+            })
+            .collect();
+        let mut apart = 0;
+        for _ in 0..40 {
+            let at = Point::new(next() * 30.0 - 15.0, next() * 30.0 - 15.0);
+            let to = Point::new(at.x + next() * 6.0 - 3.0, at.y + next() * 6.0 - 3.0);
+            let track = stadium(at, to, 0.2);
+            let pad = round_rect(at, 1.0 + next(), 0.6, 0.15, next() * 90.0);
+            for other in pours.iter().chain([&pad]) {
+                assert_eq!(boundary_gap(&track, other), every_pair(&track, other));
+                assert_eq!(boundary_gap(other, &pad), every_pair(other, &pad));
+                apart += usize::from(boundary_gap(&track, other).distance > 0.0);
+            }
+        }
+        assert!(apart > 30, "{apart}");
+    }
+
+    #[test]
+    fn a_circle_against_a_pour_is_measured_to_its_nearest_edge() {
+        let mut next = numbers(5);
+        let pour = crate::geometry::offset_outline(&pour(&mut next), 0.2);
+        let Outline::Path(path) = &pour else {
+            panic!("a path");
+        };
+        for _ in 0..200 {
+            let center = Point::new(next() * 30.0 - 15.0, next() * 30.0 - 15.0);
+            let nearest = curves(path)
+                .map(|(start, curve)| match curve {
+                    Curve::Line { to } => point_segment(center, start, *to, 0.3).0,
+                    Curve::Arc { to, mid } => point_arc(center, start, *mid, *to, 0.3).0,
+                })
+                .fold(f64::MAX, f64::min);
+            let circle = Outline::Circle {
+                center,
+                radius: 0.3,
+            };
+            assert_eq!(boundary_gap(&circle, &pour).distance, nearest);
         }
     }
 }

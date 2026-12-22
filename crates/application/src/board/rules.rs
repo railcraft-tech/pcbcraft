@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use pcbcraft_domain::geometry::{pattern_matches, ClearanceRules};
+use pcbcraft_domain::geometry::ClearanceRules;
 use pcbcraft_domain::net_class::{format_mm, NetClassRef, NetClassTable, RefKind, LENGTH_FIELDS};
 use serde_json::{json, Map, Value};
 
@@ -40,7 +40,11 @@ pub fn net_rules(table: &NetClassTable, rules: &ClearanceRules, net: &str) -> Ne
         .iter()
         .filter(|reference| classes.contains(&reference.class))
         .filter(|reference| match reference.kind {
-            RefKind::Pattern => pattern_matches(&reference.text, net),
+            // Both come from the same project file; these are compiled already.
+            RefKind::Pattern => rules
+                .patterns
+                .iter()
+                .any(|pattern| pattern.pattern == reference.text && pattern.matches(net)),
             RefKind::Assignment => reference.text == net,
         })
         .cloned()
@@ -195,10 +199,7 @@ mod tests {
             min_clearance: 0.1,
             min_track_width: 0.15,
             classes: vec![class("Default", 99), class("Pair", 0), class("Slow", 1)],
-            patterns: vec![geometry::NetPattern {
-                class_name: "Pair".into(),
-                pattern: "/USB_*".into(),
-            }],
+            patterns: vec![geometry::NetPattern::new("Pair", "/USB_*")],
             assignments: vec![("/USB_P".into(), "Slow".into())],
             ..Default::default()
         };

@@ -4,12 +4,11 @@
 mod clearance;
 mod frame;
 mod offset;
-pub use clearance::{
-    apply_clearance, pattern_matches, ClearanceRules, NetClass, NetPattern, NetRule,
-};
+pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
 use offset::offset_path;
 mod routing;
 mod separation;
+use separation::{curves, path_box};
 
 pub use frame::{
     render_frame, square_around, PixelFrame, RenderFrame, KICAD_FIT, KICAD_MIN_ZOOM,
@@ -166,6 +165,32 @@ pub struct Shape {
     pub inward: bool,
     pub occupied: Outline,
     pub clearance: Outline,
+}
+
+impl Shape {
+    /// The same object with other outlines. The outlines it has are not
+    /// copied first; those of a pour are most of its size.
+    pub fn with_outlines(&self, occupied: Outline, clearance: Outline) -> Self {
+        Self {
+            source: self.source,
+            layer: self.layer.clone(),
+            reference: self.reference.clone(),
+            pad: self.pad.clone(),
+            net: self.net.clone(),
+            width: self.width,
+            blocks: self.blocks,
+            clearance_class: self.clearance_class.clone(),
+            clearance_mm: self.clearance_mm,
+            mask_expansion_mm: self.mask_expansion_mm,
+            drill_length_mm: self.drill_length_mm,
+            pad_form: self.pad_form,
+            text_height_mm: self.text_height_mm,
+            inset: self.inset,
+            inward: self.inward,
+            occupied,
+            clearance,
+        }
+    }
 }
 
 /// One footprint placed on the board, as pcbnew's properties show it.
@@ -565,21 +590,25 @@ const CLIP_FLATTEN_MM: f64 = 5e-4;
 /// may gain edges along the window border. Circles and small paths are
 /// returned as they are. `None` means no area is left.
 pub fn clip_outline(outline: &Outline, window: Window) -> Option<Outline> {
-    let bounds = outline_bounds(outline);
-    if !bounds_meet(bounds, window) {
+    let path = match outline {
+        Outline::Path(path) if path.segments.len() > CLIP_ABOVE => path,
+        _ => return bounds_meet(outline_bounds(outline), window).then(|| outline.clone()),
+    };
+    // The exact box of a big outline is costly when it has many arcs, so the
+    // rough one and the corners decide first.
+    if window_gap(path_box(path), window) > EPS {
         return None;
     }
-    let Outline::Path(path) = outline else {
-        return Some(outline.clone());
-    };
-    let inside = bounds.min_x >= window.x_min
-        && bounds.max_x <= window.x_max
-        && bounds.min_y >= window.y_min
-        && bounds.max_y <= window.y_max;
-    if inside || path.segments.len() <= CLIP_ABOVE {
-        return Some(outline.clone());
+    let holds = |point: Point| window.contains_x(point.x) && window.contains_y(point.y);
+    if curves(path).all(|(start, _)| holds(start)) {
+        let bounds = outline_bounds(outline).window();
+        if holds(Point::new(bounds.x_min, bounds.y_min))
+            && holds(Point::new(bounds.x_max, bounds.y_max))
+        {
+            return Some(outline.clone());
+        }
     }
-    let mut points = sample_path(path, CLIP_FLATTEN_MM);
+    let mut points = sample_path(path, CLIP_FLATTEN_MM, Some(window));
     // Each side: is the point kept, and where does a segment cross that side.
     let sides: [(Keep, Cut); 4] = [
         (|p, w| p.x >= w.x_min, |a, b, w| cut_x(a, b, w.x_min)),
@@ -623,7 +652,7 @@ fn cut_y(a: Point, b: Point, y: f64) -> Point {
 pub fn sample_outline(outline: &Outline, tolerance: f64) -> Vec<Point> {
     match outline {
         Outline::Circle { center, radius } => sample_circle(*center, *radius, tolerance),
-        Outline::Path(path) => sample_path(path, tolerance),
+        Outline::Path(path) => sample_path(path, tolerance, None),
     }
 }
 
@@ -936,12 +965,18 @@ fn bounds_meet(bounds: Bounds, window: Window) -> bool {
         && bounds.min_y <= window.y_max + EPS
 }
 
-fn sample_path(path: &PathOutline, tolerance: f64) -> Vec<Point> {
+/// Corners of the path, and points along its arcs. An arc whose circle stays out
+/// of `window` is only its chord: nothing between the two is inside the window.
+fn sample_path(path: &PathOutline, tolerance: f64, window: Option<Window>) -> Vec<Point> {
+    let seen = |start: Point, curve: &Curve| {
+        window.is_none_or(|window| window_gap(curve_box(start, curve), window) <= tolerance)
+    };
     let mut points = vec![path.start];
     let mut cursor = path.start;
     for curve in &path.segments {
         match curve {
             Curve::Line { to } => points.push(*to),
+            Curve::Arc { to, .. } if !seen(cursor, curve) => points.push(*to),
             Curve::Arc { to, mid } => {
                 if let Some((center, radius)) = circle_through(cursor, *mid, *to) {
                     let sweep = signed_sweep(cursor, *mid, *to, center);
@@ -1047,7 +1082,7 @@ fn take_number(text: &str) -> Result<(f64, &str), ()> {
 }
 
 fn point_in_path(path: &PathOutline, point: Point) -> bool {
-    if distance_to_path(path, point) <= 1e-6 {
+    if on_path(path, point, 1e-6) {
         return true;
     }
     // Ray towards +X. A vertex on the ray counts as "not above", for lines and
@@ -1098,31 +1133,63 @@ fn point_in_path(path: &PathOutline, point: Point) -> bool {
     crossings % 2 == 1
 }
 
-fn distance_to_path(path: &PathOutline, point: Point) -> f64 {
-    let mut best = f64::MAX;
-    let mut cursor = path.start;
-    for curve in &path.segments {
-        let next = match curve {
-            Curve::Line { to } => {
-                best = best.min(distance_to_segment(point, cursor, *to));
-                *to
-            }
-            Curve::Arc { to, mid } => {
-                if let Some((center, radius)) = circle_through(cursor, *mid, *to) {
-                    let toward = norm(sub(point, center));
-                    let candidate = add(center, scale(toward, radius));
-                    if on_arc(cursor, *mid, *to, center, candidate) {
-                        best = best.min((distance(point, center) - radius).abs());
-                    }
-                    best = best.min(distance(point, cursor));
-                    best = best.min(distance(point, *to));
-                }
-                *to
-            }
-        };
-        cursor = next;
+/// A box that holds the edge from `start`. An arc counts with its whole circle,
+/// which is cheap and never too small.
+fn curve_box(start: Point, curve: &Curve) -> Window {
+    let (to, mid) = match curve {
+        Curve::Line { to } => (*to, None),
+        Curve::Arc { to, mid } => (*to, Some(*mid)),
+    };
+    let mut bounds = Bounds {
+        min_x: start.x,
+        min_y: start.y,
+        max_x: start.x,
+        max_y: start.y,
+    };
+    bounds.include(to);
+    // Three points on a line have no circle and are measured as one edge.
+    if let Some((center, radius)) = mid.and_then(|mid| circle_through(start, mid, to)) {
+        bounds.include(Point::new(center.x - radius, center.y - radius));
+        bounds.include(Point::new(center.x + radius, center.y + radius));
     }
-    best
+    bounds.window()
+}
+
+/// Distance from `point` to `window`; 0 inside.
+fn point_window_gap(point: Point, window: Window) -> f64 {
+    window_gap(Window::square(point.x, point.y, 0.0), window)
+}
+
+/// Whether `point` lies on the path, give or take `tolerance`.
+fn on_path(path: &PathOutline, point: Point, tolerance: f64) -> bool {
+    let mut cursor = path.start;
+    path.segments.iter().any(|curve| {
+        let start = cursor;
+        cursor = match curve {
+            Curve::Line { to } | Curve::Arc { to, .. } => *to,
+        };
+        // Most edges of a pour are nowhere near, and their box says so cheaply.
+        point_window_gap(point, curve_box(start, curve)) <= 2.0 * tolerance
+            && distance_to_curve(start, curve, point) <= tolerance
+    })
+}
+
+fn distance_to_curve(start: Point, curve: &Curve, point: Point) -> f64 {
+    match curve {
+        Curve::Line { to } => distance_to_segment(point, start, *to),
+        Curve::Arc { to, mid } => {
+            let Some((center, radius)) = circle_through(start, *mid, *to) else {
+                return f64::MAX;
+            };
+            let ends = distance(point, start).min(distance(point, *to));
+            let toward = norm(sub(point, center));
+            if on_arc(start, *mid, *to, center, add(center, scale(toward, radius))) {
+                ends.min((distance(point, center) - radius).abs())
+            } else {
+                ends
+            }
+        }
+    }
 }
 
 fn segment_crosses_ray(start: Point, end: Point, origin: Point) -> bool {
@@ -1380,10 +1447,7 @@ mod tests {
                     ..Default::default()
                 },
             ],
-            patterns: vec![NetPattern {
-                class_name: "Power".into(),
-                pattern: "/VB*".into(),
-            }],
+            patterns: vec![NetPattern::new("Power", "/VB*")],
             ..Default::default()
         }
     }
@@ -1417,10 +1481,7 @@ mod tests {
                     ..Default::default()
                 },
             ],
-            patterns: vec![NetPattern {
-                class_name: "Fast".into(),
-                pattern: "/D?".into(),
-            }],
+            patterns: vec![NetPattern::new("Fast", "/D?")],
             ..Default::default()
         };
         assert!((one_digit.for_net(Some("/D0")) - 0.4).abs() < 1e-9);
@@ -1778,5 +1839,40 @@ mod tests {
             y_max: 10.0,
         };
         assert!(clip_outline(&star, far).is_none());
+    }
+
+    #[test]
+    fn a_cut_that_skips_arcs_outside_the_window_keeps_the_area_inside_it() {
+        // A gear of 200 teeth, grown so every corner is an arc.
+        let teeth: Vec<Point> = (0..400)
+            .map(|index| {
+                let angle = std::f64::consts::TAU * f64::from(index) / 400.0;
+                let radius = if index % 2 == 0 { 40.0 } else { 40.5 };
+                Point::new(radius * angle.cos(), radius * angle.sin())
+            })
+            .collect();
+        let whole = offset_outline(&polygon(&teeth), 0.1);
+        let Outline::Path(path) = &whole else {
+            panic!("a path");
+        };
+        let flat = polygon(&sample_path(path, CLIP_FLATTEN_MM, None));
+        let (mut inside, mut outside) = (0, 0);
+        for turn in 0..12 {
+            let angle = f64::from(turn) * 0.55;
+            let window = Window::square(40.0 * angle.cos(), 40.0 * angle.sin(), 3.0);
+            let cut = clip_outline(&whole, window).expect("the border runs through");
+            for row in 1..20 {
+                for column in 1..20 {
+                    let point = Point::new(
+                        window.x_min + f64::from(column) * 0.15,
+                        window.y_min + f64::from(row) * 0.15,
+                    );
+                    let expected = contains(&flat, point);
+                    assert_eq!(contains(&cut, point), expected, "{point:?}");
+                    *(if expected { &mut inside } else { &mut outside }) += 1;
+                }
+            }
+        }
+        assert!(inside > 500 && outside > 500, "{inside} {outside}");
     }
 }

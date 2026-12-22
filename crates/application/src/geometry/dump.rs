@@ -134,7 +134,6 @@ pub(crate) fn clipped(shapes: &[&Shape], window: Window) -> Vec<Shape> {
     shapes
         .iter()
         .filter_map(|shape| {
-            let mut copy = (*shape).clone();
             // Both outlines are cut to one window, grown by this shape's own
             // clearance, so copper whose halo reaches into the window is kept
             // with it. Cutting them to different windows would leave the two
@@ -144,8 +143,10 @@ pub(crate) fn clipped(shapes: &[&Shape], window: Window) -> Vec<Shape> {
             if shape.inward {
                 // Everything outside the outline blocks, so the halo is never cut;
                 // `point_blocked` reads `clearance`, which stays whole.
-                copy.occupied = occupied.unwrap_or_else(|| shape.occupied.clone());
-                return Some(copy);
+                return Some(shape.with_outlines(
+                    occupied.unwrap_or_else(|| shape.occupied.clone()),
+                    shape.clearance.clone(),
+                ));
             }
             let clearance = clip_outline(&shape.clearance, grown);
             if occupied.is_none() && clearance.is_none() {
@@ -153,9 +154,10 @@ pub(crate) fn clipped(shapes: &[&Shape], window: Window) -> Vec<Shape> {
             }
             // A cut that keeps nothing means the outline lies outside the grown
             // window entirely. The uncut one is then the only truthful answer.
-            copy.occupied = occupied.unwrap_or_else(|| shape.occupied.clone());
-            copy.clearance = clearance.unwrap_or_else(|| shape.clearance.clone());
-            Some(copy)
+            Some(shape.with_outlines(
+                occupied.unwrap_or_else(|| shape.occupied.clone()),
+                clearance.unwrap_or_else(|| shape.clearance.clone()),
+            ))
         })
         .collect()
 }

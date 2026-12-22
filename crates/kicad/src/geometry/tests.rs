@@ -342,10 +342,7 @@ fn a_pad_resolves_its_net_name_and_netclass_clearance() {
                     ..Default::default()
                 },
             ],
-            patterns: vec![pcbcraft_domain::geometry::NetPattern {
-                class_name: "Power".into(),
-                pattern: "/VB*".into(),
-            }],
+            patterns: vec![pcbcraft_domain::geometry::NetPattern::new("Power", "/VB*")],
             ..Default::default()
         },
     );

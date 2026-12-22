@@ -2,6 +2,10 @@
 //! patterns, and how they grow each shape's clearance outline.
 
 use std::collections::HashMap;
+use std::fmt;
+use std::sync::OnceLock;
+
+use fancy_regex::Regex;
 
 use super::*;
 use crate::net_class::DEFAULT_CLASS;
@@ -19,10 +23,46 @@ pub struct NetClass {
     pub priority: i64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct NetPattern {
     pub class_name: String,
     pub pattern: String,
+    /// The pattern as a regular expression, compiled on first use. `None`
+    /// when it is not one. Compiling costs far more than matching.
+    regex: OnceLock<Option<Regex>>,
+}
+
+impl NetPattern {
+    pub fn new(class_name: impl Into<String>, pattern: impl Into<String>) -> Self {
+        Self {
+            class_name: class_name.into(),
+            pattern: pattern.into(),
+            regex: OnceLock::new(),
+        }
+    }
+
+    /// KiCad tries a net-class pattern as a wildcard (`/USB_*`) and as a
+    /// regular expression over the whole name (`/AUX([34]|1[0-2])`); either
+    /// match counts.
+    pub fn matches(&self, net: &str) -> bool {
+        glob_match(&self.pattern, net)
+            || self
+                .regex
+                .get_or_init(|| Regex::new(&format!("^(?:{})$", self.pattern)).ok())
+                .as_ref()
+                .is_some_and(|regex| regex.is_match(net).unwrap_or(false))
+    }
+}
+
+/// The two names only: the geometry cache is keyed by this text, so it must
+/// not depend on whether the pattern was used yet.
+impl fmt::Debug for NetPattern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NetPattern")
+            .field("class_name", &self.class_name)
+            .field("pattern", &self.pattern)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -70,7 +110,7 @@ impl ClearanceRules {
             let by_pattern = self
                 .patterns
                 .iter()
-                .filter(|pattern| pattern_matches(&pattern.pattern, net))
+                .filter(|pattern| pattern.matches(net))
                 .map(|pattern| &pattern.class_name);
             for name in assigned.chain(by_pattern) {
                 let class = self.classes.iter().find(|class| class.name == *name);
@@ -101,14 +141,6 @@ impl ClearanceRules {
             classes: classes.iter().map(|class| class.name.clone()).collect(),
         }
     }
-}
-
-/// KiCad tries a net-class pattern as a wildcard (`/USB_*`) and as a regular
-/// expression over the whole name (`/AUX([34]|1[0-2])`); either match counts.
-pub fn pattern_matches(pattern: &str, net: &str) -> bool {
-    glob_match(pattern, net)
-        || fancy_regex::Regex::new(&format!("^(?:{pattern})$"))
-            .is_ok_and(|regex| regex.is_match(net).unwrap_or(false))
 }
 
 pub fn apply_clearance(board: &mut BoardGeometry, rules: &ClearanceRules) {
@@ -201,14 +233,8 @@ mod tests {
                 class("Power", 0, None, Some(1.0)),
             ],
             patterns: vec![
-                NetPattern {
-                    class_name: "GPIO".into(),
-                    pattern: "/AUX([34]|1[0-2])".into(),
-                },
-                NetPattern {
-                    class_name: "GPIO".into(),
-                    pattern: ".*GPIO.*".into(),
-                },
+                NetPattern::new("GPIO", "/AUX([34]|1[0-2])"),
+                NetPattern::new("GPIO", ".*GPIO.*"),
             ],
             assignments: vec![("/AUX4".into(), "Power".into())],
             ..ClearanceRules::default()
@@ -235,5 +261,14 @@ mod tests {
         assert_eq!(rule.classes, ["Power", "GPIO", "Default"]);
         assert_eq!(rule.track_width, Some(1.0));
         assert_eq!(rule.clearance, 0.1);
+    }
+
+    #[test]
+    fn a_pattern_prints_the_same_before_and_after_it_was_used() {
+        let pattern = NetPattern::new("GPIO", "/AUX([34]|1[0-2])");
+        let before = format!("{pattern:?}");
+        assert!(pattern.matches("/AUX11") && !pattern.matches("/AUX2"));
+        assert_eq!(format!("{pattern:?}"), before);
+        assert!(!NetPattern::new("Bad", "/A(").matches("/A"));
     }
 }

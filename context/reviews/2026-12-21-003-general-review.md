@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-21
 - **Scope:** whole workspace (~50k lines Rust, working tree of branch `review-2026-12-02-fixes` including the uncommitted scripting, overlay and `Outcome` work), reviewed for maintainability, architecture, clean code, performance, and usability for people and AI agents.
-- **Method:** four code-reading passes (domain + application core, validators, adapters, CLI/MCP/scripts), plus a hands-on session in which the MCP tools were used the way an agent would use them, on copies of two real boards in `/tmp`: `rp2350-decoder` (6 layers, 82 nets, parts on both faces) and `longfred-v1b`. `kicad-cli` 10.0.8.
+- **Method:** four code-reading passes (domain + application core, validators, adapters, CLI/MCP/scripts), plus a hands-on session in which the MCP tools were used the way an agent would use them, on copies of two real boards: test board A (6 layers, 82 nets, parts on both faces) and test board B (larger, partly routed, no schematic). `kicad-cli` 10.0.8.
 - **Baseline:** `cargo clippy --workspace --all-targets`: 0 warnings. `cargo test --workspace --lib --bins`: 525 passed, 0 failed, 5 ignored. No project file was changed by the review.
 - **Evidence labels:** *measured* means the behaviour was reproduced with the binary. *read* means it follows from the code at the quoted lines and was not run. *not verified* is said where it applies.
 - **Coverage gaps** are listed at the end. They are real: about a third of the validators and adapters was only skimmed.
@@ -26,13 +26,13 @@ Severity: **critical** = a wrong answer that looks right; **major** = wrong or u
 ### W1. `ERCValidator` passes every schematic
 - **Severity:** critical. *Measured.*
 - **Location:** `crates/kicad/src/erc.rs:5-9`
-- **What happens:** `parse_report` reads a top-level `violations` array and returns an empty list when there is none. A KiCad ERC report has no such key; its violations are under `sheets[].violations`. On `rp2350-decoder`, `kicad-cli sch erc` reports 77 violations (12 errors); `tests_single_run ERCValidator` prints `✓ ERCValidator … OK (1 tests, 1 assertions)`. The only unit test feeds a hand-written top-level `violations`, so it passes.
+- **What happens:** `parse_report` reads a top-level `violations` array and returns an empty list when there is none. A KiCad ERC report has no such key; its violations are under `sheets[].violations`. On test board A, `kicad-cli sch erc` reports 77 violations (12 errors); `tests_single_run ERCValidator` prints `✓ ERCValidator … OK (1 tests, 1 assertions)`. The only unit test feeds a hand-written top-level `violations`, so it passes.
 - **Fix:** for `erc`, iterate `sheets[]` and carry the sheet `path` into each violation. Return an error when neither `violations` nor `sheets` is present, so a format change fails loudly. Replace the test input with a trimmed real report from KiCad 10.
 
 ### W2. `DRCValidator` ignores unrouted nets, and fails on a board without a schematic
 - **Severity:** critical. *Read; second half measured.*
 - **Location:** `crates/kicad/src/erc.rs:7`, `crates/application/src/validate/drc.rs:24`, `crates/kicad/src/fabrication.rs:294-314`
-- **What happens:** a DRC report has `violations`, `unconnected_items`, and `schematic_parity`. Only the first is read, so unrouted connections never reach the test: KiCad's report for `longfred-v1b` has 84 `unconnected_items`, and a board whose only problem is that array passes. Separately, ERC and DRC both call `fab.design(path)`, a full `kicad-cli sch export netlist` run whose result nothing reads; on a board-only project DRC fails with "kicad-cli sch export netlist … failed" before it runs.
+- **What happens:** a DRC report has `violations`, `unconnected_items`, and `schematic_parity`. Only the first is read, so unrouted connections never reach the test: KiCad's report for test board B has 84 `unconnected_items`, and a board whose only problem is that array passes. Separately, ERC and DRC both call `fab.design(path)`, a full `kicad-cli sch export netlist` run whose result nothing reads; on a board-only project DRC fails with "kicad-cli sch export netlist … failed" before it runs.
 - **Fix:** parse all three arrays with the same item parser; pass `--schematic-parity` to `pcb drc` so the third one is filled. Drop the `design()` call from both validators (one kicad-cli run less per test, and DRC works without a schematic).
 
 ### W3. `net dump` loses pins: 52 of 82 nets differ from KiCad's netlist
@@ -53,7 +53,7 @@ Severity: **critical** = a wrong answer that looks right; **major** = wrong or u
 ### W5. JLCPCBDFM `body-spacing` compares parts on opposite faces
 - **Severity:** major. *Measured.*
 - **Location:** `crates/application/src/validate/jlcpcb_dfm/bodies.rs:51-83` and `:91-131`
-- **What happens:** `bodies()` groups `*.Fab` and courtyard shapes by reference and drops the layer; every pair is then measured. On `rp2350-decoder` the check fails with 106 findings; the 25 printed are all `X overlaps Y`, among them `D6 overlaps C6`, `Q1 overlaps C6`, and `D8 overlaps R10`, where `get-distance-between` shows the first part on the back and the second on the front.
+- **What happens:** `bodies()` groups `*.Fab` and courtyard shapes by reference and drops the layer; every pair is then measured. On test board A the check fails with 106 findings; the 25 printed are all `X overlaps Y`, among them `D6 overlaps C6`, `Q1 overlaps C6`, and `D8 overlaps R10`, where `get-distance-between` shows the first part on the back and the second on the front.
 - **Fix:** store the face on `Body` (from the layer prefix of the shapes chosen) and skip pairs on different faces.
 
 ### W6. One bezier anywhere on the board fails every geometry command
@@ -79,7 +79,7 @@ Severity: **critical** = a wrong answer that looks right; **major** = wrong or u
 ## 2. The agent-facing contract
 
 ### A1. Replies are too large for a context window
-- **Severity:** major. *Measured on `rp2350-decoder`, a 20 × 9 mm board.*
+- **Severity:** major. *Measured on test board A, a 20 × 9 mm board.*
 
 | Call (defaults unless noted) | Reply |
 |---|---|
@@ -130,7 +130,7 @@ Two defaults that follow from the same measurements:
 - **Points have two shapes and two spellings.** The dump prints `[x, y]` and `center`; `is-occupied` and `get-distance-between` print `{x, y}` and `centre`; marks accept only `[x, y]` and `centre`. The scripting guide already works around it (`[gap.edgeAt.x, gap.edgeAt.y]`). Fix: accept both forms in `point_from_json` and both spellings in the two circle readers; use `[x, y]` for new fields.
 - **`export_drawing.side` is `side` or `back`; `export_2d.side` is `front` or `back`.** `export_drawing {side: "front"}` fails. Fix: accept `front` in `Side::parse`, add an `enum` to both schemas.
 - **`output: "inline"` on a PDF or zip over MCP** returns success, no file, and a note that tells a non-existent script to save it (`output.rs:90-98`). Fix: fail with "cannot be returned inline; pass output as a path".
-- **`dist/.skills/pcbcraft/SKILL.md:36`** refers to `longfred-v1a.yaml`, which is not in the repository. Replace it with the `transformations:` example from `exporting.md`.
+- **`dist/.skills/pcbcraft/SKILL.md:36`** refers to a YAML file that is not in the repository. Replace it with the `transformations:` example from `exporting.md`.
 - **A script error inside a script function reports the caller's line** (`script/mod.rs:303-341`; a test pins this). Print the inner position first, then `called from line N`.
 
 ### A6. A cancelled MCP call keeps running
@@ -206,7 +206,7 @@ Only what pays for itself.
 
 ## 5. Performance
 
-No algorithmic work is needed now. Release-build timings on `rp2350-decoder`, warm disk cache:
+No algorithmic work is needed now. Release-build timings on test board A, warm disk cache:
 
 | Command | Time |
 |---|---|
@@ -254,7 +254,7 @@ The PNGs are good, but they carry no names and no scale.
 - `highlight: ["/USB_P"]`: one net in a contrasting colour, the rest dimmed.
 
 ### F5. Only what changed
-`tests run --baseline FILE` (and `--save-baseline`): report the failures that are new since the baseline and the ones that went away. After each edit the question is "did I break something", and a board such as `rp2350-decoder` starts with several hundred known DFM findings that bury the answer. A `tests run --failed-only` and a per-check `limit` would complement it.
+`tests run --baseline FILE` (and `--save-baseline`): report the failures that are new since the baseline and the ones that went away. After each edit the question is "did I break something", and a dense board starts with several hundred known DFM findings that bury the answer. A `tests run --failed-only` and a per-check `limit` would complement it.
 
 ### F6. Knowing which board the answer is about
 pcbcraft reads the file on disk; pcbnew holds unsaved changes. Put the board file and its save time on every geometry and net reply (the distance report already prints the name), and when KiCad's lock file is present add a note: "open in KiCad; this is the state saved at 14:02:11". It costs nothing and prevents reasoning about a board that has moved on.
@@ -288,7 +288,7 @@ In order. Each step is independent of the later ones.
 ## Not covered
 
 - **Validators:** the rule bodies of `jlcpcb_dfm/{copper,holes,marking}.rs`, `spatial/`, `routing_angles.rs` after line 330, and the EMC checks (`decoupling`, `ground_plane`, `io_filtering`, `esd_path`, `diff_pair_skew`, `stackup`, `cavity`, `harmonic_limits`, `inductor_leakage`, `switching_copper`, `clock_routing`) were read for message format only. No physics review this time.
-- **One observation left open:** JLCPCBDFM `same-net-spacing` reported 733 gaps of 0.005–0.010 mm on `rp2350-decoder` (for example `via–track B.Cu 0.005 mm`). These may be joints that miss by a rounding step and sit just above `CONTACT = 0.005`, or real slivers. Worth an hour with the PNG export before trusting that check on a dense board.
+- **One observation left open:** JLCPCBDFM `same-net-spacing` reported 733 gaps of 0.005–0.010 mm on test board A (for example `via–track B.Cu 0.005 mm`). These may be joints that miss by a rounding step and sit just above `CONTACT = 0.005`, or real slivers. Worth an hour with the PNG export before trusting that check on a dense board.
 - **Domain and application:** `fab.rs`, `cpl/`, `easyeda/`, `drawing/`, `parts/`, `net_class.rs`, `board/net_classes.rs`, most of `export/`, and the ports other than `drawing_renderer`.
 - **Adapters:** `board_setup/json_edit.rs`, most of `board_setup/profile.rs`, `footprint_lib.rs`, `rotation_db.rs`, `dxf.rs`, `excellon.rs`, `geometry/{pads,tracks,edges,outline}.rs`. KiCad 8/9 format differences in pads and vias were not checked.
 - **CLI:** `board.rs`, `skills.rs`, `junit.rs`, `printer.rs`, `show_part.rs`, most of `parts.rs`, and the integration tests.
@@ -301,9 +301,9 @@ In order. Each step is independent of the later ones.
 
 Plan steps 1 to 10 were applied in the working tree (not committed), with F1 from step 5. F2 to F7 are feature proposals and were not started. `cargo test --workspace`: 563 passed, 0 failed, 6 ignored. `cargo clippy --workspace --all-targets`: 0 warnings. The workspace was run through `cargo fmt`.
 
-Checked again on the copy of `rp2350-decoder`, release build:
+Checked again on the copy of test board A, release build:
 
-- **W1/W2:** ERC now fails with KiCad's 12 errors and lists each object with its position. DRC runs on a board with no schematic (`longfred-v1b`) and reads `unconnected_items`; `--schematic-parity` is passed when the schematic is there.
+- **W1/W2:** ERC now fails with KiCad's 12 errors and lists each object with its position. DRC runs on a board with no schematic (test board B) and reads `unconnected_items`; `--schematic-parity` is passed when the schematic is there.
 - **W3:** `net dump` pins match `kicad-cli sch export netlist` on all 82 nets (52 differed). `unjoined` is left on 10 nets, every one of which has a pour, which is not a join.
 - **W5:** `body-spacing` lists 47 pairs instead of 106, all on one face.
 - **A1:** `is-occupied` 9.1 MB → 1.8 kB, `find-symbol U4` 168 kB → 13 kB, `board summary` 18 kB compact over MCP, `get-distance-between` about 600 → 90 lines.
@@ -329,10 +329,10 @@ Where the fix differs from the proposal, or found more:
 
 A check of the applied fixes found these gaps, now closed. 566 tests passed, 6 ignored; the two of those that run the installed `kicad-cli` through the `board setup` probe passed as well. Clippy: 0 warnings.
 
-- **ERC/DRC cap (A4):** the first 25 errors could all be of one check. On `longfred-v1b` they hid all 84 `unconnected_items`. A first line now counts every check, and the checks take turns in the list.
-- **W3:** a straight track that runs over a pad without ending there was not joined to it. `unjoined` is now left on 9 nets of `rp2350-decoder`; pins still match on all 82.
+- **ERC/DRC cap (A4):** the first 25 errors could all be of one check. On test board B they hid all 84 `unconnected_items`. A first line now counts every check, and the checks take turns in the list.
+- **W3:** a straight track that runs over a pad without ending there was not joined to it. `unjoined` is now left on 9 nets of test board A; pins still match on all 82.
 - **R5:** the `board setup` probe ran `kicad-cli` past the new deadline and hint. It now goes through `command::output`.
-- **`same-net-spacing`:** 733 findings on `rp2350-decoder` became 138. The rest of the gaps were filled by a third shape of the same net. Those left, such as two GND vias 0.010 mm apart at 21.30,14.80, are open in the file.
+- **`same-net-spacing`:** 733 findings on test board A became 138. The rest of the gaps were filled by a third shape of the same net. Those left, such as two GND vias 0.010 mm apart at 21.30,14.80, are open in the file.
 - **S-expressions:** `\n`, `\t`, and `\r` in quoted text were read as the letters n, t, and r. This came up in the review pass but was left out of the findings above.
 - **W7:** checked on two hierarchical KiCad demos, `complex_hierarchy` (68 components) and `multichannel` (114). Both match KiCad's netlist.
 
@@ -342,15 +342,15 @@ The DFM rule bodies, the CPL and BOM export, and the net-class resolution were r
 
 **Would have reached the fab**
 
-- **BOM without part numbers.** `export bom` read only the field `LCSC Part #`. The projects here use `LCSC`. On `rp2350-decoder` 1 row of the BOM had a number, now 29 do. The four known field names are read, and parts with no number are named in a note.
-- **CPL on another origin than the gerbers.** On a board that plots from the drill/place origin (`rp2350-decoder` does), the gerbers and drills used it and the positions did not. They now do. A part that is in only one of the BOM and the CPL is a warning.
+- **BOM without part numbers.** `export bom` read only the field `LCSC Part #`. Many projects use `LCSC`. On test board A 1 row of the BOM had a number, now 29 do. The four known field names are read, and parts with no number are named in a note.
+- **CPL on another origin than the gerbers.** On a board that plots from the drill/place origin (test board A does), the gerbers and drills used it and the positions did not. They now do. A part that is in only one of the BOM and the CPL is a warning.
 
 **Wrong DFM results**
 
 - `body-to-edge` had top and bottom swapped, so `rails: ["bottom"]` relaxed the top edge.
 - A mounting hole was reported against itself (`J15 to J15 0.000 mm`). A non-plated pad no larger than its hole has no copper.
 - The hole-to-copper lines counted copper of the hole's own net. KiCad does not.
-- A via beside a pad hole was not checked at all. On `longfred-v1b` that hid a via inside the hole of `J16.5`.
+- A via beside a pad hole was not checked at all. On test board B that hid a via inside the hole of `J16.5`.
 - `Package_TO_SOT_SMD:TO-252` was taken for a SOT because of its library name.
 - A board with no closed outline passed every line.
 - Hole findings had no position.
@@ -365,4 +365,4 @@ The DFM rule bodies, the CPL and BOM export, and the net-class resolution were r
 - `geometry check` was compared with KiCad's DRC on 176 random vias and tracks on two boards. 163 agree. In the other 13 the new copper lies on copper of another net: `check` reports it and KiCad does not. In 6 of them KiCad's report shows the item renamed to the net it landed on; the other 7 are not in the report. No candidate that KiCad rejects was accepted.
 - `check` and `find-free` do not read `.kicad_dru` rules. Their reply says when a project has some.
 
-**Not covered:** the physics of the EMC checks, the EasyEDA converter, part downloads, and F4 to F7. The symbol field `JLCPCB_CORRECTION`, found in some projects, is not read by `export cpl`.
+**Not covered:** the physics of the EMC checks, the EasyEDA converter, part downloads, and F4 to F7. By decision, position corrections live only in `corrections.yaml`.

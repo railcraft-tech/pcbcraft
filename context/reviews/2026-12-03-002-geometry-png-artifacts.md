@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-03
 - **Scope:** `crates/render/src/geometry_png.rs`, with the shape data it gets from `application::geometry::dump_view` and `domain::geometry::sample_outline`.
-- **Trigger:** on `longfred-v1b` the PNG shows many black "worm" dots that KiCad does not show, and dotted rings around round pads and vias.
-- **Method:** ran `pcbcraft geometry dump` (JSON and PNG) on `longfred-hardware/boards/longfred-v1b` and compared the area around J12 (X 48–75, Y 42–61 mm) with the KiCad F.Cu view of the same area. Counted outline vertices per source and layer from the JSON. Built a patched copy of the renderer outside the repo (separate `CARGO_TARGET_DIR`) to confirm each cause by removing it. **No project files were modified.** The before/after pictures are in `2026-12-03-002-geometry-png/`.
+- **Trigger:** on a real test board the PNG shows many black "worm" dots that KiCad does not show, and dotted rings around round pads and vias.
+- **Method:** ran `pcbcraft geometry dump` (JSON and PNG) on a real test board and compared the area around J12 (X 48–75, Y 42–61 mm) with the KiCad F.Cu view of the same area. Counted outline vertices per source and layer from the JSON. Built a patched copy of the renderer outside the repo (separate `CARGO_TARGET_DIR`) to confirm each cause by removing it. **No project files were modified.** The before/after pictures are in `2026-12-03-002-geometry-png/`.
 
 ## Verdict
 
@@ -15,7 +15,7 @@ The **geometry is correct**: pads, tracks, vias, holes and zone cut-outs sit whe
 
 ![area before / after](2026-12-03-002-geometry-png/area-before-after.png)
 
-## Where the dots come from (longfred-v1b, whole board)
+## Where the dots come from (the test board, whole)
 
 | Source | Shapes | Dots (vertices) | Share |
 |---|---:|---:|---:|
@@ -159,7 +159,7 @@ Tests:
 - New tests cover: no marks at corners and a darker rim; overlapping shapes of one layer merge without a seam; an inner plane stays under front copper; circles are round and small windows are enlarged; `--detailed` dot spacing.
 - `cargo test --workspace` passes and `cargo clippy --workspace --all-targets` is clean.
 
-Results on longfred-v1b:
+Results on the test board:
 
 ![after, all layers](2026-12-03-002-geometry-png/area-after-fix.png)
 ![after, --layer F.Cu](2026-12-03-002-geometry-png/area-after-fix-fcu.png)

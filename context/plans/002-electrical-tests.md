@@ -22,4 +22,4 @@ Groups run after `PartAvailability`, in the order listed above. The suite header
 
 ## Track current
 
-Not implemented. The board file stores copper thickness per layer under `(setup (stackup ...))`. On longfred-v1b, `F.Cu` and `B.Cu` are 0.035 mm and the inner copper layers are 0.0152 mm. A segment also stores its layer, which the width parser currently drops. Net classes store track width and pair geometry, not current. Operating current is not a KiCad field. Zone copper, which carries power-net current, is not parsed. An IPC-2221 check still needs a declared current and a temperature rise.
+Not implemented. The board file stores copper thickness per layer under `(setup (stackup ...))`. On a typical 1 oz board, `F.Cu` and `B.Cu` are 0.035 mm and the inner copper layers are 0.0152 mm. A segment also stores its layer, which the width parser currently drops. Net classes store track width and pair geometry, not current. Operating current is not a KiCad field. Zone copper, which carries power-net current, is not parsed. An IPC-2221 check still needs a declared current and a temperature rise.

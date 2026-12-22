@@ -21,7 +21,7 @@ mod script;
 mod show_part;
 
 const CPL_HELP: &str = "\
-Corrects rotation and offset the same way as jlc-cpl, then writes the five JLCPCB columns.
+Corrects rotation and offset from the rotation database and corrections.yaml, then writes the five JLCPCB columns.
 Running it again on an already corrected file mirrors the bottom a second time.
 ";
 

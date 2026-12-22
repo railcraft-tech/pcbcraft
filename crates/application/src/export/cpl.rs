@@ -1,4 +1,4 @@
-//! Five-column JLCPCB CPL on top of the jlc-cpl correction engine.
+//! Five-column JLCPCB CPL on top of the correction engine in `domain::cpl`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;

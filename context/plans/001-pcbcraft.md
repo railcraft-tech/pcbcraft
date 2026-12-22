@@ -2,7 +2,7 @@
 
 One Rust program in this repository. KiCad 10 is invoked only through `kicad-cli`. Schematic, board, and project files are never written. `KICAD_CLI` overrides the binary path. Every user-facing string is English: help, errors, the CPL report, and the net dump. Comments inside the moved CPL algorithm may stay Polish.
 
-The longfred-hardware repository stays unchanged. `export-sbom.sh` keeps calling the existing `jlc-cpl`.
+pcbcraft stands on its own: it needs no script or tool from another repository.
 
 `make` builds the workspace (`cargo build --workspace`). `make test` runs `cargo test --workspace --lib --bins`. A short overview for people lives in `README.md`.
 
@@ -45,7 +45,7 @@ Use cases depend on ports:
 
 `ERCValidator` and `DRCValidator` live in `application` and call `Fabrication`. They do not know KiCad's JSON. `LcscCatalog` and `PcbwayCatalog` live in `suppliers` and implement `SupplierCatalog` from the domain. Alternative search and the component database call that same trait.
 
-The moved CPL module keeps `anyhow`, so the tests from `jlc-cpl` pass without a rewrite. New layers use `thiserror`. An adapter turns a process or HTTP failure into a port error, and the use case forwards it.
+The moved CPL module keeps `anyhow`, so its own tests pass without a rewrite. New layers use `thiserror`. An adapter turns a process or HTTP failure into a port error, and the use case forwards it.
 
 ```text
 crates/domain/src/
@@ -87,7 +87,7 @@ The binary name stays `pcbcraft`. From `name.kicad_pro` the adapter takes the si
 
 ## BOM, position, CPL, and Gerber export
 
-The pattern is `longfred-hardware/tools/export-sbom.sh` and `gerbers.sh`.
+The exports follow what JLCPCB asks for.
 
 `pcbcraft export bom <schematic|project>` runs:
 
@@ -103,9 +103,9 @@ Then, as in the Python step: when `Comment` contains a comma, the cell becomes t
 
 `pcbcraft export pos <board|project>` runs `kicad-cli pcb export pos --format csv --units mm --side both --exclude-dnp`. That is the raw KiCad file, with no angle correction.
 
-`pcbcraft export cpl` on a project or board first writes that BOM and that position file in a temporary directory, then corrects them. A position CSV skips the KiCad export and takes `--bom`, as `jlc-cpl fix` does. Engine flags stay: `--local`, `--db`, `--corrections`, `--update`, `--cache-dir`, `--dry-run`, `--quiet`. A second run on an already corrected file mirrors the bottom again. The help text keeps that warning.
+`pcbcraft export cpl` on a project or board first writes that BOM and that position file in a temporary directory, then corrects them. A position CSV skips the KiCad export and takes `--bom`. Engine flags stay: `--local`, `--db`, `--corrections`, `--update`, `--cache-dir`, `--dry-run`, `--quiet`. A second run on an already corrected file mirrors the bottom again. The help text keeps that warning.
 
-The order file has the five columns from `export-sbom.sh`: `Designator,Mid X,Mid Y,Layer,Rotation`. Designators that are `FP` plus digits are dropped. `top` / `bottom` become `Top` / `Bottom`. An empty position file yields the header only. Angle math, bottom mirroring, offset, and the stderr report are those of `jlc-cpl`.
+The order file has the five columns JLCPCB reads: `Designator,Mid X,Mid Y,Layer,Rotation`. Designators that are `FP` plus digits are dropped. `top` / `bottom` become `Top` / `Bottom`. An empty position file yields the header only. Angle math, bottom mirroring, offset, and the stderr report come from the moved CPL module.
 
 `pcbcraft export gerbers <board|project> -o board.zip` runs `kicad-cli pcb export gerbers --board-plot-params --check-zones` and `kicad-cli pcb export drill --excellon-separate-th`, then zips the files (deflate, names without directories, alphabetical order).
 
@@ -126,7 +126,7 @@ A drawing without `--full` is black and white: outline and drills. `back` gets t
 
 `side` layers: `F.Cu,F.Mask,F.SilkS,F.Paste,Edge.Cuts`. `back` layers: `B.Cu,B.Mask,B.SilkS,B.Paste,Edge.Cuts` plus `--mirror`. Export goes through `kicad-cli pcb export svg --page-size-mode 2 --exclude-drawing-sheet --scale 1 --drill-shape-opt 2`. The color theme stays the PCB editor default. The SVG is placed 1:1 in its band or on the full page, the same way as the black-and-white drawing.
 
-Check on `longfred-v1a.kicad_pcb`: `pdfinfo` reports an A4 MediaBox. A drawing without `--side` has two bands. `--side side` and `--side back` have one view each. The circle count of one view equals the Excellon hit count. A `--full` PDF is non-empty.
+Check on a real board: `pdfinfo` reports an A4 MediaBox. A drawing without `--side` has two bands. `--side side` and `--side back` have one view each. The circle count of one view equals the Excellon hit count. A `--full` PDF is non-empty.
 
 ## Project tests
 
@@ -136,7 +136,7 @@ Check on `longfred-v1a.kicad_pcb`: `pdfinfo` reports an A4 MediaBox. A drawing w
 {
   "type": "ERCValidator",
   "spec": {
-    "project": "../../longfred-v1a/longfred-v1a.kicad_pro"
+    "project": "../../board.kicad_pro"
   }
 }
 ```
@@ -166,7 +166,7 @@ An ERC or DRC test passes when the report has no `error` severity violation. A w
 {
   "type": "PartAvailability",
   "spec": {
-    "project": "../../longfred-v1a/longfred-v1a.kicad_pro",
+    "project": "../../board.kicad_pro",
     "defaultMinimum": 100,
     "part": {
       "C12345": 20
@@ -311,8 +311,8 @@ The skill teaches other board projects how to call the finished CLI. It does not
 
 Source: `dist/.skills/pcbcraft/SKILL.md` and `reference.md` with both suppliers' YAML schemas and the `Report` JSON. `dist/.skills/` is committed. A project that calls `pcbcraft` copies or links `dist/.skills/pcbcraft` into its own `.cursor/skills/pcbcraft`.
 
-The description is third person, with triggers: BOM, CPL, Gerbers, JLCPCB, PCBWay, board drawing, ERC, DRC, alternative, net, pin dump. `disable-model-invocation` is omitted so that, once attached in that project, the agent loads the skill itself. The skill says which command to run, that `pcbcraft test` reads `tests/pcbcraft/*.json` and the directory is an argument, that `pcbcraft test --init` writes the default ERC, DRC, and availability files and that the generated availability file sets `defaultMinimum` to 10, that a part fails below `defaultMinimum` (100 when the field is omitted) unless `part` sets its own floor and that each part prints as `PartAvailability.{part number}`, that `pcbcraft net NAME dump` reads the graph from the `.pcbcraft/` cache, that `pcbcraft components sync` writes used parts and their parameters to `.pcbcraft/components.sqlite3` through the same supplier catalog as alternatives, that `supplier` is required and `parameters` keys stay with their supplier, that a CPL correction run on an already corrected file mirrors the bottom a second time, that `--local` points at a YAML file such as `longfred-v1a.yaml`, and that alternatives and violations come from the program's output.
+The description is third person, with triggers: BOM, CPL, Gerbers, JLCPCB, PCBWay, board drawing, ERC, DRC, alternative, net, pin dump. `disable-model-invocation` is omitted so that, once attached in that project, the agent loads the skill itself. The skill says which command to run, that `pcbcraft test` reads `tests/pcbcraft/*.json` and the directory is an argument, that `pcbcraft test --init` writes the default ERC, DRC, and availability files and that the generated availability file sets `defaultMinimum` to 10, that a part fails below `defaultMinimum` (100 when the field is omitted) unless `part` sets its own floor and that each part prints as `PartAvailability.{part number}`, that `pcbcraft net NAME dump` reads the graph from the `.pcbcraft/` cache, that `pcbcraft components sync` writes used parts and their parameters to `.pcbcraft/components.sqlite3` through the same supplier catalog as alternatives, that `supplier` is required and `parameters` keys stay with their supplier, that a CPL correction run on an already corrected file mirrors the bottom a second time, that `--local` points at a YAML file such as `corrections.yaml`, and that alternatives and violations come from the program's output.
 
 ## Verification
 
-`make test` runs `cargo test --workspace --lib --bins`. That covers the moved CPL tests, the five-column assembly, the comma in `Comment`, the YAML parser (separate structs, a foreign key rejected, a missing `supplier`, a bare number), and LCSC units. Use cases receive a fake `Fabrication`, `RotationDb`, `DrawingRenderer`, and `SupplierCatalog`, so they check page layout, the report, the parameter filter, and component sync without a process and without the network. Sync against a fake catalog writes an electrical parameter into `components.sqlite3` and, on the second run, does not call `fetch` for a number already in the database. The scheduler against a fake `Fabrication` checks that a bad schema stops the run, that a good list follows group order, and that each line is printed before the next check starts. `PartAvailability` against a fake stock list checks the default floor of 100, a `defaultMinimum` override, a per-part floor, and one subtest per catalog number. `--init` is checked by writing a temporary directory and reading `defaultMinimum` 10 back from `availability-test.json`. The printer, writing into a buffer, checks the line layout, the failure detail, and the `OK` and `FAILURES!` footers. The net parser, on a schematic and pcbnew sexp fragment, checks the pin star, a repeated name as two stars, the LCSC number, and a segment width. A second open with the same hashes reads SQLite and does not parse the sources. The `kicad` adapter parses ERC/DRC JSON fixtures, netlists, DXF, and Excellon. The drawing and a real `kicad-cli` are checked on `longfred-v1a`: A4 page size, hole count, and a non-empty color PDF.
+`make test` runs `cargo test --workspace --lib --bins`. That covers the moved CPL tests, the five-column assembly, the comma in `Comment`, the YAML parser (separate structs, a foreign key rejected, a missing `supplier`, a bare number), and LCSC units. Use cases receive a fake `Fabrication`, `RotationDb`, `DrawingRenderer`, and `SupplierCatalog`, so they check page layout, the report, the parameter filter, and component sync without a process and without the network. Sync against a fake catalog writes an electrical parameter into `components.sqlite3` and, on the second run, does not call `fetch` for a number already in the database. The scheduler against a fake `Fabrication` checks that a bad schema stops the run, that a good list follows group order, and that each line is printed before the next check starts. `PartAvailability` against a fake stock list checks the default floor of 100, a `defaultMinimum` override, a per-part floor, and one subtest per catalog number. `--init` is checked by writing a temporary directory and reading `defaultMinimum` 10 back from `availability-test.json`. The printer, writing into a buffer, checks the line layout, the failure detail, and the `OK` and `FAILURES!` footers. The net parser, on a schematic and pcbnew sexp fragment, checks the pin star, a repeated name as two stars, the LCSC number, and a segment width. A second open with the same hashes reads SQLite and does not parse the sources. The `kicad` adapter parses ERC/DRC JSON fixtures, netlists, DXF, and Excellon. The drawing and a real `kicad-cli` are checked on a real board: A4 page size, hole count, and a non-empty color PDF.

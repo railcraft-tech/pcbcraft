@@ -72,6 +72,12 @@ Neighbours are grouped by side. `same side` and `opposite side` are relative to 
 `pcbcraft geometry dump` prints blocking outlines for the whole board. A window such as `10-30x0-20` limits it. `--layer F.Cu` keeps only that layer; several layers are comma-separated, and the board edge and drills are always kept. `--net GND` keeps only that net; several nets are comma-separated, and the board edge is always kept. A layer or net the board does not have is an error naming the closest ones. `--format png` draws the same view. The picture adds 1 mm of margin around the window. `--mark '{"kind":"marker","at":[20,20],"text":"1"}'` draws a mark on the PNG in board millimetres; repeat it for more. The kinds and style keys are in [Mark](scripting-api/Mark.md) and [Style](scripting-api/Style.md), and `export 2d` takes `--mark` too.
 
 
+### Reading a picture
+
+`--labels`, `--grid MM`, and `--highlight NET` make a PNG readable on its own; `export 2d` takes them too. `--labels` puts each part's reference on its courtyard, dark for the front and teal for the back, and only for the faces the picture shows. With both faces in view the labels of parts opposite each other overlap; `--layer F.Cu` or `--layer B.Cu` leaves one face. `--grid 1` draws a line every millimetre with its coordinate along the top and left edge. `--highlight /USB_P` fades the picture and draws that net in blue; several nets are comma-separated.
+
+Over MCP, every picture comes with a line that says what it shows, for example `2048×999 px, 92.48 px/mm; x 12.10 to 34.24 mm from left to right, y 12.00 to 22.80 mm from top to bottom`. A view from the back runs from the larger X to the smaller one.
+
 ### PNG export
 
 This is how `pcbcraft` sees your board. In case geometry would incorrectly report `is-occupied` you can all the time make an export and inspect, especially before creating an issue on this project.

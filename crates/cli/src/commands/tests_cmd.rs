@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use pcbcraft_application::ports::{RunSummary, TestPrinter};
 use pcbcraft_application::validate::{
-    known_types, order, relative_path, run_tests_skipping, write_one, write_scaffold, LoadedTest,
-    TestContext,
+    known_types, order, relative_path, run_tests_skipping, write_one, write_scaffold, Baseline,
+    Comparison, LoadedTest, TestContext,
 };
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::validate::TestFile;
@@ -13,7 +13,7 @@ use pcbcraft_kicad::{KiCad, ProjectCards};
 use pcbcraft_suppliers::LiveStock;
 
 use super::args::{InitTypeArgs, RunArgs, SingleRunArgs, TestsDir};
-use super::output::{place, Outcome};
+use super::output::{place, wrote, Outcome};
 use crate::junit::{self, Capture, Report};
 use crate::printer::{memory_label, ConsolePrinter};
 
@@ -152,6 +152,7 @@ fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<Outcome> {
         tests,
         color,
         &config.skipped,
+        (args.baseline.as_deref(), args.save_baseline.as_deref()),
     )
 }
 
@@ -175,7 +176,14 @@ fn single_run_result(cwd: &Path, args: &SingleRunArgs, color: bool) -> Result<Ou
             return Ok(Outcome::error(2, format!("pcbcraft: {err:#}\n")));
         }
     };
-    execute(cwd, None, vec![test], color, &skipped)
+    execute(
+        cwd,
+        None,
+        vec![test],
+        color,
+        &skipped,
+        (args.baseline.as_deref(), args.save_baseline.as_deref()),
+    )
 }
 
 fn load_single(cwd: &Path, args: &SingleRunArgs) -> Result<LoadedTest, Outcome> {
@@ -229,7 +237,15 @@ fn execute(
     tests: Vec<LoadedTest>,
     color: bool,
     skipped: &[String],
+    (baseline, save): (Option<&Path>, Option<&Path>),
 ) -> Result<Outcome> {
+    // Read first: a missing baseline should not cost a whole run.
+    let known = match baseline.map(|path| read_baseline(&place(cwd, path))) {
+        Some(Err(err)) => return Ok(Outcome::error(2, format!("pcbcraft: {err:#}\n"))),
+        Some(Ok(known)) => Some(known),
+        None => None,
+    };
+    let mut comparison = Comparison::new(known.as_ref());
     let mut stdout = Vec::new();
     let mut printer = Capture::new(ConsolePrinter::new(&mut stdout, color));
     let kicad = KiCad::from_env();
@@ -244,7 +260,7 @@ fn execute(
         boards: &kicad,
         symbols: &kicad,
     };
-    let totals = run_tests_skipping(tests, &ctx, &mut printer, skipped)?;
+    let totals = run_tests_skipping(tests, &ctx, &mut printer, skipped, Some(&mut comparison))?;
     if !totals.blocked {
         printer.summary(&RunSummary {
             elapsed: totals.elapsed,
@@ -258,7 +274,7 @@ fn execute(
     }
     let report = printer.report().clone();
     drop(printer);
-    let stdout = utf8(stdout);
+    let mut stdout = utf8(stdout);
     let output = if totals.blocked {
         Outcome::status(2, stdout, String::new())
     } else {
@@ -266,10 +282,40 @@ fn execute(
         for entry in &totals.unmatched_skips {
             stderr.push_str(&format!("skipped entry '{entry}' did not match a test\n"));
         }
+        if let Some(counts) = comparison.counts() {
+            stdout.push_str(&format!(
+                "Baseline: {} new, {} known, {} gone\n",
+                counts.new, counts.known, counts.gone
+            ));
+        }
+        if let Some(path) = save {
+            let path = place(cwd, path);
+            // Types that did not run keep what an earlier baseline says of them.
+            let previous = match path.is_file() {
+                true => Some(read_baseline(&path)?),
+                false => None,
+            };
+            let text = comparison.into_baseline(previous).to_json()?;
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?;
+            stderr.push_str(&wrote(&path));
+        }
         let code = if totals.failed == 0 { 0 } else { 1 };
         Outcome::status(code, stdout, stderr)
     };
     Ok(attach_junit(cwd, junit, &report, output))
+}
+
+fn read_baseline(path: &Path) -> Result<Baseline> {
+    let text = fs::read_to_string(path).with_context(|| {
+        format!(
+            "cannot read the baseline {}; save_baseline writes one",
+            path.display()
+        )
+    })?;
+    Baseline::parse(&text).with_context(|| path.display().to_string())
 }
 
 fn attach_junit(cwd: &Path, path: Option<&Path>, report: &Report, mut output: Outcome) -> Outcome {
@@ -646,6 +692,8 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: None,
             stdin_json: None,
+            baseline: None,
+            save_baseline: None,
         };
         let output = super::single_run(Path::new("."), &missing, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2);
@@ -655,6 +703,8 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: None,
             stdin_json: None,
+            baseline: None,
+            save_baseline: None,
         };
         super::read_piped_spec(&mut empty, Some(" \n".into())).unwrap();
         let output = super::single_run(Path::new("."), &empty, false).deliver(Frontend::Cli);
@@ -665,6 +715,8 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: None,
             stdin_json: Some("[1]".into()),
+            baseline: None,
+            save_baseline: None,
         };
         let output = super::single_run(Path::new("."), &array, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -674,6 +726,8 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: None,
             stdin_json: Some("{".into()),
+            baseline: None,
+            save_baseline: None,
         };
         let output = super::single_run(Path::new("."), &broken, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -683,6 +737,8 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: Some(json!({"project": "a.kicad_pro"})),
             stdin_json: Some(r#"{"project":"a.kicad_pro"}"#.into()),
+            baseline: None,
+            save_baseline: None,
         };
         let output = super::single_run(Path::new("."), &both, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -695,6 +751,8 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: Some(json!({"project": "board.kicad_pro"})),
             stdin_json: None,
+            baseline: None,
+            save_baseline: None,
         };
         let loaded = super::load_single(Path::new("/boards/radio"), &relative).unwrap();
         assert_eq!(loaded.name, "ERCValidator");
@@ -705,6 +763,8 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: Some(json!({"project": "/abs/board.kicad_pro"})),
             stdin_json: None,
+            baseline: None,
+            save_baseline: None,
         };
         let loaded = super::load_single(Path::new("/boards/radio"), &absolute).unwrap();
         assert_eq!(loaded.spec["project"], "/abs/board.kicad_pro");
@@ -716,6 +776,8 @@ DRCValidator
             type_name: "Nope".into(),
             spec: Some(json!({"project": "a.kicad_pro"})),
             stdin_json: None,
+            baseline: None,
+            save_baseline: None,
         };
         let output = super::single_run(Path::new("."), &args, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -901,6 +963,8 @@ DRCValidator
             name: Some("erc-test".into()),
             group: Some("quick".into()),
             junit_xml: None,
+            baseline: None,
+            save_baseline: None,
         };
         let output = super::run(&cwd, &both, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -911,6 +975,8 @@ DRCValidator
             name: None,
             group: Some("fab".into()),
             junit_xml: Some(cwd.join("report.xml")),
+            baseline: None,
+            save_baseline: None,
         };
         let output = super::run(&cwd, &missing_group, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -943,6 +1009,8 @@ DRCValidator
             name: None,
             group: Some("quick".into()),
             junit_xml: None,
+            baseline: None,
+            save_baseline: None,
         };
         let output = super::run(&cwd, &quick, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);

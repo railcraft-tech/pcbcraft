@@ -404,7 +404,7 @@ fn an_mcp_script_returns_its_output_and_images() {
     assert_ne!(reply["result"]["isError"], Value::Bool(true), "{reply}");
     let content = reply["result"]["content"].as_array().unwrap();
     assert_eq!(content[0]["type"], "text");
-    assert_eq!(content[0]["text"], "window 15-25x15-25\nR1\n");
+    assert_eq!(content[0]["text"], "window 15-25x15-25\nR1\npcb-geometry.png: 2048×2048 px, 170.67 px/mm; x 14.00 to 26.00 mm from left to right, y 14.00 to 26.00 mm from top to bottom\n");
     assert_eq!(content[1]["type"], "image");
     assert_eq!(content[1]["mimeType"], "image/png");
     assert!(content[1]["data"]
@@ -527,4 +527,72 @@ fn an_inline_output_comes_back_over_mcp_as_an_image() {
     );
     assert!(!board.0.join("pcb-geometry.png").exists());
     assert!(!board.0.join("inline").exists());
+}
+
+#[test]
+fn a_baseline_leaves_only_what_an_edit_added() {
+    let board = Board::new("baseline");
+    let spec = r#"{"project": "board.kicad_pro"}"#;
+    let run = |args: &[&str]| {
+        let mut all = vec!["tests", "single-run", "JLCPCBDFM"];
+        all.extend(args);
+        let output = board.run(&all, Some(spec));
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap() + &String::from_utf8_lossy(&output.stderr),
+        )
+    };
+    let (code, text) = run(&["--baseline", "dfm.json"]);
+    assert_eq!(code, Some(2));
+    assert!(text.contains("save_baseline writes one"), "{text}");
+
+    let (code, text) = run(&["--save-baseline", "dfm.json"]);
+    assert_eq!(code, Some(1), "the fixture has a thin via ring: {text}");
+    assert!(text.contains("dfm.json"), "{text}");
+    let (code, text) = run(&["--baseline", "dfm.json"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("Baseline: 0 new"), "{text}");
+    assert!(!text.contains("✗"), "{text}");
+
+    // A via beside the first one, too close for a drill.
+    let path = board.0.join("board.kicad_pcb");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let old = "(via (at 26 22)";
+    assert!(text.contains(old));
+    let new = format!(
+        "(via (at 26.4 22) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net 1))\n  {old}"
+    );
+    std::fs::write(&path, text.replace(old, &new)).unwrap();
+    let (code, text) = run(&["--baseline", "dfm.json"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("✗ JLCPCBDFM.via-hole-spacing"), "{text}");
+    assert!(text.contains("via hole to via hole 0.100 mm"), "{text}");
+}
+
+#[test]
+fn a_picture_can_name_the_parts_and_fade_all_but_one_net() {
+    let board = Board::new("guides");
+    let picture = |name: &str, args: &[&str]| {
+        let mut all = vec!["geometry", "dump", "15-30x15-27", "board.kicad_pro"];
+        all.extend(["--format", "png", "--output", name]);
+        all.extend(args);
+        let output = board.run(&all, None);
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        (
+            output.status.success(),
+            error,
+            std::fs::read(board.0.join(name)).ok(),
+        )
+    };
+    let (_, _, plain) = picture("plain.png", &[]);
+    let (ok, error, guided) = picture(
+        "guided.png",
+        &["--labels", "--grid", "1", "--highlight", "SIG"],
+    );
+    assert!(ok, "{error}");
+    assert_ne!(plain.unwrap(), guided.unwrap());
+    let (ok, error, _) = picture("bad.png", &["--highlight", "sig"]);
+    assert!(!ok && error.contains("did you mean 'SIG'"), "{error}");
+    let json = board.run(&["geometry", "dump", "board.kicad_pro", "--labels"], None);
+    assert!(!json.status.success());
 }

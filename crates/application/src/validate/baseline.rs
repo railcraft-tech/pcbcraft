@@ -1,0 +1,266 @@
+//! "What did I just break?": the findings of a run compared with those saved
+//! from an earlier one. A board under way has hundreds of known findings, and
+//! the one an edit added drowns in them.
+
+use std::collections::BTreeMap;
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::scheduler::stable_label;
+use super::validator::{worse, Line};
+use crate::ports::TestStatus;
+
+const VERSION: u32 = 1;
+
+/// What a test that fails without a detail is remembered by.
+const BARE: &str = "(no detail)";
+
+/// Saved findings by test, such as `JLCPCBDFM.body-spacing`. A finding is its
+/// text, so one that moved or changed its value counts as new.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Baseline {
+    version: u32,
+    findings: BTreeMap<String, Vec<String>>,
+}
+
+/// How a run compares with its baseline.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BaselineCounts {
+    pub new: usize,
+    pub known: usize,
+    /// In the baseline, and not found any more.
+    pub gone: usize,
+}
+
+impl Default for Baseline {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            findings: BTreeMap::new(),
+        }
+    }
+}
+
+impl Baseline {
+    pub fn parse(text: &str) -> Result<Self> {
+        let baseline: Self = serde_json::from_str(text).context("not a baseline file")?;
+        if baseline.version != VERSION {
+            bail!(
+                "baseline version {} is not {VERSION}; save it again",
+                baseline.version
+            );
+        }
+        Ok(baseline)
+    }
+
+    pub fn to_json(&self) -> Result<String> {
+        Ok(serde_json::to_string_pretty(self)? + "\n")
+    }
+}
+
+/// Collects the findings of one run, and keeps back those already known.
+#[derive(Debug, Default)]
+pub struct Comparison {
+    /// `None` only collects, to save a first baseline.
+    left: Option<BTreeMap<String, Vec<String>>>,
+    found: BTreeMap<String, Vec<String>>,
+    types: Vec<String>,
+    counts: BaselineCounts,
+}
+
+impl Comparison {
+    pub fn new(known: Option<&Baseline>) -> Self {
+        Self {
+            left: known.map(|baseline| baseline.findings.clone()),
+            ..Self::default()
+        }
+    }
+
+    /// Remember the findings of `line`, and with a baseline drop the known
+    /// ones from it. The line then has the status of what is new.
+    pub(super) fn apply(&mut self, group: &str, line: &mut Line) {
+        if !self.types.iter().any(|name| name == group) {
+            self.types.push(group.to_string());
+        }
+        if matches!(line.status, TestStatus::Passed | TestStatus::Skipped) {
+            return;
+        }
+        if line.details.is_empty() {
+            line.details.push(BARE.into());
+        }
+        let key = format!("{group}.{}", stable_label(&line.name, line.subtest));
+        let findings: Vec<(String, TestStatus)> = line
+            .details
+            .iter()
+            .enumerate()
+            .map(|(index, detail)| (detail.clone(), line.severity(index)))
+            .collect();
+        let found = self.found.entry(key.clone()).or_default();
+        found.extend(findings.iter().map(|(detail, _)| detail.clone()));
+        let Some(left) = &mut self.left else {
+            return;
+        };
+        let known = left.entry(key).or_default();
+        let fresh: Vec<(String, TestStatus)> = findings
+            .into_iter()
+            .filter(|(detail, _)| {
+                let at = known.iter().position(|have| have == detail);
+                if let Some(at) = at {
+                    known.swap_remove(at);
+                }
+                at.is_none()
+            })
+            .collect();
+        self.counts.known += line.details.len() - fresh.len();
+        self.counts.new += fresh.len();
+        line.status = fresh
+            .iter()
+            .fold(TestStatus::Passed, |status, (_, next)| worse(status, *next));
+        if fresh.is_empty() {
+            line.notes.clear();
+        }
+        line.severities = fresh.iter().map(|(_, status)| *status).collect();
+        line.details = fresh.into_iter().map(|(detail, _)| detail).collect();
+    }
+
+    fn ran(&self, key: &str) -> bool {
+        self.types.iter().any(|name| {
+            key.strip_prefix(name.as_str())
+                .is_some_and(|rest| rest.starts_with('.'))
+        })
+    }
+
+    /// `None` when there was no baseline to compare with. Only test types that
+    /// ran can have findings that are gone.
+    pub fn counts(&self) -> Option<BaselineCounts> {
+        let left = self.left.as_ref()?;
+        let gone = left
+            .iter()
+            .filter(|(key, _)| self.ran(key))
+            .map(|(_, details)| details.len())
+            .sum();
+        Some(BaselineCounts {
+            gone,
+            ..self.counts
+        })
+    }
+
+    /// The baseline to save: everything this run found, and what `previous`
+    /// holds for test types that did not run.
+    pub fn into_baseline(self, previous: Option<Baseline>) -> Baseline {
+        let mut findings = previous.unwrap_or_default().findings;
+        findings.retain(|key, _| !self.ran(key));
+        for (key, mut details) in self.found {
+            details.sort();
+            findings.insert(key, details);
+        }
+        Baseline {
+            findings,
+            ..Baseline::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(name: &str, findings: &[(TestStatus, &str)]) -> Line {
+        Line::from_findings(
+            name,
+            findings
+                .iter()
+                .map(|(status, text)| (*status, text.to_string()))
+                .collect(),
+            1,
+        )
+    }
+
+    use TestStatus::{Failed, Passed, Warning};
+
+    fn saved(lines: &mut [Line]) -> Baseline {
+        let mut run = Comparison::new(None);
+        for line in lines {
+            run.apply("DFM", line);
+        }
+        assert_eq!(run.counts(), None);
+        run.into_baseline(None)
+    }
+
+    #[test]
+    fn only_what_is_new_is_left_and_sets_the_status() {
+        let known = saved(&mut [line("gap", &[(Failed, "a"), (Failed, "b"), (Failed, "b")])]);
+        let known = Baseline::parse(&known.to_json().unwrap()).unwrap();
+
+        let mut run = Comparison::new(Some(&known));
+        let mut same = line("gap", &[(Failed, "a"), (Failed, "b"), (Failed, "b")]);
+        run.apply("DFM", &mut same);
+        assert_eq!((same.status, same.printed()), (Passed, vec![]));
+        assert_eq!(
+            run.counts().unwrap(),
+            BaselineCounts {
+                new: 0,
+                known: 3,
+                gone: 0
+            }
+        );
+
+        // One finding went away, one came, and a third copy of a known one is new.
+        let mut run = Comparison::new(Some(&known));
+        let mut next = line(
+            "gap",
+            &[(Failed, "b"), (Failed, "b"), (Failed, "b"), (Failed, "c")],
+        );
+        run.apply("DFM", &mut next);
+        assert_eq!(next.status, Failed);
+        assert_eq!(next.details, ["b", "c"]);
+        assert_eq!(
+            run.counts().unwrap(),
+            BaselineCounts {
+                new: 2,
+                known: 2,
+                gone: 1
+            }
+        );
+    }
+
+    #[test]
+    fn a_new_warning_beside_known_failures_only_warns() {
+        let known = saved(&mut [line("gap", &[(Failed, "a")])]);
+        let mut run = Comparison::new(Some(&known));
+        let mut next = line("gap", &[(Failed, "a"), (Warning, "w")]);
+        run.apply("DFM", &mut next);
+        assert_eq!(next.status, Warning);
+    }
+
+    #[test]
+    fn a_test_that_no_longer_reports_counts_as_gone_and_other_types_are_kept() {
+        let known = saved(&mut [line("N1", &[(Failed, "a")]), line("N2", &[(Failed, "b")])]);
+        let mut run = Comparison::new(Some(&known));
+        run.apply("DFM", &mut line("N1", &[(Failed, "a")]));
+        assert_eq!(run.counts().unwrap().gone, 1);
+        assert_eq!(run.into_baseline(Some(known.clone())).findings.len(), 1);
+
+        let mut other = Comparison::new(Some(&known));
+        other.apply("EMC", &mut line("x", &[(Failed, "z")]));
+        assert_eq!(other.counts().unwrap().gone, 0);
+        assert_eq!(other.into_baseline(Some(known)).findings.len(), 3);
+    }
+
+    #[test]
+    fn a_measured_value_in_the_name_does_not_make_the_test_another_one() {
+        let known = saved(&mut [line("R1 62 mW", &[(Failed, "too hot")])]);
+        let mut run = Comparison::new(Some(&known));
+        let mut next = line("R1 63 mW", &[(Failed, "too hot")]);
+        run.apply("DFM", &mut next);
+        assert_eq!(next.status, Passed);
+    }
+
+    #[test]
+    fn a_file_of_another_shape_is_refused() {
+        assert!(Baseline::parse("[]").is_err());
+        assert!(Baseline::parse(r#"{"version": 2, "findings": {}}"#).is_err());
+    }
+}

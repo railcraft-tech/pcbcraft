@@ -292,6 +292,7 @@ fn skipped(name: &str) -> Line {
         status: TestStatus::Skipped,
         details: vec!["disabled".into()],
         assertions: 0,
+        ..Line::default()
     }
 }
 

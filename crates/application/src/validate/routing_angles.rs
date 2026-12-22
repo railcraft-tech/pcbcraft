@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::scheduler::TestContext;
 use super::validator::{
-    cap_details, ready_jobs, spec_schema, worse, Job, Line, ValidatorInterface,
+    ready_jobs, severity_rank, spec_schema, worse, Job, Line, ValidatorInterface,
 };
 use crate::ports::TestStatus;
 
@@ -244,6 +244,7 @@ fn unknown_nets(layout: &TrackLayout, bands: &Bands) -> Vec<Line> {
             status: TestStatus::Failed,
             details: vec![pcbcraft_domain::names::unknown("net", net, &known)],
             assertions: 1,
+            ..Line::default()
         })
         .collect()
 }
@@ -262,6 +263,7 @@ fn routed_lines(file_name: &str, layout: &TrackLayout, bands: &Bands) -> Vec<Lin
             status: TestStatus::Passed,
             details: vec![count_detail(checked)],
             assertions: 1,
+            ..Line::default()
         }];
     }
     offending.sort_by(|left, right| {
@@ -281,15 +283,22 @@ fn routed_lines(file_name: &str, layout: &TrackLayout, bands: &Bands) -> Vec<Lin
             let status = group
                 .iter()
                 .fold(TestStatus::Passed, |worst, bend| worse(worst, bend.status));
-            let mut details: Vec<String> = group.iter().map(|bend| bend.detail()).collect();
-            details.sort();
-            let details = cap_details(details, DETAIL_CAP);
+            let mut found: Vec<(u8, String, TestStatus)> = group
+                .iter()
+                .map(|bend| (severity_rank(bend.status), bend.detail(), bend.status))
+                .collect();
+            found.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
+            let severities = found.iter().map(|(_, _, status)| *status).collect();
+            let details = found.into_iter().map(|(_, detail, _)| detail).collect();
             Line {
                 name: if net.is_empty() { "(none)".into() } else { net },
                 subtest: true,
                 status,
                 details,
+                severities,
+                cap: Some(DETAIL_CAP),
                 assertions: 1,
+                ..Line::default()
             }
         })
         .collect()

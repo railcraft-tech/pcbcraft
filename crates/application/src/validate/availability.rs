@@ -172,6 +172,7 @@ impl ValidatorInterface for PartAvailability {
                             },
                             details: case.details,
                             assertions: 1,
+                            ..Line::default()
                         })
                     }),
                 }

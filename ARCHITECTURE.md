@@ -63,7 +63,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 
 ## Pictures of the board
 
-`domain::geometry::PixelFrame` maps board millimetres to the pixels of an image. It holds the origin, the pixels per millimetre, the size, and `mirror_x` for back views. Every board picture carries one: `File` artifacts have `frame: Option<PixelFrame>`.
+`domain::geometry::PixelFrame` maps board millimetres to the pixels of an image. It holds the origin, the pixels per millimetre, the size, and `mirror_x` for back views. Every board picture carries one: `File` artifacts have `frame: Option<PixelFrame>`. Over MCP `PixelFrame::describe` goes beside the picture, after the shrink.
 
 - `geometry dump --format png` gets its frame from `PixelFrame::fit`, which adds a 1 mm margin, allows up to 4096 px, and goes up to 200 px/mm.
 - `export 2d` aims the KiCad camera with `render_frame` and builds the frame with `RenderFrame::pixels`, from the size of the PNG KiCad actually wrote. The KiCad 10 constants (`KICAD_FIT`, `KICAD_MIN_ZOOM`) and the inverted pivot Y live in one place, next to `render_frame`.
@@ -71,6 +71,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 ## Test types
 
 - A test type is one `ValidatorInterface`: its type name, schema, starter `scaffold`, the `pcbcraft.yaml` `groups` a new file joins, and `run`. `validator::validators()` is the one list; `known_types()`, `tests init type`, and the groups come from it, and a test checks that every scaffold passes its own schema.
+- A `Line` carries every finding (`details`, with `severities` when they differ), the `notes` above them, and the `cap` that `Line::printed` applies. Nothing is cut before that, because `validate::baseline::Comparison` compares a run with a saved one between the validator and the printer.
 - ERC and DRC read every list of the KiCad report (`sheets[].violations`; `violations`, `unconnected_items`, `schematic_parity`) and refuse a report with none of them.
 
 ## Scripts
@@ -90,6 +91,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 
 - `domain::overlay` holds the marks: `Mark`, `MarkShape`, `Style`, `Length` (millimetres or pixels), and `Rgba`, with `MARK_KINDS` and `STYLE_KEYS`. These two lists drive the parser, the `Image` methods, and the documentation test.
 - `application::overlay::mark_from_json` reads a mark from the map a script writes, reusing `point_from_json` and `outline_from_json`, the inverse of the dump JSON.
+- `application::geometry::Guides` turns `labels`, `grid`, and `highlight` into marks, so `geometry dump` and `export 2d` draw them alike.
 - `render::paint_marks` paints marks through the picture's `PixelFrame`. Without a frame, positions are pixels. Text comes from an embedded DejaVu Sans subset (`render/assets`) through `ttf-parser`. `render::shrink_png` resizes a picture.
 - `export 2d` and `geometry dump --format png` take `mark` (`commands/marks.rs`): marks parsed by the same `mark_from_json` and painted by the same `paint_marks` as script images.
 - `render::overlay_png` lays one board picture over another, aligned by their frames (`Image.overlay`).
@@ -113,5 +115,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 - `docs/` is the user guide. `docs/MCP.md` documents the tools. `docs/user-guide/scripting-api/` documents the script allowlist, one page per entry, and is compiled into the binary. `context/plans/` holds design plans, numbered in order.
 
 ## Tests
+
+`make test-kicad` compares pcbcraft with the installed `kicad-cli` on `tests/fixtures/crosscheck`: pins and net classes with its netlist, the BOM and positions, `board unrouted`, ERC, and `geometry check` with its DRC on 165 places. These tests are ignored by default, because CI has no KiCad.
 
 `make test` runs `cargo test --workspace --lib --bins`. The end-to-end tests in `crates/cli/tests/` run the binary against `tests/fixtures/two-resistors` and the MCP server over stdio.

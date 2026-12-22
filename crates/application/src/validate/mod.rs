@@ -1,5 +1,6 @@
 mod attributes;
 mod availability;
+mod baseline;
 mod drc;
 mod electrical;
 mod emc;
@@ -15,6 +16,7 @@ mod spatial;
 mod validator;
 
 pub use availability::PartAvailability;
+pub use baseline::{Baseline, BaselineCounts, Comparison};
 pub use drc::DrcValidator;
 pub use erc::ErcValidator;
 pub use init::{relative_path, write_one, write_scaffold};

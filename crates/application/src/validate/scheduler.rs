@@ -111,7 +111,7 @@ pub fn run_tests(
     ctx: &TestContext<'_>,
     printer: &mut dyn TestPrinter,
 ) -> Result<RunTotals> {
-    run_tests_skipping(tests, ctx, printer, &[])
+    run_tests_skipping(tests, ctx, printer, &[], None)
 }
 
 pub fn run_tests_skipping(
@@ -119,6 +119,7 @@ pub fn run_tests_skipping(
     ctx: &TestContext<'_>,
     printer: &mut dyn TestPrinter,
     skipped: &[String],
+    mut comparison: Option<&mut super::baseline::Comparison>,
 ) -> Result<RunTotals> {
     if let Err(failure) = check_schemas(&tests) {
         printer.schema_errors(&failure.errors);
@@ -175,19 +176,17 @@ pub fn run_tests_skipping(
                 continue;
             }
             let started = Instant::now();
-            match (job.run)(ctx) {
-                Ok(line) => {
-                    let mut item = finished_line(&group, line);
-                    item.line.duration = prepared + started.elapsed();
-                    record(item, printer, &mut totals, &mut skips);
+            let mut line = (job.run)(ctx)
+                .unwrap_or_else(|err| failed_line(&label, subtest, format!("{err:#}")));
+            // A skipped finding is neither new nor known.
+            if !skips.would_match(&group, &line.name, line.subtest) {
+                if let Some(comparison) = comparison.as_deref_mut() {
+                    comparison.apply(&group, &mut line);
                 }
-                Err(err) => record(
-                    finished_line(&group, failed_line(&label, subtest, format!("{err:#}"))),
-                    printer,
-                    &mut totals,
-                    &mut skips,
-                ),
             }
+            let mut item = finished_line(&group, line);
+            item.line.duration = prepared + started.elapsed();
+            record(item, printer, &mut totals, &mut skips);
         }
         index = end;
     }
@@ -225,7 +224,7 @@ fn record(
     printer.test_line(&item.line);
 }
 
-fn stable_label(name: &str, subtest: bool) -> String {
+pub(super) fn stable_label(name: &str, subtest: bool) -> String {
     if subtest {
         name.split_whitespace().next().unwrap_or(name).to_string()
     } else {
@@ -248,7 +247,7 @@ fn failed_line(name: &str, subtest: bool, detail: String) -> super::validator::L
         subtest,
         status: TestStatus::Failed,
         details: vec![detail],
-        assertions: 1,
+        ..super::validator::Line::default()
     }
 }
 
@@ -257,11 +256,11 @@ fn finished_line(group: &str, line: super::validator::Line) -> FinishedTest {
     FinishedTest {
         line: TestLine {
             group: group.to_string(),
+            details: line.printed(),
             name: line.name,
             subtest: line.subtest,
             status: line.status,
             duration: Duration::ZERO,
-            details: line.details,
         },
         assertions: line.assertions,
         failed,
@@ -699,6 +698,7 @@ mod tests {
             &ctx,
             &mut printer,
             &["PartAvailability.C21".into(), "Divider.R9".into()],
+            None,
         )
         .unwrap();
         assert_eq!(totals.failed, 0);

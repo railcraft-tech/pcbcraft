@@ -28,6 +28,17 @@ Quick is the local checks. ERC, DRC, and the supplier stock check are not in thi
 
 Read the command output. Exit code 1 is a failed check. Exit code 2 is a setup error: an unknown group, an empty group, or a missing file. Report failures from the output.
 
+## Only what your edit changed
+
+A board under way fails checks that have nothing to do with the task. Save the findings before the edit, and compare after it:
+
+```text
+pcbcraft tests run --group quick --save-baseline /tmp/before.json
+pcbcraft tests run --group quick --baseline /tmp/before.json
+```
+
+The second run lists only new findings, and exit code 1 then means the edit added one. A finding whose position or value changed counts as new. Do not commit the file unless the user asks.
+
 ## Scripts
 
 A check that combines many values or positions, such as divider ratios and RC constants from the BOM or the distance from each decoupling capacitor to its IC, can run in one `script_run` call. A failed test inside a script throws a `ToolError` with code 1. See the pcbcraft-scripting skill.

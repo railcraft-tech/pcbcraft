@@ -4,6 +4,7 @@ mod check;
 mod distance;
 mod dump;
 mod free;
+mod guides;
 mod occupied;
 mod summary;
 mod unrouted;
@@ -18,6 +19,7 @@ pub use dump::{
     DumpOptions, DumpView,
 };
 pub use free::{free_json, Fit, FreeOptions};
+pub use guides::Guides;
 pub use occupied::{occupied_json, OccupiedOptions};
 pub use summary::board_summary;
 pub use unrouted::{unrouted_json, BoardItem};

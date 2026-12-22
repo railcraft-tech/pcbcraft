@@ -8,7 +8,7 @@ use clap::{Args, Subcommand};
 use pcbcraft_application::geometry::{
     board_summary, check_json, distance_between, distance_json, dump_json, dump_view, find_symbol,
     free_json, occupied_json, parse_point, render_distance, unrouted_json, Candidate,
-    DistanceOptions, DumpOptions, Fit, FreeOptions, OccupiedOptions,
+    DistanceOptions, DumpOptions, Fit, FreeOptions, Guides, OccupiedOptions,
 };
 use pcbcraft_application::ports::Fabrication;
 use pcbcraft_domain::geometry::{
@@ -16,14 +16,14 @@ use pcbcraft_domain::geometry::{
 };
 use pcbcraft_kicad::geometry::{load_cached, read_clearance_rules};
 use pcbcraft_kicad::project::{require_file, resolve_in};
-use pcbcraft_render::{geometry_png, PICTURE_MARGIN_MM};
+use pcbcraft_render::{geometry_png, MAX_SIDE, PICTURE_MARGIN_MM};
 use serde::Deserialize;
 
 use super::args::{
     distance_format, dump_format, human, json, OutputFormat, DISTANCE_FORMATS, DUMP_FORMATS,
 };
 use super::marks;
-use super::output::{place, MediaType, Outcome, Target};
+use super::output::{place, MediaType, Outcome, Target, EMITTED_IMAGE_SIDE};
 
 #[derive(Subcommand)]
 pub enum GeometryKind {
@@ -86,6 +86,19 @@ pub struct DumpArgs {
     #[arg(long, value_parser = marks::mark_json)]
     #[serde(default)]
     mark: Vec<serde_json::Value>,
+    /// Name every part on the picture. Needs `--format png`.
+    #[arg(long)]
+    #[serde(default)]
+    labels: bool,
+    /// Draw a grid with this many millimetres between lines, numbered along
+    /// the top and left edge. Needs `--format png`.
+    #[arg(long, value_name = "MM")]
+    #[serde(default)]
+    grid: Option<f64>,
+    /// Comma-separated nets drawn in blue over the faded picture. Needs `--format png`.
+    #[arg(long, value_delimiter = ',')]
+    #[serde(default)]
+    highlight: Vec<String>,
     /// Output file. JSON defaults to stdout. PNG defaults to pcb-geometry.png.
     #[arg(long)]
     #[serde(default)]
@@ -412,6 +425,14 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<Outcome> {
                 bail!("mark needs format png");
             }
             let marks = marks::parse(&args.mark)?;
+            let guides = Guides {
+                labels: args.labels,
+                grid: args.grid,
+                highlight: args.highlight,
+            };
+            if !guides.is_empty() && format != OutputFormat::Png {
+                bail!("labels, grid, and highlight need format png");
+            }
             let (window, input) = dump_target(cwd, args.window, args.input)?;
             let board = load(cwd, &input, args.board.as_deref())?;
             let options = DumpOptions {
@@ -428,7 +449,7 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<Outcome> {
                 &options,
                 format,
                 output.as_deref(),
-                &marks,
+                (&guides, &marks),
             )
         }
         GeometryKind::IsOccupied(args) => {
@@ -519,7 +540,7 @@ fn write_dump(
     options: &DumpOptions,
     format: OutputFormat,
     output: Option<&Path>,
-    marks: &[pcbcraft_domain::overlay::Mark],
+    (guides, marks): (&Guides, &[pcbcraft_domain::overlay::Mark]),
 ) -> Result<Outcome> {
     let target = dump_file_target(cwd, format, output);
     match format {
@@ -529,14 +550,25 @@ fn write_dump(
             // of a via that was left out as an empty hole.
             let picture = window.map(|window| window.grown(PICTURE_MARGIN_MM));
             let view = dump_view(board, picture, options).map_err(anyhow_geometry)?;
+            let target = target.expect("png is always a file");
+            // What goes into a reply is shrunk to this size anyway, and a
+            // smaller picture is drawn several times faster.
+            let max_side = match target {
+                Target::Inline => EMITTED_IMAGE_SIDE,
+                _ => MAX_SIDE,
+            };
             let (bytes, frame) = geometry_png(
                 &view.shapes,
                 window.unwrap_or(view.window),
                 options.detailed,
                 options.precision,
+                max_side,
             )?;
-            let target = target.expect("png is always a file");
-            let bytes = marks::paint(bytes, &frame, marks)?;
+            let mut all = guides
+                .marks(board, &frame, options.layers.as_deref())
+                .map_err(anyhow_geometry)?;
+            all.extend_from_slice(marks);
+            let bytes = marks::paint(bytes, &frame, &all)?;
             Ok(Outcome::image(PNG_NAME, bytes, frame, target))
         }
         _ => {

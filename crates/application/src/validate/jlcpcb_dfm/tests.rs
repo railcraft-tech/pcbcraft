@@ -139,7 +139,7 @@ fn smd_pads_closer_than_0_15_mm_fail() {
         .find(|line| line.name == "smd-pad-spacing")
         .unwrap();
     assert_eq!(spacing.status, TestStatus::Failed, "{spacing:?}");
-    assert!(spacing.details.iter().any(|detail| detail.contains("U4")));
+    assert!(spacing.printed().iter().any(|detail| detail.contains("U4")));
     let slots = lines
         .iter()
         .find(|line| line.name == "plated-slot")
@@ -182,8 +182,11 @@ fn a_slot_shorter_than_twice_its_width_fails() {
     let short = two_layer(vec![slot(0.6, 1.0)]);
     let length = line(&short, &spec(), "slot-length");
     assert_eq!(length.status, TestStatus::Failed, "{length:?}");
-    assert!(length.details[0].contains("2.000×"), "{length:?}");
-    assert!(length.details.iter().any(|detail| detail.contains("J1.1")));
+    assert!(length.printed()[0].contains("2.000×"), "{length:?}");
+    assert!(length
+        .printed()
+        .iter()
+        .any(|detail| detail.contains("J1.1")));
     let width = line(&short, &spec(), "plated-slot");
     assert_eq!(width.status, TestStatus::Passed, "{width:?}");
 
@@ -227,7 +230,7 @@ fn two_adjacent_large_zones_of_different_nets_are_compared() {
     assert_eq!(spacing.status, TestStatus::Failed, "{spacing:?}");
     assert!(
         spacing
-            .details
+            .printed()
             .iter()
             .any(|detail| detail.contains("0.050 mm")),
         "{spacing:?}"
@@ -265,7 +268,7 @@ fn side_by_side_parallel_tracks_of_different_nets_report_their_true_gap() {
     assert_eq!(spacing.status, TestStatus::Failed, "{spacing:?}");
     assert!(
         spacing
-            .details
+            .printed()
             .iter()
             .any(|detail| detail.contains("0.080 mm")),
         "{spacing:?}"
@@ -295,7 +298,7 @@ fn a_track_parallel_to_a_large_zone_edge_reports_its_true_gap() {
     assert_eq!(spacing.status, TestStatus::Failed, "{spacing:?}");
     assert!(
         spacing
-            .details
+            .printed()
             .iter()
             .any(|detail| detail.contains("0.080 mm")),
         "{spacing:?}"
@@ -321,7 +324,7 @@ fn inner_two_ounce_copper_raises_the_inner_spacing_floor() {
         "different-net-spacing",
     );
     assert_eq!(inner.status, TestStatus::Failed, "{inner:?}");
-    assert!(inner.details[0].contains("inner"), "{inner:?}");
+    assert!(inner.printed()[0].contains("inner"), "{inner:?}");
     let outer = line(
         &board(&layers, shapes("F.Cu")),
         &heavy,
@@ -342,7 +345,7 @@ fn a_circle_pad_offset_from_its_hole_has_a_thinner_ring() {
     let ring = line(&two_layer(shapes.to_vec()), &spec(), "annular-ring");
     assert_eq!(ring.status, TestStatus::Failed, "{ring:?}");
     assert!(
-        ring.details
+        ring.printed()
             .iter()
             .any(|detail| detail.contains("0.150 mm annular")),
         "{ring:?}"
@@ -355,7 +358,7 @@ fn a_hole_outside_its_circle_pad_has_no_ring() {
     let ring = line(&two_layer(shapes.to_vec()), &spec(), "annular-ring");
     assert_eq!(ring.status, TestStatus::Failed, "{ring:?}");
     assert!(
-        ring.details
+        ring.printed()
             .iter()
             .any(|detail| detail.contains("0.000 mm annular")),
         "{ring:?}"
@@ -397,10 +400,13 @@ fn a_via_hole_near_another_net_fails_in_one_pass() {
     let outer = find("via-hole-to-copper");
     assert_eq!(outer.status, TestStatus::Failed, "{outer:?}");
     assert_eq!(outer.assertions, 2, "{outer:?}");
-    assert!(outer.details.iter().any(|detail| detail.contains("F.Cu")));
+    assert!(outer.printed().iter().any(|detail| detail.contains("F.Cu")));
     let inner = find("inner-via-hole-to-copper");
     assert_eq!(inner.status, TestStatus::Failed, "{inner:?}");
-    assert!(inner.details.iter().any(|detail| detail.contains("In1.Cu")));
+    assert!(inner
+        .printed()
+        .iter()
+        .any(|detail| detail.contains("In1.Cu")));
     assert_eq!(find("annular-ring").status, TestStatus::Warning);
     assert_eq!(find("via-diameter").status, TestStatus::Passed);
 }
@@ -419,7 +425,7 @@ fn a_v_cut_edge_needs_0_4_mm_of_copper_clearance() {
     };
     let scored = line(&board, &v_cut, "copper-to-edge");
     assert_eq!(scored.status, TestStatus::Failed, "{scored:?}");
-    assert!(scored.details[0].contains("V-cut"), "{scored:?}");
+    assert!(scored.printed()[0].contains("V-cut"), "{scored:?}");
 }
 
 #[test]
@@ -431,11 +437,11 @@ fn a_small_castellated_hole_on_a_small_board_fails_and_skips_copper_to_edge() {
     let castellated = line(&board, &spec(), "castellated-hole");
     assert_eq!(castellated.status, TestStatus::Failed, "{castellated:?}");
     assert!(castellated
-        .details
+        .printed()
         .iter()
         .any(|detail| detail.contains("U1.1")));
     assert!(castellated
-        .details
+        .printed()
         .iter()
         .any(|detail| detail.contains("8.00×20.00")));
     let edge = line(&board, &spec(), "copper-to-edge");
@@ -458,7 +464,7 @@ fn a_one_layer_board_fails_a_0_2_mm_hole() {
     let one = board(&["F.Cu"], shapes.to_vec());
     let hole = line(&one, &spec(), "plated-hole");
     assert_eq!(hole.status, TestStatus::Failed, "{hole:?}");
-    assert!(hole.details[0].contains("0.300 mm"), "{hole:?}");
+    assert!(hole.printed()[0].contains("0.300 mm"), "{hole:?}");
     let two = line(&two_layer(shapes.to_vec()), &spec(), "plated-hole");
     assert_eq!(two.status, TestStatus::Passed, "{two:?}");
 }
@@ -482,7 +488,7 @@ fn a_nan_distance_does_not_panic_the_report() {
     ];
     let line = line_from_sites("x", sites);
     assert_eq!(line.status, TestStatus::Failed);
-    assert_eq!(line.details[0], "x minimum is 1.000 mm");
+    assert_eq!(line.printed()[0], "x minimum is 1.000 mm");
 }
 
 fn body(reference: &str, layer: &str, center: Point) -> Shape {
@@ -502,7 +508,7 @@ fn bodies_on_opposite_faces_do_not_overlap() {
     ]);
     let spacing = line(&board, &spec(), "body-spacing");
     assert_eq!(
-        spacing.details,
+        spacing.printed(),
         vec!["C1 overlaps C2".to_string()],
         "{spacing:?}"
     );

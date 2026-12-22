@@ -1,0 +1,410 @@
+//! pcbcraft against KiCad itself, on `fixtures/crosscheck`: the same question
+//! put to both, and the answers compared. They need `kicad-cli` 10, so they
+//! are ignored by default: `make test-kicad`.
+//!
+//! The fixture has what went wrong before: a sheet used twice, three names for
+//! the LCSC field, net classes set by a regular expression and by a wildcard
+//! (one without a clearance), a track over a pad, a track end on a via ring, a
+//! T, a pour, a keepout, a mounting hole, a cut-out, an arc in the outline,
+//! parts on both faces, and gerbers from the drill/place origin.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use pcbcraft_kicad::net::{atom_at, children, head, parse_sexp, SExpr};
+use serde_json::Value;
+
+const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/crosscheck");
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "pcbcraft-against-kicad-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in std::fs::read_dir(FIXTURE).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), dir.join(file.file_name())).unwrap();
+        }
+        Self(dir)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    fn output(&self, args: &[&str]) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .unwrap()
+    }
+
+    fn pcbcraft(&self, args: &[&str]) -> String {
+        let output = self.output(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        serde_json::from_str(&self.pcbcraft(args)).unwrap()
+    }
+
+    fn kicad(&self, args: &[&str], output: &str) -> String {
+        let out = self.path(output);
+        let run = Command::new(std::env::var("KICAD_CLI").unwrap_or("kicad-cli".into()))
+            .args(args)
+            .arg("--output")
+            .arg(&out)
+            .arg(self.path(if args[0] == "sch" {
+                "board.kicad_sch"
+            } else {
+                "board.kicad_pcb"
+            }))
+            .output()
+            .expect("kicad-cli is installed");
+        assert!(
+            out.is_file(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        std::fs::read_to_string(&out).unwrap()
+    }
+
+    fn drc(&self) -> Value {
+        let report = self.kicad(
+            &[
+                "pcb",
+                "drc",
+                "--format",
+                "json",
+                "--severity-all",
+                "--all-track-errors",
+                "--refill-zones",
+            ],
+            "drc.json",
+        );
+        serde_json::from_str(&report).unwrap()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn field<'a>(expr: &'a SExpr, name: &str) -> Option<&'a str> {
+    children(expr)
+        .iter()
+        .find(|item| head(item) == Some(name))
+        .and_then(|item| atom_at(item, 1))
+}
+
+fn list<'a>(expr: &'a SExpr, name: &'a str) -> impl Iterator<Item = &'a SExpr> + 'a {
+    children(expr)
+        .iter()
+        .filter(move |item| head(item) == Some(name))
+}
+
+type Pins = BTreeSet<(String, String)>;
+
+struct Netlist {
+    parts: BTreeSet<String>,
+    /// Pins and class names by net.
+    nets: BTreeMap<String, (Pins, Vec<String>)>,
+}
+
+fn netlist(project: &Project) -> Netlist {
+    let text = project.kicad(
+        &["sch", "export", "netlist", "--format", "kicadsexpr"],
+        "board.net",
+    );
+    let expr = parse_sexp(&text).unwrap();
+    let parts = list(&expr, "components")
+        .flat_map(|parts| list(parts, "comp"))
+        .map(|part| field(part, "ref").unwrap().to_string())
+        .collect();
+    let nets = list(&expr, "nets")
+        .flat_map(|nets| list(nets, "net"))
+        .map(|net| {
+            let pins = list(net, "node")
+                .map(|node| {
+                    let get = |name| field(node, name).unwrap().to_string();
+                    (get("ref"), get("pin"))
+                })
+                .collect();
+            let classes = field(net, "class")
+                .unwrap()
+                .split(',')
+                .map(str::to_string)
+                .collect();
+            (field(net, "name").unwrap().to_string(), (pins, classes))
+        })
+        .collect();
+    Netlist { parts, nets }
+}
+
+#[test]
+#[ignore = "needs kicad-cli"]
+fn every_net_has_the_pins_and_classes_kicad_gives_it() {
+    let project = Project::new("nets");
+    let netlist = netlist(&project);
+    assert_eq!(netlist.nets.len(), 5);
+    for (net, (pins, classes)) in &netlist.nets {
+        let dump = project.json(&["net", "--format", "json", net, "dump"]);
+        let found: Pins = dump[0]["pins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|pin| {
+                let get = |key: &str| pin[key].as_str().unwrap().to_string();
+                (get("ref"), get("pin"))
+            })
+            .collect();
+        assert_eq!(&found, pins, "{net}");
+        let check = project.json(&["geometry", "check", "--net", net, "--via", "120,95"]);
+        let found: Vec<&str> = check["netClasses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|class| class.as_str().unwrap())
+            .collect();
+        assert_eq!(&found, classes, "{net}");
+    }
+}
+
+#[test]
+#[ignore = "needs kicad-cli"]
+fn the_bom_and_the_cpl_have_every_part_and_the_gerber_origin() {
+    let project = Project::new("bom");
+    let bom = project.pcbcraft(&["export", "bom", "board.kicad_pro", "-o", "-"]);
+    let mut reader = csv::Reader::from_reader(bom.as_bytes());
+    let mut parts = BTreeSet::new();
+    for row in reader.records() {
+        let row = row.unwrap();
+        assert!(row[3].starts_with('C'), "no LCSC number: {row:?}");
+        parts.extend(row[0].split(',').map(str::to_string));
+    }
+    assert_eq!(parts, netlist(&project).parts);
+
+    let pos = project.pcbcraft(&["export", "pos", "board.kicad_pro", "-o", "-"]);
+    let r1 = pos
+        .lines()
+        .find(|line| line.contains("R1\"") || line.starts_with("R1,"));
+    let r1: Vec<&str> = r1.expect("R1 is placed").split(',').collect();
+    let at = |index: usize| r1[index].parse::<f64>().unwrap();
+    // R1 is at (106, 86) and the drill/place origin at (100, 80), Y up.
+    assert_eq!((at(3), at(4)), (6.0, -6.0), "{r1:?}");
+}
+
+#[test]
+#[ignore = "needs kicad-cli"]
+fn unrouted_lists_what_drc_reports_as_unconnected() {
+    let project = Project::new("unrouted");
+    let drc = project.drc();
+    let expected = drc["unconnected_items"].as_array().unwrap().len();
+    assert!(expected > 0);
+    let found = project.json(&["board", "unrouted", "board.kicad_pro"]);
+    assert_eq!(found["unrouted"], expected, "{found}");
+    let right = found["nets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|net| net["net"] == "/right/OUT")
+        .expect("/right/OUT has no track");
+    let ends: BTreeSet<&str> = ["from", "to"]
+        .iter()
+        .map(|end| right["missing"][0][end]["ref"].as_str().unwrap())
+        .collect();
+    assert_eq!(ends, BTreeSet::from(["R20", "R21"]));
+}
+
+#[test]
+#[ignore = "needs kicad-cli"]
+fn erc_fails_exactly_when_kicad_reports_an_error() {
+    let project = Project::new("erc");
+    let report: Value = serde_json::from_str(&project.kicad(
+        &["sch", "erc", "--format", "json", "--severity-all"],
+        "erc.json",
+    ))
+    .unwrap();
+    let errors = report["sheets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|sheet| sheet["violations"].as_array().unwrap())
+        .filter(|violation| violation["severity"] == "error")
+        .count();
+    std::fs::create_dir_all(project.path("tests/pcbcraft")).unwrap();
+    std::fs::write(
+        project.path("tests/pcbcraft/erc.json"),
+        r#"{"type": "ERCValidator", "spec": {"project": "../../board.kicad_pro"}}"#,
+    )
+    .unwrap();
+    let run = project.output(&["tests", "run"]);
+    assert_eq!(run.status.code(), Some(i32::from(errors > 0)));
+}
+
+/// New copper to try: a via, or a track 0.8 mm long.
+struct Try {
+    uuid: String,
+    net: &'static str,
+    args: Vec<String>,
+    board_line: String,
+}
+
+/// Places spread over the board and a little past its edge, always the same,
+/// far enough apart not to meet each other.
+fn tries() -> Vec<Try> {
+    const NETS: [(usize, &str); 5] = [
+        (1, "GND"),
+        (2, "SIG"),
+        (3, "GPIO1"),
+        (4, "/left/OUT"),
+        (5, "/right/OUT"),
+    ];
+    const LAYERS: [&str; 4] = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"];
+    let mut seed: u64 = 7;
+    let mut random = move |below: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % below
+    };
+    let mut found = Vec::new();
+    for row in 0..11 {
+        for column in 0..15 {
+            let x = 99.8 + 2.7 * column as f64 + random(80) as f64 / 100.0;
+            let y = 79.8 + 2.4 * row as f64 + random(80) as f64 / 100.0;
+            let (number, net) = NETS[random(5) as usize];
+            let uuid = format!("ffffffff-0000-4000-8000-{:012}", found.len());
+            let (args, item) = if random(2) == 0 {
+                (
+                    vec![
+                        "--via".to_string(),
+                        format!("{x:.2},{y:.2}"),
+                        "--diameter".into(),
+                        "0.5".into(),
+                        "--drill".into(),
+                        "0.25".into(),
+                    ],
+                    format!("(via (at {x:.2} {y:.2}) (size 0.5) (drill 0.25) (layers \"F.Cu\" \"B.Cu\")"),
+                )
+            } else {
+                let layer = LAYERS[random(4) as usize];
+                let end = x + 0.8;
+                (
+                    vec![
+                        "--track".to_string(),
+                        format!("{x:.2},{y:.2}"),
+                        "--track".into(),
+                        format!("{end:.2},{y:.2}"),
+                        "--layer".into(),
+                        layer.into(),
+                        "--width".into(),
+                        "0.2".into(),
+                    ],
+                    format!("(segment (start {x:.2} {y:.2}) (end {end:.2} {y:.2}) (width 0.2) (layer \"{layer}\")"),
+                )
+            };
+            found.push(Try {
+                board_line: format!("\t{item} (net {number}) (uuid \"{uuid}\"))\n"),
+                uuid,
+                net,
+                args,
+            });
+        }
+    }
+    found
+}
+
+#[test]
+#[ignore = "needs kicad-cli"]
+fn geometry_check_agrees_with_drc_on_new_copper() {
+    let project = Project::new("check");
+    let tries = tries();
+    let answers: Vec<Value> = tries
+        .iter()
+        .map(|candidate| {
+            let mut args = vec!["geometry", "check", "--net", candidate.net];
+            args.extend(candidate.args.iter().map(String::as_str));
+            project.json(&args)
+        })
+        .collect();
+
+    let board = project.path("board.kicad_pcb");
+    let mut text = std::fs::read_to_string(&board).unwrap();
+    text.truncate(text.trim_end().len() - 1);
+    text.extend(tries.iter().map(|candidate| candidate.board_line.as_str()));
+    text.push_str(")\n");
+    write(&board, &text);
+    let report = project.drc();
+    // Loose ends say nothing about whether the copper may be there.
+    const LOOSE: [&str; 5] = [
+        "track_dangling",
+        "via_dangling",
+        "silk_overlap",
+        "silk_over_copper",
+        "track_not_centered_on_via",
+    ];
+    let mut refused: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+    for violation in report["violations"].as_array().unwrap() {
+        let kind = violation["type"].as_str().unwrap();
+        if LOOSE.contains(&kind) {
+            continue;
+        }
+        for item in violation["items"].as_array().unwrap() {
+            refused
+                .entry(item["uuid"].as_str().unwrap())
+                .or_default()
+                .insert(kind);
+        }
+    }
+
+    let mut allowed = 0;
+    let mut unseen_by_kicad = 0;
+    let mut wrong = Vec::new();
+    for (candidate, answer) in tries.iter().zip(&answers) {
+        let ok = answer["ok"].as_bool().unwrap();
+        let kicad = refused.get(candidate.uuid.as_str());
+        allowed += usize::from(ok);
+        if ok == kicad.is_none() {
+            continue;
+        }
+        // Two things KiCad says nothing about, both with a gap of 0 here:
+        // copper laid on that of another net takes over its net when the board
+        // is loaded, and copper that lies wholly off the board.
+        let unseen = answer["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|violation| {
+                (violation["rule"] == "clearance" || violation["rule"] == "board-edge")
+                    && violation["gapMm"] == 0.0
+            });
+        if !ok && unseen {
+            unseen_by_kicad += 1;
+        } else {
+            wrong.push(format!("{:?} KiCad: {kicad:?} {answer}", candidate.args));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Both answers have to come up, or the comparison proves nothing.
+    assert!(allowed > 20 && allowed < tries.len() - 20, "{allowed}");
+    assert!(unseen_by_kicad < tries.len() / 10, "{unseen_by_kicad}");
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+}

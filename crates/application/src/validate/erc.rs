@@ -69,7 +69,7 @@ pub(crate) fn report_line(file_name: &str, report: &Report) -> Line {
         .collect();
     shown.sort_by_key(|item| rank(item.severity));
     let excluded = report.violations.len() - shown.len();
-    let mut details = Vec::new();
+    let mut notes = Vec::new();
     if shown.len() > DETAIL_CAP {
         let mut counts: BTreeMap<(u8, &str), usize> = BTreeMap::new();
         let mut turns: Vec<(u8, usize, &Violation)> = Vec::new();
@@ -89,17 +89,19 @@ pub(crate) fn report_line(file_name: &str, report: &Report) -> Line {
                 format!("{count} {word} {kind}")
             })
             .collect();
-        details.push(format!("in all: {}", counted.join(", ")));
-    }
-    for item in shown.iter().take(DETAIL_CAP) {
-        details.push(violation_text(item));
-    }
-    if shown.len() > DETAIL_CAP {
-        details.push(format!("{} more", shown.len() - DETAIL_CAP));
+        notes.push(format!("in all: {}", counted.join(", ")));
     }
     if excluded > 0 {
-        details.push(format!("{excluded} excluded in KiCad"));
+        notes.push(format!("{excluded} excluded in KiCad"));
     }
+    let details = shown.iter().map(|item| violation_text(item)).collect();
+    let severities = shown
+        .iter()
+        .map(|item| match item.severity {
+            Severity::Error => crate::ports::TestStatus::Failed,
+            _ => crate::ports::TestStatus::Warning,
+        })
+        .collect();
     Line {
         name: file_name.to_string(),
         subtest: false,
@@ -110,7 +112,10 @@ pub(crate) fn report_line(file_name: &str, report: &Report) -> Line {
         } else {
             crate::ports::TestStatus::Warning
         },
+        notes,
         details,
+        severities,
+        cap: Some(DETAIL_CAP),
         assertions: 1 + report.violations.len(),
     }
 }
@@ -170,11 +175,12 @@ mod tests {
         violations.push(violation(Severity::Error, "unconnected_items"));
         let line = report_line("drc", &Report::new(violations));
         assert_eq!(
-            line.details[0],
+            line.notes[0],
             "in all: 40 error items_not_allowed, 1 error unconnected_items"
         );
-        assert!(line.details[2].starts_with("error unconnected_items"));
-        assert_eq!(line.details.last().unwrap(), "16 more");
+        assert!(line.details[1].starts_with("error unconnected_items"));
+        assert_eq!(line.printed().last().unwrap(), "16 more");
+        assert_eq!(line.details.len(), 41);
     }
 
     #[test]
@@ -191,6 +197,6 @@ mod tests {
             "error unconnected_items: Missing connection between items\n    Pad 1 of R1 on F.Cu at 10.00,20.50"
         );
         assert!(line.details[1].starts_with("warning silk_overlap"));
-        assert_eq!(line.details[2], "1 excluded in KiCad");
+        assert_eq!(line.notes, ["1 excluded in KiCad"]);
     }
 }

@@ -8,7 +8,7 @@
 CARGO ?= cargo
 PREFIX ?= $(HOME)/.local
 
-.PHONY: all build test install
+.PHONY: all build test test-kicad install
 
 all: build
 
@@ -17,6 +17,12 @@ build:
 
 test:
 	$(CARGO) test --workspace --lib --bins
+
+# Compares pcbcraft with the installed kicad-cli 10. CI has none, so run it
+# after changing anything that reads boards, nets, or KiCad reports.
+test-kicad:
+	$(CARGO) test -p pcbcraft --bins --test against_kicad --test fixture_board -- --ignored
+	$(CARGO) test -p pcbcraft-kicad --lib installed_kicad -- --ignored
 
 install:
 	$(CARGO) build --release -p pcbcraft

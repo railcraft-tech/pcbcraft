@@ -13,8 +13,8 @@ use pcbcraft_domain::geometry::{
 };
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 
-/// Longest side of the picture in pixels.
-const MAX_SIDE: f64 = 4096.0;
+/// Longest side of a saved picture in pixels.
+pub const MAX_SIDE: u32 = 4096;
 /// Small windows are enlarged up to this density.
 const MAX_PIXELS_PER_MM: f64 = 200.0;
 /// The picture shows this much of the board around the window on each side.
@@ -38,11 +38,12 @@ pub fn geometry_png(
     window: Window,
     detailed: bool,
     precision: f64,
+    max_side: u32,
 ) -> Result<(Vec<u8>, PixelFrame)> {
     if detailed && !(precision > 0.0 && precision.is_finite()) {
         bail!("detailed precision must be a positive number of millimetres");
     }
-    let frame = frame(window);
+    let frame = frame(window, max_side);
     Ok((draw(shapes, &frame, detailed, precision)?, frame))
 }
 
@@ -123,8 +124,13 @@ fn new_pixmap(frame: &PixelFrame) -> Result<Pixmap> {
         .ok_or_else(|| anyhow::anyhow!("cannot allocate a {}x{} image", frame.width, frame.height))
 }
 
-fn frame(window: Window) -> PixelFrame {
-    PixelFrame::fit(window, PICTURE_MARGIN_MM, MAX_SIDE, MAX_PIXELS_PER_MM)
+fn frame(window: Window, max_side: u32) -> PixelFrame {
+    PixelFrame::fit(
+        window,
+        PICTURE_MARGIN_MM,
+        f64::from(max_side),
+        MAX_PIXELS_PER_MM,
+    )
 }
 
 /// Paint order of filled layers, back of the board first.
@@ -537,7 +543,7 @@ mod tests {
     /// The real frame enlarges small windows to 200 px/mm, which is slow to
     /// test in a debug build; 20 px/mm shows the same things.
     fn test_frame(window: Window) -> PixelFrame {
-        let real = frame(window);
+        let real = frame(window, MAX_SIDE);
         let scale = 20.0;
         PixelFrame {
             px_per_mm: scale,
@@ -581,7 +587,7 @@ mod tests {
         let bytes = draw(&shapes, &test_frame(window), false, 0.01).unwrap();
         let (width, height, pixels) = decode(&bytes);
         assert!(width > 10 && height > 10);
-        let real = frame(window);
+        let real = frame(window, MAX_SIDE);
         assert!(real.width <= 4096 && real.height <= 4096);
         assert_eq!(real.width.max(real.height), 4096);
         let frame = test_frame(window);
@@ -657,9 +663,9 @@ mod tests {
         };
         drill.clearance = drill.occupied.clone();
         let window = window(-0.5, 0.5);
-        let (bytes, frame) = geometry_png(&[&drill], window, false, 0.01).unwrap();
+        let (bytes, frame) = geometry_png(&[&drill], window, false, 0.01, MAX_SIDE).unwrap();
         let (width, _, pixels) = decode(&bytes);
-        assert_eq!(frame, super::frame(window));
+        assert_eq!(frame, super::frame(window, MAX_SIDE));
         assert_eq!(
             frame.px_per_mm, MAX_PIXELS_PER_MM,
             "a small window is enlarged"
@@ -683,12 +689,15 @@ mod tests {
         let (width, _, pixels) = decode(&detailed);
         assert!(pixel_at(&pixels, width, &picture, corner)[0] < 60);
         // A fine step on a 2 mm circle would otherwise be a solid band of dots.
-        let around = frame(Window {
-            x_min: 0.0,
-            x_max: 100.0,
-            y_min: 0.0,
-            y_max: 10.0,
-        });
+        let around = frame(
+            Window {
+                x_min: 0.0,
+                x_max: 100.0,
+                y_min: 0.0,
+                y_max: 10.0,
+            },
+            MAX_SIDE,
+        );
         let samples = sample_outline(&circle().occupied, 0.0001);
         let drawn = push_samples(&mut PathBuilder::new(), &around, &samples);
         let circumference_px = std::f64::consts::TAU * 2.0 * around.px_per_mm;

@@ -366,3 +366,13 @@ The DFM rule bodies, the CPL and BOM export, and the net-class resolution were r
 - `check` and `find-free` do not read `.kicad_dru` rules. Their reply says when a project has some.
 
 **Not covered:** the physics of the EMC checks, the EasyEDA converter, part downloads, and F4 to F7. By decision, position corrections live only in `corrections.yaml`.
+
+### Fourth pass: F4, F5, and a standing comparison with KiCad (2026-12-22)
+
+593 tests passed, 11 ignored. Ten of the ignored ones run `kicad-cli` and pass with `make test-kicad`; the other only prints a sample report. Clippy: 0 warnings.
+
+- **`make test-kicad`** compares pcbcraft with the installed `kicad-cli` on a synthetic board, `crates/cli/tests/fixtures/crosscheck`: pins and net classes, the BOM and positions, `board unrouted`, ERC, and `geometry check` on 165 places. It is not part of CI, which has no KiCad. One of the 165 is a track wholly off the board: `check` refuses it and KiCad's DRC says nothing.
+- **F5:** `tests run` and `tests single-run` take `--save-baseline` and `--baseline`. On a dense board with 2587 DFM findings a second run reports 0 new and exits 0.
+- **F4:** `--labels`, `--grid`, and `--highlight` on `geometry dump` and `export 2d`. Over MCP each picture comes with its scale and the millimetres it spans. With both faces in view, labels of parts opposite each other overlap.
+
+**Still open:** F6 and F7, and the parts listed as not covered above.

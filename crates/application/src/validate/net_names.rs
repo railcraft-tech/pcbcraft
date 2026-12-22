@@ -65,6 +65,7 @@ fn lines(file_name: &str, nets: &[CopperNet]) -> Vec<Line> {
             status: TestStatus::Passed,
             details: vec!["no nets".into()],
             assertions: 1,
+            ..Line::default()
         }];
     }
     nets.into_iter()
@@ -84,6 +85,7 @@ fn lines(file_name: &str, nets: &[CopperNet]) -> Vec<Line> {
                     vec![pins]
                 },
                 assertions: 1,
+                ..Line::default()
             }
         })
         .collect()

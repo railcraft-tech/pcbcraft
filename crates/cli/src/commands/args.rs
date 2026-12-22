@@ -222,6 +222,19 @@ pub struct TwoDArgs {
     #[arg(long, value_parser = super::marks::mark_json)]
     #[serde(default)]
     pub mark: Vec<serde_json::Value>,
+    /// Name every part on the picture.
+    #[arg(long)]
+    #[serde(default)]
+    pub labels: bool,
+    /// Draw a grid with this many millimetres between lines, numbered along
+    /// the top and left edge.
+    #[arg(long, value_name = "MM")]
+    #[serde(default)]
+    pub grid: Option<f64>,
+    /// Comma-separated nets drawn in blue over the faded picture.
+    #[arg(long, value_delimiter = ',')]
+    #[serde(default)]
+    pub highlight: Vec<String>,
     #[arg(short, long)]
     #[serde(default)]
     pub output: Option<PathBuf>,
@@ -237,6 +250,9 @@ impl Default for TwoDArgs {
             around_space: None,
             width: default_width(),
             mark: Vec::new(),
+            labels: false,
+            grid: None,
+            highlight: Vec::new(),
             output: None,
         }
     }
@@ -256,6 +272,13 @@ pub struct RunArgs {
     /// Write a JUnit XML report to this path. The console output stays.
     #[arg(long)]
     pub junit_xml: Option<PathBuf>,
+    /// Report only what is not in this baseline file. Known failures do not
+    /// fail the run.
+    #[arg(long, value_name = "FILE")]
+    pub baseline: Option<PathBuf>,
+    /// Save the findings of this run as a baseline.
+    #[arg(long, value_name = "FILE")]
+    pub save_baseline: Option<PathBuf>,
 }
 
 #[derive(Debug, Args, Deserialize, Default)]
@@ -291,6 +314,15 @@ pub struct SingleRunArgs {
     #[arg(skip)]
     #[serde(skip)]
     pub stdin_json: Option<String>,
+    /// Report only what is not in this baseline file. Known failures do not
+    /// fail the run.
+    #[arg(long, value_name = "FILE")]
+    #[serde(default)]
+    pub baseline: Option<PathBuf>,
+    /// Save the findings of this run as a baseline.
+    #[arg(long, value_name = "FILE")]
+    #[serde(default)]
+    pub save_baseline: Option<PathBuf>,
 }
 
 pub fn known_type_names() -> PossibleValuesParser {

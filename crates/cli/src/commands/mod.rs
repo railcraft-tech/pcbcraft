@@ -238,6 +238,9 @@ fn registry() -> Vec<Tool> {
                     "around_space": {"type": "string", "description": "Extra space around the symbol. Defaults to 5mm. Requires symbol."},
                     "width": {"type": "integer", "description": "Square image side in pixels. Defaults to 1024."},
                     "mark": marks_property(),
+                    "labels": {"type": "boolean", "description": "Name every part on the picture."},
+                    "grid": {"type": "number", "description": "Draw a grid with this many millimetres between lines, numbered along the top and left edge. Use it to read positions off the picture."},
+                    "highlight": {"type": "array", "items": {"type": "string"}, "description": "Nets drawn in blue over the faded picture, for example [\"/USB_P\"]."},
                     "output": {"type": "string", "description": "Output file. inline returns the PNG in the response as an image."}
                 }),
                 &[],
@@ -253,7 +256,9 @@ fn registry() -> Vec<Tool> {
                     "directory": {"type": "string", "description": "Directory of JSON files. Defaults to tests/pcbcraft."},
                     "name": {"type": "string", "description": "One test file, without an extension. This is not a subtest."},
                     "group": {"type": "string", "description": "Run the files named under tests.groups in pcbcraft.yaml. Not together with name."},
-                    "junit_xml": {"type": "string", "description": "Write a JUnit XML report to this path. Relative to cwd. The console output stays."}
+                    "junit_xml": {"type": "string", "description": "Write a JUnit XML report to this path. Relative to cwd. The console output stays."},
+                    "baseline": {"type": "string", "description": "Report only findings that are not in this baseline file, relative to cwd, and count the new, known, and gone ones. Known failures do not fail the run. Use it after an edit to see what the edit broke."},
+                    "save_baseline": {"type": "string", "description": "Save the findings of this run to this file, relative to cwd, for a later baseline. Test types that did not run keep their entries."}
                 }),
                 &[],
             ),
@@ -295,7 +300,9 @@ fn registry() -> Vec<Tool> {
                         "type": "object",
                         "description": "Test spec. The same object a test file stores under spec. project is relative to cwd.",
                         "additionalProperties": true
-                    }
+                    },
+                    "baseline": {"type": "string", "description": "Report only findings that are not in this baseline file, relative to cwd, and count the new, known, and gone ones. Known failures do not fail the run. Use it after an edit to see what the edit broke."},
+                    "save_baseline": {"type": "string", "description": "Save the findings of this run to this file, relative to cwd, for a later baseline. Test types that did not run keep their entries."}
                 }),
                 &["type_name", "spec"],
             ),
@@ -433,6 +440,9 @@ fn registry() -> Vec<Tool> {
                     "net": {"type": "array", "items": {"type": "string"}, "description": "Nets to keep, for example [\"GND\"]. The board outline is always kept. Omit it to keep every net."},
                     "format": format_property(DUMP_FORMATS, "json or png. Defaults to json."),
                     "mark": marks_property(),
+                    "labels": {"type": "boolean", "description": "Name every part on the picture. Needs format png."},
+                    "grid": {"type": "number", "description": "Draw a grid with this many millimetres between lines, numbered along the top and left edge. Use it to read positions off the picture. Needs format png."},
+                    "highlight": {"type": "array", "items": {"type": "string"}, "description": "Nets drawn in blue over the faded picture, for example [\"/USB_P\"]. Needs format png."},
                     "output": {"type": "string", "description": "JSON defaults to stdout. PNG defaults to pcb-geometry.png. inline returns the file in the response: a PNG as an image."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."},
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."}

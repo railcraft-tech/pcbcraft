@@ -920,6 +920,7 @@ fn failed(name: &str, detail: &str) -> Line {
         status: crate::ports::TestStatus::Failed,
         details: vec![detail.to_string()],
         assertions: 1,
+        ..Line::default()
     }
 }
 
@@ -930,6 +931,7 @@ fn skipped(name: &str, detail: &str) -> Line {
         status: crate::ports::TestStatus::Skipped,
         details: vec![detail.to_string()],
         assertions: 1,
+        ..Line::default()
     }
 }
 

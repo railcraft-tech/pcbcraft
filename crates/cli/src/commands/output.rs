@@ -58,7 +58,12 @@ impl CommandOutput {
             } if frontend == Frontend::Mcp => self.attach(*artifact, scripted),
             Product::File { artifact, target } => match write_file(&artifact, &target) {
                 Ok(Written::Stdout(text)) => self.print(&text),
-                Ok(Written::Path(path)) => self.stderr.push_str(&wrote(&path)),
+                Ok(Written::Path(path)) => {
+                    self.stderr.push_str(&wrote(&path));
+                    if let (Some(frame), Frontend::Mcp) = (&artifact.frame, frontend) {
+                        self.stderr.push_str(&format!("{}\n", frame.describe()));
+                    }
+                }
                 Err(err) => self.fail(&format!("{err:#}")),
             },
         }
@@ -83,10 +88,25 @@ impl CommandOutput {
     fn attach(&mut self, artifact: Artifact, scripted: bool) {
         if artifact.media == MediaType::Png {
             match pcbcraft_render::shrink_png(&artifact.bytes, EMITTED_IMAGE_SIDE) {
-                Ok((bytes, _)) => self.images.push(Artifact {
-                    bytes: bytes.into(),
-                    ..artifact
-                }),
+                Ok((bytes, _)) => {
+                    // A model sees pixels; the frame turns them into positions.
+                    let frame =
+                        artifact
+                            .frame
+                            .map(|frame| match pcbcraft_render::png_size(&bytes) {
+                                Ok((width, height)) => frame.resized(width, height),
+                                Err(_) => frame,
+                            });
+                    if let Some(frame) = &frame {
+                        self.stderr
+                            .push_str(&format!("{}: {}\n", artifact.name, frame.describe()));
+                    }
+                    self.images.push(Artifact {
+                        bytes: bytes.into(),
+                        frame,
+                        ..artifact
+                    });
+                }
                 Err(err) => self.fail(&format!("{}: {err:#}", artifact.name)),
             }
             let total: usize = self.images.iter().map(|image| image.bytes.len()).sum();

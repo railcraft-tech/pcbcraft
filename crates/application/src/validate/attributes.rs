@@ -49,6 +49,7 @@ fn lines(file_name: &str, components: &[Component]) -> Vec<Line> {
                 status: crate::ports::TestStatus::Failed,
                 details: problems,
                 assertions: 1,
+                ..Line::default()
             }
         });
     }
@@ -59,6 +60,7 @@ fn lines(file_name: &str, components: &[Component]) -> Vec<Line> {
             status: crate::ports::TestStatus::Passed,
             details: vec!["no mounting holes or fiducials".into()],
             assertions: 1,
+            ..Line::default()
         }];
     }
     found

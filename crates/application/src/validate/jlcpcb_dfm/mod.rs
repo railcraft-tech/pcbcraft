@@ -21,7 +21,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::scheduler::TestContext;
-use super::validator::{cap_details, spec_schema, worse, Job, Line, ValidatorInterface};
+use super::validator::{spec_schema, worse, Job, Line, ValidatorInterface};
 use crate::ports::TestStatus;
 
 use copper::{clearance_line, Copper, Hit};
@@ -409,24 +409,25 @@ fn line_from_sites(name: &str, mut sites: Vec<Site>) -> Line {
     let status = sites.iter().fold(TestStatus::Passed, |status, site| {
         worse(status, site.status)
     });
-    let mut details: Vec<String> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
     for site in sites.iter().filter(|site| site.status == status) {
         if let Some(note) = site.band.note(status) {
-            if !details.contains(&note) {
-                details.push(note);
+            if !notes.contains(&note) {
+                notes.push(note);
             }
         }
     }
     let assertions = 1 + sites.len();
-    details.extend(cap_details(
-        sites.into_iter().map(|site| site.label).collect(),
-        DETAIL_CAP,
-    ));
+    let severities = sites.iter().map(|site| site.status).collect();
+    let details = sites.into_iter().map(|site| site.label).collect();
     Line {
         name: name.into(),
         subtest: true,
         status,
+        notes,
         details,
+        severities,
+        cap: Some(DETAIL_CAP),
         assertions,
     }
 }

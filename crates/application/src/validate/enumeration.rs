@@ -64,6 +64,7 @@ fn lines(file_name: &str, symbols: &[SchematicSymbol]) -> Vec<Line> {
             status: TestStatus::Passed,
             details: vec![count_detail(symbols.len())],
             assertions: 1,
+            ..Line::default()
         }];
     }
     missing
@@ -74,6 +75,7 @@ fn lines(file_name: &str, symbols: &[SchematicSymbol]) -> Vec<Line> {
             status: TestStatus::Failed,
             details: path_detail(symbol),
             assertions: 1,
+            ..Line::default()
         })
         .collect()
 }

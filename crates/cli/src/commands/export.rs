@@ -3,7 +3,7 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_application::export::{correct_position, jlcpcb_bom, mechanical_page};
-use pcbcraft_application::geometry::symbol_view;
+use pcbcraft_application::geometry::{symbol_view, Guides};
 use pcbcraft_application::ports::{BoardSource, Fabrication, RotationDb};
 use pcbcraft_domain::drawing::Side;
 use pcbcraft_domain::geometry::{
@@ -249,6 +249,11 @@ fn two_d_result(cwd: &Path, args: &TwoDArgs) -> Result<Outcome> {
     let board = project.board.as_ref().context("no board")?;
     require_file(board, "board")?;
     let marks = super::marks::parse(&args.mark)?;
+    let guides = Guides {
+        labels: args.labels,
+        grid: args.grid,
+        highlight: args.highlight.clone(),
+    };
     let requested = Face::parse(&args.side)
         .with_context(|| format!("--side must be front or back, not '{}'", args.side))?;
     // Framing needs only outlines, not clearance rules, so a lone .kicad_pcb
@@ -290,7 +295,16 @@ fn two_d_result(cwd: &Path, args: &TwoDArgs) -> Result<Outcome> {
     let bytes = fs::read(&temp)?;
     let (width, height) = png_size(&bytes)?;
     let frame = camera.pixels(board_window, args.width, width, height, face == Face::Back);
-    let bytes = super::marks::paint(bytes, &frame, &marks)?;
+    // Only this face is in the picture.
+    let shown = match face {
+        Face::Front => ["F.Cu".to_string()],
+        Face::Back => ["B.Cu".to_string()],
+    };
+    let mut all = guides
+        .marks(&geometry, &frame, Some(&shown))
+        .map_err(|err| anyhow::anyhow!("{err}"))?;
+    all.extend(marks);
+    let bytes = super::marks::paint(bytes, &frame, &all)?;
     let target = Target::of(cwd, args.output.as_deref(), &name);
     Ok(Outcome::image(name, bytes, frame, target))
 }

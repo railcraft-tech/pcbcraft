@@ -38,7 +38,11 @@ A name that matches nothing (a net, a footprint reference, a layer, a test, a te
 
 `script_api` documents what a script can use. Without `object` it returns the index. With `object` it returns that page and its signatures: an allowlist name such as `Image` or `tools`, or a tool name such as `export_2d`. `format: "json"` returns the allowlist as data. The pages are [docs/user-guide/scripting-api](user-guide/scripting-api/README.md).
 
+`tests_run` and `tests_single_run` take `save_baseline` and `baseline`, a file relative to `cwd`: save the findings before an edit, then run with `baseline` after it to get only the new ones. See [Tests](user-guide/tests.md#what-did-my-edit-break).
+
 `output: "inline"` returns a file in the response instead of writing it: a PNG from `export_2d` or `geometry_dump` comes back as an image you can see, and a CSV or JSON file as text. `./inline` is a file named inline.
+
+A picture comes with a line that says which millimetres it shows. `labels: true` names the parts on it, `grid: 1` draws numbered millimetre lines, and `highlight: ["/USB_P"]` picks out nets.
 
 `export_2d` and `geometry_dump` with `format: "png"` take `mark`, a list of marks drawn on the picture in board millimetres, such as `{"kind": "arrow", "from": [10, 20], "to": [15, 20], "color": "cyan"}`. `script_api` with `object: "Mark"` documents them. `geometry_dump` takes `net`, a list of nets to keep; a net or layer the board does not have is an error. `net_dump` takes `format: "json"` for the pins, the joins, and `unjoined`, the pins no track or via reaches. `output: "inline"` on a PDF or zip is an error: pass a path.
 

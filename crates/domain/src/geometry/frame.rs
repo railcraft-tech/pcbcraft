@@ -51,6 +51,40 @@ impl PixelFrame {
         }
     }
 
+    /// The frame of the same picture resized to `width` × `height`.
+    pub fn resized(&self, width: u32, height: u32) -> Self {
+        Self {
+            px_per_mm: self.px_per_mm * f64::from(width) / f64::from(self.width.max(1)),
+            width,
+            height,
+            ..*self
+        }
+    }
+
+    /// The board window the picture shows.
+    pub fn window(&self) -> Window {
+        Window {
+            x_min: self.origin.x,
+            x_max: self.origin.x + f64::from(self.width) / self.px_per_mm,
+            y_min: self.origin.y,
+            y_max: self.origin.y + f64::from(self.height) / self.px_per_mm,
+        }
+    }
+
+    /// How to read positions off the picture, for someone who only sees it.
+    pub fn describe(&self) -> String {
+        let window = self.window();
+        let (left, right, note) = if self.mirror_x {
+            (window.x_max, window.x_min, ", seen from the back")
+        } else {
+            (window.x_min, window.x_max, "")
+        };
+        format!(
+            "{}×{} px, {:.2} px/mm; x {left:.2} to {right:.2} mm from left to right{note}, y {:.2} to {:.2} mm from top to bottom",
+            self.width, self.height, self.px_per_mm, window.y_min, window.y_max
+        )
+    }
+
     /// The pixel position of a board point. Points off the image give positions outside it.
     pub fn to_px(&self, point: Point) -> (f64, f64) {
         let x = (point.x - self.origin.x) * self.px_per_mm;
@@ -212,5 +246,33 @@ mod tests {
         assert_eq!(front.to_px(Point::new(0.0, 2.0)), (0.0, 20.0));
         assert_eq!(back.to_px(Point::new(0.0, 2.0)), (100.0, 20.0));
         assert_eq!(back.to_px(Point::new(10.0, 2.0)), (0.0, 20.0));
+    }
+}
+
+#[cfg(test)]
+mod description_tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_says_what_it_shows_also_after_a_resize_and_from_the_back() {
+        let window = Window {
+            x_min: 10.0,
+            x_max: 28.0,
+            y_min: 5.0,
+            y_max: 13.0,
+        };
+        let frame = PixelFrame::fit(window, 1.0, 2000.0, 1000.0);
+        assert_eq!(
+            frame.describe(),
+            "2000×1000 px, 100.00 px/mm; x 9.00 to 29.00 mm from left to right, y 4.00 to 14.00 mm from top to bottom"
+        );
+        let back = PixelFrame {
+            mirror_x: true,
+            ..frame.resized(1000, 500)
+        };
+        assert_eq!(
+            back.describe(),
+            "1000×500 px, 50.00 px/mm; x 29.00 to 9.00 mm from left to right, seen from the back, y 4.00 to 14.00 mm from top to bottom"
+        );
     }
 }

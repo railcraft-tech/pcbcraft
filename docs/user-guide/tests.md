@@ -80,3 +80,16 @@ tests:
 ```
 
 `tests.groups` selects files for `pcbcraft tests run --group`. The key is the group name. Each entry is a test file without `.json`, the same name `--name` takes. `supplier` is the supplier stock check. `quick` is the local checks other than ERC, DRC, and that stock check, so `availability-test` is not in `quick`. `--group` and `--name` are not used together. An unknown group, an empty group, or a missing file stops the run with exit code 2 before any check starts.
+
+## What did my edit break?
+
+A board under way has findings nobody will fix today, and a new one hides among them. Save them once, then compare:
+
+```text
+pcbcraft tests run --save-baseline baseline.json
+pcbcraft tests run --baseline baseline.json
+```
+
+The second run prints only findings that are not in the file, and ends with `Baseline: 2 new, 345 known, 1 gone`. Known failures do not fail the run: its exit code is 1 only when something new fails. All findings are compared, also those past the 25 a line prints. A finding is known by its text, so one whose position or measured value changed counts as new.
+
+Both options work together: compare with the old file, then replace it. A baseline keeps the entries of test types that did not run. `tests single-run` takes both options too, and so do the MCP tools, as `baseline` and `save_baseline`.

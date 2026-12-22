@@ -12,8 +12,31 @@ pub struct Line {
     pub name: String,
     pub subtest: bool,
     pub status: TestStatus,
+    /// Printed above the findings, such as the limit they are measured against.
+    pub notes: Vec<String>,
+    /// Every finding, worst first. Printing keeps the first `cap`; a baseline
+    /// compares them all, so nothing is left out here.
     pub details: Vec<String>,
+    /// The status of each finding. Empty when they all have the line's status.
+    pub severities: Vec<TestStatus>,
+    /// Findings printed; the rest are counted. `None` prints all of them.
+    pub cap: Option<usize>,
     pub assertions: usize,
+}
+
+impl Default for Line {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            subtest: true,
+            status: TestStatus::Passed,
+            notes: Vec::new(),
+            details: Vec::new(),
+            severities: Vec::new(),
+            cap: None,
+            assertions: 1,
+        }
+    }
 }
 
 /// The more severe of two statuses: Failed beats Warning beats Passed.
@@ -28,6 +51,22 @@ pub fn worse(left: TestStatus, right: TestStatus) -> TestStatus {
 }
 
 impl Line {
+    /// The status of the finding at `index` in `details`.
+    pub fn severity(&self, index: usize) -> TestStatus {
+        self.severities.get(index).copied().unwrap_or(self.status)
+    }
+
+    /// What is printed: the notes, the findings up to the cap, and a count of the rest.
+    pub fn printed(&self) -> Vec<String> {
+        let mut lines = self.notes.clone();
+        let cap = self.cap.unwrap_or(usize::MAX);
+        lines.extend(self.details.iter().take(cap).cloned());
+        if self.details.len() > cap {
+            lines.push(format!("{} more", self.details.len() - cap));
+        }
+        lines
+    }
+
     /// A passing subtest with optional detail lines.
     pub fn passed(name: &str, details: Vec<String>) -> Self {
         Self {
@@ -36,6 +75,7 @@ impl Line {
             status: TestStatus::Passed,
             details,
             assertions: 1,
+            ..Line::default()
         }
     }
 
@@ -50,46 +90,37 @@ impl Line {
         let assertions = 1 + findings.len();
         findings.sort_by_key(|(status, _)| severity_rank(*status));
         let failed = status == TestStatus::Failed;
-        let details = cap_details(
-            findings
-                .into_iter()
-                .map(|(status, text)| {
-                    if failed && status == TestStatus::Warning {
-                        format!("warning: {text}")
-                    } else {
-                        text
-                    }
-                })
-                .collect(),
-            cap,
-        );
+        let severities = findings.iter().map(|(status, _)| *status).collect();
+        let details = findings
+            .into_iter()
+            .map(|(status, text)| {
+                if failed && status == TestStatus::Warning {
+                    format!("warning: {text}")
+                } else {
+                    text
+                }
+            })
+            .collect();
         Self {
             name: name.into(),
             subtest: true,
             status,
             details,
+            severities,
+            cap: Some(cap),
             assertions,
+            ..Line::default()
         }
     }
 }
 
-fn severity_rank(status: TestStatus) -> u8 {
+pub(super) fn severity_rank(status: TestStatus) -> u8 {
     match status {
         TestStatus::Failed => 0,
         TestStatus::Warning => 1,
         TestStatus::Passed => 2,
         TestStatus::Skipped => 3,
     }
-}
-
-/// Keeps the first `cap` details and appends "N more" for the rest.
-pub fn cap_details(mut details: Vec<String>, cap: usize) -> Vec<String> {
-    if details.len() > cap {
-        let extra = details.len() - cap;
-        details.truncate(cap);
-        details.push(format!("{extra} more"));
-    }
-    details
 }
 
 /// The deferred work of one [`Job`].
@@ -212,8 +243,11 @@ mod tests {
         findings.push((TestStatus::Failed, "clock via far from ground".into()));
         let line = Line::from_findings("return-path", findings, 3);
         assert_eq!(line.status, TestStatus::Failed);
-        assert_eq!(line.details[0], "clock via far from ground");
-        assert_eq!(line.details[1], "warning: via 0 far from ground");
-        assert_eq!(line.details.last().unwrap(), "3 more");
+        let printed = line.printed();
+        assert_eq!(printed[0], "clock via far from ground");
+        assert_eq!(printed[1], "warning: via 0 far from ground");
+        assert_eq!(printed.last().unwrap(), "3 more");
+        assert_eq!(line.details.len(), 6);
+        assert_eq!(line.severity(1), TestStatus::Warning);
     }
 }

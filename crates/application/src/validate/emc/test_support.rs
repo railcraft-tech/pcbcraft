@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use pcbcraft_domain::geometry::{
-    rectangle, BoardGeometry, ClearanceClass, Outline, PadForm, Point, Shape, Source,
+    rectangle, BoardFacts, BoardGeometry, ClearanceClass, Dielectric, Outline, PadForm, Point,
+    Shape, Source,
 };
 use serde_json::{json, Value};
 
@@ -23,7 +24,25 @@ pub fn spec_with(check: &str, settings: Value) -> Value {
 }
 
 pub fn run(board: &BoardGeometry, spec: &Value) -> Vec<Line> {
-    evaluate(board, &HashMap::new(), spec).unwrap()
+    run_with_facts(board, &BoardFacts::default(), spec)
+}
+
+pub fn run_with_facts(board: &BoardGeometry, facts: &BoardFacts, spec: &Value) -> Vec<Line> {
+    evaluate(board, facts, &HashMap::new(), spec).unwrap()
+}
+
+/// A stackup with these dielectric heights, top to bottom, and εr 4.
+pub fn stackup(heights: &[f64]) -> BoardFacts {
+    BoardFacts {
+        dielectrics: heights
+            .iter()
+            .map(|height| Dielectric {
+                thickness_mm: *height,
+                epsilon_r: Some(4.0),
+            })
+            .collect(),
+        ..BoardFacts::default()
+    }
 }
 
 pub fn run_with_values(board: &BoardGeometry, values: &[(&str, &str)], spec: &Value) -> Vec<Line> {
@@ -31,7 +50,7 @@ pub fn run_with_values(board: &BoardGeometry, values: &[(&str, &str)], spec: &Va
         .iter()
         .map(|(reference, value)| (reference.to_string(), value.to_string()))
         .collect();
-    evaluate(board, &values, spec).unwrap()
+    evaluate(board, &BoardFacts::default(), &values, spec).unwrap()
 }
 
 pub fn line<'a>(lines: &'a [Line], name: &str) -> &'a Line {

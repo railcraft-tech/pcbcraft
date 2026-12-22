@@ -28,7 +28,7 @@ Dependencies point inward. New code goes in the innermost crate that can hold it
 
 | Crate | Holds | Must not |
 |---|---|---|
-| `domain` | Types, rules, and parsers and writers that work on strings and values: CPL correction, drawing pages, geometry (outlines, clearance, offsetting, separation, routing, the KiCad camera in `frame.rs`), nets, parts, net classes, electrical values, test-file format, and `names::unknown`, the one message for a name that matches nothing | Do any I/O: filesystem, process, network, or clock |
+| `domain` | Types, rules, and parsers and writers that work on strings and values: CPL correction, drawing pages, geometry (outlines, clearance, offsetting, separation, routing, the KiCad camera in `frame.rs`, and what a board says beyond its shapes in `facts.rs`), nets, parts, net classes, electrical values, test-file format, and `names::unknown`, the one message for a name that matches nothing | Do any I/O: filesystem, process, network, or clock |
 | `application` | Use cases (`board`, `export`, `geometry`, `net`, `parts`, `validate`), the ports in `ports/`, and `pcbcraft.yaml` parsing in `config.rs` | Depend on an adapter. It takes adapters as `&dyn Trait` |
 | `kicad` | The `Fabrication`, `BoardSource`, `NetGraphSource`, `NetClassStore`, `ComponentStore`, `RotationDb`, and other port implementations. Reads `.kicad_*` s-expressions and runs `kicad-cli` (`KICAD_CLI` overrides the binary; a run is stopped after 10 minutes). `scratch::ScratchDir` is the per-call temporary directory every crate uses | Call supplier APIs |
 | `suppliers` | `SupplierCatalog`, `PartCards`, `EasyedaCad`, and `LiveStock` (the `PartStock` of the availability test) over HTTP. Requests retry on 429, 5xx, and transport errors | Read KiCad files |
@@ -81,6 +81,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 
 - A test type is one `ValidatorInterface`: its type name, schema, starter `scaffold`, the `pcbcraft.yaml` `groups` a new file joins, and `run`. `validator::validators()` is the one list; `known_types()`, `tests init type`, and the groups come from it, and a test checks that every scaffold passes its own schema.
 - A `Line` carries every finding (`details`, with `severities` when they differ), the `notes` above them, and the `cap` that `Line::printed` applies. Nothing is cut before that, because `validate::baseline::Comparison` compares a run with a saved one between the validator and the printer.
+- `EMCValidator` measures one `emc::model::Model`, built from the `BoardGeometry` and from the `BoardFacts` of `BoardSource::facts`: the stackup, and the zones with no copper in the file. A check takes a dielectric height from `Model::dielectric_mm`, which reads the setting, then the stackup, then guesses from the number of layers. `emc/nets.rs` judges net names and `emc/classify.rs` judges parts, so that all checks agree on what a rail, a clock, or a connector is.
 - ERC and DRC read every list of the KiCad report (`sheets[].violations`; `violations`, `unconnected_items`, `schematic_parity`) and refuse a report with none of them.
 
 ## Scripts
@@ -116,10 +117,16 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
   - the net graph cache
   - `components.sqlite3`
   - downloaded EasyEDA libraries
-- A per-process `Memo` in `kicad` keeps parsed boards, clearance rules, track layouts, and board items for repeated calls within one process. A changed board is built once, under a per-key lock, however many calls ask at the same time. A cache write that fails (read-only checkout, full disk) is ignored: the cache only saves time.
+- A per-process `Memo` in `kicad` keeps parsed boards, board facts, clearance rules, track layouts, and board items for repeated calls within one process. A changed board is built once, under a per-key lock, however many calls ask at the same time. A cache write that fails (read-only checkout, full disk) is ignored: the cache only saves time.
 - `KiCad::unconnected` answers from the last DRC of the process while the board, `.kicad_pro`, and `.kicad_dru` are unchanged. Only missing connections are kept. Every other DRC and ERC finding, and every render, can depend on symbol, footprint, or 3D model libraries, whose changes pcbcraft does not see, so those always run `kicad-cli`.
 - `kicad-cli` output and the files written beside a cache before a rename carry a per-call counter (`kicad::scratch`). Parallel MCP calls never share files, and scratch directories are removed afterwards.
 - The net graph cache stores each net's pins; the star of connections is rebuilt from them. `net dump` replaces the star of the asked net with the joins traced on the board: a track end or via joins a pad when its copper touches the pad's outline (`PadAt.outlines`), track ends on a via ring or on another track join them, and a straight track joins the pads it runs over.
+
+## Parts from suppliers
+
+- `domain::easyeda` turns an EasyEDA drawing into a `LibraryFootprint`, and `kicad::footprint_lib` writes it. An EasyEDA canvas and a KiCad footprint have the same axes: x right, y down, angles counter-clockwise. Nothing is flipped on the way. Only the y of a 3D model points up.
+- `domain::parts::lcsc_matches` decides whether a catalog part fits a query. `suppliers::lcsc` runs one search per accepted package and reads pages until enough parts fit.
+- `suppliers::http::read_body` reads every downloaded file. It unpacks gzip, which EasyEDA and LCSC send for some files whatever the request accepts.
 
 ## Skills and docs
 

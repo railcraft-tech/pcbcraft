@@ -4,7 +4,8 @@ use anyhow::{bail, Context, Result};
 use pcbcraft_application::parts::{FileBody, FileKind, ProductCard, RemoteFile};
 use pcbcraft_domain::parts::parse_quantity;
 use pcbcraft_domain::parts::{
-    lcsc_keyword, ElecParam, LcscQuery, PartRecord, ProductAttributes, Supplier, SupplierCatalog,
+    lcsc_keyword, lcsc_matches, ElecParam, LcscQuery, PartRecord, ProductAttributes, Supplier,
+    SupplierCatalog,
 };
 
 const SEARCH: &str =
@@ -27,7 +28,7 @@ impl Default for LcscCatalog {
 
 /// Rows per request; the search endpoint caps `pageSize` at 50.
 const PAGE_SIZE: u32 = 50;
-/// Pages read when a client-side package filter could empty the first page.
+/// Pages read for one keyword while the filters leave less than a page of parts.
 const MAX_PAGES: u32 = 4;
 
 type Post<'a> = dyn FnMut(&serde_json::Value) -> Result<serde_json::Value> + 'a;
@@ -76,7 +77,27 @@ fn fetch_with(part_ids: &[String], post: &mut Post) -> Result<Vec<PartRecord>> {
     Ok(records)
 }
 
+/// One search per accepted package, because the keyword names only one.
 fn search_with(
+    query: &LcscQuery,
+    in_stock: bool,
+    basic_only: bool,
+    post: &mut Post,
+) -> Result<Vec<PartRecord>> {
+    let mut found: Vec<PartRecord> = Vec::new();
+    for package in 0..query.package.len().max(1) {
+        let mut one = query.clone();
+        one.package = query.package.get(package).cloned().into_iter().collect();
+        for record in search_package(&one, in_stock, basic_only, post)? {
+            if found.iter().all(|have| have.part_id != record.part_id) {
+                found.push(record);
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn search_package(
     query: &LcscQuery,
     in_stock: bool,
     basic_only: bool,
@@ -88,23 +109,16 @@ fn search_with(
         let mut body = request_body(&keyword, in_stock, basic_only, PAGE_SIZE, None);
         body["currentPage"] = serde_json::json!(number);
         let page = parse_page(&post(&body)?)?;
-        let mut records = page.records;
-        if !query.package.is_empty() {
-            records.retain(|record| {
-                query.package.iter().any(|package| {
-                    record
-                        .package
-                        .to_ascii_lowercase()
-                        .contains(&package.to_ascii_lowercase())
-                })
-            });
-        }
-        found.extend(records);
+        found.extend(
+            page.records
+                .into_iter()
+                .filter(|record| lcsc_matches(record, query)),
+        );
         let exhausted = page.rows < PAGE_SIZE as usize
             || page
                 .total
                 .is_some_and(|total| u64::from(number * PAGE_SIZE) >= total);
-        if query.package.is_empty() || found.len() >= PAGE_SIZE as usize || exhausted {
+        if found.len() >= PAGE_SIZE as usize || exhausted {
             break;
         }
     }
@@ -240,11 +254,21 @@ fn looks_like_package(text: &str) -> bool {
 
 fn record_from(value: &serde_json::Value) -> Option<PartRecord> {
     let part_id = value.get("componentCode")?.as_str()?.to_string();
+    // Extended parts JLCPCB assembles without a loading fee, like the basic ones
+    // (Economic assembly). `basic_only` asks for both.
+    let preferred = value.get("preferredComponentFlag") == Some(&serde_json::json!(true));
     let mut parameters = Vec::new();
     if let Some(attrs) = value.get("attributes").and_then(|value| value.as_array()) {
         for attr in attrs {
-            let name = attr.get("attribute_name_en")?.as_str()?.to_string();
-            let text = attr.get("attribute_value_name")?.as_str()?.to_string();
+            // An attribute without a name or a value says nothing about the part.
+            let text_of = |key: &str| attr.get(key).and_then(|value| value.as_str());
+            let (Some(name), Some(text)) = (
+                text_of("attribute_name_en"),
+                text_of("attribute_value_name"),
+            ) else {
+                continue;
+            };
+            let (name, text) = (name.to_string(), text.to_string());
             if text == "-" || text.is_empty() {
                 continue;
             }
@@ -290,12 +314,10 @@ fn record_from(value: &serde_json::Value) -> Option<PartRecord> {
         library: value
             .get("componentLibraryType")
             .and_then(|value| value.as_str())
-            .map(|text| {
-                if text == "base" {
-                    "basic".into()
-                } else {
-                    "extended".into()
-                }
+            .map(|text| match (text, preferred) {
+                ("base", _) => "basic".into(),
+                (_, true) => "preferred".into(),
+                _ => "extended".into(),
             }),
         parameters,
     })
@@ -741,6 +763,52 @@ mod tests {
         assert_eq!(pages, vec![1, 2]);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].part_id, "C900");
+    }
+
+    #[test]
+    fn every_accepted_package_is_searched() {
+        let query = LcscQuery {
+            category: "mcu".into(),
+            package: vec!["LQFP-48".into(), "QFN-48".into()],
+            constraints: Default::default(),
+        };
+        let found = search_with(&query, true, false, &mut |body| {
+            let qfn = body["keyword"].as_str().unwrap().contains("QFN");
+            let rows = if qfn {
+                vec![row("C2", "QFN-48-EP(7x7)", 1)]
+            } else {
+                vec![row("C1", "LQFP-48(7x7)", 1), row("C3", "LQFP-64", 1)]
+            };
+            Ok(page(rows, 2))
+        })
+        .unwrap();
+        let ids: Vec<&str> = found.iter().map(|record| record.part_id.as_str()).collect();
+        assert_eq!(ids, vec!["C1", "C2"]);
+    }
+
+    #[test]
+    fn a_preferred_part_is_told_from_an_extended_one() {
+        let library = |kind: &str, preferred: bool| {
+            let mut value = row("C1", "0805", 5);
+            value["componentLibraryType"] = serde_json::json!(kind);
+            value["preferredComponentFlag"] = serde_json::json!(preferred);
+            record_from(&value).unwrap().library.unwrap()
+        };
+        assert_eq!(library("base", false), "basic");
+        assert_eq!(library("expand", true), "preferred");
+        assert_eq!(library("expand", false), "extended");
+    }
+
+    #[test]
+    fn an_attribute_without_a_value_does_not_hide_the_part() {
+        let mut value = row("C1", "0805", 5);
+        value["attributes"] = serde_json::json!([
+            {"attribute_name_en": "Notes", "attribute_value_name": null},
+            {"attribute_name_en": "Resistance", "attribute_value_name": "10kΩ"}
+        ]);
+        let record = record_from(&value).unwrap();
+        assert_eq!(record.parameters.len(), 1);
+        assert_eq!(record.parameters[0].name, "Resistance");
     }
 
     #[test]

@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use super::clock_routing::clock_tokens;
 use super::model::Model;
 use super::nets::{is_ground, is_outer, is_power, net_has_token};
-use super::{dielectric_mm, finish, number_schema, object_schema, pass};
+use super::{finish, number_schema, object_schema, pass};
 use crate::ports::TestStatus;
 use crate::validate::spatial::Segments;
 use crate::validate::validator::Line;
@@ -21,7 +21,7 @@ const STEP_MM: f64 = 2.0;
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Settings {
-    /// Omitted: 1.6 mm on two copper layers, 0.2 mm on four or more.
+    /// Omitted: from the board's stackup.
     dielectric_height_mm: Option<f64>,
     /// Edge clearance in dielectric heights (the 3H rule).
     height_factor: f64,
@@ -54,11 +54,9 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     if model.edges.is_empty() {
         return pass(NAME, "no board outline");
     }
-    let height = dielectric_mm(
-        model.board.copper_layers.len(),
-        settings.dielectric_height_mm,
-    );
-    let limit = settings.height_factor * height;
+    let limit = |layer: &str| {
+        settings.height_factor * model.dielectric_mm(layer, settings.dielectric_height_mm)
+    };
     let clock = clock_tokens();
     // Per net, the closest gap and the track it was measured on.
     let mut closest: BTreeMap<&str, (f64, &str, Point)> = BTreeMap::new();
@@ -66,6 +64,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         if !is_outer(&track.layer) || is_ground(&track.net) || is_power(&track.net) {
             continue;
         }
+        let limit = limit(&track.layer);
         let reach = limit + track.width / 2.0;
         let Some(centre) = model.edges.distance_within(track.a, track.b, reach) else {
             continue;
@@ -94,8 +93,9 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         findings.push((
             status,
             format!(
-                "{net} is {:.2} mm from the board edge, under {limit:.2} mm, on {layer} near {:.2},{:.2}",
+                "{net} is {:.2} mm from the board edge, under {:.2} mm, on {layer} near {:.2},{:.2}",
                 gap.max(0.0),
+                limit(layer),
                 at.x,
                 at.y
             ),
@@ -116,21 +116,20 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     finish(NAME, findings)
 }
 
-/// Share of samples along the closed board outline that have ground copper
-/// within `ring_mm`. `None` without a closed outline.
+/// Share of the closed board outline that has ground copper within `ring_mm`. `None` without a closed outline.
 fn ring_coverage(model: &Model<'_>, ring_mm: f64) -> Option<f64> {
     let ground: Vec<_> = model
         .zones
         .iter()
         .filter(|zone| is_ground(&zone.net))
         .collect();
-    let mut samples = 0usize;
-    let mut covered = 0usize;
+    let mut total = 0.0;
+    let mut covered = 0.0;
     for outline in &model.boards {
         let boundary = Segments::of(outline);
         for (a, b) in boundary.all() {
-            for point in along(*a, *b) {
-                samples += 1;
+            for (point, length) in along(*a, *b) {
+                total += length;
                 let hit = ground.iter().any(|zone| {
                     let reach = zone.window.grown(ring_mm);
                     reach.contains_x(point.x)
@@ -138,21 +137,23 @@ fn ring_coverage(model: &Model<'_>, ring_mm: f64) -> Option<f64> {
                         && zone.touches(point, ring_mm)
                 });
                 if hit {
-                    covered += 1;
+                    covered += length;
                 }
             }
         }
     }
-    (samples > 0).then(|| covered as f64 / samples as f64)
+    (total > 0.0).then(|| covered / total)
 }
 
-/// Points every [`STEP_MM`] from `a` towards `b`, `b` excluded.
-fn along(a: Point, b: Point) -> impl Iterator<Item = Point> {
+/// Pieces of `a`–`b` of at most [`STEP_MM`]: the middle and the length of each. A
+/// rounded corner is many short chords, so pieces cannot count alike.
+fn along(a: Point, b: Point) -> impl Iterator<Item = (Point, f64)> {
     let length = distance(a, b);
     let count = (length / STEP_MM).ceil() as usize;
     (0..count).map(move |index| {
-        let t = index as f64 * STEP_MM / length;
-        Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+        let t = (index as f64 + 0.5) / count as f64;
+        let middle = Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+        (middle, length / count as f64)
     })
 }
 

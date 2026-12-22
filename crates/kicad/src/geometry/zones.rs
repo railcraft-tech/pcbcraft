@@ -78,7 +78,7 @@ pub(super) fn zone_shapes(
 }
 
 /// `(layer …)`, or every entry of `(layers …)` with `*.Cu` and `F&B.Cu` expanded.
-fn zone_layers(expr: &SExpr, copper: &[String]) -> Vec<String> {
+pub(super) fn zone_layers(expr: &SExpr, copper: &[String]) -> Vec<String> {
     if let Some(layer) = child_atom(expr, "layer") {
         return vec![layer.to_string()];
     }

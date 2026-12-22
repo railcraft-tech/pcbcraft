@@ -1,5 +1,5 @@
-//! Clock nets: total length, distance from connectors, and share of the
-//! route on outer layers.
+//! Clock nets: total length, distance from connectors they do not serve, and
+//! share of the route on outer layers.
 
 use std::collections::BTreeMap;
 
@@ -39,7 +39,10 @@ impl Default for Settings {
             max_length_mm: 100.0,
             connector_mm: 10.0,
             outer_fraction: 0.5,
-            nets: tokens(&["CLK", "CLOCK", "XTAL", "OSC", "XIN", "XOUT"]),
+            nets: tokens(&[
+                "CLK", "CLOCK", "SCLK", "MCLK", "BCLK", "REFCLK", "SCK", "XTAL", "OSC", "XIN",
+                "XOUT",
+            ]),
             frequency_mhz: None,
             rise_time_ns: None,
             epsilon_r: 4.4,
@@ -77,6 +80,8 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         .filter(|part| is_connector(part))
         .collect();
     let mut by_net: BTreeMap<&str, (f64, f64)> = BTreeMap::new();
+    // Per net and connector, the closest pass.
+    let mut passes: BTreeMap<(&str, &str), f64> = BTreeMap::new();
     for track in &model.tracks {
         if !net_has_token(&track.net, &settings.nets) {
             continue;
@@ -87,17 +92,28 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             entry.1 += track.length;
         }
         for connector in &connectors {
-            let (gap, _) = segment_distance(connector.center, connector.center, track.a, track.b);
+            // The clock has to reach a connector it is routed to.
+            if connector.pads.iter().any(|pad| pad.net == track.net) {
+                continue;
+            }
+            let gap = connector
+                .pads
+                .iter()
+                .map(|pad| segment_distance(pad.at, pad.at, track.a, track.b).0)
+                .fold(f64::INFINITY, f64::min);
             if gap + 1e-6 < settings.connector_mm {
-                findings.push((
-                    TestStatus::Warning,
-                    format!(
-                        "{} passes {:.1} mm from {}",
-                        track.net, gap, connector.reference
-                    ),
-                ));
+                let closest = passes
+                    .entry((track.net.as_str(), connector.reference.as_str()))
+                    .or_insert(gap);
+                *closest = closest.min(gap);
             }
         }
+    }
+    for ((net, connector), gap) in passes {
+        findings.push((
+            TestStatus::Warning,
+            format!("{net} passes {gap:.1} mm from {connector}"),
+        ));
     }
     let inner_available = model.board.copper_layers.len() > 2;
     for (net, (length, outer)) in by_net {
@@ -207,5 +223,28 @@ mod tests {
             &spec_with("clock-routing", json!({ "riseTimeNs": -1 })),
         );
         assert_eq!(line(&lines, "clock-routing").status, TestStatus::Failed);
+    }
+
+    #[test]
+    fn a_connector_is_named_once_and_only_when_the_clock_does_not_end_there() {
+        let mut board = clock(20.0);
+        board
+            .shapes
+            .push(track("SPI_CLK", "F.Cu", Point::new(22.0, 20.0), 20.0, 0.2));
+        for (index, x) in [10.0, 30.0].into_iter().enumerate() {
+            board.shapes.extend(numbered_pad(
+                "J1",
+                &index.to_string(),
+                "SDA",
+                Point::new(x, 23.0),
+                &["F.Cu"],
+            ));
+        }
+        board
+            .shapes
+            .push(pad("J2", "SPI_CLK", Point::new(42.0, 20.0)));
+        let lines = run(&board, &spec_only());
+        let found = line(&lines, "clock-routing");
+        assert_eq!(found.details, vec!["SPI_CLK passes 3.0 mm from J1"]);
     }
 }

@@ -6,6 +6,29 @@ use super::path::{steps, Step, Unsupported};
 
 type Points = ((f64, f64), (f64, f64), (f64, f64));
 
+/// Widest turn of one chord in [`chords`].
+const CHORD_DEGREES: f64 = 10.0;
+
+/// The points of a [`Step::Arc`] after its start, as chords. Any other step,
+/// and an arc that is only a line, has none.
+pub fn chords(step: &Step) -> Vec<(f64, f64)> {
+    let Some(arc) = svg_arc(step) else {
+        return Vec::new();
+    };
+    let Some((center_x, center_y, theta, extent, radius_x, radius_y, phi)) = geometry(&arc) else {
+        return vec![arc.end];
+    };
+    let count = (extent.abs() / CHORD_DEGREES).ceil().max(1.0) as usize;
+    let mut points: Vec<(f64, f64)> = (1..count)
+        .map(|index| {
+            let angle = theta + extent * index as f64 / count as f64;
+            point_at(center_x, center_y, radius_x, radius_y, phi, angle)
+        })
+        .collect();
+    points.push(arc.end);
+    points
+}
+
 /// Start, midpoint and end of the first arc in `path`. `Ok(None)` when the
 /// path has no usable arc.
 pub fn midpoint(path: &str) -> Result<Option<Points>, Unsupported> {
@@ -41,7 +64,11 @@ fn parse(path: &str) -> Result<Option<SvgArc>, Unsupported> {
     if !matches!(steps.first(), Some(Step::Move(_))) {
         return Ok(None);
     }
-    Ok(steps.into_iter().find_map(|step| match step {
+    Ok(steps.iter().find_map(svg_arc))
+}
+
+fn svg_arc(step: &Step) -> Option<SvgArc> {
+    match *step {
         Step::Arc {
             from,
             radius_x,
@@ -60,7 +87,7 @@ fn parse(path: &str) -> Result<Option<SvgArc>, Unsupported> {
             sweep,
         }),
         _ => None,
-    }))
+    }
 }
 
 /// Center parameterization from the SVG implementation notes.

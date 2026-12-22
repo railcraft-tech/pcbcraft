@@ -48,11 +48,30 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         .iter()
         .filter(|zone| is_ground(&zone.net))
         .collect();
-    if model.board.copper_layers.len() >= 2 && ground.is_empty() {
+    let mut empty_ground = false;
+    for zone in &model.facts.empty_zones {
+        empty_ground |= is_ground(&zone.net);
+        let status = if ground.is_empty() && is_ground(&zone.net) {
+            TestStatus::Failed
+        } else {
+            TestStatus::Warning
+        };
         findings.push((
-            TestStatus::Failed,
-            "no ground zone on a board with two or more copper layers".into(),
+            status,
+            format!(
+                "{} zone on {} has no copper in the file; fill it in KiCad (B) and save, or remove it if it stays empty",
+                zone.net,
+                zone.layers.join(", ")
+            ),
         ));
+    }
+    if ground.is_empty() {
+        if model.board.copper_layers.len() >= 2 && !empty_ground {
+            findings.push((
+                TestStatus::Failed,
+                "no ground zone on a board with two or more copper layers".into(),
+            ));
+        }
         return finish(NAME, findings);
     }
     if let Some(area) = model.board_area().filter(|area| *area > 1e-6) {
@@ -98,7 +117,8 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
 }
 
 /// Pours of `net` joined into connected copper: same-layer pours that overlap
-/// or touch, and pours on different layers that share a via of the net.
+/// or touch, and pours on different layers that share a via or a plated pad of
+/// the net.
 fn island_count(model: &Model<'_>, ground: &[&Zone], net: &str) -> u32 {
     let zones: Vec<&Zone> = ground
         .iter()
@@ -130,7 +150,7 @@ fn island_count(model: &Model<'_>, ground: &[&Zone], net: &str) -> u32 {
             }
         }
     }
-    for via in model.vias.iter().filter(|via| via.net == net) {
+    for via in model.barrels().filter(|via| via.net == net) {
         let mut first: Option<usize> = None;
         for (index, zone) in zones.iter().enumerate() {
             let reach = zone.window.grown(via.radius);
@@ -157,7 +177,7 @@ fn island_count(model: &Model<'_>, ground: &[&Zone], net: &str) -> u32 {
 mod tests {
     use super::super::test_support::*;
     use crate::ports::TestStatus;
-    use pcbcraft_domain::geometry::Point;
+    use pcbcraft_domain::geometry::{BoardFacts, EmptyZone, Point, Source};
 
     /// Four layers, each with a full ground pour, plus ground vias.
     fn stitched(vias: bool) -> pcbcraft_domain::geometry::BoardGeometry {
@@ -238,5 +258,64 @@ mod tests {
             "{:?}",
             found.details
         );
+    }
+
+    #[test]
+    fn a_zone_without_copper_is_named_instead_of_a_missing_ground() {
+        let mut board = bare();
+        let empty = |net: &str| BoardFacts {
+            empty_zones: vec![EmptyZone {
+                net: net.into(),
+                layers: four_layers()[..2].to_vec(),
+            }],
+            ..BoardFacts::default()
+        };
+        let facts = empty("GND");
+        let lines = run_with_facts(&board, &facts, &spec_only());
+        assert_eq!(line(&lines, "ground-plane").status, TestStatus::Warning);
+        board.shapes.retain(|shape| shape.source != Source::Zone);
+        let lines = run_with_facts(&board, &facts, &spec_only());
+        let found = line(&lines, "ground-plane");
+        assert_eq!(found.status, TestStatus::Failed);
+        assert_eq!(
+            found.details,
+            vec!["GND zone on F.Cu, In1.Cu has no copper in the file; fill it in KiCad (B) and save, or remove it if it stays empty"]
+        );
+        // An empty supply zone does not explain a missing ground.
+        let lines = run_with_facts(&board, &empty("+3V3"), &spec_only());
+        let found = line(&lines, "ground-plane");
+        assert_eq!(found.status, TestStatus::Failed);
+        assert!(
+            found
+                .details
+                .iter()
+                .any(|line| line.contains("no ground zone")),
+            "{:?}",
+            found.details
+        );
+    }
+
+    #[test]
+    fn plated_ground_pads_join_pours_on_two_layers() {
+        let mut board = bare();
+        for x in [10.0, 30.0, 50.0, 70.0] {
+            board
+                .shapes
+                .push(zone("GND", "F.Cu", Point::new(x, 20.0), 10.0, 10.0));
+        }
+        let lines = run(&board, &spec_only());
+        assert_eq!(line(&lines, "ground-plane").status, TestStatus::Failed);
+        for x in [10.0, 30.0, 50.0, 70.0] {
+            board.shapes.extend(numbered_pad(
+                "J1",
+                &x.to_string(),
+                "GND",
+                Point::new(x, 20.0),
+                &["F.Cu", "B.Cu"],
+            ));
+        }
+        let lines = run(&board, &spec_only());
+        let found = line(&lines, "ground-plane");
+        assert_eq!(found.status, TestStatus::Passed, "{:?}", found.details);
     }
 }

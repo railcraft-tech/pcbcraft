@@ -171,6 +171,14 @@ impl BoardSource for KiCad {
             crate::geometry::parse_tracks(&read_board(&board)?)
         })
     }
+
+    fn facts(&self, project: &Path) -> Result<Arc<pcbcraft_domain::geometry::BoardFacts>> {
+        static FACTS: Memo<pcbcraft_domain::geometry::BoardFacts> = Memo::new();
+        let board = board_of(project)?;
+        FACTS.get_or_build(&board, "", || {
+            crate::geometry::parse_facts(&read_board(&board)?)
+        })
+    }
 }
 
 fn board_of(project: &Path) -> Result<std::path::PathBuf> {

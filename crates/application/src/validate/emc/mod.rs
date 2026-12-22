@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_domain::geometry::BoardGeometry;
+use pcbcraft_domain::geometry::{BoardFacts, BoardGeometry};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -188,8 +188,10 @@ pub fn scaffold_checks() -> Value {
 
 /// `values` maps a reference to its schematic Value; capacitor values feed the
 /// decoupling check. An empty map skips the value-based part of that check.
+/// `facts` gives the stackup; without it the checks assume usual heights.
 pub fn evaluate(
     board: &BoardGeometry,
+    facts: &BoardFacts,
     values: &HashMap<String, String>,
     spec: &Value,
 ) -> Result<Vec<Line>> {
@@ -199,7 +201,7 @@ pub fn evaluate(
             bail!("unknown EMC check '{name}'");
         }
     }
-    let model = Model::new(board, values);
+    let model = Model::new(board, facts, values);
     let mut lines = Vec::with_capacity(CHECKS.len());
     for check in CHECKS {
         let (enabled, settings) = match spec.checks.get(check.name) {
@@ -258,6 +260,7 @@ impl ValidatorInterface for EMCValidator {
         let parsed: Spec = serde_json::from_value(spec.clone()).context("spec EMCValidator")?;
         let project = Path::new(&parsed.project);
         let board = ctx.boards.load(project)?;
+        let facts = ctx.boards.facts(project)?;
         // A project without readable schematics still gets every geometric check.
         let values = ctx
             .symbols
@@ -271,7 +274,7 @@ impl ValidatorInterface for EMCValidator {
             .unwrap_or_default();
         Ok(super::validator::ready_jobs(
             file_name,
-            evaluate(&board, &values, spec)?,
+            evaluate(&board, &facts, &values, spec)?,
         ))
     }
 }
@@ -298,11 +301,6 @@ fn skipped(name: &str) -> Line {
 
 fn tokens(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_string()).collect()
-}
-
-/// Omitted: 1.6 mm on two copper layers, 0.2 mm on four or more.
-fn dielectric_mm(layers: usize, given: Option<f64>) -> f64 {
-    given.unwrap_or(if layers <= 2 { 1.6 } else { 0.2 })
 }
 
 fn lambda_mm(frequency_mhz: f64, epsilon_r: f64) -> Option<f64> {
@@ -361,7 +359,7 @@ mod tests {
         }
         assert_eq!(
             line(&lines, "cavity-resonance").details[0],
-            "f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz"
+            "no two neighbouring planes"
         );
     }
 
@@ -387,13 +385,14 @@ mod tests {
             "project": "board.kicad_pro",
             "checks": { "nope": { "enabled": true } }
         });
-        let error = evaluate(&quiet(), &HashMap::new(), &unknown).unwrap_err();
+        let error =
+            evaluate(&quiet(), &BoardFacts::default(), &HashMap::new(), &unknown).unwrap_err();
         assert!(error.to_string().contains("unknown EMC check 'nope'"));
         let bad = json!({
             "project": "board.kicad_pro",
             "checks": { "crosstalk": { "settings": { "bogus": 1 } } }
         });
-        let error = evaluate(&quiet(), &HashMap::new(), &bad).unwrap_err();
+        let error = evaluate(&quiet(), &BoardFacts::default(), &HashMap::new(), &bad).unwrap_err();
         assert!(
             format!("{error:#}").contains("crosstalk settings"),
             "{error:#}"
@@ -402,8 +401,8 @@ mod tests {
 
     #[test]
     fn every_registered_check_parses_its_default_settings() {
-        let (board, values) = (quiet(), HashMap::new());
-        let model = Model::new(&board, &values);
+        let (board, facts, values) = (quiet(), BoardFacts::default(), HashMap::new());
+        let model = Model::new(&board, &facts, &values);
         for check in CHECKS {
             let found = (check.run)(&model, &Value::Null).unwrap();
             assert_eq!(found.name, check.name);

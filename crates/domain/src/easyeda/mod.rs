@@ -1,4 +1,4 @@
-//! EasyEDA footprint documents, in millimetres with Y pointing up.
+//! EasyEDA footprint documents, in millimetres on the axes of a KiCad footprint.
 
 mod arc;
 mod convert;

@@ -3,13 +3,12 @@
 
 use std::collections::BTreeSet;
 
-use pcbcraft_domain::geometry::distance;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::classify::{is_connector, is_external, is_filter};
-use super::model::{Model, Part};
-use super::nets::is_ground;
+use super::model::{pad_gap, Model, Part};
+use super::nets::{is_ground, is_power};
 use super::{finish, number_schema, object_schema};
 use crate::ports::TestStatus;
 use crate::validate::validator::Line;
@@ -54,13 +53,11 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             let nearest = filters
                 .iter()
                 .filter(|filter| filter.reference != connector.reference)
-                .filter(|filter| {
-                    filter
-                        .pads
-                        .iter()
-                        .any(|pad| nets.contains(pad.net.as_str()))
+                .filter_map(|filter| {
+                    pad_gap(filter, connector, |left, right| {
+                        left.net == right.net && nets.contains(left.net.as_str())
+                    })
                 })
-                .map(|filter| distance(filter.center, connector.center))
                 .min_by(f64::total_cmp);
             let status = if is_external(connector) {
                 TestStatus::Failed
@@ -82,8 +79,12 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
                 Some(_) => {}
             }
         }
-        let (ground, signal) = pin_counts(connector);
-        if ((ground + signal) as u32) < settings.min_pins {
+        let Pins {
+            total,
+            ground,
+            signal,
+        } = pins(connector);
+        if (total as u32) < settings.min_pins {
             continue;
         }
         let divisor = settings.signal_divisor.max(1);
@@ -94,7 +95,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             findings.push((
                 TestStatus::Warning,
                 format!(
-                    "{} has {ground} ground pins and {signal} signal pins; want at least {needed}",
+                    "{} has {ground} ground pins for {signal} signal pins; want at least {needed}",
                     connector.reference
                 ),
             ));
@@ -107,27 +108,40 @@ fn signal_nets(part: &Part) -> BTreeSet<&str> {
     part.pads
         .iter()
         .map(|pad| pad.net.as_str())
-        .filter(|net| !net.is_empty() && !is_ground(net) && !net.starts_with("unconnected-"))
+        .filter(|net| is_signal(net))
         .collect()
 }
 
-/// `(ground, signal)` pins, counting each pad number once.
-fn pin_counts(part: &Part) -> (usize, usize) {
+#[derive(Default)]
+struct Pins {
+    total: usize,
+    ground: usize,
+    /// Connected pins that carry neither ground nor a supply.
+    signal: usize,
+}
+
+/// Pins of a connector, counting each pad number once.
+fn pins(part: &Part) -> Pins {
     let mut numbers = BTreeSet::new();
-    let (mut ground, mut signal) = (0, 0);
+    let mut pins = Pins::default();
     for pad in &part.pads {
-        if let Some(number) = &pad.number {
-            if !numbers.insert(number.as_str()) {
-                continue;
-            }
+        let repeated = |number: &String| !numbers.insert(number.clone());
+        if pad.number.as_ref().is_some_and(repeated) {
+            continue;
         }
+        pins.total += 1;
         if is_ground(&pad.net) {
-            ground += 1;
-        } else {
-            signal += 1;
+            pins.ground += 1;
+        } else if is_signal(&pad.net) && !is_power(&pad.net) {
+            pins.signal += 1;
         }
     }
-    (ground, signal)
+    pins
+}
+
+/// A connected net other than ground.
+fn is_signal(net: &str) -> bool {
+    !net.is_empty() && !is_ground(net) && !net.starts_with("unconnected-")
 }
 
 #[cfg(test)]
@@ -205,7 +219,7 @@ mod tests {
         let found = line(&lines, "io-filtering");
         assert_eq!(found.status, TestStatus::Failed);
         assert!(
-            found.details[0].contains("nearest filter on its nets is 49.5 mm away"),
+            found.details[0].contains("nearest filter on its nets is 50.0 mm away"),
             "{:?}",
             found.details
         );
@@ -237,7 +251,24 @@ mod tests {
         assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
         assert_eq!(
             found.details,
-            vec!["J1 has 1 ground pins and 6 signal pins; want at least 2"]
+            vec!["J1 has 1 ground pins for 5 signal pins; want at least 2"]
         );
+    }
+
+    #[test]
+    fn unconnected_and_supply_pins_need_no_ground_of_their_own() {
+        let mut board = quiet();
+        let mut nets = vec!["VBUS", "+3V3", "USB_D-", "USB_D+", "GND"];
+        nets.extend(["unconnected-(J1-Pad6)"; 20]);
+        usb(&mut board, &nets);
+        ferrite(
+            &mut board,
+            "FB1",
+            ["VBUS", "VBUS_F"],
+            Point::new(10.0, 14.0),
+        );
+        let lines = run(&board, &spec_only());
+        let found = line(&lines, "io-filtering");
+        assert_eq!(found.status, TestStatus::Passed, "{:?}", found.details);
     }
 }

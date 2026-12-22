@@ -12,27 +12,27 @@ pub struct ModelPlacement {
 
 pub fn place_model(spec: &ModelSpec, obj: Option<&str>) -> ModelPlacement {
     let rotation = spec.rotation;
-    let Some(center) = obj.and_then(mesh_anchor) else {
+    let Some(anchor) = obj.and_then(|obj| mesh_anchor(obj, rotation)) else {
         return ModelPlacement {
             offset: spec.translation,
             rotation,
             bounds_known: false,
         };
     };
-    let turned = rotate(rotation, center);
     ModelPlacement {
         offset: [
-            spec.translation[0] - turned[0],
-            spec.translation[1] - turned[1],
-            spec.translation[2] - turned[2],
+            spec.translation[0] - anchor[0],
+            spec.translation[1] - anchor[1],
+            spec.translation[2] - anchor[2],
         ],
         rotation,
         bounds_known: true,
     }
 }
 
-/// XY centre of the mesh, and its lowest Z. EasyEDA drops the model onto that point.
-fn mesh_anchor(obj: &str) -> Option<[f64; 3]> {
+/// XY centre of the turned mesh, and its lowest Z. EasyEDA drops the model onto
+/// that point.
+fn mesh_anchor(obj: &str, rotation: [f64; 3]) -> Option<[f64; 3]> {
     let mut min = [f64::MAX; 3];
     let mut max = [f64::MIN; 3];
     let mut any = false;
@@ -47,6 +47,7 @@ fn mesh_anchor(obj: &str) -> Option<[f64; 3]> {
         if ![x, y, z].iter().all(|value| value.is_finite()) {
             continue;
         }
+        let [x, y, z] = rotate(rotation, [x, y, z]);
         min[0] = min[0].min(x);
         min[1] = min[1].min(y);
         min[2] = min[2].min(z);
@@ -61,11 +62,10 @@ fn mesh_anchor(obj: &str) -> Option<[f64; 3]> {
     Some([(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, min[2]])
 }
 
-/// KiCad turns the model about X, then Y, then Z, before the offset.
+/// KiCad turns the model about X, then Y, then Z, before the offset. A positive
+/// angle in the file is clockwise, looking down the axis.
 fn rotate(degrees: [f64; 3], vector: [f64; 3]) -> [f64; 3] {
-    let rx = degrees[0].to_radians();
-    let ry = degrees[1].to_radians();
-    let rz = degrees[2].to_radians();
+    let [rx, ry, rz] = degrees.map(|angle| -angle.to_radians());
 
     let x1 = vector[0];
     let y1 = vector[1] * rx.cos() - vector[2] * rx.sin();
@@ -111,12 +111,21 @@ mod tests {
     }
 
     #[test]
+    fn a_model_laid_on_its_side_still_stands_on_the_board() {
+        let obj = "v 0 0 0\nv 1 2 3\n";
+        let placed = place_model(&spec([0.0, 0.0, 0.0], [90.0, 0.0, 0.0]), Some(obj));
+        // Clockwise about X takes (x, y, z) to (x, z, -y): lowest at -2.
+        assert!((placed.offset[1] + 1.5).abs() < 1e-9, "{:?}", placed.offset);
+        assert!((placed.offset[2] - 2.0).abs() < 1e-9, "{:?}", placed.offset);
+    }
+
+    #[test]
     fn rotation_about_z_moves_the_anchor_before_the_offset() {
         let obj = "v 0 0 0\nv 2 2 0\n";
         let placed = place_model(&spec([0.0, 0.0, 0.0], [0.0, 0.0, 90.0]), Some(obj));
-        // Centre (1, 1, 0) turned 90° about Z becomes (-1, 1, 0).
-        assert!((placed.offset[0] - 1.0).abs() < 1e-9, "{:?}", placed.offset);
-        assert!((placed.offset[1] + 1.0).abs() < 1e-9, "{:?}", placed.offset);
+        // Centre (1, 1, 0) turned 90° clockwise about Z becomes (1, -1, 0).
+        assert!((placed.offset[0] + 1.0).abs() < 1e-9, "{:?}", placed.offset);
+        assert!((placed.offset[1] - 1.0).abs() < 1e-9, "{:?}", placed.offset);
         assert!(placed.offset[2].abs() < 1e-9);
     }
 }

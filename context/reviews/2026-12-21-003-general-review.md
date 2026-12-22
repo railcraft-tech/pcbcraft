@@ -382,3 +382,51 @@ The DFM rule bodies, the CPL and BOM export, and the net-class resolution were r
 - `net dump` prints the routed length by layer and the via count. It has not been compared with the lengths pcbnew shows.
 
 **Still open:** the parts listed as not covered above.
+
+### Sixth pass: EMC physics, EasyEDA converter, part downloads (2026-12-22)
+
+683 tests passed, 12 ignored. Eleven of the ignored ones run the installed KiCad and pass with `make test-kicad`; the other only prints a sample report. Clippy: 0 warnings. This closes the list of parts not covered above.
+
+The EMC checks were read against the usual layout rules and run on six boards before and after. The converter was run on 33 EasyEDA drawings, and the footprints of 12 parts were checked with KiCad's DRC and renderer. The catalog search, `download-model`, and `download-datasheet` were tried on the live services.
+
+**Would have reached the fab**
+
+- **Mirrored footprints.** `parts download-model` turned the y axis over. The y of an EasyEDA drawing points down, as in KiCad, so every footprint came out as the mirror image of its part, with the pins of an SOIC running clockwise. The raw drawings, the code, and renders with pin 1 marks agree on this. Footprints downloaded before have to be downloaded again; `parts.md` and the skills say so.
+- **3D models beside their pads.** The model was placed by a stored origin that is out of date in 3 of 33 drawings. The outline drawn for the model is right in all of them and is used now.
+- **Courtyards KiCad calls malformed.** The body was drawn twice on the courtyard, which gave one part 5 DRC errors. The body is on `F.Fab` now, and the courtyard is one box 0.25 mm around the pads and the body.
+
+**Wrong EMC results**
+
+| Check | Findings before | After |
+|---|---|---|
+| `clock-routing` | 379 | 57 |
+| `return-path` | 269 | 243 |
+| `board-edge` | 136 | 122 |
+| `io-filtering` | 78 | 40 |
+| `crosstalk` | 73 | 48 |
+| `decoupling` | 20 | 14 |
+| All checks | 966 | 535 |
+
+- The dielectric height was a guess from the number of layers. It comes from the stackup of the board now, for each side.
+- The sheet path counted as part of the net name, so every net on a sheet called `3V3 buck` was a supply. The library name counted as part of the footprint name, so every part of a library with `usb` in its name was a USB connector.
+- A TVS or a ferrite in a plain `SOT-23-6` or `0603` was not recognised. The value of the part tells it now.
+- Plated pads did not join ground pours on two layers. One board had 38 ground islands and has 15.
+- `ground-plane` said that there was no ground zone when the zones were only not filled. It names the zones with no copper now.
+- `clock-routing` wrote one line per track segment, and warned about the connector the clock goes to.
+- `crosstalk` reported ground, supplies, and the two halves of a differential pair, and measured the gap at the ends of the tracks instead of where they run side by side. Two equal runs were reported at either place by chance, which a baseline takes for a new finding.
+- `io-filtering` counted supply and unconnected pins as signals.
+- `diff-pair-skew` used the delay of an outer layer on inner layers as well (`innerPsPerMm`, 7 ps/mm by default).
+- `cavity-resonance` gave frequencies for boards with no two neighbouring planes.
+
+**Part search and downloads**
+
+- `SOT-23` accepted `SOT-23-6`. Another lead count is another package now. Of several accepted packages only the first was searched for.
+- A capacitance range was 1 pF wider on each side than asked.
+- One attribute without a value hid the whole part. Preferred parts were called extended.
+- Files that EasyEDA sends compressed are unpacked, and a drawing over 10 MB is read whole.
+- A photo that could not be fetched lost the datasheet. It is a warning now.
+- EasyEDA answers HTTP 403 after about 35 requests in a short time. The message says to wait.
+
+**Read and left as they are:** the λ/20 distances, the critical length of a clock, the 3H and 3W rules, the inductor distances, and the arithmetic of the harmonic limits.
+
+**Not verified:** 3D models turned about x or y, and pads at angles other than 90° steps. No drawing in the sample has either.

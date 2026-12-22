@@ -15,6 +15,18 @@ fn ref_prefix(reference: &str) -> String {
         .to_ascii_uppercase()
 }
 
+/// Library and footprint name. Only the name tells what a part is: a project
+/// library can be called anything, `usb-parts` for one.
+fn split_footprint(part: &Part) -> (&str, &str) {
+    part.footprint
+        .split_once(':')
+        .unwrap_or(("", part.footprint.as_str()))
+}
+
+fn named(part: &Part, needles: &[&str]) -> bool {
+    contains_word(split_footprint(part).1, needles)
+}
+
 fn contains_word(text: &str, needles: &[&str]) -> bool {
     let upper = text.to_ascii_uppercase();
     needles
@@ -23,9 +35,14 @@ fn contains_word(text: &str, needles: &[&str]) -> bool {
 }
 
 pub(super) fn is_connector(part: &Part) -> bool {
+    if is_tvs(part) {
+        return false;
+    }
+    let library = split_footprint(part).0.to_ascii_uppercase();
     prefix_is(&part.reference, &["J"])
-        || contains_word(
-            &part.footprint,
+        || library.starts_with("CONNECTOR")
+        || named(
+            part,
             &[
                 "CONNECTOR",
                 "PINHEADER",
@@ -38,37 +55,90 @@ pub(super) fn is_connector(part: &Part) -> bool {
 }
 
 pub(super) fn is_external(part: &Part) -> bool {
-    contains_word(
-        &part.footprint,
-        &["USB", "ETH", "HDMI", "RJ45", "TYPE-C", "TYPE_C"],
-    )
+    named(part, &["USB", "ETH", "HDMI", "RJ45", "TYPE-C", "TYPE_C"])
 }
 
 pub(super) fn is_filter(part: &Part) -> bool {
+    const WORDS: &[&str] = &["FERRITE", "BEAD", "CHOKE", "COMMONMODE", "COMMON_MODE"];
     prefix_is(&part.reference, &["FB"])
         || is_tvs(part)
-        || contains_word(
-            &part.footprint,
-            &["FERRITE", "BEAD", "CHOKE", "COMMONMODE", "COMMON_MODE"],
-        )
+        || named(part, WORDS)
+        || contains_word(&part.value, WORDS)
+        || is_bead_value(&part.value)
 }
 
+/// `600R@100MHz`: beads are rated by impedance at a frequency.
+fn is_bead_value(value: &str) -> bool {
+    let value = value.to_ascii_uppercase().replace(' ', "");
+    value.contains("@100M")
+}
+
+/// A TVS usually sits in a plain `SOT-23-6` or `D_SMA`, so its value counts too.
 pub(super) fn is_tvs(part: &Part) -> bool {
-    contains_word(
-        &part.footprint,
-        &["TVS", "ESD", "USBLC", "RCLAMP", "PRTR", "SRV05", "SP050"],
-    )
+    const WORDS: &[&str] = &["TVS", "ESD", "USBLC", "RCLAMP", "PRTR", "SRV05", "SP050"];
+    const FAMILIES: &[&str] = &[
+        "ESD", "PESD", "SRV05", "SP05", "TPD", "SMAJ", "SMBJ", "SMCJ", "SMF", "P4SM", "P6SM",
+        "NUP", "CDSOT", "IP42",
+    ];
+    let value = part.value.to_ascii_uppercase();
+    named(part, WORDS)
+        || contains_word(&value, &["TVS", "USBLC", "RCLAMP", "PRTR"])
+        || (prefix_is(&part.reference, &["D", "U", "TVS", "ESD"])
+            && FAMILIES.iter().any(|family| value.starts_with(family)))
 }
 
 pub(super) fn is_power_inductor(part: &Part) -> bool {
+    const WORDS: &[&str] = &["FERRITE", "BEAD", "SHIELD"];
     prefix_is(&part.reference, &["L"])
-        && !contains_word(&part.footprint, &["FERRITE", "BEAD", "SHIELD"])
+        && !named(part, WORDS)
+        && !contains_word(&part.value, WORDS)
+        && !is_bead_value(&part.value)
 }
 
 pub(super) fn is_sensitive_part(part: &Part) -> bool {
     prefix_is(&part.reference, &["Y"])
-        || contains_word(
-            &part.footprint,
-            &["CRYSTAL", "RESONATOR", "ADC", "OPAMP", "OP_AMP", "RF_"],
-        )
+        || named(part, &["CRYSTAL", "RESONATOR", "ADC", "OPAMP", "OP_AMP"])
+        || contains_word(&part.footprint, &["RF_"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pcbcraft_domain::geometry::Point;
+
+    fn part(reference: &str, footprint: &str, value: &str) -> Part {
+        Part {
+            reference: reference.into(),
+            footprint: footprint.into(),
+            value: value.into(),
+            center: Point::new(0.0, 0.0),
+            pads: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_library_name_does_not_make_a_connector() {
+        assert!(!is_connector(&part("C1", "usb-parts:C_0402", "100n")));
+        assert!(!is_external(&part("J1", "usb-parts:PinHeader_1x04", "")));
+        assert!(is_connector(&part("X1", "Connector_JST:JST_PH_2P", "")));
+        assert!(is_external(&part("J2", "Connector_USB:USB_C_16P", "")));
+    }
+
+    #[test]
+    fn a_tvs_in_a_plain_package_is_known_by_its_value() {
+        let array = part("U7", "Package_TO_SOT_SMD:SOT-23-6", "USBLC6-2SC6");
+        assert!(is_tvs(&array) && is_filter(&array) && !is_connector(&array));
+        assert!(is_tvs(&part("D1", "Diode_SMD:D_SMA", "SMAJ24A")));
+        assert!(!is_tvs(&part("D2", "Diode_SMD:D_SMA", "SS34")));
+        // A transceiver whose order code ends in ESD.
+        assert!(!is_tvs(&part("U3", "Package_SO:SOIC-8", "MAX485ESD+")));
+    }
+
+    #[test]
+    fn a_bead_drawn_as_an_inductor_filters_and_does_not_leak() {
+        let bead = part("L3", "Inductor_SMD:L_0603", "600R@100MHz");
+        assert!(is_filter(&bead) && !is_power_inductor(&bead));
+        let coil = part("L1", "Inductor_SMD:L_1210", "10uH");
+        assert!(!is_filter(&coil) && is_power_inductor(&coil));
+    }
 }

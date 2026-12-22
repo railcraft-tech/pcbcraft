@@ -16,13 +16,13 @@ Use the `pcbcraft` binary. MCP tools from `pcbcraft mcp` are the same commands. 
 
 LCSC and JLCPCB share one parts library. The identifier is `C` plus digits, for example `C14663`. Letter case does not matter. That number is what JLCPCB assembly matches. `pcbcraft export bom <project.kicad_pro>` writes the bill (`Designator`, `Comment`, `Footprint`, `LCSC Part #`). On the schematic, the number is the first non-empty property among `LCSC`, `LCSC Part #`, and `LCSC Part Number`.
 
-A catalog card has `supplier`, `part`, `mpn`, `manufacturer`, `package`, `category`, `description`, `stock`, `price`, `priceQuantity`, `library`, and `parameters`. Each parameter has `name`, `value`, and `si` (`si` is null when the value is not a quantity). `stock` is the JLCPCB assembly quantity. `price` is the USD unit price of the smallest price break from that catalog, and `priceQuantity` is that break's minimum order quantity (null when the catalog does not give one). `library` is `basic` or `extended`. A basic part has no JLCPCB assembly setup fee. An extended part does.
+A catalog card has `supplier`, `part`, `mpn`, `manufacturer`, `package`, `category`, `description`, `stock`, `price`, `priceQuantity`, `library`, and `parameters`. Each parameter has `name`, `value`, and `si` (`si` is null when the value is not a quantity). `stock` is the JLCPCB assembly quantity. `price` is the USD unit price of the smallest price break from that catalog, and `priceQuantity` is that break's minimum order quantity (null when the catalog does not give one). `library` is `basic`, `preferred`, or `extended`. In JLCPCB's Economic assembly an extended part has a feeder loading fee, and a basic or preferred part does not. Standard assembly has the fee for basic and extended parts alike.
 
 ## Search
 
 `pcbcraft parts search --supplier jlcpcb --query "C14663"` searches the JLCPCB assembly catalog. `--supplier` is `jlcpcb`. The query is a keyword, an MPN, or an LCSC number. The command prints a JSON array. One hit is still an array.
 
-`--limit` defaults to 10 and is from 1 to 50. In-stock parts are the default. `--include-out-of-stock` keeps empty stock. `--basic` keeps basic parts only.
+`--limit` defaults to 10 and is from 1 to 50. In-stock parts are the default. `--include-out-of-stock` keeps empty stock. `--basic` keeps basic and preferred parts only.
 
 Product attributes are a JSON object on stdin, a JSON file argument, or repeated `-p key=value`. `package` and `manufacturer` filter those fields. Any other key is a catalog attribute in the catalog's own spelling, for example `Resistance=10kΩ` and `Tolerance=±1%`. `10kΩ` is the catalog string. `10k` and `10000` are different strings. A list, or a repeated key, is OR. Different keys are AND. The same spellings are the `name` and `value` fields from `components show`.
 
@@ -52,7 +52,7 @@ datasheets/C55266/
   extra/
 ```
 
-`datasheet.md` starts with the LCSC number, manufacturer, source URL, SHA-256, and page count. Figures from the PDF are PNG files in `images/`, and the markdown links them as `images/…`. Product photos, RoHS files, and the EasyEDA symbol and footprint drawings go in `extra/`. A second run replaces `datasheet.pdf`, `datasheet.md`, `images/`, and `extra/`, and leaves every other file in the directory alone.
+`datasheet.md` starts with the LCSC number, manufacturer, source URL, SHA-256, and page count. Figures from the PDF are PNG files in `images/`, and the markdown links them as `images/…`. Product photos, RoHS files, and the EasyEDA symbol and footprint drawings go in `extra/`; one that cannot be fetched is a warning. A second run replaces `datasheet.pdf`, `datasheet.md`, `images/`, and `extra/`, and leaves every other file in the directory alone.
 
 The first run creates `~/.pcbcraft/venv/download-datasheet` and installs `pymupdf==2.1`. Later runs reuse it. A scanned datasheet with no text layer still saves its figures and prints a warning.
 
@@ -60,9 +60,9 @@ Call the command once per LCSC number. Set `--output-dir` to that number's direc
 
 ## Substitutes
 
-When the MPN is absent from the catalog, search by the electrical parameters and the package. `pcbcraft parts alternatives spec.yaml` reads a YAML file and does not open the KiCad project. An LCSC item requires `category`. `package` is a string or a list. Every other LCSC parameter is a `min`/`max` pair or a list of accepted strings. Both ends of a range are strings, for example `"10k"`. A bare number is rejected. PCBWay keys (`mpn`, `manufacturer`, `description`) are an error on an `lcsc` item.
+When the MPN is absent from the catalog, search by the electrical parameters and the package. `pcbcraft parts alternatives spec.yaml` reads a YAML file and does not open the KiCad project. An LCSC item requires `category`. `package` is a string or a list. Every other LCSC parameter is a `min`/`max` pair or a list of accepted strings. Both ends of a range are strings, for example `"10k"`. A bare number is rejected. PCBWay keys (`mpn`, `manufacturer`, `description`) are an error on an `lcsc` item. A package matches with a prefix or a detail added (`0805` and `R0805`, `LQFP-48` and `LQFP-48(7x7)`), and not with another lead count: `SOT-23` does not find `SOT-23-6`.
 
-`--limit` defaults to 10. `--include-out-of-stock` keeps empty stock. `--basic` keeps basic parts only and applies to LCSC items. `--format yaml` prints YAML. The default, `--format human` (`text` is accepted too), is one block per item and one line per hit: supplier, id, mpn, package, and `stock`. An item with no hit prints `(none)`. The MCP tool is `parts_alternatives`. Pass the spec path as `spec`.
+`--limit` defaults to 10. `--include-out-of-stock` keeps empty stock. `--basic` keeps basic and preferred parts only and applies to LCSC items. `--format yaml` prints YAML. The default, `--format human` (`text` is accepted too), is one block per item and one line per hit: supplier, id, mpn, package, and `stock`. An item with no hit prints `(none)`. The MCP tool is `parts_alternatives`. Pass the spec path as `spec`.
 
 ```yaml
 items:
@@ -78,10 +78,12 @@ items:
 
 Read `package` and the parameters before treating a hit as a drop-in. The same package name can hide a different pad layout. `pcbcraft parts download-model C2040` saves the EasyEDA footprint under `.pcbcraft/EasyEDA.pretty` and the STEP model, when EasyEDA has one, under `.pcbcraft/EasyEDA.3dshapes`. A missing model still saves the footprint. The report uses one word per number: `model` when both files were written, `footprint` when only the footprint was written, and `failed` when nothing was saved. `--library` changes the parent directory. `--project board.kicad_pro` registers the library in that project's `fp-lib-table`. The MCP tool is `parts_download_model`, with `lcsc` as the list of numbers.
 
+Compare a downloaded footprint with the package drawing in the datasheet, pin 1 first. Footprints saved by pcbcraft before 2026-12-22 are mirrored; download them again and check the boards that use them. EasyEDA refuses an address that asks for many parts in a short time (HTTP 403), so download only the numbers the board needs, a few at a time.
+
 ## Scripted search
 
 To rank substitutes by your own rules over many BOM rows, run one `script_run` that loops `parts_search` per row and scores the hits. See the pcbcraft-scripting skill, section "Your own algorithm for finding alternatives".
 
 ## Ordering
 
-Write the chosen `Cxxxxx` number into the schematic LCSC property, then run `pcbcraft export bom`. Prefer `library: basic` when JLCPCB will assemble the board. Leave that property empty when the part is ordered from another distributor.
+Write the chosen `Cxxxxx` number into the schematic LCSC property, then run `pcbcraft export bom`. Prefer a `library` of `basic` or `preferred` when JLCPCB will assemble the board. Leave that property empty when the part is ordered from another distributor.

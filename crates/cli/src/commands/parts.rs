@@ -8,7 +8,7 @@ use pcbcraft_application::parts::{
 };
 use pcbcraft_domain::parts::{
     add_param, parse_product_attributes, parse_product_attributes_text, parse_spec,
-    ProductAttributes, Query,
+    ProductAttributes,
 };
 use pcbcraft_kicad::EasyedaLibrary;
 use pcbcraft_suppliers::{EasyedaClient, LcscCatalog, LcscDatasheets, PcbwayCatalog};
@@ -29,7 +29,6 @@ fn alternatives_result(cwd: &Path, args: &AltArgs) -> Result<Outcome> {
         basic_only: args.basic,
     };
     let found = search_all(&spec.items, &lcsc, &PcbwayCatalog, args.limit)?;
-    let _ = Query::Lcsc;
     if args.format == OutputFormat::Yaml {
         return Ok(Outcome::data(alternatives_json(&found), to_yaml(&found)));
     }
@@ -146,6 +145,7 @@ fn alternatives_json(found: &[pcbcraft_application::parts::Found]) -> serde_json
                 "id": hit.part_id,
                 "mpn": hit.mpn,
                 "package": hit.package,
+                "stock": hit.stock,
             })
         });
         serde_json::json!({"name": item.name, "matches": matches.collect::<Vec<_>>()})
@@ -159,12 +159,23 @@ fn to_yaml(found: &[pcbcraft_application::parts::Found]) -> String {
         out.push_str(&format!("  - name: {}\n    matches:\n", item.name));
         for hit in &item.hits {
             out.push_str(&format!(
-                "      - supplier: {}\n        id: {}\n        mpn: \"{}\"\n        package: \"{}\"\n",
-                hit.supplier, hit.part_id, hit.mpn, hit.package
+                "      - supplier: {}\n        id: {}\n        mpn: {}\n        package: {}\n",
+                hit.supplier,
+                hit.part_id,
+                quoted(&hit.mpn),
+                quoted(&hit.package)
             ));
+            if let Some(stock) = hit.stock {
+                out.push_str(&format!("        stock: {stock}\n"));
+            }
         }
     }
     out
+}
+
+/// A JSON string is a YAML string too, with quotes and backslashes escaped.
+fn quoted(text: &str) -> String {
+    serde_json::Value::from(text).to_string()
 }
 
 pub fn download_datasheet(cwd: &Path, args: &DatasheetArgs) -> Outcome {
@@ -192,11 +203,11 @@ fn download_datasheet_result(cwd: &Path, args: &DatasheetArgs) -> Result<Outcome
         stdout.push_str(&display_path(cwd, path));
         stdout.push('\n');
     }
-    let stderr = match report.warning {
-        Some(warning) if warning.ends_with('\n') => warning,
-        Some(warning) => format!("{warning}\n"),
-        None => String::new(),
-    };
+    let stderr: String = report
+        .warnings
+        .iter()
+        .map(|warning| format!("{}\n", warning.trim_end()))
+        .collect();
     Ok(Outcome::status(0, stdout, stderr))
 }
 

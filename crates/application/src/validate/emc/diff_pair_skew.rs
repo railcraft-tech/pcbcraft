@@ -6,8 +6,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::model::Model;
-use super::nets::pair_names;
-use super::{finish, number_schema, object_schema};
+use super::nets::{is_outer, leaf, net_has_token, pair_names};
+use super::{finish, number_schema, object_schema, tokens};
 use crate::ports::TestStatus;
 use crate::validate::validator::Line;
 
@@ -15,7 +15,10 @@ use crate::validate::validator::Line;
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Settings {
     limit_ps: f64,
+    /// Delay on the outer layers, partly in air.
     ps_per_mm: f64,
+    /// Delay between planes, all in the laminate.
+    inner_ps_per_mm: f64,
 }
 
 impl Default for Settings {
@@ -23,6 +26,7 @@ impl Default for Settings {
         Self {
             limit_ps: 50.0,
             ps_per_mm: 5.5,
+            inner_ps_per_mm: 7.0,
         }
     }
 }
@@ -30,30 +34,36 @@ impl Default for Settings {
 pub(super) fn schema() -> Value {
     object_schema(json!({
         "limitPs": number_schema(),
-        "psPerMm": number_schema()
+        "psPerMm": number_schema(),
+        "innerPsPerMm": number_schema()
     }))
 }
 
 pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
-    let mut length: BTreeMap<&str, f64> = BTreeMap::new();
+    let mut delay: BTreeMap<&str, f64> = BTreeMap::new();
     for track in &model.tracks {
-        *length.entry(track.net.as_str()).or_default() += track.length;
+        let ps_per_mm = if is_outer(&track.layer) {
+            settings.ps_per_mm
+        } else {
+            settings.inner_ps_per_mm
+        };
+        *delay.entry(track.net.as_str()).or_default() += track.length * ps_per_mm;
     }
     let mut findings = Vec::new();
     let mut used = BTreeSet::new();
-    for (name, left) in &length {
+    for (name, left) in &delay {
         let Some((group, positive, negative)) = pair_names(name) else {
             continue;
         };
         if !positive || used.contains(group.as_str()) {
             continue;
         }
-        let Some(right) = length.get(negative.as_str()) else {
+        let Some(right) = delay.get(negative.as_str()) else {
             continue;
         };
         used.insert(group);
-        let skew = (left - right).abs() * settings.ps_per_mm;
-        let rule = pair_rule(name, &negative, settings.limit_ps);
+        let skew = (left - right).abs();
+        let rule = pair_rule(name, settings.limit_ps);
         let warn_ps = if rule.fail {
             rule.limit_ps * 0.5
         } else {
@@ -82,22 +92,38 @@ struct PairRule {
     fail: bool,
 }
 
-fn pair_rule(left: &str, right: &str, generic_ps: f64) -> PairRule {
-    let name = format!("{left} {right}").to_ascii_uppercase();
-    let usb = name.contains("USB");
-    let superspeed = name.contains("PCIE")
-        || name.contains("HDMI")
-        || (usb && (name.contains("SS") || name.contains("TX") || name.contains("RX")));
-    let (limit_ps, fail) = if superspeed {
-        (5.0, true)
+/// The limit of the pair's protocol, told by its own name, else by the sheet it
+/// is on: `/USB/D+` is USB, `/USB bridge/CAN_P` is not.
+fn pair_rule(net: &str, generic_ps: f64) -> PairRule {
+    let own = leaf(net);
+    let slow = tokens(&["CAN", "CANH", "RS485", "RS422", "MIC", "AUDIO"]);
+    protocol_limit_ps(own)
+        .or_else(|| (!net_has_token(own, &slow)).then(|| protocol_limit_ps(net))?)
+        .map_or(
+            PairRule {
+                limit_ps: generic_ps,
+                fail: false,
+            },
+            |limit_ps| PairRule {
+                limit_ps,
+                fail: true,
+            },
+        )
+}
+
+fn protocol_limit_ps(name: &str) -> Option<f64> {
+    let name = name.to_ascii_uppercase();
+    let has = |word: &str| name.contains(word);
+    let usb = has("USB");
+    if has("PCIE") || has("HDMI") || (usb && (has("SS") || has("TX") || has("RX"))) {
+        Some(5.0)
     } else if usb {
-        (25.0, true)
-    } else if name.contains("ETH") || name.contains("RJ45") {
-        (50.0, true)
+        Some(25.0)
+    } else if has("ETH") || has("RJ45") {
+        Some(50.0)
     } else {
-        (generic_ps, false)
-    };
-    PairRule { limit_ps, fail }
+        None
+    }
 }
 
 #[cfg(test)]
@@ -150,5 +176,28 @@ mod tests {
         let lines = run(&board, &spec_only());
         let found = line(&lines, "diff-pair-skew");
         assert_eq!(found.status, TestStatus::Passed, "{:?}", found.details);
+    }
+
+    #[test]
+    fn the_same_length_on_an_inner_layer_is_later() {
+        let mut board = quiet();
+        board.copper_layers = four_layers();
+        for (net, layer, y) in [("NET_P", "F.Cu", 20.0), ("NET_N", "In1.Cu", 21.0)] {
+            board
+                .shapes
+                .push(track(net, layer, Point::new(10.0, y), 40.0, 0.2));
+        }
+        let lines = run(&board, &spec_only());
+        let found = line(&lines, "diff-pair-skew");
+        assert_eq!(found.status, TestStatus::Warning);
+        assert!(found.details[0].contains("60.0 ps"), "{:?}", found.details);
+    }
+
+    #[test]
+    fn a_sheet_name_does_not_make_a_slow_pair_usb() {
+        use super::pair_rule;
+        assert_eq!(pair_rule("/USB/D+", 50.0).limit_ps, 25.0);
+        assert_eq!(pair_rule("/USB bridge/CAN_P", 50.0).limit_ps, 50.0);
+        assert!(!pair_rule("/USB bridge/RS485_P", 50.0).fail);
     }
 }

@@ -1,6 +1,5 @@
 //! Public EasyEDA component drawings. The Pro API is not used.
 
-use std::io::Read;
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
@@ -82,22 +81,13 @@ fn interpret_component(text: &str) -> Result<CadDocument> {
 }
 
 fn get_text(url: &str) -> Result<Option<String>> {
-    match request(url)?.map(|response| response.into_string()) {
-        None => Ok(None),
-        Some(text) => Ok(Some(text.with_context(|| format!("response {url}"))?)),
-    }
+    Ok(get_bytes(url)?.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 fn get_bytes(url: &str) -> Result<Option<Vec<u8>>> {
-    let Some(response) = request(url)? else {
-        return Ok(None);
-    };
-    let mut bytes = Vec::new();
-    response
-        .into_reader()
-        .read_to_end(&mut bytes)
-        .with_context(|| format!("response {url}"))?;
-    Ok(Some(bytes))
+    request(url)?
+        .map(|response| crate::http::read_body(response).with_context(|| format!("response {url}")))
+        .transpose()
 }
 
 fn request(url: &str) -> Result<Option<ureq::Response>> {
@@ -105,7 +95,7 @@ fn request(url: &str) -> Result<Option<ureq::Response>> {
         || {
             crate::http::agent()
                 .get(url)
-                .timeout(Duration::from_secs(60))
+                .timeout(Duration::from_secs(120))
                 .set("User-Agent", USER_AGENT)
                 .set("Accept", "application/json, text/javascript, */*; q=0.01")
                 .set("Referer", "https://easyeda.com/")
@@ -116,6 +106,9 @@ fn request(url: &str) -> Result<Option<ureq::Response>> {
     match sent.map_err(|err| *err) {
         Ok(response) => Ok(Some(response)),
         Err(ureq::Error::Status(404, _)) => Ok(None),
+        Err(ureq::Error::Status(code @ (403 | 429), _)) => Err(anyhow!(
+            "EasyEDA refuses requests from this address for now (HTTP {code}); wait a few minutes and ask for fewer parts at a time"
+        )),
         Err(ureq::Error::Status(code, _)) => Err(anyhow!("EasyEDA request failed: HTTP {code}")),
         Err(err) => Err(anyhow!("EasyEDA request failed: {err}")),
     }

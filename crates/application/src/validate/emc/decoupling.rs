@@ -14,7 +14,6 @@ use super::model::{Model, Pad, Part};
 use super::nets::{is_ground, is_power};
 use super::{finish, number_schema, object_schema};
 use crate::ports::TestStatus;
-use crate::validate::spatial::PointGrid;
 use crate::validate::validator::Line;
 
 #[derive(Debug, Deserialize)]
@@ -79,10 +78,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             if on_rail.is_empty() {
                 findings.push((
                     TestStatus::Failed,
-                    format!(
-                        "{} has no decoupling capacitor within the board on {rail}",
-                        ic.reference
-                    ),
+                    format!("{} has no decoupling capacitor on {rail}", ic.reference),
                 ));
                 continue;
             }
@@ -188,25 +184,17 @@ fn via_findings(
     placed: &BTreeSet<(&str, &str)>,
     settings: &Settings,
 ) -> Vec<(TestStatus, String)> {
-    if model.board.copper_layers.len() <= 2 || model.vias.is_empty() {
+    if model.board.copper_layers.len() <= 2 || model.barrels().next().is_none() {
         return Vec::new();
     }
-    let ground = PointGrid::new(
-        model
-            .vias
-            .iter()
-            .filter(|via| is_ground(&via.net))
-            .map(|via| via.at),
-        2.0,
-    );
+    let ground = model.ground_points(2.0);
     let mut findings = Vec::new();
     for (reference, rail) in placed {
         let Some(cap) = caps.iter().find(|cap| cap.reference == *reference) else {
             continue;
         };
         let rail_vias: Vec<Point> = model
-            .vias
-            .iter()
+            .barrels()
             .filter(|via| via.net == *rail)
             .map(|via| via.at)
             .collect();

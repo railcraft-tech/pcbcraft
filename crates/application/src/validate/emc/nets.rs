@@ -7,10 +7,19 @@ const QUALIFIERS: &[&str] = &[
     "MON", "CTRL", "CTL", "ADC", "FLT", "FAULT", "ALERT", "OK", "SEL",
 ];
 
+/// The net's own name, without the sheets it lies on: `/3V3 buck/BOOT` is
+/// `BOOT`, not a 3.3 V rail.
+pub(super) fn leaf(net: &str) -> &str {
+    net.rsplit('/')
+        .find(|part| !part.trim().is_empty())
+        .unwrap_or(net)
+}
+
 /// Uppercase tokens split on anything but letters, digits and dots, so
 /// `+3.3V` keeps its decimal point.
 fn rail_tokens(net: &str) -> Vec<String> {
-    net.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '.'))
+    leaf(net)
+        .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '.'))
         .map(|part| part.trim_matches('.').to_ascii_uppercase())
         .filter(|part| !part.is_empty())
         .collect()
@@ -18,7 +27,8 @@ fn rail_tokens(net: &str) -> Vec<String> {
 
 /// Uppercase tokens split on anything but letters and digits.
 fn word_tokens(net: &str) -> Vec<String> {
-    net.split(|ch: char| !ch.is_ascii_alphanumeric())
+    leaf(net)
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|part| !part.is_empty())
         .map(|part| part.to_ascii_uppercase())
         .collect()
@@ -50,7 +60,7 @@ pub(super) fn is_power(net: &str) -> bool {
     if tokens.iter().any(|token| is_qualifier(token)) {
         return false;
     }
-    net.trim_start().starts_with('+') || tokens.iter().any(|token| is_rail_token(token))
+    leaf(net).trim_start().starts_with('+') || tokens.iter().any(|token| is_rail_token(token))
 }
 
 fn is_qualifier(token: &str) -> bool {
@@ -161,8 +171,12 @@ fn matches_token(part: &str, token: &str) -> bool {
 /// nets that name a button never match.
 pub(super) fn is_switch_node(net: &str, tokens: &[String]) -> bool {
     let parts = word_tokens(net);
+    // `VBAT_SW` is a rail behind a switch.
+    if is_power(net) {
+        return false;
+    }
     let button = parts.iter().any(|part| {
-        ["BTN", "BUTTON", "KEY", "PB", "PUSH"]
+        ["BTN", "BUTTON", "KEY", "PB", "PUSH", "ENC", "ENCODER"]
             .iter()
             .any(|word| matches_token(part, word))
     });
@@ -182,7 +196,7 @@ pub(super) fn is_switch_node(net: &str, tokens: &[String]) -> bool {
 }
 
 pub(super) fn is_sensitive_net(net: &str) -> bool {
-    let name = net.to_ascii_uppercase();
+    let name = leaf(net).to_ascii_uppercase();
     name.contains("ADC") || name.contains("SENSE") || name.contains("AIN") || name.contains("ISEN")
 }
 
@@ -196,6 +210,12 @@ const DIFF_TOKENS: &[&str] = &[
     "D", "DP", "DM", "DIFF", "LVDS", "CAN", "RS485", "RS422", "MIC", "USB", "ETH", "TX", "RX",
     "TD", "RD", "TXD", "RXD", "HDMI", "MIPI", "PCIE", "SATA", "CLK", "DATA",
 ];
+
+/// Whether the two nets are the halves of one differential pair, which are
+/// coupled on purpose.
+pub(super) fn are_pair(left: &str, right: &str) -> bool {
+    pair_names(left).is_some_and(|(_, _, partner)| partner == right)
+}
 
 /// `(group, is_positive, partner)` for a differential-pair net name.
 pub(super) fn pair_names(name: &str) -> Option<(String, bool, String)> {

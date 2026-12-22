@@ -3,6 +3,7 @@
 mod binary;
 mod cache;
 mod edges;
+mod facts;
 mod graphics;
 mod items;
 mod outline;
@@ -11,6 +12,7 @@ mod tracks;
 mod zones;
 
 pub use cache::{cache_name, load_cached, load_clearance_rules};
+pub use facts::parse_facts;
 pub use items::{board_items, load_board_items};
 
 use std::collections::HashMap;

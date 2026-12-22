@@ -4,11 +4,13 @@
 mod clearance;
 mod corners;
 mod draft;
+mod facts;
 mod frame;
 mod offset;
 pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
 pub use corners::{track_paths, TrackAngle};
 pub use draft::{footprint_motion, joined_copper, map_outline, Change};
+pub use facts::{BoardFacts, Dielectric, EmptyZone};
 use offset::offset_path;
 mod routing;
 mod separation;

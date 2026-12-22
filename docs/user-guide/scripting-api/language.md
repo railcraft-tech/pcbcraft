@@ -16,6 +16,18 @@ Scripts are [Rhai](https://rhai.rs/book/). The engine starts empty (`Engine::new
 
 `BasicTimePackage` is off, so a script has no clock and its output does not depend on when it runs. `BitFieldPackage` is off too.
 
+## Functions that use the object they run on
+
+A function given to `map` or `filter` cannot use the variable that the call starts from. `b.parts.map(|p| b.part(p.ref))` is an error, because `b` is in use until the whole line is done. Take the list first:
+
+```rhai
+let b = board();
+let parts = b.parts;
+let places = parts.map(|p| b.part(p.ref).at);
+```
+
+A `for` loop has no such limit: `for p in b.parts { print(b.part(p.ref).at); }`.
+
 ## JSON
 
 `parse_json(text)` turns JSON into a map. `map.to_json()` turns a map back into JSON. Both are Rhai's own.

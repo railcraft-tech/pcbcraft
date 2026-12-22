@@ -6,6 +6,7 @@
 mod api;
 mod board;
 mod convert;
+mod draft;
 mod engine;
 mod helpers;
 mod tools;
@@ -357,6 +358,10 @@ fn error_text(outer: &EvalAltResult, source: &str, limits: &Limits) -> String {
             Some(map) if map.contains_key("message") => map["message"].to_string(),
             _ => value.to_string(),
         },
+        EvalAltResult::ErrorDataRace(..) => "a function uses the variable that its call is \
+             working on, as in b.parts.map(|p| b.part(p.ref)); take the list first: \
+             let parts = b.parts; parts.map(|p| b.part(p.ref))"
+            .to_string(),
         // Rhai ends the message with its own position; the line below says it once.
         other => {
             let text = other.to_string();

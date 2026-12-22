@@ -1,5 +1,6 @@
 mod board;
 mod component_store;
+mod draft_checker;
 mod drawing_renderer;
 mod easyeda;
 mod fabrication;
@@ -13,6 +14,7 @@ mod test_printer;
 
 pub use board::BoardSource;
 pub use component_store::{ComponentStore, Usage};
+pub use draft_checker::{DraftChecker, DraftFindings};
 pub use drawing_renderer::DrawingRenderer;
 pub use easyeda::{CadDocument, EasyedaCad, FootprintStore, SavedFootprint};
 pub use fabrication::Fabrication;

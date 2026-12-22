@@ -1,0 +1,353 @@
+//! How a draft looks on a picture: the board faded, the proposal in a colour
+//! per layer, and what it breaks in red.
+
+use std::collections::BTreeMap;
+
+use pcbcraft_domain::geometry::{
+    distance, occupied_window, Change, Outline, PixelFrame, Point, Shape, Source,
+};
+use pcbcraft_domain::overlay::{Length, Mark, MarkShape, Rgba, Style};
+
+use super::draft::Draft;
+use super::dump::round_mm;
+
+const FADE: f64 = 0.6;
+const BROKEN: Rgba = Rgba(255, 45, 32, 255);
+const WHITE: Rgba = Rgba(255, 255, 255, 255);
+const OLD_PLACE: Rgba = Rgba(110, 110, 110, 255);
+/// Colours of the copper layers from front to back. None is close to the red
+/// of a broken rule.
+const FRONT: Rgba = Rgba(0, 102, 255, 255);
+const BACK: Rgba = Rgba(0, 150, 60, 255);
+const INNER: [Rgba; 4] = [
+    Rgba(150, 40, 200, 255),
+    Rgba(214, 130, 0, 255),
+    Rgba(0, 150, 170, 255),
+    Rgba(120, 85, 50, 255),
+];
+/// Broken rules that get their numbers written beside them.
+const NOTED: usize = 8;
+
+impl Draft {
+    /// The marks of the proposal for a picture with this `frame`. `layers` are
+    /// the layers it shows; `None` means all of them.
+    pub fn marks(&self, frame: &PixelFrame, layers: Option<&[String]>) -> Vec<Mark> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        let copper = &self.board().copper_layers;
+        let shown = |layer: &str| layers.is_none_or(|layers| layers.iter().any(|own| own == layer));
+        let window = frame.window();
+        let mut marks = vec![Mark {
+            shape: MarkShape::Rect {
+                min: Point::new(window.x_min, window.y_min),
+                max: Point::new(window.x_max, window.y_max),
+            },
+            style: solid(WHITE, FADE),
+        }];
+        let mut lengths: BTreeMap<usize, f64> = BTreeMap::new();
+        let mut tracks: Vec<(usize, Mark)> = Vec::new();
+        let mut vias = Vec::new();
+        for item in self.items() {
+            match &item.change {
+                Change::Track { layer, points, .. } if shown(layer) => {
+                    let depth = copper.iter().position(|own| own == layer).unwrap_or(0);
+                    *lengths.entry(depth).or_default() += points
+                        .windows(2)
+                        .map(|pair| distance(pair[0], pair[1]))
+                        .sum::<f64>();
+                    for shape in item.change.shapes(copper, self.rules()) {
+                        let color = layer_color(depth, copper.len());
+                        tracks.push((depth, outline(&shape.occupied, solid(color, 0.9))));
+                    }
+                }
+                Change::Via {
+                    at,
+                    diameter,
+                    drill,
+                    ..
+                } => {
+                    let circle = |size: f64, color: Rgba| Mark {
+                        shape: MarkShape::Circle {
+                            centre: *at,
+                            radius: Length::Mm(size / 2.0),
+                        },
+                        style: solid(color, 1.0),
+                    };
+                    vias.push(circle(*diameter, Rgba(45, 45, 45, 255)));
+                    vias.push(circle(*drill, WHITE));
+                }
+                Change::Move { reference, .. } => {
+                    self.moved_marks(reference, frame, &shown, &mut marks);
+                }
+                Change::Track { .. } => {}
+            }
+        }
+        // The front layer comes last, as it lies on top.
+        tracks.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
+        marks.extend(tracks.into_iter().map(|(_, mark)| mark));
+        let drilled = vias.len() / 2;
+        marks.extend(vias);
+        self.broken_marks(frame, &shown, &mut marks);
+        legend(frame, copper, &lengths, drilled, &mut marks);
+        marks
+    }
+
+    /// The old courtyard dashed, the new one with its pads, and an arrow.
+    fn moved_marks(
+        &self,
+        reference: &str,
+        frame: &PixelFrame,
+        shown: &dyn Fn(&str) -> bool,
+        marks: &mut Vec<Mark>,
+    ) {
+        let of_part = |shapes: &[Shape]| -> Vec<Shape> {
+            shapes
+                .iter()
+                .filter(|shape| shape.reference.as_deref() == Some(reference))
+                .filter(|shape| match shape.source {
+                    Source::Courtyard => true,
+                    Source::Pad => shown(&shape.layer),
+                    _ => false,
+                })
+                .cloned()
+                .collect()
+        };
+        let (old, new) = (of_part(&self.base().shapes), of_part(&self.board().shapes));
+        // A part without a courtyard shows its pads instead.
+        let body = |shapes: &[Shape]| -> Vec<Outline> {
+            let yards = shapes
+                .iter()
+                .filter(|shape| shape.source == Source::Courtyard);
+            let yards: Vec<Outline> = yards.map(|shape| shape.occupied.clone()).collect();
+            if yards.is_empty() {
+                shapes.iter().map(|shape| shape.occupied.clone()).collect()
+            } else {
+                yards
+            }
+        };
+        for shape in body(&old) {
+            let mut style = stroke(OLD_PLACE, 2.0);
+            style.dash = Some((Length::Px(8.0), Length::Px(6.0)));
+            marks.push(outline(&shape, style));
+        }
+        let copper = &self.board().copper_layers;
+        for shape in new.iter().filter(|shape| shape.source == Source::Pad) {
+            let depth = copper.iter().position(|own| *own == shape.layer);
+            let color = layer_color(depth.unwrap_or(0), copper.len());
+            marks.push(outline(&shape.occupied, solid(color, 0.55)));
+        }
+        for shape in body(&new) {
+            marks.push(outline(&shape, stroke(FRONT, 3.0)));
+        }
+        let window = |shapes: &[Shape]| {
+            let shapes: Vec<&Shape> = shapes.iter().collect();
+            occupied_window(&shapes)
+        };
+        if let (Some(old), Some(new)) = (window(&old), window(&new)) {
+            let (x, y) = frame.to_px(Point::new(new.x_min, new.y_min));
+            marks.push(tag(frame, x, y - text_px(frame) * 1.9, reference, FRONT));
+            let (from, to) = (old.center(), new.center());
+            if distance(from, to) > 0.2 {
+                marks.push(Mark {
+                    shape: MarkShape::Arrow { from, to },
+                    style: stroke(OLD_PLACE, 3.0),
+                });
+            }
+        }
+    }
+
+    fn broken_marks(
+        &self,
+        frame: &PixelFrame,
+        shown: &dyn Fn(&str) -> bool,
+        marks: &mut Vec<Mark>,
+    ) {
+        let mut notes = Vec::new();
+        let mut seen: Vec<(Point, &str)> = Vec::new();
+        for (item, measures) in self.broken() {
+            if let Change::Track { layer, .. } = &item.change {
+                if !shown(layer) {
+                    continue;
+                }
+            }
+            if !matches!(item.change, Change::Move { .. }) {
+                for shape in item
+                    .change
+                    .shapes(&self.board().copper_layers, self.rules())
+                {
+                    marks.push(outline(&shape.occupied, stroke(BROKEN, 2.0)));
+                }
+            }
+            for measure in measures {
+                let Some(at) = measure.at else { continue };
+                // A via breaks a rule at the same place on every layer.
+                if seen
+                    .iter()
+                    .any(|(have, rule)| *rule == measure.rule && distance(*have, at) < 0.05)
+                {
+                    continue;
+                }
+                seen.push((at, measure.rule));
+                marks.push(Mark {
+                    shape: MarkShape::Circle {
+                        centre: at,
+                        radius: Length::Px(text_px(frame) * 0.7),
+                    },
+                    style: stroke(BROKEN, text_px(frame) * 0.15),
+                });
+                if notes.len() < NOTED {
+                    let (x, y) = frame.to_px(at);
+                    let text = if measure.required > 0.0 {
+                        format!(
+                            "{} {:.3} < {:.3} mm",
+                            measure.rule, measure.gap, measure.required
+                        )
+                    } else {
+                        measure.rule.to_string()
+                    };
+                    let size = text_px(frame);
+                    notes.push(tag(frame, x + size, y - size * 0.8, &text, BROKEN));
+                }
+            }
+        }
+        marks.extend(notes);
+    }
+}
+
+/// The colours in use, with what lies on each layer.
+fn legend(
+    frame: &PixelFrame,
+    copper: &[String],
+    lengths: &BTreeMap<usize, f64>,
+    vias: usize,
+    marks: &mut Vec<Mark>,
+) {
+    let mut lines: Vec<(String, Rgba)> = lengths
+        .iter()
+        .map(|(depth, length)| {
+            let color = layer_color(*depth, copper.len());
+            (
+                format!("{} {:.2} mm", copper[*depth], round_mm(*length)),
+                color,
+            )
+        })
+        .collect();
+    if vias > 0 {
+        let name = if vias == 1 { "via" } else { "vias" };
+        lines.push((format!("{vias} {name}"), Rgba(45, 45, 45, 255)));
+    }
+    let size = text_px(frame);
+    for (row, (text, color)) in lines.into_iter().enumerate() {
+        let y = f64::from(frame.height) - (row as f64 + 1.0) * size * 1.9;
+        // Beside the numbers of a grid, which are at the very edge.
+        marks.push(tag(frame, size * 2.5, y, &text, color));
+    }
+}
+
+fn text_px(frame: &PixelFrame) -> f64 {
+    (f64::from(frame.width.max(frame.height)) / 75.0).max(11.0)
+}
+
+fn tag(frame: &PixelFrame, x: f64, y: f64, text: &str, color: Rgba) -> Mark {
+    Mark {
+        shape: MarkShape::Label {
+            at: frame.to_mm(x, y),
+            text: text.into(),
+        },
+        style: Style {
+            color: WHITE,
+            fill: Some(color),
+            text_size: Length::Px(text_px(frame)),
+            ..Style::default()
+        },
+    }
+}
+
+fn layer_color(depth: usize, layers: usize) -> Rgba {
+    match depth {
+        0 => FRONT,
+        _ if depth + 1 == layers => BACK,
+        _ => INNER[(depth - 1) % INNER.len()],
+    }
+}
+
+fn outline(outline: &Outline, style: Style) -> Mark {
+    Mark {
+        shape: MarkShape::Outline(outline.clone()),
+        style,
+    }
+}
+
+fn solid(color: Rgba, opacity: f64) -> Style {
+    Style {
+        color,
+        width: Length::Px(0.5),
+        fill: Some(color),
+        opacity,
+        ..Style::default()
+    }
+}
+
+fn stroke(color: Rgba, px: f64) -> Style {
+    Style {
+        color,
+        width: Length::Px(px),
+        ..Style::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::draft::tests::{at, draft, track};
+    use super::*;
+
+    fn frame() -> PixelFrame {
+        PixelFrame::centred(at(0.0, 0.0), 50.0, 1000, 1000, false)
+    }
+
+    fn texts(marks: &[Mark]) -> Vec<String> {
+        marks
+            .iter()
+            .filter_map(|mark| match &mark.shape {
+                MarkShape::Label { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_picture_names_the_layers_and_the_broken_rules() {
+        let mut draft = draft();
+        assert!(draft.marks(&frame(), None).is_empty());
+        draft
+            .add("GND", &track("B.Cu", &[(0.0, -4.0), (3.0, -4.0)]), false)
+            .unwrap();
+        draft
+            .add("GND", &track("F.Cu", &[(2.0, -2.0), (2.0, 2.0)]), true)
+            .unwrap();
+        let all = draft.marks(&frame(), None);
+        let names = texts(&all);
+        assert!(names.contains(&"F.Cu 4.00 mm".into()), "{names:?}");
+        assert!(names.contains(&"B.Cu 3.00 mm".into()), "{names:?}");
+        assert!(
+            names.contains(&"clearance 0.000 < 0.200 mm".into()),
+            "{names:?}"
+        );
+        let back = draft.marks(&frame(), Some(&["B.Cu".to_string()]));
+        assert_eq!(texts(&back), ["B.Cu 3.00 mm"], "only the layer shown");
+    }
+
+    #[test]
+    fn a_moved_part_shows_where_it_was_and_where_it_goes() {
+        let mut draft = draft();
+        draft
+            .move_part("R1", Some(at(-5.0, -5.0)), None, false)
+            .unwrap();
+        let marks = draft.marks(&frame(), None);
+        assert!(marks.iter().any(|mark| mark.style.dash.is_some()));
+        assert!(marks
+            .iter()
+            .any(|mark| matches!(mark.shape, MarkShape::Arrow { to, .. } if to.y < -4.0)));
+    }
+}

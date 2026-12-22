@@ -11,6 +11,7 @@ use pcbcraft_application::geometry::{
     point_from_json, round_mm, select_shapes, shape_map, window_json, ShapeFilter,
 };
 use pcbcraft_domain::geometry::{self as domain, parse_window, BoardGeometry, Window};
+use pcbcraft_domain::validate::Violation;
 use rhai::{Array, Dynamic, EvalAltResult, Map, Position, INT};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -20,6 +21,7 @@ use crate::commands::geometry::{self as commands, Loaded};
 use crate::commands::output::Outcome;
 
 use super::api::Registrar;
+use super::draft::{self, Draft};
 use super::{convert, tools, Fallible, Session};
 
 /// The board as it was when the script opened it. Copies share it.
@@ -33,6 +35,10 @@ struct Open {
     summary: OnceCell<Map>,
     /// Kept, because KiCad takes seconds to answer.
     unrouted: OnceCell<Dynamic>,
+    /// What KiCad says about the board without a draft, once one was verified.
+    findings: OnceCell<Vec<Violation>>,
+    /// The board is the model of a draft, which KiCad's file does not have.
+    drafted: bool,
 }
 
 /// One shape of a board. Its outlines become maps only when they are read.
@@ -126,6 +132,7 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
         board.picture(args)
     });
     registrar.method("Board", "unrouted", |board: &mut Board| board.unrouted());
+    registrar.method("Board", "draft", |board: &mut Board| board.draft());
     register_shape(registrar);
 }
 
@@ -214,16 +221,42 @@ fn open(session: &Rc<Session>, path: Option<&str>) -> Fallible<Board> {
         })
         .map_err(|err| thrown("board", format!("{err:#}")))?;
     session.read(vec![loaded.saved.clone()]);
-    Ok(Board(Rc::new(Open {
-        session: Rc::clone(session),
-        loaded,
-        summary: OnceCell::new(),
-        unrouted: OnceCell::new(),
-    })))
+    Ok(Board::new(session, loaded, false))
 }
 
 impl Board {
-    fn geometry(&self) -> &Arc<BoardGeometry> {
+    fn new(session: &Rc<Session>, loaded: Loaded, drafted: bool) -> Self {
+        Self(Rc::new(Open {
+            session: Rc::clone(session),
+            loaded,
+            summary: OnceCell::new(),
+            unrouted: OnceCell::new(),
+            findings: OnceCell::new(),
+            drafted,
+        }))
+    }
+
+    /// The same project with the model of a draft in place of the board.
+    pub(super) fn with_draft(&self, draft: &draft::Model) -> Self {
+        let loaded = self.0.loaded.with_board(Arc::clone(draft.board()));
+        Self::new(&self.0.session, loaded, true)
+    }
+
+    fn draft(&self) -> Fallible<Draft> {
+        if self.0.drafted {
+            return Err(thrown(
+                "Board.draft",
+                "this board is a draft already; copy the draft instead: let other = d;",
+            ));
+        }
+        Ok(Draft::new(self.clone()))
+    }
+
+    pub(super) fn loaded(&self) -> &Loaded {
+        &self.0.loaded
+    }
+
+    pub(super) fn geometry(&self) -> &Arc<BoardGeometry> {
         &self.0.loaded.board
     }
 
@@ -241,9 +274,29 @@ impl Board {
         }
     }
 
+    /// What KiCad says about `draft` and not about this board.
+    pub(super) fn verify(&self, draft: &draft::Model) -> anyhow::Result<Value> {
+        self.unchanged()?;
+        let known = self.0.findings.get().map(Vec::as_slice);
+        let (before, value) = commands::verify_draft(&self.0.loaded, draft, known)?;
+        self.unchanged()?;
+        let _ = self.0.findings.set(before);
+        Ok(value)
+    }
+
+    /// KiCad reads the files as they are now, so its answer is about this
+    /// board only while nothing was saved.
+    fn unchanged(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self.0.loaded.stale(),
+            "the board was saved after this script opened it; open it again with board()"
+        );
+        Ok(())
+    }
+
     /// The arguments of a tool from the map given to a method. `lists` names
     /// the keys that hold several values.
-    fn args<T: DeserializeOwned>(&self, args: Map, lists: &[&str]) -> anyhow::Result<T> {
+    pub(super) fn args<T: DeserializeOwned>(&self, args: Map, lists: &[&str]) -> anyhow::Result<T> {
         let value =
             convert::from_script(&self.0.session, args.into()).map_err(anyhow::Error::msg)?;
         let Value::Object(mut object) = value else {
@@ -331,23 +384,35 @@ impl Board {
 
     /// The PNG of `geometry dump`. It is drawn at the size a reply has,
     /// unless `output` asks for a file.
-    fn picture(&self, mut args: Map) -> Fallible<Dynamic> {
+    fn picture(&self, args: Map) -> Fallible<Dynamic> {
+        self.draw(args, None)
+            .map_err(|err| thrown("Board.picture", format!("{err:#}")))
+    }
+
+    /// The picture, with `draft` on it. Its changes set the window when the
+    /// arguments do not.
+    pub(super) fn draw(
+        &self,
+        mut args: Map,
+        draft: Option<&draft::Model>,
+    ) -> anyhow::Result<Dynamic> {
         let session = &self.0.session;
-        let draw = || -> anyhow::Result<Dynamic> {
-            if args.contains_key("format") {
-                anyhow::bail!("a picture is always a PNG; leave out format");
-            }
-            args.insert("format".into(), "png".into());
-            args.entry("output".into()).or_insert("inline".into());
-            let mut args: commands::DumpArgs =
-                self.args(args, &["layer", "net", "highlight", "mark"])?;
-            let window = args.window.take();
-            let window = window.as_deref().map(parse_window).transpose()?;
-            let Outcome { product, .. } =
-                commands::dump(session.cwd(), &self.0.loaded, window, args)?;
-            convert::into_script(session, product).map_err(anyhow::Error::msg)
+        if args.contains_key("format") {
+            anyhow::bail!("a picture is always a PNG; leave out format");
+        }
+        args.insert("format".into(), "png".into());
+        args.entry("output".into()).or_insert("inline".into());
+        let mut args: commands::DumpArgs =
+            self.args(args, &["layer", "net", "highlight", "mark"])?;
+        let window = args.window.take();
+        let window = match (window, draft) {
+            (Some(text), _) => Some(parse_window(&text)?),
+            (None, Some(draft)) => draft.window(None)?,
+            (None, None) => None,
         };
-        draw().map_err(|err| thrown("Board.picture", format!("{err:#}")))
+        let Outcome { product, .. } =
+            commands::dump(session.cwd(), &self.0.loaded, window, args, draft)?;
+        convert::into_script(session, product).map_err(anyhow::Error::msg)
     }
 
     fn unrouted(&self) -> Fallible<Dynamic> {
@@ -355,18 +420,13 @@ impl Board {
             return Ok(known.clone());
         }
         let answer = self.answer("unrouted", || {
-            // KiCad reads the files as they are now, so its answer is about
-            // this board only while nothing was saved.
-            let same = || {
-                anyhow::ensure!(
-                    !self.0.loaded.stale(),
-                    "the board was saved after this script opened it; open it again with board()"
-                );
-                Ok(())
-            };
-            same()?;
+            anyhow::ensure!(
+                !self.0.drafted,
+                "KiCad does not have the draft in its file; use verify() of the draft"
+            );
+            self.unchanged()?;
             let value = commands::unrouted_of(&self.0.loaded.saved.path)?;
-            same()?;
+            self.unchanged()?;
             Ok(value)
         })?;
         Ok(self.0.unrouted.get_or_init(|| answer).clone())
@@ -411,11 +471,11 @@ impl Shape {
 }
 
 /// The error a failed member throws, shaped like that of a tool.
-fn thrown(name: &str, message: impl std::fmt::Display) -> Box<EvalAltResult> {
+pub(super) fn thrown(name: &str, message: impl std::fmt::Display) -> Box<EvalAltResult> {
     tools::thrown(name, 1, &message.to_string(), "", Position::NONE)
 }
 
-fn dynamic(name: &str, value: Value) -> Fallible<Dynamic> {
+pub(super) fn dynamic(name: &str, value: Value) -> Fallible<Dynamic> {
     rhai::serde::to_dynamic(value).map_err(|err| thrown(name, err))
 }
 

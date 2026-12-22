@@ -6,8 +6,9 @@ description: >
   helper picture on the board render (route hints, numbered pads, arrows,
   labels), for calculations over many parts or nets (dividers, RC time
   constants, power, totals), for a custom part-alternative search with your
-  own scoring, and for geometry over many points (free-space scans,
-  distance checks, sweeps). Use whenever answering would otherwise take
+  own scoring, for geometry over many points (free-space scans, distance
+  checks, sweeps), and for proposing a route or a placement: tracks,
+  vias, and moved parts checked step by step and shown as a picture. Use whenever answering would otherwise take
   more than a few dependent pcbcraft calls, or a loop over parts or nets.
 ---
 
@@ -32,6 +33,7 @@ Projects can name scripts under `scripts` in `pcbcraft.yaml`. `script_list` list
 - `emit(value)` and the last expression are returned: a string as text, maps and arrays as JSON, an `Image` as a picture.
 - Coordinates are board millimetres, with Y downward, as in `geometry_dump`. Image drawing methods take the same points.
 - Arguments: `arg: ["net=VBUS"]` over MCP, `--arg net=VBUS` on the CLI, read as `ARGS.net`.
+- A function given to `map` or `filter` cannot use the variable the line starts from: not `b.parts.map(|p| b.part(p.ref))`, but `let parts = b.parts; parts.map(|p| b.part(p.ref))`, or a `for` loop.
 - Rhai has no tuple destructuring. `array.reduce(|acc, x| ..., initial)` needs its initial value. `try` / `catch` is a statement, not an expression.
 
 ## Work on the board object
@@ -54,7 +56,7 @@ For anything that asks the board more than one question, start with `let b = boa
 
 - `b.shapes` returns `Shape` values with `.net`, `.ref`, `.pad`, `.layer`, `.at`, `.window`, `.width`, and `.occupied`. It returns only what matches, without the board outline that a dump adds. Emit `shapes` directly and they become maps, but a pour's outline is long: return the few fields you need.
 - Use a tool function for what a `Board` does not have: exports, tests, the BOM, part searches, `export_2d`, and files on disk.
-- `check` tests against the saved board only. Two proposed tracks do not see each other.
+- `check` tests against the saved board only. For more than one new piece use a draft, where each piece sees the ones before it.
 
 ```rhai
 let b = board();
@@ -67,13 +69,54 @@ for track in b.shapes(#{ source: "track", net: net }) {
 #{ class: b.rules(net), pads: b.pads(net).map(|pad| `${pad.ref}.${pad.pad}`), widths: widths }
 ```
 
+## Propose a route or a placement
+
+`b.draft()` is the board with your proposed tracks, vias, and moved parts on it. It is a guide for you and a picture for the user. Nothing is written to the KiCad files, and no pcbcraft command writes it there.
+
+Work in small steps inside one script: add a piece, read the answer, try the next option when it does not fit.
+
+1. Read the net first: `b.rules(net)`, `b.pads(net)`, and `b.draft().summary(net).joined`, which lists the groups of pads that are still separate.
+2. Add pieces with `d.track(#{ net, layer, points, width })`, `d.via(#{ net, at })`, and `d.move("C6", #{ at, rotation })`. Each returns `ok`, and `violations` with what is in the way, the gap, and the gap it needs. Only legal pieces are kept. Tracks run at 45 degrees by default: give the pads and the points to pass, and `track` adds the bends, tries them both ways, and cuts right angles. Do not compute the bends yourself, and use `angle: 90` or `"free"` only when the user asks for it.
+3. On a violation move away from the named object, change the layer, or ask `d.as_board().find_free(#{ near, net })` for a via. `d.undo()` and `d.remove(id)` take pieces back.
+4. Return `d.summary(net)` and `d.picture(#{ around: net })`, look at both, and improve the route in the next script.
+5. When a draft is finished, run `d.verify()` once. KiCad checks a temporary copy, which takes seconds. Only this covers `.kicad_dru` rules, solder mask bridges, and refilled pours.
+
+```rhai
+let b = board();
+let d = b.draft();
+let net = "SIG";
+let width = 0.25;                                  // or leave it out for the net class
+let from = b.pad("R1", 1).at;
+let to = b.pad("R2", 1).at;
+let options = [
+    [from, to],
+    [from, [from[0], from[1] - 1.5], [to[0], to[1] - 1.5], to],
+    [from, [from[0], from[1] + 1.5], [to[0], to[1] + 1.5], to],
+];
+let blocked = [];
+for points in options {
+    let answer = d.track(#{ net: net, layer: "F.Cu", points: points, width: width });
+    if answer.ok { break; }
+    let first = answer.violations[0];
+    blocked.push(`${first.rule} to ${first.ref ?? first.net}: ${first.gapMm} of ${first.requiredMm} mm`);
+}
+emit(#{ blocked: blocked, summary: d.summary(net), items: d.items() });
+d.picture(#{ around: net })
+```
+
+- `let other = d;` copies a draft. Build the common part once, copy it, and try variants. A function gets a copy as well, so return the draft from it.
+- `looseEnds` in the summary are track ends that reach nothing, usually a wrong coordinate. Take pad centres from `b.pad(...)` and never read positions off a picture.
+- `force: true` keeps a piece that breaks a rule. Use it only to show a conflict, and say so.
+- Tell the user that a draft is a proposal and is not on the board, and whether KiCad verified it (`verified` in the summary). `ok` alone is not a passed DRC.
+- To put an accepted draft on the board, the user or a KiCad tool draws what `d.items()` lists.
+
 ## What calls cost
 
 The board is parsed once and shared by every call until the file changes, so many small questions in one script are cheap.
 
-- **Cheap, fine in a loop of hundreds:** every `Board` method except `picture` and `unrouted`, and the geometry tools of the same names.
+- **Cheap, fine in a loop of hundreds:** every `Board` and `Draft` method except `picture`, `unrouted`, and `verify`, and the geometry tools of the same names. `d.summary()` of a ground net with large pours takes a quarter of a second, so call it when a route is done.
 - **Half a second or more, call once and keep the result:** `geometry_dump` of a whole layer, and any picture. Go through shapes with `b.shapes(...)` instead of a dump.
-- **Seconds, never in a loop:** whatever runs KiCad: `export_2d` and the other exports, `b.unrouted()`, and ERC or DRC tests.
+- **Seconds, never in a loop:** whatever runs KiCad: `export_2d` and the other exports, `b.unrouted()`, `d.verify()`, and ERC or DRC tests.
 - **Pictures:** use `b.picture(...)`. `geometry_dump` with `format: "png"` draws a larger file and is several times slower. To show variants, render the base once and copy it: `let b = base; b.polyline(...); emit(b);`.
 
 Try many candidates in one script and return the best ones. Do not make one tool call per candidate:

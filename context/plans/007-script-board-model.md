@@ -1,6 +1,6 @@
 # Script board model, drafts, and a feedback loop
 
-Status: scope decided on 2026-12-22 (see [Decisions](#decisions)). Phases 1 and 2 were implemented on 2026-12-22 (see [Phase 1 results](#phase-1-results) and [Phase 2 results](#phase-2-results)). The rest is not started.
+Status: scope decided on 2026-12-22 (see [Decisions](#decisions)). Phases 1 to 3 were implemented on 2026-12-22 (see the results of [phase 1](#phase-1-results), [phase 2](#phase-2-results), and [phase 3](#phase-3-results)). Phase 4 is not started.
 
 The questions:
 
@@ -149,7 +149,6 @@ Test board A, release build, calls from a script:
 A draft is the board plus proposed changes. It is a guide for the agent and a picture for the user. It never touches the KiCad files.
 
 ```rhai
-// Proposed API
 let d = board().draft();
 let r = d.track(#{ net: "SIG", layer: "F.Cu", points: [[46, 40], [48, 42]] });
 if !r.ok {
@@ -177,6 +176,30 @@ The geometry picture shows the board faded, the proposal in a strong colour, vio
 `d.verify()` writes a scratch copy of the board with the draft, runs KiCad's DRC on it and on the original, and returns only the differences. This was tried by hand: two tracks through a dense area gave 8 new findings and 0 lost ones out of 670. They included solder mask bridges, which `geometry check` does not look for. KiCad also applies `.kicad_dru`, which pcbcraft does not read.
 
 It takes about 9 s, so it runs once per finished variant. KiCad can save the refilled copy with `--save-board`, which should give a picture with correct pours. That has not been tried.
+
+### Phase 3 results
+
+Test board A, release build, calls from a script:
+
+| Call | Time |
+|---|---|
+| `d.track`, `d.via` | 1.2 ms, 2.3 ms |
+| `d.move` | 5 ms |
+| Copy a draft and change the copy | 9 ms |
+| `d.summary(net)` | under 1 ms for most nets, 0.25 s for the ground net |
+| `d.picture` of one part | 0.6 s |
+| `d.verify()` | 12 to 16 s for the first draft, 7 s for the next |
+
+- **Checked against KiCad.** 14 pieces that pcbcraft accepted on that board gave no clearance finding in KiCad. The new errors were custom rules in `.kicad_dru`, which only `verify` sees. `make test-kicad` compares a legal and an illegal draft with the DRC of their copies.
+- **A working copy, not a layer.** The copy costs a few milliseconds once per draft, and all existing questions work on it without a change. A layer would have touched every one of them.
+- **No `copy()`.** A draft is a script value, so `let other = d;` copies it. A function that changes a draft has to return it.
+- **`verify` also needs pcbcraft's own rules.** A track laid across another net takes over that net when KiCad loads the board, so its DRC reports no short. The answer has `keepsRules`, and `ok` is false without it.
+- **Courtyards may touch,** as in KiCad, which compares the middle of the drawn lines. `find_free` still counts the line width and stays about 0.05 mm on the safe side.
+- **Tracks run at 45 degrees by default,** as the user decided afterwards. `track` bends lines at other angles and cuts right angles; `angle: 90` and `angle: "free"` are the other two modes of KiCad.
+- **`joined` counts pours.** The summary says both: joined by tracks and vias alone, and with the pours as they were last filled.
+- **`as_board()`** was not planned. It lets a script ask a draft anything a `Board` answers, such as a free place for the next via.
+- **`verify` calls the new findings `appeared`,** because `new` is a reserved word in Rhai.
+- **A trap for scripts:** `b.parts.map(|p| b.part(p.ref))` fails in Rhai, because `b` is in use. The error now says how to write it, and so does the skill.
 
 ## Phase 4: variants and the loop
 
@@ -215,7 +238,8 @@ The `pcbcraft-scripting` skill teaches drawing, calculations, and scans today. I
 
 - **Phase 1:** which calls are slow, with rough times. Narrow a dump with `window`, `layer`, and `net`. Call KiCad once, outside loops. Pass `output: "inline"` for pictures. Done.
 - **Phase 2:** open the board once and work on the object. When to use a method and when a tool function. Done.
-- **Phases 3 and 4:** a routing recipe with a complete script: read the net's rules and pads, add pieces and react to each answer, save the draft, look at the picture, continue in the next call, compare variants, `verify` the finished ones, and show them to the user.
+- **Phase 3:** a routing recipe with a complete script: read the net's rules and pads, add pieces and react to each answer, look at the picture, `verify` the finished draft. Done.
+- **Phase 4:** save the draft, continue in the next call, compare variants, and show them to the user.
 - **What to tell the user:** a draft is a proposal and is not on the board. Say whether KiCad has verified it.
 
 The examples in the skill are run by the existing tests, so they cannot drift from the API. Try the recipe with a fresh agent on a real net before calling phase 4 done: the number of failed scripts and calls shows what the instructions miss.
@@ -264,5 +288,6 @@ Made by the user on 2026-12-22:
 
 1. **pcbcraft does not write drafts to the board.** They guide the agent and visualise the proposal for the user. Operations through the KiCad API are a possible future extension.
 2. **Drafts exist only in scripts.** Not everything needs an MCP tool. Detailed iterative work is done in scripts, with instructions that teach agents to write them well.
+3. **45 degrees is the default routing mode** of a draft.
 
 Recommended order: phases 1 to 4 as written. Phase 1 stands on its own. If only one new feature is built, it should be `Draft` with tracks and vias.

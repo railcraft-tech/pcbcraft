@@ -3,6 +3,7 @@
 pub mod board_setup;
 pub mod command;
 pub mod components_db;
+mod draft;
 pub mod dxf;
 pub mod erc;
 pub mod excellon;

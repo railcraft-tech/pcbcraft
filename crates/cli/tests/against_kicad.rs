@@ -407,6 +407,66 @@ fn geometry_check_agrees_with_drc_on_new_copper() {
     assert!(unseen_by_kicad < tries.len() / 10, "{unseen_by_kicad}");
 }
 
+/// What a draft calls legal and joined is so for KiCad, and what it calls
+/// broken comes back from KiCad with the number of the change.
+#[test]
+#[ignore = "needs kicad-cli"]
+fn a_draft_agrees_with_the_drc_of_its_copy() {
+    let project = Project::new("draft");
+    let board = std::fs::read(project.path("board.kicad_pcb")).unwrap();
+    let answers = project.json(&[
+        "script",
+        "run",
+        "-e",
+        r#"
+        let b = board();
+        let good = b.draft();
+        // The courtyards of R20 and R21 touch.
+        good.move("R20", #{ at: [127.04, 98.0] });
+        let ends = [good.as_board().pad("R20", 1).at, b.pad("R21", 1).at];
+        good.track(#{
+            net: "/right/OUT", layer: "B.Cu",
+            points: [ends[0], [ends[0][0], 96.0], [ends[1][0], 96.0], ends[1]]
+        });
+        let bad = b.draft();
+        bad.move("R20", #{ at: [127.2, 98.0], force: true });
+        bad.track(#{ net: "GND", layer: "F.Cu", points: [[108, 89], [108, 91]], force: true });
+        [
+            #{ summary: good.summary(), joined: good.summary("/right/OUT").joined, kicad: good.verify() },
+            #{ summary: bad.summary(), kicad: bad.verify() },
+        ]
+        "#,
+    ]);
+    let (good, bad) = (&answers[0], &answers[1]);
+    assert_eq!(good["summary"]["ok"], true, "{good}");
+    assert_eq!(good["joined"]["byTracks"], true, "{good}");
+    let kicad = &good["kicad"];
+    assert_eq!(
+        (&kicad["ok"], &kicad["errors"]),
+        (&true.into(), &0.into()),
+        "{kicad}"
+    );
+    let missing = |when: &str| kicad["unrouted"][when].as_u64().unwrap();
+    assert_eq!(missing("after") + 1, missing("before"), "{kicad}");
+
+    assert_eq!(bad["summary"]["ok"], false, "{bad}");
+    let mut found: BTreeSet<(u64, &str)> = BTreeSet::new();
+    for finding in bad["kicad"]["appeared"].as_array().unwrap() {
+        for item in finding["items"].as_array().unwrap() {
+            if let Some(change) = item["change"].as_u64() {
+                found.insert((change, finding["rule"].as_str().unwrap()));
+            }
+        }
+    }
+    assert!(found.contains(&(1, "courtyards_overlap")), "{bad}");
+    // KiCad gives the crossing track the net of the one it lies on.
+    assert_eq!(bad["kicad"]["keepsRules"], false, "{bad}");
+    assert_eq!(
+        std::fs::read(project.path("board.kicad_pcb")).unwrap(),
+        board
+    );
+}
+
 fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }

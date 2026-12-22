@@ -10,8 +10,8 @@ use clap::{Args, Subcommand};
 use pcbcraft_application::board::rules::{self, NetRules};
 use pcbcraft_application::geometry::{
     board_summary, check_json, distance_between, distance_json, dump_json, dump_view, find_symbol,
-    free_json, occupied_json, parse_point, render_distance, unrouted_json, Candidate,
-    DistanceOptions, DistanceReport, DumpOptions, Fit, FreeOptions, Guides, OccupiedOptions,
+    free_json, occupied_json, parse_point, render_distance, unrouted_json, verify, Candidate,
+    DistanceOptions, DistanceReport, Draft, DumpOptions, Fit, FreeOptions, Guides, OccupiedOptions,
 };
 use pcbcraft_application::ports::NetClassStore;
 use pcbcraft_domain::geometry::{
@@ -19,6 +19,7 @@ use pcbcraft_domain::geometry::{
 };
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net_class::NetClassTable;
+use pcbcraft_domain::validate::Violation;
 use pcbcraft_kicad::geometry::{load_board_items, load_cached, load_clearance_rules};
 use pcbcraft_kicad::net_classes::KicadNetClasses;
 use pcbcraft_kicad::project::{require_file, resolve_in};
@@ -437,7 +438,7 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<Outcome> {
         GeometryKind::Dump(mut args) => {
             let (window, input) = dump_target(cwd, args.window.take(), args.input.take())?;
             let loaded = Loaded::open(cwd, input.as_deref(), args.board.as_deref())?;
-            Ok(dump(cwd, &loaded, window, args)?.about([loaded.saved]))
+            Ok(dump(cwd, &loaded, window, args, None)?.about([loaded.saved]))
         }
         GeometryKind::IsOccupied(args) => {
             let loaded = Loaded::open(cwd, args.input.as_deref(), args.board.as_deref())?;
@@ -557,6 +558,17 @@ pub(crate) fn rules_json(loaded: &Loaded, net: &str) -> Result<Value> {
     Ok(value)
 }
 
+/// What KiCad's DRC says about a draft and not about its board, with what it
+/// says about the board, to pass as `before` for the next draft.
+pub(crate) fn verify_draft(
+    loaded: &Loaded,
+    draft: &Draft,
+    before: Option<&[Violation]>,
+) -> Result<(Vec<Violation>, Value)> {
+    let kicad = pcbcraft_kicad::KiCad::from_env();
+    verify(&kicad, &loaded.saved.path, draft, before)
+}
+
 /// The missing connections KiCad reports for the board file as it is now.
 pub(crate) fn unrouted_of(board: &Path) -> Result<Value> {
     let items = load_board_items(board)?;
@@ -565,24 +577,30 @@ pub(crate) fn unrouted_of(board: &Path) -> Result<Value> {
 }
 
 /// The outlines or the picture of `window`. `args.window` and `args.input`
-/// are read by the caller.
+/// are read by the caller. The marks of `draft` go over the board and under
+/// the grid and the names.
 pub(crate) fn dump(
     cwd: &Path,
     loaded: &Loaded,
     window: Option<Window>,
     args: DumpArgs,
+    draft: Option<&Draft>,
 ) -> Result<Outcome> {
     let png = args.format == OutputFormat::Png;
     if !args.mark.is_empty() && !png {
         bail!("mark needs format png");
     }
     let marks = marks::parse(&args.mark)?;
+    let highlight = Guides {
+        highlight: args.highlight,
+        ..Guides::default()
+    };
     let guides = Guides {
         labels: args.labels,
         grid: args.grid,
-        highlight: args.highlight,
+        ..Guides::default()
     };
-    if !guides.is_empty() && !png {
+    if !(highlight.is_empty() && guides.is_empty()) && !png {
         bail!("labels, grid, and highlight need format png");
     }
     let options = DumpOptions {
@@ -614,7 +632,10 @@ pub(crate) fn dump(
             options.precision,
             max_side,
         )?;
-        let mut all = guides.marks(board, &frame, options.layers.as_deref())?;
+        let layers = options.layers.as_deref();
+        let mut all = highlight.marks(board, &frame, layers)?;
+        all.extend(draft.iter().flat_map(|draft| draft.marks(&frame, layers)));
+        all.extend(guides.marks(board, &frame, layers)?);
         all.extend(marks);
         let bytes = marks::paint(bytes, &frame, &all)?;
         return Ok(Outcome::image(PNG_NAME, bytes, frame, target));
@@ -672,6 +693,7 @@ fn looks_like_project(cwd: &Path, text: &str) -> bool {
 }
 
 /// A board, the clearance rules of its project, and the files they came from.
+#[derive(Clone)]
 pub(crate) struct Loaded {
     pub board: Arc<BoardGeometry>,
     pub rules: Arc<ClearanceRules>,
@@ -701,6 +723,14 @@ impl Loaded {
             custom_rules: OnceCell::new(),
             classes: OnceCell::new(),
         })
+    }
+
+    /// The same files with another model of the board, such as a draft's.
+    pub fn with_board(&self, board: Arc<BoardGeometry>) -> Self {
+        Self {
+            board,
+            ..self.clone()
+        }
     }
 
     /// Custom rules can ask for more than the net classes; only KiCad reads them.

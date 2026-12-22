@@ -41,6 +41,31 @@ impl KiCad {
         Ok(missing(&self.drc(&board)?))
     }
 
+    /// KiCad's DRC on a board file, with its pours filled again first.
+    pub(crate) fn run_drc(&self, path: &Path) -> Result<Vec<Violation>> {
+        let dir = ScratchDir::new("drc");
+        let output = dir.join("drc.json");
+        let mut args: Vec<String> = vec![
+            "pcb".into(),
+            "drc".into(),
+            "--format".into(),
+            "json".into(),
+            "--severity-all".into(),
+            "--units".into(),
+            "mm".into(),
+            "--refill-zones".into(),
+        ];
+        // Parity needs the schematic; a board on its own is still checked.
+        if path.with_extension("kicad_sch").is_file() {
+            args.push("--schematic-parity".into());
+        }
+        args.push("--output".into());
+        args.push(output.display().to_string());
+        args.push(path.display().to_string());
+        self.cli.run_to_file(&args)?;
+        read_report(&output, "drc")
+    }
+
     /// Orthographic top view of the 3D board, with the camera aimed by `frame`.
     pub fn render_top(
         &self,
@@ -345,27 +370,7 @@ impl Fabrication for KiCad {
     fn drc(&self, board: &Path) -> Result<Vec<Violation>> {
         let path = board_file(board);
         let before = inputs(&path);
-        let dir = ScratchDir::new("drc");
-        let output = dir.join("drc.json");
-        let mut args: Vec<String> = vec![
-            "pcb".into(),
-            "drc".into(),
-            "--format".into(),
-            "json".into(),
-            "--severity-all".into(),
-            "--units".into(),
-            "mm".into(),
-            "--refill-zones".into(),
-        ];
-        // Parity needs the schematic; a board on its own is still checked.
-        if path.with_extension("kicad_sch").is_file() {
-            args.push("--schematic-parity".into());
-        }
-        args.push("--output".into());
-        args.push(output.display().to_string());
-        args.push(path.display().to_string());
-        self.cli.run_to_file(&args)?;
-        let found = read_report(&output, "drc")?;
+        let found = self.run_drc(&path)?;
         // A save during the run leaves it unclear which board was checked.
         if let Some(checked) = before.filter(|before| inputs(&path) == Some(*before)) {
             let mut known = remembered();

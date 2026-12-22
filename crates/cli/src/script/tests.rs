@@ -121,6 +121,7 @@ fn only_plain_values_and_allowlisted_types_reach_a_script() {
             || value.is::<super::values::Image>()
             || value.is::<super::board::Board>()
             || value.is::<super::board::Shape>()
+            || value.is::<super::draft::Draft>()
         {
             return;
         }
@@ -652,6 +653,23 @@ fn a_failed_test_run_reports_through_the_tool_error() {
 }
 
 #[test]
+fn a_function_that_uses_its_own_object_says_how_to_write_it() {
+    let dir = board();
+    let outcome = script(&dir, "let b = board();\nb.parts.map(|p| b.part(p.ref).at)");
+    assert_eq!(outcome.code, 1);
+    assert!(
+        outcome.notes.contains("take the list first"),
+        "{}",
+        outcome.notes
+    );
+    let items = emitted(script(
+        &dir,
+        "let b = board(); let parts = b.parts; parts.map(|p| b.part(p.ref).at)",
+    ));
+    assert_eq!(data(&items[0]).as_array().unwrap().len(), 3);
+}
+
+#[test]
 fn an_error_inside_a_script_function_shows_its_message() {
     let dir = board();
     let outcome = script(
@@ -973,6 +991,181 @@ fn a_board_member_fails_like_a_tool() {
                 .starts_with(error["tool"].as_str().unwrap()),
             "{error}"
         );
+    }
+}
+
+// Drafts.
+
+/// Each pair is what the script found and what it should be.
+fn assert_pairs(dir: &Path, source: &str, count: usize) {
+    let items = emitted(script(dir, source));
+    assert_eq!(items.len(), count);
+    for (index, item) in items.iter().enumerate() {
+        let pair = data(item).as_array().unwrap();
+        assert_eq!(pair[0], pair[1], "pair {index}");
+    }
+}
+
+#[test]
+fn proposed_copper_sees_what_was_proposed_before() {
+    let dir = board();
+    let file = dir.join("board.kicad_pcb");
+    let saved = std::fs::read(&file).unwrap();
+    let names = || {
+        let mut names: Vec<_> = std::fs::read_dir(&*dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name != ".pcbcraft") // the geometry cache
+            .collect();
+        names.sort();
+        names
+    };
+    let listed = names();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        let sig = d.track(#{
+            net: "SIG", layer: "F.Cu", width: 0.25,
+            points: [[19.175, 20], [19.175, 18.5], [23.175, 18.5], [23.175, 20]]
+        });
+        emit([[sig.ok, sig.added, sig.id], [true, true, 1]]);
+        // The board alone has room for it, the draft does not.
+        let across = [[21, 17], [21, 19]];
+        emit([b.check(#{ net: "GND", layer: "F.Cu", track: across, width: 0.25 }).ok, true]);
+        let blocked = d.track(#{ net: "GND", layer: "F.Cu", points: across, width: 0.25 });
+        emit([[blocked.ok, blocked.added, blocked.id], [false, false, ()]]);
+        emit([blocked.violations[0].draft, 1]);
+        emit([d.items().len(), 1]);
+        let sum = d.summary("SIG");
+        emit([[sum.ok, sum.lengthMm, sum.vias, sum.looseEnds, sum.verified], [true, 6.12132, 0, [], ()]]);
+        // Copies go their own ways, and a function gets one.
+        let other = d;
+        let forced = other.track(#{ net: "GND", layer: "F.Cu", points: across, width: 0.25, force: true });
+        emit([[forced.ok, forced.added, other.summary().ok, d.summary().ok], [false, true, false, true]]);
+        fn change(draft) { draft.undo(); draft.items().len() }
+        emit([[change(d), d.items().len(), other.items().len()], [0, 1, 2]]);
+        other.remove(1);
+        emit([other.items().map(|item| item.id), [2]]);
+        emit([[other.undo(), other.undo(), other.items()], [2, (), []]]);
+        emit([d.items()[0].points[1], [19.175, 19.25]]);
+        // Right angles are cut, and the other modes are there when asked for.
+        let slanted = [[14.0, 14.0], [18.0, 15.0]];
+        let run = |angle| {
+            let t = b.draft();
+            t.track(#{ net: "GND", layer: "F.Cu", points: slanted, width: 0.25, angle: angle }).candidate.points
+        };
+        emit([run.call(45), [[14.0, 14.0], [17.0, 14.0], [18.0, 15.0]]]);
+        emit([run.call(90), [[14.0, 14.0], [18.0, 14.0], [18.0, 15.0]]]);
+        emit([run.call("free"), slanted]);
+        "#,
+        14,
+    );
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        saved,
+        "the board is untouched"
+    );
+    assert_eq!(names(), listed, "and nothing is written beside it");
+}
+
+#[test]
+fn a_moved_part_is_seen_by_every_question() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        let onto = d.move("R1", #{ at: [22, 20] });
+        emit([[onto.ok, onto.added], [false, false]]);
+        emit([onto.violations.some(|v| v.rule == "courtyard-overlap" && v.ref == "R2"), true]);
+        let away = d.move("R1", #{ at: [20, 27], rotation: 90 });
+        emit([[away.ok, away.id, away.side], [true, 1, "front"]]);
+        let moved = d.as_board();
+        emit([moved.pad("R1", 1).at, [20.0, 27.825]]);
+        emit([moved.part("R1").rotation, 90.0]);
+        emit([b.pad("R1", 1).at, [19.175, 20.0]]);
+        emit([d.items()[0].from, #{ at: [20.0, 20.0], rotation: 0.0 }]);
+        // The old place is free, and the new pads can be reached.
+        emit([moved.is_occupied([20, 20], #{ layer: "F.CrtYd" }).occupied, false]);
+        let reach = d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: [[20, 27.825], [22, 27.825]] });
+        emit([reach.connects.some(|c| c.ref == "R1" && c.pad == "1"), true]);
+        "#,
+        9,
+    );
+}
+
+#[test]
+fn a_draft_is_drawn_where_it_changes_the_board() {
+    let dir = board();
+    let items = emitted(script(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: [[19.175, 20], [19.175, 17]] });
+        let img = d.picture();
+        let low = img.to_mm([0, 0]);
+        let high = img.to_mm([img.width, img.height]);
+        emit([low[0] < 19.0 && low[1] < 17.0, high[0] > 19.4 && high[1] > 20.0, high[0] - low[0] < 15.0]);
+        let part = d.picture(#{ around: "R3" });
+        emit([part.to_mm([0, 0])[0] > 25.0]);
+        let window = #{ xMin: 17, xMax: 22, yMin: 16, yMax: 21 };
+        emit(d.picture(#{ window: window }));
+        emit(d.as_board().picture(#{ window: window }));
+        "#,
+    ));
+    assert_eq!(*data(&items[0]), json!([true, true, true]));
+    assert_eq!(*data(&items[1]), json!([true]));
+    let png = |product: &Product| match product {
+        Product::File { artifact, .. } => Arc::clone(&artifact.bytes),
+        other => panic!("{other:?}"),
+    };
+    assert_ne!(png(&items[2]), png(&items[3]), "the proposal is marked");
+}
+
+#[test]
+fn a_draft_member_fails_like_a_tool() {
+    let dir = board();
+    for (call, message) in [
+        (
+            r#"d.track(#{ net: "sig", layer: "F.Cu", points: [[1, 1], [2, 2]] })"#,
+            "did you mean 'SIG'?",
+        ),
+        (
+            r#"d.track(#{ net: "SIG", layer: "F.Cu", points: [[1, 1], [2, 2]], angle: 30 })"#,
+            "angle is 45, 90, or",
+        ),
+        (
+            r#"d.track(#{ net: "SIG", layer: "F.Cu", track: [[1, 1], [2, 2]] })"#,
+            "unknown field `track`",
+        ),
+        (r#"d.via(#{ net: "SIG", at: [1] })"#, "a point is [x, y]"),
+        (r#"d.move("R9", #{ at: [1, 1] })"#, "no footprint 'R9'"),
+        (r#"d.move("R1", #{})"#, "give at, rotation, or both"),
+        ("d.remove(4)", "Draft.remove: no change '4'"),
+        (r#"d.summary("sig")"#, "Draft.summary: no net 'sig'"),
+        (
+            r#"d.picture(#{ around: "R9" })"#,
+            "Draft.picture: no net or footprint 'R9'",
+        ),
+        ("d.verify()", "the draft has no changes to check"),
+        ("d.as_board().draft()", "copy the draft instead"),
+        ("d.as_board().unrouted()", "use verify() of the draft"),
+    ] {
+        let items = emitted(script(
+            &dir,
+            &format!(
+                "let d = board().draft(); let e = (); try {{ {call} }} catch (err) {{ e = err }} e"
+            ),
+        ));
+        let error = data(&items[0]);
+        assert_eq!(error["code"], 1, "{call}");
+        let text = error["message"].as_str().unwrap();
+        assert!(text.contains(message), "{call}: {error}");
+        assert!(text.starts_with(error["tool"].as_str().unwrap()), "{error}");
     }
 }
 

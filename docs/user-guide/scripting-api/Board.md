@@ -92,7 +92,7 @@ What the net has to keep to: its classes, clearance, track width, and via size. 
 
 ### .check(args)
 
-Whether a new via or track may go somewhere. The keys of `geometry_check`, with points as numbers: `#{ net: "SIG", via: [20, 20] }` or `#{ net: "SIG", layer: "F.Cu", track: [[20, 20], [22, 20]], width: 0.2 }`.
+Whether a new via or track may go somewhere on the board as it is. For several pieces that must also fit each other, use a [`Draft`](Draft.md). The keys of `geometry_check`, with points as numbers: `#{ net: "SIG", via: [20, 20] }` or `#{ net: "SIG", layer: "F.Cu", track: [[20, 20], [22, 20]], width: 0.2 }`.
 
 ### .find_free(args)
 
@@ -113,3 +113,9 @@ The geometry picture as an [`Image`](Image.md), with the keys of `geometry_dump`
 ### .unrouted()
 
 The connections that are still missing, as `board_unrouted` returns them. It needs `kicad-cli` and takes seconds the first time. The answer is kept in the `Board`. When the board was saved after the script opened it, the first call is an error, because KiCad would answer about another board.
+
+## Proposals
+
+### .draft()
+
+Start a [`Draft`](Draft.md): the board with proposed tracks, vias, and moved parts on it, which see each other. The `Board` itself stays as it is.

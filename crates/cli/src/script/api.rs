@@ -154,6 +154,7 @@ pub static EXPOSED: &[Exposed] = &[
             "distance",
             "picture",
             "unrouted",
+            "draft",
         ]),
     },
     Exposed {
@@ -183,6 +184,16 @@ pub static EXPOSED: &[Exposed] = &[
             "clearance",
             "to_map",
             "to_string",
+        ]),
+    },
+    Exposed {
+        name: "Draft",
+        kind: Kind::Type,
+        summary: "Proposed tracks, vias, and moved parts over a Board. It never writes to KiCad files.",
+        page: page!("Draft.md"),
+        members: Members::Listed(&[
+            "track", "via", "move", "undo", "remove", "items", "summary", "picture", "verify",
+            "as_board",
         ]),
     },
     Exposed {

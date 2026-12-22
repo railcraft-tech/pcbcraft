@@ -60,6 +60,29 @@ A `Board` has three advantages over calling the tools one by one:
 
 The methods and the tools share their code, so they give the same answers. Use the tool functions for everything a `Board` does not have: exports, tests, the BOM, parts, and pictures larger than 2048 px.
 
+## Proposing a route or a placement
+
+`b.draft()` starts a [`Draft`](scripting-api/Draft.md): the board with proposed tracks, vias, and moved parts on it. Each piece is checked as it is added, against the board and the pieces before it, so a script can react and try the next option:
+
+```rhai
+let d = board().draft();
+let from = board().pad("R1", 1).at;
+let to = board().pad("R2", 1).at;
+let tried = 0;
+for y in [20.0, 19.5, 19.0, 18.5, 18.0] {          // straight first, then around
+    tried += 1;
+    let points = if y == from[1] { [from, to] } else { [from, [from[0], y], [to[0], y], to] };
+    if d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: points }).ok { break; }
+}
+let sum = d.summary("SIG");
+emit(#{ tried: tried, length: sum.lengthMm, margin: sum.smallestMargin?.marginMm, tracks: d.items() });
+d.picture(#{ labels: true })
+```
+
+Tracks run in 45 degree steps, as KiCad routes them: a script gives the points to pass, and `track` adds the bends and cuts right angles. `angle: 90` and `angle: "free"` turn that off.
+
+A draft is a proposal. pcbcraft never writes it to the KiCad files: the picture is for the user, and `d.items()` gives exact coordinates to whoever edits the board. `d.verify()` lets KiCad check a finished draft on a temporary copy, including custom rules and solder mask, which the check of each piece does not cover.
+
 ## What calls cost
 
 The board is parsed once and shared by every call of a run, and over MCP also between runs, until the file changes. Ask small questions in a loop and keep the large answers out of it. On a dense six-layer board, with an optimised build:
@@ -68,17 +91,22 @@ The board is parsed once and shared by every call of a run, and over MCP also be
 |---|---|
 | `board()` again, `b.part`, `b.pad`, `b.rules`, `b.shapes` with a filter; `geometry_find_symbol`, `board_rules` | under 1 ms |
 | `b.check`, `b.find_free` for a via, `b.distance`; `geometry_check`, `geometry_find_free` for a via, `geometry_get_distance_between` | 3 ms |
+| `d.track`, `d.via` of a draft; a new `d.move` | 1 to 2 ms; 5 ms |
+| Copying a draft and changing the copy | 9 ms |
+| `d.summary(net)` | 1 ms; 0.25 s for a ground net with large pours |
 | `b.is_occupied`, `geometry_is_occupied` | 10 ms |
 | `geometry_dump` of a 10 × 10 mm window on one layer | 25 ms |
 | `geometry_dump` of a whole layer | 0.5 s |
 | `b.picture`, whole board; `geometry_dump` as a PNG | 1.3 s; 1.3 s with `output: "inline"`, 4.6 s without |
+| `d.picture`, one part or net | 0.6 s |
 | `export_2d` | 4 s |
 | `b.unrouted`, `board_unrouted`, a DRC test | 10 s |
+| `d.verify` | 12 to 16 s, then 7 s for each further draft of the same `Board` |
 
 - Go through the shapes of a layer or a net with `b.shapes`, not with a dump. When you do need a dump, narrow it with `window`, `layer`, and `net`.
 - Keep a dump or a picture in a variable and use it again. `let copy = img;` makes a second picture to draw on without rendering the board again.
 - For a picture you only want to show, use `b.picture`, or pass `output: "inline"` to `geometry_dump`.
-- Call what runs `kicad-cli` (`export_*`, `b.unrouted`, ERC and DRC tests) outside loops.
+- Call what runs `kicad-cli` (`export_*`, `b.unrouted`, `d.verify`, ERC and DRC tests) outside loops.
 
 ## Uses
 

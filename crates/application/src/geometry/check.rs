@@ -3,7 +3,7 @@
 
 use pcbcraft_domain::geometry::{
     boundary_gap, contains, filled_separation, outline_window, stadium, window_gap, BoardGeometry,
-    ClearanceClass, ClearanceRules, GeometryError, NetRule, Outline, Point, Shape, Source, Window,
+    ClearanceClass, ClearanceRules, GeometryError, Outline, Point, Shape, Source, Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
@@ -30,25 +30,71 @@ pub enum Candidate {
     },
 }
 
-/// One thing that forbids the candidate.
+/// One rule measured between the candidate and one object, or one size. It is
+/// a violation when [`Measure::broken`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct Violation {
+pub(super) struct Measure {
     pub rule: &'static str,
     pub gap: f64,
     pub required: f64,
     pub at: Option<Point>,
-    /// The other object as `described` prints it. Null for a size rule.
-    pub other: Value,
+    /// The other object, as an index into the board. `None` for a size rule.
+    pub other: Option<usize>,
 }
 
-/// A candidate with its sizes known, as copper pieces and maybe a hole.
+impl Measure {
+    pub(super) fn broken(&self) -> bool {
+        self.gap + SLACK < self.required || (self.required <= 0.0 && self.gap <= SLACK)
+    }
+
+    pub(super) fn margin(&self) -> f64 {
+        self.gap - self.required
+    }
+}
+
+/// New copper with its sizes known, as pieces and maybe a hole.
 pub(super) struct Placed<'a> {
-    net: &'a str,
+    net: Option<&'a str>,
+    /// The part it belongs to, whose other shapes do not count.
+    part: Option<&'a str>,
+    /// Empty for a hole without copper of its own.
     copper: Vec<Outline>,
-    /// Empty means every copper layer.
+    /// `None` means every copper layer.
     layer: Option<&'a str>,
     drill: Option<Outline>,
-    rule: NetRule,
+    clearance: f64,
+    classes: Vec<String>,
+}
+
+/// Which proposed change each shape of a board belongs to. A board without
+/// changes has none.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Owners<'a> {
+    /// Shapes from this index on are proposed copper, one id for each.
+    pub first: usize,
+    pub ids: &'a [u32],
+    /// The change being measured, whose own shapes do not count.
+    pub skip: Option<u32>,
+}
+
+impl Owners<'_> {
+    pub(super) fn of(&self, index: usize) -> Option<u32> {
+        let own = index.checked_sub(self.first)?;
+        self.ids.get(own).copied()
+    }
+
+    fn skips(&self, index: usize) -> bool {
+        self.skip.is_some() && self.of(index) == self.skip
+    }
+
+    /// `shape` as a map, with the `draft` id when it is proposed copper.
+    pub(super) fn described(&self, board: &BoardGeometry, index: usize) -> Value {
+        let mut value = described(json!({}), &board.shapes[index]);
+        if let Some(id) = self.of(index) {
+            value["draft"] = json!(id);
+        }
+        value
+    }
 }
 
 /// `12.5,8` or `12.5, 8`.
@@ -82,7 +128,7 @@ pub(super) fn place<'a>(
     rules: &ClearanceRules,
     net: &'a str,
     candidate: &'a Candidate,
-) -> Result<(Placed<'a>, Vec<Violation>, Value), GeometryError> {
+) -> Result<(Placed<'a>, Vec<Measure>, Value), GeometryError> {
     let nets: Vec<&str> = board
         .shapes
         .iter()
@@ -93,14 +139,14 @@ pub(super) fn place<'a>(
     }
     let rule = rules.net_rule(Some(net));
     let mut violations = Vec::new();
-    let mut minimum = |name: &'static str, value: f64, least: f64| {
-        if value + SLACK < least {
-            violations.push(Violation {
-                rule: name,
-                gap: value,
-                required: least,
+    let mut minimum = |rule: &'static str, gap: f64, required: f64| {
+        if gap + SLACK < required {
+            violations.push(Measure {
+                rule,
+                gap,
+                required,
                 at: None,
-                other: Value::Null,
+                other: None,
             });
         }
     };
@@ -176,16 +222,41 @@ pub(super) fn place<'a>(
         }
     };
     let placed = Placed {
-        net,
+        net: Some(net),
+        part: None,
         copper,
         layer,
         drill,
-        rule,
+        clearance: rule.clearance,
+        classes: rule.classes,
     };
     Ok((placed, violations, sizes))
 }
 
-impl Placed<'_> {
+impl<'a> Placed<'a> {
+    /// A pad or a hole of a part, as it lies on the board. `None` for shapes
+    /// no copper rule is about.
+    pub(super) fn of_part(shape: &'a Shape) -> Option<Self> {
+        let copper = matches!(shape.clearance_class, ClearanceClass::Copper { .. });
+        if !copper && shape.source != Source::Hole {
+            return None;
+        }
+        let outline = shape.occupied.clone();
+        Some(Self {
+            net: shape.net.as_deref(),
+            part: shape.reference.as_deref(),
+            copper: if copper {
+                vec![outline.clone()]
+            } else {
+                Vec::new()
+            },
+            layer: copper.then_some(shape.layer.as_str()),
+            drill: (!copper).then_some(outline),
+            clearance: shape.clearance_mm,
+            classes: Vec::new(),
+        })
+    }
+
     /// The same via somewhere else, without resolving its net again.
     pub(super) fn move_via(&mut self, to: Point) {
         for outline in self.copper.iter_mut().chain(&mut self.drill) {
@@ -200,8 +271,8 @@ impl Placed<'_> {
             .map_or(shape.layer.ends_with(".Cu"), |layer| layer == shape.layer)
     }
 
-    /// The nearest piece of the candidate to `outline`.
-    fn gap(&self, outline: &Outline) -> (f64, Point) {
+    /// The nearest piece of copper to `outline`.
+    fn gap(&self, outline: &Outline) -> Option<(f64, Point)> {
         self.copper
             .iter()
             .map(|piece| {
@@ -209,11 +280,24 @@ impl Placed<'_> {
                 (gap.distance, gap.at)
             })
             .min_by(|left, right| left.0.total_cmp(&right.0))
-            .expect("a candidate has copper")
+    }
+
+    fn touches(&self, shape: &Shape) -> bool {
+        self.on_layer(shape) && self.gap(&shape.occupied).is_some_and(|gap| gap.0 <= SLACK)
+    }
+
+    fn same_net(&self, shape: &Shape) -> bool {
+        self.net.is_some() && shape.net.as_deref() == self.net
+    }
+
+    /// The copper, or the hole when there is none.
+    fn body(&self) -> impl Iterator<Item = &Outline> {
+        let hole = self.drill.iter().filter(|_| self.copper.is_empty());
+        self.copper.iter().chain(hole)
     }
 
     pub(super) fn window(&self) -> Window {
-        let mut windows = self.copper.iter().map(outline_window);
+        let mut windows = self.body().map(outline_window);
         let first = windows.next().expect("a candidate has copper");
         windows.fold(first, |all, next| Window {
             x_min: all.x_min.min(next.x_min),
@@ -223,29 +307,37 @@ impl Placed<'_> {
         })
     }
 
-    /// What `shape` forbids. Pours of other nets forbid nothing: they are
-    /// refilled around new copper.
-    fn against(&self, shape: &Shape, rules: &ClearanceRules, out: &mut Vec<Violation>) {
-        let same = shape.net.as_deref() == Some(self.net);
+    /// Every rule between this and one object. Pours of other nets forbid
+    /// nothing: they are refilled around new copper.
+    fn against(
+        &self,
+        board: &BoardGeometry,
+        index: usize,
+        rules: &ClearanceRules,
+        out: &mut Vec<Measure>,
+    ) {
+        let shape = &board.shapes[index];
+        if self.part.is_some() && shape.reference.as_deref() == self.part {
+            return;
+        }
+        let same = self.same_net(shape);
         let mut report = |rule: &'static str, gap: f64, required: f64, at: Point| {
-            if gap + SLACK < required || (required <= 0.0 && gap <= SLACK) {
-                out.push(Violation {
-                    rule,
-                    gap,
-                    required,
-                    at: Some(at),
-                    other: described(json!({}), shape),
-                });
-            }
+            out.push(Measure {
+                rule,
+                gap,
+                required,
+                at: Some(at),
+                other: Some(index),
+            });
         };
         match shape.source {
             Source::Track | Source::Pad | Source::Via | Source::Graphic
                 if matches!(shape.clearance_class, ClearanceClass::Copper { .. }) && !same =>
             {
                 if self.on_layer(shape) {
-                    let (gap, at) = self.gap(&shape.occupied);
-                    let required = self.rule.clearance.max(shape.clearance_mm);
-                    report("clearance", gap, required, at);
+                    if let Some((gap, at)) = self.gap(&shape.occupied) {
+                        report("clearance", gap, self.clearance.max(shape.clearance_mm), at);
+                    }
                 }
                 if let Some(drill) = &self.drill {
                     let gap = filled_separation(drill, &shape.occupied);
@@ -259,8 +351,9 @@ impl Placed<'_> {
             }
             Source::Hole => {
                 if !same {
-                    let (gap, at) = self.gap(&shape.occupied);
-                    report("hole-clearance", gap, rules.min_hole_clearance, at);
+                    if let Some((gap, at)) = self.gap(&shape.occupied) {
+                        report("hole-clearance", gap, rules.min_hole_clearance, at);
+                    }
                 }
                 if let Some(drill) = &self.drill {
                     let gap = filled_separation(drill, &shape.occupied);
@@ -268,13 +361,18 @@ impl Placed<'_> {
                 }
             }
             Source::Keepout if shape.blocks && self.on_layer(shape) => {
-                let (gap, at) = self.gap(&shape.occupied);
-                if gap <= SLACK {
-                    report("keepout", 0.0, 0.0, at);
+                match self.gap(&shape.occupied) {
+                    Some((gap, at)) if gap <= SLACK => report("keepout", 0.0, 0.0, at),
+                    _ => {}
                 }
             }
             Source::Edge => {
-                for piece in &self.copper {
+                let required = if self.copper.is_empty() {
+                    0.0
+                } else {
+                    shape.clearance_mm
+                };
+                for piece in self.body() {
                     let gap = if shape.inset {
                         boundary_gap(piece, &shape.occupied)
                     } else {
@@ -282,7 +380,7 @@ impl Placed<'_> {
                     };
                     let inside = !shape.inset || contains(&shape.occupied, middle(piece));
                     let distance = if inside { gap.distance } else { 0.0 };
-                    report("board-edge", distance, shape.clearance_mm, gap.at);
+                    report("board-edge", distance, required, gap.at);
                 }
             }
             _ => {}
@@ -301,23 +399,58 @@ impl Placed<'_> {
         let mut out = Vec::new();
         among.iter().all(|&index| {
             if close(board, index, window, reach) {
-                self.against(&board.shapes[index], rules, &mut out);
+                out.clear();
+                self.against(board, index, rules, &mut out);
+                return !out.iter().any(Measure::broken);
             }
-            out.is_empty()
+            true
         })
     }
 
-    fn violations(
+    /// Every rule between this and the objects `among`, broken or not.
+    pub(super) fn measures(
         &self,
         board: &BoardGeometry,
         among: &[usize],
         rules: &ClearanceRules,
-    ) -> Vec<Violation> {
+        owners: Owners,
+    ) -> Vec<Measure> {
         let mut out = Vec::new();
         for &index in among {
-            self.against(&board.shapes[index], rules, &mut out);
+            if !owners.skips(index) {
+                self.against(board, index, rules, &mut out);
+            }
         }
         out
+    }
+
+    /// Copper of the same net it touches, and pours of other nets it cuts.
+    pub(super) fn touched(
+        &self,
+        board: &BoardGeometry,
+        among: &[usize],
+        owners: Owners,
+    ) -> (Vec<Value>, Vec<Value>) {
+        let mut connects: Vec<Value> = Vec::new();
+        let mut pours: Vec<Value> = Vec::new();
+        for &index in among {
+            let shape = &board.shapes[index];
+            if owners.skips(index) || !self.touches(shape) {
+                continue;
+            }
+            let list = if self.same_net(shape) {
+                &mut connects
+            } else if shape.source == Source::Zone {
+                &mut pours
+            } else {
+                continue;
+            };
+            let entry = owners.described(board, index);
+            if !list.contains(&entry) {
+                list.push(entry);
+            }
+        }
+        (connects, pours)
     }
 }
 
@@ -347,7 +480,7 @@ pub(super) fn near(board: &BoardGeometry, window: Window, reach: f64) -> Vec<usi
         .collect()
 }
 
-fn close(board: &BoardGeometry, index: usize, window: Window, reach: f64) -> bool {
+pub(super) fn close(board: &BoardGeometry, index: usize, window: Window, reach: f64) -> bool {
     board.shapes[index].source == Source::Edge
         || window_gap(window, board.shape_window(index).occupied) <= reach + SLACK
 }
@@ -360,45 +493,64 @@ pub fn check_json(
     net: &str,
     candidate: &Candidate,
 ) -> Result<Value, GeometryError> {
-    let (placed, mut violations, sizes) = place(board, rules, net, candidate)?;
+    check_among(board, rules, net, candidate, Owners::default())
+}
+
+/// [`check_json`] on a board with proposed changes on it. `owners` names them.
+pub(super) fn check_among(
+    board: &BoardGeometry,
+    rules: &ClearanceRules,
+    net: &str,
+    candidate: &Candidate,
+    owners: Owners,
+) -> Result<Value, GeometryError> {
+    let (placed, mut measures, sizes) = place(board, rules, net, candidate)?;
     let among = near(board, placed.window(), reach(board, rules));
-    violations.extend(placed.violations(board, &among, rules));
-    violations.sort_by(|left, right| {
-        (left.gap - left.required)
-            .total_cmp(&(right.gap - right.required))
+    measures.extend(placed.measures(board, &among, rules, owners));
+    let violations = violations_json(board, measures, owners);
+    let (connects, pours) = placed.touched(board, &among, owners);
+    Ok(json!({
+        "unit": "mm",
+        "ok": violations.is_empty(),
+        "candidate": sizes,
+        "net": net,
+        "netClasses": placed.classes,
+        "clearanceMm": round_mm(placed.clearance),
+        "violations": violations,
+        "connects": connects,
+        "cutsPours": pours,
+    }))
+}
+
+/// One measured rule with the object it is about.
+pub(super) fn measure_json(board: &BoardGeometry, measure: &Measure, owners: Owners) -> Value {
+    let mut entry = measure
+        .other
+        .map_or_else(|| json!({}), |index| owners.described(board, index));
+    entry["rule"] = json!(measure.rule);
+    entry["gapMm"] = json!(round_mm(measure.gap));
+    entry["requiredMm"] = json!(round_mm(measure.required));
+    if let Some(at) = measure.at {
+        entry["at"] = json!([round_mm(at.x), round_mm(at.y)]);
+    }
+    entry
+}
+
+/// The broken rules among `measures`, worst first.
+pub(super) fn violations_json(
+    board: &BoardGeometry,
+    mut measures: Vec<Measure>,
+    owners: Owners,
+) -> Vec<Value> {
+    measures.retain(Measure::broken);
+    measures.sort_by(|left, right| {
+        left.margin()
+            .total_cmp(&right.margin())
             .then_with(|| left.rule.cmp(right.rule))
     });
-    let mut connects: Vec<Value> = Vec::new();
-    let mut pours: Vec<Value> = Vec::new();
-    for &index in &among {
-        let shape = &board.shapes[index];
-        if !placed.on_layer(shape) || placed.gap(&shape.occupied).0 > SLACK {
-            continue;
-        }
-        let entry = described(json!({}), shape);
-        let list = if shape.net.as_deref() == Some(net) {
-            &mut connects
-        } else if shape.source == Source::Zone {
-            &mut pours
-        } else {
-            continue;
-        };
-        if !list.contains(&entry) {
-            list.push(entry);
-        }
-    }
     let mut listed: Vec<Value> = Vec::new();
-    for violation in &violations {
-        let mut entry = violation.other.clone();
-        if entry.is_null() {
-            entry = json!({});
-        }
-        entry["rule"] = json!(violation.rule);
-        entry["gapMm"] = json!(round_mm(violation.gap));
-        entry["requiredMm"] = json!(round_mm(violation.required));
-        if let Some(at) = violation.at {
-            entry["at"] = json!([round_mm(at.x), round_mm(at.y)]);
-        }
+    for measure in &measures {
+        let mut entry = measure_json(board, measure, owners);
         // A via or a through pad breaks the same rule on each of its layers.
         let layer = entry
             .as_object_mut()
@@ -427,17 +579,7 @@ pub fn check_json(
             }
         }
     }
-    Ok(json!({
-        "unit": "mm",
-        "ok": listed.is_empty(),
-        "candidate": sizes,
-        "net": net,
-        "netClasses": placed.rule.classes,
-        "clearanceMm": round_mm(placed.rule.clearance),
-        "violations": listed,
-        "connects": connects,
-        "cutsPours": pours,
-    }))
+    listed
 }
 
 #[cfg(test)]

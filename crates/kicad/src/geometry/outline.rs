@@ -1,6 +1,6 @@
 //! Placing outlines on the board and building stroked arcs.
 
-use pcbcraft_domain::geometry::{rotate_point, Curve, Outline, PathOutline, Point};
+use pcbcraft_domain::geometry::{map_outline, rotate_point, Curve, Outline, PathOutline, Point};
 
 /// Where a footprint sits: its local points are rotated, then moved.
 #[derive(Clone, Copy)]
@@ -25,43 +25,19 @@ impl Place {
     }
 
     pub(super) fn map_outline(&self, outline: Outline) -> Outline {
-        map_outline(outline, |point| self.map_point(point))
+        map_outline(&outline, |point| self.map_point(point))
     }
 }
 
 pub(super) fn translate_outline(outline: Outline, by: Point) -> Outline {
-    map_outline(outline, |point| Point::new(point.x + by.x, point.y + by.y))
+    map_outline(&outline, |point| Point::new(point.x + by.x, point.y + by.y))
 }
 
 /// Rotate about the local origin, counterclockwise with Y up.
 pub(super) fn rotate_outline(outline: Outline, rotation_deg: f64) -> Outline {
-    map_outline(outline, |point| {
+    map_outline(&outline, |point| {
         rotate_point(point, Point::new(0.0, 0.0), rotation_deg)
     })
-}
-
-/// Move every point of an outline; a circle keeps its radius.
-fn map_outline(outline: Outline, map: impl Fn(Point) -> Point) -> Outline {
-    match outline {
-        Outline::Circle { center, radius } => Outline::Circle {
-            center: map(center),
-            radius,
-        },
-        Outline::Path(path) => Outline::Path(PathOutline {
-            start: map(path.start),
-            segments: path
-                .segments
-                .into_iter()
-                .map(|curve| match curve {
-                    Curve::Line { to } => Curve::Line { to: map(to) },
-                    Curve::Arc { to, mid } => Curve::Arc {
-                        to: map(to),
-                        mid: map(mid),
-                    },
-                })
-                .collect(),
-        }),
-    }
 }
 
 /// A stroked arc: a ring sector with round ends. None for a straight or zero-width arc.

@@ -4,33 +4,23 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use pcbcraft_application::geometry::DraftItem;
-use pcbcraft_application::ports::{DraftChecker, DraftFindings};
-use pcbcraft_domain::geometry::{footprint_motion, Change, Point};
+use pcbcraft_application::ports::{DraftChecker, DraftFindings, SavedBoard};
+use pcbcraft_domain::geometry::{footprint_motion, Change, Placement, Point};
 
 use crate::fabrication::KiCad;
+use crate::form::{Edits, Form};
+use crate::layout::quoted;
 use crate::net::{atom_at, parse_sexp};
-use crate::scratch::ScratchDir;
 
 impl DraftChecker for KiCad {
     fn drc_with(&self, board: &Path, items: &[&DraftItem]) -> Result<DraftFindings> {
         let text =
             std::fs::read_to_string(board).with_context(|| format!("read {}", board.display()))?;
-        let dir = ScratchDir::new("draft");
-        let copy = dir.join("draft.kicad_pcb");
         let (text, changes) = board_with(&text, items)?;
-        std::fs::write(&copy, text)?;
-        // The rules KiCad applies are in the files beside the board.
-        for extension in ["kicad_pro", "kicad_dru"] {
-            let rules = board.with_extension(extension);
-            if rules.is_file() {
-                std::fs::copy(&rules, copy.with_extension(extension))
-                    .with_context(|| format!("copy {}", rules.display()))?;
-            }
-        }
         Ok(DraftFindings {
-            violations: self.run_drc(&copy)?,
+            violations: self.drc(board, &text, true)?,
             changes,
         })
     }
@@ -42,6 +32,7 @@ fn board_with(text: &str, items: &[&DraftItem]) -> Result<(String, BTreeMap<Stri
     let root = Form::first(text).context("the board file has no content")?;
     let mut nets: HashMap<String, String> = HashMap::new();
     let mut footprints: Vec<(String, Form)> = Vec::new();
+    let mut routed: HashMap<String, Form> = HashMap::new();
     for form in root.children(text) {
         match form.head(text) {
             // Files before KiCad 10 number their nets; later ones name them.
@@ -56,25 +47,33 @@ fn board_with(text: &str, items: &[&DraftItem]) -> Result<(String, BTreeMap<Stri
                     footprints.push((reference, form));
                 }
             }
+            "segment" | "arc" | "via" => {
+                routed.extend(uuids(form.text(text)).map(|uuid| (uuid, form)));
+            }
             _ => {}
         }
     }
-    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut edits = Edits::default();
     let mut added = String::new();
     let mut changes = BTreeMap::new();
     for item in items {
         match &item.change {
-            Change::Move {
-                reference,
-                at,
-                rotation,
-            } => {
+            Change::Move { reference, to } => {
                 let mut named = footprints.iter().filter(|(name, _)| name == reference);
                 let (Some((_, form)), None) = (named.next(), named.next()) else {
                     bail!("the board file does not have exactly one footprint '{reference}'");
                 };
-                move_footprint(text, *form, (*at, *rotation), &mut edits)?;
+                move_footprint(text, *form, *to, &mut edits)
+                    .with_context(|| format!("move {reference}"))?;
                 changes.extend(uuids(form.text(text)).map(|uuid| (uuid, item.id)));
+            }
+            Change::Unroute { ids } => {
+                for id in ids {
+                    let form = routed
+                        .get(id)
+                        .with_context(|| format!("the board file has no track or via {id}"))?;
+                    edits.replace(*form, "");
+                }
             }
             change => {
                 let mut own = String::new();
@@ -84,13 +83,18 @@ fn board_with(text: &str, items: &[&DraftItem]) -> Result<(String, BTreeMap<Stri
             }
         }
     }
-    edits.push((root.end - 1, root.end - 1, added));
-    edits.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
-    let mut text = text.to_string();
-    for (start, end, new) in edits {
-        text.replace_range(start..end, &new);
-    }
-    Ok((text, changes))
+    edits.insert(root.end - 1, added);
+    Ok((edits.made_in(text), changes))
+}
+
+/// The uuid of an item of the board, and every uuid in it.
+pub(crate) fn uuids_within(text: &str, id: &str) -> Vec<String> {
+    let items = Form::first(text).map_or_else(Vec::new, |root| root.children(text));
+    items
+        .into_iter()
+        .map(|item| uuids(item.text(text)).collect::<Vec<_>>())
+        .find(|within| within.iter().any(|uuid| uuid == id))
+        .unwrap_or_default()
 }
 
 /// Every uuid in a piece of a board file. Files before KiCad 8 say `tstamp`.
@@ -145,34 +149,54 @@ fn copper(id: u32, change: &Change, nets: &HashMap<String, String>, out: &mut St
             net_of(net),
             draft_uuid(id, 0),
         )),
-        Change::Move { .. } => {}
+        Change::Move { .. } | Change::Unroute { .. } => {}
     }
 }
 
 /// Pads and texts of a footprint keep places relative to it, but their angles
-/// are those on the board. Zones in it are in board coordinates altogether.
-fn move_footprint(
-    text: &str,
-    footprint: Form,
-    to: (Point, f64),
-    edits: &mut Vec<(usize, usize, String)>,
-) -> Result<()> {
+/// are those on the board. Before KiCad 11 zones in it are in board coordinates
+/// altogether.
+fn move_footprint(text: &str, footprint: Form, to: Placement, edits: &mut Edits) -> Result<()> {
     let children = footprint.children(text);
-    let place = children
-        .iter()
-        .find(|form| form.head(text) == "at")
-        .context("a footprint has no position")?;
-    let from = place.numbers(text);
+    let mut words = children.iter().filter(|form| form.head(text) == "layer");
+    let back = words
+        .next()
+        .is_some_and(|form| form.text(text).contains("B.Cu"));
+    ensure!(
+        back == to.back,
+        "only KiCad itself turns a part to the other side, so this draft is checked when it is \
+         applied"
+    );
+    let mut places = children.iter();
+    let place = places.find(|form| matches!(form.head(text), "at" | "transform"));
+    let place = *place.context("a footprint has no position")?;
+    // Since KiCad 11 the places of all things in it are relative.
+    let is_relative = place.head(text) == "transform";
+    let from = if is_relative {
+        let part = |name| place.child(text, name).map(|form| form.numbers(text));
+        let parts = [part("translate"), part("rotate")].into_iter().flatten();
+        parts.flatten().collect()
+    } else {
+        place.numbers(text)
+    };
     let (Some(x), Some(y)) = (from.first(), from.get(1)) else {
         bail!("a footprint has no position");
     };
-    let from = (Point::new(*x, *y), from.get(2).copied().unwrap_or(0.0));
-    edits.push((
-        place.start,
-        place.end,
-        format!("(at {} {} {})", mm(to.0.x), mm(to.0.y), mm(to.1)),
-    ));
-    let turn = to.1 - from.1;
+    let from = Placement {
+        at: Point::new(*x, *y),
+        rotation: from.get(2).copied().unwrap_or(0.0),
+        back,
+    };
+    let (x, y, angle) = (mm(to.at.x), mm(to.at.y), mm(to.rotation));
+    edits.replace(
+        place,
+        if is_relative {
+            format!("(transform (translate {x} {y}) (rotate {angle}) (scale 1 1))")
+        } else {
+            format!("(at {x} {y} {angle})")
+        },
+    );
+    let turn = to.rotation - from.rotation;
     let motion = footprint_motion(from, to);
     for child in &children {
         match child.head(text) {
@@ -186,37 +210,24 @@ fn move_footprint(
                         continue;
                     };
                     let angle = (own.get(2).copied().unwrap_or(0.0) + turn).rem_euclid(360.0);
-                    edits.push((
-                        form.start,
-                        form.end,
-                        format!("(at {} {} {})", mm(*x), mm(*y), mm(angle)),
-                    ));
+                    edits.replace(form, format!("(at {} {} {})", mm(*x), mm(*y), mm(angle)));
                 }
             }
-            "zone" => zone_points(text, *child, &motion, edits),
+            "zone" if !is_relative => zone_points(text, *child, &motion, edits),
             _ => {}
         }
     }
     Ok(())
 }
 
-fn zone_points(
-    text: &str,
-    form: Form,
-    motion: &impl Fn(Point) -> Point,
-    edits: &mut Vec<(usize, usize, String)>,
-) {
+fn zone_points(text: &str, form: Form, motion: &impl Fn(Point) -> Point, edits: &mut Edits) {
     for child in form.children(text) {
         let head = child.head(text);
         if !matches!(head, "xy" | "start" | "mid" | "end") {
             zone_points(text, child, motion, edits);
         } else if let [x, y] = child.numbers(text)[..] {
             let moved = motion(Point::new(x, y));
-            edits.push((
-                child.start,
-                child.end,
-                format!("({head} {} {})", mm(moved.x), mm(moved.y)),
-            ));
+            edits.replace(child, format!("({head} {} {})", mm(moved.x), mm(moved.y)));
         }
     }
 }
@@ -243,92 +254,14 @@ fn mm(value: f64) -> String {
     if text == "-0" { "0" } else { text }.to_string()
 }
 
-fn quoted(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-/// Where one parenthesised form lies in the text of a file, so it can be
-/// replaced without writing the rest anew.
-#[derive(Debug, Clone, Copy)]
-struct Form {
-    start: usize,
-    /// Just past the closing parenthesis.
-    end: usize,
-}
-
-impl Form {
-    fn first(text: &str) -> Option<Self> {
-        forms(text, 0, text.len()).into_iter().next()
-    }
-
-    fn text(self, text: &str) -> &str {
-        &text[self.start..self.end]
-    }
-
-    fn head(self, text: &str) -> &str {
-        let inside = self.text(text)[1..].trim_start();
-        let end = inside
-            .find(|c: char| c.is_whitespace() || c == '(' || c == ')')
-            .unwrap_or(inside.len());
-        &inside[..end]
-    }
-
-    fn children(self, text: &str) -> Vec<Self> {
-        forms(text, self.start + 1, self.end - 1)
-    }
-
-    /// The bare numbers right after the head.
-    fn numbers(self, text: &str) -> Vec<f64> {
-        self.text(text)
-            .trim_matches(['(', ')'])
-            .split_whitespace()
-            .skip(1)
-            .map_while(|word| word.parse().ok())
-            .collect()
-    }
-}
-
-/// The forms directly between `from` and `to`. Parentheses in strings do not count.
-fn forms(text: &str, from: usize, to: usize) -> Vec<Form> {
-    let bytes = text.as_bytes();
-    let mut found = Vec::new();
-    let (mut depth, mut start, mut index) = (0_usize, 0, from);
-    while index < to {
-        match bytes[index] {
-            b'"' => {
-                index += 1;
-                while index < to && bytes[index] != b'"' {
-                    index += if bytes[index] == b'\\' { 2 } else { 1 };
-                }
-            }
-            b'(' => {
-                if depth == 0 {
-                    start = index;
-                }
-                depth += 1;
-            }
-            b')' if depth > 0 => {
-                depth -= 1;
-                if depth == 0 {
-                    found.push(Form {
-                        start,
-                        end: index + 1,
-                    });
-                }
-            }
-            _ => {}
-        }
-        index += 1;
-    }
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::geometry::parse_board;
-    use pcbcraft_application::geometry::{Candidate, Draft};
-    use pcbcraft_domain::geometry::{apply_clearance, outline_window, ClearanceRules, NetClass};
+    use pcbcraft_application::geometry::{Candidate, Draft, MoveTo};
+    use pcbcraft_domain::geometry::{
+        apply_clearance, outline_window, ClearanceRules, NetClass, Pick,
+    };
     use std::sync::Arc;
 
     /// A resistor turned by 45 degrees, with a text that looks like a form.
@@ -341,6 +274,9 @@ mod tests {
         (fp_rect (start -1.5 -0.7) (end 1.5 0.7) (stroke (width 0.05)) (layer "F.CrtYd"))
         (pad "1" smd rect (at -0.8 0 45) (size 0.8 0.95) (layers "F.Cu") (net 2 "A \"b\""))
         (pad "2" thru_hole oval (at 0.8 0.3 45) (size 1.6 0.95) (drill 0.5) (layers "*.Cu") (net 1 "GND")))
+      (segment (start 40 40) (end 45 40) (width 0.2) (layer "F.Cu") (net 1 "GND") (tstamp old-1))
+      (arc (start 45 40) (mid 46 41) (end 45 42) (width 0.2) (layer "F.Cu") (net 1 "GND") (tstamp old-2))
+      (via (at 45 42) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1 "GND") (tstamp old-3))
       (gr_line (start 0 0) (end 50 0) (layer "Edge.Cuts"))
     )"#;
 
@@ -371,11 +307,16 @@ mod tests {
                 .replace("(net 0 \"\") (net 1 \"GND\") (net 2 \"A \\\"b\\\"\")", "")
                 .replace("(net 2 ", "(net ")
                 .replace("(net 1 ", "(net "),
+            // KiCad 11 says in another way where a part is.
+            NUMBERED.replace("20240108", "20261031").replace(
+                "(at 30 30 45)",
+                "(transform (translate 30 30) (rotate 45) (scale 1 1))",
+            ),
         ] {
             let mut draft = draft(&text);
             let at = Point::new;
             draft
-                .move_part("R3", Some(at(20.0, 25.5)), Some(-60.0), true)
+                .move_part("R3", MoveTo::at(at(20.0, 25.5)).rotated(-60.0), true)
                 .unwrap();
             draft
                 .add(
@@ -399,11 +340,13 @@ mod tests {
                     true,
                 )
                 .unwrap();
+            draft.unroute(Pick::Net("GND")).unwrap();
             let (written, changes) = board_with(&text, &draft.items()).unwrap();
             assert_eq!(changes.get("1a2b-3c"), Some(&1), "the moved part");
             assert_eq!(changes.get(&draft_uuid(2, 1)), Some(&2), "{changes:?}");
+            assert!(!written.contains("old-"), "{written}");
             let read = parse_board(&written).unwrap();
-            let model = draft.board();
+            let model = draft.as_board();
             assert_eq!(read.shapes.len(), model.shapes.len(), "{written}");
             for shape in &model.shapes {
                 let same = read.shapes.iter().any(|other| {
@@ -429,6 +372,18 @@ mod tests {
             assert!(written.contains("not (at 9 9) here"));
             assert!(written.contains(&draft_uuid(2, 1)), "{written}");
         }
+    }
+
+    #[test]
+    fn a_part_that_is_turned_over_is_left_to_kicad() {
+        let mut draft = draft(NUMBERED);
+        let over = MoveTo {
+            back: Some(true),
+            ..MoveTo::default()
+        };
+        draft.move_part("R3", over, true).unwrap();
+        let err = format!("{:#}", board_with(NUMBERED, &draft.items()).unwrap_err());
+        assert!(err.contains("move R3: only KiCad"), "{err}");
     }
 
     #[test]

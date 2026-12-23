@@ -8,7 +8,10 @@ mod board;
 mod convert;
 mod draft;
 mod engine;
+mod guide;
 mod helpers;
+mod schematic;
+mod schematic_draft;
 mod tools;
 mod values;
 

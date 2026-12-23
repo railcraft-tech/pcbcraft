@@ -8,13 +8,13 @@
 use std::collections::HashMap;
 
 use pcbcraft_domain::geometry::{
-    BoardGeometry, ClearanceClass, Curve, FootprintName, Outline, PadForm, PathOutline, Point,
-    Shape, Source,
+    BoardGeometry, ClearanceClass, CopperItem, Curve, FootprintName, Hold, Outline, PadForm,
+    PathOutline, Point, Shape, Source,
 };
 
 const MAGIC: &[u8; 4] = b"PCBG";
 /// Bump when the layout below changes.
-const FORMAT: u8 = 2;
+const FORMAT: u8 = 3;
 
 const SOURCES: [Source; 9] = [
     Source::Track,
@@ -53,10 +53,22 @@ pub fn encode(board: &BoardGeometry) -> Vec<u8> {
         writer.f64(footprint.at.y);
         writer.f64(footprint.rotation);
         writer.u8(u8::from(footprint.back));
+        writer.u8(u8::from(footprint.locked));
     }
     writer.varint(board.shapes.len() as u64);
     for shape in &board.shapes {
         writer.shape(shape);
+    }
+    writer.varint(board.copper.len() as u64);
+    for item in &board.copper {
+        writer.string(&item.id);
+        writer.varint(item.shapes.start as u64);
+        writer.varint(item.shapes.len() as u64);
+        writer.point(item.ends[0]);
+        writer.point(item.ends[1]);
+        writer.f64(item.length_mm);
+        let hold = Hold::ALL.iter().position(|hold| Some(*hold) == item.hold);
+        writer.u8(hold.map_or(0, |index| index as u8 + 1));
     }
     writer.finish()
 }
@@ -67,7 +79,7 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
     let copper_layers = reader.list(1, |reader| reader.string())?;
     let outer_copper_mm = reader.opt_f64()?;
     let inner_copper_mm = reader.opt_f64()?;
-    let footprints = reader.list(28, |reader| {
+    let footprints = reader.list(29, |reader| {
         Some(FootprintName {
             reference: reader.string()?,
             name: reader.string()?,
@@ -75,9 +87,26 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
             at: Point::new(reader.f64()?, reader.f64()?),
             rotation: reader.f64()?,
             back: reader.u8()? != 0,
+            locked: reader.u8()? != 0,
         })
     })?;
     let shapes = reader.list(30, |reader| reader.shape())?;
+    let copper = reader.list(44, |reader| {
+        let id = reader.string()?;
+        let first = usize::try_from(reader.varint()?).ok()?;
+        let count = usize::try_from(reader.varint()?).ok()?;
+        let end = first.checked_add(count)?;
+        Some(CopperItem {
+            id,
+            shapes: (count > 0 && end <= shapes.len()).then_some(first..end)?,
+            ends: [reader.point()?, reader.point()?],
+            length_mm: reader.f64()?,
+            hold: match reader.u8()? {
+                0 => None,
+                index => Some(*Hold::ALL.get(usize::from(index) - 1)?),
+            },
+        })
+    })?;
     reader.done()?;
     Some(BoardGeometry {
         copper_layers,
@@ -85,6 +114,7 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
         outer_copper_mm,
         inner_copper_mm,
         footprints,
+        copper,
         windows: Default::default(),
     })
 }

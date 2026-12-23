@@ -1,15 +1,18 @@
 //! A board with proposed changes on it: tracks, vias, and moved parts that
-//! see each other. It is a model only. Nothing here writes to a KiCad file.
+//! see each other, and tracks that are taken away. It is a model only. Nothing
+//! here writes to a KiCad file.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
     distance, filled_separation, footprint_motion, joined_copper, map_outline, occupied_window,
-    outline_window, overlap_depth, track_paths, BoardGeometry, Change, ClearanceRules,
-    FootprintName, GeometryError, Outline, Point, Shape, Source, TrackAngle, Window,
+    opposite_layer, outline_window, overlap_depth, track_paths, BoardGeometry, Change,
+    ClearanceRules, FootprintName, GeometryError, Outline, Placement, Point, Shape, Source,
+    TrackAngle, Window,
 };
 use pcbcraft_domain::names::unknown;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::attempt::{Attempt, Block};
@@ -18,6 +21,7 @@ use super::check::{
     Owners, Placed,
 };
 use super::dump::round_mm;
+use super::unroute::copper_json;
 
 /// Gaps this much wider than the rules ask for still count as the smallest
 /// margin of a draft.
@@ -36,13 +40,63 @@ pub struct DraftItem {
     pub change: Change,
 }
 
+/// Where a part is to go. What is left out stays as it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MoveTo {
+    pub at: Option<Point>,
+    pub rotation: Option<f64>,
+    /// To the back face, or to the front.
+    pub back: Option<bool>,
+}
+
+impl MoveTo {
+    pub fn at(at: Point) -> Self {
+        Self {
+            at: Some(at),
+            ..Self::default()
+        }
+    }
+
+    pub fn rotated(self, rotation: f64) -> Self {
+        Self {
+            rotation: Some(rotation),
+            ..self
+        }
+    }
+}
+
+/// A face of the board, by the name that `side` has everywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Face {
+    Front,
+    Back,
+}
+
+impl Face {
+    pub fn is_back(self) -> bool {
+        self == Self::Back
+    }
+}
+
+impl From<Placement> for MoveTo {
+    fn from(to: Placement) -> Self {
+        Self {
+            at: Some(to.at),
+            rotation: Some(to.rotation),
+            back: Some(to.back),
+        }
+    }
+}
+
 /// A copy costs next to nothing until one of the two changes.
 #[derive(Debug, Clone)]
 pub struct Draft {
     pub(super) base: Arc<BoardGeometry>,
     pub(super) rules: Arc<ClearanceRules>,
     /// The base with every change applied. Shapes of the base keep their
-    /// indexes, moved ones too; proposed copper follows them.
+    /// indexes, moved ones and the blanks of removed ones too; proposed copper
+    /// follows them.
     pub(super) board: Arc<BoardGeometry>,
     /// The change each shape past the base belongs to.
     owners: Vec<u32>,
@@ -71,13 +125,27 @@ impl Draft {
         }
     }
 
-    /// The board with every change on it.
-    pub fn board(&self) -> &Arc<BoardGeometry> {
+    /// The model that the checks use. A removed track is a blank in it.
+    pub(crate) fn board(&self) -> &Arc<BoardGeometry> {
         &self.board
+    }
+
+    /// The board with every change on it, to be asked like any other.
+    pub fn as_board(&self) -> Arc<BoardGeometry> {
+        if self.board.has_blanks() {
+            Arc::new(self.board.without_blanks())
+        } else {
+            Arc::clone(&self.board)
+        }
     }
 
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    /// Give the next change this number, for changes that had one before.
+    pub fn number_next(&mut self, id: u32) {
+        self.next = id;
     }
 
     /// The changes in the order they were made. Of several moves of one part
@@ -190,21 +258,19 @@ impl Draft {
 
     /// Apply a change without asking whether it fits.
     pub(super) fn put(&mut self, change: Change) -> u32 {
-        if let Change::Move {
-            reference,
-            at,
-            rotation,
-        } = &change
-        {
-            self.place_part(reference, (*at, *rotation));
-            return self.remember(change);
+        match &change {
+            Change::Move { reference, to } => self.place_part(reference, *to),
+            Change::Unroute { ids } => self.show_copper(ids, false),
+            Change::Track { .. } | Change::Via { .. } => {}
         }
         let shapes = change.shapes(&self.base.copper_layers, &self.rules);
         let id = self.remember(change);
-        let board = Arc::make_mut(&mut self.board);
-        for shape in shapes {
-            board.push_shape(shape);
-            self.owners.push(id);
+        if !shapes.is_empty() {
+            let board = Arc::make_mut(&mut self.board);
+            for shape in shapes {
+                board.push_shape(shape);
+                self.owners.push(id);
+            }
         }
         id
     }
@@ -216,32 +282,40 @@ impl Draft {
         id
     }
 
-    /// Move a footprint on its own face, when nothing is in the way or `force`
-    /// says so. What is left out stays as it is now.
+    /// Move a footprint when nothing is in the way or `force` says so.
     pub fn move_part(
         &mut self,
         reference: &str,
-        at: Option<Point>,
-        rotation: Option<f64>,
+        to: MoveTo,
         force: bool,
     ) -> Result<Value, GeometryError> {
         let part = self.footprint(reference)?;
-        let from = (part.at, part.rotation);
-        let to = (at.unwrap_or(from.0), rotation.unwrap_or(from.1));
-        if ![to.0.x, to.0.y, to.1].iter().all(|value| value.is_finite()) {
+        if part.locked {
+            return Err(GeometryError::Unknown(format!(
+                "{reference} is locked. Unlock it in KiCad first"
+            )));
+        }
+        let from = part.placement();
+        let to = Placement {
+            at: to.at.unwrap_or(from.at),
+            rotation: to.rotation.unwrap_or(from.rotation),
+            back: to.back.unwrap_or(from.back),
+        };
+        if ![to.at.x, to.at.y, to.rotation]
+            .iter()
+            .all(|value| value.is_finite())
+        {
             return Err(GeometryError::BadOutline(
                 "a part moves to finite numbers".into(),
             ));
         }
-        let side = if part.back { "back" } else { "front" };
         let attached = self.attached(reference);
         self.place_part(reference, to);
         let loose = self.loose(reference, attached);
         let checked = self.check_part(reference);
         let change = Change::Move {
             reference: reference.into(),
-            at: to.0,
-            rotation: to.1,
+            to,
         };
         let id = if force || checked.violations.is_empty() {
             Some(self.remember(change))
@@ -254,9 +328,9 @@ impl Draft {
             "unit": "mm",
             "ok": checked.violations.is_empty(),
             "ref": reference,
-            "at": point_json(to.0),
-            "rotation": round_mm(to.1),
-            "side": side,
+            "at": point_json(to.at),
+            "rotation": round_mm(to.rotation),
+            "side": side(to.back),
             "violations": checked.violations,
             "cutsPours": checked.pours,
             "looseTracks": loose,
@@ -282,24 +356,27 @@ impl Draft {
 
     /// Put a part somewhere, measured from where the board file has it, so
     /// many moves do not add up rounding.
-    fn place_part(&mut self, reference: &str, to: (Point, f64)) {
+    fn place_part(&mut self, reference: &str, to: Placement) {
         let base = Arc::clone(&self.base);
         let index = base
             .footprints
             .iter()
             .position(|part| part.reference == reference)
             .expect("the part is on the board");
-        let home = &base.footprints[index];
-        let motion = footprint_motion((home.at, home.rotation), to);
+        let home = base.footprints[index].placement();
+        let motion = footprint_motion(home, to);
         let board = Arc::make_mut(&mut self.board);
-        board.footprints[index].at = to.0;
-        board.footprints[index].rotation = to.1;
+        let part = &mut board.footprints[index];
+        (part.at, part.rotation, part.back) = (to.at, to.rotation, to.back);
         for (index, shape) in base.shapes.iter().enumerate() {
             if shape.reference.as_deref() == Some(reference) {
-                let moved = shape.with_outlines(
+                let mut moved = shape.with_outlines(
                     map_outline(&shape.occupied, motion),
                     map_outline(&shape.clearance, motion),
                 );
+                if home.back != to.back {
+                    moved.layer = opposite_layer(&shape.layer, &base.copper_layers);
+                }
                 board.replace_shape(index, moved);
             }
         }
@@ -382,22 +459,16 @@ impl Draft {
             let left = self.items.iter().rev().find_map(|item| match &item.change {
                 Change::Move {
                     reference: other,
-                    at,
-                    rotation,
-                } if other == reference => Some((*at, *rotation)),
+                    to,
+                } if other == reference => Some(*to),
                 _ => None,
             });
-            let home = || {
-                let part = self
-                    .base
-                    .footprints
-                    .iter()
-                    .find(|part| part.reference == *reference)
-                    .expect("the part is on the board");
-                (part.at, part.rotation)
-            };
-            let to = left.unwrap_or_else(home);
+            let to = left.unwrap_or_else(|| self.home(reference));
             self.place_part(reference, to);
+            return Ok(());
+        }
+        if let Change::Unroute { ids } = &removed.change {
+            self.show_copper(ids, true);
             return Ok(());
         }
         let first = self.base.shapes.len();
@@ -409,6 +480,13 @@ impl Draft {
             }
         }
         Ok(())
+    }
+
+    /// Where the board file has a part.
+    fn home(&self, reference: &str) -> Placement {
+        let mut parts = self.base.footprints.iter();
+        let part = parts.find(|part| part.reference == reference);
+        part.expect("the part is on the board").placement()
     }
 
     fn check_part(&self, reference: &str) -> PartCheck {
@@ -504,6 +582,8 @@ impl Draft {
                 let check = self.check_part(reference);
                 return (check.measures, check.violations, check.pours);
             }
+            // Nothing comes too close to copper that is gone.
+            Change::Unroute { .. } => return Default::default(),
             Change::Track {
                 net,
                 layer,
@@ -550,7 +630,7 @@ impl Draft {
     /// vias, the tightest place, what it breaks, and whether nets are joined.
     pub fn summary(&self, net: Option<&str>) -> Result<Value, GeometryError> {
         if let Some(net) = net {
-            self.known_net(net)?;
+            self.base.known_net(net)?;
             let mut value = self.net_summary(net);
             value["unit"] = json!("mm");
             return Ok(value);
@@ -564,8 +644,18 @@ impl Draft {
                         names.push(net);
                     }
                 }
+                Change::Unroute { ids } => {
+                    for net in self.nets_of(ids) {
+                        if !names.contains(&net) {
+                            names.push(net);
+                        }
+                    }
+                }
                 Change::Move { .. } => {
-                    let (measures, violations, pours) = self.measures(item);
+                    let (measures, mut violations, pours) = self.measures(item);
+                    for violation in &mut violations {
+                        violation["change"] = json!(item.id);
+                    }
                     let mut value = self.item_json(item);
                     value["ok"] = json!(violations.is_empty());
                     value["smallestMargin"] = self.smallest([(item.id, measures)]);
@@ -576,25 +666,33 @@ impl Draft {
             }
         }
         let nets: Vec<Value> = names.iter().map(|net| self.net_summary(net)).collect();
+        let mut opens: Vec<&str> = nets
+            .iter()
+            .filter(|net| net["opens"] == true)
+            .filter_map(|net| net["net"].as_str())
+            .collect();
+        // Nets that only a moved part has.
+        let mut others = self.moved_nets();
+        others.retain(|net| !names.contains(net) && self.opens(net));
+        opens.extend(others);
         let total = |key: &str| -> f64 { nets.iter().filter_map(|net| net[key].as_f64()).sum() };
+        let every = |key: &str| -> Vec<&Value> {
+            let lists = nets.iter().chain(&parts).map(|value| &value[key]);
+            lists.filter_map(Value::as_array).flatten().collect()
+        };
+        let violations = every("violations");
         Ok(json!({
             "unit": "mm",
-            "ok": nets.iter().chain(&parts).all(|value| value["ok"] == true),
+            "ok": violations.is_empty(),
             "changes": self.items().len(),
             "lengthMm": round_mm(total("lengthMm")),
             "vias": total("vias") as usize,
+            "violations": violations,
+            "looseEnds": every("looseEnds"),
+            "opens": opens,
             "nets": nets,
             "parts": parts,
         }))
-    }
-
-    pub(super) fn known_net(&self, net: &str) -> Result<(), GeometryError> {
-        let shapes = self.board.shapes.iter();
-        let nets: Vec<&str> = shapes.filter_map(|shape| shape.net.as_deref()).collect();
-        if nets.contains(&net) {
-            return Ok(());
-        }
-        Err(GeometryError::Unknown(unknown("net", net, &nets)))
     }
 
     fn net_summary(&self, net: &str) -> Value {
@@ -643,18 +741,50 @@ impl Draft {
             .into_iter()
             .map(|(layer, length)| (layer, round_mm(length)))
             .collect();
+        let mut gone = self.gone();
+        gone.retain(|&item| self.base.copper_net(item) == Some(net));
+        let mut removed = copper_json(&self.base, &gone);
+        removed.as_object_mut().and_then(|own| own.remove("nets"));
         json!({
             "net": net,
             "ok": violations.is_empty(),
             "lengthMm": round_mm(total),
             "tracksMm": lengths,
             "vias": vias,
+            "removed": removed,
             "smallestMargin": self.smallest(measured),
             "violations": violations,
             "cutsPours": pours,
             "looseEnds": loose,
             "joined": self.joined(net),
+            "opens": self.opens(net),
         })
+    }
+
+    /// Whether the net is in more pieces than on the board, because a track of
+    /// it is gone or a pad went elsewhere.
+    pub(super) fn opens(&self, net: &str) -> bool {
+        let gone = self.gone();
+        let mut gone = gone.iter().map(|&item| self.base.copper_net(item));
+        let loses = gone.any(|own| own == Some(net)) || self.moved_nets().contains(net);
+        loses && pad_groups(&self.board, net, true).len() > pad_groups(&self.base, net, true).len()
+    }
+
+    /// The nets on the pads of every part that moves.
+    fn moved_nets(&self) -> BTreeSet<&str> {
+        let moved = self.items.iter().filter_map(|item| match &item.change {
+            Change::Move { reference, .. } => Some(reference.as_str()),
+            _ => None,
+        });
+        let moved: BTreeSet<&str> = moved.collect();
+        if moved.is_empty() {
+            return moved;
+        }
+        let pads = self.base.shapes.iter().filter(|shape| {
+            let own = shape.reference.as_deref();
+            shape.source == Source::Pad && own.is_some_and(|own| moved.contains(own))
+        });
+        pads.filter_map(|pad| pad.net.as_deref()).collect()
     }
 
     /// The tightest rule of several changes. Null when nothing is within a
@@ -709,29 +839,8 @@ impl Draft {
     /// How far the net is connected: by tracks, vias, and pads alone, and with
     /// the pours as KiCad last filled them.
     pub(super) fn joined(&self, net: &str) -> Value {
-        let groups = |pours: bool| -> Vec<BTreeSet<(String, String)>> {
-            let mut groups: Vec<BTreeSet<(String, String)>> =
-                joined_copper(&self.board, net, pours)
-                    .into_iter()
-                    .map(|group| {
-                        group
-                            .into_iter()
-                            .map(|index| &self.board.shapes[index])
-                            .filter(|shape| shape.source == Source::Pad)
-                            .map(|shape| {
-                                let text =
-                                    |value: &Option<String>| value.clone().unwrap_or_default();
-                                (text(&shape.reference), text(&shape.pad))
-                            })
-                            .collect()
-                    })
-                    .filter(|group: &BTreeSet<_>| !group.is_empty())
-                    .collect();
-            groups.sort_by_key(|group| std::cmp::Reverse(group.len()));
-            groups
-        };
-        let with_pours = groups(true);
-        let without = groups(false).len() <= 1;
+        let with_pours = pad_groups(&self.board, net, true);
+        let without = pad_groups(&self.board, net, false).len() <= 1;
         let mut value = json!({
             "byTracks": without,
             "withPours": with_pours.len() <= 1,
@@ -766,17 +875,62 @@ impl Draft {
     }
 
     fn item_json(&self, item: &DraftItem) -> Value {
-        let mut value = change_json(&item.change, &self.base.copper_layers);
+        let mut value = self.change_json(&item.change);
         value["id"] = json!(item.id);
         if let Change::Move { reference, .. } = &item.change {
-            let parts = &mut self.base.footprints.iter();
-            let home = parts
-                .find(|part| part.reference == *reference)
-                .expect("the part is on the board");
-            value["side"] = json!(if home.back { "back" } else { "front" });
-            value["from"] = json!({"at": point_json(home.at), "rotation": round_mm(home.rotation)});
+            let home = self.home(reference);
+            value["from"] = json!({
+                "at": point_json(home.at),
+                "rotation": round_mm(home.rotation),
+                "side": side(home.back),
+            });
         }
         value
+    }
+
+    pub(super) fn change_json(&self, change: &Change) -> Value {
+        match change {
+            Change::Track {
+                net,
+                layer,
+                width,
+                points,
+            } => json!({
+                "kind": "track",
+                "net": net,
+                "layer": layer,
+                "width": width,
+                "points": points.iter().map(|point| point_json(*point)).collect::<Vec<_>>(),
+                "lengthMm": round_mm(length(points)),
+            }),
+            Change::Via {
+                net,
+                at,
+                diameter,
+                drill,
+            } => json!({
+                "kind": "via",
+                "net": net,
+                "at": point_json(*at),
+                "diameter": diameter,
+                "drill": drill,
+                "layers": [self.base.copper_layers.first(), self.base.copper_layers.last()],
+            }),
+            Change::Move { reference, to } => json!({
+                "kind": "move",
+                "ref": reference,
+                "at": point_json(to.at),
+                "rotation": round_mm(to.rotation),
+                "side": side(to.back),
+            }),
+            Change::Unroute { ids } => {
+                let own = ids.iter().map(String::as_str).collect();
+                let mut value = copper_json(&self.base, &self.copper_of(&own));
+                value["kind"] = json!("unroute");
+                value["ids"] = json!(ids);
+                value
+            }
+        }
     }
 
     /// The part of the board a picture should show: around one net or part, or
@@ -794,7 +948,11 @@ impl Draft {
                 attempt.changes().iter().chain(blocked)
             });
             changes
-                .flat_map(|change| change.shapes(&self.base.copper_layers, &self.rules))
+                .flat_map(|change| {
+                    let mut shapes = change.shapes(&self.base.copper_layers, &self.rules);
+                    shapes.extend(self.removed_shapes(change).cloned());
+                    shapes
+                })
                 .collect()
         } else {
             Vec::new()
@@ -810,6 +968,7 @@ impl Draft {
                 let mut shapes = copper(None);
                 shapes.extend(&tried);
                 for item in &self.items {
+                    shapes.extend(self.removed_shapes(&item.change));
                     if let Change::Move { reference, .. } = &item.change {
                         shapes.extend(self.part_shapes(reference));
                         shapes.extend(self.base.shapes.iter().filter(|shape| {
@@ -821,7 +980,10 @@ impl Draft {
             }
             Some(name) => {
                 let of_net = |shape: &&Shape| shape.net.as_deref() == Some(name);
-                let drafted = copper(Some(name));
+                let mut drafted = copper(Some(name));
+                let changes = self.items.iter();
+                let removed = changes.flat_map(|item| self.removed_shapes(&item.change));
+                drafted.extend(removed.filter(of_net));
                 if !drafted.is_empty() {
                     drafted
                 } else if self.board.shapes.iter().any(|shape| of_net(&shape)) {
@@ -879,6 +1041,20 @@ impl Draft {
     }
 }
 
+/// The pads of a net that copper connects, group by group, the largest first.
+fn pad_groups(board: &BoardGeometry, net: &str, pours: bool) -> Vec<BTreeSet<(String, String)>> {
+    let text = |value: &Option<String>| value.clone().unwrap_or_default();
+    let groups = joined_copper(board, net, pours).into_iter().map(|group| {
+        let shapes = group.into_iter().map(|index| &board.shapes[index]);
+        let pads = shapes.filter(|shape| shape.source == Source::Pad);
+        let pads = pads.map(|pad| (text(&pad.reference), text(&pad.pad)));
+        pads.collect::<BTreeSet<_>>()
+    });
+    let mut groups: Vec<_> = groups.filter(|group| !group.is_empty()).collect();
+    groups.sort_by_key(|group| std::cmp::Reverse(group.len()));
+    groups
+}
+
 #[derive(Default)]
 struct PartCheck {
     measures: Vec<Measure>,
@@ -886,44 +1062,11 @@ struct PartCheck {
     pours: Vec<Value>,
 }
 
-pub(super) fn change_json(change: &Change, copper_layers: &[String]) -> Value {
-    match change {
-        Change::Track {
-            net,
-            layer,
-            width,
-            points,
-        } => json!({
-            "kind": "track",
-            "net": net,
-            "layer": layer,
-            "width": width,
-            "points": points.iter().map(|point| point_json(*point)).collect::<Vec<_>>(),
-            "lengthMm": round_mm(length(points)),
-        }),
-        Change::Via {
-            net,
-            at,
-            diameter,
-            drill,
-        } => json!({
-            "kind": "via",
-            "net": net,
-            "at": point_json(*at),
-            "diameter": diameter,
-            "drill": drill,
-            "layers": [copper_layers.first(), copper_layers.last()],
-        }),
-        Change::Move {
-            reference,
-            at,
-            rotation,
-        } => json!({
-            "kind": "move",
-            "ref": reference,
-            "at": point_json(*at),
-            "rotation": round_mm(*rotation),
-        }),
+fn side(back: bool) -> &'static str {
+    if back {
+        "back"
+    } else {
+        "front"
     }
 }
 
@@ -934,7 +1077,8 @@ pub(super) fn length(points: &[Point]) -> f64 {
         .sum()
 }
 
-pub(super) fn point_json(point: Point) -> Value {
+/// `point` as every command prints one.
+pub fn point_json(point: Point) -> Value {
     json!([round_mm(point.x), round_mm(point.y)])
 }
 
@@ -942,7 +1086,7 @@ pub(super) fn point_json(point: Point) -> Value {
 pub(super) mod tests {
     use super::super::check::tests::{board, rules, shape};
     use super::*;
-    use pcbcraft_domain::geometry::{apply_clearance, rectangle};
+    use pcbcraft_domain::geometry::{apply_clearance, rectangle, CopperItem};
 
     pub(crate) fn at(x: f64, y: f64) -> Point {
         Point::new(x, y)
@@ -966,7 +1110,8 @@ pub(super) mod tests {
 
     /// The board of the check tests with two parts, R1 at (-5, 5) and R2 at
     /// (0, 5), each with a GND pad on the left and an SDA pad on the right,
-    /// and an SDA track at the pad of R1.
+    /// and an SDA track at the pad of R1. The file calls that one `stub`, and
+    /// the SDA track along y = 0 `bus`.
     pub(crate) fn draft() -> Draft {
         let mut board = board();
         for (name, x) in [("R1", -5.0), ("R2", 0.0)] {
@@ -1001,6 +1146,19 @@ pub(super) mod tests {
             Some("SDA"),
             pcbcraft_domain::geometry::stadium(at(-4.0, 5.0), at(-4.0, 7.0), 0.25),
         ));
+        let stub = board.shapes.len() - 1;
+        for (id, shape, ends) in [
+            ("bus", 1, [at(-5.0, 0.0), at(5.0, 0.0)]),
+            ("stub", stub, [at(-4.0, 5.0), at(-4.0, 7.0)]),
+        ] {
+            board.copper.push(CopperItem {
+                id: id.into(),
+                shapes: shape..shape + 1,
+                ends,
+                length_mm: distance(ends[0], ends[1]),
+                hold: None,
+            });
+        }
         apply_clearance(&mut board, &rules());
         Draft::new(Arc::new(board), Arc::new(rules()))
     }
@@ -1042,6 +1200,7 @@ pub(super) mod tests {
         let summary = draft.summary(None).unwrap();
         assert_eq!(summary["ok"], false);
         assert_eq!(summary["nets"][0]["violations"][0]["change"], 1);
+        assert_eq!(summary["violations"], summary["nets"][0]["violations"]);
         assert_eq!(draft.broken().len(), 1);
     }
 
@@ -1132,7 +1291,7 @@ pub(super) mod tests {
     fn a_moved_part_is_checked_and_names_the_tracks_it_leaves() {
         let mut draft = draft();
         let onto = draft
-            .move_part("R1", Some(at(-2.0, 5.0)), None, false)
+            .move_part("R1", MoveTo::at(at(-2.0, 5.0)), false)
             .unwrap();
         assert_eq!(onto["added"], false);
         let rules: Vec<&str> = onto["violations"]
@@ -1146,15 +1305,15 @@ pub(super) mod tests {
         assert_eq!(draft.board().footprints[0].at, at(-5.0, 5.0));
         // Courtyards 3.2 mm wide may touch, as in KiCad.
         let mut beside = |x: f64| {
-            let to = Some(at(x, 5.0));
-            draft.move_part("R2", to, None, false).unwrap()["ok"] == true
+            let to = MoveTo::at(at(x, 5.0));
+            draft.move_part("R2", to, false).unwrap()["ok"] == true
         };
         assert!(!beside(-1.81));
         assert!(beside(-1.8));
         draft.undo();
 
         let away = draft
-            .move_part("R1", Some(at(-5.0, -5.0)), Some(90.0), false)
+            .move_part("R1", MoveTo::at(at(-5.0, -5.0)).rotated(90.0), false)
             .unwrap();
         assert_eq!(away["added"], true, "{away}");
         assert_eq!(away["looseTracks"].as_array().unwrap().len(), 1);
@@ -1163,23 +1322,73 @@ pub(super) mod tests {
         assert_eq!(pad["at"], json!([-5.0, -6.0]), "turned counterclockwise");
         // R2 can now take its place, and a second move replaces the first.
         draft
-            .move_part("R2", Some(at(-5.0, 5.0)), None, false)
+            .move_part("R2", MoveTo::at(at(-5.0, 5.0)), false)
             .unwrap();
         draft
-            .move_part("R2", Some(at(-6.0, 5.0)), None, true)
+            .move_part("R2", MoveTo::at(at(-6.0, 5.0)), true)
             .unwrap();
         assert_eq!(draft.items_json().len(), 2);
         assert_eq!(draft.items_json()[1]["at"], json!([-6.0, 5.0]));
         draft.undo();
         assert_eq!(draft.items_json()[1]["at"], json!([-5.0, 5.0]));
-        assert!(draft.move_part("R9", None, None, false).is_err());
+        assert!(draft.move_part("R9", MoveTo::default(), false).is_err());
+    }
+
+    #[test]
+    fn a_part_on_the_other_face_meets_what_is_there() {
+        let mut draft = draft();
+        let to = |x: f64| MoveTo {
+            back: Some(true),
+            ..MoveTo::at(at(x, 5.0))
+        };
+        // The GND pad of the board is on the back at (5, 5).
+        let onto = draft.move_part("R1", to(6.0), false).unwrap();
+        assert_eq!(onto["ok"], true, "GND meets GND: {onto}");
+        assert_eq!(
+            (&onto["side"], &onto["at"][0]),
+            (&json!("back"), &json!(6.0))
+        );
+        assert_eq!(onto["looseTracks"][0]["pad"], "2");
+        let onto = draft.move_part("R1", to(4.0), false).unwrap();
+        assert_eq!(
+            onto["violations"][0]["ownPad"], "2",
+            "SDA meets GND: {onto}"
+        );
+        // R2 is on the front, so the back below it is free.
+        let below = draft.move_part("R1", to(0.0), false).unwrap();
+        assert_eq!(below["ok"], true, "{below}");
+        let layers: BTreeSet<&str> = draft.part_shapes("R1").map(|own| &*own.layer).collect();
+        assert_eq!(layers, BTreeSet::from(["B.Cu", "B.CrtYd"]));
+        assert!(draft.board().footprints[0].back);
+        // It stays there when only its place is given, and the list says all.
+        draft
+            .move_part("R1", MoveTo::at(at(0.0, 6.0)).rotated(90.0), false)
+            .unwrap();
+        let item = &draft.items_json()[0];
+        assert_eq!(
+            (&item["side"], &item["rotation"]),
+            (&json!("back"), &json!(90.0))
+        );
+        assert_eq!(item["from"]["side"], "front");
+        let start = tests::draft();
+        while draft.undo().is_some() {}
+        assert_eq!(draft.board(), start.board());
+    }
+
+    #[test]
+    fn a_locked_part_stays() {
+        let mut draft = draft();
+        Arc::make_mut(&mut draft.board).footprints[0].locked = true;
+        let to = MoveTo::at(at(-5.0, -5.0));
+        let err = draft.move_part("R1", to, true).unwrap_err().to_string();
+        assert!(err.contains("R1 is locked"), "{err}");
     }
 
     #[test]
     fn a_track_drawn_to_a_moved_pad_connects_there() {
         let mut draft = draft();
         draft
-            .move_part("R1", Some(at(-5.0, -5.0)), None, false)
+            .move_part("R1", MoveTo::at(at(-5.0, -5.0)), false)
             .unwrap();
         let answer = draft
             .add("SDA", &track("F.Cu", &[(-4.0, -5.0), (-4.0, 0.0)]), false)
@@ -1202,6 +1411,7 @@ pub(super) mod tests {
         let open = draft.summary(Some("SDA")).unwrap();
         assert_eq!(open["lengthMm"], 4.0);
         assert_eq!(open["looseEnds"][0]["at"], json!([3.0, 3.0]), "{open}");
+        assert_eq!(draft.summary(None).unwrap()["looseEnds"], open["looseEnds"]);
         assert_eq!(open["joined"]["byTracks"], false);
         assert_eq!(open["joined"]["groups"], 2);
         draft
@@ -1223,5 +1433,29 @@ pub(super) mod tests {
         let tight = draft.summary(Some("GND")).unwrap();
         assert_eq!(tight["ok"], true, "{tight}");
         assert!(draft.summary(Some("nope")).is_err());
+    }
+
+    #[test]
+    fn a_connection_that_the_board_had_is_missed() {
+        let mut draft = draft();
+        let link = track("F.Cu", &[(-4.0, 5.0), (-4.0, 0.0), (1.0, 0.0), (1.0, 5.0)]);
+        draft.add("SDA", &link, false).unwrap();
+        // The same board with that track in its file.
+        let mut routed = Draft::new(draft.as_board(), Arc::clone(&draft.rules));
+        assert_eq!(routed.summary(Some("SDA")).unwrap()["opens"], false);
+        routed
+            .move_part("R1", MoveTo::at(at(-5.0, -5.0)), false)
+            .unwrap();
+        let away = routed.summary(None).unwrap();
+        assert_eq!(
+            (&away["ok"], &away["opens"]),
+            (&json!(true), &json!(["SDA"]))
+        );
+        assert_eq!(away["nets"], json!([]), "only a pad of it went elsewhere");
+        let again = track("F.Cu", &[(-4.0, -5.0), (-4.0, 0.0)]);
+        routed.add("SDA", &again, false).unwrap();
+        let back = routed.summary(None).unwrap();
+        assert_eq!(back["opens"], json!([]));
+        assert_eq!(back["nets"][0]["opens"], false);
     }
 }

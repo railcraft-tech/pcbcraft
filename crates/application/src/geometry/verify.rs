@@ -55,7 +55,9 @@ pub fn verify(
     Ok((before, answer))
 }
 
-fn difference(before: &[Violation], after: &DraftFindings) -> Value {
+/// What the DRC says after a change and did not say before. `ok` when there is
+/// no new error and no connection was lost.
+pub(crate) fn difference(before: &[Violation], after: &DraftFindings) -> Value {
     let DraftFindings {
         violations: after,
         changes,
@@ -63,7 +65,10 @@ fn difference(before: &[Violation], after: &DraftFindings) -> Value {
     let listed = |all: &[Violation]| -> Vec<Value> {
         all.iter().map(|one| violation_json(one, changes)).collect()
     };
-    let missing = |violation: &&Violation| violation.kind == UNCONNECTED;
+    let missing = |all: &[Violation]| -> Vec<Violation> {
+        let missing = all.iter().filter(|one| one.kind == UNCONNECTED);
+        missing.cloned().collect()
+    };
     let findings = |all: &[Violation]| -> Vec<Violation> {
         all.iter()
             .filter(|violation| {
@@ -77,38 +82,60 @@ fn difference(before: &[Violation], after: &DraftFindings) -> Value {
     // at the same place: files without uuids get new ones on every load.
     let (old, new) = unmatched(old, new, by_uuid);
     let (gone, new) = unmatched(old, new, by_place);
-    let unrouted = (
-        before.iter().filter(missing).count(),
-        after.iter().filter(missing).count(),
-    );
+    let (open, open_now) = (missing(before), missing(after));
+    let mut unrouted = json!({"before": open.len(), "after": open_now.len()});
+    let lost = open_now.len() > open.len();
+    if lost {
+        // With as many as before they can still be others, because KiCad
+        // chooses anew what it would connect.
+        let (open, open_now) = unmatched(open, open_now, by_uuid);
+        unrouted["appeared"] = json!(listed(&unmatched(open, open_now, by_place).1));
+    }
     let errors = new
         .iter()
         .filter(|violation| violation.severity == Severity::Error)
         .count();
     json!({
-        "ok": errors == 0 && unrouted.1 <= unrouted.0,
+        "ok": errors == 0 && !lost,
         "errors": errors,
         "appeared": listed(&new),
         "gone": listed(&gone),
-        "unrouted": {"before": unrouted.0, "after": unrouted.1},
-        "total": {"before": before.len(), "after": after.len()},
+        "unrouted": unrouted,
+        "total": total(before, after),
+    })
+}
+
+/// How many findings there are, and how many of each rule after the change, so
+/// that those from before have a name too.
+pub(crate) fn total<'a, 'b>(
+    before: impl IntoIterator<Item = &'a Violation>,
+    after: impl IntoIterator<Item = &'b Violation>,
+) -> Value {
+    let mut rules: BTreeMap<&str, usize> = BTreeMap::new();
+    for violation in after {
+        *rules.entry(&violation.kind).or_default() += 1;
+    }
+    json!({
+        "before": before.into_iter().count(),
+        "after": rules.values().sum::<usize>(),
+        "rules": rules,
     })
 }
 
 const UNCONNECTED: &str = "unconnected_items";
 
 /// What is left of both lists when equal keys cancel out, one for one.
-fn unmatched(
-    old: Vec<Violation>,
-    new: Vec<Violation>,
-    key: fn(&Violation) -> Option<String>,
-) -> (Vec<Violation>, Vec<Violation>) {
+pub(crate) fn unmatched<T>(
+    old: Vec<T>,
+    new: Vec<T>,
+    key: impl Fn(&T) -> Option<String>,
+) -> (Vec<T>, Vec<T>) {
     let mut known: BTreeMap<String, usize> = BTreeMap::new();
-    for key in old.iter().filter_map(key) {
+    for key in old.iter().filter_map(&key) {
         *known.entry(key).or_default() += 1;
     }
     let mut matched: BTreeMap<String, usize> = BTreeMap::new();
-    let new: Vec<Violation> = new
+    let new: Vec<T> = new
         .into_iter()
         .filter(|violation| {
             let Some(key) = key(violation) else {
@@ -138,7 +165,7 @@ fn unmatched(
     (old, new)
 }
 
-fn by_uuid(violation: &Violation) -> Option<String> {
+pub(crate) fn by_uuid(violation: &Violation) -> Option<String> {
     let mut uuids = violation
         .items
         .iter()
@@ -151,7 +178,7 @@ fn by_uuid(violation: &Violation) -> Option<String> {
     Some(format!("{} {}", violation.kind, uuids.join(" ")))
 }
 
-fn by_place(violation: &Violation) -> Option<String> {
+pub(crate) fn by_place(violation: &Violation) -> Option<String> {
     let mut items: Vec<String> = violation
         .items
         .iter()
@@ -247,8 +274,28 @@ mod tests {
             .collect();
         assert_eq!(gone, ["clearance", "track_dangling"]);
         assert_eq!(answer["unrouted"], json!({"before": 1, "after": 0}));
+        let rules = json!({"clearance": 3, "silk_overlap": 2});
+        assert_eq!(
+            answer["total"],
+            json!({"before": 6, "after": 5, "rules": rules})
+        );
         assert_eq!(difference(&before, &changed(&before))["ok"], true);
+        let mut open = before.to_vec();
+        open.push(finding(
+            "unconnected_items",
+            Severity::Error,
+            &[("Pad 3", "q", 2.0)],
+        ));
+        let lost = difference(&before, &changed(&open));
+        assert_eq!((&lost["ok"], &lost["errors"]), (&json!(false), &json!(0)));
+        assert_eq!(lost["unrouted"]["after"], 2);
+        let new = lost["unrouted"]["appeared"].as_array().unwrap();
+        assert_eq!(
+            (new.len(), &new[0]["items"][0]["what"]),
+            (1, &json!("Pad 3"))
+        );
     }
+
     /// KiCad that finds nothing, as with a track laid across another net.
     struct Silent;
 

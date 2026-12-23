@@ -13,6 +13,10 @@ use crate::commands::output::{
 use crate::commands::tools;
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/two-resistors");
+const SHEETS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/small-schematic"
+);
 const PAGES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../docs/user-guide/scripting-api"
@@ -22,6 +26,16 @@ fn board() -> ScratchDir {
     let dir = ScratchDir::new("script-test");
     for file in ["board.kicad_pcb", "board.kicad_pro"] {
         std::fs::copy(Path::new(FIXTURE).join(file), dir.join(file)).unwrap();
+    }
+    dir
+}
+
+/// A project with three sheets and its own symbols.
+fn sheets() -> ScratchDir {
+    let dir = ScratchDir::new("script-sheets");
+    for entry in std::fs::read_dir(SHEETS).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
     }
     dir
 }
@@ -435,9 +449,56 @@ fn script_api_prints_pages_and_tools() {
         .deliver(Frontend::Cli);
     assert!(tool.stdout.contains("`symbol` (string)"), "{}", tool.stdout);
     let unknown = super::describe(&dir, Some("nothing"), false);
-    assert!(unknown.unwrap_err().to_string().contains("Artifact"));
+    let unknown = unknown.unwrap_err().to_string();
+    assert!(
+        unknown.contains("Artifact") && unknown.contains("kicad"),
+        "{unknown}"
+    );
     let json = super::describe(&dir, None, true).unwrap();
     assert_eq!(data(&json.product).as_array().unwrap().len(), EXPOSED.len());
+}
+
+#[test]
+fn links_of_the_pages_lead_to_the_guide() {
+    let dir = board();
+    let page = |object: &str| {
+        let page = super::describe(&dir, Some(object), false);
+        page.unwrap().deliver(Frontend::Cli).stdout
+    };
+    for own in ["kicad", "kicad.md", "../kicad.md#saving-a-schematic"] {
+        assert!(page(own).starts_with("# KiCad"), "{own}");
+    }
+    // Two pages have this name.
+    assert!(page("../geometry.md").contains("## Finding a symbol"));
+    assert!(page("geometry").contains("Outline.bounds") || page("geometry").contains("bounds("));
+    assert_eq!(page("Draft.md#applyargs"), page("Draft"));
+    // The page of several names, with the signatures of all of them.
+    let run = page("run");
+    assert!(run.contains("emit(value)") && run.contains("cwd() -> string"));
+    assert_eq!(page("README.md"), super::api::INDEX.text);
+    let data = super::describe(&dir, Some("kicad"), true);
+    assert!(data.unwrap_err().to_string().contains("no json"));
+
+    // Every page is there, and every link leads to one.
+    let guide = Path::new(PAGES).parent().unwrap();
+    for file in std::fs::read_dir(guide).unwrap() {
+        let file = file.unwrap().file_name().to_string_lossy().to_string();
+        if file.ends_with(".md") && file != "README.md" {
+            page(&format!("../{file}"));
+        }
+    }
+    for entry in EXPOSED {
+        for link in entry.page.text.split("](").skip(1) {
+            let link = link.split(')').next().unwrap_or_default();
+            if link.contains(".md") && !link.contains("://") {
+                assert!(
+                    super::describe(&dir, Some(link), false).is_ok(),
+                    "{link} on {}",
+                    entry.page.file
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -584,29 +645,80 @@ fn every_documented_example_compiles() {
     assert!(count > 15, "{count} examples");
 }
 
-fn run_examples(only_with: &[&str]) {
-    let dir = board();
-    for page in GUIDES {
+/// Runs the examples that need exactly these things, each on a project as it is
+/// in the repository.
+fn run_examples<'a>(pages: impl IntoIterator<Item = &'a str>, only_with: &[&str]) {
+    let mut count = 0;
+    for page in pages {
         for (source, needs) in examples(page) {
             if needs.iter().map(String::as_str).collect::<Vec<_>>() != only_with {
                 continue;
             }
+            let dir = if only_with.contains(&"schematic") {
+                sheets()
+            } else {
+                board()
+            };
             let output = script(&dir, &source).deliver(Frontend::Mcp);
             assert_eq!(output.code, 0, "{page}:\n{source}\n{}", output.stderr);
+            count += 1;
         }
     }
+    assert!(count > 0, "no example needs {only_with:?}");
+}
+
+/// The guides, and what is about schematics alone.
+fn pages_with_sheets() -> impl Iterator<Item = &'static str> {
+    let pages = [
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../dist/.skills/pcbcraft-schematic/SKILL.md"
+        ),
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/user-guide/scripting-api/Schematic.md"
+        ),
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/user-guide/scripting-api/SchematicDraft.md"
+        ),
+    ];
+    GUIDES.iter().copied().chain(pages)
 }
 
 #[test]
 fn the_board_examples_in_the_guide_and_the_skill_run() {
-    run_examples(&[]);
+    run_examples(GUIDES.iter().copied(), &[]);
+}
+
+#[test]
+fn the_schematic_examples_run() {
+    run_examples(pages_with_sheets(), &["schematic"]);
 }
 
 /// Needs `kicad-cli`: `cargo test -p pcbcraft -- --ignored kicad_examples`.
 #[test]
 #[ignore = "needs kicad-cli"]
 fn the_kicad_examples_in_the_guide_and_the_skill_run() {
-    run_examples(&["kicad-cli"]);
+    run_examples(GUIDES.iter().copied(), &["kicad-cli"]);
+}
+
+#[test]
+#[ignore = "needs kicad-cli"]
+fn the_schematic_kicad_examples_run() {
+    run_examples(pages_with_sheets(), &["kicad-cli", "schematic"]);
+}
+
+#[test]
+fn the_report_in_the_guide_is_the_one_of_its_example() {
+    let page = super::describe(&board(), Some("SchematicDraft"), false).unwrap();
+    let page = page.deliver(Frontend::Cli).stdout;
+    let (example, after) = page.split_once("```text\n").unwrap();
+    let wanted = after.split("```").next().unwrap();
+    let example = example.rsplit("```rhai\n").next().unwrap();
+    let source = example.split("```").next().unwrap();
+    let output = script(&sheets(), source).deliver(Frontend::Cli).stdout;
+    assert!(output.contains(wanted), "{output}");
 }
 
 // Findings of the review.
@@ -1087,13 +1199,53 @@ fn a_moved_part_is_seen_by_every_question() {
         emit([moved.pad("R1", 1).at, [20.0, 27.825]]);
         emit([moved.part("R1").rotation, 90.0]);
         emit([b.pad("R1", 1).at, [19.175, 20.0]]);
-        emit([d.items()[0].from, #{ at: [20.0, 20.0], rotation: 0.0 }]);
+        emit([d.items()[0].from, #{ at: [20.0, 20.0], rotation: 0.0, side: "front" }]);
         // The old place is free, and the new pads can be reached.
         emit([moved.is_occupied([20, 20], #{ layer: "F.CrtYd" }).occupied, false]);
         let reach = d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: [[20, 27.825], [22, 27.825]] });
         emit([reach.connects.some(|c| c.ref == "R1" && c.pad == "1"), true]);
+        // On the back it is seen from behind, so its pads change places only
+        // up and down.
+        let back = d.move("R1", #{ side: "back" });
+        emit([[back.ok, back.side, back.at], [true, "back", [20.0, 27.0]]]);
+        let there = d.as_board();
+        emit([[there.part("R1").side, there.pad("R1", 1).layers], ["back", ["B.Cu"]]]);
         "#,
-        9,
+        11,
+    );
+}
+
+#[test]
+fn a_removed_track_makes_room_for_another_way() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        let tracks = |draft, net| draft.as_board().shapes(#{ net: net, source: "track" }).len();
+        // Straight through the track of SIG.
+        let across = #{ net: "GND", layer: "F.Cu", width: 0.25, points: [[21, 23], [21, 27]] };
+        emit([d.track(across).ok, false]);
+        let old = d.unroute(#{ at: [21, 24] });
+        emit([[old.ok, old.id, old.tracks, old.vias, old.lengthMm], [true, 1, 3, 0, 12.0]]);
+        emit([[old.nets, old.stays, tracks.call(d, "SIG")], [["SIG"], [], 0]]);
+        emit([d.track(across).ok, true]);
+        // The same connection on the other side of both parts.
+        let other = d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25,
+            points: [[19.175, 20], [19.175, 17], [23.175, 17], [23.175, 20]] });
+        emit([other.connects.map(|c| c.ref + "." + c.pad), ["R1.1", "R2.1"]]);
+        let sum = d.summary("SIG");
+        emit([sum.removed, #{ tracks: 3, vias: 0, lengthMm: 12.0 }]);
+        // The via at the end of a track goes with it.
+        emit([d.unroute(#{ pad: "R2.2" }).vias, 1]);
+        emit([d.unroute("SIG").added, false]);
+        emit([d.items().map(|item| item.kind), ["unroute", "track", "track", "unroute"]]);
+        // Taken back, the old track is there again, and across the new one.
+        d.remove(1);
+        emit([[tracks.call(d, "SIG") > 3, d.summary().ok], [true, false]]);
+        "#,
+        10,
     );
 }
 
@@ -1144,7 +1296,15 @@ fn a_draft_member_fails_like_a_tool() {
         ),
         (r#"d.via(#{ net: "SIG", at: [1] })"#, "a point is [x, y]"),
         (r#"d.move("R9", #{ at: [1, 1] })"#, "no footprint 'R9'"),
-        (r#"d.move("R1", #{})"#, "give at, rotation, or both"),
+        (r#"d.move("R1", #{})"#, "give at, rotation, or side"),
+        (r#"d.move("R1", #{ side: "top" })"#, "unknown variant `top`"),
+        (r#"d.unroute("sig")"#, "did you mean 'SIG'?"),
+        (r#"d.unroute(#{})"#, "say what to remove"),
+        (
+            r#"d.unroute(#{ pad: "R1.7" })"#,
+            "Draft.unroute: no pad on R1 '7'",
+        ),
+        (r#"d.unroute(#{ at: [35, 35] })"#, "the nearest is"),
         ("d.remove(4)", "Draft.remove: no change '4'"),
         (r#"d.summary("sig")"#, "Draft.summary: no net 'sig'"),
         (
@@ -1195,6 +1355,192 @@ fn a_draft_member_fails_like_a_tool() {
         assert!(text.contains(message), "{call}: {error}");
         assert!(text.starts_with(error["tool"].as_str().unwrap()), "{error}");
     }
+}
+
+#[test]
+fn a_schematic_answers_a_script() {
+    let dir = sheets();
+    let items = emitted(script(
+        &dir,
+        r#"
+        let s = schematic();
+        emit(s.parts.map(|part| `${part.ref} ${part.value} ${part.sheet}`));
+        emit(s.net("SENSE"));
+        emit(s.pins("U2").filter(|pin| pin.net == ()).len());
+        emit(s.symbol("Device:LED").pins.map(|pin| `${pin.name} ${pin.way}`));
+        emit([s.problems(), s.path.ends_with("board.kicad_sch"), schematic("board.kicad_pro").parts.len()]);
+        "#,
+    ));
+    assert_eq!(
+        *data(&items[0]),
+        json!([
+            "C1 10uF /Power/",
+            "C2 22uF /Power/",
+            "C3 100nF /MCU/",
+            "J1 5 V /Power/",
+            "R1 10k /MCU/",
+            "R2 4k7 /MCU/",
+            "U1 LDO 3.3 V /Power/",
+            "U2 MCU /MCU/"
+        ])
+    );
+    assert_eq!(
+        *data(&items[1]),
+        json!({
+            "net": "/MCU/SENSE",
+            "pins": ["R1.2", "R2.1", "U2.4"],
+            "sheets": ["/MCU/"],
+            "isGlobal": false
+        })
+    );
+    assert_eq!(*data(&items[2]), json!(6));
+    assert_eq!(*data(&items[3]), json!(["K left", "A right"]));
+    assert_eq!(*data(&items[4]), json!([[], true, 8]));
+}
+
+#[test]
+fn a_schematic_draft_is_a_value_and_a_list_of_steps() {
+    let dir = sheets();
+    let items = emitted(script(
+        &dir,
+        r#"
+        let d = schematic().draft();
+        d.group("Reset button", #{ sheet: "MCU" });
+        d.place("R3", #{ symbol: "Device:R", value: "10k", at: [0, 0] });
+        let other = d;
+        other.power("+3V3", "R3.1");
+        other.net("NRST", ["R3.2", "U2.~{RST}"]);
+        emit([d.items().len(), other.items().len(), d.summary().openPins, other.summary().ok]);
+        emit(other);
+        let drawn = other.as_schematic();
+        emit([drawn.net("NRST").pins, drawn.part("R3").group, other.undo(), other.summary().openPins]);
+        "#,
+    ));
+    assert_eq!(*data(&items[0]), json!([2, 4, ["R3.1", "R3.2"], true]));
+    let steps = data(&items[1]).as_array().unwrap();
+    assert_eq!(steps.len(), 4);
+    assert_eq!(
+        (&steps[3]["kind"], &steps[3]["pins"]),
+        (&json!("net"), &json!(["R3.2", "U2.~{RST}"]))
+    );
+    assert_eq!(
+        *data(&items[2]),
+        json!([["R3.2", "U2.3"], "Reset button", 4, ["R3.2"]])
+    );
+}
+
+#[test]
+fn a_step_that_others_need_stays() {
+    let dir = sheets();
+    let outcome = script(
+        &dir,
+        r#"
+        let d = schematic().draft();
+        d.sheet("Status");
+        d.place("D1", #{ symbol: "Device:LED", at: [30, 30] });
+        d.remove(1);
+        "#,
+    );
+    assert_eq!(outcome.code, 1);
+    assert!(
+        outcome
+            .notes
+            .contains("SchematicDraft.remove: step 1, sheet Status, stays: step 2, place D1"),
+        "{}",
+        outcome.notes
+    );
+}
+
+#[test]
+fn a_schematic_member_fails_like_a_tool() {
+    let dir = sheets();
+    for (call, message) in [
+        (
+            r#"schematic("missing.kicad_sch")"#,
+            "schematic: missing schematic",
+        ),
+        (r#"s.part("R9")"#, "Schematic.part: no part 'R9'; known:"),
+        (r#"s.net("sense")"#, "did you mean '/MCU/SENSE'?"),
+        (r#"s.symbol("Devise:R")"#, "did you mean 'Device'?"),
+        (r#"s.picture(#{ page: "Power" })"#, "unknown field `page`"),
+        (
+            r#"d.place("R9", #{ symbol: "Device:R", at: [0, 0] })"#,
+            "SchematicDraft.place: say on which sheet",
+        ),
+        (
+            r#"d.place("R9", #{ symbol: "Device:R", sheet: "MCU" })"#,
+            "say where with at: [x, y], or with from",
+        ),
+        (r#"d.connect("C1.1")"#, "connect needs two pins or more"),
+        (r#"d.connect(5)"#, "pins are texts such as"),
+        (
+            r#"d.connect("C1.1", "C1.2")"#,
+            "C1.1 is on +5V, and C1.2 is on GND",
+        ),
+        (
+            r#"d.text("note", #{})"#,
+            "SchematicDraft.text: missing field `at`",
+        ),
+        (r#"d.group("a", #{ name: "b" })"#, "name is given twice"),
+        ("d.remove(9)", "the draft has no step 9"),
+        ("d.as_schematic().draft()", "copy the draft instead"),
+        (
+            r#"d.apply(#{ onerrors: "keep" })"#,
+            "unknown field `onerrors`",
+        ),
+        ("d.apply()", "the draft has no steps to apply"),
+        ("d.verify()", "the draft has no steps to check"),
+    ] {
+        let source = format!("let s = schematic(); let d = s.draft(); {call}");
+        let outcome = script(&dir, &source);
+        assert_eq!(outcome.code, 1, "{call}");
+        assert!(outcome.notes.contains(message), "{call}: {}", outcome.notes);
+    }
+}
+
+/// Needs `kicad-cli`.
+#[test]
+#[ignore = "needs kicad-cli"]
+fn a_schematic_draft_is_saved_and_taken_back() {
+    let dir = sheets();
+    let text = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    let files = ["board.kicad_sch", "mcu.kicad_sch", "power.kicad_sch"];
+    let before = files.map(text);
+    let items = emitted(script(
+        &dir,
+        r#"
+        let d = schematic().draft();
+        d.sheet("Status");
+        d.group("Status LED");
+        d.place("D1", #{ symbol: "Device:LED", value: "green", at: [0, 0], rotation: 90 });
+        d.place("R3", #{ symbol: "Device:R", value: "1k", pin: "2", from: "D1.A", by: [0, -4] });
+        d.connect("D1.A", "R3.2");
+        d.power("GND", "D1.K");
+        // Nothing is on the other side of R3 yet, which is an error for KiCad.
+        let refused = d.apply();
+        emit([refused.ok, refused.takenBack, refused.check.appeared[0].rule]);
+        d.net("LED", ["R3.1", "U2.PA1"]);
+        let tried = kicad_schematic_apply(#{ changes: d, dry_run: true });
+        emit([tried.ok, tried.saved, schematic().sheets.len()]);
+        let done = d.apply(#{ name: "Status LED" });
+        emit([done.ok, done.saved, done.name, kicad_status().schematic.ok]);
+        emit(schematic().net("LED").pins);
+        "#,
+    ));
+    assert_eq!(*data(&items[0]), json!([false, true, "pin_not_connected"]));
+    assert_eq!(*data(&items[1]), json!([true, false, 3]));
+    assert_eq!(*data(&items[2]), json!([true, true, "Status LED", true]));
+    assert_eq!(*data(&items[3]), json!(["R3.1", "U2.5"]));
+    assert!(text("status.kicad_sch").is_some());
+    assert_eq!(text("power.kicad_sch"), before[2], "it has no change");
+
+    let back = emitted(script(
+        &dir,
+        r#"kicad_resolve(#{ decision: "take_back", document: "schematic" })"#,
+    ));
+    assert_eq!(data(&back[0])["takenBack"], true);
+    assert_eq!(files.map(text), before);
+    assert_eq!(text("status.kicad_sch"), None);
 }
 
 #[test]

@@ -14,4 +14,6 @@ pub mod net_class;
 pub mod overlay;
 pub mod parts;
 pub mod project;
+pub mod schematic;
+pub mod search;
 pub mod validate;

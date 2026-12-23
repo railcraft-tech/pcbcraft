@@ -14,6 +14,7 @@ path = "src/main.rs"
 pcbcraft-application = { path = "../application" }
 pcbcraft-domain = { path = "../domain" }
 pcbcraft-kicad = { path = "../kicad" }
+pcbcraft-kicad-api = { path = "../kicad-api" }
 pcbcraft-render = { path = "../render" }
 pcbcraft-suppliers = { path = "../suppliers" }
 anyhow = "1"

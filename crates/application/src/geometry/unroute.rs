@@ -1,0 +1,344 @@
+//! Tracks and vias of the board file that a draft takes away.
+
+use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
+
+use pcbcraft_domain::geometry::{
+    contains, BoardGeometry, Change, GeometryError, Outline, Pick, Point, Shape, Source,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::draft::{point_json, Draft};
+use super::dump::round_mm;
+use super::point_from_json;
+
+/// What to take away, as a script or a list of changes writes it: one of the
+/// keys, or `at` with `net` and `layer`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub net: Option<String>,
+    pub at: Option<Value>,
+    pub layer: Option<String>,
+    /// `R1.2`.
+    pub pad: Option<String>,
+    pub part: Option<String>,
+    pub ids: Option<Vec<String>>,
+}
+
+impl Selection {
+    pub fn pick(&self) -> Result<Pick<'_>, GeometryError> {
+        let unclear = |what: &str| Err(GeometryError::Unknown(what.into()));
+        let layer = self.layer.as_deref();
+        let net = self.net.as_deref();
+        match (&self.at, &self.pad, &self.part, &self.ids) {
+            (Some(at), None, None, None) => {
+                let at = point_from_json(at)?;
+                Ok(Pick::At { at, net, layer })
+            }
+            _ if layer.is_some() => unclear("layer goes with at"),
+            (None, None, None, None) => match net {
+                Some(net) => Ok(Pick::Net(net)),
+                None => unclear("say what to remove: net, at, pad, part, or ids"),
+            },
+            _ if net.is_some() => unclear("net goes with at, or alone"),
+            (None, Some(pad), None, None) => match pad.rsplit_once('.') {
+                Some((reference, number)) => Ok(Pick::Pad { reference, number }),
+                None => unclear("a pad is written as REFERENCE.NUMBER, for example R1.2"),
+            },
+            (None, None, Some(part), None) => Ok(Pick::Part(part)),
+            (None, None, None, Some(ids)) => Ok(Pick::Ids(ids)),
+            _ => unclear("give only one of at, pad, part, and ids"),
+        }
+    }
+}
+
+impl Draft {
+    /// Take tracks and vias of the board file away, but for those that are
+    /// locked there or belong to something larger. Copper of the draft itself
+    /// goes with [`Self::remove`].
+    pub fn unroute(&mut self, pick: Pick) -> Result<Value, GeometryError> {
+        if let Pick::At { at, net, layer } = pick {
+            if let Some(id) = self.proposed_at(at, net, layer) {
+                return Err(GeometryError::Unknown(format!(
+                    "the track there is change {id} of this draft, which remove({id}) takes back"
+                )));
+            }
+        }
+        let picked = self.base.pick(pick, &self.gone())?;
+        let copper = &self.base.copper;
+        let stays = picked.stays.iter().map(|&item| {
+            let own = &copper[item];
+            let mut entry = json!({
+                "net": self.base.copper_net(item),
+                "at": point_json(middle(own.ends)),
+                "why": own.hold.map(|hold| hold.as_str()),
+            });
+            if !self.base.is_via(item) {
+                entry["layer"] = json!(self.base.shapes[own.shapes.start].layer);
+            }
+            entry
+        });
+        let mut answer = copper_json(&self.base, &picked.items);
+        answer["stays"] = stays.collect();
+        let ids = picked.items.iter().map(|&item| copper[item].id.clone());
+        let ids: Vec<String> = ids.collect();
+        let id = (!ids.is_empty()).then(|| self.put(Change::Unroute { ids }));
+        answer["unit"] = json!("mm");
+        answer["ok"] = json!(true);
+        answer["added"] = json!(id.is_some());
+        answer["id"] = json!(id);
+        Ok(answer)
+    }
+
+    /// The change whose copper is at a point where the board file has none.
+    fn proposed_at(&self, at: Point, net: Option<&str>, layer: Option<&str>) -> Option<u32> {
+        let mut there = (0..self.board.shapes.len()).filter(|&index| {
+            let shape = &self.board.shapes[index];
+            matches!(shape.source, Source::Track | Source::Via)
+                && net.is_none_or(|net| shape.net.as_deref() == Some(net))
+                && layer.is_none_or(|layer| shape.layer == layer)
+                && contains(&shape.occupied, at)
+        });
+        // The copper of the file comes first.
+        self.owners(None).of(there.next()?)
+    }
+
+    /// The tracks and vias of the board file that the draft takes away, as
+    /// indexes into its list of them.
+    pub(super) fn gone(&self) -> BTreeSet<usize> {
+        let ids: HashSet<&str> = self
+            .items
+            .iter()
+            .filter_map(|item| match &item.change {
+                Change::Unroute { ids } => Some(ids),
+                _ => None,
+            })
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        if ids.is_empty() {
+            return BTreeSet::new();
+        }
+        self.copper_of(&ids)
+    }
+
+    /// The nets of tracks and vias of the board file.
+    pub(crate) fn nets_of(&self, ids: &[String]) -> BTreeSet<&str> {
+        let ids = ids.iter().map(String::as_str).collect();
+        copper_nets(&self.base, &self.copper_of(&ids))
+    }
+
+    pub(super) fn copper_of(&self, ids: &HashSet<&str>) -> BTreeSet<usize> {
+        let copper = &self.base.copper;
+        let own = (0..copper.len()).filter(|&item| ids.contains(copper[item].id.as_str()));
+        own.collect()
+    }
+
+    /// Put tracks and vias of the board file back on the board, or leave
+    /// blanks in their place.
+    pub(super) fn show_copper(&mut self, ids: &[String], shown: bool) {
+        let ids = ids.iter().map(String::as_str).collect();
+        let items = self.copper_of(&ids);
+        let base = Arc::clone(&self.base);
+        let board = Arc::make_mut(&mut self.board);
+        for index in items
+            .into_iter()
+            .flat_map(|item| base.copper[item].shapes.clone())
+        {
+            if shown {
+                board.replace_shape(index, base.shapes[index].clone());
+            } else {
+                board.blank_shape(index);
+            }
+        }
+    }
+
+    /// The copper of the board file that a change takes away.
+    pub(super) fn removed_shapes(&self, change: &Change) -> impl Iterator<Item = &Shape> {
+        let items = match change {
+            Change::Unroute { ids } => self.copper_of(&ids.iter().map(String::as_str).collect()),
+            _ => BTreeSet::new(),
+        };
+        let shapes = items
+            .into_iter()
+            .flat_map(|item| self.base.copper[item].shapes.clone());
+        shapes.map(|index| &self.base.shapes[index])
+    }
+
+    /// The outlines of that copper on the layers that are shown, a via once.
+    pub(super) fn removed_outlines(
+        &self,
+        change: &Change,
+        shown: &dyn Fn(&str) -> bool,
+    ) -> Vec<&Outline> {
+        let copper = self.removed_shapes(change);
+        let copper = copper.filter(|shape| shape.source != Source::Hole && shown(&shape.layer));
+        let mut outlines: Vec<&Outline> = copper.map(|shape| &shape.occupied).collect();
+        outlines.dedup();
+        outlines
+    }
+}
+
+/// How much copper of the board file these items are.
+pub(super) fn copper_json(board: &BoardGeometry, items: &BTreeSet<usize>) -> Value {
+    let vias = items.iter().filter(|&&item| board.is_via(item)).count();
+    let lengths = items.iter().map(|&item| board.copper[item].length_mm);
+    json!({
+        "nets": copper_nets(board, items),
+        "tracks": items.len() - vias,
+        "vias": vias,
+        "lengthMm": round_mm(lengths.sum()),
+    })
+}
+
+pub(super) fn copper_nets<'a>(
+    board: &'a BoardGeometry,
+    items: &BTreeSet<usize>,
+) -> BTreeSet<&'a str> {
+    let nets = items.iter().filter_map(|&item| board.copper_net(item));
+    nets.collect()
+}
+
+fn middle([a, b]: [Point; 2]) -> Point {
+    Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use pcbcraft_domain::geometry::Hold;
+
+    use super::super::draft::tests::{at, draft, track};
+    use super::*;
+
+    #[test]
+    fn the_place_of_a_removed_track_is_free() {
+        let mut draft = draft();
+        let start = Arc::clone(draft.board());
+        let across = track("F.Cu", &[(0.0, -2.0), (0.0, 2.0)]);
+        assert_eq!(draft.add("GND", &across, false).unwrap()["ok"], false);
+        let bus = Pick::At {
+            at: at(1.0, 0.1),
+            net: None,
+            layer: None,
+        };
+        let answer = draft.unroute(bus).unwrap();
+        for (key, value) in [
+            ("added", json!(true)),
+            ("id", json!(1)),
+            ("nets", json!(["SDA"])),
+            ("tracks", json!(1)),
+            ("lengthMm", json!(10.0)),
+            ("stays", json!([])),
+        ] {
+            assert_eq!(answer[key], value, "{key}: {answer}");
+        }
+        assert_eq!(draft.add("GND", &across, false).unwrap()["ok"], true);
+        let item = &draft.items_json()[0];
+        assert_eq!(
+            (&item["kind"], &item["ids"]),
+            (&json!("unroute"), &json!(["bus"]))
+        );
+        // As a board it has one track less, and one more.
+        let own = |board: &BoardGeometry, net: &str| {
+            let shapes = board.shapes.iter();
+            let shapes = shapes.filter(|one| one.source == Source::Track);
+            shapes.filter(|one| one.net.as_deref() == Some(net)).count()
+        };
+        let board = draft.as_board();
+        assert_eq!((own(&board, "SDA"), own(&board, "GND")), (1, 1));
+        assert_eq!(board.shapes.len(), start.shapes.len());
+        // The track across it stays, so both are at one place now.
+        draft.remove(1).unwrap();
+        assert_eq!(draft.summary(None).unwrap()["ok"], false);
+        draft.undo();
+        assert_eq!(**draft.board(), *start);
+    }
+
+    #[test]
+    fn a_summary_says_what_a_net_lost() {
+        let mut draft = draft();
+        draft
+            .add("SDA", &track("F.Cu", &[(-4.0, 5.0), (-4.0, 0.0)]), false)
+            .unwrap();
+        draft.unroute(Pick::Part("R1")).unwrap();
+        let net = &draft.summary(None).unwrap()["nets"][0];
+        assert_eq!(net["lengthMm"], 5.0);
+        assert_eq!(
+            net["removed"],
+            json!({"tracks": 1, "vias": 0, "lengthMm": 2.0})
+        );
+        // Only a removal: nothing is broken, and the net is open.
+        let mut draft = super::super::draft::tests::draft();
+        draft.unroute(Pick::Net("SDA")).unwrap();
+        let summary = draft.summary(None).unwrap();
+        assert_eq!(
+            (&summary["ok"], &summary["changes"]),
+            (&json!(true), &json!(1))
+        );
+        assert_eq!(summary["nets"][0]["net"], "SDA");
+        assert_eq!(summary["nets"][0]["joined"]["groups"], 2);
+        assert!(draft.window(None, false).unwrap().unwrap().width() > 10.0);
+    }
+
+    #[test]
+    fn what_is_gone_held_or_proposed_is_not_removed() {
+        let mut draft = draft();
+        Arc::make_mut(&mut draft.base).copper[0].hold = Some(Hold::Locked);
+        let answer = draft.unroute(Pick::Net("SDA")).unwrap();
+        assert_eq!(answer["tracks"], 1);
+        assert_eq!(
+            answer["stays"],
+            json!([{"net": "SDA", "layer": "F.Cu", "at": [0.0, 0.0], "why": "locked"}])
+        );
+        let again = draft.unroute(Pick::Part("R1")).unwrap();
+        assert_eq!(
+            (&again["added"], &again["id"]),
+            (&json!(false), &Value::Null)
+        );
+        draft
+            .add("GND", &track("F.Cu", &[(-8.0, -4.0), (8.0, -4.0)]), false)
+            .unwrap();
+        let own = Pick::At {
+            at: at(0.0, -4.0),
+            net: Some("GND"),
+            layer: None,
+        };
+        let own = draft.unroute(own).unwrap_err().to_string();
+        assert!(own.contains("remove(2)"), "{own}");
+    }
+
+    #[test]
+    fn a_selection_is_one_of_its_keys() {
+        let pick = |value: Value| {
+            let selection: Selection = serde_json::from_value(value).unwrap();
+            let picked = selection.pick();
+            picked
+                .map(|pick| format!("{pick:?}"))
+                .map_err(|err| err.to_string())
+        };
+        let ok = |value: Value, expected: &str| {
+            let picked = pick(value).unwrap();
+            assert!(picked.starts_with(expected), "{picked}");
+        };
+        ok(json!({"net": "GND"}), "Net(\"GND\")");
+        ok(json!({"at": [1, 2], "net": "GND", "layer": "F.Cu"}), "At {");
+        ok(
+            json!({"pad": "R1.2"}),
+            "Pad { reference: \"R1\", number: \"2\" }",
+        );
+        ok(json!({"part": "R1"}), "Part(\"R1\")");
+        ok(json!({"ids": ["a"]}), "Ids([\"a\"])");
+        for (value, said) in [
+            (json!({}), "say what"),
+            (json!({"pad": "R1"}), "for example R1.2"),
+            (json!({"pad": "R1.2", "part": "R1"}), "only one"),
+            (json!({"part": "R1", "net": "GND"}), "net goes with at"),
+            (json!({"net": "GND", "layer": "F.Cu"}), "layer goes with at"),
+        ] {
+            let err = pick(value).unwrap_err();
+            assert!(err.contains(said), "{err}");
+        }
+    }
+}

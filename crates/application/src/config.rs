@@ -6,12 +6,23 @@ use serde::Deserialize;
 use serde_yaml::{Mapping, Value};
 use thiserror::Error;
 
+use crate::live::OnErrors;
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Config {
     pub skipped: Vec<String>,
     pub groups: BTreeMap<String, Vec<String>>,
     /// Scripts the project names, for `pcbcraft script run --name`.
     pub scripts: BTreeMap<String, NamedScript>,
+    pub kicad: KicadConfig,
+}
+
+/// Work on the board that is open in KiCad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct KicadConfig {
+    /// For an `apply` that does not say it itself.
+    pub on_errors: OnErrors,
 }
 
 /// One entry under `scripts`: a file relative to the project directory.
@@ -46,6 +57,8 @@ struct FileConfig {
     tests: TestsConfig,
     #[serde(default)]
     scripts: BTreeMap<String, NamedScript>,
+    #[serde(default)]
+    kicad: KicadConfig,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -82,6 +95,7 @@ pub fn parse_config(text: &str) -> Result<Config, ConfigError> {
         skipped: file.tests.skipped,
         groups: normalize_groups(file.tests.groups)?,
         scripts: file.scripts,
+        kicad: file.kicad,
     })
 }
 
@@ -240,6 +254,15 @@ mod tests {
             ConfigError::EmptyScript("x".into())
         );
         assert!(parse_config("scripts:\n  x:\n    path: a.rhai\n").is_err());
+    }
+
+    #[test]
+    fn a_board_can_keep_changes_that_the_drc_refuses() {
+        let on_errors = |text: &str| parse_config(text).map(|config| config.kicad.on_errors);
+        assert_eq!(on_errors("tests: {}\n"), Ok(OnErrors::TakeBack));
+        assert_eq!(on_errors("kicad:\n  on_errors: keep\n"), Ok(OnErrors::Keep));
+        let err = on_errors("kicad:\n  on_errors: ignore\n").unwrap_err();
+        assert!(err.to_string().contains("take_back"), "{err}");
     }
 
     #[test]

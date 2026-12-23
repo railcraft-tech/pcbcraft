@@ -5,14 +5,20 @@
 //! `docs/user-guide/scripting-api/` is embedded here, so a missing page does
 //! not compile, and `script api` serves the same text to agents.
 
+use std::path::Path;
+
+use anyhow::{ensure, Context, Result};
 use rhai::packages::{
     BasicArrayPackage, BasicBlobPackage, BasicMapPackage, BasicMathPackage, CorePackage,
     LogicPackage, MoreStringPackage, Package,
 };
 use rhai::{Engine, FuncRegistration, RhaiNativeFunc};
+use serde_json::json;
 
 use pcbcraft_domain::overlay::{COLOR_NAMES, MARK_KINDS, STYLE_KEYS};
 
+use super::guide::{Link, GUIDE};
+use crate::commands::output::Outcome;
 use crate::commands::tools;
 
 /// What kind of name an entry is.
@@ -175,6 +181,8 @@ pub static EXPOSED: &[Exposed] = &[
             "ref",
             "pad",
             "net",
+            "id",
+            "ends",
             "width",
             "blocks",
             "clearanceMm",
@@ -189,11 +197,70 @@ pub static EXPOSED: &[Exposed] = &[
     Exposed {
         name: "Draft",
         kind: Kind::Type,
-        summary: "Proposed tracks, vias, and moved parts over a Board. It never writes to KiCad files.",
+        summary: "Proposed tracks, vias, moved parts, and removed tracks over a Board. It never writes to KiCad files; apply() moves it into a running KiCad.",
         page: page!("Draft.md"),
         members: Members::Listed(&[
-            "track", "via", "move", "undo", "remove", "attempt", "variants", "reject", "choose",
-            "attempts", "report", "items", "summary", "picture", "verify", "as_board",
+            "track", "via", "move", "unroute", "undo", "remove", "attempt", "variants", "reject",
+            "choose", "attempts", "report", "items", "summary", "picture", "verify", "as_board",
+            "apply",
+        ]),
+    },
+    Exposed {
+        name: "Schematic",
+        kind: Kind::Type,
+        summary: "All sheets of the schematic as they were when the script opened them, asked with methods.",
+        page: page!("Schematic.md"),
+        members: Members::Listed(&[
+            "path",
+            "sheets",
+            "parts",
+            "nets",
+            "part",
+            "pins",
+            "net",
+            "symbol",
+            "find_symbol",
+            "find_footprint",
+            "problems",
+            "picture",
+            "draft",
+        ]),
+    },
+    Exposed {
+        name: "schematic",
+        kind: Kind::Function,
+        summary: "Open the project's schematic, or that of another file, as a Schematic.",
+        page: page!("Schematic.md"),
+        members: Members::None,
+    },
+    Exposed {
+        name: "SchematicDraft",
+        kind: Kind::Type,
+        summary: "Parts, groups, sheets, and connections to add to a Schematic. pcbcraft draws the lines, labels, and frames, and saves the sheets once KiCad has checked them.",
+        page: page!("SchematicDraft.md"),
+        members: Members::Listed(&[
+            "sheet",
+            "group",
+            "place",
+            "move",
+            "set",
+            "delete",
+            "connect",
+            "net",
+            "power",
+            "source",
+            "disconnect",
+            "no_connect",
+            "text",
+            "undo",
+            "remove",
+            "items",
+            "summary",
+            "report",
+            "picture",
+            "verify",
+            "as_schematic",
+            "apply",
         ]),
     },
     Exposed {
@@ -494,75 +561,89 @@ impl<'e> Registrar<'e> {
     }
 }
 
-/// `script api`: the index, one entry's page with its signatures, or one tool.
-/// `json` returns the allowlist as data instead.
-pub fn describe(
-    cwd: &std::path::Path,
-    object: Option<&str>,
-    json: bool,
-) -> anyhow::Result<crate::commands::output::Outcome> {
-    use crate::commands::output::Outcome;
-
-    // Building the engines that report signatures is the slow part, so only
-    // the pages that show signatures do it.
-    let signatures = || super::signatures(cwd);
-    let selected: Vec<&Exposed> = match object {
-        None => EXPOSED.iter().collect(),
-        Some(name) => match entry(name) {
-            Some(entry) => vec![entry],
-            None => match script_tools().find(|tool| tool.name == name) {
-                Some(tool) if !json => return Ok(Outcome::text(tool_page(tool))),
-                Some(tool) => return Outcome::json(tool_json(tool)),
-                None => anyhow::bail!(
-                    "no script object '{name}'. Known: {}, or a tool name",
-                    EXPOSED
-                        .iter()
-                        .map(|entry| entry.name)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            },
-        },
+/// `script api`: the index, one entry's page with its signatures, one tool, or a
+/// page of the guide. `json` returns the allowlist as data instead.
+pub fn describe(cwd: &Path, object: Option<&str>, json: bool) -> Result<Outcome> {
+    let Some(object) = object else {
+        return if json {
+            entries_json(cwd, &EXPOSED.iter().collect::<Vec<_>>())
+        } else {
+            Ok(Outcome::text(INDEX.text))
+        };
+    };
+    let link = Link::of(object);
+    let guide = link.page();
+    if let Some(tool) = script_tools().find(|tool| tool.name == link.name) {
+        return if json {
+            Outcome::json(tool_json(tool))
+        } else {
+            Ok(Outcome::text(tool_page(tool)))
+        };
+    }
+    let own: Vec<&Exposed> = match entry(link.name) {
+        _ if link.is_to_guide && guide.is_some() => Vec::new(),
+        Some(entry) => vec![entry],
+        None => EXPOSED.iter().filter(|own| link.is(&own.page)).collect(),
+    };
+    let Some(first) = own.first() else {
+        let page = guide.or(link.is(&INDEX).then_some(&INDEX));
+        let page = page.with_context(|| unknown(object))?;
+        ensure!(!json, "{} is a page of text, so it has no json", page.file);
+        return Ok(Outcome::text(page.text));
     };
     if json {
-        let signatures = signatures();
-        let entries = selected
-            .iter()
-            .map(|entry| {
-                serde_json::json!({
-                    "name": entry.name,
-                    "kind": entry.kind.label(),
-                    "summary": entry.summary,
-                    "page": entry.page.file,
-                    "members": entry.members(),
-                    "signatures": signatures_of(entry, &signatures),
-                })
-            })
-            .collect::<Vec<_>>();
-        return Outcome::json(serde_json::Value::Array(entries));
+        return entries_json(cwd, &own);
     }
-    let [entry] = selected.as_slice() else {
-        return Ok(Outcome::text(INDEX.text));
-    };
-    let mut text = entry.page.text.to_string();
-    if entry.kind == Kind::Tools {
+    let mut text = first.page.text.to_string();
+    if first.kind == Kind::Tools {
         text.push_str("\n## Tool arguments\n");
         for tool in script_tools() {
             text.push('\n');
             text.push_str(&tool_page(tool));
         }
-    } else {
-        let found = signatures_of(entry, &signatures());
-        if !found.is_empty() {
-            text.push_str("\n## Signatures\n\n```text\n");
-            for signature in found {
-                text.push_str(&signature);
-                text.push('\n');
-            }
-            text.push_str("```\n");
+        return Ok(Outcome::text(text));
+    }
+    let signatures = super::signatures(cwd);
+    let found: Vec<String> = own
+        .iter()
+        .flat_map(|entry| signatures_of(entry, &signatures))
+        .collect();
+    if !found.is_empty() {
+        text.push_str("\n## Signatures\n\n```text\n");
+        for signature in found {
+            text.push_str(&signature);
+            text.push('\n');
         }
+        text.push_str("```\n");
     }
     Ok(Outcome::text(text))
+}
+
+fn unknown(object: &str) -> String {
+    let names: Vec<&str> = EXPOSED.iter().map(|entry| entry.name).collect();
+    let pages = GUIDE
+        .iter()
+        .filter_map(|page| page.file.strip_suffix(".md"));
+    format!(
+        "no script object '{object}'. Known: {}, the name of a tool, or a page of the guide: {}",
+        names.join(", "),
+        pages.collect::<Vec<_>>().join(", ")
+    )
+}
+
+fn entries_json(cwd: &Path, entries: &[&Exposed]) -> Result<Outcome> {
+    let signatures = super::signatures(cwd);
+    let entries = entries.iter().map(|entry| {
+        json!({
+            "name": entry.name,
+            "kind": entry.kind.label(),
+            "summary": entry.summary,
+            "page": entry.page.file,
+            "members": entry.members(),
+            "signatures": signatures_of(entry, &signatures),
+        })
+    });
+    Outcome::json(entries.collect())
 }
 
 /// The signatures that belong to `entry`: its own name, or its members. Two

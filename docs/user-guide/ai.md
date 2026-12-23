@@ -15,7 +15,7 @@
 
 ## Skills
 
-`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are five: `pcbcraft`, `pcbcraft-scripting`, `pcb-automated-tests`, `lcsc`, and `emc`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `--global` writes them for every project: `~/.cursor/skills/pcbcraft` or `~/.claude/skills`. Both editors read skills from the home directory.
+`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are seven: `pcbcraft`, `pcbcraft-scripting`, `pcbcraft-kicad`, `pcbcraft-schematic`, `pcb-automated-tests`, `lcsc`, and `emc`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `--global` writes them for every project: `~/.cursor/skills/pcbcraft` or `~/.claude/skills`. Both editors read skills from the home directory.
 
 An existing copy of a bundled file is replaced, and copies in the layout of an older version are removed. Other skill directories are left in place. For Claude, `.claude/skills/pcbcraft/.installed-skills` lists the folders that pcbcraft wrote. If a skill of the same name is there that pcbcraft did not write, for example your own `emc`, the command writes nothing and names it. `--force` replaces its files.
 
@@ -46,6 +46,26 @@ Ask for a free spot for a part or a track. The model calls `board_summary` for t
 
 Ask how much room there is between two parts. `geometry_get_distance_between` takes `symbol1` and `symbol2` and reports the edge-to-edge gap, the centre-to-centre distance, and every object within `neighbours_dist` of either part, grouped by board side. Pass `format: "json"` for the numbers alone. One call answers "can another resistor go between R24 and C7" without a search over candidate points. See [Geometry](geometry.md).
 
+
+### Routing a net
+
+Ask for a route: "connect SIG from R1 to R3, keep away from the crystal". The model works out a draft in a script, where each try takes milliseconds, and shows it as a picture. Only then does it go into KiCad: `kicad_apply` draws the whole change as one undo step in the board you have open, runs KiCad's DRC, and saves. KiCad has to run with its API on, and the board has to be saved. Say "only show me a proposal" to stop before that. See [KiCad](kicad.md).
+
+### Routing a net again
+
+Ask for a better way: "SIG takes a long way round U3, route it again", or "move the track of SDA aside, so that VBUS fits next to it". The model takes the old tracks away in the draft and tries new ones there. In KiCad the old tracks disappear and the new ones appear in one undo step. Locked tracks, tracks in a group, and length tuning patterns stay.
+
+### Moving a part
+
+Ask for a move: "put C6 closer to pin 8 of U2, and connect it again", or "put the decoupling capacitors on the back". The model tries places in a draft, which checks the pads, the courtyard, and the board edge at once and names the tracks that come loose. The part and its new tracks then go into KiCad together, in the same way as a route. Locked parts stay where they are.
+
+### Drawing a schematic
+
+Ask for a circuit: "add a USB-C input with ESD protection on a sheet of its own", or "put a status LED on a free pin of the microcontroller". The model lists the functions, makes a group and usually a sub-sheet for each, and says which pins are connected. pcbcraft draws it, so that no text lies on another one and no lines cross, and the model shows you a picture of every sheet that changes. `kicad_schematic_apply` then lets KiCad check a copy and saves the sheets.
+
+Close the schematic editor of KiCad 10 for the last step, and open it again afterwards. That of KiCad 11 can stay open. *Tools > Update PCB from Schematic* brings the change to the board. Say "take that back" when you do not like it: the last saved change can be undone. See [KiCad](kicad.md#saving-a-schematic).
+
+Ask about a schematic as well: "what is connected to EN of U4?", or "which parts of the supply sheet are not fitted?".
 
 ### Part substitute
 

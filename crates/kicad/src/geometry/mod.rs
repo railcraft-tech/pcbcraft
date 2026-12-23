@@ -17,34 +17,35 @@ pub use items::{board_items, load_board_items};
 
 use std::collections::HashMap;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use pcbcraft_domain::geometry::{
     BoardGeometry, ClearanceClass, ClearanceRules, FootprintName, Outline, Point, Shape, Source,
     TrackLayout,
 };
 use serde_json::Value;
 
-use crate::net::{atom_at, children, head, parse_sexp, SExpr};
+use crate::board_text::board_sexp;
+use crate::net::{atom_at, children, head, SExpr};
 use crate::sexp_util::{
-    at_pair, child, child_atom, descendant_number, layer_thickness, property, stroke_width,
-    xy_child,
+    at_pair, child, child_atom, descendant_number, is_locked, layer_thickness, property,
+    stroke_width, xy_child,
 };
 use edges::{chain_edge, mark_cutouts, EdgeSeg};
 use graphics::{courtyard_loops, graphic, silk_property, YardSeg};
 use outline::Place;
 
 pub fn parse_board(text: &str) -> Result<BoardGeometry> {
-    let expr = parse_sexp(text).context("board s-expression")?;
-    if head(&expr) != Some("kicad_pcb") {
-        bail!("expected a kicad_pcb file");
-    }
+    let expr = board_sexp(text)?;
     let copper = copper_layers(&expr);
     let nets = net_table(&expr);
     let mask_expansion = descendant_number(&expr, "pad_to_mask_clearance").unwrap_or(0.0);
     let mut shapes = Vec::new();
     let mut footprints = Vec::new();
+    let mut copper_items = Vec::new();
     let mut edge_lines: Vec<EdgeSeg> = Vec::new();
+    let holds = tracks::holds(&expr);
     for item in children(&expr).iter().skip(1) {
+        let first = shapes.len();
         match head(item) {
             Some("footprint") => {
                 footprint(
@@ -66,6 +67,7 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
             }
             _ => {}
         }
+        copper_items.extend(tracks::copper_item(item, first..shapes.len(), &holds));
     }
     shapes.extend(chain_edge(edge_lines));
     mark_cutouts(&mut shapes);
@@ -78,16 +80,14 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
         outer_copper_mm,
         inner_copper_mm,
         footprints,
+        copper: copper_items,
         windows: Default::default(),
     })
 }
 
 /// Segment and arc centerlines, vias, and pad anchors. The copper outline is not enough.
 pub fn parse_tracks(text: &str) -> Result<TrackLayout> {
-    let expr = parse_sexp(text).context("board s-expression")?;
-    if head(&expr) != Some("kicad_pcb") {
-        bail!("expected a kicad_pcb file");
-    }
+    let expr = board_sexp(text)?;
     let copper = copper_layers(&expr);
     let nets = net_table(&expr);
     let mut pieces = Vec::new();
@@ -209,6 +209,7 @@ fn footprint(
             at,
             rotation: rot,
             back: child_atom(expr, "layer") == Some("B.Cu"),
+            locked: is_locked(expr),
         });
     }
     let mut yard: Vec<YardSeg> = Vec::new();

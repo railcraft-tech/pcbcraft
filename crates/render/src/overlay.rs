@@ -1,7 +1,7 @@
 //! Marks painted over a PNG of the board, and resizing for MCP.
 
 use anyhow::{anyhow, Result};
-use pcbcraft_domain::geometry::{PixelFrame, Point};
+use pcbcraft_domain::geometry::{FrameUnit, PixelFrame, Point};
 use pcbcraft_domain::overlay::{Length, Mark, MarkShape, Rgba, Style};
 use tiny_skia::{
     FillRule, FilterQuality, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Rect,
@@ -93,6 +93,7 @@ pub fn pixel_frame(width: u32, height: u32) -> PixelFrame {
         width,
         height,
         mirror_x: false,
+        unit: FrameUnit::Millimetre,
     }
 }
 

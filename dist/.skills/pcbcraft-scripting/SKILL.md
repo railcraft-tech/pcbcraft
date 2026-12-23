@@ -8,7 +8,8 @@ description: >
   constants, power, totals), for a custom part-alternative search with your
   own scoring, for geometry over many points (free-space scans, distance
   checks, sweeps), and for proposing a route or a placement: tracks,
-  vias, and moved parts checked step by step and shown as a picture. Use whenever answering would otherwise take
+  vias, moved parts, and old tracks taken away, checked step by step and
+  shown as a picture. Use whenever answering would otherwise take
   more than a few dependent pcbcraft calls, or a loop over parts or nets.
 ---
 
@@ -17,6 +18,8 @@ description: >
 One `script_run` call replaces a chain of tool calls. The script runs in `cwd`, calls any pcbcraft tool as a function, computes, and returns only the answer, so large intermediate data such as a full geometry dump or the BOM never passes through your context. Images the script returns come back as image content you can see, and the user sees them too.
 
 Before writing a script, call `script_api` once to see every name a script can use. Call `script_api` with `object` set to a name for its page, for example `Image`, `tools`, or a tool name such as `export_2d`. Nothing outside that list exists.
+
+On the command line these are `pcbcraft script run FILE --output-dir DIR`, which writes pictures and files into DIR, and `pcbcraft script api NAME`.
 
 ## Without a script
 
@@ -34,6 +37,7 @@ Projects can name scripts under `scripts` in `pcbcraft.yaml`. `script_list` list
 - Coordinates are board millimetres, with Y downward, as in `geometry_dump`. Image drawing methods take the same points.
 - Arguments: `arg: ["net=VBUS"]` over MCP, `--arg net=VBUS` on the CLI, read as `ARGS.net`.
 - A function given to `map` or `filter` cannot use the variable the line starts from: not `b.parts.map(|p| b.part(p.ref))`, but `let parts = b.parts; parts.map(|p| b.part(p.ref))`, or a `for` loop.
+- Some words are reserved and cannot follow a dot, `package` for example: write `hit["package"]`.
 - Rhai has no tuple destructuring. `array.reduce(|acc, x| ..., initial)` needs its initial value. `try` / `catch` is a statement, not an expression.
 
 ## Work on the board object
@@ -57,6 +61,7 @@ For anything that asks the board more than one question, start with `let b = boa
 - `b.shapes` returns `Shape` values with `.net`, `.ref`, `.pad`, `.layer`, `.at`, `.window`, `.width`, and `.occupied`. It returns only what matches, without the board outline that a dump adds. Emit `shapes` directly and they become maps, but a pour's outline is long: return the few fields you need.
 - Use a tool function for what a `Board` does not have: exports, tests, the BOM, part searches, `export_2d`, and files on disk.
 - `check` tests against the saved board only. For more than one new piece use a draft, where each piece sees the ones before it.
+- `schematic()` opens the sheets in the same way: parts, nets, pictures, and a draft that draws. See the [pcbcraft-schematic](../pcbcraft-schematic/SKILL.md) skill.
 
 ```rhai
 let b = board();
@@ -73,7 +78,7 @@ for track in b.shapes(#{ source: "track", net: net }) {
 
 What a good route is, by net type: [routing](../pcbcraft/knowledge/routing.md). Around a converter also [power-converters](../pcbcraft/knowledge/power-converters.md).
 
-`b.draft()` is the board with your proposed tracks, vias, and moved parts on it. It is a guide for you and a picture for the user. Nothing is written to the KiCad files, and no pcbcraft command writes it there.
+`b.draft()` is the board with your proposed tracks, vias, and moved parts on it. It is a guide for you and a picture for the user, and changes nothing until `d.apply()` moves it into the KiCad that has the board open.
 
 Try several ways in one script, not one way per script. `d.attempt(name, |t| { ... })` is a block of changes that stays whole or is taken back whole, and the report says why the others failed:
 
@@ -81,7 +86,7 @@ Try several ways in one script, not one way per script. `d.attempt(name, |t| { .
 2. Write one attempt per idea, or a loop over a coordinate, a layer, or a place for a via. In it, add pieces with `t.track(#{ net, layer, points, width })`, `t.via(#{ net, at })`, and `t.move("C6", #{ at, rotation })`. The first piece that does not fit ends the attempt, so there is nothing to check by hand. Tracks run at 45 degrees by default: give the pads and the points to pass, and `track` adds the bends, tries them both ways, and cuts right angles. Do not compute the bends yourself, and use `angle: 90` or `"free"` only when the user asks for it.
 3. Pass `joins: net`, so an attempt fits only when the net is connected, and `keep: false`, so all of them start from the same state. Turn down what is legal but poor with `t.reject("reason")`.
 4. `d.choose()` puts the best one on the draft: fewest vias, then shortest. Return `d.report()` and `d.picture(#{ attempts: true })`, and look at both.
-5. When nothing fits, read the report. "0.04 mm too close" means a small shift, a millimetre or more another way or another layer. An object listed under "In the way" stopped several attempts: go around it, or propose moving it.
+5. When nothing fits, read the report. "0.04 mm too close" means a small shift, a millimetre or more another way or another layer. An object listed under "In the way" stopped several attempts: go around it, or make room as below.
 6. When the draft is finished, run `d.verify()` once. KiCad checks a temporary copy, which takes seconds. Only this covers `.kicad_dru` rules, solder mask bridges, and refilled pours.
 
 ```rhai
@@ -111,22 +116,38 @@ emit(d.items());
 d.picture(#{ attempts: true, labels: true })
 ```
 
+Make room, or route a net anew, by taking old tracks away in the same attempt. It leaves the board as it was when the new way does not fit:
+
+```rhai
+let d = board().draft();
+d.attempt("SIG above the parts, GND below", |t| {
+    t.unroute("SIG");                                   // or #{ at: [21, 24] }, #{ pad: "R1.1" }, #{ part: "R1" }
+    t.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: [[19.175, 20], [19.175, 17], [23.175, 17], [23.175, 20]] });
+    t.track(#{ net: "GND", layer: "F.Cu", width: 0.25, points: [[21, 22], [21, 27]] });
+});
+emit(d.report());
+emit(d.summary().opens);                                // must be empty in the end
+d.picture()
+```
+
+- `unroute` with a point, a pad, or a part takes whole stretches, from one pad or branch to the next, with the vias they need. The `at` and `net` of a violation say which track to take: `t.unroute(#{ net: hit.net, at: hit.at })`. What you take away you owe: `opens` names the nets that are still in more pieces than on the board, and `choose` takes an attempt that opens a net only when there is no other. `stays` lists what is locked, grouped, or length-tuned and cannot go.
+- Before a part moves, `t.unroute(#{ part: "C6" })` takes its tracks away. Otherwise they stay where they are, as `looseTracks` of the move says.
 - In an attempt use the draft it is given, `t`, never `d`. Do not collect functions from a loop in a map for `d.variants`: they would all see the last value. Call `d.attempt` in the loop.
 - To let the user pick, show the picture with `attempts: true` and the report, and put their choice on the draft with `d.choose("name")`.
-- Outside of attempts `d.track`, `d.via`, and `d.move` return `ok` and `violations`, and keep only what is legal. `d.undo()` and `d.remove(id)` take pieces back. `d.as_board().find_free(#{ near, net })` finds a place for a via that the draft leaves free.
+- Outside of attempts `d.track`, `d.via`, and `d.move` return `ok` and `violations`, and keep only what is legal. `d.move("C6", #{ side: "back" })` turns a part over. `d.undo()` and `d.remove(id)` take pieces back. `d.as_board().find_free(#{ near, net })` finds a place for a via that the draft leaves free.
 - `let other = d;` copies a draft. A function gets a copy as well, so return the draft from it.
 - `looseEnds` in the summary are track ends that reach nothing, usually a wrong coordinate. Take pad centres from `b.pad(...)` and never read positions off a picture.
 - `force: true` keeps a piece that breaks a rule. Use it only to show a conflict, and say so.
-- Tell the user that a draft is a proposal and is not on the board, and whether KiCad verified it (`verified` in the summary). `ok` alone is not a passed DRC.
-- To put an accepted draft on the board, the user or a KiCad tool draws what `d.items()` lists.
+- Until `d.apply()`, tell the user that a draft is a proposal and is not on the board, and whether KiCad verified it (`verified` in the summary). `ok` alone is not a passed DRC.
+- To put a finished draft on the board, run `d.apply()` once, as the last step. KiCad draws it in one step, runs its DRC, and saves. The pcbcraft-kicad skill says what has to be open and how to read the answer. Never apply piece by piece to see what happens: that is what the draft is for.
 
 ## What calls cost
 
 The board is parsed once and shared by every call until the file changes, so many small questions in one script are cheap.
 
-- **Cheap, fine in a loop of hundreds:** every `Board` and `Draft` method except `picture`, `unrouted`, and `verify`, and the geometry tools of the same names. `d.summary()` of a ground net with large pours takes a quarter of a second, so call it when a route is done.
+- **Cheap, fine in a loop of hundreds:** every `Board` and `Draft` method except `picture`, `unrouted`, `verify`, and `apply`, and the geometry tools of the same names. `d.summary()` of a ground net with large pours takes a quarter of a second, so call it when a route is done.
 - **Half a second or more, call once and keep the result:** `geometry_dump` of a whole layer, and any picture. Go through shapes with `b.shapes(...)` instead of a dump.
-- **Seconds, never in a loop:** whatever runs KiCad: `export_2d` and the other exports, `b.unrouted()`, `d.verify()`, and ERC or DRC tests.
+- **Seconds, never in a loop:** whatever runs KiCad: `export_2d` and the other exports, `b.unrouted()`, `d.verify()`, `d.apply()`, and ERC or DRC tests.
 - **Pictures:** use `b.picture(...)`. `geometry_dump` with `format: "png"` draws a larger file and is several times slower. To show variants, render the base once and copy it: `let b = base; b.polyline(...); emit(b);`.
 
 Try many candidates in one script and return the best ones. Do not make one tool call per candidate:
@@ -173,7 +194,7 @@ Without `kicad-cli`, draw on `b.picture()` instead. It shows copper and clearanc
 Read the BOM once and compute in the script. Return a small map, not the BOM. `parse_value("4k7")` gives 4700, and `parse_value("100nF")` gives 1e-7.
 
 ```rhai
-// needs: schematic
+// needs: kicad-cli, schematic
 let rows = parse_csv(export_bom());
 let value = |designator| parse_value(rows.find(|row| designator in row.Designator.split(",")).Comment);
 let top = value.call("R1");
@@ -188,7 +209,7 @@ When a validator covers the rule (`Divider`, `TimeConstant`, `ResistorPower`, `V
 `parts_alternatives` applies fixed YAML rules. A script can query `parts_search` per BOM row, widen the query step by step (basic parts first, then all), and rank hits by its own score: stock, price, basic or extended, matching parameters. Return the top few per designator.
 
 ```rhai
-// needs: schematic, network
+// needs: kicad-cli, schematic, network
 let out = #{};
 for row in parse_csv(export_bom()).filter(|row| row["LCSC Part #"] == "") {
     let hits = parts_search(#{ supplier: "jlcpcb", query: row.Comment, basic: true });
@@ -217,4 +238,4 @@ emit(#{ free: spots });
 img
 ```
 
-The full guide with longer examples is `docs/user-guide/scripting.md` in the pcbcraft repository.
+The full guide with longer examples is `script_api` with `object: "scripting"`, or `pcbcraft script api scripting`.

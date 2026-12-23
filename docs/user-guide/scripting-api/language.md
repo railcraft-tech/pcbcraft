@@ -43,6 +43,17 @@ let first = ways["y=18"].call();      // 18; with y itself it would be 20
 
 A function that is called at once, as in `d.attempt(...)`, does not have this problem.
 
+## Reserved words
+
+A key that is a reserved word cannot follow a dot, and has to be quoted in a map. In the answers of the tools this is `package`:
+
+```rhai
+let hit = #{ part: "C25804", "package": "0603" };
+let size = hit["package"];            // hit.package is an error
+```
+
+Others that look like names: `case`, `default`, `in`, `is`, `match`, `module`, `new`, `private`, `shared`, `static`, `this`, `use`, and `with`.
+
 ## JSON
 
 `parse_json(text)` turns JSON into a map. `map.to_json()` turns a map back into JSON. Both are Rhai's own.

@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use pcbcraft_application::geometry::{
     board_summary, centre_json, distance_json, find_pad, find_symbol, net_pads, outline_map,
-    point_from_json, round_mm, select_shapes, shape_map, window_json, DraftPicture, ShapeFilter,
+    point_from_json, point_json, round_mm, select_shapes, shape_map, window_json, DraftPicture,
+    ShapeFilter,
 };
 use pcbcraft_domain::geometry::{self as domain, parse_window, BoardGeometry, Window};
 use pcbcraft_domain::validate::Violation;
@@ -18,6 +19,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::commands::geometry::{self as commands, Loaded};
+use crate::commands::kicad;
 use crate::commands::output::Outcome;
 
 use super::api::Registrar;
@@ -154,6 +156,18 @@ fn register_shape(registrar: &mut Registrar) {
     registrar.getter("Shape", "net", move |shape: &mut Shape| {
         text(&shape.get().net)
     });
+    registrar.getter("Shape", "id", |shape: &mut Shape| {
+        let item = shape.copper();
+        item.map_or(Dynamic::UNIT, |item| item.id.clone().into())
+    });
+    registrar.getter("Shape", "ends", |shape: &mut Shape| -> Fallible<Dynamic> {
+        match shape.copper() {
+            Some(item) if shape.get().source == domain::Source::Track => {
+                dynamic("Shape.ends", json!(item.ends.map(point_json)))
+            }
+            _ => Ok(Dynamic::UNIT),
+        }
+    });
     registrar.getter("Shape", "width", |shape: &mut Shape| {
         shape
             .get()
@@ -238,7 +252,7 @@ impl Board {
 
     /// The same project with the model of a draft in place of the board.
     pub(super) fn with_draft(&self, draft: &draft::Model) -> Self {
-        let loaded = self.0.loaded.with_board(Arc::clone(draft.board()));
+        let loaded = self.0.loaded.with_board(draft.as_board());
         Self::new(&self.0.session, loaded, true)
     }
 
@@ -282,6 +296,15 @@ impl Board {
         self.unchanged()?;
         let _ = self.0.findings.set(before);
         Ok(value)
+    }
+
+    /// Move `draft` into the KiCad that has this board open.
+    pub(super) fn apply(&self, draft: &draft::Model, args: Map) -> anyhow::Result<Value> {
+        self.unchanged()?;
+        let options = self.args(args, &[])?;
+        let known = self.0.findings.get().map(Vec::as_slice);
+        let cwd = self.0.session.cwd();
+        kicad::apply_draft(cwd, &self.0.loaded, draft, &options, known)
     }
 
     /// KiCad reads the files as they are now, so its answer is about this
@@ -436,6 +459,11 @@ impl Board {
 impl Shape {
     fn get(&self) -> &domain::Shape {
         &self.board.shapes[self.index]
+    }
+
+    /// What it is part of in the board file, when that is a track or via.
+    fn copper(&self) -> Option<&domain::CopperItem> {
+        self.board.copper_with(self.index)
     }
 
     /// The box of the occupied area.

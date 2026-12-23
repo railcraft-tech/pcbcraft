@@ -1,0 +1,150 @@
+//! Whether a board is open in KiCad and ready for changes.
+
+use std::path::Path;
+
+use anyhow::{bail, Result};
+use serde_json::{json, Value};
+
+use super::listed;
+use crate::ports::{
+    BoardEditor, DocumentKind, FoundKicad, OpenBoard, SavedBoard, SavedState, WaitingChanges,
+};
+
+const SWITCH_ON: &str = "Turn on Preferences > Plugins > Enable KiCad API, and restart KiCad.";
+
+/// The board in the KiCad that has it open. An error says what to do first.
+pub fn open(
+    editor: &dyn BoardEditor,
+    files: &dyn SavedBoard,
+    board: &Path,
+) -> Result<Box<dyn OpenBoard>> {
+    match closed_problem(&editor.running(), files, board) {
+        Some(problem) => bail!(problem),
+        None => editor.open(board),
+    }
+}
+
+/// Whether changes can go into `board` in KiCad now, and if not, what to do
+/// about it. `board` has its links resolved. A project can be without one, and
+/// then there is nothing to say about it.
+pub fn status(
+    editor: &dyn BoardEditor,
+    files: &dyn SavedBoard,
+    waiting: &dyn WaitingChanges,
+    board: Option<&Path>,
+) -> Value {
+    let running = editor.running();
+    let Some(board) = board else {
+        return json!({
+            "ok": null,
+            "board": null,
+            "open": null,
+            "unsaved": null,
+            "problem": null,
+            "running": running_json(&running),
+        });
+    };
+    let closed = closed_problem(&running, files, board);
+    let open = closed.is_none();
+    let state = closed.map_or_else(
+        || {
+            let text = editor.open(board).and_then(|mut open| open.text());
+            text.and_then(|text| files.compare(board, &text))
+                .map_err(|err| format!("{err:#}"))
+        },
+        Err,
+    );
+    let (unsaved, problem) = match &state {
+        Ok(state) => (
+            match state {
+                SavedState::Same => Some(false),
+                SavedState::Unsaved(_) => Some(true),
+                SavedState::OlderFormat(_) => None,
+            },
+            difference_problem(state, waiting, board),
+        ),
+        Err(problem) => (None, Some(problem.clone())),
+    };
+    json!({
+        "ok": problem.is_none(),
+        "board": board.display().to_string(),
+        "open": open,
+        "unsaved": unsaved,
+        "problem": problem,
+        "running": running_json(&running),
+    })
+}
+
+fn running_json(running: &[FoundKicad]) -> Vec<Value> {
+    let running = running.iter().map(|kicad| {
+        json!({
+            "version": kicad.version,
+            "socket": kicad.socket.display().to_string(),
+            "boards": paths(kicad, DocumentKind::Board),
+            "schematics": paths(kicad, DocumentKind::Schematic),
+            "problem": kicad.problem,
+        })
+    });
+    running.collect()
+}
+
+/// Why no KiCad has the board open, when none has.
+fn closed_problem(running: &[FoundKicad], files: &dyn SavedBoard, board: &Path) -> Option<String> {
+    let held = running
+        .iter()
+        .flat_map(|kicad| &kicad.documents)
+        .any(|open| open.kind == DocumentKind::Board && open.path == board);
+    if held {
+        return None;
+    }
+    let shown = board.display();
+    Some(
+        if let Some(problem) = running.iter().find_map(|one| one.problem.as_ref()) {
+            format!("A KiCad is running, and it is not known what it has open: {problem}.")
+        } else if files.locked(board) {
+            format!(
+                "KiCad seems to have {shown} open, but its API does not answer. {SWITCH_ON} If \
+                 KiCad is not running, a crash left the lock file ~*.lck beside the board."
+            )
+        } else if running.is_empty() {
+            format!("No KiCad with its API on is running. Open {shown} in KiCad. {SWITCH_ON}")
+        } else {
+            format!("KiCad is running without this board. Open {shown} in it.")
+        },
+    )
+}
+
+/// Why an open board that differs from its file takes no change.
+pub(super) fn difference_problem(
+    state: &SavedState,
+    waiting: &dyn WaitingChanges,
+    board: &Path,
+) -> Option<String> {
+    match state {
+        SavedState::Same => None,
+        SavedState::Unsaved(edits) => Some(match waiting.load(board) {
+            Ok(Some(change)) => format!(
+                "The change '{}' is in KiCad and not saved. End it with kicad_resolve, which \
+                 saves it or takes it back.",
+                change.name
+            ),
+            _ => format!(
+                "The board has edits in KiCad that are not in the file: {}. Save it in KiCad.",
+                listed(edits)
+            ),
+        }),
+        SavedState::OlderFormat(format) => Some(format!(
+            "The file has the older format {format}, so it is not known whether KiCad has edits \
+             that are not saved. Save the board once in KiCad."
+        )),
+    }
+}
+
+fn paths(kicad: &FoundKicad, kind: DocumentKind) -> Vec<String> {
+    kicad
+        .documents
+        .iter()
+        .filter(|open| open.kind == kind)
+        .map(|open| open.path.display().to_string())
+        .collect()
+}

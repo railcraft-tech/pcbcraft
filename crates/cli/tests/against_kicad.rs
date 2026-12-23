@@ -413,6 +413,16 @@ fn geometry_check_agrees_with_drc_on_new_copper() {
 #[ignore = "needs kicad-cli"]
 fn a_draft_agrees_with_the_drc_of_its_copy() {
     let project = Project::new("draft");
+    // A library of the project, without the hole that the board has from it.
+    std::fs::create_dir(project.path("fix.pretty")).unwrap();
+    write(
+        &project.path("fix.pretty/R_0603.kicad_mod"),
+        r#"(footprint "R_0603" (version 20241229) (generator "test") (layer "F.Cu"))"#,
+    );
+    write(
+        &project.path("fp-lib-table"),
+        r#"(fp_lib_table (version 7) (lib (name "fix")(type "KiCad")(uri "${KIPRJMOD}/fix.pretty")(options "")(descr "")))"#,
+    );
     let board = std::fs::read(project.path("board.kicad_pcb")).unwrap();
     let answers = project.json(&[
         "script",
@@ -448,6 +458,18 @@ fn a_draft_agrees_with_the_drc_of_its_copy() {
     );
     let missing = |when: &str| kicad["unrouted"][when].as_u64().unwrap();
     assert_eq!(missing("after") + 1, missing("before"), "{kicad}");
+    // The copy finds the libraries that the project has.
+    let mut own: BTreeMap<String, u64> = BTreeMap::new();
+    for finding in project.drc()["violations"].as_array().unwrap() {
+        let rule = finding["type"].as_str().unwrap();
+        if rule.starts_with("lib_footprint") {
+            *own.entry(rule.to_string()).or_default() += 1;
+        }
+    }
+    assert_eq!(own.len(), 2, "one missing, the others different: {own:?}");
+    for (rule, count) in &own {
+        assert_eq!(kicad["total"]["rules"][rule], *count, "{rule}: {kicad}");
+    }
 
     assert_eq!(bad["summary"]["ok"], false, "{bad}");
     let mut found: BTreeSet<(u64, &str)> = BTreeSet::new();

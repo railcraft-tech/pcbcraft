@@ -8,6 +8,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use anyhow::{Context, Result};
+
 /// A fresh, empty directory that no other call in this process uses.
 pub fn scratch(label: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -57,6 +59,24 @@ impl Drop for ScratchDir {
     }
 }
 
+/// Gives the copy of a project in `copy` the library tables of the project.
+/// The libraries stay where they are.
+pub fn copy_library_tables(project: &Path, copy: &Path) -> Result<()> {
+    let project = match project.to_str() {
+        Some("") => Path::new("."),
+        _ => project,
+    };
+    let place = fs::canonicalize(project);
+    let place = place.with_context(|| format!("find the folder {}", project.display()))?;
+    let place = place.display().to_string().replace('\\', "/");
+    for table in ["sym-lib-table", "fp-lib-table"] {
+        if let Ok(text) = fs::read_to_string(project.join(table)) {
+            fs::write(copy.join(table), text.replace("${KIPRJMOD}", &place))?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,5 +90,22 @@ mod tests {
         let path = first.to_path_buf();
         drop(first);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_copy_uses_the_libraries_of_the_project() {
+        let (project, copy) = (ScratchDir::new("project"), ScratchDir::new("copy"));
+        let table = r#"(fp_lib_table (lib (name "own")(uri "${KIPRJMOD}/own.pretty")))"#;
+        fs::write(project.join("fp-lib-table"), table).unwrap();
+        copy_library_tables(&project, &copy).unwrap();
+        let place = fs::canonicalize(&*project).unwrap();
+        let place = place.display().to_string().replace('\\', "/");
+        assert_eq!(
+            fs::read_to_string(copy.join("fp-lib-table")).unwrap(),
+            format!(r#"(fp_lib_table (lib (name "own")(uri "{place}/own.pretty")))"#)
+        );
+        assert!(!copy.join("sym-lib-table").exists());
+        // The folder of a file that is named without one.
+        copy_library_tables(Path::new(""), &copy).unwrap();
     }
 }

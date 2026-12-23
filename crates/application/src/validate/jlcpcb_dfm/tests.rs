@@ -93,6 +93,7 @@ fn edge(center: Point, width: f64, height: f64) -> Shape {
 
 fn board(layers: &[&str], shapes: Vec<Shape>) -> BoardGeometry {
     BoardGeometry {
+        copper: Vec::new(),
         windows: Default::default(),
         copper_layers: layers.iter().map(|layer| (*layer).to_string()).collect(),
         outer_copper_mm: Some(0.035),

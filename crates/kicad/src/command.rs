@@ -10,15 +10,41 @@ use anyhow::{bail, Context, Result};
 /// which in the MCP server would hold a thread and pile up on retries.
 const DEADLINE: Duration = Duration::from_secs(600);
 
+#[derive(Debug, Clone)]
 pub struct KiCadCli {
     pub bin: PathBuf,
+    /// A folder with settings to use in place of those of the user.
+    pub settings: Option<PathBuf>,
 }
 
 impl KiCadCli {
     pub fn from_env() -> Self {
         let bin = std::env::var("KICAD_CLI").unwrap_or_else(|_| "kicad-cli".into());
+        Self::at(PathBuf::from(bin))
+    }
+
+    pub fn at(bin: PathBuf) -> Self {
         Self {
-            bin: PathBuf::from(bin),
+            bin,
+            settings: None,
+        }
+    }
+
+    /// `KICAD_CLI` when it is set, otherwise `bin`.
+    pub fn from_env_or(bin: PathBuf) -> Self {
+        match std::env::var_os("KICAD_CLI") {
+            Some(_) => Self::from_env(),
+            None => Self::at(bin),
+        }
+    }
+
+    /// The first two numbers, such as 10 and 0.
+    pub fn version(&self) -> Result<(u32, u32)> {
+        let text = self.run(&["version".to_string()])?;
+        let mut numbers = text.trim().split('.').map(str::parse);
+        match (numbers.next(), numbers.next()) {
+            (Some(Ok(major)), Some(Ok(minor))) => Ok((major, minor)),
+            _ => bail!("{} names no version: {text}", self.bin.display()),
         }
     }
 
@@ -27,7 +53,11 @@ impl KiCadCli {
     }
 
     fn run_within(&self, args: &[String], deadline: Duration) -> Result<String> {
-        let (status, stdout, stderr) = output_within(&self.bin, args, deadline)?;
+        let mut command = Command::new(&self.bin);
+        if let Some(settings) = &self.settings {
+            command.env("KICAD_CONFIG_HOME", settings);
+        }
+        let (status, stdout, stderr) = output_within(command, args, deadline)?;
         if !status.success() {
             bail!(
                 "{} {} failed:\n{stderr}",
@@ -46,15 +76,16 @@ impl KiCadCli {
 /// Run `kicad-cli` under the usual deadline and hand back its exit status,
 /// stdout, and stderr, for a caller that reads the status itself.
 pub(crate) fn output(bin: &Path, args: &[String]) -> Result<(ExitStatus, String, String)> {
-    output_within(bin, args, DEADLINE)
+    output_within(Command::new(bin), args, DEADLINE)
 }
 
 fn output_within(
-    bin: &Path,
+    mut command: Command,
     args: &[String],
     deadline: Duration,
 ) -> Result<(ExitStatus, String, String)> {
-    let child = Command::new(bin)
+    let bin = PathBuf::from(command.get_program());
+    let child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -125,18 +156,14 @@ mod tests {
 
     #[test]
     fn a_missing_binary_says_how_to_fix_it() {
-        let cli = KiCadCli {
-            bin: PathBuf::from("/nonexistent/kicad-cli"),
-        };
+        let cli = KiCadCli::at(PathBuf::from("/nonexistent/kicad-cli"));
         let err = cli.run(&["version".into()]).unwrap_err();
         assert!(err.to_string().contains("set KICAD_CLI"), "{err:#}");
     }
 
     #[test]
     fn a_hung_run_is_stopped_at_the_deadline() {
-        let cli = KiCadCli {
-            bin: PathBuf::from("/bin/sh"),
-        };
+        let cli = KiCadCli::at(PathBuf::from("/bin/sh"));
         let started = Instant::now();
         let err = cli
             .run_within(&["-c".into(), "sleep 5".into()], Duration::from_millis(200))
@@ -147,9 +174,7 @@ mod tests {
 
     #[test]
     fn output_and_failures_come_back() {
-        let cli = KiCadCli {
-            bin: PathBuf::from("/bin/sh"),
-        };
+        let cli = KiCadCli::at(PathBuf::from("/bin/sh"));
         assert_eq!(cli.run(&["-c".into(), "printf hi".into()]).unwrap(), "hi");
         let err = cli
             .run(&["-c".into(), "echo bad >&2; exit 2".into()])

@@ -5,7 +5,7 @@
 //! `schematic_parity`. A report with none of these is refused, so a change of
 //! format fails the test instead of passing it.
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use pcbcraft_domain::validate::{Severity, Violation, ViolationItem};
 use serde_json::Value;
 
@@ -15,19 +15,13 @@ const DRC_LISTS: [&str; 3] = ["violations", "unconnected_items", "schematic_pari
 pub fn parse_report(text: &str, check: &str) -> Result<Vec<Violation>> {
     let value: Value = serde_json::from_str(text)?;
     let mut violations = Vec::new();
-    let mut found = false;
-    if let Some(sheets) = value.get("sheets").and_then(Value::as_array) {
-        found = true;
-        for sheet in sheets {
-            let path = sheet.get("path").and_then(Value::as_str).unwrap_or("");
-            for item in list(sheet, "violations") {
-                let mut violation = violation(item, check);
-                if !path.is_empty() && path != "/" {
-                    violation.description = format!("{} (sheet {path})", violation.description);
-                }
-                violations.push(violation);
-            }
+    let found_sheets = by_sheet(&value, check);
+    let mut found = found_sheets.is_some();
+    for (path, mut violation) in found_sheets.into_iter().flatten() {
+        if !path.is_empty() && path != "/" {
+            violation.description = format!("{} (sheet {path})", violation.description);
         }
+        violations.push(violation);
     }
     for key in DRC_LISTS {
         if value.get(key).is_some_and(Value::is_array) {
@@ -39,6 +33,22 @@ pub fn parse_report(text: &str, check: &str) -> Result<Vec<Violation>> {
         bail!("the {check} report has neither sheets nor violations; is kicad-cli a supported version?");
     }
     Ok(violations)
+}
+
+/// The findings of an ERC report, each with the name of its page.
+pub fn parse_erc(text: &str) -> Result<Vec<(String, Violation)>> {
+    let found = by_sheet(&serde_json::from_str(text)?, "erc");
+    found.context("the erc report has no sheets; is kicad-cli a supported version?")
+}
+
+fn by_sheet(report: &Value, check: &str) -> Option<Vec<(String, Violation)>> {
+    let sheets = report.get("sheets")?.as_array()?;
+    let found = sheets.iter().flat_map(|sheet| {
+        let path = sheet.get("path").and_then(Value::as_str).unwrap_or("");
+        let own = list(sheet, "violations").iter();
+        own.map(move |item| (path.to_string(), violation(item, check)))
+    });
+    Some(found.collect())
 }
 
 fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
@@ -141,6 +151,11 @@ mod tests {
         assert_eq!(violations[0].severity, Severity::Error);
         assert_eq!(violations[0].items[0].x_mm, Some(1.5));
         assert!(violations[1].description.ends_with("(sheet /power/)"));
+        let by_page = parse_erc(ERC).unwrap();
+        assert_eq!(
+            (&*by_page[1].0, &*by_page[1].1.description),
+            ("/power/", "Pin not connected")
+        );
     }
 
     #[test]

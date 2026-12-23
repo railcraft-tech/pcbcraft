@@ -2,7 +2,7 @@
 
 [Scripting API](README.md)
 
-A tool that ends with a non-zero exit code throws this map instead of returning. Uncaught, it ends the run with exit code 1 and its message. `try` / `catch` catches it. A failing method of a [`Board`](Board.md) throws the same map, with code 1.
+A tool that ends with a non-zero exit code throws this map instead of returning. Uncaught, it ends the run with exit code 1 and its message. `try` / `catch` catches it. A failing method of a [`Board`](Board.md), a [`Schematic`](Schematic.md), or a draft throws the same map, with code 1.
 
 | Key | Meaning |
 |---|---|

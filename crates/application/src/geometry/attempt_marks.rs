@@ -6,7 +6,7 @@ use pcbcraft_domain::overlay::{Length, Mark, MarkShape, Rgba, Style};
 
 use super::attempt::Attempt;
 use super::draft::Draft;
-use super::draft_marks::{outline, stroke, tag, text_px, BROKEN, OLD_PLACE};
+use super::draft_marks::{dashed, outline, stroke, tag, text_px, BROKEN, OLD_PLACE};
 
 /// Attempts drawn, the best ones.
 const DRAWN: usize = 24;
@@ -101,11 +101,11 @@ impl Draft {
                 },
                 style: style.clone(),
             }],
-            Change::Move {
-                reference,
-                at,
-                rotation,
-            } => {
+            Change::Unroute { .. } => {
+                let removed = self.removed_outlines(change, &|_| true).into_iter();
+                removed.map(|own| outline(own, dashed(OLD_PLACE))).collect()
+            }
+            Change::Move { reference, to } => {
                 let base = self.base();
                 let Some(home) = base
                     .footprints
@@ -114,7 +114,7 @@ impl Draft {
                 else {
                     return Vec::new();
                 };
-                let motion = footprint_motion((home.at, home.rotation), (*at, *rotation));
+                let motion = footprint_motion(home.placement(), *to);
                 base.shapes
                     .iter()
                     .filter(|shape| {
@@ -135,7 +135,9 @@ fn middle(change: &Change) -> Option<Point> {
             let (a, b) = (points.get(at.checked_sub(1)?)?, points.get(at)?);
             Some(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))
         }
-        Change::Via { at, .. } | Change::Move { at, .. } => Some(*at),
+        Change::Via { at, .. } => Some(*at),
+        Change::Move { to, .. } => Some(to.at),
+        Change::Unroute { .. } => None,
     }
 }
 

@@ -1,0 +1,88 @@
+---
+name: pcbcraft-kicad
+description: >
+  Change a board that is open in KiCad: route tracks, add vias, move parts,
+  replace old tracks, and put a finished draft on the board, with pcbcraft's
+  kicad_status, kicad_apply, and kicad_resolve or d.apply() in a script. Use
+  whenever the user asks to route, reroute, draw, place, move, or change
+  something on the board in KiCad or pcbnew, and before any other way of
+  editing a board. It sets the order: plan and check with pcbcraft's geometry
+  tools first, move the finished change into KiCad last. For a schematic see
+  pcbcraft-schematic.
+---
+
+# Changing a board in KiCad
+
+**Plan in pcbcraft, move to KiCad last.**
+
+1. Ask the board and try variants in a script with a draft: `board()`, `b.draft()`. A check takes 1 to 2 ms and says what is in the way and by how much. The pcbcraft-scripting skill has the recipe.
+2. Look at `d.summary()` and `d.picture()`, and improve the draft until it is finished. Then run `d.verify()` once: KiCad checks a copy.
+3. Run `d.apply()` once. KiCad gets the whole change in one step, fills the zones, runs its DRC, and saves the board when nothing got worse. This is the final confirmation.
+
+Never use KiCad to find out whether something fits. It draws a track across a foreign pad without complaint. The answer comes 10 to 30 seconds later from a DRC, without a hint where to go instead. In the same time a draft tries thousands of places. One `apply` for a finished change, not one per track.
+
+## Before the first apply
+
+`kicad_status` says whether the board is open in a running KiCad and has no unsaved edits. When it is not ready, `problem` says what is missing, and usually only the user can do it: turn on the API, open the board, save it, close a dialog. Ask them. Do not work around it, and never edit the `.kicad_pcb` file while KiCad has it open.
+
+Everything before `apply` works without KiCad running. So plan first, and ask the user to open KiCad when the draft is finished.
+
+## Apply
+
+```rhai
+let done = d.apply(#{ name: "SIG from R1 to R2" });
+```
+
+- `name` is the undo step the user sees in KiCad. Say what the change is for.
+- To show a proposal first, emit `d.items()` and the picture, and wait. When the user agrees, pass exactly that list to `kicad_apply` as `changes`.
+- Asked for a proposal: show the picture and stop. Asked to change the board: apply.
+
+Read the answer:
+
+| Answer | What is true | What to do |
+|---|---|---|
+| `ok: true` | On the board, confirmed by KiCad's DRC, saved | Say so. Later questions see the new board |
+| `takenBack: true` | The DRC got worse, and the board is as before | Read `drc.appeared`, go back to the draft, not to KiCad |
+| `kept: true` | In the editor, not saved | Say what `problem` and `drc` say, and end it with `kicad_resolve` |
+| `applied: false` with `violations` | The draft breaks a rule, and KiCad was not asked | Change the draft |
+| An error | Nothing was changed | Do what the message says |
+
+## Moving parts and routing again
+
+One draft holds the whole change: the old tracks taken away, the parts moved, the new tracks. In KiCad it is one undo step, so the board is never half done.
+
+```rhai
+d.unroute(#{ part: "R1" });                             // its tracks would stay where they are
+d.move("R1", #{ at: [20, 27], rotation: 90 });
+d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: [[20, 27.825], [23.175, 24], [23.175, 20]] });
+emit(d.summary().opens);                                // [], or the nets that are not connected again yet
+```
+
+- Before `apply`, `opens` in the summary is empty. A net in it lost a connection, which makes the DRC worse, so everything would be taken back. The one exception is a net that a pour connects when KiCad fills it again.
+- Locked parts and tracks stay, and so do groups and length tuning patterns. Somebody meant that. Say what is locked and ask, instead of planning around it in silence.
+- A few parts cannot be moved through KiCad's API, for example one with a dimension in its footprint. The error names the part and the reason. Ask the user to move it by hand and to save, then go on with the rest.
+- `d.verify()` cannot check a part that goes to its other side. `apply` does.
+
+## The schematic
+
+It goes the same way: a draft in a script, pictures, and one `apply` at the end. The [pcbcraft-schematic](../pcbcraft-schematic/SKILL.md) skill has the recipe. Two things differ from the board:
+
+- `d.apply()` of a schematic draft saves into the files. So the schematic editor of KiCad 10 has to be **closed**, while the board has to be open. That of KiCad 11 may stay open. `schematic` in the answer of `kicad_status` says whether the sheets are ready, and what the user has to do when not.
+- `kicad_resolve` needs `document: "schematic"`. It also takes back the change that was saved last.
+
+A change of the circuit starts there. After it is saved, the user brings it to the board with *Tools > Update PCB from Schematic*, saves the board, and then the new parts can be placed and routed.
+
+## When KiCad finds errors
+
+`on_errors` decides, for each apply on this board:
+
+- `take_back`, the default: when you go on by yourself with a better draft.
+- `keep`: when the user wants to look at the result in KiCad, or when the error is known and accepted on this board.
+
+If the user told you which, do that. A kept change blocks the next `apply` until it is ended: `kicad_resolve` with `take_back`, or with `save` when the user accepted the errors. Do not save errors on your own.
+
+`force: true` sends a draft that breaks pcbcraft's rules. It is for places that the project's `.kicad_dru` allows, which pcbcraft does not read. Do not use it to get past a violation.
+
+## What to tell the user
+
+Say which of these is true: it is a draft, KiCad verified it on a copy, or it is confirmed and saved in KiCad. After an apply, undo in KiCad takes two steps, because filling the zones is one of its own.

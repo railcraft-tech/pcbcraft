@@ -4,6 +4,7 @@ members = [
     "crates/domain",
     "crates/application",
     "crates/kicad",
+    "crates/kicad-api",
     "crates/suppliers",
     "crates/render",
     "crates/cli",
@@ -29,7 +30,8 @@ opt-level = 1
 
 # The geometry picture runs per-pixel passes over images up to 4096 px a side.
 # Unoptimised, they take well over a minute on a real board, so the raster
-# crates are optimised too.
+# crates are optimised too. So are those that read KiCad's drawing of a sheet,
+# which has several megabytes.
 [profile.dev.package.pcbcraft-render]
 opt-level = 3
 
@@ -37,6 +39,24 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.tiny-skia-path]
+opt-level = 3
+
+[profile.dev.package.resvg]
+opt-level = 3
+
+[profile.dev.package.usvg-parser]
+opt-level = 3
+
+[profile.dev.package.usvg-tree]
+opt-level = 3
+
+[profile.dev.package.roxmltree]
+opt-level = 3
+
+[profile.dev.package.xmlparser]
+opt-level = 3
+
+[profile.dev.package.svgtypes]
 opt-level = 3
 
 [profile.dev.package.png]

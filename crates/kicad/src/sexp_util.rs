@@ -12,6 +12,20 @@ pub(crate) fn child_atom<'a>(expr: &'a SExpr, name: &str) -> Option<&'a str> {
     child(expr, name).and_then(|item| atom_at(item, 1))
 }
 
+/// The id KiCad gives an item. Files before KiCad 8 call it `tstamp`.
+pub(crate) fn item_id(expr: &SExpr) -> Option<&str> {
+    child_atom(expr, "uuid").or_else(|| child_atom(expr, "tstamp"))
+}
+
+/// `(locked yes)`, or the word `locked` in files before KiCad 8. The first
+/// word of a footprint is its name.
+pub(crate) fn is_locked(expr: &SExpr) -> bool {
+    let named = usize::from(head(expr) == Some("footprint"));
+    let mut words = children(expr).iter().skip(1 + named);
+    child(expr, "locked").is_some_and(|mark| atom_at(mark, 1) != Some("no"))
+        || words.any(|word| matches!(word, SExpr::Atom(text) if text == "locked"))
+}
+
 pub(crate) fn child_number(expr: &SExpr, name: &str) -> Option<f64> {
     child_atom(expr, name)?.parse().ok()
 }

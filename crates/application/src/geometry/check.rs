@@ -129,14 +129,7 @@ pub(super) fn place<'a>(
     net: &'a str,
     candidate: &'a Candidate,
 ) -> Result<(Placed<'a>, Vec<Measure>, Value), GeometryError> {
-    let nets: Vec<&str> = board
-        .shapes
-        .iter()
-        .filter_map(|shape| shape.net.as_deref())
-        .collect();
-    if !nets.contains(&net) {
-        return Err(GeometryError::Unknown(unknown("net", net, &nets)));
-    }
+    board.known_net(net)?;
     let rule = rules.net_rule(Some(net));
     let mut violations = Vec::new();
     let mut minimum = |rule: &'static str, gap: f64, required: f64| {
@@ -670,6 +663,7 @@ pub(super) mod tests {
             outer_copper_mm: None,
             inner_copper_mm: None,
             footprints: Vec::new(),
+            copper: Vec::new(),
             windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());

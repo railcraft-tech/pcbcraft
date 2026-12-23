@@ -33,6 +33,22 @@ Returns data: `unrouted`, the number of missing connections, and `nets`, each wi
 
 Returns data, because scripts default to `format: "json"`: `netClasses`, `matchedBy`, `rules` (each length with `mm`, `from`, and maybe `belowMinimum`), `minimums`, and `customRules` for one `net`. See [net-classes.md](../net-classes.md#which-rules-hold-for-a-net).
 
+## kicad_status
+
+Returns data: `ok`, `board`, `open`, `unsaved`, `problem`, `running`, every KiCad whose API listens, and `schematic`, whether a draft of the schematic can be saved: `ok`, `live`, `file`, `problem`, `waiting`, and `copy`. See [kicad.md](../kicad.md#is-the-board-ready).
+
+## kicad_apply
+
+Returns data: `ok`, `applied`, `confirmed`, `saved`, `takenBack`, `kept`, `problem`, `items` with the ids KiCad has for each change, `violations`, `opens`, and `drc`. `changes` takes the array of `items()` of a [`Draft`](Draft.md). In a script, [`d.apply()`](Draft.md#applyargs) does the same without the detour. See [kicad.md](../kicad.md#moving-a-draft-into-kicad).
+
+## kicad_schematic_apply
+
+Returns data: `ok`, `schematic`, `name`, `confirmed`, `saved`, `takenBack`, `kept`, `problem`, `sheets`, `violations`, `noRoom`, `check`, `copy`, and `note`. `changes` takes the array of `items()` of a [`SchematicDraft`](SchematicDraft.md). In a script, [`d.apply()`](SchematicDraft.md#applyargs) does the same without the detour. See [kicad.md](../kicad.md#saving-a-schematic).
+
+## kicad_resolve
+
+Returns data: `ok`, `name`, `saved`, `takenBack`, and `problem`. With `document: "schematic"` it is about the change of the schematic, and `note` says what to do in KiCad. See [kicad.md](../kicad.md#a-change-that-was-kept).
+
 ## board_setup
 
 Returns text: the rules written, or with `profile: "show"` the current rules. See [board-setup.md](../board-setup.md).
@@ -151,7 +167,7 @@ Returns data: the scripts named in `pcbcraft.yaml`, each `#{ name, file, descrip
 
 ## script_api
 
-Returns data: the allowlist entries, because scripts default to `format: "json"`. Pass `format: "human"` for the page text. See [README.md](README.md).
+Returns data: the allowlist entries, because scripts default to `format: "json"`. Pass `format: "human"` for the page text, also for a page of the user guide, which has no entries. See [README.md](README.md).
 
 ## skills_install
 

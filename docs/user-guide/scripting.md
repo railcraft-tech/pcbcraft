@@ -18,6 +18,7 @@ The full reference is [Scripting API](scripting-api/README.md). In short:
 
 - `export_bom()`, `geometry_dump(#{ layer: ["F.Cu"] })`: each tool is a function. Tools that write a file return an [`Artifact`](scripting-api/Artifact.md) in memory instead, and a PNG returns an [`Image`](scripting-api/Image.md). Passing `output` also writes the file where the CLI would.
 - `board()` opens the board once as a [`Board`](scripting-api/Board.md). See [Working on the board](#working-on-the-board).
+- `schematic()` opens the sheets once as a [`Schematic`](scripting-api/Schematic.md). See [Drawing a schematic](#drawing-a-schematic).
 - An artifact passed where a tool expects a path is written to a temporary file for it: `export_cpl(#{ input: export_pos(), bom: export_bom() })`.
 - Tools with a `format` return data (maps and arrays) unless the call asks for `format: "human"`.
 - A failing tool throws a [`ToolError`](scripting-api/ToolError.md), which `try` / `catch` can handle.
@@ -64,7 +65,7 @@ The methods and the tools share their code, so they give the same answers. Use t
 
 ## Proposing a route or a placement
 
-`b.draft()` starts a [`Draft`](scripting-api/Draft.md): the board with proposed tracks, vias, and moved parts on it. Each piece is checked as it is added, against the board and the pieces before it, so a script can try several ways and compare them:
+`b.draft()` starts a [`Draft`](scripting-api/Draft.md): the board with proposed tracks, vias, and moved parts on it, and without the old tracks that `d.unroute` takes away. Each piece is checked as it is added, against the board and the pieces before it, so a script can try several ways and compare them:
 
 ```rhai
 let b = board();
@@ -86,7 +87,34 @@ An attempt is a block of changes that stays whole or not at all: the first piece
 
 Tracks run in 45 degree steps, as KiCad routes them: a script gives the points to pass, and `track` adds the bends and cuts right angles. `angle: 90` and `angle: "free"` turn that off.
 
-A draft is a proposal. pcbcraft never writes it to the KiCad files: the picture is for the user, and `d.items()` gives exact coordinates to whoever edits the board. `d.verify()` lets KiCad check a finished draft on a temporary copy, including custom rules and solder mask, which the check of each piece does not cover.
+A draft is a proposal. pcbcraft never writes it to the KiCad files: the picture is for the user, and `d.items()` gives exact coordinates to whoever edits the board. `d.apply()` moves a finished draft into the KiCad that has the board open, which draws it, checks it, and saves. See [KiCad](kicad.md). `d.verify()` lets KiCad check a finished draft on a temporary copy, including custom rules and solder mask, which the check of each piece does not cover.
+
+## Drawing a schematic
+
+`schematic()` opens the sheets of the project, and `s.draft()` starts a [`SchematicDraft`](scripting-api/SchematicDraft.md). The script says which parts there are, which of them belong together, and which pins are connected. pcbcraft draws it: short lines, labels where a line would be long or in the way, supply symbols, a frame with a title around each group, and the boxes of new sheets.
+
+```rhai
+// needs: kicad-cli, schematic
+let d = schematic().draft();
+
+d.sheet("Sensor");                                                  // a new sheet
+d.group("Temperature sensor");                                      // a frame on it
+d.place("R5", #{ symbol: "Device:R", value: "10k", at: [0, 0] });
+d.place("R6", #{ symbol: "Device:R", value: "NTC 10k", pin: "1", from: "R5.2", by: [0, 4] });
+d.place("C5", #{ symbol: "Device:C", value: "100nF", pin: "1", from: "R5.2", by: [9, 4] });
+d.power("+3V3", "R5.1");
+d.power("GND", ["R6.2", "C5.2"]);
+d.net("TEMP", ["R5.2", "R6.1", "C5.1", "U2.PA2"]);                  // U2 is on another sheet
+
+emit(d.report());
+for change in d.summary().sheets {
+    emit(d.picture(#{ sheet: change.sheet }));
+}
+```
+
+Texts do not overlap in it, and lines do not cross. What finds no such place is in the report, with what to do about it. Look at the pictures, change the script until they are right, and end it with `d.apply()`: KiCad checks a copy with its netlist and its ERC, and then the sheets are saved. The schematic editor of KiCad 10 has to be closed for that. See [KiCad](kicad.md#saving-a-schematic).
+
+An existing schematic is changed in the same way. `s.parts`, `s.net("SDA")`, and `s.picture()` show what is there, `d.group` with the title of a frame adds to it, and everything that the script does not mention stays as it is.
 
 ## What calls cost
 
@@ -97,6 +125,7 @@ The board is parsed once and shared by every call of a run, and over MCP also be
 | `board()` again, `b.part`, `b.pad`, `b.rules`, `b.shapes` with a filter; `geometry_find_symbol`, `board_rules` | under 1 ms |
 | `b.check`, `b.find_free` for a via, `b.distance`; `geometry_check`, `geometry_find_free` for a via, `geometry_get_distance_between` | 3 ms |
 | `d.track`, `d.via` of a draft; a new `d.move` | 1 to 2 ms; 5 ms |
+| `d.unroute` | 1 to 3 ms; 40 ms for a ground net |
 | Copying a draft and changing the copy | 9 ms |
 | `d.summary(net)` | 1 ms; 0.25 s for a ground net with large pours |
 | `b.is_occupied`, `geometry_is_occupied` | 10 ms |
@@ -108,15 +137,26 @@ The board is parsed once and shared by every call of a run, and over MCP also be
 | `export_2d` | 4 s |
 | `b.unrouted`, `board_unrouted`, a DRC test | 10 s |
 | `d.verify` | 12 to 16 s, then 7 s for each further draft of the same `Board` |
+| `d.apply` | 10 s on a small board, 27 s on one with 6 MB |
+
+On a schematic with 8 sheets, 190 parts, and 2 MB:
+
+| Call | About |
+|---|---|
+| `s.part`, `s.net` | under 1 ms |
+| A step of a `SchematicDraft` | 3 ms |
+| `schematic()`, `s.problems`; `d.summary` and `d.report` after a change | 0.1 to 0.2 s |
+| `s.picture`, `d.picture` | 2 s after a change, then 0.2 s for each further picture |
+| `d.verify`, `d.apply` | 8 s; 1 s on three small sheets |
 
 - Go through the shapes of a layer or a net with `b.shapes`, not with a dump. When you do need a dump, narrow it with `window`, `layer`, and `net`.
 - Keep a dump or a picture in a variable and use it again. `let copy = img;` makes a second picture to draw on without rendering the board again.
 - For a picture you only want to show, use `b.picture`, or pass `output: "inline"` to `geometry_dump`.
-- Call what runs `kicad-cli` (`export_*`, `b.unrouted`, `d.verify`, ERC and DRC tests) outside loops.
+- Call what runs `kicad-cli` (`export_*`, `b.unrouted`, `d.verify`, `d.apply`, pictures of a schematic, ERC and DRC tests) outside loops.
 
 ## Uses
 
-The examples below run on a board with a schematic, or say what else they need on their first line. `crates/cli/src/script/tests.rs` runs the ones that need only the board.
+The examples below run on a board, and say on their first line what else they need. `crates/cli/src/script/tests.rs` runs all but those that need the network.
 
 ### Drawing pictures for the user
 
@@ -156,7 +196,7 @@ img
 Read the values once and compute in the script, instead of passing the whole BOM through the agent's context. `parse_value` uses the same rules as the validators: `4k7`, `100nF`, `1/16W`.
 
 ```rhai
-// needs: schematic
+// needs: kicad-cli, schematic
 let rows = parse_csv(export_bom());
 let value = |designator| {
     let row = rows.find(|row| designator in row.Designator.split(","));
@@ -181,7 +221,7 @@ Where a validator already exists, call it instead of repeating its rule: `tests_
 Loop over the BOM rows without a stock part, build a catalog query from each row, widen it step by step, and score the hits by your own weights. `parts_alternatives` uses fixed rules from a YAML file; a script can use any.
 
 ```rhai
-// needs: schematic, network
+// needs: kicad-cli, schematic, network
 let best = #{};
 for row in parse_csv(export_bom()) {
     if row["LCSC Part #"] != "" { continue; }

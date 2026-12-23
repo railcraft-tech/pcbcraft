@@ -4,7 +4,8 @@ use super::{Point, Window, EPS};
 
 /// Maps board millimetres to image pixels. Pixel (0, 0) is the top-left corner
 /// of the image, and Y grows downward in both, as in pcbnew. `mirror_x` is a
-/// view from the back of the board, where board X grows to the left.
+/// view from the back of the board, where board X grows to the left. On a picture
+/// of a schematic, steps take the place of the millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PixelFrame {
     /// The board point at the top-left corner, or at the top-right corner when mirrored.
@@ -13,6 +14,35 @@ pub struct PixelFrame {
     pub width: u32,
     pub height: u32,
     pub mirror_x: bool,
+    pub unit: FrameUnit,
+}
+
+/// What the positions on a picture are measured in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameUnit {
+    Millimetre,
+    /// The grid of a schematic, 1.27 mm.
+    Step,
+}
+
+impl FrameUnit {
+    const STEP_MM: f64 = 1.27;
+
+    /// `mm` or `step`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Millimetre => "mm",
+            Self::Step => "step",
+        }
+    }
+
+    /// The word after a number.
+    pub fn plural(self) -> &'static str {
+        match self {
+            Self::Millimetre => "mm",
+            Self::Step => "steps",
+        }
+    }
 }
 
 impl PixelFrame {
@@ -34,6 +64,22 @@ impl PixelFrame {
             width,
             height,
             mirror_x: false,
+            unit: FrameUnit::Millimetre,
+        }
+    }
+
+    /// The frame of the same picture with its positions in steps from `zero`, a
+    /// point in millimetres.
+    pub fn in_steps(self, zero: Point) -> Self {
+        let step = FrameUnit::STEP_MM;
+        Self {
+            origin: Point::new(
+                (self.origin.x - zero.x) / step,
+                (self.origin.y - zero.y) / step,
+            ),
+            px_per_mm: self.px_per_mm * step,
+            unit: FrameUnit::Step,
+            ..self
         }
     }
 
@@ -48,6 +94,7 @@ impl PixelFrame {
             width,
             height,
             mirror_x,
+            unit: FrameUnit::Millimetre,
         }
     }
 
@@ -79,8 +126,9 @@ impl PixelFrame {
         } else {
             (window.x_min, window.x_max, "")
         };
+        let (unit, units) = (self.unit.as_str(), self.unit.plural());
         format!(
-            "{}×{} px, {:.2} px/mm; x {left:.2} to {right:.2} mm from left to right{note}, y {:.2} to {:.2} mm from top to bottom",
+            "{}×{} px, {:.2} px/{unit}; x {left:.2} to {right:.2} {units} from left to right{note}, y {:.2} to {:.2} {units} from top to bottom",
             self.width, self.height, self.px_per_mm, window.y_min, window.y_max
         )
     }
@@ -273,6 +321,17 @@ mod description_tests {
         assert_eq!(
             back.describe(),
             "1000×500 px, 50.00 px/mm; x 29.00 to 9.00 mm from left to right, seen from the back, y 4.00 to 14.00 mm from top to bottom"
+        );
+        let sheet = Window {
+            x_min: 12.7,
+            x_max: 25.4,
+            y_min: 0.0,
+            y_max: 12.7,
+        };
+        let steps = PixelFrame::fit(sheet, 0.0, 1000.0, 1000.0).in_steps(Point::new(12.7, -2.54));
+        assert_eq!(
+            steps.describe(),
+            "1000×1000 px, 100.00 px/step; x 0.00 to 10.00 steps from left to right, y 2.00 to 12.00 steps from top to bottom"
         );
     }
 }

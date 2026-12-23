@@ -4,6 +4,8 @@
 
 A PNG with marks drawn on it. `export_2d` and `geometry_dump` with `format: "png"` return an Image instead of a plain [`Artifact`](Artifact.md). Their images carry a frame that maps board millimetres to pixels, so every position a drawing method takes is a [`Point`](Point.md) in board millimetres, the same coordinates `geometry_dump` prints. An image from [`read_image`](#read_image) has no frame, and its positions are pixels.
 
+A picture of a schematic, from [`Schematic.picture`](Schematic.md#pictureargs) or [`SchematicDraft.picture`](SchematicDraft.md#pictureargs), counts in steps of 1.27 mm instead, the same places that its other methods use. Where this page says millimetres, read steps for it.
+
 Drawing methods change the image in place and return nothing. The marks are painted when the image is emitted, saved, turned into an artifact, or passed to a tool, so they cost nothing until then. Each drawing method takes an optional [`Style`](Style.md) map last. Widths and text sizes default to pixels, so marks look the same at every zoom.
 
 ```rhai
@@ -79,7 +81,7 @@ The height in pixels.
 
 ### .frame
 
-The board frame as `#{ origin, px_per_mm, width, height, mirror_x }`, or `()` for an image without one. `origin` is the board point at the top-left corner, or the top-right corner when `mirror_x` is true. A view of the back is mirrored.
+The board frame as `#{ origin, px_per_mm, width, height, mirror_x }`, or `()` for an image without one. `origin` is the board point at the top-left corner, or the top-right corner when `mirror_x` is true. A view of the back is mirrored. A picture of a schematic has `px_per_step` instead of `px_per_mm`.
 
 ### .to_px(point)
 
@@ -87,7 +89,7 @@ The pixel `[x, y]` of a board point.
 
 ### .to_mm(pixel)
 
-The board point at a pixel `[x, y]`. `img.to_mm([16, 16])` is a spot near the top-left corner, for a legend.
+The board point at a pixel `[x, y]`, or the place on the sheet, in steps. `img.to_mm([16, 16])` is a spot near the top-left corner, for a legend.
 
 ### .overlay(other, opacity?)
 

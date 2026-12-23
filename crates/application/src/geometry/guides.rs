@@ -42,7 +42,7 @@ impl Guides {
     ) -> Result<Vec<Mark>, GeometryError> {
         let mut marks = self.net_marks(board, frame, layers)?;
         if let Some(step) = self.grid {
-            grid_marks(frame, step, &mut marks)?;
+            marks.extend(grid(frame, step)?);
         }
         if self.labels {
             label_marks(board, frame, layers, &mut marks);
@@ -126,15 +126,17 @@ fn text_width(text: &str) -> f64 {
     text.chars().count() as f64 * 0.62 + 0.6
 }
 
-fn grid_marks(frame: &PixelFrame, step: f64, marks: &mut Vec<Mark>) -> Result<(), GeometryError> {
+/// A line every `step`, with its position where there is room for it.
+pub fn grid(frame: &PixelFrame, step: f64) -> Result<Vec<Mark>, GeometryError> {
     let window = frame.window();
     if !step.is_finite() || step <= 0.0 {
         return Err(GeometryError::BadLength(format!("grid {step}")));
     }
     if window.width().max(window.height()) / step > GRID_LINES {
         return Err(GeometryError::BadLength(format!(
-            "grid {step} (too fine for a picture {:.0} mm across)",
-            window.width().max(window.height())
+            "grid {step} (too fine for a picture {:.0} {} across)",
+            window.width().max(window.height()),
+            frame.unit.plural()
         )));
     }
     let text = text_px(frame) * 0.8;
@@ -176,7 +178,7 @@ fn grid_marks(frame: &PixelFrame, step: f64, marks: &mut Vec<Mark>) -> Result<()
             ..Style::default()
         },
     };
-    let mut tags = Vec::new();
+    let (mut marks, mut tags) = (Vec::new(), Vec::new());
     for (index, x) in lines(window.x_min, window.x_max) {
         marks.push(line(
             Point::new(x, window.y_min),
@@ -199,7 +201,7 @@ fn grid_marks(frame: &PixelFrame, step: f64, marks: &mut Vec<Mark>) -> Result<()
         }
     }
     marks.extend(tags);
-    Ok(())
+    Ok(marks)
 }
 
 fn label_marks(

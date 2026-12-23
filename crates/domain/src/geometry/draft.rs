@@ -20,13 +20,21 @@ pub enum Change {
         diameter: f64,
         drill: f64,
     },
-    /// A footprint somewhere else on its own face. `rotation` is the angle
-    /// pcbnew shows, not the difference.
-    Move {
-        reference: String,
-        at: Point,
-        rotation: f64,
-    },
+    /// A footprint somewhere else.
+    Move { reference: String, to: Placement },
+    /// Tracks and vias of the board file taken away, by their ids in
+    /// [`BoardGeometry::copper`].
+    Unroute { ids: Vec<String> },
+}
+
+/// Where a footprint lies.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    pub at: Point,
+    /// The angle pcbnew shows.
+    pub rotation: f64,
+    /// On the back face.
+    pub back: bool,
 }
 
 impl Change {
@@ -67,7 +75,7 @@ impl Change {
                 shapes.push(hole);
                 shapes
             }
-            Self::Move { .. } => Vec::new(),
+            Self::Move { .. } | Self::Unroute { .. } => Vec::new(),
         };
         let mut added = BoardGeometry {
             copper_layers: Vec::new(),
@@ -75,6 +83,7 @@ impl Change {
             outer_copper_mm: None,
             inner_copper_mm: None,
             footprints: Vec::new(),
+            copper: Vec::new(),
             windows: WindowCache::default(),
         };
         apply_clearance(&mut added, rules);
@@ -83,7 +92,13 @@ impl Change {
 }
 
 impl Shape {
-    fn copper(source: Source, layer: &str, net: &str, width: f64, outline: Outline) -> Self {
+    pub(super) fn copper(
+        source: Source,
+        layer: &str,
+        net: &str,
+        width: f64,
+        outline: Outline,
+    ) -> Self {
         Self {
             source,
             layer: layer.into(),
@@ -105,6 +120,29 @@ impl Shape {
             clearance: outline.clone(),
             occupied: outline,
         }
+    }
+
+    /// What is left of a shape that was taken away while the others keep their
+    /// indexes. No rule is about it.
+    fn blank(&self) -> Self {
+        let mut blank = Self::copper(Source::Graphic, "", "", 0.0, dot(&self.occupied));
+        blank.net = None;
+        blank.width = None;
+        blank.blocks = false;
+        blank.clearance_class = ClearanceClass::None;
+        blank
+    }
+
+    fn is_blank(&self) -> bool {
+        self.layer.is_empty()
+    }
+}
+
+/// The middle of an outline.
+fn dot(outline: &Outline) -> Outline {
+    Outline::Circle {
+        center: outline_window(outline).center(),
+        radius: 0.0,
     }
 }
 
@@ -133,17 +171,34 @@ pub fn map_outline(outline: &Outline, map: impl Fn(Point) -> Point) -> Outline {
     }
 }
 
-/// Where a point of a footprint goes when the footprint moves from one place
-/// and angle to another.
+/// Where a point of a footprint goes when the footprint moves. KiCad turns a
+/// part to the other face about its horizontal axis, before it is rotated.
 pub fn footprint_motion(
-    from: (Point, f64),
-    to: (Point, f64),
+    from: Placement,
+    to: Placement,
 ) -> impl Fn(Point) -> Point + Copy + 'static {
+    let centre = Point::new(0.0, 0.0);
     move |point| {
-        let local = Point::new(point.x - from.0.x, point.y - from.0.y);
+        let local = Point::new(point.x - from.at.x, point.y - from.at.y);
         // KiCad angles grow counterclockwise on a screen whose Y grows downward.
-        let turned = rotate_point(local, Point::new(0.0, 0.0), from.1 - to.1);
-        Point::new(turned.x + to.0.x, turned.y + to.0.y)
+        let mut turned = rotate_point(local, centre, from.rotation);
+        if from.back != to.back {
+            turned.y = -turned.y;
+        }
+        let turned = rotate_point(turned, centre, -to.rotation);
+        Point::new(turned.x + to.at.x, turned.y + to.at.y)
+    }
+}
+
+/// The layer that holds what was on `layer` when a part goes to the other face.
+pub fn opposite_layer(layer: &str, copper_layers: &[String]) -> String {
+    if let Some(depth) = copper_layers.iter().position(|own| own == layer) {
+        return copper_layers[copper_layers.len() - 1 - depth].clone();
+    }
+    match layer.split_once('.') {
+        Some(("F", rest)) => format!("B.{rest}"),
+        Some(("B", rest)) => format!("F.{rest}"),
+        _ => layer.into(),
     }
 }
 
@@ -166,6 +221,33 @@ impl BoardGeometry {
             _ => self.windows = WindowCache::default(),
         }
         self.shapes[index] = shape;
+    }
+
+    /// Take a shape away and leave its index empty.
+    pub fn blank_shape(&mut self, index: usize) {
+        let blank = self.shapes[index].blank();
+        self.replace_shape(index, blank);
+    }
+
+    /// The board without the empty indexes. Its other shapes have new ones, so
+    /// it lists no tracks and vias to take away.
+    pub fn without_blanks(&self) -> Self {
+        let mut board = Self {
+            shapes: Vec::with_capacity(self.shapes.len()),
+            copper: Vec::new(),
+            windows: WindowCache::default(),
+            copper_layers: self.copper_layers.clone(),
+            outer_copper_mm: self.outer_copper_mm,
+            inner_copper_mm: self.inner_copper_mm,
+            footprints: self.footprints.clone(),
+        };
+        let shapes = self.shapes.iter().filter(|shape| !shape.is_blank());
+        board.shapes.extend(shapes.cloned());
+        board
+    }
+
+    pub fn has_blanks(&self) -> bool {
+        self.shapes.iter().any(Shape::is_blank)
     }
 
     pub fn remove_shape(&mut self, index: usize) {
@@ -294,6 +376,7 @@ mod tests {
             outer_copper_mm: None,
             inner_copper_mm: None,
             footprints: Vec::new(),
+            copper: Vec::new(),
             windows: Default::default(),
         };
         let rules = ClearanceRules {
@@ -367,10 +450,52 @@ mod tests {
 
     #[test]
     fn a_footprint_turns_counterclockwise_on_the_screen() {
-        let motion = footprint_motion((at(10.0, 10.0), 0.0), (at(20.0, 20.0), 90.0));
-        let moved = motion(at(11.0, 10.0));
+        let place = |x: f64, rotation: f64, back: bool| Placement {
+            at: at(x, x),
+            rotation,
+            back,
+        };
+        let (home, away) = (place(10.0, 0.0, false), place(20.0, 90.0, false));
+        let moved = footprint_motion(home, away)(at(11.0, 10.0));
         assert!(distance(moved, at(20.0, 19.0)) < 1e-9, "{moved:?}");
-        let back = footprint_motion((at(20.0, 20.0), 90.0), (at(10.0, 10.0), 0.0));
-        assert!(distance(back(moved), at(11.0, 10.0)) < 1e-9);
+        let back = footprint_motion(away, home)(moved);
+        assert!(distance(back, at(11.0, 10.0)) < 1e-9);
+
+        // Turned over in place, a part at 90 degrees is at -90, as in KiCad:
+        // what was above its anchor is then below it.
+        let under = footprint_motion(away, place(20.0, -90.0, true));
+        let turned = under(at(20.0, 19.0));
+        assert!(distance(turned, at(20.0, 21.0)) < 1e-9, "{turned:?}");
+        let beside = under(at(21.0, 20.0));
+        assert!(distance(beside, at(21.0, 20.0)) < 1e-9, "{beside:?}");
+    }
+
+    #[test]
+    fn the_layers_of_a_part_that_is_turned_over_change_places() {
+        let four = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"].map(String::from);
+        for (layer, other) in [
+            ("F.Cu", "B.Cu"),
+            ("In1.Cu", "In2.Cu"),
+            ("F.CrtYd", "B.CrtYd"),
+            ("B.SilkS", "F.SilkS"),
+            ("Dwgs.User", "Dwgs.User"),
+            ("drill", "drill"),
+        ] {
+            assert_eq!(opposite_layer(layer, &four), other);
+            assert_eq!(opposite_layer(other, &four), layer);
+        }
+    }
+
+    #[test]
+    fn a_blank_keeps_the_indexes_and_is_gone_in_the_end() {
+        let mut board = board(&[track("F.Cu", &[(0.0, 0.0), (1.0, 0.0)]), via(9.0, 9.0)]);
+        board.shape_window(0);
+        assert!(!board.has_blanks());
+        board.blank_shape(0);
+        assert_eq!(board.shapes.len(), 4);
+        assert_eq!(joined_copper(&board, "SIG", true), [[1, 2]]);
+        assert!(board.has_blanks());
+        let left = board.without_blanks();
+        assert_eq!(left.shapes, board.shapes[1..]);
     }
 }

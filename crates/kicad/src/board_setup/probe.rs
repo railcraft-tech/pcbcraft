@@ -53,9 +53,10 @@ fn probe_with(edited: &Edited<'_>, kicad_bin: &Path, condition: &str) -> Result<
     if !dru_text.ends_with('\n') {
         dru_text.push('\n');
     }
+    // KiCad 11 no longer takes the bare word `false`.
     dru_text.push_str(&format!(
-        "(rule \"{CANARY}\"\n  (constraint assertion \"false\")\n)\n\
-         (rule \"{CONDITION_CANARY}\"\n  (constraint assertion \"false\")\n  (condition \"{condition}\")\n)\n"
+        "(rule \"{CANARY}\"\n  (constraint assertion \"1 == 0\")\n)\n\
+         (rule \"{CONDITION_CANARY}\"\n  (constraint assertion \"1 == 0\")\n  (condition \"{condition}\")\n)\n"
     ));
     fs::write(&dru, dru_text)?;
 

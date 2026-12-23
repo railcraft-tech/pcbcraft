@@ -5,11 +5,10 @@ use std::collections::BTreeMap;
 
 use pcbcraft_domain::geometry::{outline_window, BoardGeometry, GeometryError, Shape, Window};
 use pcbcraft_domain::geometry::{Outline, Source};
-use pcbcraft_domain::names::unknown;
+use pcbcraft_domain::names::{natural, unknown};
 use serde_json::{json, Value};
 
 use super::dump::{known_layers, known_nets, outline_json, round_mm, shape_json, DumpOptions};
-use super::summary::natural;
 
 /// Which shapes [`select_shapes`] returns. An empty filter matches every
 /// shape. Unlike a dump, nothing is kept that does not match: a net filter
@@ -264,6 +263,7 @@ mod tests {
                 FootprintName::named("R10", "R"),
                 FootprintName::named("H1", "Hole"),
             ],
+            copper: Vec::new(),
             windows: Default::default(),
         }
     }

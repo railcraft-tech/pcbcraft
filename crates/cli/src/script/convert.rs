@@ -12,6 +12,7 @@ use crate::commands::output::{
 
 use super::board::Shape;
 use super::draft::Draft;
+use super::schematic_draft::SchematicDraft;
 use super::values::Image;
 use super::Session;
 
@@ -55,7 +56,7 @@ pub fn from_script(session: &Session, value: Dynamic) -> Result<Value, String> {
 }
 
 /// A script value as JSON. A `Shape` anywhere inside becomes its map, and a
-/// `Draft` the list of its changes.
+/// draft the list of its changes.
 pub fn to_json(value: &Dynamic) -> Result<Value, String> {
     if holds_models(value) {
         rhai::serde::from_dynamic(&with_maps(value.flatten_clone())?)
@@ -72,7 +73,7 @@ fn holds_models(value: &Dynamic) -> bool {
     if let Some(array) = value.read_lock::<rhai::Array>() {
         return array.iter().any(holds_models);
     }
-    value.is::<Shape>() || value.is::<Draft>()
+    value.is::<Shape>() || value.is::<Draft>() || value.is::<SchematicDraft>()
 }
 
 fn with_maps(value: Dynamic) -> Result<Dynamic, String> {
@@ -81,6 +82,9 @@ fn with_maps(value: Dynamic) -> Result<Dynamic, String> {
     }
     if value.is::<Draft>() {
         return value.cast::<Draft>().to_items();
+    }
+    if value.is::<SchematicDraft>() {
+        return value.cast::<SchematicDraft>().to_items();
     }
     each_item(value, &with_maps)
 }

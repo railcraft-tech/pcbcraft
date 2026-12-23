@@ -181,7 +181,7 @@ fn temp_beside(path: &Path) -> PathBuf {
 /// 4: pads resolve their net through the board's net table, so every cache
 /// written before that holds net numbers and the wrong netclass clearance.
 /// 5: rotated rectangles, multi-layer keepouts, drill offsets and other parser fixes.
-const CACHE_VERSION: u32 = 7;
+const CACHE_VERSION: u32 = 9;
 
 fn rules_digest(rules: &ClearanceRules) -> String {
     let mut hasher = Sha256::new();
@@ -332,7 +332,8 @@ mod tests {
         apply_clearance(&mut board, &rules());
         assert!(board.shapes.iter().any(|shape| shape.pad_form.is_some()));
         assert!(!board.copper_layers.is_empty());
-        assert!(!board.footprints.is_empty());
+        assert!(board.footprints.iter().any(|part| part.locked));
+        assert!(board.copper.iter().any(|item| item.hold.is_some()));
         let bytes = encode(&board);
         assert_eq!(decode(&bytes).unwrap(), board);
         // No prefix of the bytes may decode, and none may panic.

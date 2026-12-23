@@ -1,11 +1,12 @@
 //! The `Draft` type in scripts: proposed copper and moved parts over a board.
-//! A draft is a guide and a picture. It never writes to a KiCad file.
+//! A draft never writes to a KiCad file. `apply` hands it to KiCad.
 
 use std::sync::Arc;
 
 pub use pcbcraft_application::geometry::Draft as Model;
 use pcbcraft_application::geometry::{
-    point_from_json, AttemptOptions, Candidate, DraftPicture, Interrupted, Stop,
+    point_from_json, AttemptOptions, Candidate, DraftPicture, Face, Interrupted, MoveTo, Selection,
+    Stop,
 };
 use pcbcraft_domain::geometry::{GeometryError, TrackAngle};
 use rhai::{Array, Dynamic, EvalAltResult, FnPtr, Map, NativeCallContext, Position, INT};
@@ -53,6 +54,7 @@ struct ViaArgs {
 struct MoveArgs {
     at: Option<Value>,
     rotation: Option<f64>,
+    side: Option<Face>,
     #[serde(default)]
     force: bool,
 }
@@ -110,17 +112,27 @@ pub fn register(registrar: &mut Registrar) {
         |draft: &mut Draft, reference: &str, args: Map| {
             draft.change("move", |draft| {
                 let args: MoveArgs = draft.board.args(args, &[])?;
-                anyhow::ensure!(
-                    args.at.is_some() || args.rotation.is_some(),
-                    "give at, rotation, or both"
-                );
-                let at = args.at.as_ref().map(point_from_json).transpose()?;
-                Ok(draft
-                    .model
-                    .move_part(reference, at, args.rotation, args.force)?)
+                let to = MoveTo {
+                    at: args.at.as_ref().map(point_from_json).transpose()?,
+                    rotation: args.rotation,
+                    back: args.side.map(Face::is_back),
+                };
+                anyhow::ensure!(to != MoveTo::default(), "give at, rotation, or side");
+                Ok(draft.model.move_part(reference, to, args.force)?)
             })
         },
     );
+    registrar.method("Draft", "unroute", |draft: &mut Draft, net: &str| {
+        draft.unroute(|_| {
+            Ok(Selection {
+                net: Some(net.into()),
+                ..Selection::default()
+            })
+        })
+    });
+    registrar.method("Draft", "unroute", |draft: &mut Draft, args: Map| {
+        draft.unroute(|board| board.args(args, &["ids"]))
+    });
     registrar.method("Draft", "undo", |draft: &mut Draft| -> Dynamic {
         let undone = draft.model.undo();
         if undone.is_some() {
@@ -227,6 +239,12 @@ pub fn register(registrar: &mut Registrar) {
     registrar.method("Draft", "as_board", |draft: &mut Draft| {
         draft.board.with_draft(&draft.model)
     });
+    registrar.method("Draft", "apply", |draft: &mut Draft| {
+        draft.apply(Map::new())
+    });
+    registrar.method("Draft", "apply", |draft: &mut Draft, args: Map| {
+        draft.apply(args)
+    });
 }
 
 fn ended(stop: Stop) -> Box<EvalAltResult> {
@@ -311,8 +329,19 @@ impl Draft {
         } else if let Some(refusal) = self.model.take_refusal() {
             return Err(ended(Stop::Blocked(refusal)));
         }
-        value["customRules"] = self.board.loaded().custom_rules().into();
+        if value["violations"].is_array() {
+            value["customRules"] = self.board.loaded().custom_rules().into();
+        }
         dynamic(&name, value)
+    }
+
+    fn unroute(
+        &mut self,
+        what: impl FnOnce(&Board) -> anyhow::Result<Selection>,
+    ) -> Fallible<Dynamic> {
+        self.change("unroute", |draft| {
+            Ok(draft.model.unroute(what(&draft.board)?.pick()?)?)
+        })
     }
 
     fn attempt(
@@ -448,5 +477,17 @@ impl Draft {
             )
         };
         draw().map_err(|err| thrown("Draft.picture", format!("{err:#}")))
+    }
+
+    /// Move the draft into KiCad and end it there.
+    fn apply(&mut self, args: Map) -> Fallible<Dynamic> {
+        let value = self
+            .board
+            .apply(&self.model, args)
+            .map_err(|err| thrown("Draft.apply", format!("{err:#}")))?;
+        if value["applied"] == true {
+            self.verified = Some(value["confirmed"] == true);
+        }
+        dynamic("Draft.apply", value)
     }
 }

@@ -8,7 +8,8 @@ Dependencies point inward: `cli` → adapters → `application` → `domain`. Pu
 
 - `crates/domain` is the pure model and the file formats: types, rules, and parsers/writers that work on strings and values. No I/O: no filesystem, process, network, or clock.
 - `crates/application` holds the use cases and the ports (traits in `ports/`) they call. It depends only on `domain` and takes adapters as `&dyn Trait`.
-- `crates/kicad`, `crates/suppliers`, and `crates/render` are adapters. They implement the ports with KiCad files and `kicad-cli`, supplier HTTP APIs, and image/PDF output.
+- `crates/kicad`, `crates/kicad-api`, `crates/suppliers`, and `crates/render` are adapters. They implement the ports with KiCad files and `kicad-cli`, the API of a running KiCad, supplier HTTP APIs, and image/PDF output.
+- `crates/kicad-api` never opens a `.kicad_*` file, and `crates/kicad` never opens a socket.
 - `crates/cli` is the composition root. It parses flags and MCP arguments, wires adapters into use cases, and prints the result. One function per command serves both the CLI and the MCP tool.
 
 `pcbcraft.yaml` parsing lives in `application/src/config.rs`: it is application configuration, not domain model. New configuration code belongs in `application`.

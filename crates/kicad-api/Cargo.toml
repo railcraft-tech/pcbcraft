@@ -1,0 +1,17 @@
+[package]
+name = "pcbcraft-kicad-api"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+description = "Client for the API of a running KiCad"
+build = "build.rs"
+
+[dependencies]
+pcbcraft-application = { path = "../application" }
+anyhow = "1"
+base64 = "0.22"
+protobuf = "=3.7.2"
+
+[build-dependencies]
+protobuf-codegen = "=3.7.2"

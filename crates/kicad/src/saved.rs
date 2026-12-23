@@ -21,12 +21,15 @@ impl SavedFile {
         Self {
             path: path.to_path_buf(),
             saved: fs::metadata(path).and_then(|meta| meta.modified()).ok(),
-            open: path.file_name().is_some_and(|name| {
-                path.with_file_name(format!("~{}.lck", name.to_string_lossy()))
-                    .exists()
-            }),
+            open: lock_file(path).is_some_and(|lock| lock.exists()),
         }
     }
+}
+
+/// The file that an editor puts beside one that it has open.
+pub fn lock_file(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_string_lossy();
+    Some(path.with_file_name(format!("~{name}.lck")))
 }
 
 /// Whether KiCad has the board or its project open.

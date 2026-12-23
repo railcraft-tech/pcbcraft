@@ -70,6 +70,11 @@ enum Command {
         #[command(subcommand)]
         kind: commands::geometry::GeometryKind,
     },
+    /// The board that is open in a running KiCad.
+    Kicad {
+        #[command(subcommand)]
+        kind: KicadKind,
+    },
     /// Rhai scripts over the same commands.
     Script {
         #[command(subcommand)]
@@ -82,6 +87,19 @@ enum Command {
     },
     /// Serve the same commands over MCP on standard input and output.
     Mcp,
+}
+
+#[derive(Subcommand)]
+enum KicadKind {
+    /// Which KiCad runs, and whether the board and the schematic are ready for
+    /// changes.
+    Status(commands::kicad::StatusArgs),
+    /// Move a finished draft into the open board, check it there, and save.
+    Apply(commands::kicad::ApplyArgs),
+    /// Let KiCad check a finished draft of the schematic, and save its sheets.
+    SchematicApply(commands::kicad::SchematicApplyArgs),
+    /// Save or take back a change that waits for a decision.
+    Resolve(commands::kicad::ResolveArgs),
 }
 
 #[derive(Subcommand)]
@@ -336,6 +354,12 @@ fn run() -> Result<()> {
             NetKind::Dump => emit(commands::net::dump(&cwd, &args.dump)),
         },
         Command::Geometry { kind } => emit(commands::geometry::run(&cwd, kind)),
+        Command::Kicad { kind } => match kind {
+            KicadKind::Status(args) => emit(commands::kicad::status(&cwd, &args)),
+            KicadKind::Apply(args) => emit(commands::kicad::apply(&cwd, &args)),
+            KicadKind::SchematicApply(args) => emit(commands::kicad::schematic_apply(&cwd, &args)),
+            KicadKind::Resolve(args) => emit(commands::kicad::resolve(&cwd, &args)),
+        },
         Command::Script { kind } => match kind {
             ScriptKind::Run(mut args) => {
                 if args.file.as_deref() == Some(std::path::Path::new("-")) {

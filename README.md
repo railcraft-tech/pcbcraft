@@ -25,6 +25,8 @@ Connecting with GitHub Actions you can monitor components availability more freq
 - Distance between two parts with their surroundings - `pcbcraft geometry get-distance-between R1 R2` reports the edge-to-edge gap, the centre-to-centre distance, and every object within a radius of either part, grouped by board side
 - Exporting to JLCPCB with correcting positions and rotations in CPL file (KiCad by default exports positions that are wrongly interpreted by JLCPCB and needs to be corrected). Partially the positions are corrected automatically, the rest you can adjust with a YAML file
 - Integrated MCP
+- Changing a board: a script plans tracks, vias, and moved parts and checks them in milliseconds, and `pcbcraft kicad apply` moves the finished change into the KiCad that has the board open, which confirms it with its DRC
+- Drawing schematics: a script says which parts there are and what is connected, `pcbcraft` draws readable sheets, and `pcbcraft kicad schematic-apply` saves them after KiCad has checked a copy
 - JLCPCB DFM check made locally as part of a unit test to better prepare board for the order
 - `pcbcraft board setup` raises KiCad design rules to JLCPCB, PCBWay, or a custom JSON profile before fabrication
 - `pcbcraft board rules --net NAME` prints the rules that hold for one net, and the class each comes from
@@ -63,6 +65,11 @@ pcbcraft board setup show
 pcbcraft board net-classes list
 pcbcraft board net-classes add Power --track-width 0.5mm --clearance 0.2 --pattern "VBUS*"
 pcbcraft board net-classes remove Power
+pcbcraft script run plan.rhai
+pcbcraft kicad status
+pcbcraft kicad apply changes.json
+pcbcraft kicad schematic-apply changes.json
+pcbcraft kicad resolve take_back
 pcbcraft skills install cursor
 pcbcraft skills install claude --global
 pcbcraft mcp

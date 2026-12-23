@@ -4,11 +4,13 @@ mod geometry_png;
 mod overlay;
 mod pdf;
 mod svg_page;
+mod svg_png;
 mod text;
 
 pub use geometry_png::{geometry_png, MAX_SIDE, PICTURE_MARGIN_MM};
 pub use overlay::{overlay_png, paint_marks, pixel_frame, shrink_png};
 pub use pdf::PdfRenderer;
+pub use svg_png::svg_png;
 
 /// Width and height from a PNG header.
 pub fn png_size(bytes: &[u8]) -> anyhow::Result<(u32, u32)> {

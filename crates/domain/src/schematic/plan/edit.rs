@@ -1,0 +1,640 @@
+//! Parts, groups, and sheets of a plan.
+
+use std::sync::Arc;
+
+use super::super::drawn::{drawn, Owner};
+use super::super::font::{Align, Style};
+use super::super::place::{units, Turn};
+use super::super::rules::{clash, Tie, TEXT_GAP};
+use super::super::{paper_names, paper_size, Area, LibSymbol, Note, Page, Placed, Use};
+use super::*;
+
+/// A symbol that is going to be placed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewSymbol {
+    pub lib: Arc<LibSymbol>,
+    /// `R7`, or `R?` for the next number.
+    pub reference: String,
+    pub at: Spot,
+    pub turn: Turn,
+    pub unit: u32,
+    /// Value, footprint, and the rest, by their names.
+    pub fields: Vec<(String, String)>,
+    pub dnp: bool,
+}
+
+/// Where a part goes. What is left out stays as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Moving {
+    pub at: Option<Spot>,
+    pub turn: Option<Turn>,
+    pub place: Option<Place>,
+}
+
+/// Something that a part stands too near to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Crowd {
+    /// `U1`, `a line`.
+    pub what: String,
+    pub gap: i64,
+    pub needed: i64,
+}
+
+/// A symbol that was taken off its sheet.
+pub(super) struct Lifted {
+    /// Where it was among the symbols.
+    pub index: usize,
+    pub symbol: Symbol,
+    /// The symbols that said at one of its pins that power comes in there. They
+    /// went with the lines.
+    pub flags: Vec<(usize, Symbol)>,
+}
+
+impl Plan {
+    /// A new sheet below a page. `at` is the corner of its box. Returns its page.
+    pub fn add_sheet(
+        &mut self,
+        above: usize,
+        name: &str,
+        file: &str,
+        title: &str,
+        at: Option<Spot>,
+    ) -> Fallible<usize> {
+        let parent = &self.schematic.pages[above];
+        if self.pages_of(parent.sheet).nth(1).is_some() {
+            refuse!(
+                "{} is shown on several pages, so it gets no new sheets",
+                self.schematic.sheets[parent.sheet].file
+            )
+        }
+        if name.is_empty() || name.contains('/') {
+            refuse!("'{name}' is not a name for a sheet")
+        }
+        let page_name = format!("{}{name}/", parent.name);
+        let mut pages = self.schematic.pages.iter();
+        if pages.any(|page| page.name.eq_ignore_ascii_case(&page_name)) {
+            refuse!("there is a sheet {page_name} already")
+        }
+        let mut sheets = self.schematic.sheets.iter();
+        if sheets.any(|sheet| sheet.file.eq_ignore_ascii_case(file)) {
+            refuse!("{file} is the file of another sheet. Give this one another file")
+        }
+        let path = parent.path.clone();
+        let numbers = self.schematic.pages.iter();
+        let numbers = numbers.filter_map(|page| page.number.parse::<u32>().ok());
+        let number = numbers.max().unwrap_or(self.schematic.pages.len() as u32) + 1;
+        let id = self.new_id("sheet");
+        let sheet = Sheet {
+            file: file.to_string(),
+            id: self.new_id("file"),
+            title: title.to_string(),
+            ..Sheet::default()
+        };
+        self.schematic.sheets.push(sheet);
+        self.schematic.pages.push(Page {
+            path: format!("{path}/{id}"),
+            name: page_name,
+            number: number.to_string(),
+            sheet: self.schematic.sheets.len() - 1,
+            parent: Some((above, id)),
+        });
+        let page = self.schematic.pages.len() - 1;
+        self.boxes.insert(page, at);
+        Ok(page)
+    }
+
+    /// A new group on a page. `at` is the corner of its frame.
+    pub fn add_group(
+        &mut self,
+        page: usize,
+        name: &str,
+        title: &str,
+        at: Option<Spot>,
+    ) -> Fallible<usize> {
+        if self.groups.iter().any(|group| group.name == name) {
+            refuse!("there is a group '{name}' already")
+        }
+        if name.trim().is_empty() {
+            refuse!("a group needs a name")
+        }
+        self.groups.push(PlannedGroup {
+            name: name.to_string(),
+            title: title.to_string(),
+            page: self.first_page(self.schematic.pages[page].sheet),
+            at,
+            content: Sheet::default(),
+            framed: None,
+        });
+        Ok(self.groups.len() - 1)
+    }
+
+    /// Gives a sheet a paper such as `A3` or `A4 portrait`. A new sheet otherwise
+    /// gets the smallest one that has room.
+    pub fn set_paper(&mut self, page: usize, paper: &str) -> Fallible<()> {
+        let name = paper.strip_suffix(" portrait");
+        let Some(size) = paper_size(name.unwrap_or(paper), name.is_some()) else {
+            refuse!("{}", unknown("paper", paper, &paper_names()))
+        };
+        let sheet = self.schematic.pages[page].sheet;
+        self.schematic.sheets[sheet].paper = size;
+        self.papers.insert(sheet);
+        Ok(())
+    }
+
+    /// Gives a sheet the title in its title block.
+    pub fn set_title(&mut self, page: usize, title: &str) {
+        let sheet = self.schematic.pages[page].sheet;
+        self.schematic.sheets[sheet].title = title.to_string();
+    }
+
+    /// Says in one line what a sheet is for, below its box.
+    pub fn describe(&mut self, page: usize, text: &str) -> Fallible<()> {
+        const LONGEST: usize = 60;
+        if text.contains('\n') || text.chars().count() > LONGEST {
+            refuse!("the description of a sheet is one line of at most {LONGEST} characters")
+        }
+        if self.boxes.contains_key(&page) {
+            self.descriptions.insert(page, text.to_string());
+        } else {
+            let (_, place, index) = self.box_of(page)?;
+            self.content_mut(place).boxes[index].describe(text);
+        }
+        Ok(())
+    }
+
+    /// Where the box of a sheet is: its id, what it stands on, and its place in the
+    /// list there.
+    fn box_of(&self, page: usize) -> Fallible<(String, Place, usize)> {
+        let Some((above, id)) = self.schematic.pages[page].parent.clone() else {
+            refuse!("the main sheet has no box")
+        };
+        let sheet = Place::Sheet(self.schematic.pages[above].sheet);
+        let groups = (0..self.groups.len()).map(Place::Group);
+        let find = |place: Place| {
+            let mut boxes = self.content(place).boxes.iter();
+            Some((place, boxes.position(|own| own.id == id)?))
+        };
+        let Some((place, index)) = groups.chain([sheet]).find_map(find) else {
+            refuse!("the box of {} is gone", self.schematic.pages[page].name)
+        };
+        Ok((id, place, index))
+    }
+
+    /// Puts the corner of the box of a sheet somewhere else. Its connections are
+    /// kept and drawn anew.
+    pub fn move_box(&mut self, page: usize, at: Spot) -> Fallible<()> {
+        if let Some(own) = self.boxes.get_mut(&page) {
+            *own = Some(at);
+            return Ok(());
+        }
+        let (id, from, index) = self.box_of(page)?;
+        let above = self.schematic.pages[page].parent.as_ref();
+        let above = above.map_or(0, |(above, _)| *above);
+        let sheet = Place::Sheet(self.schematic.pages[above].sheet);
+        let path = self.path(self.first_page(self.sheet_of(from))).to_string();
+        let content = self.content_mut(from);
+        let mut own = content.boxes.remove(index);
+        let ports = own.pins.iter();
+        let supplies = ports.flat_map(|port| content.cut(port.at, &path).supplies);
+        let supplies: Vec<Symbol> = supplies.collect();
+        own.shift((at - own.area.min).on_grid());
+        // One in a group stays there, unless it goes into the frame of another.
+        let place = match self.place_at(sheet, at) {
+            Place::Group(group) => Place::Group(group),
+            Place::Sheet(_) => from,
+        };
+        self.content_mut(place).boxes.push(own);
+        for supply in supplies {
+            self.forget(&supply.id);
+        }
+        for net in &mut self.nets {
+            net.is_touched |= net.ends.iter().any(|end| end.owner == id);
+        }
+        Ok(())
+    }
+
+    /// Puts the corner of the frame of a group somewhere else. What is in the
+    /// group goes with it.
+    pub fn move_group(&mut self, group: usize, at: Spot) {
+        self.groups[group].at = Some(at);
+    }
+
+    /// The reference with the next number, `R8` for `R?`.
+    fn numbered(&self, reference: &str, taken: &[String]) -> String {
+        let Some(prefix) = reference.strip_suffix('?') else {
+            return reference.to_string();
+        };
+        let own = self
+            .symbols()
+            .map(|found| found.symbol.reference(self.path(found.page)));
+        let own = own.chain(taken.iter().map(String::as_str));
+        let numbers = own.filter_map(|name| name.strip_prefix(prefix)?.parse::<u32>().ok());
+        format!("{prefix}{}", numbers.max().unwrap_or(0) + 1)
+    }
+
+    /// Places a symbol. When it is too near to something and `force` is not set,
+    /// it is not placed, and the answer is what is in the way.
+    pub fn place(
+        &mut self,
+        new: NewSymbol,
+        place: Place,
+        force: bool,
+    ) -> Fallible<Result<String, Vec<Crowd>>> {
+        let reference = self.numbered(&new.reference, &[]);
+        let (prefix, number) = split_reference(&reference);
+        if number.is_none() || prefix.is_empty() || prefix.contains([' ', '.']) {
+            refuse!(
+                "'{}' is not a reference. Write R7, or R? for the next number",
+                new.reference
+            )
+        }
+        let units = new.lib.units();
+        if new.unit == 0 || new.unit > units {
+            refuse!("{} has the units 1 to {units}", new.lib.id)
+        }
+        for other in self.part(&reference).unwrap_or_default() {
+            let unit = other.symbol.unit_on(self.path(other.page));
+            if other.symbol.lib_id != new.lib.id || unit == new.unit {
+                refuse!(
+                    "there is a {reference} already, {} on {}",
+                    other.symbol.lib_id,
+                    self.schematic.pages[other.page].name
+                )
+            }
+        }
+        let mut uses: Vec<Use> = Vec::new();
+        let mut taken = vec![reference.clone()];
+        for page in self.pages_of(self.sheet_of(place)) {
+            let own = if uses.is_empty() {
+                reference.clone()
+            } else {
+                self.numbered(&format!("{prefix}?"), &taken)
+            };
+            taken.push(own.clone());
+            uses.push(Use {
+                path: self.path(page).to_string(),
+                reference: own,
+                unit: new.unit,
+            });
+        }
+        let id = self.new_id("part");
+        let mut symbol = Symbol {
+            uses,
+            dnp: new.dnp,
+            ..Symbol::new(id.clone(), new.lib, new.at, new.turn, new.unit)
+        };
+        symbol.set("Reference", &reference);
+        for (name, value) in &new.fields {
+            symbol.set(name, value);
+        }
+        self.check_pins(&symbol, place)?;
+        let crowd = self.crowd(&symbol, place);
+        if !crowd.is_empty() && !force {
+            return Ok(Err(crowd));
+        }
+        for page in self.pages_of(self.sheet_of(place)).collect::<Vec<_>>() {
+            for (pins, name) in inner_nets(&symbol, self.path(page)) {
+                let ends = pins.iter().map(|pin| End::of(page, &id, *pin));
+                let net = self.add_net(PlannedNet {
+                    ends: ends.collect(),
+                    ..PlannedNet::default()
+                });
+                if let Some(name) = name {
+                    self.nets[net].global = Some((escaped(&name), GlobalSign::of(&symbol)));
+                    let mut others = self.nets[..net].iter();
+                    if let Some(known) = others.position(|net| net.is_called(&escaped(&name))) {
+                        let ends: Vec<End> = self.nets[net].ends.iter().cloned().collect();
+                        self.join(&ends, Some(known));
+                    }
+                }
+            }
+        }
+        self.fresh.insert(id.clone());
+        self.content_mut(place).symbols.push(symbol);
+        Ok(Ok(id))
+    }
+
+    /// A pin that lies on something else would be connected to it.
+    fn check_pins(&self, symbol: &Symbol, place: Place) -> Fallible<()> {
+        let path = self.path(self.first_page(self.sheet_of(place)));
+        let own = symbol.reference(path);
+        // The places in the old groups of a sheet are those of the sheet.
+        let groups = self.old_groups(place);
+        let groups = groups.map(|(group, _)| &group.content);
+        let contents: Vec<&Sheet> = std::iter::once(self.content(place)).chain(groups).collect();
+        for pin in symbol.pins_of(symbol.unit_on(path)) {
+            let number = &pin.pin.number;
+            let others = contents.iter().flat_map(|content| &content.symbols);
+            for other in others.filter(|other| other.id != symbol.id) {
+                let mut pins = other.pins_of(other.unit_on(path));
+                if let Some(hit) = pins.find(|other| other.at == pin.at) {
+                    refuse!(
+                        "pin {number} of {own} would lie on pin {} of {}. Leave room for a line between them",
+                        hit.pin.number,
+                        other.reference(path)
+                    )
+                }
+            }
+            let is_on = |content: &&Sheet| {
+                let mut wires = content.wires.iter();
+                let mut labels = content.labels.iter();
+                let mut ports = content.boxes.iter().flat_map(|own| &own.pins);
+                wires.any(|wire| {
+                    Area::between(wire.ends[0], wire.ends[1]).touches(pin.at)
+                        && (wire.ends.contains(&pin.at) || wire.passes(pin.at))
+                }) || labels.any(|label| label.at == pin.at)
+                    || ports.any(|port| port.at == pin.at)
+            };
+            if contents.iter().any(is_on) {
+                refuse!("pin {number} of {own} would lie on a line. Place it beside the line, and connect it")
+            }
+        }
+        Ok(())
+    }
+
+    /// The groups that are on a sheet already, with their frames. A group has
+    /// none in it.
+    fn old_groups(&self, place: Place) -> impl Iterator<Item = (&PlannedGroup, Area)> {
+        let groups = self
+            .groups
+            .iter()
+            .filter(move |group| place == Place::Sheet(self.schematic.pages[group.page].sheet));
+        groups.filter_map(|group| Some((group, group.framed.as_ref()?.frame.area)))
+    }
+
+    /// What a symbol would stand too near to.
+    fn crowd(&self, symbol: &Symbol, place: Place) -> Vec<Crowd> {
+        let content = self.content(place);
+        let path = self.path(self.first_page(self.sheet_of(place)));
+        let own = symbol.drawn_body(usize::MAX, path);
+        let is_own = |index: usize| content.symbols[index].id == symbol.id;
+        let is_free = |index: usize| self.fresh.contains(&content.symbols[index].id);
+        let mut found = Vec::new();
+        for thing in drawn(content, path) {
+            let counts = match thing.owner {
+                Owner::Symbol(index) => !is_own(index),
+                // Texts of new parts give way.
+                Owner::Field(index, _) => !is_own(index) && !is_free(index),
+                _ => true,
+            };
+            if let Some(flaw) = counts.then(|| clash(&own, &thing, Tie::None)).flatten() {
+                found.push(Crowd {
+                    what: content.name_of(thing.owner, path),
+                    gap: flaw.gap,
+                    needed: flaw.needed,
+                });
+            }
+        }
+        let areas = own.parts.iter().map(|(_, area)| *area);
+        let area = areas.reduce(Area::with);
+        for (group, frame) in self.old_groups(place) {
+            if let Some(area) = area.filter(|area| area.gap(frame) < TEXT_GAP) {
+                found.push(Crowd {
+                    what: format!("the group {}", group.name),
+                    gap: area.gap(frame),
+                    needed: TEXT_GAP,
+                });
+            }
+        }
+        found
+    }
+
+    /// The one symbol that a reference and a unit mean.
+    pub fn unit(&self, reference: &str, unit: Option<u32>) -> Fallible<Found<'_>> {
+        let found = self.part(reference)?;
+        let unit_of = |found: &Found| found.symbol.unit_on(self.path(found.page));
+        let mut own = found
+            .iter()
+            .filter(|found| unit.is_none_or(|unit| unit_of(found) == unit));
+        match (own.next(), own.next()) {
+            (Some(one), None) => Ok(*one),
+            (None, _) => refuse!("unit {} of {reference} is not placed", unit.unwrap_or(1)),
+            _ => {
+                let units: Vec<String> = found
+                    .iter()
+                    .map(|found| unit_of(found).to_string())
+                    .collect();
+                refuse!(
+                    "{reference} has several units: {}. Say which with unit",
+                    units.join(", ")
+                )
+            }
+        }
+    }
+
+    /// Moves a part. Its connections are kept and drawn anew.
+    pub fn move_part(
+        &mut self,
+        reference: &str,
+        unit: Option<u32>,
+        to: Moving,
+        force: bool,
+    ) -> Fallible<Result<String, Vec<Crowd>>> {
+        let found = self.unit(reference, unit)?;
+        let (from, page) = (found.place, found.page);
+        let place = to.place.unwrap_or(from);
+        let (old, new) = (self.sheet_of(from), self.sheet_of(place));
+        for sheet in [old, new] {
+            if old != new && self.pages_of(sheet).nth(1).is_some() {
+                refuse!(
+                    "{} is shown on several pages, so parts cannot go to or from it",
+                    self.schematic.sheets[sheet].file
+                )
+            }
+        }
+        let at = to.at.unwrap_or(found.symbol.at);
+        let turn = to.turn.unwrap_or(found.symbol.turn);
+        let stays_as_it_is = turn == found.symbol.turn && place == from;
+        let mut symbol = if stays_as_it_is {
+            found.symbol.moved(at - found.symbol.at)
+        } else {
+            found.symbol.turned(at, turn)
+        };
+        let id = symbol.id.clone();
+        self.check_pins(&symbol, place)?;
+        let crowd = self.crowd(&symbol, place);
+        if !crowd.is_empty() && !force {
+            return Ok(Err(crowd));
+        }
+        let new_page = self.first_page(new);
+        if old != new {
+            let path = self.path(new_page).to_string();
+            for used in &mut symbol.uses {
+                used.path.clone_from(&path);
+            }
+        }
+        let pins: Vec<usize> = (0..symbol.lib.pins.len()).collect();
+        let flags = self.lift(from, &id, &pins).map(|lifted| lifted.flags);
+        let first = self.first_page(old);
+        for (pin, flag) in flags.into_iter().flatten() {
+            self.keep_source(End::of(first, &id, pin), &flag);
+        }
+        if !stays_as_it_is {
+            self.fresh.insert(id.clone());
+        }
+        self.content_mut(place).symbols.push(symbol);
+        if old != new {
+            self.change_page(&id, page, new_page);
+        }
+        for net in &mut self.nets {
+            net.is_touched |= net.ends.iter().any(|end| end.owner == id);
+        }
+        Ok(Ok(id))
+    }
+
+    /// Takes a symbol off its sheet, and the lines at these pins with it.
+    pub(super) fn lift(&mut self, place: Place, id: &str, pins: &[usize]) -> Option<Lifted> {
+        let path = self.path(self.first_page(self.sheet_of(place))).to_string();
+        let content = self.content_mut(place);
+        let index = content.symbols.iter().position(|own| own.id == id)?;
+        let symbol = content.symbols.remove(index);
+        let unit = symbol.unit_on(&path);
+        let mut supplies = Vec::new();
+        for index in pins {
+            let pin = &symbol.lib.pins[*index];
+            if pin.portion.is_in(unit, symbol.style) {
+                let cut = content.cut(symbol.place(pin.at), &path).supplies;
+                supplies.extend(cut.into_iter().map(|supply| (*index, supply)));
+            }
+        }
+        let index = index.min(content.symbols.len());
+        for (_, supply) in &supplies {
+            self.forget(&supply.id);
+        }
+        let is_flag = |supply: &Symbol| {
+            let mut pins = supply.lib.pins.iter();
+            pins.any(|pin| pin.kind == PinKind::PowerOut)
+        };
+        supplies.retain(|(_, supply)| is_flag(supply));
+        Some(Lifted {
+            index,
+            symbol,
+            flags: supplies,
+        })
+    }
+
+    /// Takes the pins of a symbol that is gone off their nets.
+    fn forget(&mut self, id: &str) {
+        let own = |end: &End| end.owner == id;
+        for net in &mut self.nets {
+            let count = net.ends.len();
+            net.ends.retain(|end| !own(end));
+            net.is_touched |= net.ends.len() != count;
+        }
+        self.net_of.retain(|end, _| !own(end));
+        self.open.retain(|end| !own(end));
+        self.sources.retain(|end| !own(end));
+        self.fresh.remove(id);
+    }
+
+    /// Tells the nets that a symbol is on another page now.
+    fn change_page(&mut self, id: &str, from: usize, to: usize) {
+        let own = |end: &End| end.owner == id && end.page == from;
+        let there = |end: &End| End {
+            page: to,
+            ..end.clone()
+        };
+        let nets = self.nets.iter_mut();
+        for net in nets.filter(|net| net.ends.iter().any(own)) {
+            net.ends = net
+                .ends
+                .iter()
+                .map(|end| if own(end) { there(end) } else { end.clone() })
+                .collect();
+        }
+        for ends in [&mut self.open, &mut self.sources] {
+            let moved: Vec<End> = ends.iter().filter(|end| own(end)).cloned().collect();
+            for end in moved {
+                ends.remove(&end);
+                ends.insert(there(&end));
+            }
+        }
+        let moved: Vec<(End, usize)> = self.net_of.extract_if(|end, _| own(end)).collect();
+        self.net_of
+            .extend(moved.into_iter().map(|(end, net)| (there(&end), net)));
+    }
+
+    /// Takes a part away, with the lines that then lead nowhere.
+    pub fn remove_part(&mut self, reference: &str, unit: Option<u32>) -> Fallible<()> {
+        let found = self.unit(reference, unit)?;
+        let (place, id) = (found.place, found.symbol.id.clone());
+        let pins: Vec<usize> = (0..found.symbol.lib.pins.len()).collect();
+        self.lift(place, &id, &pins);
+        self.forget(&id);
+        Ok(())
+    }
+
+    /// Changes fields of a part, on all of its units.
+    pub fn set_fields(&mut self, reference: &str, fields: &[(String, String)]) -> Fallible<()> {
+        self.change(reference, |symbol| {
+            for (name, value) in fields {
+                symbol.set(name, value);
+            }
+        })
+    }
+
+    /// Changes whether a part is fitted, all of its units.
+    pub fn set_fitted(&mut self, reference: &str, is_fitted: bool) -> Fallible<()> {
+        self.change(reference, |symbol| symbol.dnp = !is_fitted)
+    }
+
+    fn change(&mut self, reference: &str, change: impl Fn(&mut Symbol)) -> Fallible<()> {
+        let found = self.part(reference)?;
+        let ids: Vec<(Place, String)> = found
+            .iter()
+            .map(|found| (found.place, found.symbol.id.clone()))
+            .collect();
+        for (place, id) in ids {
+            let mut symbols = self.content_mut(place).symbols.iter_mut();
+            if let Some(symbol) = symbols.find(|symbol| symbol.id == id) {
+                change(symbol);
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes a text for the reader. Its first line starts at `at`.
+    pub fn write(&mut self, text: &str, at: Spot, size: f64, place: Place) -> String {
+        let style = Style {
+            size: units(size),
+            ..Style::aligned(Align::Start, Align::Centre)
+        };
+        let id = self.new_id("text");
+        let note = Note::text(id.clone(), text, at, style);
+        self.content_mut(place).notes.push(note);
+        id
+    }
+}
+
+impl GlobalSign {
+    /// What stands for the net that a symbol names.
+    fn of(symbol: &Symbol) -> Self {
+        Self::supply(symbol).unwrap_or(Self::Label(LabelShape::Passive))
+    }
+}
+
+/// The pins of a symbol that are connected by themselves, and the name of the
+/// net that they join without a line.
+pub(super) fn inner_nets(symbol: &Symbol, path: &str) -> Vec<(Vec<usize>, Option<String>)> {
+    let alone = Schematic {
+        sheets: vec![Sheet {
+            symbols: vec![symbol.clone()],
+            ..Sheet::default()
+        }],
+        pages: vec![Page {
+            path: path.to_string(),
+            name: "/".to_string(),
+            number: String::new(),
+            sheet: 0,
+            parent: None,
+        }],
+        aliases: Vec::new(),
+    };
+    let nets = Nets::of(&alone);
+    let own = nets.nets.iter().enumerate().map(|(index, net)| {
+        let pins = nets.pins(index).map(|(_, _, pin)| pin);
+        let name = net.naming.is_global().then(|| net.name.clone());
+        (pins.collect(), name)
+    });
+    own.collect()
+}

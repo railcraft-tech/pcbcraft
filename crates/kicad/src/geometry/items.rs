@@ -8,8 +8,9 @@ use anyhow::{Context, Result};
 use pcbcraft_application::geometry::BoardItem;
 
 use super::{copper_layers, listed_copper, net_of, net_table};
+use crate::board_text::board_sexp;
 use crate::memo::Memo;
-use crate::net::{atom_at, children, head, parse_sexp, SExpr};
+use crate::net::{atom_at, children, head, SExpr};
 use crate::sexp_util::{child_atom, layer_tokens, property};
 
 /// [`board_items`] of a file, shared while it is unchanged.
@@ -24,7 +25,7 @@ pub fn load_board_items(board: &Path) -> Result<Arc<HashMap<String, BoardItem>>>
 
 /// Pads, tracks, vias, and zones of a board, by uuid.
 pub fn board_items(text: &str) -> Result<HashMap<String, BoardItem>> {
-    let expr = parse_sexp(text).context("board s-expression")?;
+    let expr = board_sexp(text)?;
     let copper = copper_layers(&expr);
     let nets = net_table(&expr);
     let mut items = HashMap::new();

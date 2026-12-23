@@ -1,6 +1,7 @@
 //! Messages for a name that matches nothing: a net, a footprint reference, a
 //! layer, a test. The message names what was asked for and the closest names
-//! that exist, so the caller can retry without listing everything first.
+//! that exist, so the caller can retry without listing everything first. Also the
+//! order that people expect of names.
 
 /// Names suggested at most.
 const SHOWN: usize = 8;
@@ -47,6 +48,22 @@ pub fn closest<'a>(wanted: &str, names: &[&'a str]) -> Vec<&'a str> {
         .map(|(_, name)| name)
         .take(SHOWN)
         .collect()
+}
+
+/// Sorts names by the numbers in them: `R2` before `R10`, and `U1.2` before
+/// `U1.10`.
+pub fn natural(name: &str) -> Vec<(String, u64)> {
+    let mut parts = Vec::new();
+    let mut rest = name;
+    while !rest.is_empty() {
+        let is_digit = |letter: char| letter.is_ascii_digit();
+        let (word, after) = rest.split_at(rest.find(is_digit).unwrap_or(rest.len()));
+        let end = after.find(|letter| !is_digit(letter));
+        let (number, after) = after.split_at(end.unwrap_or(after.len()));
+        parts.push((word.to_string(), number.parse().unwrap_or(0)));
+        rest = after;
+    }
+    parts
 }
 
 /// Lower case, without the hierarchical sheet path KiCad puts before a local
@@ -134,6 +151,16 @@ mod tests {
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         assert!(unknown("footprint", "U7", &many).starts_with("no footprint 'U7'; 20 exist"));
         assert_eq!(unknown("test", "x", &[]), "no test 'x', and there are none");
+    }
+
+    #[test]
+    fn names_sort_by_the_numbers_in_them() {
+        let mut names = ["U1.10", "R10", "U1.2", "R2", "U1.GND", "GND", "R2A"];
+        names.sort_by_key(|name| natural(name));
+        assert_eq!(
+            names,
+            ["GND", "R2", "R2A", "R10", "U1.2", "U1.10", "U1.GND"]
+        );
     }
 
     #[test]

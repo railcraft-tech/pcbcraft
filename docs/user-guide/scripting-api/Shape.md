@@ -38,6 +38,20 @@ The pad number as text, or `()`.
 
 The net name, or `()`.
 
+### .id
+
+KiCad's id of a track or via, or `()`. All shapes of a via have the same one. [`d.unroute(#{ ids: [...] })`](Draft.md#unroutewhat) takes away exactly these tracks and vias. What a draft adds has no id.
+
+### .ends
+
+Where the centreline of a track starts and ends, as two [`Point`](Point.md)s, or `()`.
+
+```rhai
+for track in board().shapes(#{ source: "track", net: "SIG" }) {
+    print(`${track.id} on ${track.layer} from ${track.ends[0]} to ${track.ends[1]}`);
+}
+```
+
 ### .width
 
 The width of a track in millimetres, or `()`.

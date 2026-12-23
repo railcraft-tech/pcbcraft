@@ -1,17 +1,15 @@
 //! The stackup and the zones without copper of a `.kicad_pcb` file.
 
-use anyhow::{bail, Context, Result};
+use anyhow::Result;
 use pcbcraft_domain::geometry::{BoardFacts, Dielectric, EmptyZone};
 
 use super::{copper_layers, net_of, net_table, zones::zone_layers};
-use crate::net::{atom_at, children, head, parse_sexp, SExpr};
+use crate::board_text::board_sexp;
+use crate::net::{atom_at, children, head, SExpr};
 use crate::sexp_util::{child, number_at};
 
 pub fn parse_facts(text: &str) -> Result<BoardFacts> {
-    let expr = parse_sexp(text).context("board s-expression")?;
-    if head(&expr) != Some("kicad_pcb") {
-        bail!("expected a kicad_pcb file");
-    }
+    let expr = board_sexp(text)?;
     let nets = net_table(&expr);
     let copper = copper_layers(&expr);
     let empty_zones = children(&expr)

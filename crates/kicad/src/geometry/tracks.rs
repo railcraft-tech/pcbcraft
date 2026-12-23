@@ -1,16 +1,71 @@
 //! Track segments, arc tracks, and vias.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::geometry::{
-    stadium, ClearanceClass, Outline, PieceKind, Shape, Source, TrackPiece, ViaAt,
+    stadium, ClearanceClass, CopperItem, Hold, Outline, PieceKind, Shape, Source, TrackPiece, ViaAt,
 };
 
 use super::outline::arc_copper;
 use super::{copper_span, make_shape, net_of};
-use crate::net::SExpr;
-use crate::sexp_util::{child_atom, child_number, layer_tokens, xy_child};
+use crate::net::{atom_at, children, head, SExpr};
+use crate::sexp_util::{
+    child, child_atom, child_number, is_locked, item_id, layer_tokens, xy_child,
+};
+
+/// What keeps an item in its place although it is not locked, by its id.
+pub(super) fn holds(board: &SExpr) -> HashMap<&str, Hold> {
+    let mut holds = HashMap::new();
+    for item in children(board) {
+        let hold = match head(item) {
+            Some("group") => Hold::Grouped,
+            Some("generated") => Hold::Tuned,
+            _ => continue,
+        };
+        let members = child(item, "members").into_iter();
+        let ids = members.flat_map(|list| (1..).map_while(|index| atom_at(list, index)));
+        for id in ids {
+            // A group can hold the pattern, which then holds its own tracks.
+            let known = holds.entry(id).or_insert(hold);
+            if hold == Hold::Tuned {
+                *known = hold;
+            }
+        }
+    }
+    holds
+}
+
+/// A track, an arc, or a via whose shapes are at `shapes`. `None` for
+/// everything else, and for one without an id.
+pub(super) fn copper_item(
+    expr: &SExpr,
+    shapes: Range<usize>,
+    holds: &HashMap<&str, Hold>,
+) -> Option<CopperItem> {
+    let (ends, length_mm) = match head(expr)? {
+        "segment" | "arc" => {
+            let nets = HashMap::new();
+            let piece = piece_segment(expr, &nets).filter(|_| head(expr) == Some("segment"));
+            let piece = piece.or_else(|| piece_arc(expr, &nets))?;
+            let (PieceKind::Segment { start, end } | PieceKind::Arc { start, end, .. }) =
+                piece.kind;
+            ([start, end], piece.length())
+        }
+        "via" => ([xy_child(expr, "at")?; 2], 0.0),
+        _ => return None,
+    };
+    let id = item_id(expr)?;
+    let locked = is_locked(expr).then_some(Hold::Locked);
+    (!shapes.is_empty()).then(|| CopperItem {
+        id: id.to_string(),
+        shapes,
+        ends,
+        length_mm,
+        hold: locked.or_else(|| holds.get(id).copied()),
+    })
+}
 
 pub(super) fn piece_segment(expr: &SExpr, nets: &HashMap<String, String>) -> Option<TrackPiece> {
     let start = xy_child(expr, "start")?;

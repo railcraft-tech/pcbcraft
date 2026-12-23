@@ -2,7 +2,7 @@
 
 [Scripting](../scripting.md)
 
-A script sees only the names on this page. Each one is on an allowlist in `crates/cli/src/script/api.rs`, and the engine is built from that list alone. `pcbcraft script api NAME` and the MCP tool `script_api` with `object` print the same pages, followed by the exact signatures.
+A script sees only the names on this page. Each one is on an allowlist in `crates/cli/src/script/api.rs`, and the engine is built from that list alone. `pcbcraft script api NAME` and the MCP tool `script_api` with `object` print the same pages, followed by the exact signatures. A page of the user guide that one of them links to is there as well: `script api kicad`, or the link itself, such as `script api ../kicad.md#saving-a-schematic`.
 
 ## Tools
 
@@ -12,14 +12,20 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 
 - [`board`](Board.md#board): open the project's board once. Start here for anything that asks the board more than one question.
 - [`Board`](Board.md): the open board: `parts`, `nets`, `part`, `pad`, `pads`, `shapes`, `rules`, `check`, `find_free`, `is_occupied`, `distance`, `picture`, `unrouted`, `draft`.
-- [`Draft`](Draft.md): proposed tracks, vias, and moved parts that are checked against the board and each other: `track`, `via`, `move`, `undo`, `remove`, `items`, `summary`, `picture`, `verify`, `as_board`. Whole blocks that stay or go together: `attempt`, `variants`, `reject`, `choose`, `attempts`, `report`.
+- [`Draft`](Draft.md): proposed tracks, vias, moved parts, and removed tracks that are checked against the board and each other: `track`, `via`, `move`, `unroute`, `undo`, `remove`, `items`, `summary`, `picture`, `verify`, `as_board`, `apply`. Whole blocks that stay or go together: `attempt`, `variants`, `reject`, `choose`, `attempts`, `report`.
 - [`Shape`](Shape.md): one pad, track, via, or pour from `b.shapes(...)`.
+
+## The schematic
+
+- [`schematic`](Schematic.md#schematic): open the project's schematic once, with all of its sheets.
+- [`Schematic`](Schematic.md): the open schematic: `sheets`, `parts`, `nets`, `part`, `pins`, `net`, `symbol`, `find_symbol`, `find_footprint`, `problems`, `picture`, `draft`.
+- [`SchematicDraft`](SchematicDraft.md): new sheets, groups, parts, and connections that pcbcraft draws: `sheet`, `group`, `place`, `move`, `set`, `delete`, `connect`, `net`, `power`, `source`, `disconnect`, `no_connect`, `text`, `undo`, `remove`, `items`, `summary`, `report`, `picture`, `verify`, `as_schematic`, `apply`.
 
 ## Types
 
 - [`Artifact`](Artifact.md): a file a command made, held in memory: CSV, JSON, PNG, PDF, or zip.
 - [`artifact`](Artifact.md#artifact): make an Artifact from a name and text or a Blob.
-- [`Image`](Image.md): a PNG of the board with marks drawn on it in board millimetres: lines, arrows, outlines, labels, and markers.
+- [`Image`](Image.md): a PNG of the board or of a sheet with marks drawn on it at their positions: lines, arrows, outlines, labels, and markers.
 - [`read_image`](Image.md#read_image): read a PNG as an Image without a board frame.
 
 ## The run
@@ -40,13 +46,13 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 
 These are plain maps and arrays. Rust reads them at the boundary, so their keys are listed.
 
-- [`Point`](Point.md): a board position `[x, y]` in millimetres.
+- [`Point`](Point.md): a board position `[x, y]` in millimetres, or one on a sheet in steps.
 - [`Outline`](Outline.md): a shape's area as `geometry_dump` prints it.
 - [`Mark`](Mark.md): one drawn mark as a map with a `kind`.
 - [`Style`](Style.md): how a mark is drawn: `color`, `width`, `fill`, `opacity`, `dash`, `text_size`.
-- [`Length`](Length.md): `0.2` or `"0.2mm"` is millimetres, `"3px"` is pixels.
+- [`Length`](Length.md): `0.2` or `"0.2mm"` is millimetres, `"3px"` is pixels. On a picture of a sheet, `2` is two steps.
 - [`Color`](Color.md): `#rrggbb`, `#rrggbbaa`, or a name.
-- [`ToolError`](ToolError.md): the map a failed tool or `Board` method throws: `tool`, `code`, `message`, and the report in `output`.
+- [`ToolError`](ToolError.md): the map a failed tool or method throws: `tool`, `code`, `message`, and the report in `output`.
 
 ## Language
 

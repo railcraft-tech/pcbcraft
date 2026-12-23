@@ -19,11 +19,13 @@ pub mod board;
 pub mod components;
 pub mod export;
 pub mod geometry;
+pub mod kicad;
 pub mod marks;
 pub mod mcp;
 pub mod net;
 pub mod output;
 pub mod parts;
+pub mod schematic;
 pub mod script;
 pub mod skills;
 pub mod tests_cmd;
@@ -121,6 +123,65 @@ fn registry() -> Vec<Tool> {
                 &["net"],
             ),
             run: |cwd, args: geometry::NetRulesArgs| geometry::net_rules(cwd, &args),
+        },
+        tool! {
+            name: "kicad_status",
+            description: "Whether changes can go into the board in a running KiCad now. ok true: the board is open there and has no unsaved edits. Otherwise problem says what to do, usually something the user does in KiCad. Also every running KiCad with its version and open files. Plan with the geometry tools first; they need no KiCad. schematic says the same for the sheets, which need no running KiCad: ok true means that kicad_schematic_apply can save them. The schematic editor of KiCad 10 has to be closed for that; live true means that KiCad 11 has it open and will show the change.",
+            input_schema: schema(
+                json!({
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &[],
+            ),
+            run: |cwd, args: kicad::StatusArgs| kicad::status(cwd, &args),
+        },
+        tool! {
+            name: "kicad_apply",
+            description: "Move a finished draft into the board that is open in KiCad, as the last step of a change. Plan first with a draft in script_run: a check there takes 1 to 2 ms and names what is in the way, while KiCad takes a track across a foreign pad without a word and needs seconds of DRC to notice. Sends everything as one undo step, fills the zones, compares KiCad's DRC with the one before, and saves the board when it is no worse. Otherwise on_errors decides. ok true: confirmed and saved. takenBack true: the board is as before, go back to the draft. kept true: the change is in the editor and not saved; end it with kicad_resolve. In a script, apply() of a draft does the same.",
+            input_schema: schema(
+                json!({
+                    "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All changes of the draft, exactly as its items() returns them: {kind: \"track\", net, layer, width, points}, {kind: \"via\", net, at, diameter, drill}, {kind: \"move\", ref, at, rotation, side}, and {kind: \"unroute\", ids} for old tracks and vias to remove, in board millimetres. A size left out comes from the net class, and a move keeps what is left out. Instead of ids, unroute takes net, pad (\"R1.2\"), part, or at with net and layer."},
+                    "name": {"type": "string", "description": "Name of the undo step in KiCad, for example \"SIG on F.Cu\". Made from the changes when left out."},
+                    "on_errors": {"type": "string", "enum": kicad::ON_ERRORS, "description": "When KiCad's DRC gets worse: take_back removes the change again, keep leaves it in the editor without saving. Defaults to kicad.on_errors in pcbcraft.yaml, otherwise take_back."},
+                    "force": {"type": "boolean", "description": "Send a draft that breaks pcbcraft's rules and let KiCad's DRC decide. For places that the custom rules of the project allow."},
+                    "dry_run": {"type": "boolean", "description": "Check everything up to KiCad's nets, and change nothing."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &["changes"],
+            ),
+            run: |cwd, args: kicad::ApplyArgs| kicad::apply(cwd, &args),
+        },
+        tool! {
+            name: "kicad_schematic_apply",
+            description: "Save a finished draft of the schematic, as the last step of a change. Plan first with schematic().draft() in script_run: it draws the lines, labels, and frames, refuses what overlaps, and shows pictures. KiCad checks a copy: its netlist has to be that of the draft, and its ERC no worse than before. Then the sheets are saved, all or none. Otherwise on_errors decides. ok true: confirmed and saved. takenBack true: the project is as before, go back to the draft. kept true: the change waits in a copy; end it with kicad_resolve and document schematic. The schematic editor of KiCad 10 has to be closed, and the user opens it again to see the change. That of KiCad 11 may stay open when everything in it is saved, and shows the change at once. In a script, apply() of a schematic draft does the same.",
+            input_schema: schema(
+                json!({
+                    "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All steps of the draft, exactly as its items() returns them, each with its kind: sheet, group, place, move, set, delete, connect, net, power, source, disconnect, no_connect, or text, and the arguments that the method of that name takes. Places are in steps of 1.27 mm."},
+                    "name": {"type": "string", "description": "What the change is called, for example \"USB input\". Made from the steps when left out."},
+                    "on_errors": {"type": "string", "enum": kicad::ON_ERRORS, "description": "When KiCad finds new errors or other connections than the draft: take_back drops the change, keep leaves it in a copy that can be opened in KiCad. Defaults to kicad.on_errors in pcbcraft.yaml, otherwise take_back."},
+                    "force": {"type": "boolean", "description": "Save a draft that is hard to read, with texts or parts too near to each other. Only when the user accepted that."},
+                    "dry_run": {"type": "boolean", "description": "Let KiCad check a copy, and save nothing."},
+                    "input": {"type": "string", "description": "A .kicad_pro or .kicad_sch file. Defaults to the project in cwd."}
+                }),
+                &["changes"],
+            ),
+            run: |cwd, args: kicad::SchematicApplyArgs| kicad::schematic_apply(cwd, &args),
+        },
+        tool! {
+            name: "kicad_resolve",
+            description: "End a change that kicad_apply or kicad_schematic_apply left open (kept true): save it with its errors, or take it back. Save only what the user accepted. Edits that came after it are never saved or removed. For the schematic, take_back also undoes the change that was saved last, as long as nobody saved these sheets since.",
+            input_schema: schema(
+                json!({
+                    "decision": {"type": "string", "enum": kicad::DECISIONS, "description": "save, or take_back."},
+                    "document": {"type": "string", "enum": kicad::DOCUMENTS, "description": "Which change: the one on the board, or the one of the schematic. Defaults to board."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &["decision"],
+            ),
+            run: |cwd, args: kicad::ResolveArgs| kicad::resolve(cwd, &args),
         },
         tool! {
             name: "board_setup",
@@ -558,7 +619,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "script_run",
-            description: "Run a Rhai script in cwd. Every other tool of this server is a script function with the same name that takes a map of its arguments without cwd, for example export_2d(#{symbol: \"J1\"}). File exports return an Artifact and write nothing unless output is given. emit(value) or the last expression returns data, text, or files; PNGs come back as images. Only the names script_api lists exist: call script_api first, and script_api with object for one page.",
+            description: "Run a Rhai script in cwd. Every other tool of this server is a script function with the same name that takes a map of its arguments without cwd, for example export_2d(#{symbol: \"J1\"}). File exports return an Artifact and write nothing unless output is given. emit(value) or the last expression returns data, text, or files; PNGs come back as images. Only the names script_api lists exist: call script_api first, and script_api with object for one page. To change the board or the schematic, plan a draft here, with board().draft() or schematic().draft(), and finish it with its apply() once, as the last step.",
             input_schema: schema(
                 json!({
                     "file": {"type": "string", "description": "Script file, relative to cwd. Pass one of file, source, and name."},
@@ -585,10 +646,10 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "script_api",
-            description: "Document the scripting API of script_run. Without object, the index of every name a script can use. With object, that page and its signatures; object may also be a tool name.",
+            description: "Document the scripting API of script_run. Without object, the index of every name a script can use. With object, that page and its signatures; object may also be a tool name or a page of the user guide.",
             input_schema: schema(
                 json!({
-                    "object": {"type": "string", "description": "An allowlist name such as Artifact or tools, or a tool name such as export_2d."},
+                    "object": {"type": "string", "description": "An allowlist name such as Artifact or tools, a tool name such as export_2d, or a page of the user guide such as geometry, kicad, or scripting. A link as the pages have it works too."},
                     "format": format_property(SCRIPT_API_FORMATS, "human prints the page, json the allowlist entries. Defaults to human.")
                 }),
                 &[],

@@ -12,6 +12,7 @@ mod guides;
 mod occupied;
 mod shapes;
 mod summary;
+mod unroute;
 mod unrouted;
 mod verify;
 
@@ -21,19 +22,28 @@ pub use distance::{
     distance_between, distance_json, render_distance, DistanceOptions, DistanceReport, Neighbour,
     OutlineSource, Side, SymbolDistance, SymbolNeighbours,
 };
-pub use draft::{Draft, DraftItem};
+pub use draft::{point_json, Draft, DraftItem, Face, MoveTo};
 pub use draft_marks::DraftPicture;
 pub use dump::{
     dump_json, dump_view, find_symbol, outline_from_json, point_from_json, round_mm, symbol_view,
     view_json, DumpOptions, DumpView,
 };
 pub use free::{free_json, Fit, FreeOptions};
-pub use guides::Guides;
+pub use guides::{grid, Guides};
 pub use occupied::{occupied_json, OccupiedOptions};
 pub use shapes::{
     centre_json, find_pad, net_pads, outline_map, select_shapes, shape_map, window_json,
     ShapeFilter,
 };
 pub use summary::board_summary;
+pub use unroute::Selection;
 pub use unrouted::{unrouted_json, BoardItem};
 pub use verify::verify;
+pub(crate) use verify::{by_place, by_uuid, difference, total, unmatched};
+
+/// Boards for the tests of other modules.
+#[cfg(test)]
+pub(crate) mod samples {
+    pub(crate) use super::check::tests::rules;
+    pub(crate) use super::draft::tests::draft;
+}

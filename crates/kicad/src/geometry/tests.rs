@@ -1,6 +1,6 @@
 use pcbcraft_domain::geometry::{
-    apply_clearance, contains, parse_window, point_blocked, shape_meets_window, BoardGeometry,
-    ClearanceRules, Curve, Outline, Point, Source,
+    apply_clearance, contains, outline_window, parse_window, point_blocked, shape_meets_window,
+    BoardGeometry, ClearanceRules, Curve, Hold, Outline, Point, Source,
 };
 
 use super::{parse_board, parse_tracks};
@@ -719,4 +719,112 @@ fn a_non_plated_pad_has_copper_only_beyond_its_hole() {
         .collect();
     assert_eq!(copper, ["H2", "H2"]);
     assert_eq!(of(&board, Source::Hole).len(), 2);
+}
+
+#[test]
+fn tracks_and_vias_have_their_id_and_what_holds_them() {
+    let board = parse_board(
+        r#"(kicad_pcb
+        (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (2 "B.Cu" signal))
+        (footprint "locked" (layer "F.Cu") (uuid "f") (at 5 5) (property "Reference" "R1"))
+        (footprint "R" locked (layer "F.Cu") (tstamp "g") (at 5 5) (property "Reference" "R2"))
+        (footprint "R" (locked yes) (layer "F.Cu") (at 5 5) (property "Reference" "R3"))
+        (segment (start 0 0) (end 3 4) (width 0.2) (layer "F.Cu") (net "A") (uuid "plain"))
+        (gr_line (start 0 9) (end 9 9) (stroke (width 0.1)) (layer "F.Cu") (uuid "drawing"))
+        (via (at 3 4) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "A") (tstamp "old"))
+        (segment locked (start 3 4) (end 9 4) (width 0.2) (layer "B.Cu") (net "A") (tstamp "word"))
+        (arc (start 1 0) (mid 0 1) (end -1 0) (width 0.2) (locked yes) (layer "F.Cu") (uuid "arc"))
+        (segment (start 9 4) (end 9 5) (width 0.2) (layer "B.Cu") (net "A") (uuid "member"))
+        (segment (start 9 5) (end 9 6) (width 0.2) (layer "B.Cu") (net "A") (uuid "tuned"))
+        (segment (start 9 6) (end 9 7) (width 0.2) (layer "B.Cu") (net "A"))
+        (group "" (uuid "both") (members "member" "tuned" "pattern"))
+        (generated (uuid "pattern") (type tuning_pattern) (members "tuned")))"#,
+    )
+    .unwrap();
+    let locked: Vec<bool> = board.footprints.iter().map(|part| part.locked).collect();
+    assert_eq!(locked, [false, true, true], "a name is no mark");
+    let found: Vec<(&str, Option<Hold>)> = board
+        .copper
+        .iter()
+        .map(|item| (item.id.as_str(), item.hold))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("plain", None),
+            ("old", None),
+            ("word", Some(Hold::Locked)),
+            ("arc", Some(Hold::Locked)),
+            ("member", Some(Hold::Grouped)),
+            ("tuned", Some(Hold::Tuned)),
+        ],
+        "what has no id cannot be named to KiCad"
+    );
+    let [plain, via, _, arc, ..] = &board.copper[..] else {
+        panic!("six items");
+    };
+    assert_eq!(plain.ends, [Point::new(0.0, 0.0), Point::new(3.0, 4.0)]);
+    assert_eq!(plain.length_mm, 5.0);
+    assert_eq!(board.shapes[plain.shapes.clone()].len(), 1);
+    // Three layers of copper and the hole.
+    let via = &board.shapes[via.shapes.clone()];
+    let sources: Vec<Source> = via.iter().map(|shape| shape.source).collect();
+    assert_eq!(
+        sources,
+        [Source::Via, Source::Via, Source::Via, Source::Hole]
+    );
+    assert_eq!(arc.ends[1], Point::new(-1.0, 0.0));
+    assert!((arc.length_mm - std::f64::consts::PI).abs() < 1e-9);
+}
+
+/// The windows are those of the drawing that KiCad 11 makes of this board.
+#[test]
+fn ellipses_of_kicad_11_are_drawn_with_arcs() {
+    let board = parse_board(
+        r#"(kicad_pcb (version 20261031)
+          (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+          (gr_ellipse (center 100 100) (major_radius 40) (minor_radius 15) (rotation_angle 30)
+            (stroke (width 0.1)) (fill no) (layer "Edge.Cuts"))
+          (gr_ellipse (center 110 104) (major_radius 5) (minor_radius 2) (rotation_angle -20)
+            (stroke (width 0.2)) (fill yes) (layer "F.Cu"))
+          (gr_ellipse_arc (center 95 98) (major_radius 20) (minor_radius 6) (rotation_angle 30)
+            (start_angle 20) (end_angle 130) (stroke (width 0.5)) (layer "F.Cu"))
+          (gr_ellipse_arc (center 80 90) (major_radius 6) (minor_radius 3)
+            (start_angle 300) (end_angle 45) (stroke (width 0.2)) (layer "F.SilkS")))"#,
+    )
+    .unwrap();
+    let edge = board
+        .shapes
+        .iter()
+        .find(|shape| shape.source == Source::Edge);
+    assert!(edge.unwrap().inset, "it is the outline of the board");
+    let copper = |filled: bool| {
+        let shapes = board.shapes.iter().filter(|shape| shape.layer == "F.Cu");
+        shapes.filter(move |shape| (shape.width == Some(0.2)) == filled)
+    };
+    let silk = board.shapes.iter().filter(|shape| shape.layer == "F.SilkS");
+    let window = |shapes: Vec<&pcbcraft_domain::geometry::Shape>| {
+        let windows = shapes.iter().map(|shape| outline_window(&shape.occupied));
+        windows.fold([f64::MAX, f64::MIN, f64::MAX, f64::MIN], |all, own| {
+            [
+                all[0].min(own.x_min),
+                all[1].max(own.x_max),
+                all[2].min(own.y_min),
+                all[3].max(own.y_max),
+            ]
+        })
+    };
+    for (shapes, kicad) in [
+        (vec![edge.unwrap()], [64.557, 135.443, 76.153, 123.847]),
+        (copper(true).collect(), [105.152, 114.848, 101.362, 106.638]),
+        (copper(false).collect(), [81.319, 110.5, 95.303, 109.519]),
+        (silk.collect(), [82.9, 86.099, 87.302, 92.221]),
+    ] {
+        let own = window(shapes);
+        let is_near = own
+            .iter()
+            .zip(kicad)
+            .all(|(own, kicad)| (own - kicad).abs() < 0.003);
+        assert!(is_near, "{own:?} is {kicad:?} in KiCad");
+    }
 }

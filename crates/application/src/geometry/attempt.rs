@@ -1,14 +1,15 @@
 //! Attempts on a draft: blocks of changes that stay together or not at all,
 //! and what became of each, so the next try can start from what was in the way.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pcbcraft_domain::geometry::{overlap_depth, Change, GeometryError, Point, Shape, Source};
+use pcbcraft_domain::geometry::{overlap_depth, Change, GeometryError, Pick, Point, Shape, Source};
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
 
 use super::check::{Candidate, Measure};
-use super::draft::{change_json, length, point_json, Draft, DraftItem};
+use super::draft::{length, point_json, Draft, DraftItem};
 use super::dump::round_mm;
 
 /// Obstacles listed for one attempt.
@@ -65,6 +66,8 @@ enum End {
         margin: Value,
         /// Rules broken by changes that were forced.
         broken: usize,
+        /// Nets it took tracks from and left in more pieces than the board.
+        opens: Vec<String>,
     },
     Stopped(Stop),
     /// Every change fits, but the net is still in several pieces.
@@ -93,19 +96,22 @@ impl Attempt {
     }
 
     /// Few vias before a short way, and of equal ways the one with more room.
-    /// What breaks a rule comes last.
-    fn rank(&self) -> (usize, usize, f64, f64) {
+    /// What leaves a connection open comes after those, and what breaks a rule
+    /// last.
+    fn rank(&self) -> ([usize; 3], f64, f64) {
         match &self.end {
             End::Fits {
                 length,
                 vias,
                 margin,
                 broken,
+                opens,
             } => {
                 let room = margin["marginMm"].as_f64().unwrap_or(f64::MAX);
-                (*broken, *vias, (length * 100.0).round(), -room)
+                let counts = [*broken, opens.len(), *vias];
+                (counts, (length * 100.0).round(), -room)
             }
-            _ => (usize::MAX, usize::MAX, self.missing(), 0.0),
+            _ => ([usize::MAX; 3], self.missing(), 0.0),
         }
     }
 
@@ -189,7 +195,7 @@ impl Draft {
         work: impl FnOnce(Draft) -> (Draft, Result<(), Interrupted<E>>),
     ) -> Result<Value, E> {
         for net in &options.joins {
-            self.known_net(net)?;
+            self.base.known_net(net)?;
         }
         let mark = self.next;
         let before = self.items.clone();
@@ -273,11 +279,13 @@ impl Draft {
             let mut vias = 0;
             let mut broken = 0;
             let mut measured = Vec::new();
+            let mut opens = BTreeSet::new();
             for item in &own {
                 match &item.change {
                     Change::Track { points, .. } => total += length(points),
                     Change::Via { .. } => vias += 1,
                     Change::Move { .. } => {}
+                    Change::Unroute { ids } => opens.extend(self.nets_of(ids)),
                 }
                 let measures = self.measures(item).0;
                 broken += measures.iter().filter(|measure| measure.broken()).count();
@@ -288,11 +296,13 @@ impl Draft {
             if let Some(margin) = margin.as_object_mut() {
                 margin.remove("change");
             }
+            opens.retain(|net| self.opens(net));
             End::Fits {
                 length: total,
                 vias,
                 margin,
                 broken,
+                opens: opens.into_iter().map(str::to_string).collect(),
             }
         };
         let gone = |item: &&DraftItem| !self.items.iter().any(|left| left.id == item.id);
@@ -404,11 +414,20 @@ impl Draft {
                 };
                 self.add(net, &via, force)
             }
-            Change::Move {
-                reference,
-                at,
-                rotation,
-            } => self.move_part(reference, Some(*at), Some(*rotation), force),
+            Change::Move { reference, to } => self.move_part(reference, (*to).into(), force),
+            Change::Unroute { ids } => {
+                // What an other change took away since is gone either way.
+                let gone = self.gone();
+                let gone: Vec<&str> = gone
+                    .iter()
+                    .map(|&item| self.base.copper[item].id.as_str())
+                    .collect();
+                let mut ids = ids.clone();
+                ids.retain(|id| !gone.contains(&id.as_str()));
+                let mut answer = self.unroute(Pick::Ids(&ids))?;
+                answer["added"] = json!(true);
+                Ok(answer)
+            }
         }
     }
 
@@ -500,7 +519,7 @@ impl Draft {
             (source, None) => of_net(source.as_str()),
         };
         match self.owners(None).of(index) {
-            Some(id) if id >= mark => format!("its own {name}"),
+            Some(id) if id >= mark => format!("{name} from the same attempt"),
             Some(id) => format!("change {id}, {name}"),
             None => name,
         }
@@ -519,10 +538,9 @@ impl Draft {
         let mut order: Vec<usize> = (0..self.attempts.len()).collect();
         order.sort_by(|&left, &right| {
             let (left, right) = (self.attempts[left].rank(), self.attempts[right].rank());
-            (left.0, left.1)
-                .cmp(&(right.0, right.1))
+            (left.0.cmp(&right.0))
+                .then(left.1.total_cmp(&right.1))
                 .then(left.2.total_cmp(&right.2))
-                .then(left.3.total_cmp(&right.3))
         });
         order
     }
@@ -561,15 +579,17 @@ impl Draft {
                 vias,
                 margin,
                 broken,
+                opens,
             } => {
                 value["lengthMm"] = json!(round_mm(*length));
                 value["vias"] = json!(vias);
                 value["smallestMargin"] = margin.clone();
                 value["brokenRules"] = json!(broken);
+                value["opens"] = json!(opens);
             }
             End::Stopped(Stop::Blocked(refusal)) => {
                 value["blockedAt"] = json!(attempt.changes.len() + 1);
-                value["change"] = change_json(&refusal.change, &self.base.copper_layers);
+                value["change"] = self.change_json(&refusal.change);
                 value["missingMm"] = json!(round_mm(refusal.missing()));
                 let first = refusal.obstacles.iter().take(OBSTACLES);
                 value["obstacles"] = first.map(Obstacle::json).collect();
@@ -591,6 +611,7 @@ impl Draft {
                 vias,
                 margin,
                 broken,
+                opens,
             } => {
                 let mut parts = vec![format!("{length:.2} mm"), plural(*vias, "via")];
                 if *broken > 0 {
@@ -600,13 +621,17 @@ impl Draft {
                 } else {
                     parts.push("over 1 mm to spare".into());
                 }
+                if !opens.is_empty() {
+                    parts.push(format!("leaves {} open", opens.join(" and ")));
+                }
                 parts.join(", ")
             }
             End::Stopped(Stop::Blocked(refusal)) => {
                 let what = match &refusal.change {
-                    Change::Track { layer, .. } => format!("track on {layer}"),
-                    Change::Via { at, .. } => format!("via at {}", place(*at)),
+                    Change::Track { net, layer, .. } => format!("track of {net} on {layer}"),
+                    Change::Via { net, at, .. } => format!("via of {net} at {}", place(*at)),
                     Change::Move { reference, .. } => format!("move of {reference}"),
+                    Change::Unroute { .. } => "removed tracks".into(),
                 };
                 let piece = attempt.changes.len() + 1;
                 let Some(worst) = refusal.obstacles.first() else {
@@ -745,7 +770,10 @@ fn place(at: Point) -> String {
 
 #[cfg(test)]
 mod tests {
+    use pcbcraft_domain::geometry::CopperItem;
+
     use super::super::draft::tests::{at, draft, track};
+    use super::super::MoveTo;
     use super::*;
 
     type Outcome = Result<(), Interrupted<GeometryError>>;
@@ -953,7 +981,7 @@ mod tests {
         assert_eq!(lines[0], "4 attempts: 1 fit, 3 do not. On the draft: 1.");
         assert!(lines[1].starts_with("  far       kept"), "{report}");
         assert!(
-            lines[2].contains("track on F.Cu: track of SDA at ["),
+            lines[2].contains("track of GND on F.Cu: track of SDA at ["),
             "{report}"
         );
         assert!(lines[4].ends_with("rejected  too close to R2"), "{report}");
@@ -971,10 +999,72 @@ mod tests {
     }
 
     #[test]
+    fn a_way_that_first_removes_a_track_is_kept_whole_or_not_at_all() {
+        let mut draft = draft();
+        let start = Arc::clone(draft.board());
+        let across = track("F.Cu", &[(0.0, -2.0), (0.0, 2.0)]);
+        for (name, end) in [("too far", 3.4), ("across", 2.0)] {
+            let row = run(&mut draft, name, &only_try(), |own| {
+                own.unroute(Pick::Net("SDA")).map_err(Interrupted::Failed)?;
+                // Over the place of the track, and then onto the pad of R2.
+                add(own, "GND", &across)?;
+                add(own, "GND", &track("F.Cu", &[(0.0, 2.0), (1.0, end + 1.0)]))
+            });
+            assert_eq!(row.unwrap()["ok"], name == "across");
+            assert_eq!(**draft.board(), *start);
+        }
+        assert_eq!(draft.choose(None).unwrap().unwrap()["result"], "kept");
+        assert_eq!(draft.items_json()[0]["kind"], "unroute");
+        assert_eq!(draft.items().len(), 3);
+        // Something else can have removed the track since.
+        while draft.undo().is_some() {}
+        draft.unroute(Pick::Part("R1")).unwrap();
+        draft.choose(Some("across")).unwrap();
+        assert_eq!(draft.gone().len(), 2);
+    }
+
+    #[test]
+    fn a_way_that_leaves_a_net_open_comes_after_one_that_does_not() {
+        let mut first = draft();
+        let corners = [(-4.0, 5.0), (-4.0, 0.0), (1.0, 0.0), (1.0, 5.0)];
+        add(&mut first, "SDA", &track("F.Cu", &corners)).unwrap();
+        // The same board with that track in its file.
+        let mut board = (*first.as_board()).clone();
+        board.copper.push(CopperItem {
+            id: "link".into(),
+            shapes: board.shapes.len() - 3..board.shapes.len(),
+            ends: [at(-4.0, 5.0), at(1.0, 5.0)],
+            length_mm: 15.0,
+            hold: None,
+        });
+        let mut draft = Draft::new(Arc::new(board), Arc::clone(&first.rules));
+        let link = ["link".to_string()];
+        for (name, corners) in [("open", &corners[..2]), ("joined", &corners[..])] {
+            let row = run(&mut draft, name, &only_try(), |own| {
+                own.unroute(Pick::Ids(&link)).map_err(Interrupted::Failed)?;
+                add(own, "SDA", &track("F.Cu", corners))
+            });
+            let opens = if name == "open" {
+                json!(["SDA"])
+            } else {
+                json!([])
+            };
+            assert_eq!(row.unwrap()["opens"], opens, "{name}");
+        }
+        let report = draft.report();
+        assert!(report.contains("5.00 mm, 0 vias"), "{report}");
+        assert!(report.contains("leaves SDA open"), "{report}");
+        assert_eq!(draft.choose(None).unwrap().unwrap()["name"], "joined");
+        assert_eq!(draft.summary(None).unwrap()["opens"], json!([]));
+        draft.choose(Some("open")).unwrap();
+        assert_eq!(draft.summary(None).unwrap()["opens"], json!([]), "both");
+    }
+
+    #[test]
     fn a_moved_part_names_what_it_hits() {
         let mut draft = draft();
         let row = run(&mut draft, "beside", &keep(), |own| {
-            own.move_part("R1", Some(at(-1.0, 5.0)), None, false)
+            own.move_part("R1", MoveTo::at(at(-1.0, 5.0)), false)
                 .map_err(Interrupted::Failed)?;
             let refusal = own.take_refusal().expect("it lies on R2");
             Err(Interrupted::Stopped(Stop::Blocked(refusal)))

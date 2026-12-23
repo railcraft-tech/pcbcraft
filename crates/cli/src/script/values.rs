@@ -264,7 +264,8 @@ pub fn register_image(registrar: &mut Registrar, session: &Rc<Session>) {
                     "origin".into(),
                     point_value(frame.origin.x, frame.origin.y).into(),
                 );
-                map.insert("px_per_mm".into(), frame.px_per_mm.into());
+                let scale = format!("px_per_{}", frame.unit.as_str());
+                map.insert(scale.into(), frame.px_per_mm.into());
                 map.insert("width".into(), INT::from(frame.width).into());
                 map.insert("height".into(), INT::from(frame.height).into());
                 map.insert("mirror_x".into(), frame.mirror_x.into());

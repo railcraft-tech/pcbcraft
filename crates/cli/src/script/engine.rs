@@ -14,7 +14,9 @@ use rhai::{Dynamic, Engine, EvalAltResult, ModuleResolver, Position, Shared};
 type SharedModule = Shared<rhai::Module>;
 
 use super::api::Registrar;
-use super::{board, draft, helpers, tools, values, Session, DEFAULT_TIMEOUT};
+use super::{
+    board, draft, helpers, schematic, schematic_draft, tools, values, Session, DEFAULT_TIMEOUT,
+};
 
 /// Resource limits of one run.
 #[derive(Debug, Clone)]
@@ -117,5 +119,7 @@ pub fn build(
     helpers::register(&mut registrar, session);
     board::register(&mut registrar, session);
     draft::register(&mut registrar);
+    schematic::register(&mut registrar, session);
+    schematic_draft::register(&mut registrar);
     engine
 }

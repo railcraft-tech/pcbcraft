@@ -582,8 +582,8 @@ pub struct ScriptRunArgs {
 #[derive(Debug, Args, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptApiArgs {
-    /// An allowlist name or a tool name, for example Artifact or export_2d.
-    /// Omit it for the index.
+    /// An allowlist name, a tool name, or a page of the user guide, for example
+    /// Artifact, export_2d, or geometry. Omit it for the index.
     #[serde(default)]
     pub object: Option<String>,
     /// `human` prints the documentation page. `json` prints the allowlist.

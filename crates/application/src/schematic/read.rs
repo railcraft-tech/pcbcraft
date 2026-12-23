@@ -1,0 +1,343 @@
+//! What there is on the sheets.
+
+use anyhow::Result;
+use pcbcraft_domain::names::natural;
+use pcbcraft_domain::schematic::{
+    flaws, mm, Area, Flaw, FlawKind, Found, LibSymbol, Page, Place, Plan, Sheet, Spot, Symbol,
+    Turn, GRID,
+};
+use serde_json::{json, Value};
+
+use super::draft::round;
+use super::steps::MirrorWord;
+use super::Basis;
+
+/// A length in steps of 1.27 mm, whole on the grid.
+pub(super) fn steps(units: i64) -> Value {
+    if units % GRID == 0 {
+        json!(units / GRID)
+    } else {
+        json!(round(units as f64 / GRID as f64))
+    }
+}
+
+pub(super) fn spot_json(spot: Spot) -> Value {
+    json!([steps(spot.x), steps(spot.y)])
+}
+
+pub(super) fn area_json(area: Area) -> Value {
+    json!({
+        "xMin": steps(area.min.x),
+        "yMin": steps(area.min.y),
+        "xMax": steps(area.max.x),
+        "yMax": steps(area.max.y),
+    })
+}
+
+/// The parts on a sheet or in a group.
+pub(super) fn references<'a>(sheet: &'a Sheet, path: &'a str) -> Vec<&'a str> {
+    let parts = sheet.symbols.iter().filter(|symbol| symbol.is_part());
+    let mut names: Vec<&str> = parts.map(|symbol| symbol.reference(path)).collect();
+    names.sort_by_key(|name| natural(name));
+    names
+}
+
+/// The pins of a unit, where they are.
+pub(super) fn pins_json(symbol: &Symbol, unit: u32) -> Value {
+    let pins = symbol.pins_of(unit).map(|own| {
+        json!({
+            "pin": own.pin.number,
+            "name": own.pin.shown_name(),
+            "at": spot_json(own.at),
+            "way": own.out.as_str(),
+        })
+    });
+    pins.collect()
+}
+
+/// A flaw of a sheet.
+pub(super) fn flaw_json(sheet: &Sheet, path: &str, flaw: &Flaw) -> Value {
+    let rule = match flaw.kind {
+        FlawKind::Overlap => "overlap",
+        FlawKind::Cross => "cross",
+        FlawKind::Crossroads => "crossroads",
+        FlawKind::Near => "near",
+        FlawKind::Outside => "outside",
+    };
+    let mut value = json!({
+        "rule": rule,
+        "what": sheet.name_of(flaw.owner, path),
+        "at": spot_json(flaw.at),
+    });
+    if let Some(other) = flaw.other {
+        value["other"] = json!(sheet.name_of(other, path));
+    }
+    if flaw.kind == FlawKind::Near {
+        value["gapMm"] = json!(round(mm(flaw.gap)));
+        value["requiredMm"] = json!(round(mm(flaw.needed)));
+    }
+    value
+}
+
+/// The pins of parts on a net. Those of supply symbols and of sheet boxes only
+/// draw it.
+pub(super) fn part_pins(plan: &Plan, net: usize) -> Vec<String> {
+    let ends = plan.net_ends(net).filter(|end| {
+        let found = plan.symbol_of(end);
+        found.is_some_and(|found| found.symbol.is_part())
+    });
+    let mut names: Vec<String> = ends.map(|end| plan.end_name(end)).collect();
+    names.sort_by_cached_key(|name| natural(name));
+    names
+}
+
+impl Basis {
+    fn page_name(&self, page: usize) -> &str {
+        &self.schematic.pages[page].name
+    }
+
+    /// Every page with its file, its groups, and how many parts it has, by the page
+    /// numbers. Also the frames with a title that are no groups.
+    pub fn sheets(&self) -> Value {
+        let mut pages: Vec<&Page> = self.schematic.pages.iter().collect();
+        pages.sort_by_cached_key(|page| natural(&page.number));
+        let pages = pages.into_iter().map(|page| {
+            let sheet = &self.schematic.sheets[page.sheet];
+            let parts = sheet.symbols.iter().filter(|symbol| symbol.is_part());
+            let groups = self.plan.groups().iter().enumerate();
+            let groups = groups.filter_map(|(index, group)| {
+                let own = Place::Group(index);
+                let area = group.frame()?;
+                (self.plan.sheet_of(own) == page.sheet).then(|| {
+                    json!({
+                        "group": group.name,
+                        "title": group.title,
+                        "area": area_json(area),
+                        "parts": references(self.plan.content(own), &page.path),
+                    })
+                })
+            });
+            let frames = self.plan.other_frames().iter();
+            let frames = frames.filter(|frame| frame.sheet == page.sheet).map(|frame| {
+                json!({"title": frame.title, "area": area_json(frame.area), "why": frame.why})
+            });
+            let same = self
+                .schematic
+                .pages
+                .iter()
+                .filter(|other| other.sheet == page.sheet);
+            let mut boxes = page.parent.iter().flat_map(|(above, id)| {
+                let above = &self.schematic.sheets[self.schematic.pages[*above].sheet];
+                above.boxes.iter().filter(move |own| own.id == *id)
+            });
+            let description = boxes.next().map_or("", |own| own.description());
+            json!({
+                "sheet": page.name,
+                "page": page.number,
+                "file": sheet.file,
+                "title": sheet.title,
+                "description": description,
+                "size": spot_json(sheet.paper),
+                "parts": parts.count(),
+                "groups": groups.collect::<Vec<_>>(),
+                "frames": frames.collect::<Vec<_>>(),
+                "isShared": same.count() > 1,
+            })
+        });
+        pages.collect()
+    }
+
+    /// Every part, one entry for each of its units.
+    pub fn parts(&self) -> Value {
+        let parts = self.plan.symbols().filter(|found| found.symbol.is_part());
+        let mut parts: Vec<Found> = parts.collect();
+        // The order in a file means nothing.
+        parts.sort_by_cached_key(|found| {
+            let path = &self.schematic.pages[found.page].path;
+            let symbol = found.symbol;
+            (natural(symbol.reference(path)), symbol.unit_on(path))
+        });
+        parts.iter().map(|found| self.part_json(found)).collect()
+    }
+
+    fn part_json(&self, found: &Found) -> Value {
+        let symbol = found.symbol;
+        let path = &self.schematic.pages[found.page].path;
+        let text = |name: &str| symbol.field(name).unwrap_or_default().to_string();
+        let mut value = json!({
+            "ref": symbol.reference(path),
+            "value": symbol.value(),
+            "symbol": symbol.lib_id,
+            "footprint": text("Footprint"),
+            "sheet": self.page_name(found.page),
+            "at": spot_json(symbol.at),
+            "rotation": symbol.turn.degrees(),
+            "dnp": symbol.dnp,
+        });
+        if let Place::Group(group) = found.place {
+            value["group"] = json!(self.plan.groups()[group].name);
+        }
+        if let Some(mirror) = symbol.turn.mirror() {
+            value["mirror"] = json!(MirrorWord::of(Some(mirror)));
+        }
+        if symbol.lib.units() > 1 {
+            value["unit"] = json!(symbol.unit_on(path));
+        }
+        value
+    }
+
+    /// One part with its fields, and all pins with the nets that they are on.
+    pub fn part(&self, reference: &str) -> Result<Value> {
+        let units = self.plan.part(reference)?;
+        let first = &units[0];
+        let mut value = self.part_json(first);
+        let fields = first.symbol.fields.iter();
+        let others = ["Reference", "Value", "Footprint"];
+        let fields =
+            fields.filter(|field| !others.contains(&&*field.name) && !field.value.is_empty());
+        value["fields"] = fields
+            .map(|field| (field.name.clone(), json!(field.value)))
+            .collect();
+        value["pins"] = self.pins_of(&units);
+        if units.len() > 1 {
+            value["units"] = units.iter().map(|found| self.part_json(found)).collect();
+        }
+        Ok(value)
+    }
+
+    /// The pins of a part with the nets that they are on.
+    pub fn pins(&self, reference: &str) -> Result<Value> {
+        Ok(self.pins_of(&self.plan.part(reference)?))
+    }
+
+    fn pins_of(&self, units: &[Found]) -> Value {
+        let pins = units.iter().flat_map(|found| {
+            let unit = found.symbol.unit_on(&self.schematic.pages[found.page].path);
+            let rows = pins_json(found.symbol, unit);
+            let rows = rows.as_array().cloned().unwrap_or_default();
+            let own = found.symbol.pins_of(unit).zip(rows);
+            own.map(|(own, mut row)| {
+                let mut all = found.symbol.lib.pins.iter();
+                let index = all.position(|pin| std::ptr::eq(pin, own.pin));
+                let net = index.and_then(|index| self.plan.net_of(&found.end(index)));
+                let net = net.filter(|net| self.plan.is_used(*net));
+                row["kind"] = json!(own.pin.kind.as_str());
+                row["net"] = json!(net.map(|net| self.plan.net_name(net)));
+                row
+            })
+        });
+        pins.collect()
+    }
+
+    /// Every net that has a name or connects something.
+    pub fn nets(&self) -> Value {
+        let nets = self.plan.nets().map(|net| (self.plan.net_name(net), net));
+        let mut nets: Vec<(String, usize)> = nets.collect();
+        nets.sort_by_cached_key(|(name, _)| natural(name));
+        let nets = nets.into_iter().map(|(name, net)| {
+            json!({
+                "net": name,
+                "pins": part_pins(&self.plan, net).len(),
+                "sheets": self.sheets_of(net),
+            })
+        });
+        nets.collect()
+    }
+
+    fn sheets_of(&self, net: usize) -> Vec<&str> {
+        let pages = self.plan.net_ends(net).map(|end| end.page);
+        let pages: std::collections::BTreeSet<usize> = pages.collect();
+        pages.into_iter().map(|page| self.page_name(page)).collect()
+    }
+
+    /// One net with its pins.
+    pub fn net(&self, name: &str) -> Result<Value> {
+        let net = self.plan.net(name)?;
+        let name = self.plan.net_name(net);
+        Ok(json!({
+            "net": name,
+            "isGlobal": self.plan.sign_of(&name).is_some(),
+            "pins": part_pins(&self.plan, net),
+            "sheets": self.sheets_of(net),
+        }))
+    }
+
+    /// A symbol of the libraries: its pins as they are when it is not turned.
+    pub fn symbol(&self, id: &str) -> Result<Value> {
+        let lib = self.libraries.symbol(id, &self.schematic)?;
+        Ok(symbol_json(&lib))
+    }
+
+    /// The symbols with all of the words in their name, keywords, or description.
+    pub fn find_symbol(&self, words: &str) -> Result<Value> {
+        let found = self.libraries.find_symbols(words)?.into_iter();
+        let found = found.take(MOST_FOUND);
+        Ok(found
+            .map(|own| json!({"symbol": own.id, "description": own.description}))
+            .collect())
+    }
+
+    /// What makes the sheets hard to read.
+    pub fn problems(&self) -> Value {
+        let mut found = Vec::new();
+        for (index, sheet) in self.schematic.sheets.iter().enumerate() {
+            let mut pages = self.schematic.pages.iter();
+            let Some(page) = pages.find(|page| page.sheet == index) else {
+                continue;
+            };
+            for flaw in flaws(sheet, &page.path) {
+                let mut value = flaw_json(sheet, &page.path, &flaw);
+                value["sheet"] = json!(page.name);
+                found.push(value);
+            }
+        }
+        json!(found)
+    }
+}
+
+/// A search that finds more is not a precise one.
+pub(super) const MOST_FOUND: usize = 40;
+
+fn symbol_json(lib: &LibSymbol) -> Value {
+    let units = (1..=lib.units()).map(|unit| {
+        let symbol = Symbol::new(
+            String::new(),
+            std::sync::Arc::new(lib.clone()),
+            Spot::default(),
+            Turn::default(),
+            unit,
+        );
+        let mut rows = pins_json(&symbol, unit);
+        for (row, pin) in rows
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .zip(symbol.pins_of(unit))
+        {
+            row["kind"] = json!(pin.pin.kind.as_str());
+        }
+        let body = symbol.drawn_body(0, "");
+        let areas = body.parts.iter().map(|(_, area)| *area);
+        json!({
+            "unit": unit,
+            "area": areas.reduce(|one, other| one.with(other)).map(area_json),
+            "pins": rows,
+        })
+    });
+    let mut units: Vec<Value> = units.collect();
+    let mut value = json!({
+        "symbol": lib.id,
+        "description": lib.field("Description").unwrap_or_default(),
+        "value": lib.field("Value").unwrap_or_default(),
+        "footprint": lib.field("Footprint").unwrap_or_default(),
+        "datasheet": lib.field("Datasheet").unwrap_or_default(),
+    });
+    if units.len() == 1 {
+        let only = units.remove(0);
+        value["area"] = only["area"].clone();
+        value["pins"] = only["pins"].clone();
+    } else {
+        value["units"] = json!(units);
+    }
+    value
+}

@@ -508,6 +508,7 @@ mod tests {
 
     fn track_board() -> BoardGeometry {
         let mut board = BoardGeometry {
+            copper: Vec::new(),
             windows: Default::default(),
             copper_layers: vec!["F.Cu".into(), "B.Cu".into()],
             outer_copper_mm: None,
@@ -790,6 +791,7 @@ mod tests {
                     },
                 },
             ],
+            copper: Vec::new(),
             windows: Default::default(),
         };
         let value = find_symbol(&board, "J1", false).unwrap();

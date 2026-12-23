@@ -16,6 +16,7 @@ use crate::command::KiCadCli;
 use crate::erc::parse_report;
 use crate::scratch::ScratchDir;
 
+#[derive(Debug, Clone)]
 pub struct KiCad {
     pub cli: KiCadCli,
 }
@@ -41,8 +42,8 @@ impl KiCad {
         Ok(missing(&self.drc(&board)?))
     }
 
-    /// KiCad's DRC on a board file, with its pours filled again first.
-    pub(crate) fn run_drc(&self, path: &Path) -> Result<Vec<Violation>> {
+    /// KiCad's DRC on a board file. `refill` fills its pours again first.
+    pub(crate) fn run_drc(&self, path: &Path, refill: bool) -> Result<Vec<Violation>> {
         let dir = ScratchDir::new("drc");
         let output = dir.join("drc.json");
         let mut args: Vec<String> = vec![
@@ -53,8 +54,10 @@ impl KiCad {
             "--severity-all".into(),
             "--units".into(),
             "mm".into(),
-            "--refill-zones".into(),
         ];
+        if refill {
+            args.push("--refill-zones".into());
+        }
         // Parity needs the schematic; a board on its own is still checked.
         if path.with_extension("kicad_sch").is_file() {
             args.push("--schematic-parity".into());
@@ -378,7 +381,7 @@ impl Fabrication for KiCad {
     fn drc(&self, board: &Path) -> Result<Vec<Violation>> {
         let path = board_file(board);
         let before = inputs(&path);
-        let found = self.run_drc(&path)?;
+        let found = self.run_drc(&path, true)?;
         // A save during the run leaves it unclear which board was checked.
         if let Some(checked) = before.filter(|before| inputs(&path) == Some(*before)) {
             let mut known = remembered();
@@ -440,7 +443,7 @@ mod tests {
         permissions.set_mode(0o755);
         std::fs::set_permissions(&script, permissions).unwrap();
         let kicad = KiCad {
-            cli: KiCadCli { bin: script },
+            cli: KiCadCli::at(script),
         };
         (kicad, dir, log)
     }
@@ -572,7 +575,7 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let kicad = KiCad {
-            cli: KiCadCli { bin },
+            cli: KiCadCli::at(bin),
         };
         let board = dir.join("radio.kicad_pcb");
         std::fs::write(&board, "(kicad_pcb)").unwrap();

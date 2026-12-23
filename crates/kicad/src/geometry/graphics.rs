@@ -2,7 +2,8 @@
 
 use anyhow::Result;
 use pcbcraft_domain::geometry::{
-    offset_outline, polygon, rectangle, stadium, ClearanceClass, Outline, Point, Shape, Source,
+    offset_outline, polygon, rectangle, rotate_point, stadium, ClearanceClass, Outline, Point,
+    Shape, Source,
 };
 
 use super::edges::{chain_segments, loop_outline, stroke, EdgeSeg};
@@ -80,8 +81,13 @@ pub(super) fn graphic(
             }
             grown(outline)
         }
-        "fp_poly" | "gr_poly" => {
-            let Some(outline) = pts_outline(expr) else {
+        "fp_poly" | "gr_poly" | "fp_ellipse" | "gr_ellipse" => {
+            let outline = if kind.ends_with("poly") {
+                pts_outline(expr)
+            } else {
+                ellipse_arcs(expr).map(|arcs| loop_outline(&arcs))
+            };
+            let Some(outline) = outline else {
                 return Ok(());
             };
             let outline = place.map_outline(outline);
@@ -130,30 +136,25 @@ pub(super) fn graphic(
             let text = atom_at(expr, if kind == "fp_text" { 2 } else { 1 }).unwrap_or("");
             placed_text_box(expr, place, text)
         }
-        "fp_curve" | "gr_curve" => {
-            let Some(points) = bezier_points(expr) else {
-                return Ok(());
+        "fp_curve" | "gr_curve" | "fp_ellipse_arc" | "gr_ellipse_arc" => {
+            let pieces = if kind.ends_with("curve") {
+                bezier_lines(expr)
+            } else {
+                ellipse_arcs(expr)
             };
-            let points: Vec<Point> = points.iter().map(|point| place.map_point(*point)).collect();
-            for piece in points.windows(2) {
-                let (start, end) = (piece[0], piece[1]);
+            for (start, end, mid) in pieces.into_iter().flatten() {
+                let piece = (
+                    place.map_point(start),
+                    place.map_point(end),
+                    mid.map(|mid| place.map_point(mid)),
+                );
                 if edge {
-                    edge_lines.push((start, end, None));
+                    edge_lines.push(piece);
                 } else if courtyard {
-                    shapes.push(courtyard_stroke(
-                        &layer,
-                        reference,
-                        (start, end, None),
-                        width,
-                    ));
+                    shapes.push(courtyard_stroke(&layer, reference, piece, width));
                 } else {
-                    push_graphic(
-                        shapes,
-                        &layer,
-                        reference,
-                        width,
-                        stadium(start, end, width.max(0.0)),
-                    );
+                    let outline = stroke(piece, width.max(0.0));
+                    push_graphic(shapes, &layer, reference, width, outline);
                 }
             }
             return Ok(());
@@ -167,8 +168,8 @@ pub(super) fn graphic(
 /// Pieces a bezier is drawn with. KiCad itself flattens to a similar count.
 const BEZIER_PIECES: usize = 24;
 
-/// The cubic bezier of `(pts (xy …) ×4)` as a polyline of [`BEZIER_PIECES`] lines.
-fn bezier_points(expr: &SExpr) -> Option<Vec<Point>> {
+/// The cubic bezier of `(pts (xy …) ×4)` as [`BEZIER_PIECES`] lines.
+fn bezier_lines(expr: &SExpr) -> Option<Vec<EdgeSeg>> {
     let pts = child(expr, "pts")?;
     let controls: Vec<Point> = children(pts)
         .iter()
@@ -179,19 +180,53 @@ fn bezier_points(expr: &SExpr) -> Option<Vec<Point>> {
     let [p0, p1, p2, p3] = controls.as_slice() else {
         return None;
     };
-    Some(
-        (0..=BEZIER_PIECES)
-            .map(|step| {
-                let t = step as f64 / BEZIER_PIECES as f64;
-                let u = 1.0 - t;
-                let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-                Point::new(
-                    a * p0.x + b * p1.x + c * p2.x + d * p3.x,
-                    a * p0.y + b * p1.y + c * p2.y + d * p3.y,
-                )
-            })
-            .collect(),
-    )
+    let points: Vec<Point> = (0..=BEZIER_PIECES)
+        .map(|step| {
+            let t = step as f64 / BEZIER_PIECES as f64;
+            let u = 1.0 - t;
+            let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            Point::new(
+                a * p0.x + b * p1.x + c * p2.x + d * p3.x,
+                a * p0.y + b * p1.y + c * p2.y + d * p3.y,
+            )
+        })
+        .collect();
+    let pieces = points.windows(2).map(|piece| (piece[0], piece[1], None));
+    Some(pieces.collect())
+}
+
+/// Arcs of a circle that a whole ellipse is drawn with.
+const ELLIPSE_PIECES: f64 = 48.0;
+
+/// An ellipse of KiCad 11, or the part of it from `start_angle` to `end_angle`.
+fn ellipse_arcs(expr: &SExpr) -> Option<Vec<EdgeSeg>> {
+    let center = xy_child(expr, "center")?;
+    let (major, minor) = (
+        child_number(expr, "major_radius")?,
+        child_number(expr, "minor_radius")?,
+    );
+    let turn = child_number(expr, "rotation_angle").unwrap_or(0.0);
+    let ends = child_number(expr, "start_angle").zip(child_number(expr, "end_angle"));
+    let (start, sweep) = ends.map_or((0.0, 360.0), |(start, end)| {
+        (start, (end - start).rem_euclid(360.0))
+    });
+    let pieces = (sweep / 360.0 * ELLIPSE_PIECES).ceil().max(1.0);
+    let at = |piece: f64| {
+        // A whole one ends exactly where it starts.
+        let part = if ends.is_none() && piece == pieces {
+            0.0
+        } else {
+            piece / pieces
+        };
+        let angle = (start + sweep * part).to_radians();
+        let own = Point::new(major * angle.cos(), minor * angle.sin());
+        rotate_point(own, center, turn)
+    };
+    let pieces = (0..pieces as usize).map(|piece| {
+        let piece = piece as f64;
+        (at(piece), at(piece + 1.0), Some(at(piece + 0.5)))
+    });
+    Some(pieces.collect())
 }
 
 fn push_graphic(

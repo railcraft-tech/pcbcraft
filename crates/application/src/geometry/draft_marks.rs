@@ -99,6 +99,13 @@ impl Draft {
                 Change::Move { reference, .. } => {
                     self.moved_marks(reference, frame, &shown, &mut marks);
                 }
+                // The picture below still shows what is removed.
+                Change::Unroute { .. } => {
+                    for copper in self.removed_outlines(&item.change, &shown) {
+                        marks.push(outline(copper, solid(WHITE, 0.85)));
+                        marks.push(outline(copper, dashed(OLD_PLACE)));
+                    }
+                }
                 Change::Track { .. } => {}
             }
         }
@@ -108,7 +115,8 @@ impl Draft {
         let drilled = vias.len() / 2;
         marks.extend(vias);
         self.broken_marks(frame, &shown, &mut marks);
-        legend(frame, copper, &lengths, drilled, &mut marks);
+        let removed = self.removed_words();
+        legend(frame, copper, &lengths, drilled, removed, &mut marks);
         marks
     }
 
@@ -146,9 +154,7 @@ impl Draft {
             }
         };
         for shape in body(&old) {
-            let mut style = stroke(OLD_PLACE, 2.0);
-            style.dash = Some((Length::Px(8.0), Length::Px(6.0)));
-            marks.push(outline(&shape, style));
+            marks.push(outline(&shape, dashed(OLD_PLACE)));
         }
         let copper = &self.board().copper_layers;
         for shape in new.iter().filter(|shape| shape.source == Source::Pad) {
@@ -174,6 +180,22 @@ impl Draft {
                 });
             }
         }
+    }
+
+    /// `12.34 mm and 2 vias removed`.
+    fn removed_words(&self) -> Option<String> {
+        let gone = self.gone();
+        let length: f64 = gone
+            .iter()
+            .map(|&item| self.base().copper[item].length_mm)
+            .sum();
+        let vias = gone.iter().filter(|&&item| self.base().is_via(item));
+        let vias = match vias.count() {
+            0 => String::new(),
+            1 => " and 1 via".into(),
+            many => format!(" and {many} vias"),
+        };
+        (!gone.is_empty()).then(|| format!("{length:.2} mm{vias} removed"))
     }
 
     fn broken_marks(
@@ -251,6 +273,7 @@ fn legend(
     copper: &[String],
     lengths: &BTreeMap<usize, f64>,
     vias: usize,
+    removed: Option<String>,
     marks: &mut Vec<Mark>,
 ) {
     let mut lines: Vec<(String, Rgba)> = lengths
@@ -267,6 +290,7 @@ fn legend(
         let name = if vias == 1 { "via" } else { "vias" };
         lines.push((format!("{vias} {name}"), Rgba(45, 45, 45, 255)));
     }
+    lines.extend(removed.map(|text| (text, OLD_PLACE)));
     let size = text_px(frame);
     for (row, (text, color)) in lines.into_iter().enumerate() {
         let y = f64::from(frame.height) - (row as f64 + 1.0) * size * 1.9;
@@ -319,6 +343,13 @@ fn solid(color: Rgba, opacity: f64) -> Style {
     }
 }
 
+/// What was there before.
+pub(super) fn dashed(color: Rgba) -> Style {
+    let mut style = stroke(color, 2.0);
+    style.dash = Some((Length::Px(8.0), Length::Px(6.0)));
+    style
+}
+
 pub(super) fn stroke(color: Rgba, px: f64) -> Style {
     Style {
         color,
@@ -330,7 +361,9 @@ pub(super) fn stroke(color: Rgba, px: f64) -> Style {
 #[cfg(test)]
 mod tests {
     use super::super::draft::tests::{at, draft, track};
+    use super::super::MoveTo;
     use super::*;
+    use pcbcraft_domain::geometry::Pick;
 
     fn frame() -> PixelFrame {
         PixelFrame::centred(at(0.0, 0.0), 50.0, 1000, 1000, false)
@@ -369,10 +402,24 @@ mod tests {
     }
 
     #[test]
+    fn what_is_removed_is_covered_and_outlined() {
+        let mut draft = draft();
+        draft.unroute(Pick::Net("SDA")).unwrap();
+        let marks = draft.marks(&frame(), None);
+        let covers = |mark: &&Mark| mark.style.fill == Some(WHITE) && mark.style.opacity > 0.8;
+        assert_eq!(marks.iter().filter(covers).count(), 2);
+        let dashes = marks.iter().filter(|mark| mark.style.dash.is_some());
+        assert_eq!(dashes.count(), 2);
+        assert_eq!(texts(&marks), ["12.00 mm removed"]);
+        let back = draft.marks(&frame(), Some(&["B.Cu".to_string()]));
+        assert_eq!(back.iter().filter(covers).count(), 0, "not on this layer");
+    }
+
+    #[test]
     fn a_moved_part_shows_where_it_was_and_where_it_goes() {
         let mut draft = draft();
         draft
-            .move_part("R1", Some(at(-5.0, -5.0)), None, false)
+            .move_part("R1", MoveTo::at(at(-5.0, -5.0)), false)
             .unwrap();
         let marks = draft.marks(&frame(), None);
         assert!(marks.iter().any(|mark| mark.style.dash.is_some()));

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod board_setup;
+mod board_text;
 pub mod command;
 pub mod components_db;
 mod draft;
@@ -9,8 +10,12 @@ pub mod erc;
 pub mod excellon;
 pub mod fabrication;
 pub mod footprint_lib;
+mod form;
 pub mod geometry;
+mod layout;
+mod libraries;
 mod memo;
+mod saved_board;
 mod sexp_util;
 
 pub mod gerbers;
@@ -18,10 +23,14 @@ pub mod net;
 pub mod net_classes;
 pub mod netlist;
 pub mod project;
+mod record;
 pub mod rotation_db;
 pub mod saved;
+pub mod schematic;
+mod schematic_edit;
 pub mod scratch;
 pub mod used_parts;
+mod waiting_change;
 
 pub use command::KiCadCli;
 pub use components_db::{ProjectCards, SqliteComponents};

@@ -1046,6 +1046,7 @@ mod tests {
                     outer_copper_mm: None,
                     inner_copper_mm: None,
                     footprints: Vec::new(),
+                    copper: Vec::new(),
                     windows: Default::default(),
                 },
             ))

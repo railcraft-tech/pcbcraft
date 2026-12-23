@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pcbcraft_domain::geometry::{outline_window, BoardGeometry, Source, Window};
+use pcbcraft_domain::names::natural;
 use serde_json::{json, Value};
 
 use super::dump::round_mm;
@@ -93,17 +94,6 @@ fn grow(window: &mut Window, other: Window) {
     window.y_max = window.y_max.max(other.y_max);
 }
 
-/// `R2` before `R10`: the letters, then the number.
-pub(super) fn natural(reference: &str) -> (String, u64, String) {
-    let split = reference
-        .find(|c: char| c.is_ascii_digit())
-        .unwrap_or(reference.len());
-    let (prefix, rest) = reference.split_at(split);
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    let tail = rest[digits.len()..].to_string();
-    (prefix.to_string(), digits.parse().unwrap_or(0), tail)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +153,7 @@ mod tests {
             outer_copper_mm: None,
             inner_copper_mm: None,
             footprints: vec![r10, FootprintName::named("R2", "R_0402")],
+            copper: Vec::new(),
             windows: Default::default(),
         };
         let summary = board_summary(&board);

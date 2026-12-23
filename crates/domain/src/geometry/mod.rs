@@ -9,15 +9,16 @@ mod frame;
 mod offset;
 pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
 pub use corners::{track_paths, TrackAngle};
-pub use draft::{footprint_motion, joined_copper, map_outline, Change};
+pub use draft::{footprint_motion, joined_copper, map_outline, opposite_layer, Change, Placement};
 pub use facts::{BoardFacts, Dielectric, EmptyZone};
 use offset::offset_path;
 mod routing;
 mod separation;
+mod unroute;
 use separation::{curves, path_box};
 
 pub use frame::{
-    render_frame, square_around, PixelFrame, RenderFrame, KICAD_FIT, KICAD_MIN_ZOOM,
+    render_frame, square_around, FrameUnit, PixelFrame, RenderFrame, KICAD_FIT, KICAD_MIN_ZOOM,
     KICAD_WHOLE_BOARD_MARGIN,
 };
 
@@ -28,6 +29,7 @@ pub use routing::{
 pub use separation::{
     boundary_gap, boundary_segments, filled_separation, overlap_depth, segment_distance, Separation,
 };
+pub use unroute::{CopperItem, Hold, Pick, Picked};
 
 use thiserror::Error;
 
@@ -213,6 +215,7 @@ pub struct FootprintName {
     pub rotation: f64,
     /// Mounted on the back face.
     pub back: bool,
+    pub locked: bool,
 }
 
 impl FootprintName {
@@ -225,6 +228,15 @@ impl FootprintName {
             at: Point::new(0.0, 0.0),
             rotation: 0.0,
             back: false,
+            locked: false,
+        }
+    }
+
+    pub fn placement(&self) -> Placement {
+        Placement {
+            at: self.at,
+            rotation: self.rotation,
+            back: self.back,
         }
     }
 }
@@ -236,6 +248,8 @@ pub struct BoardGeometry {
     pub outer_copper_mm: Option<f64>,
     pub inner_copper_mm: Option<f64>,
     pub footprints: Vec<FootprintName>,
+    /// The tracks and vias of the file, by the ids it gives them.
+    pub copper: Vec<CopperItem>,
     /// Filled on first use by [`BoardGeometry::shape_windows`]. Leave it at
     /// `Default::default()`; [`apply_clearance`] clears it.
     pub windows: WindowCache,
@@ -1670,6 +1684,7 @@ mod tests {
                 occupied: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
                 clearance: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
             }],
+            copper: Vec::new(),
             windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());
@@ -1709,6 +1724,7 @@ mod tests {
                 occupied: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
                 clearance: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
             }],
+            copper: Vec::new(),
             windows: Default::default(),
         };
         let unfilled = board.clone();
@@ -1772,6 +1788,7 @@ mod tests {
                     Point::new(0.0, 2.0),
                 ]),
             }],
+            copper: Vec::new(),
             windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());

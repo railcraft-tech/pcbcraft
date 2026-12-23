@@ -11,5 +11,7 @@ pcbcraft-domain = { path = "../domain" }
 anyhow = "1"
 png = "0.17"
 printpdf = { version = "0.7", features = ["svg"] }
+# The version whose usvg comes with printpdf already.
+resvg = { version = "0.35", default-features = false, features = ["raster-images"] }
 tiny-skia = "0.11"
 ttf-parser = "0.19"

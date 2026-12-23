@@ -28,6 +28,8 @@ Quick is the local checks. ERC, DRC, and the supplier stock check are not in thi
 
 Read the command output. Exit code 1 is a failed check. Exit code 2 is a setup error: an unknown group, an empty group, or a missing file. Report failures from the output.
 
+"no directory tests/pcbcraft" means that the project has no tests. Say so, and offer `pcbcraft tests init defaults`, which adds ERC, DRC, and the stock check. Do not add tests to a project unasked. A change that went through `d.apply()` was still checked by KiCad.
+
 ## Only what your edit changed
 
 A board under way fails checks that have nothing to do with the task. Save the findings before the edit, and compare after it:

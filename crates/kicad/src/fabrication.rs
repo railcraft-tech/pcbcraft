@@ -425,7 +425,7 @@ fn board_file(path: &Path) -> PathBuf {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::scratch::write_program;
 
     fn recording_cli(label: &str) -> (KiCad, PathBuf, PathBuf) {
         let dir =
@@ -434,14 +434,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("args.txt");
         let script = dir.join("kicad-cli");
-        std::fs::write(
+        write_program(
             &script,
-            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", log.display()),
-        )
-        .unwrap();
-        let mut permissions = std::fs::metadata(&script).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&script, permissions).unwrap();
+            &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", log.display()),
+        );
         let kicad = KiCad {
             cli: KiCadCli::at(script),
         };
@@ -563,17 +559,15 @@ mod tests {
         let runs = dir.join("runs.txt");
         let bin = dir.join("kicad-cli");
         // Writes a report to the path after --output and counts the call.
-        std::fs::write(
+        write_program(
             &bin,
-            format!(
+            &format!(
                 "#!/bin/sh\necho run >> '{}'\nwhile [ \"$1\" != --output ]; do shift; done\n\
                  printf '%s' '{}' > \"$2\"\n",
                 runs.display(),
                 r#"{"violations":[{"type":"clearance","severity":"error","description":"c","items":[]}],"unconnected_items":[{"type":"unconnected_items","severity":"error","description":"u","items":[]}],"schematic_parity":[]}"#
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let kicad = KiCad {
             cli: KiCadCli::at(bin),
         };

@@ -406,13 +406,11 @@ fn only_sheets_of_kicad_10_and_11_are_written() {
 #[cfg(unix)]
 #[test]
 fn sheets_of_kicad_11_need_its_program() {
-    use std::os::unix::fs::PermissionsExt;
     let text = main_sheet(1.27).replace("20260306", "20261130");
     let (folder, main) = project(&[("demo.kicad_sch", text)]);
     let bin = folder.join("kicad-cli");
     let can_change = |version: &str| {
-        fs::write(&bin, format!("#!/bin/sh\necho {version}\n")).unwrap();
-        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::scratch::write_program(&bin, &format!("#!/bin/sh\necho {version}\n"));
         let kicad = KiCad {
             cli: KiCadCli::at(bin.clone()),
         };

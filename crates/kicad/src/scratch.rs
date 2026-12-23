@@ -59,6 +59,24 @@ impl Drop for ScratchDir {
     }
 }
 
+/// Writes a program for a test to run. Another process copies it into place: a
+/// file that this one had open for writing may still be open in a program that
+/// another test starts at that moment, and then it does not run ("Text file busy").
+#[cfg(test)]
+pub fn write_program(path: &Path, text: &str) {
+    if !cfg!(unix) {
+        return fs::write(path, text).unwrap();
+    }
+    let source = path.with_extension("source");
+    fs::write(&source, text).unwrap();
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"cp "$1" "$2" && chmod 755 "$2""#, "sh"])
+        .args([&source, path])
+        .status();
+    assert!(status.unwrap().success());
+    fs::remove_file(source).unwrap();
+}
+
 /// Gives the copy of a project in `copy` the library tables of the project.
 /// The libraries stay where they are.
 pub fn copy_library_tables(project: &Path, copy: &Path) -> Result<()> {

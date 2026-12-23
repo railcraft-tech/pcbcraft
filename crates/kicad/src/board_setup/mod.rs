@@ -437,20 +437,13 @@ mod tests {
         fs::write(&board, sample_board()).unwrap();
         let original_pro = fs::read_to_string(&pro).unwrap();
         let script = dir.join("kicad-cli");
-        fs::write(&script, "#!/bin/sh\nexit 3\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut permissions = fs::metadata(&script).unwrap().permissions();
-            permissions.set_mode(0o755);
-            fs::set_permissions(&script, permissions).unwrap();
-        }
+        crate::scratch::write_program(&script, "#!/bin/sh\nexit 3\n");
         let err = apply(&pro, &board, &two_layer(), &script).unwrap_err();
         assert!(format!("{err:#}").contains("were not changed"), "{err:#}");
         assert_eq!(fs::read_to_string(&pro).unwrap(), original_pro);
         assert!(!dir.join("radio.kicad_dru").exists());
 
-        fs::write(
+        crate::scratch::write_program(
             &script,
             r#"#!/bin/sh
 out=""
@@ -462,8 +455,7 @@ done
 printf '%s\n' '{"violations":[{"description":"pcbcraft-load-check 20,0000 mm pcbcraft-condition-check"}]}' > "$out"
 exit 0
 "#,
-        )
-        .unwrap();
+        );
         let ok = apply(&pro, &board, &two_layer(), &script).unwrap();
         assert!(ok.contains("raised"), "{ok}");
         assert!(fs::read_to_string(&pro)
@@ -485,7 +477,7 @@ exit 0
         fs::write(&pro, sample_pro()).unwrap();
         fs::write(&board, sample_board()).unwrap();
         let script = dir.join("kicad-cli");
-        fs::write(
+        crate::scratch::write_program(
             &script,
             r#"#!/bin/sh
 out=""
@@ -497,15 +489,7 @@ done
 printf '%s\n' '{"violations":[]}' > "$out"
 exit 0
 "#,
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut permissions = fs::metadata(&script).unwrap().permissions();
-            permissions.set_mode(0o755);
-            fs::set_permissions(&script, permissions).unwrap();
-        }
+        );
         let err = apply(&pro, &board, &two_layer(), &script).unwrap_err();
         assert!(format!("{err:#}").contains("were not changed"), "{err:#}");
         assert!(!fs::read_to_string(&pro)
@@ -524,7 +508,7 @@ exit 0
         fs::write(&pro, sample_pro()).unwrap();
         fs::write(&board, sample_board()).unwrap();
         let script = dir.join("kicad-cli");
-        fs::write(
+        crate::scratch::write_program(
             &script,
             r#"#!/bin/sh
 out=""
@@ -536,15 +520,7 @@ done
 printf '%s\n' '{"violations":[{"description":"pcbcraft-load-check 20,0000 mm"}]}' > "$out"
 exit 0
 "#,
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut permissions = fs::metadata(&script).unwrap().permissions();
-            permissions.set_mode(0o755);
-            fs::set_permissions(&script, permissions).unwrap();
-        }
+        );
         let err = apply(&pro, &board, &two_layer(), &script).unwrap_err();
         assert!(format!("{err:#}").contains("were not changed"), "{err:#}");
         assert!(

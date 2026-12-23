@@ -32,6 +32,18 @@ Start from these values. Go to the fabricator's floors only where a part forces 
 
 Limits change. `board_setup` writes the ones that pcbcraft knows. The fabricator's page decides.
 
+**Finding from the check → smallest repair:**
+
+| Finding | Repair |
+|---|---|
+| Mask web too narrow between pads | Mask margin of the footprint to 0; then accept one opening for the row if the pitch forces it |
+| Annular ring too small | Larger pad or smaller drill. At a via not below 0.13 mm in a product, at the hole of a part the limits above |
+| Silkscreen on a pad | Move the reference, clip the outline |
+| Copper too close to the edge | Pull the pour back in its settings, not by hand |
+| Holes too close | Move the via. A tooth of 0.2 mm breaks |
+| Courtyards overlap | Check with the real height and the nozzle: 0.3 mm between bodies is the floor |
+| Acid trap, sliver | Remove the narrow tongue: minimum width of the zone 0.2 to 0.25 mm |
+
 ## Footprints
 
 - **Must: compare each new footprint with the drawing in the datasheet**: pitch, size, pin 1, top or bottom view. Also one that was downloaded.
@@ -40,6 +52,12 @@ Limits change. `board_setup` writes the ones that pcbcraft knows. The fabricator
 - Through hole: hole = pin diameter + 0.2 to 0.3 mm. For square pins the diagonal counts.
 - Courtyards must not overlap. Between parts 0.3 mm is a floor; 0.5 to 1 mm allows repair. Tall parts not directly beside low ones that need a soldering iron.
 - Silkscreen does not touch pads. Reference beside the part, readable from one or two directions.
+
+- **Checking a footprint takes two minutes and saves a board:** pitch × (number − 1) between the outer pads, row distance, pad width against the pin (+0.05 to 0.1 mm each side), pad 1 against the drawing, exposed pad size, position of the pegs. Then print 1:1 and lay the part on it.
+- Pin 1 has a mark that is visible *after* the part is on the board.
+- Polarity: the cathode mark of diodes and the plus of capacitors, in the same style everywhere.
+- Connectors: hole for each peg, the front edge of the body at the board edge as the maker draws it, room for the plug and the fingers.
+- Pads of a QFN 0.2 to 0.3 mm longer than the pin towards the outside: solder is visible there and can be repaired.
 
 ## Tombstones and shifted parts
 
@@ -55,6 +73,15 @@ A small part stands up when one end melts first or is pulled harder.
 - Between pads of fine-pitch chips there must be a mask web. When it is below the limit the fabricator removes it, and solder bridges appear.
 - Paste on exposed pads in windows, 50 to 70 % of the area.
 - Stencil 0.12 mm for most boards, 0.1 mm for 0.4 mm pitch and 0201.
+
+**Vias in and near pads:**
+
+| Case | Do |
+|---|---|
+| Via beside a pad | 0.1 mm mask between, at least |
+| Vias in the exposed pad, cheap | 0.2 to 0.3 mm drill, 1 to 1.2 mm pitch, paste windows between them. Some solder on the back is normal: no part there |
+| Via in a small pad | Only filled and plated over. For BGA below 0.65 mm pitch, and for a hot loop that needs it |
+| Castellated edge | 0.6 mm half holes, 1.27 mm pitch, order it as such |
 
 ## Surface
 
@@ -91,6 +118,19 @@ Leaded HASL is not RoHS: do not use it in a product.
 - **Gerber** files looked at in a viewer that is not KiCad: mask openings, drill positions, outline closed, slots there, text not mirrored.
 - Notes: layers and their order, thickness, copper, mask colour, finish, impedance lines with target value, no order number on the visible side.
 - **First few boards**, measured and tested, before the quantity. Never the first revision in thousands.
+
+**Before the upload, ten minutes:**
+
+1. Zones filled, DRC and ERC clean, or each finding with a reason.
+2. Schematic and board in step: no changes left in either.
+3. Files made from the *saved* state, all from the same minute, with the revision in the name.
+4. Gerber viewer: count the layers, look at both masks, hold drill and pads together.
+5. BOM: every line with a number and stock for the quantity plus 5 to 10 % for small parts. No line with "?".
+6. Position file: number of parts equals the BOM, sides right.
+7. Notes: which parts may be replaced, and which *not*.
+8. Tag the state in version control. What was ordered can be found again.
+
+**Bring back what the first series taught**: rotated parts into the corrections file, not into the finished list; parts that fell over, joints that were touched up, tests that failed. One line for each in the next revision.
 
 ## Hand soldering
 

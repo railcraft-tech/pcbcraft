@@ -53,6 +53,7 @@ PluX12 and PluX16-S (sound) are no longer recommended for new developments.
 
 - Right and left are seen in the forward direction. In analog operation right is connected with motor +, left with motor −.
 - Separate tail light: AUX1 for driving backwards, AUX2 for driving forwards.
+- The bus and GPIO pins have a third use as logic outputs: PluX22 pin 1 AUX10 and pin 4 AUX9, 21MTC pin 5 AUX9 and pin 6 AUX10, E24 pin 19 AUX10, pin 24 AUX11, pin 23 AUX12.
 - PluX22 numbering: odd pins in one row, even ones in the other, 1 opposite 2. 21MTC: 1 to 11 in one row, 12 to 22 back in the other, so that 1 is opposite 22. Next18: 1 opposite 18. E24: 1 opposite 24.
 
 ## 21MTC: two ways to install, mirrored
@@ -61,6 +62,19 @@ PluX12 and PluX16-S (sound) are no longer recommended for new developments.
 
 - **Compact:** the decoder lies flat on the board, its socket faces *up*, the vehicle pins pass through the decoder board. Below it an area of 31 × 16 mm without parts.
 - **Rotated:** the decoder stands higher, socket facing *down* to the vehicle board. The assignment on the vehicle board must then be **mirrored at the line through pins 6 and 17**: 1 exchanges with 11, 12 with 22, 2 with 10, and so on. The key pin is then at the other end.
+
+**The direction of the numbers shows a mirrored connector without a look at the nets.** Seen from the side on which the connector sits:
+
+| | Numbers run |
+|---|---|
+| 21MTC, vehicle board, compact; and the socket on a decoder | Counter-clockwise, as with an ordinary chip |
+| 21MTC, vehicle board, rotated | Clockwise |
+| PluX22, socket on a vehicle board | Counter-clockwise |
+| PluX22, pins below a decoder | Clockwise from below, counter-clockwise from above |
+| Next18 and E24, plug on a decoder | Counter-clockwise |
+| Next18 and E24, socket on a vehicle board | Clockwise, because it faces the plug |
+
+A library footprint for the vehicle side of Next18 or E24 is often numbered like a chip. Then either footprint or symbol has to be turned over: compare with a real decoder.
 
 Before the order: print the board 1:1, lay a real decoder on it, and check pins 11, 16, 20, 21, 22. State in the schematic which variant it is.
 
@@ -91,6 +105,19 @@ Before the order: print the board 1:1, lay a real decoder on it, and check pins 
 
 A board must work with a decoder that has fewer functions: nothing on the board may depend on a higher output or a bus to give light and driving.
 
+### Circuits for the vehicle board
+
+Start values for a track voltage up to 22 V:
+
+- **LED at an amplified output:** U+ → resistor → LED → output. 4.7 kΩ gives 2.3 mA at 14 V and 4 mA at 22 V, 80 mW. White LEDs in one string of two halve the loss.
+- **Load at a logic output:** pin → 1 kΩ → gate of an N-MOSFET (60 V, on-resistance given at 1.8 V), 47 to 100 kΩ from gate to GND, load between U+ and drain, diode across coils.
+- **Same brightness on DCC, analog, and with a weak track:** a constant-current source of 2 to 5 mA for each string instead of the resistor.
+- **Interior lighting without flicker:** own rectifier, 220 Ω or more (below 100 mA when charging, pulse-rated), 220 to 470 µF 35 V, then the current source. Its minus stays away from decoder GND.
+- **Smoke unit 100 to 200 mA:** 2 to 4 W of heat, so nothing of plastic beside it. Above the 100 mA that many outputs allow, an own MOSFET. Fuse of 0.25 A in series, because it is the part that burns.
+- **Coupler:** pulse of 0.2 to 1 s, then holding with PWM of 20 to 40 %. State the limit in the manual, because the coil burns in continuous operation.
+- **Reed switch:** between GPIO and GND, 1 nF beside the pin. **Hall sensor:** own supply with 100 nF, its open-drain output to the GPIO with a pull-up.
+- **Bus module:** clock and data side by side with GND between, below 200 mm.
+
 ## Decoder
 
 - Dimensions are maxima including parts and solder. E24: at most 0.7 mm part height below, Next18: 1.5 mm, only 0.5 mm between 5.4 and 5.9 mm from the edge, nothing nearer to the plug.
@@ -117,7 +144,7 @@ Bus for sound and function modules.
 
 ## Check it with pcbcraft
 
-- `net_dump` for each pin of the connector against the table. Best as a script (`script_run`) that holds the table and compares all pins at once.
+- [decoder-pins](../scripts/decoder-pins.rhai) with `ref=J1` and `type=21mtc` (or plux22, next18, next18s, e24): every pin with its function and its net, contacts that have to be joined, the pitch, and the direction of the numbers. It warns when a net name such as AUX3 lies on another pin. Read the list yourself: it cannot know what a net named OUT5 is.
 - `geometry_find_symbol` for position and numbers of the pads: pin 1, key pin, mirrored variant. `export_2d` with labels for the comparison 1:1.
 - `geometry_get_distance_between` for the free room below the decoder.
 - `VoltageRating` for buffer capacitors, `ResistorPower` for LEDs.

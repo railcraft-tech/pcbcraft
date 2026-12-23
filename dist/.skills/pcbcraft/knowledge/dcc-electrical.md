@@ -6,7 +6,7 @@
 
 ## The signal
 
-A square voltage between the two rails, without a ground. The time between the zero crossings carries the information, the polarity does not.
+A square voltage between the two rails, without a ground. The time between zero crossings carries the information, not the polarity.
 
 | Quantity | Station sends | Decoder must accept |
 |---|---|---|
@@ -14,7 +14,7 @@ A square voltage between the two rails, without a ground. The time between the z
 | Difference between the halves of a "1" | up to 3 µs | up to 6 µs |
 | Half of a "0" | 100 µs (95 to 123) | 90 to 10,000 µs |
 | Slope at −4 to +4 V | at least 2.5 V/µs | 2 V/µs |
-| Preamble | at least 16 "1", 20 in service mode | works with 12, ignores fewer than 10 |
+| Preamble | at least 17 "1", 20 in service mode | works with 12, ignores fewer than 10 |
 
 **Limit for firmware: a half below about 77 µs is a "1", above it a "0"**, halfway between 64 and 90. Stretched zeros are only for old analog vehicles: do not send them, but accept them.
 
@@ -45,7 +45,7 @@ One rail through a series resistor to a controller pin is enough. Relative to th
 ### Buffer
 
 - **The voltage must hold during the RailCom gap of about 0.46 ms**, and the decoder must not take track current then. The diodes do that, if the buffer remains above the track voltage.
-- C = I · t / ΔV. Electronics alone, 50 mA over 0.5 ms with a drop of 2 V: 13 µF that are *left at 22 V*, so about twice as much ceramic. With the motor at 0.5 A: 125 µF. Or the motor is switched off in the gap: that is usual, and it is also the time to measure back-EMF.
+- C = I · t / ΔV. Electronics alone, 50 mA over 0.5 ms with a drop of 2 V: 13 µF that are *left at 22 V*. A 10 µF 1206 has only 1.5 µF left there, a 1210 X7R 50 V about 4.5: three of these, or 22 µF 35 V polymer or electrolytic ([components](components.md)). With the motor at 0.5 A: 125 µF. Or the motor is switched off in the gap: that is usual, and it is also the time to measure back-EMF.
 - Dirty track: 20 ms at 100 mA and 6 V drop: 330 µF. Longer hold needs big capacitors with charging circuit.
 - **Must: limit the charging current:**
 
@@ -55,13 +55,13 @@ One rail through a series resistor to a controller pin is enough. Relative to th
 | After a short interruption | up to 3 × rated current, after 10 µs at most 1.5 × |
 | More | Only with control: charging delayed at random by up to 10 s, off in programming mode, off below 8 V at the track |
 
-- **Simple circuit:** capacitor charged through a resistor, discharged through a diode parallel to it. 220 Ω for 22 V and 100 mA. The resistor takes 2.2 W at the start, and for some tenths of a second with 1000 µF: a pulse-rated 2512 or several in series, not one ordinary 1206.
+- **Simple circuit:** capacitor charged through a resistor, discharged through a diode parallel to it. 220 Ω for 22 V and 100 mA. The resistor takes 2.2 W at the start, for some tenths of a second with 1000 µF: a pulse-rated 2512 or several in series. 1000 µF from 22 to 8 V run 100 mA for 0.14 s.
 - **Must: a big capacitor can be switched off** by a MOSFET. In programming mode it would otherwise deliver the acknowledgement itself, so that the station sees nothing, and the decoder would not fall asleep when the voltage goes.
 - Supercapacitors in series need balancing and a charging voltage limit. The voltage rises again through a boost converter with a diode.
 
 ### Service mode
 
-- **Must: at most 100 mA from 100 ms after power-up**, buffer included, except during the acknowledgement. Start with motor, light, and big buffer off. The station itself limits to 250 mA lasting longer than 100 ms.
+- **Must: at most 100 mA from 100 ms after power-up**, buffer included, except during the acknowledgement. Start with motor, light, and big buffer off. Many stations limit to 250 mA, others to as much as 1 A: do not rely on it.
 - **Acknowledgement:** at least **60 mA more, for 6 ms ± 1 ms**. Usually the motor, briefly in both directions, or a load resistor. A function decoder without a load needs one: a switched current of about 80 mA, or 100 Ω. The resistor has to give 60 mA at the *lowest* track voltage: 7 V behind the rectifier over 100 Ω is 70 mA, 14 V is 140 mA and 2 W for 6 ms.
 - The mode ends 20 ms after the last valid packet.
 
@@ -152,7 +152,7 @@ Lowest voltage 7 V, highest 27 V. Sudden reversal, motor stalled, output shorted
 
 - `VoltageRating` with the track rail at `"0V"` to `"27V"`. Its default asks for twice the voltage; for electrolytics set the setting voltageHeadroom to 1.3. `ResistorPower` for LED and charging resistors.
 - `Divider` for back-EMF and voltage measurement, `TimeConstant` for the DCC input.
-- `net_dump` for the motor and track nets. `EMCValidator` for ground and decoupling of the controller.
+- [cap-loops](../scripts/cap-loops.rhai) with the motor bridge as its chip: way to its capacitors, vias in its pad. `net_dump` for the motor and track nets.
 - Not measured: timing, inrush, heat of the bridge.
 
 ## Usual mistakes

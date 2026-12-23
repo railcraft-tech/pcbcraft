@@ -1,0 +1,365 @@
+//! The scripts shipped with the pcbcraft skill, run on a board made for them.
+//!
+//! The board is 60 × 40 mm with ground on the back. A slot 1 mm wide cuts that
+//! ground from the top edge down to y = 14.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+
+const SCRIPTS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../dist/.skills/pcbcraft/scripts"
+);
+
+/// Any project file with design rules.
+const RULES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/two-resistors/board.kicad_pro"
+);
+
+struct Board {
+    dir: PathBuf,
+}
+
+impl Drop for Board {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Board {
+    fn new(name: &str, extra: &Extra) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("pcbcraft-skill-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("board.kicad_pcb"), board(extra)).unwrap();
+        std::fs::copy(RULES, dir.join("board.kicad_pro")).unwrap();
+        Self { dir }
+    }
+
+    fn run(&self, script: &str, args: &[&str]) -> Result<Value, String> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pcbcraft"));
+        command.args(["script", "run"]);
+        command.arg(Path::new(SCRIPTS).join(format!("{script}.rhai")));
+        for arg in args {
+            command.args(["--arg", arg]);
+        }
+        let output = command.current_dir(&self.dir).output().unwrap();
+        if output.status.success() {
+            Ok(serde_json::from_slice(&output.stdout).expect("JSON output"))
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).into_owned())
+        }
+    }
+
+    fn json(&self, script: &str, args: &[&str]) -> Value {
+        self.run(script, args)
+            .unwrap_or_else(|err| panic!("{script}: {err}"))
+    }
+}
+
+const NETS: [&str; 7] = ["", "GND", "SLOT", "WHOLE", "VIN", "SW", "RF"];
+
+fn net(name: &str) -> String {
+    let number = NETS.iter().position(|net| *net == name).unwrap();
+    format!("(net {number} \"{name}\")")
+}
+
+fn track(name: &str, from: (f64, f64), to: (f64, f64), width: f64) -> String {
+    let number = NETS.iter().position(|net| *net == name).unwrap();
+    format!(
+        "(segment (start {} {}) (end {} {}) (width {width}) (layer \"F.Cu\") (net {number}))\n",
+        from.0, from.1, to.0, to.1
+    )
+}
+
+fn ground_via(x: f64, y: f64) -> String {
+    format!("(via (at {x} {y}) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net 1))\n")
+}
+
+fn ground(layer: &str, points: &[(f64, f64)]) -> String {
+    let points: String = points
+        .iter()
+        .map(|(x, y)| format!("(xy {x} {y})"))
+        .collect();
+    format!(
+        "(zone (net 1) (net_name \"GND\") (layer \"{layer}\") (connect_pads (clearance 0.2)) \
+         (polygon (pts {points})) (filled_polygon (layer \"{layer}\") (pts {points})))\n"
+    )
+}
+
+/// A footprint on the front at `at` with square pads: number, x, y, size, net.
+fn part(reference: &str, at: (f64, f64), pads: &[(&str, f64, f64, f64, String)]) -> String {
+    let pads: String = pads
+        .iter()
+        .map(|(number, x, y, size, net)| {
+            format!(
+                "(pad \"{number}\" smd rect (at {x} {y}) (size {size} {size}) (layers \"F.Cu\") {net})\n"
+            )
+        })
+        .collect();
+    format!(
+        "(footprint \"Test:{reference}\" (layer \"F.Cu\") (at {} {})\n\
+         (property \"Reference\" \"{reference}\" (at 0 0 0) (layer \"F.SilkS\"))\n\
+         (property \"Value\" \"value\" (at 0 0 0) (layer \"F.Fab\"))\n{pads})\n",
+        at.0, at.1
+    )
+}
+
+fn board(extra: &Extra) -> String {
+    let mut body = String::new();
+    // Ground on the back with the slot, and two strips beside the RF line.
+    body += &ground(
+        "B.Cu",
+        &[
+            (0.5, 0.5),
+            (19.5, 0.5),
+            (19.5, 14.0),
+            (20.5, 14.0),
+            (20.5, 0.5),
+            (59.5, 0.5),
+            (59.5, 39.5),
+            (0.5, 39.5),
+        ],
+    );
+    body += &ground(
+        "F.Cu",
+        &[(5.0, 33.0), (25.0, 33.0), (25.0, 34.6), (5.0, 34.6)],
+    );
+    body += &ground(
+        "F.Cu",
+        &[(5.0, 35.5), (25.0, 35.5), (25.0, 37.0), (5.0, 37.0)],
+    );
+    body += &track("SLOT", (10.0, 10.0), (30.0, 10.0), 0.2);
+    body += &track("WHOLE", (10.0, 28.0), (30.0, 28.0), 0.2);
+    body += &track("RF", (5.0, 35.0), (25.0, 35.0), 0.4);
+    // Vias every 2 mm on one side of the line, two on the other.
+    for step in 0..11 {
+        body += &ground_via(5.0 + 2.0 * f64::from(step), 34.0);
+    }
+    body += &ground_via(5.0, 36.0);
+    body += &ground_via(25.0, 36.0);
+    // A converter with an exposed pad, one capacitor 1 mm away from both pins,
+    // and one farther off.
+    body += &part(
+        "U1",
+        (40.0, 10.0),
+        &[
+            ("1", -3.0, -1.0, 0.5, net("VIN")),
+            ("2", -3.0, 1.0, 0.5, net("GND")),
+            ("3", 3.0, -1.0, 0.5, net("SW")),
+            ("4", 3.0, 1.0, 0.5, net("GND")),
+            ("5", 0.0, 0.0, 3.0, net("GND")),
+        ],
+    );
+    for (x, y) in [(39.2, 9.2), (40.8, 9.2), (39.2, 10.8), (40.8, 10.8)] {
+        body += &ground_via(x, y);
+    }
+    let capacitor = [
+        ("1", 0.0, -1.0, 0.5, net("VIN")),
+        ("2", 0.0, 1.0, 0.5, net("GND")),
+    ];
+    body += &part("C1", (35.5, 10.0), &capacitor);
+    body += &part("C2", (32.0, 10.0), &capacitor);
+    body += &ground_via(35.5, 11.8);
+    body += &extra.footprint;
+    let mut nets: String = NETS
+        .iter()
+        .enumerate()
+        .map(|(number, name)| format!("(net {number} \"{name}\")\n"))
+        .collect();
+    nets += &extra.nets;
+    format!(
+        "(kicad_pcb (version 20240108) (generator \"pcbcraft-fixture\") (general (thickness 1.6))\n\
+         (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (37 \"F.SilkS\" user) (44 \"Edge.Cuts\" user))\n\
+         (setup (pad_to_mask_clearance 0))\n{nets}{body}\
+         (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\")))\n"
+    )
+}
+
+/// A footprint for one test, and the declarations of the nets only it has.
+#[derive(Default)]
+struct Extra {
+    footprint: String,
+    nets: String,
+}
+
+/// A 21MTC connector: 1 to 11 downwards, 12 to 22 back up. `mirrored` puts the
+/// second row on the other side, which turns the direction of the numbers.
+fn mtc(mirrored: bool, third: &str) -> Extra {
+    let named = [
+        "AUX7", "AUX8", third, "AUX4", "CLK", "DATA", "F0R", "F0F", "LSA", "LSB", "", "VCC",
+        "AUX3", "AUX2", "AUX1", "UPLUS", "AUX5", "MB", "MA", "GND", "TL", "TR",
+    ];
+    let across = if mirrored { -3.8 } else { 3.8 };
+    let mut nets = String::new();
+    let pads: Vec<(String, f64, f64, f64, String)> = named
+        .iter()
+        .enumerate()
+        // The key has no pad, as the standard asks.
+        .filter(|(_, name)| !name.is_empty())
+        .map(|(index, name)| {
+            let row = if index < 11 { index } else { 21 - index };
+            let x = if index < 11 { 0.0 } else { across };
+            // Numbers above the ones of the board, so that no net has two names.
+            let net = match *name {
+                "GND" => net("GND"),
+                name => {
+                    let net = format!("(net {} \"{name}\")", 100 + index);
+                    nets += &format!("{net}\n");
+                    net
+                }
+            };
+            ((index + 1).to_string(), x, 1.27 * row as f64, 0.6, net)
+        })
+        .collect();
+    let pads: Vec<(&str, f64, f64, f64, String)> = pads
+        .iter()
+        .map(|(number, x, y, size, net)| (number.as_str(), *x, *y, *size, net.clone()))
+        .collect();
+    Extra {
+        footprint: part("J1", (50.0, 20.0), &pads),
+        nets,
+    }
+}
+
+#[test]
+fn plane_gaps_finds_the_track_over_the_slot_and_the_way_around_it() {
+    let board = Board::new("gaps", &Extra::default());
+    let report = board.json("plane-gaps", &["net=[\"SLOT\",\"WHOLE\"]"]);
+    assert_eq!(report["findings"], 1, "{report}");
+    let gap = &report["worst"][0];
+    assert_eq!(gap["net"], "SLOT");
+    assert_eq!(gap["plane"], serde_json::json!(["B.Cu"]));
+    assert!((gap["at"][0].as_f64().unwrap() - 20.0).abs() < 0.2, "{gap}");
+    assert!((gap["gapMm"].as_f64().unwrap() - 1.0).abs() < 0.25, "{gap}");
+    // Down to y = 14 and back up: 4 mm each way, less the 1 mm across.
+    let detour = gap["detourMm"].as_f64().unwrap();
+    assert!((6.5..9.0).contains(&detour), "{gap}");
+    // The whole ground below the other track is no finding, and a limit above
+    // the detour leaves nothing.
+    let none = board.json("plane-gaps", &["net=SLOT", "detour=10"]);
+    assert_eq!(none["findings"], 0, "{none}");
+}
+
+#[test]
+fn cap_loops_measures_pin_to_capacitor_and_back_and_counts_vias() {
+    let board = Board::new("loops", &Extra::default());
+    let report = board.json("cap-loops", &["chip=U1", "nets=[\"VIN\",\"GND\"]"]);
+    let loops = report["loops"]["GND - VIN"].as_array().unwrap();
+    assert_eq!(loops[0]["ref"], "C1", "{report}");
+    // Centres 1.5 mm apart, pads of 0.5 mm: 1 mm there and 1 mm back.
+    assert!((loops[0]["loopMm"].as_f64().unwrap() - 2.0).abs() < 0.01);
+    assert_eq!(loops[0]["GND"]["vias"], 1);
+    assert_eq!(loops[0]["VIN"]["pin"], "1");
+    assert_eq!(loops[1]["ref"], "C2");
+    assert_eq!(loops[1]["GND"]["vias"], 0);
+    assert_eq!(report["exposedPad"]["pad"], "5");
+    assert_eq!(report["exposedPad"]["vias"], 4);
+    let error = board.run("cap-loops", &["chip=U1", "nets=[\"5V\",\"GND\"]"]);
+    assert!(error.unwrap_err().contains("U1 has no pin on 5V"));
+}
+
+/// A chip whose footprint brings its own thermal vias and a pad for them on the
+/// other side. `front` is the side of the chip.
+fn chip_with_thermal_vias(front: bool) -> Extra {
+    let (own, other) = if front {
+        ("F.Cu", "B.Cu")
+    } else {
+        ("B.Cu", "F.Cu")
+    };
+    let mut pads = String::new();
+    for (number, x) in [("1", -3.0), ("2", -2.5), ("3", 2.5), ("4", 3.0)] {
+        pads += &format!(
+            "(pad \"{number}\" smd rect (at {x} 3) (size 0.3 0.5) (layers \"{own}\") {})\n",
+            net("VIN")
+        );
+    }
+    for layer in [own, other] {
+        pads += &format!(
+            "(pad \"5\" smd rect (at 0 0) (size 3 3) (layers \"{layer}\") {})\n",
+            net("GND")
+        );
+    }
+    for (x, y) in [(0, 0), (-1, 0), (1, 0), (0, 1)] {
+        pads += &format!(
+            "(pad \"5\" thru_hole circle (at {x} {y}) (size 0.6 0.6) (drill 0.3) \
+             (layers \"*.Cu\") {})\n",
+            net("GND")
+        );
+    }
+    Extra {
+        footprint: format!(
+            "(footprint \"Test:U2\" (layer \"{own}\") (at 48 30)\n\
+             (property \"Reference\" \"U2\" (at 0 0 0) (layer \"F.SilkS\"))\n{pads})\n"
+        ),
+        nets: String::new(),
+    }
+}
+
+#[test]
+fn cap_loops_counts_the_holes_of_the_footprint_once_on_either_side() {
+    for front in [true, false] {
+        let name = if front {
+            "thermal-front"
+        } else {
+            "thermal-back"
+        };
+        let board = Board::new(name, &chip_with_thermal_vias(front));
+        let report = board.json("cap-loops", &["chip=U2"]);
+        assert_eq!(report["exposedPad"]["pad"], "5", "{report}");
+        assert_eq!(report["exposedPad"]["mm2"], 9.0, "{report}");
+        assert_eq!(report["exposedPad"]["vias"], 4, "{report}");
+    }
+}
+
+#[test]
+fn rf_line_measures_the_ground_beside_it_and_the_via_spacing_of_each_side() {
+    let board = Board::new("rf", &Extra::default());
+    let report = board.json("rf-line", &["net=RF"]);
+    assert_eq!(report["lengthMm"], 20.0, "{report}");
+    let line = &report["lines"][0];
+    let near = |side: &str, key: &str| line[side]["groundGapMm"][key].as_f64().unwrap();
+    // From x = 5 to 25 with y downward: left is up, towards y = 34.6.
+    assert!((near("left", "middle") - 0.2).abs() < 0.02, "{line}");
+    assert!((near("right", "middle") - 0.3).abs() < 0.02, "{line}");
+    assert!((line["left"]["widestViaGapMm"].as_f64().unwrap() - 2.0).abs() < 0.01);
+    assert!((line["right"]["widestViaGapMm"].as_f64().unwrap() - 20.0).abs() < 0.01);
+    assert!((report["viaGoalMm"].as_f64().unwrap() - 2.92).abs() < 0.02);
+}
+
+#[test]
+fn decoder_pins_reads_the_table_the_direction_and_a_swapped_output() {
+    let right = Board::new("mtc", &mtc(false, "AUX6"));
+    let report = right.json("decoder-pins", &["ref=J1", "type=21mtc"]);
+    assert_eq!(report["warnings"], serde_json::json!([]), "{report}");
+    assert_eq!(report["numberingSeenFromItsSide"], "counter-clockwise");
+    assert_eq!(report["pitchMm"], 1.27);
+    let pins = report["pins"].as_array().unwrap();
+    assert_eq!(pins.len(), 21);
+    // The names have to reach the script, or it has nothing to warn about.
+    assert!(
+        pins[2].as_str().unwrap().contains("AUX6  [50.0"),
+        "{report}"
+    );
+
+    let wrong = Board::new("mtc-mirrored", &mtc(true, "AUX3"));
+    let report = wrong.json("decoder-pins", &["ref=J1", "type=21mtc"]);
+    assert_eq!(report["numberingSeenFromItsSide"], "clockwise");
+    let warnings = report["warnings"].to_string();
+    assert!(
+        warnings.contains("pin 3 is AUX6 and has the net AUX3"),
+        "{report}"
+    );
+    // Not the numbers of PluX22, which has 2 opposite 1.
+    let report = wrong.json("decoder-pins", &["ref=J1", "type=plux22"]);
+    let warnings = report["warnings"].to_string();
+    assert!(
+        warnings.contains("not numbered like this connector"),
+        "{report}"
+    );
+    let error = wrong.run("decoder-pins", &["ref=J1", "type=mtc21"]);
+    assert!(error.unwrap_err().contains("type is one of"));
+}

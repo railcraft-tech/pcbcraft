@@ -24,6 +24,21 @@ Without this measurement stay at 500 mA. More than 5 V needs a power-delivery ch
 
 - Suspend: a device that is powered by the bus draws at most 2.5 mA when the host sleeps, if it is to be conformant.
 
+**The 16-pin socket for USB 2.0**, contact by contact. The symbol of the library has to agree with the footprint:
+
+| Contacts | Signal | Goes to |
+|---|---|---|
+| A1, A12, B1, B12 | Ground | Plane, a via or two at each pad |
+| A4, A9, B4, B9 | VBUS | Joined, then fuse or bead |
+| A5 | CC1 | Own 5.1 kΩ to ground, and to the ADC when the current matters |
+| B5 | CC2 | Own 5.1 kΩ to ground |
+| A6, B6 | D+ | Joined |
+| A7, B7 | D− | Joined |
+| A8, B8 | SBU | Open |
+| Shell | Shield | See below |
+
+**A complete full-speed device**, start values: socket → clamp array for D+/D− and VBUS → 22 Ω in each data line at the controller, or 0 Ω when they are inside it → pins. VBUS: PTC fuse of 500 mA to 1 A hold current → 5.5 V clamp → 4.7 µF → regulator, whose input capacitor counts too: at most 10 µF together. Divider from VBUS to a pin. Both CC resistors within 10 mm of the socket.
+
 ## USB-C as host or source
 
 - Rp on CC instead of Rd: to 5 V 56 kΩ (default current), 22 kΩ (1.5 A), 10 kΩ (3 A). A port controller does it more simply.
@@ -44,6 +59,17 @@ Without this measurement stay at 500 mA. More than 5 V needs a power-delivery ch
 - **ESD array** at the connector: below 1 pF for 480 Mbps, below 3 to 5 pF for 12 Mbps. Tracks pass *through* its pads: connector → array → controller. Type with a VBUS pin: connect it as shown in its datasheet.
 - **Common-mode choke:** place prepared at 480 Mbps with long cables or strict emission limits, a type made for USB (90 Ω at 100 MHz common mode is common). It costs signal quality, so bridged first. No copper below on any layer.
 - Never one pair to two connectors. For that a switch or hub.
+
+## Serial adapter chip on the board
+
+- The chip's I/O supply has to be the voltage of the controller, 3.3 V. Look which pin decides it.
+- TX and RX through 470 Ω: when one side is off, at most 6 mA flow into it. To stop it altogether, a buffer that is high-impedance without supply.
+- **Automatic reset and boot** for ESP32-class chips: two NPN transistors crosswise. The first has its base through 10 kΩ at DTR, its emitter at RTS, its collector at *reset*. The second has its base through 10 kΩ at RTS, its emitter at DTR, its collector at the *boot pin*. 1 µF at reset, 10 kΩ pull-ups. Both lines active together do nothing, so a terminal program that sets both does not hold the board in reset.
+- A controller with its own USB needs none of this: D+ and D− to the socket, and pads for reset and boot in case the firmware blocks the port.
+
+## Hub, several ports
+
+A hub chip wants its own crystal, one supply switch for each port or one for all, 120 µF for each port behind the switch, and pairs of 90 Ω to every port. Count the supply: 500 mA for each port plus the hub. A port that feeds itself *and* is fed from a computer needs separation, see above.
 
 ## Layout
 
@@ -88,13 +114,24 @@ Clamps go to the ground *plane* at the connector, through two vias or more, not 
 3. Device appears? If not: supply, crystal frequency, D+ and D− exchanged, pull-up, cable without data lines.
 4. Reset at plugging in or at high current: VBUS drop.
 
+| Finding | First suspicion |
+|---|---|
+| Nothing with C-to-C, works with A-to-C | CC resistors missing or joined |
+| Works one way round only | One CC resistor, or D+/D− of the B side not joined |
+| "Device descriptor failed" | D+ and D− exchanged, crystal, supply dip, wrong pull-up |
+| Appears and disappears | VBUS drop, reset by the inrush, ground at the connector |
+| Works at a hub, not at the computer | Signal quality at 480 Mbps, or too much current before enumeration |
+| Fails when the radio transmits | Supply peak, or the pair passes the antenna |
+| Computer stays powered through the board | Current flows back into VBUS |
+
 ## Check it with pcbcraft
 
 - `diff-pair-skew`: fails above 25 ps when the net or its sheet has USB in the name. A plain pair of D+ and D− only warns at 50 ps, so name the nets accordingly. `io-filtering`: fails a USB connector without clamp, choke, or bead nearby. `esd-path`: distance and vias of the clamp.
 - `net_dump` for the lengths and vias of D+ and D−, and for both CC nets: each has to have its own resistor.
 - `board_net_classes_add` with pair width and gap.
 - `VoltageRating` for VBUS.
-- Not measured: impedance, stubs, crossing of a plane gap, capacitance of the clamp.
+- [plane-gaps](../scripts/plane-gaps.rhai) with both nets: `script_run` with the argument net=["USB_D_P","USB_D_N"].
+- Not measured: impedance, stubs, capacitance of the clamp.
 
 ## Usual mistakes
 

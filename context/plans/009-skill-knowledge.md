@@ -230,7 +230,7 @@ The review compared the sources with the checks. Nothing changes here. Until the
 
 | Finding | Today |
 |---|---|
-| A track that crosses a gap in its reference plane. The strongest layout effect in the sources: more than 20 dB | Not checked |
+| A track that crosses a gap in its reference plane. The strongest layout effect in the sources: more than 20 dB | Not checked. Measured by a script since the second round, see below |
 | Filter at the connector: 10 mm, better less | `io-filtering` allows 25 mm |
 | Ground change through a via between a ground and a supply plane needs capacitors | `return-path` accepts a ground via |
 | Stitching at 2.45 GHz: about 3 mm along the RF line | `via-stitching` counts with 500 MHz for the whole board |
@@ -262,3 +262,30 @@ The review compared the sources with the checks. Nothing changes here. Until the
 - The impedance tables come from an own field calculation. It agrees with the closed formula within 1.5 %, but was not compared with the calculators of the fabricators.
 - Cursor's search in subfolders was not tested.
 - One EMC source could not be opened and was not used.
+
+## Second round
+
+The files were to say more: more detail, more tips. Before this round they had 29,000 words, now they have about 40,000. The limit of 2,500 words for a file stays, because an agent reads one or two whole files for a task.
+
+**What was added.** Worked examples with every step (buck, boost, LDO, MOSFET, input filter, inrush, charger, crystal, link budget, exposure), tables to look up (capacitance left under DC bias, thermal resistance by copper area, more stackups, net classes to start with, wiring for each connector), symptom tables that lead from what one sees to the cause, the order of repairs in the lab, and what to do about each DFM finding.
+
+**Scripts.** What the knowledge asks for and no check measures is now measured by scripts in `dist/.skills/pcbcraft/scripts/`. They are installed with the skill and run with `script_run`:
+
+| Script | Measures |
+|---|---|
+| `plane-gaps` | Tracks over a gap in their reference plane, and the way the return current has to take |
+| `cap-loops` | Way from the supply pins of a chip to each capacitor and back, vias at the capacitors and in the exposed pad |
+| `rf-line` | Ground beside an RF line, and the spacing of the vias along it |
+| `decoder-pins` | Pins of a decoder connector with function and net, direction of the numbers |
+
+They are scripts and not validators, because their limits depend on the signal and the converter, and a finding needs a reader. `crates/cli/tests/skill_scripts.rs` runs all four on a board made for them.
+
+**Corrected from the first round.** The table of capacitance under DC bias was too optimistic. It now comes from the curves of 27 parts of one manufacturer and is sorted by volume, which decides more than the rated voltage. The advice for decoder buffers relied on the old table.
+
+**Trial.** Four tasks with a fresh session of a smaller model, on copies of real boards: gaps in the planes, input capacitors of a converter, pins of a PluX22 connector, and capacitance at 12 V. The first three found and ran the right script without being told that there is one, the fourth used the table.
+
+**Still open.**
+
+- Not measured by anything: length and stubs of the USB pair, vias for each ampere, copper under an unshielded inductor, creepage around a slot.
+- The impedance tables are still not compared with the calculator of a fabricator.
+- The way that `plane-gaps` finds is a way in the plane. It does not know that a capacitor or a via next to the gap may close the loop.

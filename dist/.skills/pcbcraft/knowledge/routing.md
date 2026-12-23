@@ -10,6 +10,10 @@
 
 A bad placement cannot be routed well. When a critical net needs more than two vias or crosses a block that is not its own, move or turn parts before you go on.
 
+**Two layers, step by step:** parts on top → all short connections on top → long ones on top as well, moved until they fit → only what is left goes down, in pieces under 10 mm, each across the direction of the ground current → pour ground on both sides → vias at both ends of every cut → look at the bottom alone: is there a wide way from every chip to the supply connector? When more than about ten pieces are down, turn parts or take four layers.
+
+**A chip with fine pitch or a pad array:** ground and supply vias first, outside the pads, one for each pin. Then the outer rows on top, inner rows with one via each. Let tracks leave in the direction in which they go on. Every via inside the chip's outline cuts the plane a little: leave a straight channel of copper from the exposed pad to the outside.
+
 ## The return path
 
 This is the rule behind most others: **a signal is a loop.** Above some 100 kHz the return current flows in the plane directly under the track.
@@ -24,11 +28,30 @@ This is the rule behind most others: **a signal is a loop.** Above some 100 kHz 
 | Ground → other ground | A ground via within about 1 mm, at least within 2 mm |
 | Ground → power | 100 nF between that power net and ground beside the via. A ground via cannot do it |
 
+**How bad is a gap?** What counts is the way that the return current has to go around it. A slot of 0.2 mm and 20 mm length is as bad as a wide one, and a round clearance of 1 mm around a via costs almost nothing. **Start value: under 2 mm of detour is harmless; from about 5 mm on, repair it for clocks, pairs, and converter nets; above 10 mm for every net with edges of a few nanoseconds.** The script below measures it.
+
 - **Default: at most two vias on a clock or a pair.**
 - Two-layer board: a track on the bottom cuts the ground. Keep it short, across the direction of the currents, and close the ground around it with vias. Several short cuts are better than one long one.
 
+## Net classes to begin with
+
+Start values in mm for 35 µm outer copper. The current decides first: [thermal-current](thermal-current.md).
+
+| Class | Width | Clearance | Via, pad/drill |
+|---|---|---|---|
+| Signal | 0.2 | 0.2 | 0.6/0.3 |
+| Fine pitch, near the chip | 0.12 to 0.15 | 0.12 to 0.15 | 0.45/0.2 |
+| Supply below 1 A | 0.4 to 0.5 | 0.2 | 0.6/0.3, two each |
+| Supply 1 to 3 A | 1 to 2, or an area | 0.2 | 0.6/0.3, one for each ampere and one more |
+| Pair 90 or 100 Ω | from the table | 3 × the pair gap | 0.45/0.2 |
+| Antenna line | from the table | 3 × its width | none |
+| Above 60 V | by current | see below | |
+
+**Distances for voltage** on the board, between bare conductors on the outside, usual minimum: 0.1 mm up to 30 V, 0.6 mm up to 150 V, 1.25 mm up to 300 V, 2.5 mm up to 500 V. Under solder mask: 0.05 mm up to 30 V, 0.13 mm up to 100 V, 0.4 mm up to 300 V, 0.8 mm up to 500 V. These figures are for function. Between mains and parts that can be touched the safety standard asks for far more, typically 6 to 8 mm.
+
 ## Tracks
 
+- **Move the tracks that make the gap, not the one that crosses it**, when the gap comes from a slow signal in the ground layer.
 - **Must: width for the current**, not for beauty: [thermal-current](thermal-current.md).
 - **Default for signals:** 0.15 to 0.25 mm wide, 0.15 to 0.2 mm apart. Go to the fabricator's minimum only where the pitch of a chip requires it, and widen again right after.
 - **Default: 45° bends.** Two 45° bends or an arc instead of a right angle. It is tidy and keeps the track width even. It is not an EMC measure below several GHz, so do not reroute a working board for it.
@@ -89,7 +112,9 @@ Current-sense and feedback lines are **Kelvin** connections: two tracks from the
 - Each piece: `geometry_check` says whether that copper of that net may go there. For several routes, use `script_run`, which can propose tracks and vias and check them together.
 - After: `DRCValidator`, `RoutingAngles`, and `net_dump` for length, vias, and unjoined pins.
 - `return-path` (via without a ground via), `crosstalk`, `clock-routing`, `board-edge`, `via-stitching`, `diff-pair-skew`. Their limits are the outer bounds, the numbers here are the goal.
-- **Not measured: a track that crosses a gap in its plane.** Look for it yourself: `geometry_dump` as a picture of the plane layer with the net highlighted. Also not measured: stubs, and the length of a pair against its limit.
+- **Tracks over a gap in their plane:** [plane-gaps](../scripts/plane-gaps.rhai). It walks along every track, or those of `net=NAME`, and reports how many millimetres the return current has to go around, places where the reference changes to another net, and tracks without a plane. Fill the zones and save first. On a small dense board many findings are slow signals: judge clocks, pairs, and converter nets first.
+- `geometry_dump` as a picture of the plane layer with the net highlighted, to see why.
+- Not measured: stubs, the length of a pair against its limit, and ground beside a track that carries a part of the return current.
 
 ## Usual mistakes
 

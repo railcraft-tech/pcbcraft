@@ -30,6 +30,8 @@ A layout that is right for one answer is wrong for another. Ask for what the pro
 
 Write the answers down in the project. When the user does not know, propose a value and call it an assumption.
 
+**A current budget** is the most useful table of the project. One line for each consumer: rail, typical, peak, how long. *Example, small Wi-Fi controller:* radio 3.3 V 90 mA typical, 400 mA for 5 ms; sensors 3.3 V 10 mA; relay 5 V 80 mA; LEDs 5 V 20 mA. So 3.3 V needs 500 mA, 5 V needs 100 mA plus what the 3.3 V converter takes (0.4 · 3.3 / 5 / 0.9 = 0.3 A peak): 400 mA. A 12 V, 0.5 A adapter is enough. Without this table every later number is a guess.
+
 ## Choose the layers
 
 | Board | Start with |
@@ -40,6 +42,23 @@ Write the answers down in the project. When the user does not know, propose a va
 | DDR memory, many fast buses, fine-pitch BGA | 6 layers or more |
 
 **Default: 4 layers for a product.** A ground plane 0.1 to 0.2 mm below the parts instead of 1.5 mm makes current loops roughly ten times smaller. That solves noise, ESD, and heat problems that would otherwise be solved with parts. Layer orders: [stackup-impedance](stackup-impedance.md).
+
+## Names that the checks understand
+
+pcbcraft judges nets and parts by their names. Good names cost nothing and make the checks useful:
+
+| What | Name | Used by |
+|---|---|---|
+| Ground | GND, AGND, PGND | All EMC checks |
+| Supply rails | +3V3, +5V, VIN, VBUS, VBAT | Decoupling, routing order |
+| Enable, power-good, sense | EN_3V3, PG_5V, VBAT_SENSE | Kept out of the rails |
+| Switch node | SW, or SW with the converter in the sheet name. Not SW1, that is a button | Switch node area |
+| Clocks | …_CLK, SCK, BCLK, XIN | Clock checks |
+| Pairs | USB_D_P and USB_D_N, CAN_P and CAN_N | Skew |
+| References | U, C, L, J, Y, D, FB | Nearly all |
+| Values | 100nF 50V X7R, 600R@100MHz, 4.7uH shielded | Decoupling, filters, inductors |
+
+No net keeps an automatic name where it matters: name every rail, bus, feedback node, and connector pin.
 
 ## Order of work
 
@@ -54,6 +73,18 @@ Write the answers down in the project. When the user does not know, propose a va
 9. **Power**, as areas rather than thin tracks.
 10. **Everything else.** Then look at the ground plane again: the last twenty tracks are the ones that cut it.
 11. **Review**, below. Then export.
+
+### Placement, block by block
+
+1. Print or draw the outline with holes, connectors, and the forbidden areas: antenna, screw heads, case ribs, height limits.
+2. Lay each block *outside* the board first: main chip, capacitors, inductor, resistors as the datasheet draws them. A block is good when its short nets need no via.
+3. Move whole blocks onto the board: supply entry at the supply connector, converter behind it, controller in the middle, radio at the free edge, inputs and outputs at their connectors.
+4. Draw the paths of the three largest currents, there *and* back. None may pass under or beside a quiet block.
+5. Turn blocks until the connections between them cross as little as possible. Exchange pins of the controller when the firmware permits it: it is the cheapest change of all.
+6. Leave 20 to 30 % of the area free. A board that is just full on the screen cannot be routed or repaired.
+7. Look at it in 3D with the case: plug, cable bend, screwdriver, finger.
+
+**Reuse:** a block that has worked, with its placement and tracks, is worth more than a better new one. Copy it whole, stackup included.
 
 ## Review list
 
@@ -73,6 +104,8 @@ Work through it from the top. The first items cause the expensive failures.
 12. **Papers**, when the board is sold.
 
 For each finding give the place, what happens because of it, and the smallest change that repairs it. Say which items you could not judge.
+
+**Severity**, so that the reader knows what to do first: *stops the board* (wrong pin, voltage above the limit, short), *fails in the field or the laboratory* (heat, hot loop, no clamp, slot in the plane), *costs time or money* (no test point, odd parts), *taste* (leave it out). A review with five findings of the first two kinds is worth more than one with fifty of the last.
 
 ## Which file next
 
@@ -101,6 +134,7 @@ For each finding give the place, what happens because of it, and the smallest ch
 
 - `board_setup` sets the limits of the fabricator, `board_net_classes_add` the widths. Do both before routing.
 - `board_summary` gives the parts, the outline, and the nets for a review. `board_unrouted` lists what is missing.
+- For what the tests do not measure there are scripts: [plane-gaps](../scripts/plane-gaps.rhai), [cap-loops](../scripts/cap-loops.rhai), [rf-line](../scripts/rf-line.rhai), [decoder-pins](../scripts/decoder-pins.rhai). Run them with `script_run`.
 - `tests_init_defaults` writes the basic tests. `ERCValidator`, `DRCValidator`, `EMCValidator`, and `JLCPCBDFM` cover the mechanical part of the review list.
 - Not measured: pinouts against the datasheet, heat, currents, and anything about the case. Say so in the review.
 

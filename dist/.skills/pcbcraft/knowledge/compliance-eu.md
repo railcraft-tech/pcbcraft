@@ -36,6 +36,17 @@ A board sold only for installation by other *manufacturers* is a component. A bo
 
 **Without a notified body** the manufacturer may declare: EMC, low voltage, and under RED safety and EMC always; radio spectrum (Article 3.2) and cybersecurity (Article 3.3) only when cited standards are applied **in full**. Otherwise a notified body is needed.
 
+### Three examples
+
+| | Sensor with certified Wi-Fi module, plastic case, USB adapter | Controller without radio, 12 V, USB for setup | Decoder for model railways, no radio |
+|---|---|---|---|
+| Rules | RED (3.1, 3.2, 3.3), RoHS, WEEE, CRA, general product safety | EMC, RoHS, WEEE, CRA, general product safety | EMC, RoHS, WEEE, general product safety; CRA when it has a data connection to another device |
+| Radio tests | By the module, plus a short check | – | – |
+| EMC | EN 301 489-1/-17 and EN 55032/55035, radio on | EN 55032/55035 or EN 61000-6-1/-6-3 | EN 55014-1/-2, or EN 61000-6-1/-6-3 |
+| Safety | EN 62368-1 as evidence | EN 62368-1 as evidence | Risk analysis: heat, short circuit on the track, age of the users |
+| Hardest part | Password rule, updates | Cables | Emission with the track as antenna |
+| Notified body | No, when all cited standards are applied in full | No | No |
+
 ## Standards, usual choice
 
 | Subject | Standard | State |
@@ -70,6 +81,8 @@ A standard that is not cited may be used for EMC and safety: explain in the file
 - **"The module is CE" does not make the device CE.** FCC approval has no meaning in the EU.
 - Other antenna, cable, or a changed matching network: radio tests again.
 
+**Exposure, the usual calculation:** power density = radiated power / (4π · r²). 100 mW at 20 cm is 0.2 W/m², and the reference value for the public above 2 GHz is 10 W/m². Two pages with the assumption "installed at least 20 cm from people" are enough for a fixed device. For a device held in the hand or worn on the body that does not hold: look for the standard for body-worn devices.
+
 ## Cybersecurity
 
 **Under RED since 2025-08-01** for radio devices that reach the internet themselves *or through another device*, for radio toys, childcare devices, and wearables with personal data, and for devices that transfer money.
@@ -80,7 +93,7 @@ A standard that is not cited may be used for EMC and safety: explain in the file
 - Usual content: signed updates over a secure connection, no common default password, encrypted transfer, protected storage of keys, closed debug interfaces, limit for login attempts, deletion of user data, documented assessment for each requirement.
 - For hardware: controller with secure boot, encrypted flash, and room for two firmware versions; programming interface that can be locked.
 
-**Cyber Resilience Act:** since **2026-09-11** manufacturers have to report actively exploited vulnerabilities and severe incidents (24 hours, 72 hours, final report), also for devices already sold. From **2027-12-11** everything: security by design, component list of the software, updates for the expected life, normally at least five years, CE mark for it. "Important" products (smart locks, cameras, alarm systems, routers, health wearables, some connected toys) then need a notified body, unless suitable harmonised standards are applied. The cybersecurity part of RED ends at that date. Plan devices that will be sold after it accordingly now.
+**Cyber Resilience Act:** since **2026-09-11** manufacturers have to report actively exploited vulnerabilities and severe incidents (24 hours, 72 hours, final report), also for devices already sold. From **2027-12-11** everything: security by design, component list of the software, updates for the expected life, normally at least five years, CE mark for it. "Important" products (smart locks, cameras, alarm systems, routers, health wearables, some connected toys) then need a notified body, unless suitable harmonised standards are applied. The cybersecurity part of RED ends at that date. Plan devices that will be sold after it accordingly now. Micro and small firms are not fined for missing the 24-hour deadline; the duty itself remains.
 
 ## RoHS and REACH
 
@@ -97,11 +110,13 @@ Portable batteries: removable and replaceable by the user from **2027-02-18**, w
 
 **Technical file:** description with photos, versions of hardware and firmware; schematic, layout, BOM; block diagram with frequencies and antenna data; list of standards with editions; risk analysis; test reports, own and of modules; manual; declaration; explanation where it may be operated.
 
+**Risk analysis, the shortest useful form:** a table with danger, situation, consequence, what was done, evidence. Lines that nearly every device needs: heat of parts and case; short circuit in cable or cell; wrong or reversed supply; failure of a transistor so that the output stays on; loss of radio; children and small parts; water; attack over the network; use with other accessories.
+
 **Declaration:** product with type, manufacturer with address, sentence of sole responsibility, all rules together, standards with edition, notified body if used, versions of firmware that matter for radio, place, date, name, signature. With the device: complete, or a short version with the exact internet address.
 
 **On the device:** CE (5 mm high as a rule; radio devices may have it smaller when legible), crossed-out bin with the bar below it (put on the market after 13 August 2005), type and serial or batch number, name and **postal address** and electronic contact of the manufacturer. If too small: on packaging and papers. CE on the packaging too for radio devices.
 
-**On the packaging too:** restrictions in countries, in the prescribed form. That concerns most 5 GHz devices, because 5150 to 5350 MHz is for indoor use only.
+**On the packaging too:** restrictions in countries, in the prescribed form. That concerns most 5 GHz devices, because 5250 to 5350 MHz is for indoor use only, and 5150 to 5250 MHz with few exceptions.
 
 **In the manual:** frequency bands and highest power, the same restrictions, safety instructions in the *language of the country*, highest cable length if tests were left out because of short cables.
 
@@ -118,6 +133,10 @@ A change to electronic declarations was signed on 2026-12-16. Its duties start l
 5. RoHS file, registrations, manual, declaration, mark.
 
 Costs and time vary widely: get an offer early, and ask for a pre-test.
+
+**Ask suppliers in one letter:** RoHS declaration with the exemptions used and their end; REACH statement with the date of the list; for modules the declaration, test reports, antenna list, and installation guide; for cells the UN 38.3 summary and the safety certificate; for adapters the declaration and the efficiency data; for all: notice before a change.
+
+**Dates to keep in view:** 2027-02-18 replaceable batteries · 2027-06-30 and 2027-12-31 ends of RoHS exemptions · 2027-12-11 Cyber Resilience Act in full · 2028-05-15 old edition for 5 GHz ends.
 
 ## Outside the EU
 

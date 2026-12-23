@@ -35,6 +35,16 @@ Often the harder limit. Resistance of 35 µm copper at 25 °C is **0.5 mΩ for e
 
 3 A through 50 mm of 1 mm track: 75 mV and 0.2 W, *and the same again in the return*.
 
+## When copper burns
+
+A fuse has to open before the track does. A 1 mm wide track of 35 µm copper, starting at 25 °C, melts after about (cooling not counted, so at 1 s and longer it holds out more):
+
+| Current | 10 A | 32 A | 100 A | 320 A |
+|---|---|---|---|---|
+| Time | 1 s | 0.1 s | 10 ms | 1 ms |
+
+That is an I²t of 100 A²s, and it grows with the *square* of the width: 400 A²s at 2 mm, 25 A²s at 0.5 mm. **Default: I²t of the track at least 4 × the melting I²t of the fuse.** The thinnest neck counts, also the thermal spokes and the vias. A Li-ion pack or a big electrolytic delivers 100 A without effort.
+
 ## Vias
 
 | Drill | Resistance, 1.6 mm board, 20 µm plating | Current, start value |
@@ -48,19 +58,24 @@ A via takes the temperature of the copper around it, so a good area makes it saf
 
 ## Heat out of a part
 
-Loss P in W, thermal resistance θ in °C/W: T(junction) = T(ambient) + P · θ. Start values on boards:
+Loss P in W, thermal resistance θ in °C/W: T(junction) = T(ambient) + P · θ. The board decides θ more than the package. Measured on boards of 75 × 75 mm and larger in still air, **70 µm copper outside and 35 µm inside** unless the row says otherwise. An ordinary board with 35 and 15 µm is worse: start with 20 % more.
 
-| Package | On minimum copper | On 4 layers with thermal vias or 6 cm² copper |
-|---|---|---|
-| SOT-23 | 250 to 350 | 150 to 200 |
-| SOIC-8 | 150 | 80 to 100 |
-| SOIC-8 or QFN with exposed pad | not allowed | 35 to 50 |
-| SOT-223 | 130 | 50 to 65 |
-| DPAK | 90 | 30 to 50 |
+| Package | Only tracks | Four layers, inner planes *not even connected* | Connected plane | Copper on all layers, vias around the part |
+|---|---|---|---|---|
+| SOT-23-5 | 230 | 155 | 155 | 105 |
+| DFN 2 × 2 mm, exposed pad with vias | 170 | 85 | 60 | 45 |
+| DPAK | 90 | 45 | 32 | 26 |
+| SOT-223, two layers | 135 with the tab area only | | 66 with 6.5 cm² of 35 µm, 40 of 70 µm | |
+| TSSOP with exposed pad | | | 45 on two layers with 25 cm² | 25 on four |
 
+- **Two inner planes take a third to a half off θ**, even when the part is not connected to them. That is the cheapest cooling there is.
+- For SOIC-8 without a pad count with 80 to 150. A small board, or one in a tight case, is worse than all of these.
+- After about 6 to 10 cm² more copper hardly helps, unless it lies close to the part. Copper behind a narrow neck does not count.
 - **Goal: below 100 to 110 °C at the junction** in the worst case, not the 125 or 150 °C of the datasheet. Life and margin.
 - Rule for the first look: **1 W needs about 10 to 15 cm² of copper** for 40 °C rise on a board that hangs free. In a closed plastic case, count with much more, or with a temperature inside that is 10 to 25 °C higher.
-- The θ in the datasheet holds for the test board described there, often four layers of 76 × 114 mm.
+- The θ in the datasheet holds for the test board described there. When it says "4-layer board", a two-layer board is 1.5 to 2 times worse.
+
+*Example: 5 V to 3.3 V at 300 mA in a case at 50 °C.* P = 0.51 W. SOT-23-5 on four layers: 50 + 0.51 · 155 = 129 °C at best, too hot. SOT-223 with 6.5 cm² of 35 µm: 50 + 0.51 · 66 = 84 °C. DFN with vias into the plane: 50 + 0.51 · 60 · 1.2 = 87 °C. Or a buck: below 0.1 W.
 
 **Exposed pad:**
 
@@ -75,6 +90,12 @@ Loss P in W, thermal resistance θ in °C/W: T(junction) = T(ambient) + P · θ.
 
 P = (VIN − VOUT) · I. 12 V to 3.3 V at 200 mA is 1.7 W: too much for any small package. Above about 0.5 W take a buck.
 
+## A transistor as a switch
+
+*Example: 24 V, 5 A, PWM 20 kHz, MOSFET with 10 mΩ at 4.5 V.* When on: 25 · 0.010 · 1.5 (hot) = 0.38 W. When switching with 20 ns edges: ½ · 24 · 5 · 40 ns · 20 kHz = 0.05 W. Together 0.43 W: a small part with an exposed pad is enough. With 200 ns edges for less noise it is 0.86 W. That is the price of slow edges, and it is often worth it.
+
+Low-frequency PWM (below 1 kHz) and static switches: only the on-resistance counts. From some 10 kHz the edges and the gate charge add to it, and above 100 kHz they are often the larger part.
+
 ## LEDs
 
 - Constant current. A resistor is enough when the supply is stable and at least 1 to 2 V are left for it. R = (V − VF) / I, and check its power.
@@ -84,8 +105,9 @@ P = (VIN − VOUT) · I. 12 V to 3.3 V at 200 mA is 1.7 W: too much for any smal
 
 ## Motors, relays, solenoids
 
+- **Relay, ready to copy:** controller → 100 Ω → gate of a 60 V N-MOSFET, 100 kΩ from gate to source, coil between supply and drain, fast 1 A diode across the coil with its cathode at the supply. A 12 V relay with 30 mA takes 0.4 W: hold it with half the PWM duty after 100 ms when it stays on for long. When the contact has to open fast, put a Zener of the supply voltage in series with the diode, and count supply + Zener at the drain.
 - **Must: a path for the current of the coil when the switch opens.** Freewheel diode across a relay coil or a one-direction motor: rating at least the coil current, and fast when PWM is used. An H-bridge has it in its body diodes, *into the supply*.
-- **Must: something that takes the energy fed back into the supply.** A braking motor lifts VM. Bulk capacitor of 100 µF and more for each ampere as a start value, with ripple current rating, plus a clamp when the source cannot take current back, as with a diode or an adapter.
+- **Must: something that takes the energy fed back into the supply.** A braking motor lifts VM. Bulk capacitor of 100 µF and more for each ampere as a start value, with ripple current rating, plus a clamp when the source cannot take current back, as with a diode or an adapter. The ripple at 20 kHz and 1 A is about 0.13 V on 100 µF.
 - Loop of the H-bridge: bulk and 100 nF capacitor between VM and the *power ground of the bridge*, as in a buck converter. Both within some millimetres.
 - Gate resistor 5 to 50 Ω, resistor from gate to source 10 to 100 kΩ, dead time by hardware when possible.
 - Shunt with Kelvin connection. Its ground to the bulk capacitor, not to the ground of the controller.
@@ -103,8 +125,9 @@ Screw terminals and wires need solder area and mechanical hold. For 10 A and mor
 - `net_dump`: widths, length, vias of a power net, and which pins only a pour joins. `board_net_classes_add` for power classes.
 - `ResistorPower` for shunts and series resistors between declared rails.
 - `switching-copper` warns when the switch node is used for cooling.
+- [cap-loops](../scripts/cap-loops.rhai) with the chip: size of the exposed pad and the number of vias in it.
 - `geometry_dump` as a picture shows necks in an area.
-- Not measured: temperature, current density, number of thermal vias.
+- Not measured: temperature, current density.
 
 ## Usual mistakes
 

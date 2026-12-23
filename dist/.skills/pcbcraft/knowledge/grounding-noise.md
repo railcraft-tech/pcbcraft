@@ -37,12 +37,17 @@ Each chip takes its fast current from the nearest capacitor. What counts is the 
 6. **Order on two layers:** supply track → capacitor → pin. On four layers pin and capacitor may both go straight to the planes.
 7. A capacitor on the back below a BGA or QFN is fine when the vias are short.
 
+**Numbers behind it.** A 0402 capacitor with short vias has a loop of about 1 nH, with 5 mm of track about 5 nH. With 1 nH, 100 nF is lowest at 16 MHz, 1 µF at 5 MHz, 10 µF at 1.6 MHz. *Above* that all three are the same inductance: 0.6 Ω at 100 MHz. So near a fast chip several capacitors side by side help, and a different value does not. Above some 100 MHz only the capacitance inside the chip works, and nothing on the board repairs it.
+
+**How low must the supply be?** Allowed ripple divided by the current step: 3 % of 3.3 V at a step of 0.5 A is 0.2 Ω. Up to about 20 MHz the bulk and ceramic capacitors reach that easily. That is why "one at each pin and a few 10 µF" is enough for most boards.
+
 ## Filtering a quiet supply
 
 For an analog, PLL, or reference pin: ferrite bead or 1 to 10 Ω in series, then 1 to 10 µF at the pin.
 
 - **A resistor is the safer choice below about 20 mA.** It damps. Check the drop: 10 mA in 10 Ω is 0.1 V.
 - **A ferrite with a ceramic capacitor can resonate** at some 100 kHz to a few MHz and amplify converter ripple. Damp it with 10 to 100 µF with 0.1 to 1 Ω ESR in parallel, or 1 Ω in series.
+  *Example:* a bead of about 1 µH at low current with 5 µF resonates at 70 kHz with √(L/C) = 0.45 Ω. Any resistance below that is too little damping: 0.5 to 1 Ω in series cures it, or 22 µF with that ESR beside it.
 - Never put a bead in the ground.
 - An LDO after a buck removes ripple below roughly 100 kHz to 1 MHz. Above that, only the capacitors and the layout help. Look at the rejection curve at the switching frequency.
 
@@ -50,10 +55,24 @@ For an analog, PLL, or reference pin: ferrite bead or 1 to 10 Ω in series, then
 
 - **Reference first.** Noise on the reference is noise on every result. Own capacitor directly at the pin, no other load. A supply voltage used as the reference is only good for ratiometric sensors, such as a potentiometer or an NTC divider fed from the same voltage.
 - **RC at the input:** 100 Ω to 1 kΩ and 1 to 10 nF directly at the pin. The capacitor also feeds the sampling switch: at least 100 times the sampling capacitance. The source resistance must be below what the datasheet allows, otherwise the reading depends on the channel measured before.
+  *Example:* 1 kΩ and 10 nF is 16 kHz. To settle within half a step of 12 bits takes 9 time constants, 90 µs: too slow when the channels are switched at 100 kHz, fine at 1 kHz.
 - **Must: limit the bandwidth below half the sampling rate** before sampling. Later averaging does not remove what has folded down.
 - Sample when nothing switches: ADC timer in step with the PWM, radio quiet. ADCs inside Wi-Fi chips are noisy while transmitting.
 - **Treat the sampling clock as an analog signal.** 50 ps jitter limits a 100 kHz input to about 90 dB.
 - Keep digital outputs of the converter short, with 33 to 100 Ω in series, so that their charge does not return through the analog part.
+
+### What the sensor asks for
+
+| Sensor | Signal | Do this |
+|---|---|---|
+| NTC, potentiometer | Ratio of the supply | Feed it from the ADC reference. 10 nF to 100 nF at the pin. Little current, or the NTC warms itself |
+| Thermocouple | 40 µV/°C | Chip made for it, both wires alike, 100 Ω and 10 nF in each, cold junction at the connector *away from heat* |
+| Load cell, bridge | 1 to 3 mV for each volt of supply | Four or six wires, reference = bridge supply, 24-bit converter at 10 to 80 values per second, which also removes 50 Hz |
+| Microphone, analog | Some mV | Quiet bias, differential to the codec |
+| Hall or magnetic angle sensor | Field | 10 mm and more from motor wires, inductors, and *steel screws* |
+| Current shunt | 50 to 100 mV | Kelvin, next section |
+| Industrial 4 to 20 mA | Current | 150 Ω gives 0.6 to 3.0 V, clamp and 1 kΩ to the pin, resistor for 24 V in case of a fault |
+| Long wires in general | 50 Hz and radio | Twisted pair, RC at the board, average over 20 ms |
 
 ## Current sensing
 
@@ -69,6 +88,8 @@ For an analog, PLL, or reference pin: ferrite bead or 1 to 10 Ω in series, then
 - Unused amplifiers: follower with the input at mid-supply, not open.
 - **Above about 1 MΩ, leakage matters.** 10 nA into 10 MΩ is 0.1 V, and flux residue or moisture gives more. Ring of copper around the node, without solder mask, driven to the **same voltage** (the other input or the follower output), on both sides of the board for wired parts. Clean the board.
 
+**Zero-drift or not?** Slow signals below some 100 Hz: zero-drift amplifier. Audio and fast signals: a normal low-noise type, because the chopping frequency appears in the signal. High source resistance: input current counts more than offset. The output of a "rail-to-rail" amplifier still stops 20 to 100 mV before the rail: a 0 V signal needs a small negative supply or a raised zero.
+
 ## Audio
 
 - Outputs of a class-D amplifier are switch nodes. Short, together, far from microphones and antenna. Filter or bead at the terminals when the wire is longer than some centimetres.
@@ -80,11 +101,21 @@ For an analog, PLL, or reference pin: ferrite bead or 1 to 10 Ω in series, then
 
 Ground loops through two supplies or a USB cable cause hum. Cures, in order: one supply, differential signals, isolation. Twist signal with its own return.
 
+## Find the noise
+
+1. **Is it the signal or the ADC?** Input shorted at the *pin*: what remains is the converter and its reference.
+2. **Input shorted at the sensor end:** what is added comes in along the line.
+3. Switch off radio, converter, motor, display in turn, or run the converter from a laboratory supply.
+4. Look at the period: 20 ms is mains, the PWM period is a motor or LED, bursts of some ms are a radio, 1 to 30 kHz can be a converter that skips pulses.
+5. Move the wire, turn the inductor by 90° (on a wire), hold a finger on the node: large change with the finger means high impedance.
+6. Repair the path that the test showed, then measure again. Write the numbers as rms and peak to peak, with the bandwidth.
+
 ## Check it with pcbcraft
 
 - `decoupling`: distance from the supply pin to the capacitor and presence of vias. Its limits are looser than the goal above. It judges parts whose reference is `U` or `IC` only.
 - `ground-plane`: fill, islands, split ground nets. `inductor-leakage`: unshielded inductor near crystal, ADC, op-amp.
-- `geometry_get_distance_between` for capacitor and chip, `net_dump` for the length of a sense line.
+- [cap-loops](../scripts/cap-loops.rhai) with the chip lists for every pair of nets the way from pin to capacitor and back, and the vias at the capacitor. Goal: below 4 mm in all, two vias.
+- `net_dump` for the length of a sense line.
 - `Divider` and `TimeConstant` for filters and dividers.
 - Not measured: bias loss of capacitors, ferrite resonance, shared currents in the plane.
 

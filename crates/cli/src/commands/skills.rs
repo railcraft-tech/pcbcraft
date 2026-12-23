@@ -542,7 +542,7 @@ mod tests {
         // covers them.
         for file in files().iter().filter(|file| file.path.ends_with(".md")) {
             for link in links(text_of(file.path)) {
-                if link.contains("://") || !link.ends_with(".md") {
+                if link.contains("://") || !(link.ends_with(".md") || link.ends_with(".rhai")) {
                     continue;
                 }
                 let target = resolve(file.path, link);
@@ -553,6 +553,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_skill_lists_every_script_and_each_says_what_it_takes() {
+        let listed: Vec<String> = links(text_of("pcbcraft/SKILL.md"))
+            .into_iter()
+            .filter(|link| link.starts_with("scripts/"))
+            .map(|link| resolve("pcbcraft/SKILL.md", link))
+            .collect();
+        let existing: Vec<&str> = files()
+            .iter()
+            .map(|file| file.path)
+            .filter(|path| path.starts_with("pcbcraft/scripts/"))
+            .collect();
+        assert!(!existing.is_empty());
+        for path in &existing {
+            let count = listed.iter().filter(|link| link == path).count();
+            assert_eq!(count, 1, "{path} is {count} times in the table");
+            // The comment at the top names every argument that the script reads.
+            let text = text_of(path);
+            let header: Vec<&str> = text
+                .lines()
+                .take_while(|line| line.starts_with("//"))
+                .collect();
+            for argument in text.split("ARGS.").skip(1) {
+                let end = argument
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(argument.len());
+                let name = &argument[..end];
+                assert!(
+                    header.iter().any(|line| line
+                        .strip_prefix("//   ")
+                        .is_some_and(|rest| { rest.split_whitespace().next() == Some(name) })),
+                    "{path} does not document {name}"
+                );
+            }
+        }
+        assert_eq!(listed.len(), existing.len(), "{listed:?}");
     }
 
     #[test]

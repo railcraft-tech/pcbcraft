@@ -12,6 +12,7 @@ At the connector, in this order: clamp → series element (resistor or bead) →
 
 - **Load capacitors:** C1 = C2 = 2 · (CL − C_stray), C_stray 3 to 5 pF. Example: CL 10 pF, stray 4 pF → 12 pF. C0G, 5 %. CL is a property of the *crystal*, given in its order number.
 - **Does it start?** Gain margin = g_m / (4 · R · (2πf)² · (C0 + CL)²) with R as ESR (plus series resistor). **At least 5.** The chip's datasheet gives g_m, or directly the highest ESR and CL. Small crystals have more ESR.
+- *Example:* 25 MHz, ESR 60 Ω, C0 5 pF, CL 10 pF needs 4 · 60 · (2π · 25 MHz)² · (15 pF)² = 1.3 mA/V. A chip with 5 mA/V has a margin of 3.8: **too little.** With CL 8 pF it is 5. An 8 MHz crystal in the same place has a margin above 20.
 - Drive level below the limit of the crystal; otherwise a series resistor at the output.
 - 32.768 kHz: very weak drive. ESR below 70 kΩ for many chips, CL 6 to 9 pF usually, clean board, nothing beside it.
 - Radio chips need ±10 ppm or as specified, capacitors tuned on the finished board. Modules have the crystal inside.
@@ -49,6 +50,15 @@ At the connector, in this order: clamp → series element (resistor or bead) →
 - Some devices do not release MISO when unselected.
 - Quad flash: as short as possible, equal within some millimetres, supply capacitor at the flash.
 
+**Timing in short:** half a clock period has to cover the output delay of the controller, the way there, the output delay of the peripheral, the way back, and the setup time of the controller. A flash with 7 ns, 100 mm of track there and back (1.3 ns), and a controller with 5 ns output delay and 5 ns setup need about 18 ns: up to 27 MHz. When reading fails and writing works, this is the reason: lower the clock or shift the sampling point.
+
+## I2S, PDM, addressable LEDs, 1-Wire
+
+- **I2S:** 22 to 33 Ω in bit clock and word clock at the driver. Bit clock away from the analog output. Master clock only when the codec needs it. Data names are seen from the chip where they stand: DIN of the codec is the output of the controller.
+- **PDM microphone:** clock of 1 to 3 MHz, 22 Ω, data with a level only for one half of the clock. Two microphones share the line, the select pin separates them.
+- **Addressable LEDs of the 5 V type** want 3.5 V as high. A 3.3 V pin works on the table and fails in the frost: level shifter of the HCT type at 5 V, 100 to 330 Ω behind it, 100 nF at each LED, 470 to 1000 µF for each metre. 60 mA for each LED in white: feed long strips from both ends.
+- **1-Wire:** 4.7 kΩ, over 10 m cable 2.2 kΩ. Line, no star. Clamp at the connector.
+
 ## SD card
 
 - 10 kΩ pull-up on CMD and DAT0 to DAT3, also in SPI or one-bit mode. DAT3 decides the mode at start. Check the pull-ups against boot pins.
@@ -59,9 +69,21 @@ At the connector, in this order: clamp → series element (resistor or bead) →
 ## UART
 
 - **TX to RX.** Mark on the silkscreen from which side it is named.
-- 100 to 470 Ω in series in both lines: protects against feeding an unpowered board and slows edges.
+- 100 to 470 Ω in series in both lines slow the edges and limit what flows into an unpowered board: 27 mA at 100 Ω, 6 mA at 470 Ω. That can still half wake a chip. When one side may be off, take a buffer that is high-impedance without supply.
 - 5 V at a 3.3 V input only when the pin tolerates it.
 - For cables above about 1 m: RS-232, RS-485, or CAN.
+
+## Level shifting
+
+| From → to | Take |
+|---|---|
+| 5 V output → 3.3 V input, slow | 10 kΩ above 20 kΩ, or 1 kΩ in series when the pin tolerates 5 V |
+| 3.3 V output → 5 V input | Nothing, when it is a TTL type (high from 2.0 V). HCT buffer when it needs 3.5 V |
+| Open drain in both directions (I2C) | One N-MOSFET for each line, gate at the lower supply, source at the lower side, a pull-up on both sides. Up to 400 kHz |
+| Several fast lines | Shifter with a direction pin. Types with automatic direction get stuck with pull-ups and long lines |
+| 1.8 V → 3.3 V | Always a shifter |
+
+A shifter with one supply off should be high-impedance: look for this line in the datasheet.
 
 ## CAN
 
@@ -92,6 +114,18 @@ At the connector, in this order: clamp → series element (resistor or bead) →
 - Clamps between chip and transformer. Reset and clock of the PHY, address pins and LED pins are often boot pins.
 - Power over Ethernet: buy the module, or a full reference design including isolation.
 
+## Industrial inputs and outputs
+
+- **24 V digital input:** on from 15 V, off below 5 V, 2 to 15 mA. Optocoupler with two 2 kΩ 1206 in series (0.2 W together at 30 V): 6 mA at 24 V. Diode antiparallel to the LED, 1 nF to 10 nF, filter of 1 to 3 ms in firmware. A Zener of 5.1 to 5.6 V in series makes the threshold clear and still leaves 2 mA at 15 V.
+- **24 V output:** high-side switch with protection and a diagnosis pin. Clamp for coils inside it, its energy checked.
+- **0 to 10 V in:** 100 kΩ above 33 kΩ gives 2.5 V, clamp, 10 nF. Out: amplifier from 12 V or more, 100 Ω in series, stands a short circuit.
+- **4 to 20 mA:** 150 Ω gives 0.6 to 3.0 V. Below 3.6 mA is a broken wire. When 24 V can land there directly, the 150 Ω take 3.8 W: a PTC fuse or current limiter in the line, and 1 kΩ with a clamp in front of the pin.
+- Terminals in groups with their ground. Mark the voltage.
+
+## Programming and debugging
+
+SWD needs SWDIO, SWCLK, GND, the supply as reference, and reset. JTAG in addition TDI and TDO. Lines below 150 mm, 22 to 100 Ω in series when they go out of the case, SWCLK with a pull-down, SWDIO with a pull-up of 10 to 100 kΩ. Serial port with TX, RX, and GND always reachable: it is the first thing you need when nothing works.
+
 ## Buttons, encoders, LEDs
 
 - Button: pull-up 10 kΩ, 1 kΩ in series and 100 nF at the controller, clamp when it goes to the outside.
@@ -105,7 +139,7 @@ Digital isolators need a supply on both sides. The gap below is free on all laye
 
 - `io-filtering`, `esd-path`, `clock-routing`, `crosstalk`, `diff-pair-skew` (CAN and RS-485 only warn; Ethernet fails above 50 ps when the net or sheet name has ETH or RJ45).
 - `ParallelPassives` finds two pull-ups or terminations on the same nets. `TimeConstant` for reset. `Divider` for levels.
-- `net_dump` for stubs and lengths. `geometry_get_distance_between` for crystal and chip.
+- [plane-gaps](../scripts/plane-gaps.rhai) for clocks and pairs. `net_dump` for stubs and lengths. `geometry_get_distance_between` for crystal and chip.
 - `ERCValidator` for open inputs, as far as the symbols have correct pin types.
 - Not measured: start of the crystal, bus timing, boot pin levels.
 

@@ -37,11 +37,27 @@ With power path the input feeds the system, the rest charges the cell, and when 
 
 Cheap alternative for small loads: Schottky from the input to the system, P-MOSFET between cell and system with **drain at the cell, source at the system**, gate at the input with a pull-down. **Turned around, its body diode charges the cell without any control: fire.** The load share is then up to the source.
 
+| | Without power path | With power path |
+|---|---|---|
+| Starts with an empty cell | No | Yes |
+| End of charge found under load | No | Yes |
+| Works without a cell | Not reliably | Mostly, see the datasheet |
+| Voltage at the system | Cell voltage | Input or cell, jumps |
+| Price, space | Lowest | Some cents and 3 × 3 mm more |
+
 ## Input current
 
 - **Must: do not draw more than the source allows.** USB without negotiation: 100 mA, 500 mA after enumeration. USB-C: read CC. See [usb](usb.md).
 - Input voltage regulation (VIN-DPM), about 4.4 to 4.6 V, reduces the current when a weak adapter or a long cable sags. Take a chip with it.
 - System load plus charge current must fit into that limit.
+
+*Example: device with 1000 mAh, USB-C without negotiation, radio.*
+
+1. Charge current 500 mA is 0.5 C. The source gives 500 mA in the worst case, the device takes 100 to 400 mA of it: a power path chip with an input limit of 500 mA charges with what is left.
+2. Time: capacity / current × 1.3, because the last part runs with falling current: 2.6 h without load.
+3. Loss in a linear charger: (5 − 3.7) · 0.5 = 0.65 W on average, 1 W with an empty cell. At 45 °C/W: 45 °C more. It will reduce the current; plan 3 h.
+4. System 3.5 to 4.4 V → buck-boost, or an LDO with low dropout for 3.3 V when the cell may stop at 3.5 V. That leaves 5 to 10 % unused, more when cold or under a high load.
+5. Radio peak of 400 mA through 150 mΩ (cell, protection, connector, track): 60 mV. Fine at 3.6 V, too much for an LDO at 3.4 V.
 
 ## Schematic
 
@@ -70,6 +86,22 @@ Typical for a linear charger, **the datasheet decides**:
 - Shipping: hardware switch or a "ship mode" of the charger. Lithium cells are transported at a charge of 30 % or less.
 - The voltage under load says little about charge. A coulomb counter or gauge chip, when per cent are shown.
 
+**Running time** = usable capacity / average current. Count 80 % of the rated capacity. *Example:* 20 µA asleep and 100 mA for 2 s every 5 minutes is 0.69 mA on average: a cell of 1000 mAh, so 800 usable, lasts 48 days. The awake time decides, not the sleep current. Halve it first.
+
+**State of charge by voltage**, at rest for some minutes, 4.2 V type, at 25 °C: 4.2 V full, 3.95 V about 75 %, 3.8 V about 50 %, 3.7 V about 25 %, 3.5 V about 5 %. Between 3.7 and 3.8 V small errors are large ones: four steps are honest, per cent are not.
+
+## Other cells
+
+| Cell | Watch |
+|---|---|
+| **LiFePO4** | 3.6 V charge, flat at 3.2 to 3.3 V, so the voltage says nothing about the charge. Needs a charger with this setting. Safer, half the energy |
+| **Coin cell CR2032** | About 220 mAh at 0.2 mA. **Never charge it.** 10 to 40 Ω inside, more when cold or old: at 15 mA it can fall below 2.4 V. Radio peaks from a capacitor: 100 µF gives 15 mA for 5 ms with a drop of 0.75 V. Leakage of that capacitor below 1 µA |
+| **Alkaline, 2 or 3 in series** | 1.6 V new, 0.9 V empty each. Boost converter that starts at the lowest voltage. They leak: contacts away from the board |
+| **NiMH** | 1.2 V, end of charge by voltage drop or temperature, not by a fixed voltage |
+| **Supercapacitor** | 2.7 V for each cell, balancing in series, charging current limited, energy only from ½ C (V1² − V2²) |
+
+A backup cell for a clock: diode or automatic switch in the chip, 1 kΩ in series, and a holder that holds it only one way round.
+
 ## Several cells in series
 
 Only with balancing and monitoring of each cell. Take a ready pack with management. A USB source then needs a boost or buck-boost charger.
@@ -85,6 +117,15 @@ Only with balancing and monitoring of each cell. Take a ready pack with manageme
 7. Cell not over hot parts, not over sharp pins, not next to the antenna. Leave room: pouch cells swell, plan about 10 % of the thickness.
 8. Connector with locked polarity. **The polarity of common two-pin battery plugs is not standardised.** Print + and − on the board.
 
+## Test before a cell is connected
+
+1. Replace the cell by a laboratory supply with a load resistor in parallel, or by a battery simulator. A supply alone cannot take the charging current.
+2. "Cell" at 2.5 V: a tenth of the current. At 3.2 and 3.7 V: the full one. At about 4.2 V it falls. End voltage within 1 %, measured at the connector.
+3. NTC replaced by an adjustable resistor: note where charging stops, on both sides. 10 kΩ type 103AT: 27 kΩ is 0 °C, 10 kΩ 25 °C, 4.9 kΩ 45 °C, 4.2 kΩ 50 °C. Many chips stop only at 50 °C: move the limit with resistors when the cell allows 45.
+4. Input unplugged and plugged under load: the system does not restart.
+5. Load to the over-discharge point: the protection opens, and closes again with the charger.
+6. Then a real cell, on a surface that does not burn, watched, with a thermometer. Never leave the first charge alone.
+
 ## Rules for products
 
 A lithium cell has to have a transport test report (UN 38.3), usually also IEC 62133-2. In the EU portable batteries of most products must be removable and replaceable by the user from 2027-02-18, with exceptions: [compliance-eu](compliance-eu.md).
@@ -92,6 +133,7 @@ A lithium cell has to have a transport test report (UN 38.3), usually also IEC 6
 ## Check it with pcbcraft
 
 - `components_show` and `parts_download_datasheet` for charger and cell data.
+- [cap-loops](../scripts/cap-loops.rhai) for the capacitors of the charger and the vias in its exposed pad.
 - `net_dump` for BAT and sense lines, `geometry_get_distance_between` for charger, capacitors, and NTC connector.
 - `ResistorPower` for sense resistors, `VoltageRating` for the input node.
 - `switching-copper` for a switching charger.

@@ -45,6 +45,17 @@ Read the file before you propose a schematic, a placement, or a route, and befor
 
 The datasheet of the exact part comes before these files, and so do the limits of the fabricator. Say which rules you could not check.
 
+### Ready scripts
+
+They measure what no test covers. Run one with `script_run`, `file` set to its path in the folder of this skill, and `arg` as a list such as `["net=USB_D_P"]`; on the CLI `pcbcraft script run FILE --arg net=USB_D_P`. The comment at the top of each lists its arguments. Fill the zones in KiCad and save first. The answer is data: judge it with the knowledge file, and say what it does not cover.
+
+| Question | Script | Needs |
+|---|---|---|
+| Does a track cross a gap in the plane beside it, and how far must the return current go around? | [scripts/plane-gaps.rhai](scripts/plane-gaps.rhai) | Nothing, or `net` |
+| How long is the way from a chip's pins to each capacitor and back? How many vias are there, and in the exposed pad? | [scripts/cap-loops.rhai](scripts/cap-loops.rhai) | `chip` |
+| Is a 50 Ω line even: ground beside it, via spacing, width? | [scripts/rf-line.rhai](scripts/rf-line.rhai) | `net` |
+| Do the nets of a decoder connector fit its pin table, and is it mirrored? | [scripts/decoder-pins.rhai](scripts/decoder-pins.rhai) | `ref`, `type` |
+
 ## Board setup
 
 `pcbcraft board setup jlcpcb [board.kicad_pro]` and `pcbcraft board setup pcbway` raise KiCad's design rules to that fabricator's floors. Values that are already tighter stay. `pcbcraft board setup custom profile.json` reads a JSON profile with the same fields; `tracks` is required and `name` may contain letters, digits, and a hyphen. `--mask` defaults to `green`. `pcbcraft board setup show` prints the current copper, design rules, net classes, solder-mask clearances, and custom-rule names. It does not write a file. The MCP tool is `board_setup`. Pass `profile` as `jlcpcb`, `pcbway`, `custom`, or `show`, and pass `file` when the profile is `custom`.

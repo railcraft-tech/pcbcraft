@@ -17,6 +17,18 @@ From this follow the priorities:
 
 What matters is the **edge**, not the clock. The spectrum reaches with full strength to 1/(π · t_r): 320 MHz for 1 ns. 5 MHz with 1 ns edges is worse than 50 MHz with 4 ns.
 
+**Where slowing the edge helps.** Harmonics of a 10 MHz clock of 3.3 V, in mV:
+
+| Edge | at 110 MHz | at 310 MHz |
+|---|---|---|
+| 1 ns | 187 | 58 |
+| 2 ns | 176 | 32 |
+| 5 ns | 109 | 14 |
+
+At 300 MHz a 5 ns edge gains 12 dB, at 100 MHz only 5 dB. Below that only the current and the loop help: series resistor, lower voltage, shorter way.
+
+**Loop or cable?** Field of a small loop at distance r: E = 2.6 × 10⁻¹⁴ · f² · A · I / r (SI units). 1 cm² with 10 mA at 100 MHz gives 39 dBµV/m at 3 m, limit 40. With a plane 0.2 mm below, 50 mm of track encloses 0.1 cm², so 20 dB less. That is why boards with a good plane rarely fail by themselves and boards with cables do.
+
 ## Source
 
 - Drive strength of outputs to the lowest setting that works. It is free.
@@ -49,6 +61,21 @@ What matters is the **edge**, not the clock. The spectrum reaches with full stre
 - Above some 100 MHz the filter on the board loses effect. What is left must be prevented at the source.
 
 **Common-mode choke** for pairs and supply lines. No copper below on any layer.
+
+### Ready recipes
+
+Start values for a product that is sold. The parts lie in the order given, within 10 mm of the connector:
+
+| Connector | Parts |
+|---|---|
+| DC jack | fuse – clamp – 100 nF – common-mode choke or bead – 10 µF – converter |
+| USB device | clamp array and clamp at VBUS – bead in VBUS – 1 µF; data: see [usb](usb.md) |
+| Button or contact on a wire | clamp – 1 kΩ – 100 nF – pin with pull-up of 10 kΩ |
+| Sensor, up to 3 m | clamp – 100 Ω to 1 kΩ – 10 nF; the supply of the sensor over 10 Ω or a bead and 1 µF, with a current limit |
+| RS-485, CAN | clamp for the bus – common-mode choke (or bridges) – transceiver |
+| Relay, valve, motor | freewheel diode – 10 nF from each wire to ground – bead or choke; wires twisted |
+| LED strip | 100 to 330 Ω in data, bead in the supply, slow PWM edges |
+| Programming header inside the case | 100 Ω in each line. No filter needed when it is closed in use |
 
 ## Chassis, shield, ground
 
@@ -123,12 +150,27 @@ It costs a few places and can save a new board:
 
 **125 MHz with a cable attached:** measure the cable current first; then remove the cable. If the line disappears, the cable radiates. Then look for the source: 25 MHz × 5 (Ethernet, crystals) or 125 MHz of Gigabit Ethernet. Change one thing at a time and write down the level.
 
+### The order of repair in the laboratory
+
+Fast and cheap first. Each step takes minutes:
+
+1. Remove cables one by one. Which one carries it?
+2. Clip-on ferrite at the board end of that cable. 6 dB or more: common mode confirmed.
+3. Stop functions by firmware: display, radio, converter mode, clock output. Which source is it?
+4. Copper tape from the connector shell to the ground plane, short and wide. For a metal case: from the shell to the case.
+5. Series resistor up: 33 → 100 Ω. Drive strength down.
+6. Capacitors of 100 pF to 1 nF from the lines to ground at the connector.
+7. Only then shield cans, foils, and other cables.
+
+Write level, frequency, polarisation, and cable position for every step, and undo what did not help. What did help is a *symptom*: find the place in the layout that caused it before the next version.
+
 ## Check it with pcbcraft
 
 - `EMCValidator` with all subtests before each order. Set `riseTimeNs` and the stackup.
 - `io-filtering` accepts 25 mm: aim at 10. `esd-path` accepts 15 mm: aim at 5.
 - `ground-plane`, `via-stitching`, `board-edge`, `return-path`, `crosstalk`, `clock-routing` belong to this file.
-- Not checked: cables, case, a track over a plane gap, values of filters, order of the parts along the line. A clean result is not a passed test.
+- [plane-gaps](../scripts/plane-gaps.rhai) for tracks over a gap in their plane.
+- Not checked: cables, case, values of filters, order of the parts along the line. A clean result is not a passed test.
 
 ## Usual mistakes
 

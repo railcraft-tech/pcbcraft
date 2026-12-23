@@ -25,6 +25,15 @@ The MCP tool is `skills_install`, with `target` set to `cursor` or `claude`. `gl
 
 The `pcbcraft` skill also teaches the agent how to design a board. `knowledge/` holds one file for each subject: design flow, stackup and impedance, routing, noise, components, converters, power input, charging, heat, USB, other interfaces, antennas, Wi-Fi and roaming, EMC, testing, EU rules, DCC, and manufacturing. A table in the skill tells the agent which one to read, so it reads one to three for a task. Ask for it by subject: "route the USB pair", "review the converter layout", "what do we need for CE?".
 
+The skill also brings four [scripts](scripting.md) for what no test measures. The agent runs them with `script_run`, and you can run them yourself from the installed folder, for example `pcbcraft script run .claude/skills/pcbcraft/scripts/plane-gaps.rhai`:
+
+- `plane-gaps`: tracks that cross a gap in the plane beside them, and how many millimetres the return current has to go around. `--arg net=NAME` for one net, `--arg picture=true` for a picture of the worst place.
+- `cap-loops`: the way from the pins of a chip to each capacitor and back, with the vias at the capacitor and in the exposed pad. `--arg chip=U3`.
+- `rf-line`: ground beside a 50 Ω line, spacing of the ground vias on each side, and width. `--arg net=RF`.
+- `decoder-pins`: a PluX22, 21MTC, Next18, or E24 connector against its pin table, and whether its numbering is mirrored. `--arg ref=J1 --arg type=21mtc`.
+
+They read the saved board with its zones as they were last filled, and change nothing.
+
 The files give starting values, not guarantees. The datasheet of a part and the limits of the fabricator come first. Law and standards carry the date of the last check; check them again before you sign a declaration.
 
 ## Examples

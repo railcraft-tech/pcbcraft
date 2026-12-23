@@ -6,6 +6,18 @@
 
 **Default: a certified module** with its own antenna or with a connector for an antenna on its approved list. A design with a bare chip needs an RF laboratory, more boards, and its own radio tests. Do it for large quantities or special shapes.
 
+## Which antenna
+
+| Antenna | Room on the board | Watch |
+|---|---|---|
+| On the module | None besides the free area | The default |
+| External with cable | Connector 3 × 3 mm | Metal cases, large distances. Only types from the certificate |
+| Chip antenna | 5 × 3 mm, plus a free area of 10 × 15 mm or more | Works through the *ground area* beside it: at least 40 × 20 mm at 2.4 GHz. Matching is a must |
+| Copper on the board | 15 × 7 mm and more at 2.4 GHz | Free of charge, needs an exact copy with the same thickness, and matching |
+| Wire or spring | Height | Good at 433 and 868 MHz |
+
+Quarter wavelength in air: 173 mm at 434 MHz, 86 mm at 868 MHz, 48 mm at 1.575 GHz (satellite navigation), 31 mm at 2.45 GHz, 14 mm at 5.5 GHz. A short antenna needs a ground area of about this length as its other half. A board of 40 mm for 868 MHz loses 5 to 10 dB whatever the antenna is.
+
 ## Module with antenna on it
 
 The board around it is part of the antenna.
@@ -18,6 +30,8 @@ The board around it is part of the antenna.
 6. **Metal case:** an antenna inside does not work. External antenna, or a plastic window that is clearly larger than the antenna plus its clear area. Metallised paint and carbon fibre act like metal.
 7. **Plastic case:** changes the resonance. Do not let it touch the antenna; 2 mm and more, better 5. Final tuning in the case.
 8. Human body and wall: 1 to 2 cm detune considerably. Orientation in the final use.
+
+**Placement, step by step:** draw the case with battery, display, screws, and hand → choose the edge that is free on the outside too → module there, antenna outwards → keep-out on *all* layers, with copper, tracks, vias, and pours forbidden → converters and connectors on the opposite side → cables leave on that opposite side as well → ground of the rest of the board in one piece up to the module.
 
 ## Supply of the radio
 
@@ -48,6 +62,9 @@ For external antenna, chip antenna, or connector.
 - Parts for RF: C0G capacitors, wound or RF multilayer inductors, tight tolerance, one maker. Ground ends with their own vias. Parallel parts sit *on* the line, not on a stub.
 - Values cannot be calculated from the layout. They come from a measurement in the finished case.
 
+- **Order of work:** series 0 Ω, measure → is the resonance too low or too high in frequency? → shorten or lengthen the antenna first, when it is copper → then one series part, then one parallel part. Three parts only when two do not suffice, because each costs 0.1 to 0.3 dB and tolerance.
+- 0.1 pF and 0.1 nH matter at 2.4 GHz: do not exchange the maker or the series of these parts later.
+
 ## Measuring
 
 Vector network analyser that covers the band (up to 5.9 or 7.2 GHz for Wi-Fi on 5 and 6 GHz).
@@ -68,6 +85,14 @@ Vector network analyser that covers the band (up to 5.9 or 7.2 GHz for Wi-Fi on 
 
 Without an analyser: measure RSSI at 3 to 5 m against the manufacturer's development board, same access point, same place. More than 5 dB less means a problem in placement or case.
 
+## Will it reach?
+
+Received power = transmitted power + both antenna gains − free-space loss − walls. Loss at 2.45 GHz: 40 dB at 1 m, 60 dB at 10 m, 70 dB at 30 m, 80 dB at 100 m; 7 dB more at 5.5 GHz, 9 dB less at 868 MHz.
+
+*Example:* 18 dBm, module antennas of 0 dBi (count −3 with the case on each side), 30 m, two brick walls of 8 dB: 18 − 6 − 70 − 16 = −74 dBm. The chip hears −97 dBm at the lowest rate, so 23 dB remain. Plan 15 to 20 dB for people, reflections, and orientation: it works, without much reserve.
+
+Every 6 dB are a factor of 2 in free distance. The cheap decibels lie in the antenna area and the case, not in the transmitter.
+
 ## The board disturbs its own radio
 
 Noise of the own electronics makes the receiver deaf, long before a limit is exceeded. Range is short though transmission is fine.
@@ -83,6 +108,8 @@ Noise of the own electronics makes the receiver deaf, long before a limit is exc
 - Two devices: antennas far apart and turned by 90°, coexistence lines connected, 20 MHz channels.
 - Cellular: other supply (2 A peaks for GSM), its own test duties.
 
+**Satellite navigation:** active antenna or a patch of 18 to 25 mm looking at the sky, bias over 47 nH, filter before the amplifier when a transmitter is near. **NFC at 13.56 MHz:** a coil of 3 to 6 turns, 0.5 to 3 µH, tuned with C = 1 / ((2πf)² · L): 138 pF for 1 µH, less the input capacitance of the chip. No closed copper ring and no ground area behind it; metal behind it needs a ferrite sheet.
+
 ## Bare radio chip in addition
 
 Crystal ±10 ppm, away from the antenna line, no vias in its lines. RF supply pins with own LC filter as drawn. Matching network at the chip directly, harmonics filter included. Four layers. Copy the reference layout including stackup, exactly.
@@ -93,7 +120,9 @@ Crystal ±10 ppm, away from the antenna line, no vias in its lines. RF supply pi
 - `geometry_dump` as a picture of each layer around the antenna: nothing may be in it. `geometry_is_occupied` for points of the area.
 - `board-edge` can complain that ground is missing along the antenna edge. That is intended there: skip or accept it with a note.
 - `inductor-leakage` for converters near the module.
-- Not measured: antenna area against the datasheet, impedance, spacing of vias along the line.
+- [rf-line](../scripts/rf-line.rhai) with `net=RF_OUT`: length, widths, vias in the line, the gap to the ground on the left and right, and the largest distance between ground vias on each side, beside the goal of λ/20.
+- [plane-gaps](../scripts/plane-gaps.rhai) for the same net: the ground below has to be whole.
+- Not measured: antenna area against the datasheet, impedance.
 
 A keep-out zone in KiCad on *all* layers around the antenna prevents a later pour from filling it.
 

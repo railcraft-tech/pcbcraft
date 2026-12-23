@@ -29,6 +29,20 @@ Write values down. The second board shows whether it is a design or an assembly 
 - "Works only without ...": supply peak, boot pin.
 - Occasional resets: read the reset reason of the controller, then trigger the oscilloscope at the falling supply.
 
+| Symptom | Look first at |
+|---|---|
+| Supply goes into current limit | Capacitor or diode reversed, chip turned by 180°, bridge under a QFN |
+| Right voltage, nothing runs | Reset held low, boot pin, clock, second supply missing |
+| Programmer finds nothing | Ground, data lines exchanged, reset, debug port switched off by firmware |
+| Works cold, stops warm | Regulator, solder joint, saturating inductor |
+| Works warm, not cold | Electrolytic, crystal margin, brown-out threshold |
+| One board of ten fails | Soldering, tolerance at a limit: compare measured values, not only "works" |
+| Fails only with the long cable | Voltage drop, reflections, ground shift |
+| Fails when something else switches on | Shared supply or ground path, EFT, reset line |
+| Current in sleep too high | Pull-ups against outputs, LED, regulator, unpowered chip fed through its pins, debug probe connected |
+
+**Sleep current:** measure in the supply line, with a capacitor of 100 µF behind the meter so that the start does not trip its range. Then lift one consumer after another. A floating input alone can take 100 µA.
+
 ## Measuring correctly
 
 - **Short ground at the probe.** The usual 15 cm lead forms with the probe capacitance a resonance near 100 MHz and shows ringing that is not there. Use the spring at the tip, or a soldered coax with 50 Ω.
@@ -39,6 +53,19 @@ Write values down. The second board shows whether it is a design or an assembly 
 - Current: resistor of 10 to 100 mΩ in the line, or current probe. Meters with their own resistance change low voltages.
 - The ground lead of an oscilloscope is earth. Never clip it to a motor output, to a rail of the track, or to mains. Two channels and difference, or a differential probe. A laptop on its charger is earthed as well.
 - Eye or timing at the *receiver*, not at the driver.
+
+| Quantity | Oscilloscope setting | Good |
+|---|---|---|
+| Ripple | 20 MHz, AC, 10 mV/div, 2 periods | Below 1 % of the output |
+| Spikes | Full bandwidth, 50 mV/div | Below 3 %, below 100 mV at logic |
+| Load step | DC with offset, 100 µs/div | Below 5 %, one swing |
+| Start | DC, 1 ms/div, input and output | Rises without a dip |
+| Clock | 200 MHz and more, 10:1 with spring | Levels reached, no step in the middle of the edge |
+| I2C | 5 µs/div | Rise time below the limit, low below 0.4 V |
+| Reset | Single shot, falling edge | No dips |
+| Inrush | Current probe or 50 mΩ | Below the limit of the source |
+
+**Temperature:** a thermal camera reads bare metal far too cold: put matt tape or varnish on it. A thermocouple of thin wire with a drop of glue cools small parts by some degrees. Junction = measured top + P · 5 to 15 °C/W for plastic packages, more precisely with the ψ value of the datasheet. Add the difference between your room and the highest ambient.
 
 ## Converter: what to record
 
@@ -66,6 +93,13 @@ Shows causes and changes, not a pass. In this order:
 - ESD: an ESD gun, rented or bought. Without one there is no substitute that can be compared. Contact points: screws, connectors, buttons, a metal plate beside and below the device.
 - Radio: handheld transmitter or telephone during a call at the cables, while sensor values are recorded.
 - Supply: switch off for 10, 20, 100 ms; lower it slowly; relays on the same supply.
+
+- **Fast transients without a generator:** a relay whose coil switches itself off through its own contact, on the same supply or with its wires tied to the cable for 30 cm. Crude and rude, but it finds weak resets.
+- **Always record:** what the device did, how it recovered, at which level it began. The level at which it begins is the number to improve.
+
+## Conducted noise at home
+
+An artificial mains network is needed for numbers. For DC-supplied devices a simple one can be built: 5 µH in the line, 0.1 µF from the device side to the 50 Ω input through a 10 dB attenuator, 1 kΩ to ground, 10 µF at the source side. Compare with and without filter. Difference between the two lines shows ripple, their sum shows common mode: the two have different cures, see [emc-design](emc-design.md).
 
 ## Levels to expect
 
@@ -109,6 +143,10 @@ Stored settings must never be lost, and a transmitter must not send unintentiona
 ## Series
 
 Test of each board: supply current, each voltage, programming, interfaces in a loop, radio strength against a reference, serial number. 30 to 60 seconds. Points for it are planned in the layout: [manufacturing](manufacturing.md).
+
+**A record worth keeping** for each version of the board: date, serial number, hardware and firmware version, supply, room temperature; every rail with voltage, ripple, and current; clock frequency; temperature of the five hottest parts; received radio strength at the reference place; faults with cause and repair. One page. It answers "was it always like this?" a year later.
+
+**Reading order for a foreign board without papers:** supply connector → fuse → converters and their outputs → controller by its marking → clock → connectors back to the chips. Measure resistances with the board off, compare with the datasheet of the chips.
 
 ## Check it with pcbcraft
 

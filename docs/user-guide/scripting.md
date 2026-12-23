@@ -37,6 +37,8 @@ scripts:
 
 `pcbcraft script run --name route-hint --arg net=SIG` runs it, and `pcbcraft script list` lists them. Over MCP, `script_run` takes `name`, and `script_list` lists them. A named script's `import` reads files next to it.
 
+The `pcbcraft` skill brings four ready scripts for layout reviews. See [Design knowledge](ai.md#design-knowledge).
+
 ## Working on the board
 
 Open the board once and ask it with methods:

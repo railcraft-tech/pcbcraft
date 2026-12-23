@@ -11,7 +11,7 @@
 | (VIN − VOUT) · I below about 0.5 W, or a very quiet rail | LDO |
 | VIN always above VOUT | Buck, synchronous |
 | VIN always below VOUT | Boost. Its output is connected to the input through the diode, even when off |
-| VIN crosses VOUT (Li-ion to 3.3 V) | Buck-boost, or an LDO/buck with low dropout when the last few per cent of the cell may stay unused |
+| VIN crosses VOUT (Li-ion to 3.3 V) | Buck-boost, or an LDO/buck with low dropout when 5 to 10 % of the cell may stay unused |
 | Input above 60 V, mains, or isolation needed | A ready module |
 
 Above 40 V input at 3.3 V output look at the minimum on-time: D/f = 3.3/48/500 kHz = 140 ns. Not every chip can do it.
@@ -22,10 +22,15 @@ Above 40 V input at 3.3 V output look at the minimum on-time: D/f = 3.3/48/500 k
 - **Inductor:** L = VOUT · (VIN − VOUT) / (ΔI · f · VIN), at the *highest* VIN. **Start value: ΔI = 30 % of the maximum output current** (20 to 40 %).
 - Peak current = IOUT + ΔI/2. The saturation current of the inductor must be above the current *limit* of the chip.
 - **Output capacitor:** C ≥ ΔI / (8 · f · ΔV) for ripple. For a load step it is usually more: C ≥ ΔI_step / (2π · f_c · ΔV), with f_c about f/10. Then take the value the datasheet needs for stability. **Write next to each capacitor how much of it is left at its voltage**, see [components](components.md).
-- **Input capacitor:** its RMS current is up to IOUT/2, worst at D = 0.5. Ceramic, at least 10 µF nominal for each 1 to 2 A, rating 2 × VIN, plus 100 nF at the pins.
+- **Input capacitor:** its RMS current is up to IOUT/2, worst at D = 0.5. Ripple at the input: ΔV = IOUT · D · (1 − D) / (C · f), with the capacitance that is *left*. Start value at 500 kHz: 3 to 5 µF left for each ampere, plus 100 nF at the pins.
 - Without a synchronous switch: the diode carries IOUT · (1 − D). Schottky.
 
-*Example: 12 V to 3.3 V, 2 A, 500 kHz.* ΔI 0.6 A gives L = 3.3 · 8.7 / (0.6 · 500k · 12) = 8 µH, so 6.8 or 10 µH. Peak 2.35 A, take 4 A saturation when the chip limits at 3.5 A. Output 2 × 22 µF 1206 10 V. Input 2 × 10 µF 25 V 1206 and 100 nF.
+*Example: 12 V to 3.3 V, 2 A, 500 kHz.*
+
+1. ΔI 0.6 A gives L = 3.3 · 8.7 / (0.6 · 500k · 12) = 8 µH. With 6.8 µH: ΔI = 0.70 A, peak 2.35 A. The chip limits at 3.5 A, so take a saturation current of 4 A.
+2. Input: two 10 µF 1206 25 V have 7 µF left at 12 V. Ripple 2 · 0.275 · 0.725 / (7 µF · 500k) = 0.11 V. Acceptable; two 1210 halve it. RMS current 0.9 A, shared.
+3. Output: two 22 µF 1206 have 35 µF left at 3.3 V. Ripple 0.7 / (8 · 500k · 35 µF) = 5 mV. A load step of 1 A dips by 1 / (2π · 50k · 35 µF) = 90 mV, 3 %. When that is too much, add output capacitance if the datasheet allows it.
+4. Loss with 100/60 mΩ switches and a 30 mΩ inductor: 0.28 + 0.12 + 0.06 (switching) = 0.5 W, about 93 %. At 45 °C/W the chip is 15 °C warmer than the board air.
 
 ## Sizing: boost
 
@@ -33,14 +38,20 @@ Above 40 V input at 3.3 V output look at the minimum on-time: D/f = 3.3/48/500 k
 - **The switch carries more than the load:** I_peak = IOUT / (1 − D) + ΔI/2. 3 V to 12 V at 0.5 A is a peak near 3 A. A "3 A boost" gives 3 A in the switch, not at the output.
 - L = VIN · (VOUT − VIN) / (ΔI · f · VOUT), ΔI 20 to 40 % of the *input* current.
 - **The output capacitor takes the pulsed current** here: C ≥ IOUT · D / (f · ΔV), under bias. The buck formula gives far too little.
+- Highest step-up in practice about 5 to 6 times. D above 0.85 meets the maximum duty cycle, and the losses grow quickly.
+- A boost cannot be made fast: with a load step the output first falls, because the inductor charges longer. Give it more output capacitance than a buck, not a faster control loop.
 - No short-circuit protection of the output unless the chip has an extra switch. Load disconnected when off only with such a chip.
+
+*Example: Li-ion 3.0 V to 5 V, 1 A, 1 MHz.* D = 1 − 3 · 0.9 / 5 = 0.46. Input current 5 / (3 · 0.9) = 1.85 A. L 2.2 µH: ΔI 0.55 A, peak 2.1 A, so a chip with a switch limit of 3 A or more. Output for 30 mV ripple: 1 · 0.46 / (1 MHz · 0.03) = 15 µF *left at 5 V*: three 10 µF 0805 25 V, or one 22 µF 1206 plus one 10 µF.
 
 ## Feedback, frequency, start
 
 - Divider current at least 100 times the input current of FB; total resistance 50 to 200 kΩ. Higher saves microamperes and picks up noise. Calculate VOUT with the tolerance of reference and resistors.
 - Higher frequency: smaller parts, more loss, more emission. 400 kHz to 1 MHz is a good middle. Keep away from bands that the product receives.
 - Light load: pulse skipping saves current and makes low-frequency ripple. For an ADC, audio, or radio, choose forced PWM when the chip has it.
-- Enable from a divider: an exact starting voltage with hysteresis. With a weak source this prevents endless restarting.
+- *Example:* reference 0.8 V, 31.6 kΩ above 10 kΩ gives 3.33 V. With 1 % reference and 1 % resistors: 3.25 to 3.41 V.
+- **Enable from a divider:** an exact starting voltage with hysteresis. With a weak source this prevents endless restarting. *Example:* enable at 1.2 V, off at 1.1 V, 130 kΩ above 20 kΩ: on at 9.0 V, off at 8.25 V. More hysteresis with a resistor from the output or power-good to the enable pin.
+- A capacitor of 10 to 47 pF across the upper divider resistor makes the response faster. Only when the datasheet shows it.
 - Soft start long enough that C · V / t plus the load stays below the current limit.
 
 ## The hot loop
@@ -83,7 +94,8 @@ Prepare the place for an RC from switch node to ground (0603 each) and for a res
 1. Measure the ringing frequency f with a very short ground at the probe.
 2. Add C_add from switch node to ground until f is half. Then the parasitic capacitance is C_p = C_add / 3.
 3. L_p = 1 / (C_p · (2πf)²), R = √(L_p / C_p), C_snub = 3 to 4 × C_p.
-4. Loss about C_snub · V² · f_sw, most of it in R. V is the swing of the switch node: VIN in a buck, VOUT in a boost. Check the package.
+   *Example:* 150 MHz falls to 75 MHz with 330 pF: C_p 110 pF, L_p 10 nH, R 10 Ω, C_snub 470 pF.
+4. Loss about C_snub · V² · f_sw, most of it in R. In the example, 12 V and 500 kHz: 34 mW. V is the swing of the switch node: VIN in a buck, VOUT in a boost. Check the package.
 
 First make the loop smaller. A bootstrap resistor of 2 to 10 Ω slows the rising edge and costs efficiency.
 
@@ -95,6 +107,22 @@ First make the loop smaller. A bootstrap resistor of 2 to 10 Ω slows the rising
 - Quiescent current for battery devices, reverse current when VOUT stays up while VIN falls.
 - Input capacitor at the pin, output capacitor at the pin, area on the tab.
 
+## Reading the datasheet
+
+What to take from it before the layout, in this order:
+
+1. The **typical application** nearest to your voltages, with its table of L, C, and resistor values.
+2. **Current limit**, minimum and maximum. The inductor stands the maximum, the load gets the minimum.
+3. **Minimum on-time and off-time** against your D and f.
+4. Whether **output capacitance** is given as nominal or effective, and its *upper* limit.
+5. The **layout figure**: which pads the input capacitor touches, where AGND goes, what lies under the chip.
+6. What the unused pins want: open, ground, or a resistor. PG, SS, MODE, and SYNC differ from chip to chip.
+7. Behaviour in light load, at overcurrent (hiccup or constant), and at overtemperature.
+
+## Modules and ready converters
+
+A module with a built-in inductor costs more and saves the hot loop, the choice of inductor, and most of the layout risk. Take one for small quantities, for a first radio product, and when nobody can measure the switch node. It still needs its input and output capacitors at the pins and copper for the heat, and its shielding is not perfect: the distance to the antenna stays.
+
 ## Several rails
 
 - Power-good of one enables the next when an order is needed. FPGA, processors, and some radios do need it.
@@ -102,13 +130,27 @@ First make the loop smaller. A bootstrap resistor of 2 to 10 Ω slows the rising
 - Different switching frequencies beat against each other. Synchronise them or keep them well apart.
 - Add test points at VOUT and power-good and a 0 Ω link or solder bridge in each rail for the first start.
 
+## First measurement
+
+Output at lowest, nominal, and highest input, each at no, half, and full load. Then: ripple with a short ground, switch node peak (below 80 % of its limit), step from 10 to 90 % load, start into full load, slow fall of the input, temperature after 10 minutes. How: [testing](testing.md).
+
+| Finding | First suspicion |
+|---|---|
+| Output right without load, falls with it | Inductor saturates, current limit, lead resistance at the input |
+| Whistles or ripple at some kHz | Pulse skipping, unstable loop, input that sags and recovers |
+| Output a few per cent high at light load | Divider too large, or pulse skipping |
+| Chip hot, output fine | Core loss, exposed pad not soldered, too high frequency |
+| Dies at hot plug | Overshoot at the input: [power-input](power-input.md) |
+| Output 10 to 20 % too high with noise | FB node picks up the switch node |
+
 ## Check it with pcbcraft
 
 - `geometry_get_distance_between` for chip and capacitor, inductor, and divider. `geometry_find_symbol` for the pad positions.
+- [cap-loops](../scripts/cap-loops.rhai) with `chip=U3`: for each capacitor the way from pin to capacitor and back, the vias beside it, and the vias in the exposed pad. Buck: the row of VIN and ground, below 6 mm. Boost: the row of VOUT and ground.
 - `switching-copper` measures the switch node (warns at 25 mm², fails at 100). `inductor-leakage` measures the distance to sensitive parts.
 - `Divider` with `expect` for VOUT, `VoltageRating` for the capacitors.
 - `net_dump` on the switch node and FB: length, vias.
-- Not measured: the hot loop itself, stability, saturation, ripple. Say so.
+- Not measured: the area of the hot loop along the real copper, stability, saturation, ripple. Say so.
 
 ## Usual mistakes
 

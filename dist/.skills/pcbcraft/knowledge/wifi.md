@@ -41,6 +41,22 @@ Real throughput: about half, and less with small packets.
 
 Signal to noise: 20 to 25 dB for good rates. A wall takes 3 to 6 dB (light) or 10 to 20 dB (concrete); metal blocks. Twice the distance costs 6 dB in free space, 9 to 12 inside buildings.
 
+## Current and battery
+
+| State, 2.4 GHz chip, start values at 3.3 V | Current |
+|---|---|
+| Transmitting | 250 to 380 mA |
+| Listening, receiving | 60 to 100 mA |
+| Connected, light sleep, wakes for every 3rd beacon | 1 to 3 mA on average |
+| Deep sleep, connection lost | 5 to 20 µA |
+| One start with scan, login, address, message | 1 to 5 s at about 100 mA |
+
+**When does it pay to stay connected?** A new start costs about 100 mA · 3 s = 300 mAs. Light sleep at 2 mA costs that in 150 s. So: messages more often than every 2 to 3 minutes → stay connected; rarer → deep sleep, unless the device has to be reachable.
+
+- Store channel, address of the access point, and IP address: a start then takes 0.3 to 1 s, and deep sleep pays off from about one minute.
+- **DTIM** of the access point decides how often a sleeping device must wake to receive. At 1 every 102 ms, at 3 every 307 ms. An answer then comes with that delay.
+- TWT replaces this with an agreed interval, from some ms to hours. Router and firmware must keep the entry in their tables alive: a message every 1 to 5 minutes.
+
 ## Bands
 
 | | 2.4 GHz | 5 GHz | 6 GHz |
@@ -51,7 +67,7 @@ Signal to noise: 20 to 25 dB for good rates. A wall takes 3 to 6 dB (light) or 1
 | Security | WPA2 or WPA3 | WPA2 or WPA3 | **Only WPA3 or enhanced open**, protected management frames |
 
 - In the 5 GHz band many channels are under radar rules: an access point listens for at least one minute, and a device finds networks there only by listening. Scanning takes longer. For fast roaming prefer channels without radar duty.
-- 5150 to 5350 MHz is for indoor use in the EU, and 6 GHz has its own rules for indoor and outdoor devices.
+- 5150 to 5350 MHz is for indoor use in the EU, with few exceptions below 5250, and 6 GHz has its own rules for indoor and outdoor devices.
 - Country setting decides channels and power. It has to be right in the firmware; do not let the user exceed it.
 - The device finds only what its band covers: a 2.4 GHz device in a network with only 5 GHz sees nothing. Say it in the manual.
 
@@ -74,6 +90,19 @@ Signal to noise: 20 to 25 dB for good rates. A wall takes 3 to 6 dB (light) or 1
 | **802.11w** | Protects management frames against forgery. Mandatory with WPA3 |
 
 Time without data: exchange of frames 10 to 20 ms. A login with a RADIUS server adds 60 ms to seconds: there 802.11r is worth most. With WPA2/WPA3-Personal the new key exchange costs some 10 ms to 100 ms, mostly WPA3. **The scan usually takes the most**: channels × 30 to 120 ms. So: few channels, 802.11k, scanning in the background before the signal is bad.
+
+**A budget for one change**, WPA2 or WPA3 with a password, 2.4 GHz:
+
+| Step | Unprepared | Prepared |
+|---|---|---|
+| Notice that the signal is bad | 1 to 10 s, by lost beacons | 0, threshold at −70 dBm |
+| Scan | 13 channels × 100 ms = 1.3 s | 3 channels × 40 ms, in the background before |
+| Login | 50 to 200 ms, WPA3 up to 500 ms | 20 to 50 ms with 802.11r or a stored key |
+| Address | 0.1 to 3 s when asked again | 0, kept |
+| Application | 1 to 60 s until it notices | 0, connection survives |
+| **Together** | **3 to 75 s** | **below 100 ms** |
+
+Work on the largest line first. It is seldom 802.11r.
 
 ### Settings on the device
 
@@ -115,6 +144,21 @@ Firmware on ESP32-class chips: neighbour reports and transition requests have to
 3. Disconnections in step with load: supply.
 4. Only with one access point: security mode, 802.11r, band steering.
 5. Capture packets with a second device in monitor mode. It shows who ends the connection.
+
+| Reason code in the log | Meaning | Look at |
+|---|---|---|
+| 2, 6, 7 | Access point no longer knows the device | It restarted, or removed the device after a pause |
+| 4 | Removed for inactivity | Keep-alive, sleep too long |
+| 5 | Access point full | Number of devices |
+| 8 | Access point or device left on purpose | Steering, own firmware |
+| 15, 204 | Key exchange timed out | Wrong password, weak signal, WPA3 mode |
+| 23 | Login at the server failed | Certificate, *time not set* |
+| 200 | Beacons lost | Range, supply dip, busy channel |
+| 201 | Network not found | Channel, band, country, hidden name |
+
+The low numbers come from the standard, 200 and above from the firmware of ESP32-class chips.
+
+**Many devices:** for each access point plan 30 to 50 active small devices on 2.4 GHz, one channel in three. Test with the *number* of devices of the real building, all restarted at the same moment.
 
 ## Check it with pcbcraft
 

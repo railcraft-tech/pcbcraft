@@ -3,12 +3,12 @@
 use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
-use pcbcraft_domain::geometry::{BoardGeometry, ClearanceRules, Point, TrackAngle};
+use pcbcraft_domain::geometry::{BoardGeometry, ClearanceRules, Hold, Locks, Point, TrackAngle};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::geometry::{point_from_json, Candidate, Draft, Face, MoveTo, Selection};
+use crate::geometry::{point_from_json, Candidate, Draft, Face, MoveTo, Selection, UNLOCK};
 
 /// One entry as `Draft.items` gives it. Sizes that are left out come from the
 /// net class. The keys that only inform are read and not used.
@@ -39,6 +39,8 @@ enum Entry {
         at: Option<Value>,
         rotation: Option<f64>,
         side: Option<Face>,
+        #[serde(default)]
+        locked: bool,
         #[serde(rename = "from")]
         _from: Option<IgnoredAny>,
     },
@@ -51,6 +53,8 @@ enum Entry {
         pad: Option<String>,
         part: Option<String>,
         ids: Option<Vec<String>>,
+        #[serde(default)]
+        locked: bool,
         #[serde(rename = "nets")]
         _nets: Option<IgnoredAny>,
         #[serde(rename = "tracks")]
@@ -76,12 +80,15 @@ pub fn draft_of(
         let entry = Entry::deserialize(change).with_context(|| format!("change {place}"))?;
         let id = entry.id().unwrap_or(place);
         ensure!(!used.contains(&id), "two changes have the id {id}");
+        ensure!(id < u32::MAX / 2, "the id {id} is too large");
         used.push(id);
         draft.number_next(id);
         entry
             .add_to(&mut draft)
             .with_context(|| format!("change {id}"))?;
     }
+    // The list can have its largest number anywhere.
+    draft.number_next(used.iter().max().map_or(1, |last| last + 1));
     Ok(draft)
 }
 
@@ -129,17 +136,16 @@ impl Entry {
                 at,
                 rotation,
                 side,
+                locked,
                 ..
             } => {
                 let to = MoveTo {
                     at: at.as_ref().map(point_from_json).transpose()?,
                     rotation: *rotation,
                     back: side.map(Face::is_back),
+                    locks: Locks::new(*locked),
                 };
-                ensure!(
-                    to != MoveTo::default(),
-                    "a move needs at, rotation, or side"
-                );
+                ensure!(!to.is_empty(), "a move needs at, rotation, or side");
                 draft.move_part(r#ref, to, true)?;
             }
             Self::Unroute {
@@ -149,6 +155,7 @@ impl Entry {
                 pad,
                 part,
                 ids,
+                locked,
                 ..
             } => {
                 let what = Selection {
@@ -158,19 +165,44 @@ impl Entry {
                     pad: pad.clone(),
                     part: part.clone(),
                     ids: ids.clone(),
+                    locked: *locked,
                 };
-                let answer = draft.unroute(what.pick()?)?;
+                let answer = draft.unroute(what.pick()?, Locks::new(*locked))?;
                 let (removes, stays) = (answer["added"] == true, &answer["stays"]);
                 // Someone counts on every one that was named.
                 ensure!(
                     *stays == json!([]) || (removes && ids.is_none()),
-                    "these cannot be removed: {stays}"
+                    "these cannot be removed: {stays}. {}",
+                    advice(stays)
                 );
                 ensure!(removes, "there is no track or via to remove");
             }
         }
         Ok(())
     }
+}
+
+/// What to do about tracks and vias that stay, by the reasons they have.
+fn advice(stays: &Value) -> String {
+    let held = |hold: Hold| {
+        let mut stays = stays.as_array().into_iter().flatten();
+        stays.any(|own| own["why"] == hold.as_str())
+    };
+    let advice = [
+        (Hold::Locked, UNLOCK),
+        (
+            Hold::Grouped,
+            "KiCad's API cannot put a track back into its group. Remove it by hand in KiCad, or \
+             ungroup it there, and save the board",
+        ),
+        (
+            Hold::Tuned,
+            "KiCad deletes a tuning pattern as a whole. Change the pattern by hand in KiCad, and \
+             save the board",
+        ),
+    ];
+    let advice = advice.into_iter().filter(|(hold, _)| held(*hold));
+    advice.map(|(_, text)| text).collect::<Vec<_>>().join(". ")
 }
 
 #[cfg(test)]
@@ -205,7 +237,7 @@ mod tests {
         draft.move_part("R1", to, true).unwrap();
         to.back = Some(true);
         draft.move_part("R2", to, true).unwrap();
-        draft.unroute(Pick::Net("SDA")).unwrap();
+        draft.unroute(Pick::Net("SDA"), Locks::Keep).unwrap();
         let again = again(&draft.items_json()).unwrap();
         assert_eq!(again.items(), draft.items());
         assert_eq!(again.board(), draft.board());
@@ -238,5 +270,45 @@ mod tests {
         let mut net = track.clone();
         net["net"] = json!("GDN");
         assert!(refused(net).contains("GND"), "the closest name is named");
+        let mut last = track.clone();
+        last["id"] = json!(u32::MAX);
+        assert!(refused(last).contains("too large"));
+    }
+
+    #[test]
+    fn what_stays_comes_with_the_advice_that_helps() {
+        let refused = |hold: Hold| {
+            let mut board = (**samples::draft().board()).clone();
+            board.copper[0].hold = Some(hold);
+            let id = board.copper[0].id.clone();
+            let change = json!({"kind": "unroute", "ids": [id]});
+            let rules = Arc::new(samples::rules());
+            let err = draft_of(Arc::new(board), rules, &[change]).unwrap_err();
+            format!("{err:#}")
+        };
+        let locked = refused(Hold::Locked);
+        assert!(locked.contains("Locking > Unlock"), "{locked}");
+        for (hold, advice) in [(Hold::Grouped, "group"), (Hold::Tuned, "pattern")] {
+            let told = refused(hold);
+            let (_, told) = told.split_once("]. ").expect("the advice comes last");
+            assert!(told.contains(advice) && !told.contains("Unlock"), "{told}");
+        }
+    }
+
+    #[test]
+    fn a_draft_from_a_list_in_any_order_goes_on_with_a_new_number() {
+        let track = |id: u32| {
+            json!({"kind": "track", "net": "GND", "layer": "F.Cu", "id": id,
+                "points": [[-8, -4], [8, -4]]})
+        };
+        let mut draft = again(&[track(3), track(2)]).unwrap();
+        let points = [Point::new(-8.0, -4.0), Point::new(0.0, -4.0)];
+        let add = |draft: &mut Draft| {
+            let track = (&points[..], "F.Cu", None);
+            draft.add_track("GND", track, TrackAngle::Free, true)
+        };
+        assert_eq!(add(&mut draft).unwrap()["id"], 4);
+        draft.remove(3).unwrap();
+        assert_eq!(draft.items().len(), 2);
     }
 }

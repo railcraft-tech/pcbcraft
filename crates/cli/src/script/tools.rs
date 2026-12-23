@@ -51,7 +51,7 @@ fn call(
     }
     object.insert("cwd".into(), session.cwd().display().to_string().into());
     let outcome = (tool.run)(&Value::Object(object));
-    if outcome.code != 0 {
+    if outcome.code != 0 && !reports_failure(&outcome) {
         return Err(tool_error(tool, &outcome, position));
     }
     for line in outcome.notes.lines() {
@@ -59,6 +59,12 @@ fn call(
     }
     session.read(outcome.files);
     convert::into_script(session, outcome.product).map_err(fail)
+}
+
+/// Whether a failed tool answers with data that says `ok: false`, as a failed
+/// test run does. A script reads the findings from it, so it is not an error.
+fn reports_failure(outcome: &Outcome) -> bool {
+    matches!(&outcome.product, Product::Data { value, .. } if value["ok"] == false)
 }
 
 /// Scripts get data by default: the first of `json` and `yaml` the tool

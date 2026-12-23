@@ -21,10 +21,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pcbcraft_kicad::saved::SavedFile;
-use rhai::{Dynamic, EvalAltResult, Position, Scope};
+use rhai::{Dynamic, EvalAltResult, ParseErrorType, Position, Scope};
 
 use crate::commands::output::{
     write_file, wrote, Artifact, Frontend, Outcome, Product, ScratchDir, Target,
@@ -89,11 +89,20 @@ fn run_here(cwd: &Path, request: Request, cancel: Option<Arc<AtomicBool>>) -> Ou
         Ok(args) => args,
         Err(err) => return Outcome::error(2, format!("pcbcraft: script: ARGS: {err}\n")),
     };
-    let session = Rc::new(Session::new(cwd, request.frontend, request.output_dir));
+    let clock = Clock::start(request.limits.timeout);
+    let session = Rc::new(Session::new(
+        cwd,
+        request.frontend,
+        request.output_dir,
+        clock,
+    ));
     let outcome = {
         let engine = engine::build(&session, &request.limits, &request.imports, cancel);
         match engine.compile(&request.source) {
-            Err(err) => return Outcome::error(2, format!("pcbcraft: script: {err}\n")),
+            Err(err) => {
+                let hint = reserved_word_hint(err.err_type());
+                return Outcome::error(2, format!("pcbcraft: script: {err}{hint}\n"));
+            }
             Ok(ast) => {
                 let mut scope = Scope::new();
                 scope.push_constant(api::constant("ARGS"), args);
@@ -111,9 +120,39 @@ fn run_here(cwd: &Path, request: Request, cancel: Option<Arc<AtomicBool>>) -> Ou
     session.finish(code)
 }
 
+/// How long a run has taken, and how long it may take.
+#[derive(Debug, Clone, Copy)]
+pub struct Clock {
+    started: Instant,
+    limit: Duration,
+}
+
+impl Clock {
+    pub fn start(limit: Duration) -> Self {
+        Self {
+            started: Instant::now(),
+            limit,
+        }
+    }
+
+    pub fn elapsed(self) -> Duration {
+        self.started.elapsed()
+    }
+
+    pub fn left(self) -> Duration {
+        self.limit.saturating_sub(self.elapsed())
+    }
+
+    /// `None` for a limit beyond what the computer's clock can say.
+    fn deadline(self) -> Option<Instant> {
+        self.started.checked_add(self.limit)
+    }
+}
+
 /// What one run shares between the functions registered for it.
 pub struct Session {
     cwd: PathBuf,
+    clock: Clock,
     frontend: Frontend,
     /// Bytes of files and output the run has made so far.
     spent: Cell<usize>,
@@ -129,9 +168,10 @@ pub struct Session {
 }
 
 impl Session {
-    fn new(cwd: &Path, frontend: Frontend, output_dir: Option<PathBuf>) -> Self {
+    fn new(cwd: &Path, frontend: Frontend, output_dir: Option<PathBuf>, clock: Clock) -> Self {
         Self {
             cwd: cwd.to_path_buf(),
+            clock,
             frontend,
             spent: Cell::new(0),
             output_dir,
@@ -336,6 +376,17 @@ pub fn runtime(message: impl Into<String>, position: Position) -> Box<EvalAltRes
     EvalAltResult::ErrorRuntime(Dynamic::from(message.into()), position).into()
 }
 
+/// What to do about a name that Rhai keeps for itself.
+fn reserved_word_hint(err: &ParseErrorType) -> String {
+    match err {
+        ParseErrorType::Reserved(word) => format!(
+            ". A variable needs another name. As a key of a map write it in quotes: \
+             map[\"{word}\"], or #{{ \"{word}\": 1 }}"
+        ),
+        _ => String::new(),
+    }
+}
+
 /// The error with its position and source line. A thrown `ToolError` shows its message.
 fn error_text(outer: &EvalAltResult, source: &str, limits: &Limits) -> String {
     // A failure inside a script function or a module is wrapped; the message
@@ -409,7 +460,8 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Signatures of everything the allowlist registers, without the Rhai packages.
 fn signatures(cwd: &Path) -> Vec<String> {
-    let session = Rc::new(Session::new(cwd, Frontend::Mcp, None));
+    let clock = Clock::start(DEFAULT_TIMEOUT);
+    let session = Rc::new(Session::new(cwd, Frontend::Mcp, None, clock));
     let engine = engine::build(&session, &Limits::default(), cwd, None);
     let mut packages = rhai::Engine::new_raw();
     api::Registrar::new(&mut packages).packages();

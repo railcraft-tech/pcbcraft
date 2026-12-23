@@ -11,8 +11,8 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 ## The board
 
 - [`board`](Board.md#board): open the project's board once. Start here for anything that asks the board more than one question.
-- [`Board`](Board.md): the open board: `parts`, `nets`, `part`, `pad`, `pads`, `shapes`, `rules`, `check`, `find_free`, `is_occupied`, `distance`, `picture`, `unrouted`, `draft`.
-- [`Draft`](Draft.md): proposed tracks, vias, moved parts, and removed tracks that are checked against the board and each other: `track`, `via`, `move`, `unroute`, `undo`, `remove`, `items`, `summary`, `picture`, `verify`, `as_board`, `apply`. Whole blocks that stay or go together: `attempt`, `variants`, `reject`, `choose`, `attempts`, `report`.
+- [`Board`](Board.md): the open board: `parts`, `nets`, `part`, `pad`, `pads`, `shapes`, `rules`, `check`, `find_free`, `escape`, `nearest`, `is_occupied`, `distance`, `picture`, `unrouted`, `draft`.
+- [`Draft`](Draft.md): proposed tracks, vias, moved parts, and removed tracks that are checked against the board and each other: `track`, `via`, `stitch`, `route`, `autoroute`, `move`, `unroute`, `undo`, `remove`, `items`, `summary`, `picture`, `verify`, `as_board`, `apply`. Whole blocks that stay or go together: `attempt`, `variants`, `reject`, `choose`, `attempts`, `report`.
 - [`Shape`](Shape.md): one pad, track, via, or pour from `b.shapes(...)`.
 
 ## The schematic
@@ -32,6 +32,7 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 
 - [`ARGS`](run.md#args): the `key=value` arguments of the run, as a map.
 - [`cwd`](run.md#cwd): the project directory the script runs in.
+- [`elapsed`](run.md#elapsed), [`time_left`](run.md#time_left): seconds since the run began, and until its time limit.
 - [`emit`](run.md#emit): return a value, an Artifact, or an image from the run.
 - [`print`](run.md#print) and [`debug`](run.md#debug): write to the run's output.
 

@@ -17,6 +17,9 @@ use super::{convert, fail, Fallible, Session};
 pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
     let run = Rc::clone(session);
     registrar.function("cwd", move || run.cwd().display().to_string());
+    let clock = session.clock;
+    registrar.function("elapsed", move || clock.elapsed().as_secs_f64());
+    registrar.function("time_left", move || clock.left().as_secs_f64());
     let run = Rc::clone(session);
     registrar.function("emit", move |value: Dynamic| run.emit(value));
 

@@ -7,14 +7,16 @@ A tool that ends with a non-zero exit code throws this map instead of returning.
 | Key | Meaning |
 |---|---|
 | `tool` | the tool name, for example `tests_run`, or the method, for example `Board.check` |
-| `code` | the exit code: 1 is a failure (for example a failed test), 2 is a schema or setup error |
+| `code` | the exit code: 1 is a failure, 2 is a schema or setup error |
 | `message` | what the tool wrote to stderr, or its report when stderr is empty, starting with the tool name |
-| `output` | the report the tool printed, such as the lines of a failed test run, or `""` |
+| `output` | the report the tool printed, such as the text of a failed test run, or `""` |
 
 ```rhai
 try {
-    tests_run(#{ group: "quick" });
+    geometry_find_symbol(#{ reference: "U99" });
 } catch (err) {
-    if err.code == 1 { print(`tests failed:\n${err.output}`) } else { throw err }
+    if err.code == 1 { print(err.message) } else { throw err }
 }
 ```
+
+Failed tests are not an error: [`tests_run`](tools.md#tests_run) returns its findings with `ok` set to `false`. Only `format: "human"` makes a failed run throw.

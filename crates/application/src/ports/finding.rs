@@ -1,0 +1,120 @@
+use pcbcraft_domain::geometry::Point;
+use serde::Serialize;
+
+use super::TestStatus;
+use crate::geometry::round_mm;
+
+/// One thing a test has to say about a board: the text for a person, and the
+/// same as data, as far as the test knows it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Finding {
+    /// `None` is the status of the line the finding is on.
+    #[serde(skip)]
+    pub status: Option<TestStatus>,
+    #[serde(rename = "message")]
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub net: Option<String>,
+    /// The second net, when the finding is about two.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_net: Option<String>,
+    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pad: Option<String>,
+    /// The second part, when the finding is about two.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_ref: Option<String>,
+    /// Whether the two parts are on the same side of the board.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub same_side: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    /// Millimetres on the board, as every command prints a place; on the sheet
+    /// for a schematic check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+    /// The unit of `value` and `limit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<&'static str>,
+}
+
+impl Finding {
+    pub fn new(status: TestStatus, text: impl Into<String>) -> Self {
+        Self {
+            status: Some(status),
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn net(mut self, net: &str) -> Self {
+        self.net = Some(net.into());
+        self
+    }
+
+    pub fn other_net(mut self, net: &str) -> Self {
+        self.other_net = Some(net.into());
+        self
+    }
+
+    pub fn part(mut self, reference: &str) -> Self {
+        self.reference = Some(reference.into());
+        self
+    }
+
+    pub fn pad(mut self, number: Option<&str>) -> Self {
+        self.pad = number.filter(|number| !number.is_empty()).map(Into::into);
+        self
+    }
+
+    pub fn other_part(mut self, reference: &str) -> Self {
+        self.other_ref = Some(reference.into());
+        self
+    }
+
+    pub fn same_side(mut self, same: Option<bool>) -> Self {
+        self.same_side = same;
+        self
+    }
+
+    pub fn on(mut self, layer: &str) -> Self {
+        self.layer = Some(layer.into());
+        self
+    }
+
+    pub fn at(mut self, point: Point) -> Self {
+        self.at = Some([round_mm(point.x), round_mm(point.y)]);
+        self
+    }
+
+    /// What was measured and what it is measured against. A value that is no
+    /// number, such as the distance to something that is not there, is left out.
+    pub fn measured(mut self, value: f64, limit: f64, unit: &'static str) -> Self {
+        self.value = value.is_finite().then(|| round_mm(value));
+        self.limit = limit.is_finite().then(|| round_mm(limit));
+        self.unit = Some(unit);
+        self
+    }
+}
+
+/// A finding that is only text, with the status of its line.
+impl From<String> for Finding {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<&str> for Finding {
+    fn from(text: &str) -> Self {
+        text.to_string().into()
+    }
+}

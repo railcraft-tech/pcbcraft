@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Context;
-use pcbcraft_domain::geometry::{Pick, Point, TrackAngle};
+use pcbcraft_domain::geometry::{Locks, Pick, Point, Snag, TrackAngle};
 use pcbcraft_domain::validate::{Severity, Violation, ViolationItem};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::*;
 use crate::geometry::{samples, Draft, MoveTo};
@@ -57,6 +57,8 @@ enum Fault {
     /// It says that it saved, and did not.
     DoesNotSave,
     MakesAnotherNet,
+    /// It takes another net when the zones are filled.
+    FillsOverNets,
     /// A moved part loses what is in it.
     LosesDimension,
 }
@@ -113,7 +115,7 @@ impl World {
     }
 
     fn resolve(&self, decision: Decision) -> Result<Value> {
-        self.work(|desk| resolve(desk, decision))
+        self.work(|desk| resolve(desk, decision, false))
     }
 
     fn status(&self) -> Value {
@@ -185,7 +187,7 @@ impl Scene {
             parts.find(|(part, _)| part.id == id).unwrap().1 = to;
         };
         match edit {
-            Edit::Add(copper) => {
+            Edit::Add { copper, .. } => {
                 let mut copper = copper.clone();
                 if fault == Fault::MakesAnotherNet {
                     copper.net = "SDA".into();
@@ -282,6 +284,12 @@ impl OpenBoard for World {
     }
 
     fn refill_zones(&mut self) -> Result<()> {
+        let mut state = self.state();
+        if state.fault == Fault::FillsOverNets {
+            for copper in &mut state.open.copper {
+                copper.net = "SDA".into();
+            }
+        }
         Ok(())
     }
 
@@ -289,6 +297,7 @@ impl OpenBoard for World {
         let mut state = self.state();
         if state.fault != Fault::DoesNotSave {
             state.file = state.open.text();
+            state.format = None;
         }
         Ok(())
     }
@@ -423,7 +432,7 @@ fn moving() -> Draft {
 /// The SDA track of the board gives way to one of GND.
 fn rerouting() -> Draft {
     let mut draft = samples::draft();
-    draft.unroute(Pick::Net("SDA")).unwrap();
+    draft.unroute(Pick::Net("SDA"), Locks::Keep).unwrap();
     let track = [Point::new(0.0, -2.0), Point::new(0.0, 2.0)];
     let answer = draft.add_track("GND", (&track, "F.Cu", None), TrackAngle::Free, false);
     assert_eq!(answer.unwrap()["ok"], true);
@@ -621,6 +630,136 @@ fn a_change_that_fails_leaves_nothing_or_a_record() {
 }
 
 #[test]
+fn copper_that_changes_its_net_later_is_taken_back() {
+    let world = World::with(|state| state.fault = Fault::FillsOverNets);
+    let answer = world.apply(&draft(), |_| {}).unwrap();
+    assert!(told(&answer).contains("another net"), "{answer}");
+    let changed = answer["drc"]["netChanged"].as_array().unwrap();
+    assert_eq!(changed.len(), 3, "{answer}");
+    assert_eq!(answer["takenBack"], true, "{answer}");
+    assert!(world.untouched());
+}
+
+#[test]
+fn edits_are_saved_when_the_user_agreed() {
+    let save = |world: &World| world.work(|desk| resolve(desk, Decision::Save, true));
+    let edited = |world: &World| world.state().open.others.push("text on F.SilkS".into());
+
+    // Nothing waits: the edits of a person alone.
+    let world = World::new();
+    edited(&world);
+    let told = world.apply(&draft(), |_| {}).unwrap_err().to_string();
+    assert!(
+        told.contains("text on F.SilkS") && told.contains("edits: true"),
+        "{told}"
+    );
+    let refused = world.resolve(Decision::Save).unwrap_err().to_string();
+    assert!(refused.contains("edits: true"), "{refused}");
+    let answer = save(&world).unwrap();
+    assert_eq!(answer["saved"], true, "{answer}");
+    let named = answer["edits"].as_array().unwrap();
+    assert!(named.iter().any(|one| one == "text on F.SilkS"), "{answer}");
+    assert!(world.is_saved());
+    assert_eq!(world.apply(&draft(), |_| {}).unwrap()["ok"], true);
+
+    // A change that waits goes with them, and is not one of them.
+    let world = World::with(|state| state.fault = Fault::EditedDuringDrc);
+    let answer = world.apply(&draft(), |it| it.known = Some(&[])).unwrap();
+    assert_eq!(answer["kept"], true);
+    let answer = save(&world).unwrap();
+    assert_eq!(answer["name"], "GND on F.Cu", "{answer}");
+    assert_eq!(answer["edits"], json!(["text on F.SilkS"]));
+    assert_eq!(answer["note"], Value::Null);
+    assert!(world.is_saved() && world.state().waiting.is_none());
+
+    let undo = world.work(|desk| resolve(desk, Decision::TakeBack, true));
+    assert!(undo.unwrap_err().to_string().contains("goes with save"));
+}
+
+#[test]
+fn edits_that_cannot_be_told_are_not_said_to_be_none() {
+    let save = |world: &World| world.work(|desk| resolve(desk, Decision::Save, true));
+    let edited = |world: &World| world.state().open.others.push("text on F.SilkS".into());
+
+    // KiCad converts the file when it opens it, and saves it in its own format.
+    let world = World::with(|state| state.format = Some("20240108"));
+    edited(&world);
+    let answer = save(&world).unwrap();
+    assert_eq!(
+        (&answer["ok"], &answer["saved"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(answer["edits"], Value::Null, "{answer}");
+    let note = answer["note"].as_str().unwrap();
+    assert!(note.contains("20240108"), "{note}");
+
+    // The connection broke before the change was looked at.
+    let world = World::with(|state| state.fault = Fault::LostAfterChange);
+    world.apply(&draft(), |_| {}).unwrap_err();
+    world.state().fault = Fault::None;
+    edited(&world);
+    let answer = save(&world).unwrap();
+    assert_eq!(answer["edits"].as_array().unwrap().len(), 4, "{answer}");
+    let note = answer["note"].as_str().unwrap();
+    assert!(note.contains("GND on F.Cu"), "{note}");
+}
+
+/// A new way often begins or ends like the old one.
+#[test]
+fn a_removed_track_can_be_drawn_again() {
+    let world = World::with(|state| {
+        let ends = [[-5_000_000, 0], [5_000_000, 0]];
+        state.open.copper.push(Copper {
+            id: "bus".into(),
+            net: "SDA".into(),
+            form: Form::Track {
+                ends,
+                layer: "F.Cu".into(),
+                width: 250_000,
+            },
+        });
+        state.file = state.open.text();
+    });
+    let again = |draft: &mut Draft| {
+        let track = [Point::new(5.0, 0.0), Point::new(-5.0, 0.0)];
+        let added = draft.add_track("SDA", (&track, "F.Cu", None), TrackAngle::Free, true);
+        assert_eq!(added.unwrap()["added"], true);
+    };
+    let mut twice = samples::draft();
+    again(&mut twice);
+    let refused = world.apply(&twice, |_| {}).unwrap_err().to_string();
+    assert!(refused.contains("on the board already"), "{refused}");
+
+    let mut draft = samples::draft();
+    draft.unroute(Pick::Net("SDA"), Locks::Keep).unwrap();
+    again(&mut draft);
+    let answer = world.apply(&draft, |_| {}).unwrap();
+    assert_eq!(answer["saved"], true, "{answer}");
+}
+
+/// Consent to the lock of the file is on the draft. One that is only in KiCad
+/// is a surprise.
+#[test]
+fn a_locked_part_moves_when_the_draft_says_so() {
+    let lock = |world: &World| world.state().open.parts[1].0.locked = true;
+    let world = World::new();
+    lock(&world);
+    let refused = world.apply(&moving(), |_| {}).unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("R2 is locked"),
+        "{refused:#}"
+    );
+
+    let mut board = (**samples::draft().board()).clone();
+    board.footprints[1].locked = true;
+    let changes = [json!({"kind": "move", "ref": "R2", "at": [0, 7], "locked": true})];
+    let draft = draft_of(Arc::new(board), Arc::new(samples::rules()), &changes).unwrap();
+    let answer = world.apply(&draft, |_| {}).unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["items"][0]["locked"], true, "{answer}");
+}
+
+#[test]
 fn edits_of_the_user_are_never_saved_for_them() {
     let world = World::with(|state| state.fault = Fault::EditedDuringDrc);
     let answer = world.apply(&draft(), |it| it.known = Some(&[])).unwrap();
@@ -730,6 +869,18 @@ fn a_part_that_cannot_move_cleanly_stays() {
     assert!(told.contains("exactly one part R2"), "{told}");
     assert!(locked.state().steps.is_empty() && twins.state().steps.is_empty());
 
+    let mut board = (**samples::draft().board()).clone();
+    board.footprints[1].snags = vec![Snag::Group];
+    let mut draft = Draft::new(Arc::new(board), Arc::new(samples::rules()));
+    let to = MoveTo::at(Point::new(0.0, 7.0));
+    draft.move_part("R2", to, false).unwrap();
+    let known = World::new();
+    let err = known.apply(&draft, |it| it.dry_run = true).unwrap_err();
+    let told = format!("{err:#}");
+    assert!(told.contains("change 1: R2 cannot be moved"), "{told}");
+    assert!(told.contains("it has a group"), "{told}");
+    assert!(known.state().steps.is_empty(), "KiCad was not touched");
+
     let lossy = World::with(|state| state.fault = Fault::LosesDimension);
     let told = refused(&lossy);
     assert!(told.contains("dimension in R2"), "{told}");
@@ -809,10 +960,10 @@ fn every_obstacle_says_what_to_do() {
     };
     type Obstacle = fn(&mut State);
     let cases: [(Obstacle, bool, &str); 6] = [
-        (|it| it.file.clear(), true, "Save it in KiCad"),
+        (|it| it.file.clear(), true, "save the board in KiCad"),
         (|it| it.format = Some("20240108"), true, "20240108"),
         (|it| it.fault = Fault::Silent, true, "busy"),
-        (|it| it.running.clear(), false, "API does not answer"),
+        (|it| it.running.clear(), false, "no API answers"),
         (
             |it| (it.running, it.locked) = (Vec::new(), false),
             false,

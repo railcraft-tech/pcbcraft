@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::model::{Model, Zone};
 use super::nets::is_ground;
 use super::{finish, object_schema};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
 /// Same-layer pours closer than this are one piece of copper.
@@ -56,20 +56,24 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         } else {
             TestStatus::Warning
         };
-        findings.push((
-            status,
-            format!(
-                "{} zone on {} has no copper in the file; fill it in KiCad (B) and save, or remove it if it stays empty",
-                zone.net,
-                zone.layers.join(", ")
-            ),
-        ));
+        let layers = zone.layers.join(", ");
+        findings.push(
+            Finding::new(
+                status,
+                format!(
+                    "{} zone on {layers} has no copper in the file; fill it in KiCad (B) and save, or remove it if it stays empty",
+                    zone.net
+                ),
+            )
+            .net(&zone.net)
+            .on(&layers),
+        );
     }
     if ground.is_empty() {
         if model.board.copper_layers.len() >= 2 && !empty_ground {
-            findings.push((
+            findings.push(Finding::new(
                 TestStatus::Failed,
-                "no ground zone on a board with two or more copper layers".into(),
+                "no ground zone on a board with two or more copper layers",
             ));
         }
         return finish(NAME, findings);
@@ -85,21 +89,22 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         {
             let ratio = filled / area;
             if ratio + 1e-9 < settings.min_fill {
-                findings.push((
-                    TestStatus::Warning,
-                    format!(
-                        "ground fill on {layer} is {:.0}%, below {:.0}%",
-                        ratio * 100.0,
-                        settings.min_fill * 100.0
-                    ),
-                ));
+                let (share, least) = (ratio * 100.0, settings.min_fill * 100.0);
+                findings.push(
+                    Finding::new(
+                        TestStatus::Warning,
+                        format!("ground fill on {layer} is {share:.0}%, below {least:.0}%"),
+                    )
+                    .on(layer)
+                    .measured(share, least, "%"),
+                );
             }
         }
     }
     let nets: BTreeSet<&str> = ground.iter().map(|zone| zone.net.as_str()).collect();
     if settings.flag_split_grounds && nets.len() > 1 {
         let names: Vec<_> = nets.iter().copied().collect();
-        findings.push((
+        findings.push(Finding::new(
             TestStatus::Warning,
             format!("ground zones use {}", names.join(", ")),
         ));
@@ -107,10 +112,14 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     for net in nets {
         let islands = island_count(model, &ground, net);
         if islands > settings.max_islands {
-            findings.push((
-                TestStatus::Failed,
-                format!("{net} copper forms {islands} separate islands"),
-            ));
+            findings.push(
+                Finding::new(
+                    TestStatus::Failed,
+                    format!("{net} copper forms {islands} separate islands"),
+                )
+                .net(net)
+                .measured(islands.into(), settings.max_islands.into(), "islands"),
+            );
         }
     }
     finish(NAME, findings)
@@ -214,7 +223,7 @@ mod tests {
         let found = line(&lines, "ground-plane");
         assert_eq!(found.status, TestStatus::Failed, "{:?}", found.details);
         assert!(
-            found.details[0].contains("4 separate islands"),
+            found.texts()[0].contains("4 separate islands"),
             "{:?}",
             found.details
         );
@@ -254,7 +263,7 @@ mod tests {
         let found = line(&lines, "ground-plane");
         assert_eq!(found.status, TestStatus::Failed, "{:?}", found.details);
         assert!(
-            found.details[0].contains("GND copper forms 5"),
+            found.texts()[0].contains("GND copper forms 5"),
             "{:?}",
             found.details
         );
@@ -278,7 +287,7 @@ mod tests {
         let found = line(&lines, "ground-plane");
         assert_eq!(found.status, TestStatus::Failed);
         assert_eq!(
-            found.details,
+            found.texts(),
             vec!["GND zone on F.Cu, In1.Cu has no copper in the file; fill it in KiCad (B) and save, or remove it if it stays empty"]
         );
         // An empty supply zone does not explain a missing ground.
@@ -289,7 +298,7 @@ mod tests {
             found
                 .details
                 .iter()
-                .any(|line| line.contains("no ground zone")),
+                .any(|line| line.text.contains("no ground zone")),
             "{:?}",
             found.details
         );

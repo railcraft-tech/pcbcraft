@@ -16,6 +16,24 @@ let net = ARGS.net ?? "GND";
 
 `cwd()` returns the project directory the script runs in, as a string. Tools and file functions already resolve relative paths from it.
 
+## elapsed
+
+`elapsed()` returns the seconds since the run began.
+
+## time_left
+
+`time_left()` returns the seconds until the [time limit](language.md#limits) ends the run. A long search can stop in time and keep what it has found:
+
+```rhai
+let best = ();
+for y in range(18.0, 28.0, 0.1) {
+    if time_left() < 10.0 { print(`stopped at y=${y}`); break; }
+    // try this place
+    best = y;
+}
+best
+```
+
 ## emit
 
 `emit(value)` adds a value to what the run returns. The script's last expression is emitted too, unless it is `()`.

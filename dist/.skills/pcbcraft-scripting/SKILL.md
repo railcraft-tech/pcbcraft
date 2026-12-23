@@ -32,7 +32,7 @@ Projects can name scripts under `scripts` in `pcbcraft.yaml`. `script_list` list
 - A tool is a function with the MCP name, taking a map of its MCP arguments without `cwd`: `geometry_find_symbol(#{ reference: "U1" })`. `name()` is the same as `name(#{})`.
 - Exports return an `Artifact` in memory and write nothing unless you pass `output`. A PNG (`export_2d`, or `geometry_dump` with `format: "png"`) returns an `Image`. Pass an artifact where a tool expects a path: `export_cpl(#{ input: export_pos(), bom: export_bom() })`.
 - Tools with a `format` return maps and arrays by default. Pass `format: "human"` for the report text.
-- A failed tool throws a `ToolError` map (`tool`, `code`, `message`). Catch it with `try { ... } catch (err) { ... }` when failure is an answer, for example failed tests.
+- A failed tool throws a `ToolError` map (`tool`, `code`, `message`). Catch it with `try { ... } catch (err) { ... }` when failure is an answer. Failed tests do not throw: `tests_run()` and `tests_single_run()` return `ok`, `summary`, `tests`, and `findings`, so check `ok`.
 - `emit(value)` and the last expression are returned: a string as text, maps and arrays as JSON, an `Image` as a picture.
 - Coordinates are board millimetres, with Y downward, as in `geometry_dump`. Image drawing methods take the same points.
 - Arguments: `arg: ["net=VBUS"]` over MCP, `--arg net=VBUS` on the CLI, read as `ARGS.net`.
@@ -53,6 +53,8 @@ For anything that asks the board more than one question, start with `let b = boa
 | Clearance, track width, and via size of a net | `b.rules("GND")` |
 | Whether new copper fits | `b.check(#{ net: "GND", via: [20, 20] })`, `b.check(#{ net: "SIG", layer: "F.Cu", track: [[20, 20], [22, 20]] })` |
 | A free place near a point | `b.find_free(#{ near: [20, 20], net: "GND" })` |
+| Whether a pad can be left at all, and what closes it | `b.escape("U1", 5)`, `b.escape("U1")` for all pads |
+| The nearest copper of a net | `b.nearest("GND", [20, 20])[0].at` |
 | What is at a point | `b.is_occupied([20, 20], #{ layer: "F.Cu" })` |
 | Distance between parts | `b.distance("C1", "U1")` |
 | A picture to draw on | `b.picture(#{ window: b.part("U1").window, layer: "F.Cu" })` |
@@ -79,6 +81,33 @@ for track in b.shapes(#{ source: "track", net: net }) {
 What a good route is, by net type: [routing](../pcbcraft/knowledge/routing.md). Around a converter also [power-converters](../pcbcraft/knowledge/power-converters.md).
 
 `b.draft()` is the board with your proposed tracks, vias, and moved parts on it. It is a guide for you and a picture for the user, and changes nothing until `d.apply()` moves it into the KiCad that has the board open.
+
+### Nets that only have to be connected
+
+`d.route(net)` finds the way for one net, `d.autoroute(#{ nets, keep, time })` for many. Do not write a search of your own.
+
+```rhai
+let d = board().draft();
+d.unroute("SIG");                                       // here to have something to route
+let one = d.route(#{ net: "SIG", width: 0.25, vias: false });   // without width: that of the net class
+if !one.ok {
+    for part in one.missing { print(`${part.pads}: ${part.violations}, could move: ${part.movable}`); }
+}
+emit(d.summary().opens);
+d.picture(#{ around: "SIG" })
+```
+
+The order on a board with many open nets:
+
+1. Route by hand, with attempts as below, what needs a certain way: switching nodes and their loops, feedback and sense lines, pairs, clocks, antennas, and high currents. A router knows distances and rules, not circuits.
+2. `d.autoroute(#{ keep: [...] })` with those nets in `keep`, for the rest. Give it time: 60 to 300 s on a dense board, with a script time limit above that. Save `d.items()` with `write_text` and go on in the next script.
+3. For each net in `open`: `d.route(net)` says what is in the way. `movable: true` means that `push: true` can make room. `movable: false` means that a pad or a part blocks it: move that part, use another layer or a smaller via, or allow `via_in_pad` when the user agrees to pay for filled vias. More time does not help there.
+4. A few nets that stay open on a full board are a problem of the placement. Say so, and propose which parts to move, instead of running it again.
+5. Look at the picture and at `lengthMm` and `vias` of what it did, and route again by hand what looks wrong. Then `d.verify()`.
+
+Before a placement is final, ask `d.as_board().escape("U1")` for each dense part, because no router gets out of a closed pad. Then a quick `d.autoroute(#{ time: 30 })` on a copy (`let trial = d;`) shows whether the rest can be routed, and compares two placements by how many nets stay open.
+
+### Ways of your own
 
 Try several ways in one script, not one way per script. `d.attempt(name, |t| { ... })` is a block of changes that stays whole or is taken back whole, and the report says why the others failed:
 
@@ -126,15 +155,21 @@ d.attempt("SIG above the parts, GND below", |t| {
     t.track(#{ net: "GND", layer: "F.Cu", width: 0.25, points: [[21, 22], [21, 27]] });
 });
 emit(d.report());
-emit(d.summary().opens);                                // must be empty in the end
+emit(d.summary().opens);                                // must be empty in the end, `untilFilled` need not
 d.picture()
 ```
 
-- `unroute` with a point, a pad, or a part takes whole stretches, from one pad or branch to the next, with the vias they need. The `at` and `net` of a violation say which track to take: `t.unroute(#{ net: hit.net, at: hit.at })`. What you take away you owe: `opens` names the nets that are still in more pieces than on the board, and `choose` takes an attempt that opens a net only when there is no other. `stays` lists what is locked, grouped, or length-tuned and cannot go.
+- `unroute` with a point, a pad, or a part takes whole stretches, from one pad or branch to the next, with the vias they need. The `at` and `net` of a violation say which track to take: `t.unroute(#{ net: hit.net, at: hit.at })`. What you take away you owe: `opens` names the nets that are still in more pieces than on the board, and `choose` takes an attempt that opens a net only when there is no other. `stays` sums up what is locked, grouped, or length-tuned and cannot go. When the user agrees to change what is locked, add `locked: true`.
+- Many tracks and vias on the layer of a pour cut it into islands. `d.refill()` estimates in a tenth of a second how the pours come out: `islands` and `largest` with what they were `before`, and `cutOff`, the pads that lose their connection. `pours` and `cutOff` in the summary are the same for the whole draft, and both should be empty. So should `starved`: pads that lost thermal bridges, which KiCad's DRC reports as an error. Move the track that takes them away, or add a short track from the pad into its pour.
 - Before a part moves, `t.unroute(#{ part: "C6" })` takes its tracks away. Otherwise they stay where they are, as `looseTracks` of the move says.
 - In an attempt use the draft it is given, `t`, never `d`. Do not collect functions from a loop in a map for `d.variants`: they would all see the last value. Call `d.attempt` in the loop.
 - To let the user pick, show the picture with `attempts: true` and the report, and put their choice on the draft with `d.choose("name")`.
 - Outside of attempts `d.track`, `d.via`, and `d.move` return `ok` and `violations`, and keep only what is legal. `d.move("C6", #{ side: "back" })` turns a part over. `d.undo()` and `d.remove(id)` take pieces back. `d.as_board().find_free(#{ near, net })` finds a place for a via that the draft leaves free.
+- Before you route a dense part, and whenever a route is refused again and again, ask `b.escape("U1")`. A closed pad has no way out for any route: `blocked` names the narrowest place, how much is missing, and what to move there. After the move ask `d.as_board().escape("U1")` again.
+- A signal that changes its layer wants a GND via beside its own: `d.stitch(#{ net: "GND", near: [20, 20] })` puts one at the nearest legal place and connects it.
+- Parts that change places: `d.move_all([#{ ref: "C6", at: [...] }, #{ ref: "C7", at: [...] }])`. Only the end is checked.
+- To go on with a draft in the next script, save it with `write_text("route.json", #{ items: d.items() }.to_json())` and start from `b.draft(parse_json(read_text("route.json")).items)`.
+- A long search looks at `time_left()`, the seconds until the time limit, and stops with what it has.
 - `let other = d;` copies a draft. A function gets a copy as well, so return the draft from it.
 - `looseEnds` in the summary are track ends that reach nothing, usually a wrong coordinate. Take pad centres from `b.pad(...)` and never read positions off a picture.
 - `force: true` keeps a piece that breaks a rule. Use it only to show a conflict, and say so.
@@ -145,8 +180,9 @@ d.picture()
 
 The board is parsed once and shared by every call until the file changes, so many small questions in one script are cheap.
 
-- **Cheap, fine in a loop of hundreds:** every `Board` and `Draft` method except `picture`, `unrouted`, `verify`, and `apply`, and the geometry tools of the same names. `d.summary()` of a ground net with large pours takes a quarter of a second, so call it when a route is done.
+- **Cheap, fine in a loop of hundreds:** every `Board` and `Draft` method except `picture`, `unrouted`, `route`, `autoroute`, `verify`, and `apply`, and the geometry tools of the same names. `d.summary()` and `d.refill()` fill the pours, which takes a tenth of a second, or a second or two on a large board with many pours, so call them when a route is done.
 - **Half a second or more, call once and keep the result:** `geometry_dump` of a whole layer, and any picture. Go through shapes with `b.shapes(...)` instead of a dump.
+- **From a tenth of a second to a few seconds for each net:** `d.route`. `d.autoroute` takes the time it is given.
 - **Seconds, never in a loop:** whatever runs KiCad: `export_2d` and the other exports, `b.unrouted()`, `d.verify()`, `d.apply()`, and ERC or DRC tests.
 - **Pictures:** use `b.picture(...)`. `geometry_dump` with `format: "png"` draws a larger file and is several times slower. To show variants, render the base once and copy it: `let b = base; b.polyline(...); emit(b);`.
 
@@ -202,7 +238,7 @@ let bottom = value.call("R2");
 #{ ratio: bottom / (top + bottom), out_at_3v3: 3.3 * bottom / (top + bottom) }
 ```
 
-When a validator covers the rule (`Divider`, `TimeConstant`, `ResistorPower`, `VoltageRating`), run it with `tests_single_run(#{ type_name: ..., spec: #{ ... } })` instead of re-deriving it.
+When a validator covers the rule (`Divider`, `TimeConstant`, `ResistorPower`, `VoltageRating`), run it with `tests_single_run(#{ type_name: ..., spec: #{ ... } })` instead of re-deriving it. Each of its `findings` has `subtest`, `severity`, `message`, and where known `net`, `ref`, `at`, `value`, `limit`, and `unit`.
 
 ## Your own algorithm for finding alternatives
 

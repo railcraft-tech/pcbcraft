@@ -509,6 +509,7 @@ mod tests {
     fn track_board() -> BoardGeometry {
         let mut board = BoardGeometry {
             copper: Vec::new(),
+            pours: Vec::new(),
             windows: Default::default(),
             copper_layers: vec!["F.Cu".into(), "B.Cu".into()],
             outer_copper_mm: None,
@@ -531,6 +532,9 @@ mod tests {
                     drill_length_mm: None,
                     pad_form: None,
                     text_height_mm: None,
+                    relief: None,
+                    own_clearance_mm: None,
+                    pad_nth: 0,
                     inset: false,
                     inward: false,
                     occupied: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
@@ -550,6 +554,9 @@ mod tests {
                     drill_length_mm: None,
                     pad_form: None,
                     text_height_mm: None,
+                    relief: None,
+                    own_clearance_mm: None,
+                    pad_nth: 0,
                     inset: false,
                     inward: false,
                     occupied: stadium(Point::new(0.0, 2.0), Point::new(1.0, 2.0), 0.1),
@@ -754,6 +761,9 @@ mod tests {
                     drill_length_mm: None,
                     pad_form: None,
                     text_height_mm: None,
+                    relief: None,
+                    own_clearance_mm: None,
+                    pad_nth: 0,
                     inset: false,
                     inward: false,
                     occupied: Outline::Circle {
@@ -779,6 +789,9 @@ mod tests {
                     drill_length_mm: None,
                     pad_form: None,
                     text_height_mm: None,
+                    relief: None,
+                    own_clearance_mm: None,
+                    pad_nth: 0,
                     inset: false,
                     inward: false,
                     occupied: Outline::Circle {
@@ -792,6 +805,7 @@ mod tests {
                 },
             ],
             copper: Vec::new(),
+            pours: Vec::new(),
             windows: Default::default(),
         };
         let value = find_symbol(&board, "J1", false).unwrap();

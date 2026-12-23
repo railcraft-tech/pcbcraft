@@ -15,7 +15,7 @@ use super::scheduler::TestContext;
 use super::validator::{
     ready_jobs, severity_rank, spec_schema, worse, Job, Line, ValidatorInterface,
 };
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 
 const SLACK_DEG: f64 = 0.5;
 /// Bends printed per net; the rest are counted.
@@ -242,7 +242,7 @@ fn unknown_nets(layout: &TrackLayout, bands: &Bands) -> Vec<Line> {
             name: format!("nets.{net}"),
             subtest: true,
             status: TestStatus::Failed,
-            details: vec![pcbcraft_domain::names::unknown("net", net, &known)],
+            details: vec![pcbcraft_domain::names::unknown("net", net, &known).into()],
             assertions: 1,
             ..Line::default()
         })
@@ -261,7 +261,7 @@ fn routed_lines(file_name: &str, layout: &TrackLayout, bands: &Bands) -> Vec<Lin
             name: file_name.to_string(),
             subtest: false,
             status: TestStatus::Passed,
-            details: vec![count_detail(checked)],
+            details: vec![count_detail(checked).into()],
             assertions: 1,
             ..Line::default()
         }];
@@ -283,19 +283,17 @@ fn routed_lines(file_name: &str, layout: &TrackLayout, bands: &Bands) -> Vec<Lin
             let status = group
                 .iter()
                 .fold(TestStatus::Passed, |worst, bend| worse(worst, bend.status));
-            let mut found: Vec<(u8, String, TestStatus)> = group
+            let mut found: Vec<(u8, Finding)> = group
                 .iter()
-                .map(|bend| (severity_rank(bend.status), bend.detail(), bend.status))
+                .map(|bend| (severity_rank(bend.status), bend.finding()))
                 .collect();
-            found.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
-            let severities = found.iter().map(|(_, _, status)| *status).collect();
-            let details = found.into_iter().map(|(_, detail, _)| detail).collect();
+            found.sort_by(|left, right| (left.0, &left.1.text).cmp(&(right.0, &right.1.text)));
+            let details = found.into_iter().map(|(_, finding)| finding).collect();
             Line {
                 name: if net.is_empty() { "(none)".into() } else { net },
                 subtest: true,
                 status,
                 details,
-                severities,
                 cap: Some(DETAIL_CAP),
                 assertions: 1,
                 ..Line::default()
@@ -313,8 +311,8 @@ fn count_detail(count: usize) -> String {
 }
 
 impl Bend {
-    fn detail(&self) -> String {
-        format!(
+    fn finding(&self) -> Finding {
+        let text = format!(
             "{} on {} at {:.2},{:.2} between {} and {}, passes up to {}",
             format_deg(self.degrees),
             self.layer,
@@ -323,7 +321,12 @@ impl Bend {
             self.left,
             self.right,
             format_deg(self.max)
-        )
+        );
+        Finding::new(self.status, text)
+            .net(&self.net)
+            .on(&self.layer)
+            .at(self.at)
+            .measured(self.degrees, self.max, "deg")
     }
 }
 
@@ -725,7 +728,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].status, TestStatus::Passed);
         assert!(!lines[0].subtest);
-        assert_eq!(lines[0].details, vec!["1 bend".to_string()]);
+        assert_eq!(lines[0].texts(), ["1 bend"]);
     }
 
     #[test]
@@ -746,9 +749,13 @@ mod tests {
         assert_eq!(lines[0].name, "GND");
         assert_eq!(lines[0].status, TestStatus::Warning);
         assert_eq!(
-            lines[0].details,
-            vec!["90deg on F.Cu at 1.00,0.00 between R1 and U3, passes up to 45deg".to_string()]
+            lines[0].texts(),
+            ["90deg on F.Cu at 1.00,0.00 between R1 and U3, passes up to 45deg"]
         );
+        let bend = &lines[0].details[0];
+        assert_eq!(bend.net.as_deref(), Some("GND"));
+        assert_eq!(bend.at, Some([1.0, 0.0]));
+        assert_eq!((bend.value, bend.limit), (Some(90.0), Some(45.0)));
     }
 
     #[test]
@@ -790,7 +797,7 @@ mod tests {
             lines[0]
                 .details
                 .iter()
-                .any(|line| line.contains("R1") && line.contains("U3")),
+                .any(|line| line.text.contains("R1") && line.text.contains("U3")),
             "{:?}",
             lines[0].details
         );
@@ -829,7 +836,7 @@ mod tests {
     #[test]
     fn an_empty_board_passes() {
         let lines = lines("angles", &TrackLayout::default(), &defaults());
-        assert_eq!(lines[0].details, vec!["no bends".to_string()]);
+        assert_eq!(lines[0].texts(), ["no bends"]);
     }
 
     fn arc(net: &str, start: (f64, f64), mid: (f64, f64), end: (f64, f64)) -> TrackPiece {
@@ -861,7 +868,7 @@ mod tests {
         let lines = lines("angles", &layout(rounded_corner(1.0), vec![]), &defaults());
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(lines[0].status, TestStatus::Passed);
-        assert_eq!(lines[0].details, vec!["1 bend".to_string()]);
+        assert_eq!(lines[0].texts(), ["1 bend"]);
     }
 
     #[test]
@@ -883,7 +890,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].name, "SIG");
         assert_eq!(lines[0].status, TestStatus::Warning);
-        assert!(lines[0].details[0].starts_with("90deg"), "{lines:?}");
+        assert!(lines[0].texts()[0].starts_with("90deg"), "{lines:?}");
     }
 
     #[test]

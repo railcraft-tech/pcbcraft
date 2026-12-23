@@ -11,7 +11,7 @@ use super::clock_routing::clock_tokens;
 use super::model::Model;
 use super::nets::{is_ground, is_outer, is_power, net_has_token};
 use super::{finish, number_schema, object_schema, pass};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 use crate::validate::spatial::Segments;
 use crate::validate::validator::Line;
 
@@ -90,27 +90,32 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         } else {
             TestStatus::Warning
         };
-        findings.push((
-            status,
-            format!(
-                "{net} is {:.2} mm from the board edge, under {:.2} mm, on {layer} near {:.2},{:.2}",
-                gap.max(0.0),
-                limit(layer),
-                at.x,
-                at.y
-            ),
-        ));
+        let (gap, limit) = (gap.max(0.0), limit(layer));
+        let text = format!(
+            "{net} is {gap:.2} mm from the board edge, under {limit:.2} mm, on {layer} near {:.2},{:.2}",
+            at.x, at.y
+        );
+        findings.push(
+            Finding::new(status, text)
+                .net(net)
+                .on(layer)
+                .at(at)
+                .measured(gap, limit, "mm"),
+        );
     }
     if let Some(coverage) = ring_coverage(model, settings.ring_mm) {
         if coverage + 1e-9 < settings.ring_coverage {
-            findings.push((
-                TestStatus::Warning,
-                format!(
-                    "ground pour covers {:.0}% of the perimeter within {:.0} mm",
-                    coverage * 100.0,
-                    settings.ring_mm
-                ),
-            ));
+            let share = coverage * 100.0;
+            findings.push(
+                Finding::new(
+                    TestStatus::Warning,
+                    format!(
+                        "ground pour covers {share:.0}% of the perimeter within {:.0} mm",
+                        settings.ring_mm
+                    ),
+                )
+                .measured(share, settings.ring_coverage * 100.0, "%"),
+            );
         }
     }
     finish(NAME, findings)
@@ -204,7 +209,7 @@ mod tests {
         let found = line(&lines, "board-edge");
         assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
         assert_eq!(
-            found.details,
+            found.texts(),
             vec!["SDA is 0.90 mm from the board edge, under 4.80 mm, on F.Cu near 40.00,19.00"]
         );
     }
@@ -233,7 +238,7 @@ mod tests {
         let found = line(&lines, "board-edge");
         assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
         assert!(
-            found.details[0].starts_with("ground pour covers"),
+            found.texts()[0].starts_with("ground pour covers"),
             "{:?}",
             found.details
         );
@@ -249,7 +254,7 @@ mod tests {
         let found = line(&lines, "board-edge");
         assert_eq!(found.status, TestStatus::Failed, "{:?}", found.details);
         assert_eq!(
-            found.details,
+            found.texts(),
             vec!["SPI_CLK is 1.90 mm from the board edge, under 4.80 mm, on F.Cu near 35.00,2.00"]
         );
         let lines = run(

@@ -1,0 +1,360 @@
+//! A board as a maze: which cells are too close to something for the middle of
+//! a track or a via. The distances are those of `check`, which has the last
+//! word on whatever is found here.
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use pcbcraft_domain::geometry::maze::Walls;
+use pcbcraft_domain::geometry::{
+    outline_window, BoardGeometry, ClearanceClass, ClearanceRules, Grid, Outline, PadForm, Shape,
+    Source, Window,
+};
+
+use super::super::pours::bridge_ends;
+
+/// Millimetres between two points of the grid, the finest first.
+const STEPS: [f64; 4] = [0.025, 0.05, 0.1, 0.2];
+/// Points on one layer. A larger board gets a coarser grid.
+const POINTS: f64 = 4e6;
+/// So far around everything a way may go when the board has no outline yet.
+const BEYOND_MM: f64 = 3.0;
+
+/// A track of a net, as wide as it is and as far from others as it has to be.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Pen {
+    pub width: f64,
+    pub clearance: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Drill {
+    pub diameter: f64,
+    pub drill: f64,
+    pub clearance: f64,
+    /// Whether it may be in a pad that is soldered.
+    pub in_pad: bool,
+}
+
+/// Every size that some net is routed with.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Kit {
+    pub pens: Vec<Pen>,
+    pub drills: Vec<Drill>,
+}
+
+impl Kit {
+    /// The place of a pen in the list, where it is added when it is new.
+    pub fn pen(&mut self, pen: Pen) -> usize {
+        let known = self.pens.iter().position(|own| *own == pen);
+        known.unwrap_or_else(|| {
+            self.pens.push(pen);
+            self.pens.len() - 1
+        })
+    }
+
+    pub fn drill(&mut self, drill: Drill) -> usize {
+        let known = self.drills.iter().position(|own| *own == drill);
+        known.unwrap_or_else(|| {
+            self.drills.push(drill);
+            self.drills.len() - 1
+        })
+    }
+}
+
+/// The nets by number, for [`Walls`].
+pub(super) struct Nets(HashMap<String, u32>);
+
+/// Copper and holes without a net. They are in everybody's way.
+const NOBODY: u32 = 1;
+
+impl Nets {
+    pub fn of(board: &BoardGeometry) -> Self {
+        let mut numbers = HashMap::new();
+        for net in board.shapes.iter().filter_map(|shape| shape.net.as_ref()) {
+            if !numbers.contains_key(net) {
+                numbers.insert(net.clone(), NOBODY + 1 + numbers.len() as u32);
+            }
+        }
+        Self(numbers)
+    }
+
+    pub fn number(&self, net: Option<&str>) -> u32 {
+        net.and_then(|net| self.0.get(net))
+            .copied()
+            .unwrap_or(NOBODY)
+    }
+}
+
+/// How a shape is in the way of the middle of something.
+pub(super) struct Away {
+    reach: f64,
+    /// The way is inside of the shape, not outside.
+    inside: bool,
+    /// The number of its net, or nothing when nobody can make room.
+    pub owner: Option<u32>,
+}
+
+impl Away {
+    pub fn close(&self, grid: &Grid, outline: &Outline, each: &mut dyn FnMut(Range<usize>)) {
+        let each = &mut |span: Range<usize>| each(span);
+        if self.inside {
+            grid.outside(outline, self.reach, each);
+        } else {
+            grid.near(outline, self.reach, each);
+        }
+    }
+}
+
+impl Pen {
+    /// How a shape is in the way on a layer. Pours are not: they are filled
+    /// around a track.
+    pub fn away(&self, shape: &Shape, layer: &str, nets: &Nets, step: f64) -> Option<Away> {
+        let half = self.width / 2.0;
+        let owner = Some(nets.number(shape.net.as_deref()));
+        let (reach, inside, owner) = match &shape.clearance_class {
+            _ if shape.source == Source::Zone => return None,
+            ClearanceClass::Edge => (shape.clearance_mm + half, shape.inset, None),
+            ClearanceClass::Hole => (shape.clearance_mm + half, false, owner),
+            ClearanceClass::Keepout(forbids) if forbids.tracks && shape.layer == layer => {
+                (half, false, None)
+            }
+            ClearanceClass::Copper { .. } if shape.layer == layer => {
+                (shape.gap_to(self.clearance) + half, false, owner)
+            }
+            _ => return None,
+        };
+        // From one cell to the next, aslant, a track comes a little closer to
+        // a corner than at both of them.
+        let reach = (reach * reach + step * step / 2.0).sqrt();
+        Some(Away {
+            reach,
+            inside,
+            owner,
+        })
+    }
+}
+
+impl Drill {
+    /// How a shape is in the way of a via, on any layer, for others and for
+    /// its own net.
+    pub fn away(
+        &self,
+        shape: &Shape,
+        rules: &ClearanceRules,
+        nets: &Nets,
+    ) -> impl Iterator<Item = Away> {
+        let (half, hole) = (self.diameter / 2.0, self.drill / 2.0);
+        let owner = Some(nets.number(shape.net.as_deref()));
+        let near = |reach: f64, owner: Option<u32>| Away {
+            reach,
+            inside: false,
+            owner,
+        };
+        let copper = shape.layer.ends_with(".Cu");
+        let found = match &shape.clearance_class {
+            _ if shape.source == Source::Zone => [None, None],
+            ClearanceClass::Edge => {
+                let edge = Away {
+                    inside: shape.inset,
+                    ..near(shape.clearance_mm + half, None)
+                };
+                [Some(edge), None]
+            }
+            ClearanceClass::Hole => [
+                Some(near(rules.min_hole_to_hole + hole, Some(NOBODY))),
+                Some(near(shape.clearance_mm + half, owner)),
+            ],
+            ClearanceClass::Keepout(forbids) if forbids.vias && copper => {
+                [Some(near(half, None)), None]
+            }
+            ClearanceClass::Copper { .. } if copper => {
+                let clearance = shape.gap_to(self.clearance) + half;
+                let reach = clearance.max(rules.min_hole_clearance + hole);
+                let soldered = shape.source == Source::Pad && shape.pad_form == Some(PadForm::Smd);
+                [
+                    Some(near(reach, owner)),
+                    (soldered && !self.in_pad).then(|| near(half, Some(NOBODY))),
+                ]
+            }
+            _ => [None, None],
+        };
+        found.into_iter().flatten()
+    }
+}
+
+/// The shapes without those of a via on its second layer and further on: for
+/// something that goes through all layers they are the same.
+pub(super) fn once<'a>(shapes: impl Iterator<Item = &'a Shape>) -> impl Iterator<Item = &'a Shape> {
+    let mut before: Option<&Outline> = None;
+    shapes.filter(move |shape| {
+        let own = (shape.source == Source::Via).then_some(&shape.occupied);
+        let again = own.is_some() && own == before;
+        before = own;
+        !again
+    })
+}
+
+/// The closed cells of a board for some pens and vias.
+pub(super) struct Field {
+    pub grid: Grid,
+    /// The layers for tracks, by name.
+    pub layers: Vec<String>,
+    /// For each pen, for each layer.
+    pub tracks: Vec<Vec<Walls>>,
+    /// For each drill.
+    pub vias: Vec<Walls>,
+    /// For each layer the places that are better left alone: where a track
+    /// takes a bridge between a pad and its pour away, and where a drawing opens
+    /// the solder mask.
+    pub dear: Vec<Walls>,
+    /// The same for each drill, on all layers.
+    pub dear_vias: Vec<Walls>,
+}
+
+impl Field {
+    /// Without the shapes that `skip` names.
+    pub fn of(
+        board: &BoardGeometry,
+        (rules, nets): (&ClearanceRules, &Nets),
+        grid: Grid,
+        layers: &[String],
+        kit: &Kit,
+        skip: &(dyn Fn(usize) -> bool + Sync),
+    ) -> Self {
+        let shapes = || {
+            let shapes = board.shapes.iter().enumerate();
+            shapes.filter(|(index, _)| !skip(*index)).map(|own| own.1)
+        };
+        let track = |pen: &Pen, layer: &str| {
+            let mut walls = Walls::new(grid.len());
+            for shape in shapes() {
+                if let Some(away) = pen.away(shape, layer, nets, grid.step) {
+                    away.close(&grid, &shape.occupied, &mut |span| {
+                        walls.close(span, away.owner);
+                    });
+                }
+            }
+            walls
+        };
+        let via = |drill: &Drill| {
+            let mut walls = Walls::new(grid.len());
+            for shape in once(shapes()) {
+                for away in drill.away(shape, rules, nets) {
+                    away.close(&grid, &shape.occupied, &mut |span| {
+                        walls.close(span, away.owner);
+                    });
+                }
+            }
+            walls
+        };
+        let narrow = kit.pens.iter().map(|pen| pen.width / 2.0);
+        let narrow = narrow.fold(f64::INFINITY, f64::min);
+        let dear = |layers: &[String], radius: f64| {
+            let mut walls = Walls::new(grid.len());
+            for layer in layers {
+                for (net, end, gap) in bridge_ends(board, layer) {
+                    let owner = Some(nets.number(Some(net)));
+                    grid.around_line(end, end, gap + radius, &mut |span| {
+                        walls.close(span, owner);
+                    });
+                }
+                let mask = layer.strip_suffix(".Cu").map(|side| format!("{side}.Mask"));
+                let drawings = shapes().filter(|shape| {
+                    shape.source == Source::Graphic && Some(&shape.layer) == mask.as_ref()
+                });
+                for drawing in drawings {
+                    grid.near(&drawing.occupied, radius, &mut |span| {
+                        walls.close(span, None);
+                    });
+                }
+            }
+            walls
+        };
+        let on_layers = layers.iter().map(std::slice::from_ref);
+        let on_layers = on_layers.map(|layer| dear(layer, narrow));
+        let radii = kit.drills.iter().map(|drill| drill.diameter / 2.0);
+        let dear_vias = radii.map(|radius| dear(layers, radius)).collect();
+        let dear = on_layers.collect();
+        let (track, via) = (&track, &via);
+        std::thread::scope(|scope| {
+            let tracks: Vec<Vec<_>> = kit
+                .pens
+                .iter()
+                .map(|pen| {
+                    let layers = layers.iter();
+                    layers
+                        .map(|layer| scope.spawn(move || track(pen, layer)))
+                        .collect()
+                })
+                .collect();
+            let vias: Vec<_> = kit
+                .drills
+                .iter()
+                .map(|drill| scope.spawn(move || via(drill)))
+                .collect();
+            Self {
+                grid,
+                layers: layers.to_vec(),
+                tracks: tracks
+                    .into_iter()
+                    .map(|pen| pen.into_iter().map(done).collect())
+                    .collect(),
+                vias: vias.into_iter().map(done).collect(),
+                dear,
+                dear_vias,
+            }
+        })
+    }
+}
+
+fn done(walls: std::thread::ScopedJoinHandle<'_, Walls>) -> Walls {
+    walls.join().expect("the walls were built")
+}
+
+/// The board, or everything on it and a little more when it has no outline
+/// that is closed.
+fn whole(board: &BoardGeometry) -> Option<Window> {
+    let around = |outline: bool| {
+        let shapes = board.shapes.iter();
+        let shapes = shapes.filter(|shape| !outline || shape.inset);
+        let windows = shapes
+            .filter(|shape| !shape.is_blank())
+            .map(|shape| outline_window(&shape.occupied));
+        windows.reduce(|all, next| Window {
+            x_min: all.x_min.min(next.x_min),
+            x_max: all.x_max.max(next.x_max),
+            y_min: all.y_min.min(next.y_min),
+            y_max: all.y_max.max(next.y_max),
+        })
+    };
+    around(true).or_else(|| Some(around(false)?.grown(BEYOND_MM)))
+}
+
+/// A grid over the board for tracks as wide and as far apart as the pens, and
+/// one twice as fine for places where that one finds no way.
+pub(super) fn grids(board: &BoardGeometry, pens: &[Pen]) -> Vec<Grid> {
+    let Some(window) = whole(board) else {
+        return Vec::new();
+    };
+    let needs = pens.iter().map(|pen| pen.width + pen.clearance);
+    let needs = needs.fold(f64::INFINITY, f64::min);
+    let area = window.width() * window.height();
+    let fits = |step: &f64| area / (step * step) <= POINTS;
+    let coarse = STEPS.iter().rposition(|step| *step <= needs / 4.0);
+    let coarse = coarse.unwrap_or(0);
+    let mut steps: Vec<f64> = [Some(coarse), coarse.checked_sub(1)]
+        .into_iter()
+        .flatten()
+        .map(|index| STEPS[index])
+        .filter(fits)
+        .collect();
+    if steps.is_empty() {
+        steps.push((area / POINTS).sqrt());
+    }
+    steps
+        .into_iter()
+        .map(|step| Grid::over(window, step))
+        .filter(|grid| !grid.is_empty())
+        .collect()
+}

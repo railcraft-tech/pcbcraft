@@ -808,6 +808,9 @@ mod tests {
             drill_length_mm: None,
             pad_form: None,
             text_height_mm: None,
+            relief: None,
+            own_clearance_mm: None,
+            pad_nth: 0,
             inset: false,
             inward: false,
             clearance: occupied.clone(),
@@ -963,6 +966,7 @@ mod tests {
 
         let mut board = BoardGeometry {
             copper: Vec::new(),
+            pours: Vec::new(),
             windows: Default::default(),
             copper_layers: vec![
                 "F.Cu".into(),

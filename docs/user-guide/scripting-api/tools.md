@@ -8,7 +8,7 @@ Three rules differ from MCP:
 
 - **Files stay in memory.** A tool that writes a file returns an [`Artifact`](Artifact.md) instead. Passing `output` also writes the file where the CLI would. An artifact passed as an argument becomes a path to it.
 - **Data by default.** When a tool has a `format` argument and the call does not set it, a script gets `json`, or `yaml` when the tool has no `json`. Both come back as maps and arrays. Pass `format: "human"` for the printed report.
-- **Failures throw.** A tool that ends with a non-zero exit code throws a [`ToolError`](ToolError.md).
+- **Failures throw.** A tool that ends with a non-zero exit code throws a [`ToolError`](ToolError.md). A failed test run is the exception: it returns its findings, with `ok` set to `false`.
 
 The parsed board, its rules, and its tracks are shared between calls, so asking many small questions is cheap. What costs time is a dump of a whole layer, a picture, and any tool that runs `kicad-cli`; see [what calls cost](../scripting.md#what-calls-cost).
 
@@ -35,7 +35,7 @@ Returns data, because scripts default to `format: "json"`: `netClasses`, `matche
 
 ## kicad_status
 
-Returns data: `ok`, `board`, `open`, `unsaved`, `problem`, `running`, every KiCad whose API listens, and `schematic`, whether a draft of the schematic can be saved: `ok`, `live`, `file`, `problem`, `waiting`, and `copy`. See [kicad.md](../kicad.md#is-the-board-ready).
+Returns data: `ok`, `board`, `open`, `unsaved`, `differences`, `problem`, `running`, every KiCad whose API listens, and `schematic`, whether a draft of the schematic can be saved: `ok`, `live`, `file`, `problem`, `waiting`, and `copy`. See [kicad.md](../kicad.md#is-the-board-ready).
 
 ## kicad_apply
 
@@ -47,7 +47,7 @@ Returns data: `ok`, `schematic`, `name`, `confirmed`, `saved`, `takenBack`, `kep
 
 ## kicad_resolve
 
-Returns data: `ok`, `name`, `saved`, `takenBack`, and `problem`. With `document: "schematic"` it is about the change of the schematic, and `note` says what to do in KiCad. See [kicad.md](../kicad.md#a-change-that-was-kept).
+Returns data: `ok`, `name`, `saved`, `takenBack`, and `problem`. `edits: true` with `save` saves the board as it is in KiCad, with what a person edited there, and lists that under `edits`. With `document: "schematic"` it is about the change of the schematic, and `note` says what to do in KiCad. See [kicad.md](../kicad.md#a-change-that-was-kept).
 
 ## board_setup
 
@@ -55,11 +55,11 @@ Returns text: the rules written, or with `profile: "show"` the current rules. Se
 
 ## board_net_classes_list
 
-Returns data: the net class table, because scripts default to `format: "json"`. See [net-classes.md](../net-classes.md).
+Returns data: `classes`, `references`, and `overlaps`, the nets with more than one class, because scripts default to `format: "json"`. See [net-classes.md](../net-classes.md).
 
 ## board_net_classes_add
 
-Returns text: what was added or changed. It writes `.kicad_pro`. See [net-classes.md](../net-classes.md).
+Returns text: what was added or changed, and how many nets each pattern catches, with warnings. It writes `.kicad_pro`. See [net-classes.md](../net-classes.md).
 
 ## board_net_classes_remove
 
@@ -91,7 +91,16 @@ Returns an [`Image`](Image.md) of the orthographic 3D view, framed in board mill
 
 ## tests_run
 
-Returns text: the test report. A failed test throws a `ToolError` with code 1, and a schema or setup error throws one with code 2. See [tests.md](../tests.md).
+Returns data, because scripts default to `format: "json"`: `ok`, `summary`, `tests`, and `findings`, every one of them with its `test`, `subtest`, `severity`, and `message`, and where known `net`, `ref`, `at`, `value`, `limit`, and `unit`. See [The findings as data](../tests.md#the-findings-as-data).
+
+A failed test does not throw: `ok` is `false`. A schema or setup error throws a `ToolError` with code 2. With `format: "human"` it returns the text report, and a failed test throws a `ToolError` with code 1 whose `output` is that report.
+
+```rhai
+let run = tests_single_run(#{ type_name: "EMCValidator", spec: #{ project: "board.kicad_pro" } });
+let vias = run.findings.filter(|f| f.subtest == "return-path");
+for via in vias { print(`${via.net} at ${via.at}: ${via.message}`); }
+run.ok
+```
 
 ## tests_list
 
@@ -107,7 +116,7 @@ Returns `()`: it writes one test file and notes it. See [tests.md](../tests.md).
 
 ## tests_single_run
 
-Returns text: the report for one spec. `spec` is a map. A failure throws a `ToolError`. See [tests.md](../tests.md).
+Returns the same data as [`tests_run`](#tests_run) for one spec, and throws in the same cases. `spec` is a map. See [tests.md](../tests.md#one-run).
 
 ## parts_alternatives
 

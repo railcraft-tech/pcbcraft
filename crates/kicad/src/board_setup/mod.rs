@@ -174,7 +174,7 @@ pub fn apply(
     }
     if open_in_kicad(board_path) {
         lines.push(
-            "KiCad has this board open: close it without saving and open it again, or its next save puts the old rules back".into(),
+            "KiCad has this board open, or left its lock file behind in a crash. If it is open, close it without saving and open it again, or its next save puts the old rules back".into(),
         );
     }
     lines.push(String::new());

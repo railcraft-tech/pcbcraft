@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::scheduler::TestContext;
 use super::validator::{project_schema, ready_jobs, Job, Line, ValidatorInterface};
+use crate::ports::Finding;
 use pcbcraft_domain::net::Component;
 
 pub struct Attributes;
@@ -47,7 +48,10 @@ fn lines(file_name: &str, components: &[Component]) -> Vec<Line> {
                 name: component.reference.clone(),
                 subtest: true,
                 status: crate::ports::TestStatus::Failed,
-                details: problems,
+                details: problems
+                    .into_iter()
+                    .map(|text| Finding::from(text).part(&component.reference))
+                    .collect(),
                 assertions: 1,
                 ..Line::default()
             }
@@ -138,12 +142,9 @@ mod tests {
         assert_eq!(lines[0].status, crate::ports::TestStatus::Passed);
         assert_eq!(lines[0].name, "H1");
         assert_eq!(lines[1].status, crate::ports::TestStatus::Failed);
-        assert!(lines[1].details.iter().any(|item| item == "in BOM"));
-        assert!(lines[1]
-            .details
-            .iter()
-            .any(|item| item == "in position file"));
-        assert!(lines[1].details.iter().any(|item| item == "LCSC C1"));
+        assert!(lines[1].texts().contains(&"in BOM"));
+        assert!(lines[1].texts().contains(&"in position file"));
+        assert!(lines[1].texts().contains(&"LCSC C1"));
     }
 
     #[test]
@@ -152,7 +153,7 @@ mod tests {
         mark.pcbway = Some("PW1".into());
         let lines = lines("attr", &[mark]);
         assert_eq!(lines[0].status, crate::ports::TestStatus::Failed);
-        assert!(lines[0].details.iter().any(|item| item == "PCBWay PW1"));
+        assert!(lines[0].texts().contains(&"PCBWay PW1"));
     }
 
     #[test]
@@ -161,7 +162,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].status, crate::ports::TestStatus::Passed);
         assert!(!lines[0].subtest);
-        assert!(lines[0].details[0].contains("no mounting holes"));
+        assert!(lines[0].texts()[0].contains("no mounting holes"));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use super::classify::{is_connector, is_external, is_filter};
 use super::model::{pad_gap, Model, Part};
 use super::nets::{is_ground, is_power};
 use super::{finish, number_schema, object_schema};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
 #[derive(Debug, Deserialize)]
@@ -54,28 +54,35 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
                 .iter()
                 .filter(|filter| filter.reference != connector.reference)
                 .filter_map(|filter| {
-                    pad_gap(filter, connector, |left, right| {
+                    let gap = pad_gap(filter, connector, |left, right| {
                         left.net == right.net && nets.contains(left.net.as_str())
-                    })
+                    })?;
+                    Some((gap, *filter))
                 })
-                .min_by(f64::total_cmp);
+                .min_by(|left, right| left.0.total_cmp(&right.0));
             let status = if is_external(connector) {
                 TestStatus::Failed
             } else {
                 TestStatus::Warning
             };
             match nearest {
-                None => findings.push((
+                None => findings.push(about(
+                    connector,
                     status,
                     format!("{} has no EMC filter on its nets", connector.reference),
                 )),
-                Some(nearest) if nearest + 1e-6 >= settings.filter_radius_mm => findings.push((
-                    status,
-                    format!(
-                        "{} has no EMC filter within {:.0} mm; nearest filter on its nets is {nearest:.1} mm away",
-                        connector.reference, settings.filter_radius_mm
-                    ),
-                )),
+                Some((gap, filter)) if gap + 1e-6 >= settings.filter_radius_mm => findings.push(
+                    about(
+                        connector,
+                        status,
+                        format!(
+                            "{} has no EMC filter within {:.0} mm; nearest filter on its nets is {gap:.1} mm away",
+                            connector.reference, settings.filter_radius_mm
+                        ),
+                    )
+                    .other_part(&filter.reference)
+                    .measured(gap, settings.filter_radius_mm, "mm"),
+                ),
                 Some(_) => {}
             }
         }
@@ -92,16 +99,26 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             .min_ground_pins
             .max((signal as u32).div_ceil(divisor));
         if signal > 2 && (ground as u32) < needed {
-            findings.push((
-                TestStatus::Warning,
-                format!(
-                    "{} has {ground} ground pins for {signal} signal pins; want at least {needed}",
-                    connector.reference
-                ),
-            ));
+            findings.push(
+                about(
+                    connector,
+                    TestStatus::Warning,
+                    format!(
+                        "{} has {ground} ground pins for {signal} signal pins; want at least {needed}",
+                        connector.reference
+                    ),
+                )
+                .measured(ground as f64, needed.into(), "pins"),
+            );
         }
     }
     finish("io-filtering", findings)
+}
+
+fn about(connector: &Part, status: TestStatus, text: String) -> Finding {
+    Finding::new(status, text)
+        .part(&connector.reference)
+        .at(connector.center)
 }
 
 fn signal_nets(part: &Part) -> BTreeSet<&str> {
@@ -122,13 +139,8 @@ struct Pins {
 
 /// Pins of a connector, counting each pad number once.
 fn pins(part: &Part) -> Pins {
-    let mut numbers = BTreeSet::new();
     let mut pins = Pins::default();
-    for pad in &part.pads {
-        let repeated = |number: &String| !numbers.insert(number.clone());
-        if pad.number.as_ref().is_some_and(repeated) {
-            continue;
-        }
+    for pad in part.pins() {
         pins.total += 1;
         if is_ground(&pad.net) {
             pins.ground += 1;
@@ -179,7 +191,7 @@ mod tests {
         let lines = run(&board, &spec_only());
         let found = line(&lines, "io-filtering");
         assert_eq!(found.status, TestStatus::Failed, "{:?}", found.details);
-        assert_eq!(found.details, vec!["J1 has no EMC filter on its nets"]);
+        assert_eq!(found.texts(), vec!["J1 has no EMC filter on its nets"]);
     }
 
     #[test]
@@ -219,7 +231,7 @@ mod tests {
         let found = line(&lines, "io-filtering");
         assert_eq!(found.status, TestStatus::Failed);
         assert!(
-            found.details[0].contains("nearest filter on its nets is 50.0 mm away"),
+            found.texts()[0].contains("nearest filter on its nets is 50.0 mm away"),
             "{:?}",
             found.details
         );
@@ -250,7 +262,7 @@ mod tests {
         let found = line(&lines, "io-filtering");
         assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
         assert_eq!(
-            found.details,
+            found.texts(),
             vec!["J1 has 1 ground pins for 5 signal pins; want at least 2"]
         );
     }

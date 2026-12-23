@@ -40,23 +40,21 @@ pub struct FreeOptions {
 /// Places tried at most, so a fine step over a large radius cannot run on.
 const TRIES: f64 = 250_000.0;
 
-pub fn free_json(
-    board: &BoardGeometry,
-    rules: &ClearanceRules,
+/// The places of a grid around a point, the nearest first.
+pub(super) fn places_around(
     around: Point,
-    fit: &Fit,
-    options: &FreeOptions,
-) -> Result<Value, GeometryError> {
-    for (name, value) in [("radius", options.radius), ("step", options.step)] {
+    radius: f64,
+    step: f64,
+) -> Result<Vec<Point>, GeometryError> {
+    for (name, value) in [("radius", radius), ("step", step)] {
         if !value.is_finite() || value <= 0.0 {
             return Err(GeometryError::BadLength(format!("{name} {value}")));
         }
     }
-    let side = (options.radius / options.step).floor();
+    let side = (radius / step).floor();
     if (2.0 * side + 1.0).powi(2) > TRIES {
         return Err(GeometryError::BadLength(format!(
-            "step {} (too fine for a radius of {})",
-            options.step, options.radius
+            "step {step} (too fine for a radius of {radius})"
         )));
     }
     let mut points = Vec::new();
@@ -64,16 +62,26 @@ pub fn free_json(
     for row in -side..=side {
         for column in -side..=side {
             let point = Point::new(
-                around.x + column as f64 * options.step,
-                around.y + row as f64 * options.step,
+                around.x + column as f64 * step,
+                around.y + row as f64 * step,
             );
-            if distance(point, around) <= options.radius {
+            if distance(point, around) <= radius {
                 points.push(point);
             }
         }
     }
     points.sort_by(|left, right| distance(*left, around).total_cmp(&distance(*right, around)));
+    Ok(points)
+}
 
+pub fn free_json(
+    board: &BoardGeometry,
+    rules: &ClearanceRules,
+    around: Point,
+    fit: &Fit,
+    options: &FreeOptions,
+) -> Result<Value, GeometryError> {
+    let points = places_around(around, options.radius, options.step)?;
     let mut found: Vec<Point> = Vec::new();
     // Two answers closer than the thing itself would be the same answer.
     let apart;

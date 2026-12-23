@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::model::Model;
 use super::{finish, object_schema, pass};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
 /// A layer at least this full of ground or power pour is a plane.
@@ -35,7 +35,10 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     if settings.epsilon_r.is_some_and(|epsilon_r| epsilon_r <= 0.0) {
         return finish(
             NAME,
-            vec![(TestStatus::Failed, "epsilonR must be positive".into())],
+            vec![Finding::new(
+                TestStatus::Failed,
+                "epsilonR must be positive",
+            )],
         );
     }
     let layers = &model.board.copper_layers;
@@ -85,12 +88,12 @@ mod tests {
             .push(zone("+3V3", "F.Cu", Point::new(50.0, 40.0), 98.0, 78.0));
         let lines = run(&board, &spec_only());
         assert_eq!(
-            line(&lines, "cavity-resonance").details,
+            line(&lines, "cavity-resonance").texts(),
             vec!["F.Cu and B.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz"]
         );
         let lines = run_with_facts(&board, &stackup(&[1.5]), &spec_only());
         assert_eq!(
-            line(&lines, "cavity-resonance").details,
+            line(&lines, "cavity-resonance").texts(),
             vec!["F.Cu and B.Cu: f10 749.5 MHz, f01 936.9 MHz, f11 1199.8 MHz"]
         );
     }

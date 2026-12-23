@@ -75,6 +75,8 @@ pub struct ClearanceRules {
     pub min_via_diameter: f64,
     pub min_via_drill: f64,
     pub min_via_annular_width: f64,
+    /// So many bridges have to tie a pad to its pour. Zero does not count them.
+    pub min_bridges: usize,
     pub classes: Vec<NetClass>,
     pub patterns: Vec<NetPattern>,
     /// Net name to class, set on single nets rather than by a pattern.
@@ -147,18 +149,24 @@ pub fn apply_clearance(board: &mut BoardGeometry, rules: &ClearanceRules) {
     board.windows = WindowCache::default();
     let mut by_net: HashMap<Option<String>, f64> = HashMap::new();
     for shape in &mut board.shapes {
-        let distance = match &shape.clearance_class {
-            ClearanceClass::Copper { net } => *by_net
+        let distance = match (&shape.clearance_class, shape.own_clearance_mm) {
+            (ClearanceClass::Copper { .. }, Some(own)) => own.max(rules.min_clearance),
+            (ClearanceClass::Copper { net }, None) => *by_net
                 .entry(net.clone())
                 .or_insert_with(|| rules.for_net(net.as_deref())),
-            ClearanceClass::Hole => rules.min_hole_clearance,
-            ClearanceClass::Edge => rules.min_copper_edge_clearance,
-            ClearanceClass::None => 0.0,
+            (ClearanceClass::Hole, own) => {
+                let gap = rules.min_hole_clearance.max(own.unwrap_or(0.0));
+                if is_milled(shape) {
+                    gap.max(rules.min_copper_edge_clearance)
+                } else {
+                    gap
+                }
+            }
+            (ClearanceClass::Edge, _) => rules.min_copper_edge_clearance,
+            (ClearanceClass::Keepout(_) | ClearanceClass::None, _) => 0.0,
         };
         shape.clearance_mm = distance;
-        if matches!(shape.clearance_class, ClearanceClass::None)
-            || (distance.abs() < EPS && !shape.inset)
-        {
+        if distance.abs() < EPS && !shape.inset {
             shape.clearance_mm = 0.0;
             shape.inward = false;
             shape.clearance = shape.occupied.clone();
@@ -172,6 +180,14 @@ pub fn apply_clearance(board: &mut BoardGeometry, rules: &ClearanceRules) {
             shape.clearance = offset_outline(&shape.occupied, distance);
         }
     }
+}
+
+/// Whether a hole is a slot without plating. For KiCad its rim is an edge of
+/// the board.
+fn is_milled(hole: &Shape) -> bool {
+    let sides = hole.drill_length_mm.zip(hole.width);
+    hole.pad_form == Some(PadForm::NonPlated)
+        && sides.is_some_and(|(long, narrow)| long > narrow + EPS)
 }
 
 fn glob_match(pattern: &str, text: &str) -> bool {

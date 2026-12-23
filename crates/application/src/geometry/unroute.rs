@@ -1,10 +1,11 @@
 //! Tracks and vias of the board file that a draft takes away.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
-    contains, BoardGeometry, Change, GeometryError, Outline, Pick, Point, Shape, Source,
+    contains, BoardGeometry, Change, GeometryError, Hold, Locks, Outline, Pick, Point, Shape,
+    Source,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -25,6 +26,9 @@ pub struct Selection {
     pub pad: Option<String>,
     pub part: Option<String>,
     pub ids: Option<Vec<String>>,
+    /// Those that are locked too, because the user agreed.
+    #[serde(default)]
+    pub locked: bool,
 }
 
 impl Selection {
@@ -56,9 +60,9 @@ impl Selection {
 
 impl Draft {
     /// Take tracks and vias of the board file away, but for those that are
-    /// locked there or belong to something larger. Copper of the draft itself
-    /// goes with [`Self::remove`].
-    pub fn unroute(&mut self, pick: Pick) -> Result<Value, GeometryError> {
+    /// locked there, unless `locks` says so, or belong to something larger.
+    /// Copper of the draft itself goes with [`Self::remove`].
+    pub fn unroute(&mut self, pick: Pick, locks: Locks) -> Result<Value, GeometryError> {
         if let Pick::At { at, net, layer } = pick {
             if let Some(id) = self.proposed_at(at, net, layer) {
                 return Err(GeometryError::Unknown(format!(
@@ -66,22 +70,10 @@ impl Draft {
                 )));
             }
         }
-        let picked = self.base.pick(pick, &self.gone())?;
+        let picked = self.base.pick(pick, &self.gone(), locks)?;
         let copper = &self.base.copper;
-        let stays = picked.stays.iter().map(|&item| {
-            let own = &copper[item];
-            let mut entry = json!({
-                "net": self.base.copper_net(item),
-                "at": point_json(middle(own.ends)),
-                "why": own.hold.map(|hold| hold.as_str()),
-            });
-            if !self.base.is_via(item) {
-                entry["layer"] = json!(self.base.shapes[own.shapes.start].layer);
-            }
-            entry
-        });
         let mut answer = copper_json(&self.base, &picked.items);
-        answer["stays"] = stays.collect();
+        answer["stays"] = self.stays_json(&picked.stays);
         let ids = picked.items.iter().map(|&item| copper[item].id.clone());
         let ids: Vec<String> = ids.collect();
         let id = (!ids.is_empty()).then(|| self.put(Change::Unroute { ids }));
@@ -90,6 +82,35 @@ impl Draft {
         answer["added"] = json!(id.is_some());
         answer["id"] = json!(id);
         Ok(answer)
+    }
+
+    /// What cannot go, by net and reason.
+    fn stays_json(&self, stays: &BTreeSet<usize>) -> Value {
+        let mut groups: BTreeMap<_, BTreeSet<usize>> = BTreeMap::new();
+        for &item in stays {
+            let why = self.base.copper[item].hold.map(Hold::as_str);
+            let key = (self.base.copper_net(item), why);
+            groups.entry(key).or_default().insert(item);
+        }
+        let groups = groups.into_iter().map(|((net, why), items)| {
+            let own: Vec<_> = items.iter().map(|&item| &self.base.copper[item]).collect();
+            let mut entry = copper_json(&self.base, &items);
+            entry.as_object_mut().map(|entry| entry.remove("nets"));
+            entry["net"] = json!(net);
+            entry["why"] = json!(why);
+            entry["at"] = point_json(middle(own[0].ends));
+            entry["ids"] = own.iter().map(|item| item.id.as_str()).collect();
+            entry
+        });
+        groups.collect()
+    }
+
+    /// Whether some of these tracks and vias are locked in the board file, so
+    /// that taking them away was agreed to.
+    pub(crate) fn removes_locked(&self, ids: &[String]) -> bool {
+        let ids = ids.iter().map(String::as_str).collect();
+        let mut items = self.copper_of(&ids).into_iter();
+        items.any(|item| self.base.copper[item].hold == Some(Hold::Locked))
     }
 
     /// The change whose copper is at a point where the board file has none.
@@ -142,7 +163,7 @@ impl Draft {
         let ids = ids.iter().map(String::as_str).collect();
         let items = self.copper_of(&ids);
         let base = Arc::clone(&self.base);
-        let board = Arc::make_mut(&mut self.board);
+        let board = self.board_mut();
         for index in items
             .into_iter()
             .flat_map(|item| base.copper[item].shapes.clone())
@@ -207,8 +228,6 @@ fn middle([a, b]: [Point; 2]) -> Point {
 
 #[cfg(test)]
 mod tests {
-    use pcbcraft_domain::geometry::Hold;
-
     use super::super::draft::tests::{at, draft, track};
     use super::*;
 
@@ -223,7 +242,7 @@ mod tests {
             net: None,
             layer: None,
         };
-        let answer = draft.unroute(bus).unwrap();
+        let answer = draft.unroute(bus, Locks::Keep).unwrap();
         for (key, value) in [
             ("added", json!(true)),
             ("id", json!(1)),
@@ -262,7 +281,7 @@ mod tests {
         draft
             .add("SDA", &track("F.Cu", &[(-4.0, 5.0), (-4.0, 0.0)]), false)
             .unwrap();
-        draft.unroute(Pick::Part("R1")).unwrap();
+        draft.unroute(Pick::Part("R1"), Locks::Keep).unwrap();
         let net = &draft.summary(None).unwrap()["nets"][0];
         assert_eq!(net["lengthMm"], 5.0);
         assert_eq!(
@@ -271,7 +290,7 @@ mod tests {
         );
         // Only a removal: nothing is broken, and the net is open.
         let mut draft = super::super::draft::tests::draft();
-        draft.unroute(Pick::Net("SDA")).unwrap();
+        draft.unroute(Pick::Net("SDA"), Locks::Keep).unwrap();
         let summary = draft.summary(None).unwrap();
         assert_eq!(
             (&summary["ok"], &summary["changes"]),
@@ -286,13 +305,15 @@ mod tests {
     fn what_is_gone_held_or_proposed_is_not_removed() {
         let mut draft = draft();
         Arc::make_mut(&mut draft.base).copper[0].hold = Some(Hold::Locked);
-        let answer = draft.unroute(Pick::Net("SDA")).unwrap();
+        let answer = draft.unroute(Pick::Net("SDA"), Locks::Keep).unwrap();
         assert_eq!(answer["tracks"], 1);
-        assert_eq!(
-            answer["stays"],
-            json!([{"net": "SDA", "layer": "F.Cu", "at": [0.0, 0.0], "why": "locked"}])
-        );
-        let again = draft.unroute(Pick::Part("R1")).unwrap();
+        let stays = json!([{
+            "net": "SDA", "why": "locked", "tracks": 1, "vias": 0, "lengthMm": 10.0,
+            "at": [0.0, 0.0], "ids": ["bus"],
+        }]);
+        assert_eq!(answer["stays"], stays);
+        assert_eq!(draft.items_json()[0]["locked"], Value::Null);
+        let again = draft.unroute(Pick::Part("R1"), Locks::Keep).unwrap();
         assert_eq!(
             (&again["added"], &again["id"]),
             (&json!(false), &Value::Null)
@@ -305,8 +326,22 @@ mod tests {
             net: Some("GND"),
             layer: None,
         };
-        let own = draft.unroute(own).unwrap_err().to_string();
+        let own = draft.unroute(own, Locks::Keep).unwrap_err().to_string();
         assert!(own.contains("remove(2)"), "{own}");
+
+        // Consent is about the lock, not about a group.
+        let bus = ["bus".to_string()];
+        let agreed = draft.unroute(Pick::Ids(&bus), Locks::Override).unwrap();
+        assert_eq!(
+            (&agreed["tracks"], &agreed["stays"]),
+            (&json!(1), &json!([]))
+        );
+        assert_eq!(draft.items_json()[2]["locked"], true);
+        draft.undo().unwrap();
+        Arc::make_mut(&mut draft.base).copper[0].hold = Some(Hold::Grouped);
+        let grouped = draft.unroute(Pick::Ids(&bus), Locks::Override).unwrap();
+        assert_eq!(grouped["added"], false, "{grouped}");
+        assert_eq!(grouped["stays"][0]["why"], "in a group");
     }
 
     #[test]

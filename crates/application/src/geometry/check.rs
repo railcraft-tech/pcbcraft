@@ -53,6 +53,7 @@ impl Measure {
 }
 
 /// New copper with its sizes known, as pieces and maybe a hole.
+#[derive(Clone)]
 pub(super) struct Placed<'a> {
     net: Option<&'a str>,
     /// The part it belongs to, whose other shapes do not count.
@@ -63,6 +64,8 @@ pub(super) struct Placed<'a> {
     layer: Option<&'a str>,
     drill: Option<Outline>,
     clearance: f64,
+    /// Whether that is a clearance of the pad's own, not of its net.
+    is_own: bool,
     classes: Vec<String>,
 }
 
@@ -112,15 +115,32 @@ pub fn parse_point(text: &str) -> Result<Point, GeometryError> {
     Ok(Point::new(number(x)?, number(y)?))
 }
 
-fn size(what: &str, given: Option<f64>, class: Option<f64>) -> Result<f64, GeometryError> {
+/// A size that is given, or else the one of the net class.
+pub(super) fn size(
+    what: &str,
+    given: Option<f64>,
+    class: Option<f64>,
+) -> Result<f64, GeometryError> {
     let value = given.or(class).ok_or_else(|| {
-        GeometryError::BadLength(format!("{what} (not given, and not in the net class)"))
+        GeometryError::Unknown(format!(
+            "no {what} is given, and the net class of the project has none"
+        ))
     })?;
     if value.is_finite() && value > 0.0 {
         Ok(value)
     } else {
         Err(GeometryError::BadLength(format!("{what} {value}")))
     }
+}
+
+/// A via has copper around its drill.
+pub(super) fn has_ring(diameter: f64, drill: f64) -> Result<(), GeometryError> {
+    if drill < diameter {
+        return Ok(());
+    }
+    Err(GeometryError::BadLength(format!(
+        "via drill {drill} is not smaller than its diameter {diameter}"
+    )))
 }
 
 pub(super) fn place<'a>(
@@ -151,11 +171,7 @@ pub(super) fn place<'a>(
         } => {
             let diameter = size("via diameter", *diameter, rule.via_diameter)?;
             let drill = size("via drill", *drill, rule.via_drill)?;
-            if drill >= diameter {
-                return Err(GeometryError::BadLength(format!(
-                    "via drill {drill} is not smaller than its diameter {diameter}"
-                )));
-            }
+            has_ring(diameter, drill)?;
             minimum("via-diameter", diameter, rules.min_via_diameter);
             minimum("via-drill", drill, rules.min_via_drill);
             minimum(
@@ -221,12 +237,34 @@ pub(super) fn place<'a>(
         layer,
         drill,
         clearance: rule.clearance,
+        is_own: false,
         classes: rule.classes,
     };
     Ok((placed, violations, sizes))
 }
 
 impl<'a> Placed<'a> {
+    /// A track of a size that is known to be legal.
+    pub(super) fn track(
+        net: &'a str,
+        (points, layer, width): (&[Point], &'a str, f64),
+        clearance: f64,
+    ) -> Self {
+        let pieces = points.windows(2);
+        Self {
+            net: Some(net),
+            part: None,
+            copper: pieces
+                .map(|pair| stadium(pair[0], pair[1], width))
+                .collect(),
+            layer: Some(layer),
+            drill: None,
+            clearance,
+            is_own: false,
+            classes: Vec::new(),
+        }
+    }
+
     /// A pad or a hole of a part, as it lies on the board. `None` for shapes
     /// no copper rule is about.
     pub(super) fn of_part(shape: &'a Shape) -> Option<Self> {
@@ -246,6 +284,7 @@ impl<'a> Placed<'a> {
             layer: copper.then_some(shape.layer.as_str()),
             drill: (!copper).then_some(outline),
             clearance: shape.clearance_mm,
+            is_own: shape.own_clearance_mm.is_some(),
             classes: Vec::new(),
         })
     }
@@ -259,9 +298,32 @@ impl<'a> Placed<'a> {
         }
     }
 
+    /// A straight track of the same net, without resolving the net again.
+    pub(super) fn straight(&self, layer: &'a str, (from, to): (Point, Point), width: f64) -> Self {
+        Self {
+            copper: vec![stadium(from, to, width)],
+            layer: Some(layer),
+            drill: None,
+            classes: Vec::new(),
+            ..*self
+        }
+    }
+
     fn on_layer(&self, shape: &Shape) -> bool {
         self.layer
             .map_or(shape.layer.ends_with(".Cu"), |layer| layer == shape.layer)
+    }
+
+    /// Whether a rule area is about what this is.
+    fn forbidden_in(&self, area: &Shape) -> bool {
+        let ClearanceClass::Keepout(forbids) = area.clearance_class else {
+            return false;
+        };
+        match (self.part, &self.drill) {
+            (Some(_), _) => forbids.pads || forbids.parts,
+            (None, Some(_)) => forbids.vias,
+            (None, None) => forbids.tracks,
+        }
     }
 
     /// The nearest piece of copper to `outline`.
@@ -300,6 +362,16 @@ impl<'a> Placed<'a> {
         })
     }
 
+    /// The gap that KiCad wants between this and other copper. A clearance of a
+    /// pad's own holds instead of those of the nets, the larger one of two.
+    pub(super) fn clearance_to(&self, shape: &Shape) -> f64 {
+        match (self.is_own, shape.own_clearance_mm.is_some()) {
+            (false, _) => shape.gap_to(self.clearance),
+            (true, false) => self.clearance,
+            (true, true) => self.clearance.max(shape.clearance_mm),
+        }
+    }
+
     /// Every rule between this and one object. Pours of other nets forbid
     /// nothing: they are refilled around new copper.
     fn against(
@@ -329,23 +401,24 @@ impl<'a> Placed<'a> {
             {
                 if self.on_layer(shape) {
                     if let Some((gap, at)) = self.gap(&shape.occupied) {
-                        report("clearance", gap, self.clearance.max(shape.clearance_mm), at);
+                        report("clearance", gap, self.clearance_to(shape), at);
                     }
                 }
                 if let Some(drill) = &self.drill {
                     let gap = filled_separation(drill, &shape.occupied);
-                    report(
-                        "hole-clearance",
-                        gap.distance,
-                        rules.min_hole_clearance,
-                        gap.at,
-                    );
+                    // A hole without copper of its own is one of a part.
+                    let required = if self.copper.is_empty() {
+                        self.clearance
+                    } else {
+                        rules.min_hole_clearance
+                    };
+                    report("hole-clearance", gap.distance, required, gap.at);
                 }
             }
             Source::Hole => {
                 if !same {
                     if let Some((gap, at)) = self.gap(&shape.occupied) {
-                        report("hole-clearance", gap, rules.min_hole_clearance, at);
+                        report("hole-clearance", gap, shape.clearance_mm, at);
                     }
                 }
                 if let Some(drill) = &self.drill {
@@ -353,7 +426,7 @@ impl<'a> Placed<'a> {
                     report("hole-to-hole", gap.distance, rules.min_hole_to_hole, gap.at);
                 }
             }
-            Source::Keepout if shape.blocks && self.on_layer(shape) => {
+            Source::Keepout if self.forbidden_in(shape) && self.on_layer(shape) => {
                 match self.gap(&shape.occupied) {
                     Some((gap, at)) if gap <= SLACK => report("keepout", 0.0, 0.0, at),
                     _ => {}
@@ -578,7 +651,7 @@ pub(super) fn violations_json(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use pcbcraft_domain::geometry::{apply_clearance, rectangle, NetClass};
+    use pcbcraft_domain::geometry::{apply_clearance, rectangle, Forbids, NetClass, PadForm};
 
     pub(crate) fn shape(source: Source, layer: &str, net: Option<&str>, outline: Outline) -> Shape {
         Shape {
@@ -592,7 +665,14 @@ pub(super) mod tests {
             clearance_class: match source {
                 Source::Edge => ClearanceClass::Edge,
                 Source::Hole => ClearanceClass::Hole,
-                Source::Courtyard | Source::Keepout => ClearanceClass::None,
+                Source::Courtyard => ClearanceClass::None,
+                Source::Keepout => ClearanceClass::Keepout(Forbids {
+                    tracks: true,
+                    vias: true,
+                    pads: true,
+                    pours: true,
+                    parts: true,
+                }),
                 _ => ClearanceClass::Copper {
                     net: net.map(Into::into),
                 },
@@ -602,6 +682,9 @@ pub(super) mod tests {
             drill_length_mm: None,
             pad_form: None,
             text_height_mm: None,
+            relief: None,
+            own_clearance_mm: None,
+            pad_nth: 0,
             inset: source == Source::Edge,
             inward: false,
             clearance: outline.clone(),
@@ -664,6 +747,7 @@ pub(super) mod tests {
             inner_copper_mm: None,
             footprints: Vec::new(),
             copper: Vec::new(),
+            pours: Vec::new(),
             windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());
@@ -720,6 +804,87 @@ pub(super) mod tests {
         };
         let small = check_json(&board(), &rules(), "GND", &small).unwrap();
         assert_eq!(broken(&small), ["via-diameter"]);
+    }
+
+    /// Whether a track of SIG fits at a distance from one pad or hole, by the
+    /// same cases that KiCad's DRC was asked about.
+    fn fits_beside(mut object: Shape, own: Option<f64>, gap: f64) -> bool {
+        object.own_clearance_mm = own;
+        let mut board = board();
+        board.shapes.truncate(1);
+        board.shapes.push(object);
+        board.shapes.push(shape(
+            Source::Pad,
+            "F.Cu",
+            Some("SIG"),
+            rectangle(Point::new(-8.0, -8.0), 1.0, 1.0),
+        ));
+        apply_clearance(&mut board, &rules());
+        let y = 0.5 + gap + 0.125;
+        let track = Candidate::Track {
+            points: vec![Point::new(-3.0, y), Point::new(3.0, y)],
+            layer: "F.Cu".into(),
+            width: None,
+        };
+        check_json(&board, &rules(), "SIG", &track).unwrap()["ok"] == true
+    }
+
+    #[test]
+    fn a_clearance_of_the_pads_own_holds_instead_of_the_net_class() {
+        let copper = rectangle(Point::new(0.0, 0.0), 1.0, 1.0);
+        let pad = || shape(Source::Pad, "F.Cu", Some("GND"), copper.clone());
+        for (own, gap, fits) in [
+            (None, 0.205, true),
+            (None, 0.195, false),
+            (Some(0.5), 0.3, false),
+            (Some(0.5), 0.505, true),
+            (Some(0.16), 0.165, true),
+            // The minimum of the board, 0.1, holds all the same.
+            (Some(0.05), 0.09, false),
+        ] {
+            assert_eq!(fits_beside(pad(), own, gap), fits, "{own:?} {gap}");
+        }
+        // Between two of them the larger one counts.
+        let placed = |own: f64| {
+            let mut pad = pad();
+            pad.own_clearance_mm = Some(own);
+            pad.clearance_mm = own;
+            pad
+        };
+        let (small, large) = (placed(0.16), placed(0.18));
+        let gap = |one: &Shape, other: &Shape| Placed::of_part(one).unwrap().clearance_to(other);
+        assert_eq!(gap(&small, &large), 0.18);
+        assert_eq!(gap(&large, &small), 0.18);
+        let mut plain = pad();
+        plain.clearance_mm = 0.2;
+        assert_eq!(gap(&small, &plain), 0.16);
+    }
+
+    #[test]
+    fn a_hole_can_ask_for_more_and_a_slot_is_an_edge() {
+        let hole = |long: f64, form| {
+            let outline = stadium(Point::new(-long, 0.0), Point::new(long, 0.0), 1.0);
+            let mut hole = shape(Source::Hole, "drill", None, outline);
+            hole.pad_form = Some(form);
+            hole.width = Some(1.0);
+            hole.drill_length_mm = Some(1.0 + 2.0 * long);
+            hole
+        };
+        let bare = PadForm::NonPlated;
+        for (object, own, gap, fits) in [
+            (hole(0.0, bare), None, 0.3, true),
+            (hole(0.0, bare), None, 0.2, false),
+            (hole(0.0, bare), Some(0.5), 0.3, false),
+            // Less than the minimum of the board changes nothing.
+            (hole(0.0, bare), Some(0.16), 0.2, false),
+            // A slot without plating is milled: 0.5 as for the board edge.
+            (hole(0.5, bare), None, 0.3, false),
+            (hole(0.5, bare), None, 0.52, true),
+            (hole(0.5, PadForm::Through), None, 0.3, true),
+        ] {
+            let case = format!("{:?} {own:?} {gap}", object.drill_length_mm);
+            assert_eq!(fits_beside(object, own, gap), fits, "{case}");
+        }
     }
 
     #[test]

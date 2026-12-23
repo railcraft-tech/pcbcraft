@@ -4,10 +4,12 @@ use std::collections::HashMap;
 
 use anyhow::{bail, Result};
 use pcbcraft_domain::geometry::{
-    rectangle, round_rect, stadium, ClearanceClass, Outline, PadAt, PadForm, Point, Shape, Source,
+    offset_outline, rectangle, round_rect, stadium, ClearanceClass, Outline, PadAt, PadForm,
+    PadLink, Point, Relief, Shape, Source,
 };
 
 use super::outline::{dist, rotate_outline, translate_outline, Place};
+use super::zones::pad_link;
 use super::{listed_copper, make_shape, net_of};
 use crate::net::{atom_at, children, head, SExpr};
 use crate::sexp_util::{
@@ -80,12 +82,12 @@ pub(super) fn pad_shapes(
     nets: &HashMap<String, String>,
     reference: &Option<String>,
     footprint_name: &str,
-    board_mask_expansion: f64,
+    (board_mask_expansion, footprint_link): (f64, Option<PadLink>),
 ) -> Result<Vec<Shape>> {
     let number = atom_at(expr, 1).unwrap_or("").to_string();
     let form = pad_form(atom_at(expr, 2).unwrap_or(""));
-    let (pad_at, pad_rot) = at_pair(child(expr, "at")).unwrap_or((Point::new(0.0, 0.0), 0.0));
-    let pad_rot = -(pad_rot - place.rot);
+    let (pad_at, pad_turn) = at_pair(child(expr, "at")).unwrap_or((Point::new(0.0, 0.0), 0.0));
+    let pad_rot = -(pad_turn - place.rot);
     let who = format!(
         "pad {number} of {} (footprint \"{footprint_name}\")",
         reference.as_deref().unwrap_or("an unnamed footprint")
@@ -98,6 +100,18 @@ pub(super) fn pad_shapes(
         layers.clear();
     }
     let expansion = child_number(expr, "solder_mask_margin").unwrap_or(board_mask_expansion);
+    let relief = Relief {
+        turn: pad_turn,
+        // KiCad writes the angle only when it is not the usual one.
+        first: match atom_at(expr, 3) {
+            Some("custom") => None,
+            Some("circle") => Some(child_number(expr, "thermal_bridge_angle").unwrap_or(45.0)),
+            _ => Some(child_number(expr, "thermal_bridge_angle").unwrap_or(90.0)),
+        },
+        link: pad_link(expr).or(footprint_link),
+        gap_mm: child_number(expr, "thermal_gap"),
+        bridge_mm: child_number(expr, "thermal_bridge_width"),
+    };
     for placed in copper_outlines {
         for layer in &layers {
             let mut shape = make_shape(
@@ -114,6 +128,7 @@ pub(super) fn pad_shapes(
             );
             shape.pad_form = form;
             shape.mask_expansion_mm = expansion;
+            shape.relief = Some(relief);
             shapes.push(shape);
         }
     }
@@ -200,8 +215,12 @@ fn custom_primitives(expr: &SExpr) -> Result<Vec<Outline>> {
     };
     let mut outlines = Vec::new();
     for item in children(primitives).iter().skip(1) {
+        // The line around a shape is copper too.
+        let rim = stroke_width(item).unwrap_or(0.0) / 2.0;
         match head(item) {
-            Some("gr_poly") => outlines.extend(pts_outline(item)),
+            Some("gr_poly") => {
+                outlines.extend(pts_outline(item).map(|shape| offset_outline(&shape, rim)));
+            }
             Some("gr_line") => {
                 if let (Some(start), Some(end)) = (xy_child(item, "start"), xy_child(item, "end")) {
                     let width = stroke_width(item).unwrap_or(0.0);
@@ -215,7 +234,7 @@ fn custom_primitives(expr: &SExpr) -> Result<Vec<Outline>> {
                 {
                     outlines.push(Outline::Circle {
                         center,
-                        radius: dist(center, end),
+                        radius: dist(center, end) + rim,
                     });
                 }
             }

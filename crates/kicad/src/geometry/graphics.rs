@@ -5,6 +5,7 @@ use pcbcraft_domain::geometry::{
     offset_outline, polygon, rectangle, rotate_point, stadium, ClearanceClass, Outline, Point,
     Shape, Source,
 };
+use pcbcraft_domain::schematic::{mm, units, Align, Style};
 
 use super::edges::{chain_segments, loop_outline, stroke, EdgeSeg};
 use super::make_shape;
@@ -352,7 +353,7 @@ pub(super) fn silk_property(
         return;
     }
     let text = atom_at(expr, 2).unwrap_or("");
-    let (sx, sy) = font_size(expr);
+    let (height, _) = font_size(expr);
     let mut shape = make_shape(
         Source::Graphic,
         layer.to_string(),
@@ -365,18 +366,52 @@ pub(super) fn silk_property(
         false,
         placed_text_box(expr, place, text),
     );
-    shape.text_height_mm = Some(sy.max(sx));
+    shape.text_height_mm = Some(height);
     shapes.push(shape);
 }
 
-/// The text's box on the board. The angle in `(at x y angle)` is absolute,
-/// footprint rotation included, so only the position goes through `place`.
+/// The box around the letters of a text on the board. The angle in
+/// `(at x y angle)` is absolute, footprint rotation included, so only the
+/// position goes through `place`.
 fn placed_text_box(expr: &SExpr, place: Place, text: &str) -> Outline {
     let (at, angle) = at_pair(child(expr, "at")).unwrap_or((Point::new(0.0, 0.0), 0.0));
-    let (sx, sy) = font_size(expr);
-    let box_width = (text.chars().count().max(1) as f64) * sx * 0.6;
-    let local = rectangle(Point::new(0.0, 0.0), box_width, sy.max(0.1));
-    translate_outline(rotate_outline(local, -angle), place.map_point(at))
+    let (height, width) = font_size(expr);
+    let justify = child(expr, "effects").and_then(|effects| child(effects, "justify"));
+    let is = |word: &str| {
+        let words = justify.map(children).unwrap_or_default().iter();
+        words
+            .skip(1)
+            .any(|own| matches!(own, SExpr::Atom(own) if own == word))
+    };
+    let align = |start: &str, end: &str| match (is(start), is(end)) {
+        (true, _) => Align::Start,
+        (_, true) => Align::End,
+        _ => Align::Centre,
+    };
+    let style = Style {
+        size: units(height),
+        ..Style::aligned(align("left", "right"), align("top", "bottom"))
+    };
+    let ink = style.ink(text);
+    // Around the anchor when the text is centred on it: KiCad turns a text that
+    // would stand on its head by 180 degrees.
+    let sides = |least: i64, most: i64, align: Align| match align {
+        Align::Centre => (-most.max(-least), most.max(-least)),
+        _ => (least, most),
+    };
+    let (left, right) = sides(ink.min.x, ink.max.x, style.across);
+    let (top, bottom) = sides(ink.min.y, ink.max.y, style.down);
+    // The measure is for letters as wide as high, with a pen of an eighth.
+    let across = width / height * if is("mirror") { -1.0 } else { 1.0 };
+    let pen = font_thickness(expr).map_or(0.0, |pen| (pen - mm(style.pen())).max(0.0));
+    let middle = Point::new(mm(left + right) / 2.0 * across, mm(top + bottom) / 2.0);
+    let local = rectangle(
+        middle,
+        mm(right - left) * across.abs() + pen,
+        mm(bottom - top) + pen,
+    );
+    let turned = rotate_outline(local, -angle);
+    translate_outline(turned, place.map_point(at))
 }
 
 /// KiCad 8 writes `(hide yes)`; older files put a bare `hide` on the text or in
@@ -401,6 +436,7 @@ fn font_thickness(expr: &SExpr) -> Option<f64> {
     child_number(font, "thickness")
 }
 
+/// How high and how wide the letters are.
 fn font_size(expr: &SExpr) -> (f64, f64) {
     let size = child(expr, "effects")
         .and_then(|effects| child(effects, "font"))
@@ -408,8 +444,6 @@ fn font_size(expr: &SExpr) -> (f64, f64) {
     let Some(size) = size else {
         return (1.0, 1.0);
     };
-    (
-        number_at(size, 1).unwrap_or(1.0),
-        number_at(size, 2).unwrap_or(1.0),
-    )
+    let at = |index: usize| number_at(size, index).filter(|size| *size > 0.0);
+    (at(1).unwrap_or(1.0), at(2).unwrap_or(1.0))
 }

@@ -5,38 +5,36 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{bail, Result};
+use pcbcraft_domain::geometry::Change;
 use pcbcraft_domain::validate::{Severity, Violation, ViolationItem};
 use serde_json::{json, Value};
 
-use super::draft::{Draft, DraftItem};
+use super::draft::{point_json, Draft, DraftItem};
 use super::dump::round_mm;
+use super::pours::{pieces_json, saved_pieces};
 use crate::ports::{DraftChecker, DraftFindings};
 
 /// KiCad's findings about the draft that the board alone does not have.
 /// `before` is what it says about the board, when that is known already; it is
 /// returned for the next draft of the same board.
 ///
-/// KiCad does not see everything: copper laid across another net takes over
+/// KiCad does not see everything: copper laid across another net can take over
 /// its net when the board is loaded, and a part wholly off the board breaks no
-/// rule of its own. So `ok` needs the rules pcbcraft checks as well.
+/// rule of its own. So `ok` needs the rules pcbcraft checks as well, and every
+/// new track and via with the net it was given. It is for `apply` too, so no
+/// part may be stuck.
 pub fn verify(
     checker: &dyn DraftChecker,
     board: &Path,
     draft: &Draft,
-    before: Option<&[Violation]>,
-) -> Result<(Vec<Violation>, Value)> {
+    before: Option<&DraftFindings>,
+) -> Result<(DraftFindings, Value)> {
     let items: Vec<&DraftItem> = draft.items();
     if items.is_empty() {
         bail!("the draft has no changes to check");
     }
     let (before, after) = match before {
-        Some(before) => (
-            Ok(DraftFindings {
-                violations: before.to_vec(),
-                ..DraftFindings::default()
-            }),
-            checker.drc_with(board, &items),
-        ),
+        Some(before) => (Ok(before.clone()), checker.drc_with(board, &items)),
         // Two runs of several seconds each, on two copies.
         None => std::thread::scope(|scope| {
             let plain = scope.spawn(|| checker.drc_with(board, &[]));
@@ -47,12 +45,50 @@ pub fn verify(
             (before, after)
         }),
     };
-    let before = before?.violations;
-    let mut answer = difference(&before, &after?);
+    let (before, after) = (before?, after?);
+    let mut answer = difference(&before.violations, &after);
     let kept = draft.summary(None)?["ok"] == true;
+    let changed = changed_nets(&items, &after);
     answer["keepsRules"] = json!(kept);
-    answer["ok"] = json!(kept && answer["ok"] == true);
+    let stuck = draft.stuck_json();
+    answer["ok"] = json!(kept && changed.is_empty() && stuck.is_empty() && answer["ok"] == true);
+    answer["stuck"] = json!(stuck);
+    answer["netChanged"] = json!(changed);
+    if let (Some(old), Some(new)) = (&before.loaded, &after.loaded) {
+        answer["pours"] = json!(pieces_json(&saved_pieces(new), &saved_pieces(old)));
+    }
     Ok((before, answer))
+}
+
+/// New tracks and vias that KiCad has on another net than the draft.
+fn changed_nets(items: &[&DraftItem], after: &DraftFindings) -> Vec<Value> {
+    let Some(board) = &after.loaded else {
+        return Vec::new();
+    };
+    let mut changed: Vec<Value> = Vec::new();
+    for (index, copper) in board.copper.iter().enumerate() {
+        let Some(id) = after.changes.get(&copper.id) else {
+            continue;
+        };
+        let change = items.iter().find(|item| item.id == *id);
+        let (kind, net) = match change.map(|item| &item.change) {
+            Some(Change::Track { net, .. }) => ("track", net),
+            Some(Change::Via { net, .. }) => ("via", net),
+            _ => continue,
+        };
+        let now = board.copper_net(index).unwrap_or_default();
+        // One entry for a track of several pieces.
+        if now != net && !changed.iter().any(|known| known["change"] == *id) {
+            changed.push(json!({
+                "change": id,
+                "kind": kind,
+                "at": point_json(copper.ends[0]),
+                "net": net,
+                "became": now,
+            }));
+        }
+    }
+    changed
 }
 
 /// What the DRC says after a change and did not say before. `ok` when there is
@@ -61,6 +97,7 @@ pub(crate) fn difference(before: &[Violation], after: &DraftFindings) -> Value {
     let DraftFindings {
         violations: after,
         changes,
+        ..
     } = after;
     let listed = |all: &[Violation]| -> Vec<Value> {
         all.iter().map(|one| violation_json(one, changes)).collect()
@@ -261,6 +298,7 @@ mod tests {
         let changed = |violations: &[Violation]| DraftFindings {
             violations: violations.to_vec(),
             changes: [(own.to_string(), 7)].into(),
+            loaded: None,
         };
         let answer = difference(&before, &changed(&after));
         assert_eq!(answer["ok"], false);
@@ -296,6 +334,50 @@ mod tests {
         );
     }
 
+    /// KiCad that moves everything new to another net and does not say so.
+    struct Renames;
+
+    impl DraftChecker for Renames {
+        fn drc_with(&self, _: &Path, items: &[&DraftItem]) -> Result<DraftFindings> {
+            use super::super::draft::tests::draft;
+            let mut loaded = draft().as_board().as_ref().clone();
+            let mut changes = BTreeMap::new();
+            // The two tracks of the file stand for what was added.
+            for (item, copper) in items.iter().zip(&mut loaded.copper) {
+                copper.id = format!("new-{}", item.id);
+                changes.insert(copper.id.clone(), item.id);
+            }
+            Ok(DraftFindings {
+                changes,
+                loaded: Some(loaded),
+                ..DraftFindings::default()
+            })
+        }
+    }
+
+    #[test]
+    fn copper_that_kicad_gave_another_net_is_an_error() {
+        use super::super::draft::tests::{draft, track};
+        let changed = |net| {
+            let mut draft = draft();
+            let points = [(-8.0, -4.0), (8.0, -4.0)];
+            draft.add(net, &track("F.Cu", &points), false).unwrap();
+            verify(&Renames, Path::new("b"), &draft, None).unwrap().1
+        };
+        let answer = changed("GND");
+        assert_eq!(answer["ok"], false, "{answer}");
+        let entry = &answer["netChanged"][0];
+        assert_eq!(
+            (&entry["change"], &entry["net"], &entry["became"]),
+            (&json!(1), &json!("GND"), &json!("SDA"))
+        );
+        let same = changed("SDA");
+        assert_eq!(
+            (&same["ok"], &same["netChanged"]),
+            (&json!(true), &json!([]))
+        );
+    }
+
     /// KiCad that finds nothing, as with a track laid across another net.
     struct Silent;
 
@@ -303,6 +385,34 @@ mod tests {
         fn drc_with(&self, _: &Path, _: &[&DraftItem]) -> Result<DraftFindings> {
             Ok(DraftFindings::default())
         }
+    }
+
+    #[test]
+    fn a_part_that_kicads_api_cannot_move_is_named_before_apply() {
+        use super::super::draft::tests::{at, draft};
+        use super::super::MoveTo;
+        use pcbcraft_domain::geometry::Snag;
+        let mut board = (**draft().board()).clone();
+        board.footprints[0].snags = vec![Snag::TextBox];
+        board.footprints[1].snags = vec![Snag::Group];
+        let empty = Draft::new(board.into(), std::sync::Arc::clone(&draft().rules));
+        let stuck = |reference: &str, rotation: f64| {
+            let mut draft = empty.clone();
+            let to = MoveTo::at(at(-5.0, -5.0)).rotated(rotation);
+            let moved = draft.move_part(reference, to, false).unwrap();
+            assert_eq!(moved["added"], true, "it keeps the rules: {moved}");
+            let answer = verify(&Silent, Path::new("b"), &draft, None).unwrap().1;
+            let summary = draft.summary(None).unwrap();
+            assert_eq!(summary["parts"][0]["stuck"], moved["stuck"]);
+            assert_eq!(answer["keepsRules"], true, "{answer}");
+            assert_eq!(answer["ok"], moved["stuck"].is_null(), "{answer}");
+            (moved["stuck"].clone(), answer["stuck"].clone())
+        };
+        let group = json!(Snag::Group.as_str());
+        let entry = json!([{"change": 1, "ref": "R2", "why": group}]);
+        assert_eq!(stuck("R2", 0.0), (group, entry));
+        assert_eq!(stuck("R1", 90.0), (Value::Null, json!([])));
+        assert_eq!(stuck("R1", 45.0).0, json!(Snag::TextBox.as_str()));
     }
 
     #[test]

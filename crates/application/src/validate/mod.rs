@@ -9,6 +9,7 @@ mod erc;
 mod init;
 mod jlcpcb_dfm;
 mod net_names;
+mod report;
 mod routing_angles;
 mod scheduler;
 mod skip;
@@ -21,7 +22,9 @@ pub use drc::DrcValidator;
 pub use erc::ErcValidator;
 pub use init::{relative_path, write_one, write_scaffold};
 pub use jlcpcb_dfm::{evaluate, JLCPCBDFM};
+pub use report::RunReport;
 pub use scheduler::{
-    known_types, order, run_tests, run_tests_skipping, LoadedTest, ScheduleFailure, TestContext,
+    known_types, order, run_tests, run_tests_skipping, LoadedTest, RunTotals, ScheduleFailure,
+    TestContext,
 };
 pub use validator::{find as find_validator, ValidatorInterface};

@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::Args;
 use pcbcraft_application::geometry::Draft;
@@ -124,6 +124,11 @@ pub struct ResolveArgs {
     #[arg(long, value_parser = named::<Document>(&DOCUMENTS), default_value = "board")]
     #[serde(default)]
     document: Document,
+    /// Save with it, or without it when none waits, what a person edited in
+    /// the board and did not save. Only when they agreed.
+    #[arg(long)]
+    #[serde(default)]
+    edits: bool,
     /// The .kicad_pcb file, when it is not next to the project file.
     #[arg(long)]
     #[serde(default)]
@@ -211,6 +216,10 @@ pub fn resolve(cwd: &Path, args: &ResolveArgs) -> Outcome {
     Outcome::from_result((|| {
         let input = args.input.as_deref();
         if args.document == Document::Schematic {
+            ensure!(
+                !args.edits,
+                "edits is for the board. Save the schematic in KiCad"
+            );
             let project = resolve_in(cwd, input, None, args.board.as_deref())?;
             let main = project.schematic.context("the project has no schematic")?;
             require_file(&main, "schematic")?;
@@ -220,7 +229,9 @@ pub fn resolve(cwd: &Path, args: &ResolveArgs) -> Outcome {
         let project = resolve_in(cwd, input, None, args.board.as_deref())?;
         let board = project.board.context("the project has no board")?;
         let board = existing_board(&board)?;
-        Outcome::json(at_desk(&board, |desk| live::resolve(desk, args.decision))?)
+        Outcome::json(at_desk(&board, |desk| {
+            live::resolve(desk, args.decision, args.edits)
+        })?)
     })())
 }
 

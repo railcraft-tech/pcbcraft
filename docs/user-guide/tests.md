@@ -22,6 +22,51 @@ pcbcraft tests single-run ResistorPower <<'EOF'
 EOF
 ```
 
+## The findings as data
+
+`--format json`, on `tests run` and `tests single-run`, prints the same run as data. The text cuts a long list of findings, the data has all of them. The exit codes are the same.
+
+```json
+{
+  "ok": false,
+  "summary": { "tests": 15, "failed": 1, "warnings": 0, "skipped": 1 },
+  "tests": [
+    { "test": "EMCValidator", "subtest": "return-path", "file": "emc", "status": "failed" }
+  ],
+  "findings": [
+    {
+      "test": "EMCValidator",
+      "subtest": "return-path",
+      "file": "emc",
+      "severity": "error",
+      "message": "SPI_CLK via at 40.00,40.00 has no ground via within 1.0 mm; the nearest is 2.35 mm away",
+      "net": "SPI_CLK",
+      "at": [40.0, 40.0],
+      "value": 2.35,
+      "limit": 1.0,
+      "unit": "mm"
+    }
+  ]
+}
+```
+
+`ok` is false when a test failed; warnings do not change it. `tests` has one entry per printed line. Its `status` is `passed`, `failed`, `warning`, or `skipped`, and `notes` holds what the test says besides its findings. `subtest` is the name `tests.skipped` takes; a line about the whole file has none. `file` is the test file, or the type for a single run.
+
+Every finding has `test`, `file`, `severity` (`error` or `warning`), and `message`. The rest is there when the test knows it:
+
+| Key | Meaning |
+| --- | --- |
+| `net`, `otherNet` | the net, and the second one when the finding is about two |
+| `ref`, `pad`, `otherRef` | the part, its pad, and the second part |
+| `sameSide` | whether the two parts are on the same side of the board |
+| `layer` | the copper layer; several are separated by commas |
+| `at` | the place, `[x, y]` in millimetres; on the sheet for ERC |
+| `value`, `limit`, `unit` | what was measured, what it is measured against, and the unit of both. A distance to something that does not exist has no `value` |
+
+`EMCValidator` fills most of them. `JLCPCBDFM` has the values and writes the places in `message`. `RoutingAngles`, `ERCValidator`, and `DRCValidator` give the place. With `--baseline`, `findings` has only the new ones, and `baseline` counts `new`, `known`, and `gone`.
+
+In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` returns.
+
 ## Create
 
 `pcbcraft tests init defaults` writes `erc-test.json`, `drc-test.json`, and `availability-test.json` when they are missing. The availability file sets `defaultMinimum` to 10. Omitting that field later means 100. One `.kicad_pro` in the current directory is written into `spec.project` as a path relative to the JSON file. Zero or several projects leave `project.kicad_pro` for you to set. It also writes `tests.groups` in `pcbcraft.yaml`, creating the file when it is missing and keeping `skipped` when it is already there. `supplier` lists `availability-test`. `quick` is created empty.
@@ -90,6 +135,6 @@ pcbcraft tests run --save-baseline baseline.json
 pcbcraft tests run --baseline baseline.json
 ```
 
-The second run prints only findings that are not in the file, and ends with `Baseline: 2 new, 345 known, 1 gone`. Known failures do not fail the run: its exit code is 1 only when something new fails. All findings are compared, also those past the 25 a line prints. A finding is known by its text, so one whose position or measured value changed counts as new.
+The second run prints only findings that are not in the file, and ends with `Baseline: 2 new, 345 known, 1 gone`. Known failures do not fail the run: its exit code is 1 only when something new fails. All findings are compared, also those the text leaves out. A finding is known by its text, so one whose position or measured value changed counts as new.
 
 Both options work together: compare with the old file, then replace it. A baseline keeps the entries of test types that did not run. `tests single-run` takes both options too, and so do the MCP tools, as `baseline` and `save_baseline`.

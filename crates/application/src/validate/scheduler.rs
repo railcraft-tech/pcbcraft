@@ -146,7 +146,7 @@ pub fn run_tests_skipping(
         let validator = super::validator::find(&group).expect("schema checked");
         // Most validators do their work in `run` and hand back finished
         // lines, so that time is counted on the first line of the file.
-        let mut jobs: Vec<(super::validator::Job, Duration)> = Vec::new();
+        let mut jobs: Vec<(super::validator::Job, &str, Duration)> = Vec::new();
         for test in &tests[index..end] {
             let prepared = Instant::now();
             let batch = match validator.run(&test.name, &test.spec, ctx) {
@@ -155,20 +155,20 @@ pub fn run_tests_skipping(
             };
             let mut spent = prepared.elapsed();
             for job in batch {
-                jobs.push((job, std::mem::take(&mut spent)));
+                jobs.push((job, &test.name, std::mem::take(&mut spent)));
             }
         }
         printer.suite(&SuiteHeader {
             name: group.clone(),
             count: jobs.len(),
         });
-        for (job, prepared) in jobs {
+        for (job, file, prepared) in jobs {
             let label = job.label.clone();
             let subtest = job.subtest;
             if skips.would_match(&group, &label, subtest) {
                 skips.mark(&group, &label, subtest);
                 record(
-                    skipped_line(&group, &label, subtest),
+                    skipped_line(&group, file, &label, subtest),
                     printer,
                     &mut totals,
                     &mut skips,
@@ -184,7 +184,7 @@ pub fn run_tests_skipping(
                     comparison.apply(&group, &mut line);
                 }
             }
-            let mut item = finished_line(&group, line);
+            let mut item = finished_line(&group, file, line);
             item.line.duration = prepared + started.elapsed();
             record(item, printer, &mut totals, &mut skips);
         }
@@ -207,6 +207,8 @@ fn record(
         item.line.name = stable_label(&item.line.name, item.line.subtest);
         item.line.status = TestStatus::Skipped;
         item.line.details.clear();
+        item.line.notes.clear();
+        item.line.findings.clear();
         item.failed = false;
         item.assertions = 0;
     }
@@ -246,36 +248,42 @@ fn failed_line(name: &str, subtest: bool, detail: String) -> super::validator::L
         name: name.to_string(),
         subtest,
         status: TestStatus::Failed,
-        details: vec![detail],
+        details: vec![detail.into()],
         ..super::validator::Line::default()
     }
 }
 
-fn finished_line(group: &str, line: super::validator::Line) -> FinishedTest {
+fn finished_line(group: &str, file: &str, line: super::validator::Line) -> FinishedTest {
     let failed = line.status == TestStatus::Failed;
     FinishedTest {
         line: TestLine {
             group: group.to_string(),
+            file: file.to_string(),
             details: line.printed(),
             name: line.name,
             subtest: line.subtest,
             status: line.status,
             duration: Duration::ZERO,
+            notes: line.notes,
+            findings: line.details,
         },
         assertions: line.assertions,
         failed,
     }
 }
 
-fn skipped_line(group: &str, name: &str, subtest: bool) -> FinishedTest {
+fn skipped_line(group: &str, file: &str, name: &str, subtest: bool) -> FinishedTest {
     FinishedTest {
         line: TestLine {
             group: group.to_string(),
+            file: file.to_string(),
             name: name.to_string(),
             subtest,
             status: TestStatus::Skipped,
             duration: Duration::ZERO,
             details: Vec::new(),
+            notes: Vec::new(),
+            findings: Vec::new(),
         },
         assertions: 0,
         failed: false,
@@ -311,7 +319,9 @@ impl Default for RunTotals {
 
 #[cfg(test)]
 mod tests {
+    use super::super::validator::Line;
     use super::*;
+    use crate::ports::Finding;
     use pcbcraft_domain::drawing::Side;
     use pcbcraft_domain::net::NetGraph;
     use pcbcraft_domain::parts::{PartRecord, Supplier};
@@ -334,6 +344,7 @@ mod tests {
                     inner_copper_mm: None,
                     footprints: Vec::new(),
                     copper: Vec::new(),
+                    pours: Vec::new(),
                     windows: Default::default(),
                 },
             ))
@@ -459,6 +470,18 @@ mod tests {
         fn test_line(&mut self, _: &TestLine) {}
         fn separator(&mut self) {}
         fn summary(&mut self, _: &crate::ports::RunSummary) {}
+    }
+
+    #[test]
+    fn a_finding_past_the_printed_ones_is_still_in_the_data() {
+        let findings = (0..5)
+            .map(|index| Finding::new(TestStatus::Warning, format!("via {index}")))
+            .collect();
+        let line = Line::from_findings("return-path", findings, 2);
+        let done = finished_line("EMCValidator", "emc", line).line;
+        assert_eq!(done.details, ["via 0", "via 1", "3 more"]);
+        assert_eq!(done.findings.len(), 5);
+        assert_eq!(done.file, "emc");
     }
 
     #[test]

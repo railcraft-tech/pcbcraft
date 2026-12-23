@@ -4,24 +4,28 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{bail, Context, Result};
 use pcbcraft_application::geometry::DraftItem;
-use pcbcraft_application::ports::{DraftChecker, DraftFindings, SavedBoard};
+use pcbcraft_application::ports::{DraftChecker, DraftFindings};
 use pcbcraft_domain::geometry::{footprint_motion, Change, Placement, Point};
 
-use crate::fabrication::KiCad;
+use crate::fabrication::{KiCad, Zones};
 use crate::form::{Edits, Form};
+use crate::geometry::parse_board;
 use crate::layout::quoted;
 use crate::net::{atom_at, parse_sexp};
+use crate::turn_over::{copper_layers, Turn};
 
 impl DraftChecker for KiCad {
     fn drc_with(&self, board: &Path, items: &[&DraftItem]) -> Result<DraftFindings> {
         let text =
             std::fs::read_to_string(board).with_context(|| format!("read {}", board.display()))?;
         let (text, changes) = board_with(&text, items)?;
+        let (violations, loaded) = self.drc_of_copy(board, &text, Zones::RefillAndSave)?;
         Ok(DraftFindings {
-            violations: self.drc(board, &text, true)?,
+            violations,
             changes,
+            loaded: Some(parse_board(&loaded).context("read the board that KiCad saved")?),
         })
     }
 }
@@ -63,7 +67,7 @@ fn board_with(text: &str, items: &[&DraftItem]) -> Result<(String, BTreeMap<Stri
                 let (Some((_, form)), None) = (named.next(), named.next()) else {
                     bail!("the board file does not have exactly one footprint '{reference}'");
                 };
-                move_footprint(text, *form, *to, &mut edits)
+                move_footprint(text, root, *form, *to, &mut edits)
                     .with_context(|| format!("move {reference}"))?;
                 changes.extend(uuids(form.text(text)).map(|uuid| (uuid, item.id)));
             }
@@ -141,7 +145,9 @@ fn copper(id: u32, change: &Change, nets: &HashMap<String, String>, out: &mut St
             diameter,
             drill,
         } => out.push_str(&format!(
-            "\t(via (at {} {}) (size {}) (drill {}) (layers \"F.Cu\" \"B.Cu\") (net {}) (uuid \"{}\"))\n",
+            // While it loads a board, KiCad gives a via that is not free the
+            // net of what it touches, and then finds no short.
+            "\t(via (at {} {}) (size {}) (drill {}) (layers \"F.Cu\" \"B.Cu\") (free yes) (net {}) (uuid \"{}\"))\n",
             mm(at.x),
             mm(at.y),
             mm(*diameter),
@@ -156,17 +162,18 @@ fn copper(id: u32, change: &Change, nets: &HashMap<String, String>, out: &mut St
 /// Pads and texts of a footprint keep places relative to it, but their angles
 /// are those on the board. Before KiCad 11 zones in it are in board coordinates
 /// altogether.
-fn move_footprint(text: &str, footprint: Form, to: Placement, edits: &mut Edits) -> Result<()> {
+fn move_footprint(
+    text: &str,
+    root: Form,
+    footprint: Form,
+    to: Placement,
+    edits: &mut Edits,
+) -> Result<()> {
     let children = footprint.children(text);
     let mut words = children.iter().filter(|form| form.head(text) == "layer");
     let back = words
         .next()
         .is_some_and(|form| form.text(text).contains("B.Cu"));
-    ensure!(
-        back == to.back,
-        "only KiCad itself turns a part to the other side, so this draft is checked when it is \
-         applied"
-    );
     let mut places = children.iter();
     let place = places.find(|form| matches!(form.head(text), "at" | "transform"));
     let place = *place.context("a footprint has no position")?;
@@ -198,6 +205,24 @@ fn move_footprint(text: &str, footprint: Form, to: Placement, edits: &mut Edits)
     );
     let turn = to.rotation - from.rotation;
     let motion = footprint_motion(from, to);
+    if back != to.back {
+        let turn = Turn {
+            copper_layers: &copper_layers(text, root)?,
+            from: from.rotation,
+            to: to.rotation,
+        };
+        for child in &children {
+            match child.head(text) {
+                "at" | "transform" => {}
+                "zone" if !is_relative => {
+                    zone_points(text, *child, &motion, edits);
+                    turn.layers_within(text, *child, edits);
+                }
+                _ => turn.child(text, *child, edits)?,
+            }
+        }
+        return Ok(());
+    }
     for child in &children {
         match child.head(text) {
             "pad" | "property" | "fp_text" if turn != 0.0 => {
@@ -248,7 +273,7 @@ fn reference_of(text: &str, footprint: Form) -> Result<Option<String>> {
 }
 
 /// KiCad keeps nanometres.
-fn mm(value: f64) -> String {
+pub(crate) fn mm(value: f64) -> String {
     let text = format!("{value:.6}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text == "-0" { "0" } else { text }.to_string()
@@ -257,10 +282,9 @@ fn mm(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::parse_board;
     use pcbcraft_application::geometry::{Candidate, Draft, MoveTo};
     use pcbcraft_domain::geometry::{
-        apply_clearance, outline_window, ClearanceRules, NetClass, Pick,
+        apply_clearance, outline_window, ClearanceRules, Locks, NetClass, Pick,
     };
     use std::sync::Arc;
 
@@ -297,10 +321,76 @@ mod tests {
         Draft::new(Arc::new(board), Arc::new(rules))
     }
 
+    /// A track is measured when it is made, and again, with a wider view, in
+    /// the summary. Places are taken at the height of the corners of the pads.
+    #[test]
+    fn a_new_track_and_the_summary_agree() {
+        let mut dice = 0x9e37_79b9_u64;
+        let mut next = |below: u64| {
+            dice ^= dice << 13;
+            dice ^= dice >> 7;
+            dice ^= dice << 17;
+            (dice % below) as f64
+        };
+        let turns = [0.0, 90.0, 180.0, 270.0, 45.0, 33.0];
+        let mut pads = String::new();
+        let mut heights = Vec::new();
+        for index in 0..24 {
+            let (x, y) = (f64::from(index % 6) * 3.0 + 2.0, f64::from(index / 6) * 2.3);
+            let (width, height, turn) = (1.15, 1.8, turns[index as usize % 6]);
+            let ratio = [0.217391, 0.25, 0.5][next(3) as usize];
+            pads.push_str(&format!(
+                r#"(footprint "C" (layer "F.Cu") (at {x} {y} {turn})
+                    (property "Reference" "C{index}" (at 0 0) (layer "F.SilkS"))
+                    (pad "1" smd roundrect (at 0 0 {turn}) (size {width} {height})
+                        (layers "F.Cu") (roundrect_rratio {ratio}) (net "N{}")))"#,
+                index % 5
+            ));
+            for corner in [height / 2.0, height / 2.0 - ratio * width] {
+                // Nobody writes a track at 104.20000035.
+                heights.extend([y - corner, y + corner].map(|y| (y * 1e4).round() / 1e4));
+            }
+        }
+        let text = format!(
+            r#"(kicad_pcb (version 20260206)
+                (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) {pads})"#
+        );
+        let empty = draft(&text);
+        let (mut legal, mut broken) = (0, 0);
+        for _ in 0..1500 {
+            let mut point = || {
+                let height = heights[next(heights.len() as u64) as usize];
+                Point::new(next(360) * 0.05, height)
+            };
+            let from = point();
+            // Upright ones begin exactly at that height.
+            let aside = if next(2) == 0.0 { 0.0 } else { 0.2 };
+            let to = Point::new(from.x + aside, from.y + next(9) * 0.05 - 0.2);
+            if from == to {
+                continue;
+            }
+            let mut draft = empty.clone();
+            let track = Candidate::Track {
+                points: vec![from, to],
+                layer: "F.Cu".into(),
+                width: Some(0.12),
+            };
+            let made = draft.add("N0", &track, true).unwrap();
+            let summary = draft.summary(None).unwrap();
+            assert_eq!(made["ok"], summary["ok"], "{made}\n{summary}");
+            *(if made["ok"] == true {
+                &mut legal
+            } else {
+                &mut broken
+            }) += 1;
+        }
+        assert!(legal > 200 && broken > 200, "{legal} {broken}");
+    }
+
     /// The model of the draft and the file KiCad gets describe one board.
     #[test]
     fn the_written_copy_reads_back_as_the_draft() {
-        for text in [
+        let texts = [
             NUMBERED.to_string(),
             // KiCad 10 names the net of an item and has no table.
             NUMBERED
@@ -312,12 +402,15 @@ mod tests {
                 "(at 30 30 45)",
                 "(transform (translate 30 30) (rotate 45) (scale 1 1))",
             ),
-        ] {
-            let mut draft = draft(&text);
+        ];
+        for (text, back) in texts.iter().flat_map(|text| [(text, false), (text, true)]) {
+            let mut draft = draft(text);
             let at = Point::new;
-            draft
-                .move_part("R3", MoveTo::at(at(20.0, 25.5)).rotated(-60.0), true)
-                .unwrap();
+            let to = MoveTo {
+                back: Some(back),
+                ..MoveTo::at(at(20.0, 25.5)).rotated(-60.0)
+            };
+            draft.move_part("R3", to, true).unwrap();
             draft
                 .add(
                     "A \"b\"",
@@ -340,8 +433,8 @@ mod tests {
                     true,
                 )
                 .unwrap();
-            draft.unroute(Pick::Net("GND")).unwrap();
-            let (written, changes) = board_with(&text, &draft.items()).unwrap();
+            draft.unroute(Pick::Net("GND"), Locks::Keep).unwrap();
+            let (written, changes) = board_with(text, &draft.items()).unwrap();
             assert_eq!(changes.get("1a2b-3c"), Some(&1), "the moved part");
             assert_eq!(changes.get(&draft_uuid(2, 1)), Some(&2), "{changes:?}");
             assert!(!written.contains("old-"), "{written}");
@@ -374,16 +467,57 @@ mod tests {
         }
     }
 
+    /// What the model does not know of: letters are mirrored, corners change
+    /// places, and inner layers count from the other side.
     #[test]
-    fn a_part_that_is_turned_over_is_left_to_kicad() {
+    fn a_part_is_turned_over_with_its_texts_and_pads() {
+        let text = NUMBERED
+            .replace("(31 \"B.Cu\" signal)", "(4 \"In1.Cu\" signal) (6 \"In2.Cu\" signal) (2 \"B.Cu\" signal)")
+            .replace(
+                "(property \"Note\"",
+                r#"(fp_text user "left" (at 1 2 90) (layer "F.SilkS") (effects (font (size 1 1)) (justify left)))
+        (fp_text user "drawing" (at 1 2 45) (layer "Dwgs.User") (effects (font (size 1 1))))
+        (pad "3" smd custom (at 0 2 45) (size 1 1) (drill (offset 0.1 0.2)) (layers "F.Cu" "In1.Cu" "F.Mask")
+          (chamfer_ratio 0.2) (chamfer top_left bottom_right) (tenting (front yes) (back none))
+          (primitives (gr_poly (pts (xy 0 1) (xy 1 2)) (width 0))))
+        (property "Note""#,
+            );
         let mut draft = draft(NUMBERED);
         let over = MoveTo {
             back: Some(true),
             ..MoveTo::default()
         };
-        draft.move_part("R3", over, true).unwrap();
-        let err = format!("{:#}", board_with(NUMBERED, &draft.items()).unwrap_err());
-        assert!(err.contains("move R3: only KiCad"), "{err}");
+        draft.move_part("R3", over.rotated(10.0), true).unwrap();
+        let written = board_with(&text, &draft.items()).unwrap().0;
+        for part in [
+            r#"(footprint "R" (layer "B.Cu") (tstamp 1a2b-3c) (at 30 30 10)"#,
+            // 90 degrees was 45 against the part, so it is 135 there now.
+            r#"(at 1 -2 145) (layer "B.SilkS") (effects (font (size 1 1)) (justify left mirror))"#,
+            r#"(at 1 -2 190) (layer "Dwgs.User") (effects (font (size 1 1)))"#,
+            r#"(at 0 -2 10) (size 1 1) (drill (offset 0.1 -0.2)) (layers "B.Cu" "In2.Cu" "B.Mask")"#,
+            "(chamfer bottom_left top_right) (tenting (back yes) (front none))",
+            "(pts (xy 0 -1) (xy 1 -2))",
+        ] {
+            assert!(written.contains(part), "{part}\n{written}");
+        }
+        // And back again.
+        let mut home = super::tests::draft(&written);
+        let over = MoveTo {
+            back: Some(false),
+            ..MoveTo::default()
+        };
+        home.move_part("R3", over.rotated(45.0), true).unwrap();
+        let again = board_with(&written, &home.items()).unwrap().0;
+        let same = again.replace("(tenting (front yes) (back none))", "").len();
+        assert_eq!(
+            same,
+            text.replace("(tenting (front yes) (back none))", "").len()
+        );
+        assert_eq!(again, text);
+
+        let table = text.replace("(fp_rect (start", "(fp_text_box \"\" (start");
+        let err = format!("{:#}", board_with(&table, &draft.items()).unwrap_err());
+        assert!(err.contains("move R3: only KiCad itself turns"), "{err}");
     }
 
     #[test]

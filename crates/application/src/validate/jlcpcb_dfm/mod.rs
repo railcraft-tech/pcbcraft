@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, worse, Job, Line, ValidatorInterface};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 
 use copper::{clearance_line, Copper, Hit};
 use holes::{holes, Owners};
@@ -128,6 +128,21 @@ struct Site {
     status: TestStatus,
     band: Band,
     label: String,
+}
+
+impl Site {
+    fn finding(self) -> Finding {
+        let limit = match self.status {
+            TestStatus::Failed => self.band.fail_below,
+            _ => self.band.warn_below,
+        };
+        let found = Finding::new(self.status, self.label);
+        // Checks that only ask yes or no have a band as wide as the rounding.
+        match limit.filter(|limit| *limit > CONTACT) {
+            Some(limit) => found.measured(self.distance, limit, self.band.unit.trim()),
+            None => found,
+        }
+    }
 }
 
 pub fn evaluate(board: &BoardGeometry, spec: &Value) -> Result<Vec<Line>> {
@@ -418,17 +433,16 @@ fn line_from_sites(name: &str, mut sites: Vec<Site>) -> Line {
         }
     }
     let assertions = 1 + sites.len();
-    let severities = sites.iter().map(|site| site.status).collect();
-    let details = sites.into_iter().map(|site| site.label).collect();
+    let details = sites.into_iter().map(Site::finding).collect();
     Line {
         name: name.into(),
         subtest: true,
         status,
         notes,
         details,
-        severities,
         cap: Some(DETAIL_CAP),
         assertions,
+        ..Line::default()
     }
 }
 

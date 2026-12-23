@@ -3,13 +3,14 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use pcbcraft_domain::names::is_unconnected;
 use pcbcraft_domain::net::CopperNet;
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::scheduler::TestContext;
 use super::validator::{project_schema, ready_jobs, Job, Line, ValidatorInterface};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 
 pub struct NetNames;
 
@@ -44,10 +45,6 @@ fn is_automatic(name: &str) -> bool {
 }
 
 /// A pin that touches nothing. It is not a net waiting for a label.
-fn is_unconnected(name: &str) -> bool {
-    name.trim().starts_with("unconnected-(")
-}
-
 fn lines(file_name: &str, nets: &[CopperNet]) -> Vec<Line> {
     let mut nets: Vec<&CopperNet> = nets
         .iter()
@@ -82,7 +79,7 @@ fn lines(file_name: &str, nets: &[CopperNet]) -> Vec<Line> {
                 details: if pins.is_empty() {
                     Vec::new()
                 } else {
-                    vec![pins]
+                    vec![Finding::from(pins).net(&net.name)]
                 },
                 assertions: 1,
                 ..Line::default()
@@ -164,7 +161,7 @@ mod tests {
         assert_eq!(lines[0].status, TestStatus::Passed);
         assert_eq!(lines[1].status, TestStatus::Failed);
         assert_eq!(lines[1].name, "Net-(D2-K)");
-        assert_eq!(lines[1].details, vec!["D2.1 R8.1".to_string()]);
+        assert_eq!(lines[1].texts(), ["D2.1 R8.1"]);
     }
 
     #[test]
@@ -179,7 +176,7 @@ mod tests {
         );
         assert_eq!(lines[0].status, TestStatus::Passed);
         assert!(!lines[0].subtest);
-        assert_eq!(lines[0].details, vec!["no nets".to_string()]);
+        assert_eq!(lines[0].texts(), ["no nets"]);
     }
 
     #[test]
@@ -191,14 +188,14 @@ mod tests {
         assert_eq!(lines[0].status, TestStatus::Failed);
         assert!(lines[0].subtest);
         assert_eq!(lines[0].name, "(none)");
-        assert_eq!(lines[0].details, vec!["R1.1 R2.1".to_string()]);
+        assert_eq!(lines[0].texts(), ["R1.1 R2.1"]);
     }
 
     #[test]
     fn an_empty_board_passes() {
         let lines = lines("nets", &[]);
         assert_eq!(lines[0].status, TestStatus::Passed);
-        assert_eq!(lines[0].details, vec!["no nets".to_string()]);
+        assert_eq!(lines[0].texts(), ["no nets"]);
     }
 
     #[test]

@@ -2,11 +2,11 @@
 //! centrelines, zones, deduplicated vias, and the Edge.Cuts outline.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use pcbcraft_domain::geometry::{
-    boundary_segments, contains, distance, outline_window, BoardFacts, BoardGeometry, Curve,
-    FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
+    boundary_segments, contains, distance, outline_area, outline_window, BoardFacts, BoardGeometry,
+    Curve, FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
 };
 
 use super::nets::{is_ground, is_power};
@@ -36,8 +36,24 @@ pub(super) struct Part {
     pub footprint: String,
     /// Value field of the footprint on the board.
     pub value: String,
+    /// On the back of the board; `None` when the board does not say.
+    pub back: Option<bool>,
     pub center: Point,
     pub pads: Vec<Pad>,
+}
+
+impl Part {
+    /// Pads with a net, those that share a number counted once.
+    pub fn pins(&self) -> impl Iterator<Item = &Pad> {
+        let mut numbers = HashSet::new();
+        self.pads.iter().filter(move |pad| {
+            !pad.net.is_empty()
+                && pad
+                    .number
+                    .as_ref()
+                    .is_none_or(|number| numbers.insert(number))
+        })
+    }
 }
 
 pub(super) struct Pad {
@@ -212,6 +228,15 @@ impl<'a> Model<'a> {
     /// Whether a ground or power pour covers at least `fill` of the board, for
     /// each copper layer. All false without a board outline.
     pub fn planes(&self, fill: f64) -> Vec<bool> {
+        self.poured(fill, |net| is_ground(net) || is_power(net))
+    }
+
+    /// [`Self::planes`] for ground pours alone.
+    pub fn ground_planes(&self, fill: f64) -> Vec<bool> {
+        self.poured(fill, is_ground)
+    }
+
+    fn poured(&self, fill: f64, counts: impl Fn(&str) -> bool) -> Vec<bool> {
         let area = self.board_area().filter(|area| *area > 1e-6);
         self.board
             .copper_layers
@@ -221,7 +246,7 @@ impl<'a> Model<'a> {
                     .zones
                     .iter()
                     .filter(|zone| zone.layer == *layer)
-                    .filter(|zone| is_ground(&zone.net) || is_power(&zone.net))
+                    .filter(|zone| counts(&zone.net))
                     .map(|zone| zone.area)
                     .sum();
                 area.is_some_and(|area| filled / area + 1e-9 >= fill)
@@ -278,7 +303,7 @@ impl<'a> Model<'a> {
 /// Pads are emitted once per copper layer; a through-hole pad on four layers
 /// is still one pad.
 fn part_of(reference: &str, shapes: &[&Shape], names: &HashMap<&str, &FootprintName>) -> Part {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut pads = Vec::new();
     for shape in shapes {
         let Some(net) = shape.net.clone() else {
@@ -312,6 +337,7 @@ fn part_of(reference: &str, shapes: &[&Shape], names: &HashMap<&str, &FootprintN
         reference: reference.to_string(),
         footprint: text(|footprint| &footprint.name),
         value: text(|footprint| &footprint.value),
+        back: footprint.map(|footprint| footprint.back),
         center,
         pads,
     }
@@ -518,20 +544,6 @@ pub(super) fn unit(a: Point, b: Point) -> Point {
 
 fn midpoint(a: Point, b: Point) -> Point {
     Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
-}
-
-pub(super) fn outline_area(outline: &Outline) -> f64 {
-    match outline {
-        Outline::Circle { radius, .. } => std::f64::consts::PI * radius * radius,
-        // Arcs as fine chords: a round board made of two arcs is not a square.
-        Outline::Path(_) => {
-            let sum: f64 = boundary_segments(outline)
-                .iter()
-                .map(|(a, b)| a.x * b.y - b.x * a.y)
-                .sum();
-            (sum / 2.0).abs()
-        }
-    }
 }
 
 /// Shortest distance between pads of two parts, over the pad pairs `wanted` accepts.

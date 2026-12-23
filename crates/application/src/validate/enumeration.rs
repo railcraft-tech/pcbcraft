@@ -62,7 +62,7 @@ fn lines(file_name: &str, symbols: &[SchematicSymbol]) -> Vec<Line> {
             name: file_name.to_string(),
             subtest: false,
             status: TestStatus::Passed,
-            details: vec![count_detail(symbols.len())],
+            details: vec![count_detail(symbols.len()).into()],
             assertions: 1,
             ..Line::default()
         }];
@@ -73,7 +73,7 @@ fn lines(file_name: &str, symbols: &[SchematicSymbol]) -> Vec<Line> {
             name: line_name(symbol),
             subtest: true,
             status: TestStatus::Failed,
-            details: path_detail(symbol),
+            details: path_detail(symbol).into_iter().map(Into::into).collect(),
             assertions: 1,
             ..Line::default()
         })
@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].status, TestStatus::Passed);
         assert!(!lines[0].subtest);
-        assert_eq!(lines[0].details, vec!["4 symbols".to_string()]);
+        assert_eq!(lines[0].texts(), ["4 symbols"]);
         assert_eq!(lines[0].name, "enum");
     }
 
@@ -162,14 +162,14 @@ mod tests {
     fn a_duplicate_reference_still_passes() {
         let lines = lines("enum", &[symbol("R1", "10k"), symbol("R1", "10k")]);
         assert_eq!(lines[0].status, TestStatus::Passed);
-        assert_eq!(lines[0].details, vec!["2 symbols".to_string()]);
+        assert_eq!(lines[0].texts(), ["2 symbols"]);
     }
 
     #[test]
     fn an_empty_schematic_passes() {
         let lines = lines("enum", &[]);
         assert_eq!(lines[0].status, TestStatus::Passed);
-        assert_eq!(lines[0].details, vec!["no symbols".to_string()]);
+        assert_eq!(lines[0].texts(), ["no symbols"]);
     }
 
     #[test]
@@ -194,7 +194,7 @@ mod tests {
         assert_eq!(lines[2].name, "R? 10k mcp-buttons.kicad_sch 00fe1dd8");
         assert!(lines[0].details.is_empty());
         assert!(lines[1].details.is_empty());
-        assert_eq!(lines[2].details, vec!["/root/sheet-b".to_string()]);
+        assert_eq!(lines[2].texts(), ["/root/sheet-b"]);
     }
 
     #[test]
@@ -207,6 +207,6 @@ mod tests {
     #[test]
     fn one_numbered_symbol_uses_the_singular_count() {
         let lines = lines("enum", &[symbol("U3", "MCP23017")]);
-        assert_eq!(lines[0].details, vec!["1 symbol".to_string()]);
+        assert_eq!(lines[0].texts(), ["1 symbol"]);
     }
 }

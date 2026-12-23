@@ -22,6 +22,11 @@ pub use changes::draft_of;
 pub use resolve::{resolve, Decision};
 pub use status::{open, status};
 
+/// How to save edits that are not from `apply`.
+const EDITS: &str =
+    "save the board in KiCad, or call kicad_resolve with save and edits: true when \
+                     the user agrees";
+
 /// What `apply` does with a change that KiCad's DRC does not accept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -61,7 +66,7 @@ impl Desk<'_> {
         let edits = self.files.differences(checked, &now)?;
         ensure!(
             edits.is_empty(),
-            "the board was edited in KiCad in the meantime: {}. Save it in KiCad when it is finished",
+            "the board was edited in KiCad in the meantime: {}. When that is finished, {EDITS}",
             listed(&edits)
         );
         self.open.save()?;

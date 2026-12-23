@@ -16,8 +16,9 @@ pub(crate) fn id_of(id: &str) -> KIID {
     message
 }
 
-/// A new item with the id of `copper`.
-pub(crate) fn item_of(copper: &Copper) -> Result<Any> {
+/// A new item with the id of `copper`. `free` is about a via. KiCad reads it
+/// since 10.0.7.
+pub(crate) fn item_of(copper: &Copper, free: bool) -> Result<Any> {
     let mut net = Net::new();
     net.name.clone_from(&copper.net);
     let (id, net) = (Some(id_of(&copper.id)).into(), Some(net).into());
@@ -41,6 +42,7 @@ pub(crate) fn item_of(copper: &Copper) -> Result<Any> {
             let mut via = Via::new();
             (via.id, via.net) = (id, net);
             via.type_ = ViaType::VT_THROUGH.into();
+            via.is_free = free;
             via.position = Some(vector(*at)).into();
             let stack = via.pad_stack.mut_or_insert_default();
             stack.type_ = PadStackType::PST_NORMAL.into();
@@ -140,7 +142,13 @@ mod tests {
                 net: "/Bus{slash}D+".into(),
                 form,
             };
-            assert_eq!(copper_of(&item_of(&copper).unwrap()), Some(copper));
+            for free in [false, true] {
+                let item = item_of(&copper, free).unwrap();
+                assert_eq!(copper_of(&item).as_ref(), Some(&copper));
+                if let Some(via) = item.unpack::<Via>().unwrap() {
+                    assert_eq!(via.is_free, free);
+                }
+            }
         }
     }
 

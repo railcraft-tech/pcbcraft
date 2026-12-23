@@ -216,6 +216,26 @@ fn add_patterns_text(text: &mut String, class: &str, patterns: &[String]) -> Res
     Ok(())
 }
 
+/// Take the last pattern of a class out of the list, and return it.
+fn remove_last_pattern(text: &mut String, class: &str) -> Result<Option<String>> {
+    let Ok(patterns) = find_value(text, PATTERNS) else {
+        return Ok(None);
+    };
+    if text.as_bytes()[patterns.0] != b'[' {
+        return Ok(None);
+    }
+    for (index, member) in members(text, patterns)?.iter().enumerate().rev() {
+        let item: Value = serde_json::from_str(&text[member.value.0..member.value.1])?;
+        if item.get("netclass").and_then(Value::as_str) == Some(class) {
+            let pattern = item.get("pattern").and_then(Value::as_str);
+            let pattern = pattern.unwrap_or("").to_string();
+            remove_member(text, patterns, index)?;
+            return Ok(Some(pattern));
+        }
+    }
+    Ok(None)
+}
+
 fn remove_text(text: &mut String, name: &str, with_references: bool) -> Result<Vec<NetClassRef>> {
     let array = classes_array(text)?;
     let index = members(text, array)?
@@ -233,22 +253,13 @@ fn remove_text(text: &mut String, name: &str, with_references: bool) -> Result<V
     if !with_references {
         return Ok(removed);
     }
-    if let Ok(patterns) = find_value(text, PATTERNS) {
-        if text.as_bytes()[patterns.0] == b'[' {
-            let all = members(text, patterns)?;
-            for (index, member) in all.iter().enumerate().rev() {
-                let item: Value = serde_json::from_str(&text[member.value.0..member.value.1])?;
-                if item.get("netclass").and_then(Value::as_str) == Some(name) {
-                    let pattern = item.get("pattern").and_then(Value::as_str).unwrap_or("");
-                    removed.push(NetClassRef {
-                        kind: RefKind::Pattern,
-                        text: pattern.into(),
-                        class: name.into(),
-                    });
-                    remove_member(text, patterns, index)?;
-                }
-            }
-        }
+    // Every removal moves the end of the list, so it is looked up again.
+    while let Some(pattern) = remove_last_pattern(text, name)? {
+        removed.push(NetClassRef {
+            kind: RefKind::Pattern,
+            text: pattern,
+            class: name.into(),
+        });
     }
     loop {
         let Ok(map) = find_value(text, ASSIGNMENTS) else {
@@ -351,6 +362,24 @@ mod tests {
         assert!(after.class("Power").is_none());
         assert!(after.references_to("Power").is_empty());
         assert_eq!(after.references.len(), 2, "{text}");
+    }
+
+    #[test]
+    fn a_class_goes_with_all_of_its_patterns() {
+        for own in 1..=4 {
+            let mut text = sample_pro();
+            let patterns: Vec<String> = (0..own).map(|at| format!("NET{at}*")).collect();
+            add_patterns_text(&mut text, "Power", &patterns[..1]).unwrap();
+            add_patterns_text(&mut text, "Default", &["OTHER".into()]).unwrap();
+            add_patterns_text(&mut text, "Power", &patterns[1..]).unwrap();
+            let removed = remove_text(&mut text, "Power", true).unwrap();
+            let removed: Vec<_> = removed.into_iter().map(|own| own.text).collect();
+            assert_eq!(removed, patterns);
+            let after = parse(&text).unwrap();
+            assert!(after.class("Power").is_none());
+            let left: Vec<_> = after.references.iter().map(|own| &own.text).collect();
+            assert_eq!(left, ["OTHER"], "{text}");
+        }
     }
 
     #[test]

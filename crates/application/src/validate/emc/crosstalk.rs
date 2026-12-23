@@ -13,7 +13,7 @@ use pcbcraft_domain::geometry::Point;
 use super::model::{unit, Model, Track};
 use super::nets::{are_pair, is_ground, is_outer, is_power, is_sensitive_net, net_has_token};
 use super::{finish, number_schema, object_schema};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
 #[derive(Debug, Deserialize)]
@@ -189,20 +189,17 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             } else {
                 TestStatus::Warning
             };
-            (
-                status,
-                format!(
-                    "{} and {} on {} run {:.1} mm with {:.2} mm between the edges, under {:.2} mm, near {:.2},{:.2}",
-                    left.net,
-                    right.net,
-                    left.layer,
-                    pair.overlap,
-                    pair.gap.max(0.0),
-                    limit(left, right),
-                    pair.at.x,
-                    pair.at.y
-                ),
-            )
+            let (gap, limit) = (pair.gap.max(0.0), limit(left, right));
+            let text = format!(
+                "{} and {} on {} run {:.1} mm with {gap:.2} mm between the edges, under {limit:.2} mm, near {:.2},{:.2}",
+                left.net, right.net, left.layer, pair.overlap, pair.at.x, pair.at.y
+            );
+            Finding::new(status, text)
+                .net(&left.net)
+                .other_net(&right.net)
+                .on(&left.layer)
+                .at(pair.at)
+                .measured(gap, limit, "mm")
         })
         .collect();
     finish("crosstalk", findings)
@@ -274,7 +271,7 @@ mod tests {
         let found = line(&lines, "crosstalk");
         assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
         assert_eq!(
-            found.details,
+            found.texts(),
             vec!["MISO and MOSI on F.Cu run 18.0 mm with 0.30 mm between the edges, under 0.40 mm, near 21.00,40.25"]
         );
     }
@@ -288,7 +285,7 @@ mod tests {
         let lines = run(&board, &spec_only());
         let found = line(&lines, "crosstalk");
         assert_eq!(
-            found.details,
+            found.texts(),
             vec!["SCL and SDA on F.Cu run 18.0 mm with 0.15 mm between the edges, under 0.40 mm, near 21.00,40.17"]
         );
     }
@@ -304,7 +301,7 @@ mod tests {
             let found = line(&lines, "crosstalk");
             assert_eq!(found.details.len(), 1);
             assert!(
-                found.details[0].ends_with("near 21.00,20.23"),
+                found.texts()[0].ends_with("near 21.00,20.23"),
                 "{:?}",
                 found.details
             );

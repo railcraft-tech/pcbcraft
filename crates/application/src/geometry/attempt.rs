@@ -4,12 +4,14 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pcbcraft_domain::geometry::{overlap_depth, Change, GeometryError, Pick, Point, Shape, Source};
+use pcbcraft_domain::geometry::{
+    overlap_depth, Change, GeometryError, Locks, Pick, Point, Shape, Source,
+};
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
 
 use super::check::{Candidate, Measure};
-use super::draft::{length, point_json, Draft, DraftItem};
+use super::draft::{length, point_json, Draft, DraftItem, MoveTo, Open};
 use super::dump::round_mm;
 
 /// Obstacles listed for one attempt.
@@ -83,6 +85,8 @@ pub struct Attempt {
     name: String,
     /// The changes it added, also when they were taken back.
     changes: Vec<Change>,
+    /// The step of `undo` that each of them was in.
+    steps: Vec<u32>,
     /// The ids they have in the draft, while they are in it.
     ids: Vec<u32>,
     /// Earlier changes that it took back.
@@ -296,7 +300,7 @@ impl Draft {
             if let Some(margin) = margin.as_object_mut() {
                 margin.remove("change");
             }
-            opens.retain(|net| self.opens(net));
+            opens.retain(|net| self.opens(net) == Open::Yes);
             End::Fits {
                 length: total,
                 vias,
@@ -309,6 +313,7 @@ impl Draft {
         Attempt {
             name: name.into(),
             changes,
+            steps: own.iter().map(|item| item.batch).collect(),
             ids: own.iter().map(|item| item.id).collect(),
             removed: before.iter().filter(gone).map(|item| item.id).collect(),
             end,
@@ -328,6 +333,7 @@ impl Draft {
         for item in before {
             fresh.next = item.id;
             fresh.put(item.change.clone());
+            fresh.items.last_mut().expect("it was put there").batch = item.batch;
         }
         fresh.next = self.next;
         fresh.attempts = std::mem::take(&mut self.attempts);
@@ -370,8 +376,14 @@ impl Draft {
             }
         }
         let force = matches!(&chosen.end, End::Fits { broken, .. } if *broken > 0);
-        for change in &chosen.changes {
-            let answer = self.apply(change, force)?;
+        let mut steps = chosen.steps.iter();
+        let mut made: Vec<(usize, u32)> = Vec::new();
+        for changes in chosen
+            .changes
+            .chunk_by(|one, next| is_move(one) && is_move(next))
+        {
+            let (first, next) = (self.items.len(), self.next);
+            let answer = self.apply(changes, force)?;
             if answer["added"] != true {
                 let first = answer["violations"][0].clone();
                 self.restore(&before, mark);
@@ -380,14 +392,31 @@ impl Draft {
                     chosen.name
                 )));
             }
+            if is_move(&changes[0]) {
+                // Together they fit. Now one by one, as they were made.
+                self.undo();
+                self.next = next;
+                for change in changes {
+                    self.put(change.clone());
+                }
+            }
+            let own: Vec<u32> = steps.by_ref().take(changes.len()).copied().collect();
+            made.extend((first..self.items.len()).zip(own));
+        }
+        for step in made.chunk_by(|(_, one), (_, next)| one == next) {
+            let first = self.items[step[0].0].id;
+            for (at, _) in step {
+                self.items[*at].batch = first;
+            }
         }
         let ids = self.items.iter().map(|item| item.id);
         self.attempts[at].ids = ids.filter(|id| *id >= mark).collect();
         Ok(Some(self.attempt_json(&self.attempts[at])))
     }
 
-    fn apply(&mut self, change: &Change, force: bool) -> Result<Value, GeometryError> {
-        match change {
+    /// Make changes again: one, or moves that may only fit together.
+    fn apply(&mut self, changes: &[Change], force: bool) -> Result<Value, GeometryError> {
+        match &changes[0] {
             Change::Track {
                 net,
                 layer,
@@ -414,7 +443,21 @@ impl Draft {
                 };
                 self.add(net, &via, force)
             }
-            Change::Move { reference, to } => self.move_part(reference, (*to).into(), force),
+            Change::Move { .. } => {
+                let mut moves: Vec<(&str, MoveTo)> = Vec::new();
+                for change in changes {
+                    if let Change::Move { reference, to } = change {
+                        moves.retain(|(earlier, _)| earlier != reference);
+                        // It was agreed to when the attempt made it.
+                        let to = MoveTo {
+                            locks: Locks::Override,
+                            ..(*to).into()
+                        };
+                        moves.push((reference, to));
+                    }
+                }
+                self.move_parts(&moves, force)
+            }
             Change::Unroute { ids } => {
                 // What an other change took away since is gone either way.
                 let gone = self.gone();
@@ -424,7 +467,7 @@ impl Draft {
                     .collect();
                 let mut ids = ids.clone();
                 ids.retain(|id| !gone.contains(&id.as_str()));
-                let mut answer = self.unroute(Pick::Ids(&ids))?;
+                let mut answer = self.unroute(Pick::Ids(&ids), Locks::Override)?;
                 answer["added"] = json!(true);
                 Ok(answer)
             }
@@ -768,6 +811,10 @@ fn place(at: Point) -> String {
     format!("[{:.2}, {:.2}]", at.x, at.y)
 }
 
+fn is_move(change: &Change) -> bool {
+    matches!(change, Change::Move { .. })
+}
+
 #[cfg(test)]
 mod tests {
     use pcbcraft_domain::geometry::CopperItem;
@@ -1005,7 +1052,8 @@ mod tests {
         let across = track("F.Cu", &[(0.0, -2.0), (0.0, 2.0)]);
         for (name, end) in [("too far", 3.4), ("across", 2.0)] {
             let row = run(&mut draft, name, &only_try(), |own| {
-                own.unroute(Pick::Net("SDA")).map_err(Interrupted::Failed)?;
+                own.unroute(Pick::Net("SDA"), Locks::Keep)
+                    .map_err(Interrupted::Failed)?;
                 // Over the place of the track, and then onto the pad of R2.
                 add(own, "GND", &across)?;
                 add(own, "GND", &track("F.Cu", &[(0.0, 2.0), (1.0, end + 1.0)]))
@@ -1018,7 +1066,7 @@ mod tests {
         assert_eq!(draft.items().len(), 3);
         // Something else can have removed the track since.
         while draft.undo().is_some() {}
-        draft.unroute(Pick::Part("R1")).unwrap();
+        draft.unroute(Pick::Part("R1"), Locks::Keep).unwrap();
         draft.choose(Some("across")).unwrap();
         assert_eq!(draft.gone().len(), 2);
     }
@@ -1041,7 +1089,8 @@ mod tests {
         let link = ["link".to_string()];
         for (name, corners) in [("open", &corners[..2]), ("joined", &corners[..])] {
             let row = run(&mut draft, name, &only_try(), |own| {
-                own.unroute(Pick::Ids(&link)).map_err(Interrupted::Failed)?;
+                own.unroute(Pick::Ids(&link), Locks::Keep)
+                    .map_err(Interrupted::Failed)?;
                 add(own, "SDA", &track("F.Cu", corners))
             });
             let opens = if name == "open" {
@@ -1058,6 +1107,45 @@ mod tests {
         assert_eq!(draft.summary(None).unwrap()["opens"], json!([]));
         draft.choose(Some("open")).unwrap();
         assert_eq!(draft.summary(None).unwrap()["opens"], json!([]), "both");
+    }
+
+    #[test]
+    fn moves_that_are_chosen_are_undone_as_they_were_made() {
+        let mut draft = draft();
+        let moved = |own: &mut Draft, moves: &[(&str, f64, f64)]| {
+            let moves: Vec<_> = moves
+                .iter()
+                .map(|(part, x, y)| (*part, MoveTo::at(at(*x, *y))))
+                .collect();
+            let answer = own.move_parts(&moves, true).unwrap();
+            assert_eq!(answer["added"], true, "{answer}");
+        };
+        let steps = |draft: &Draft| {
+            let mut draft = draft.clone();
+            std::iter::from_fn(move || draft.undo()).count()
+        };
+        run(&mut draft, "three steps", &only_try(), |own| {
+            moved(own, &[("R1", -8.0, 6.0)]);
+            moved(own, &[("R2", 8.0, 6.0)]);
+            moved(own, &[("R1", -8.0, -6.0), ("R2", 8.0, -6.0)]);
+            Ok(())
+        })
+        .unwrap();
+        draft.choose(None).unwrap();
+        assert_eq!((draft.items().len(), steps(&draft)), (2, 3));
+        draft.undo();
+        let places: Vec<_> = draft.items_json();
+        assert_eq!(places[0]["at"], json!([-8.0, 6.0]), "{places:?}");
+
+        let mut draft = super::super::draft::tests::draft();
+        run(&mut draft, "two steps", &only_try(), |own| {
+            moved(own, &[("R1", -8.0, 6.0)]);
+            moved(own, &[("R2", 8.0, 6.0)]);
+            Ok(())
+        })
+        .unwrap();
+        draft.choose(None).unwrap();
+        assert_eq!(steps(&draft), 2);
     }
 
     #[test]

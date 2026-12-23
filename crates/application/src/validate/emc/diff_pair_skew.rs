@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::model::Model;
 use super::nets::{is_outer, leaf, net_has_token, pair_names};
 use super::{finish, number_schema, object_schema, tokens};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
 #[derive(Debug, Deserialize)]
@@ -69,20 +69,23 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         } else {
             rule.limit_ps
         };
-        let status = if rule.fail && skew > rule.limit_ps + 1e-6 {
-            TestStatus::Failed
+        let (status, broken) = if rule.fail && skew > rule.limit_ps + 1e-6 {
+            (TestStatus::Failed, rule.limit_ps)
         } else if skew > warn_ps + 1e-6 {
-            TestStatus::Warning
+            (TestStatus::Warning, warn_ps)
         } else {
             continue;
         };
-        findings.push((
-            status,
-            format!(
-                "{name} and {negative} differ by {skew:.1} ps, limit {0:.0} ps",
-                rule.limit_ps
-            ),
-        ));
+        let text = format!(
+            "{name} and {negative} differ by {skew:.1} ps, limit {0:.0} ps",
+            rule.limit_ps
+        );
+        findings.push(
+            Finding::new(status, text)
+                .net(name)
+                .other_net(&negative)
+                .measured(skew, broken, "ps"),
+        );
     }
     finish("diff-pair-skew", findings)
 }
@@ -153,11 +156,11 @@ mod tests {
         assert!(found
             .details
             .iter()
-            .any(|detail| detail.contains("NET_P") && detail.contains("limit 50")));
+            .any(|detail| detail.text.contains("NET_P") && detail.text.contains("limit 50")));
         assert!(found
             .details
             .iter()
-            .any(|detail| detail.contains("USB_D+") && detail.contains("limit 25")));
+            .any(|detail| detail.text.contains("USB_D+") && detail.text.contains("limit 25")));
     }
 
     #[test]
@@ -190,7 +193,7 @@ mod tests {
         let lines = run(&board, &spec_only());
         let found = line(&lines, "diff-pair-skew");
         assert_eq!(found.status, TestStatus::Warning);
-        assert!(found.details[0].contains("60.0 ps"), "{:?}", found.details);
+        assert!(found.texts()[0].contains("60.0 ps"), "{:?}", found.details);
     }
 
     #[test]

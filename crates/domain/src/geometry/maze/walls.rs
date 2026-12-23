@@ -1,0 +1,62 @@
+//! Which cells are closed, and for whom they are not.
+
+use std::ops::Range;
+
+/// The owner of what closes each cell. A cell that one owner closes is open to
+/// that owner: copper does not keep away from copper of its own net.
+#[derive(Debug, Clone)]
+pub struct Walls(Vec<u32>);
+
+impl Walls {
+    const FREE: u32 = 0;
+    /// Several owners. Each could make room.
+    const SHARED: u32 = u32::MAX - 1;
+    /// For everybody, such as beyond the board edge.
+    const SOLID: u32 = u32::MAX;
+
+    pub fn new(cells: usize) -> Self {
+        Self(vec![Self::FREE; cells])
+    }
+
+    /// Close cells for all but `owner`, a number from 1, or for everybody.
+    pub fn close(&mut self, cells: Range<usize>, owner: Option<u32>) {
+        for own in &mut self.0[cells] {
+            *own = match (*own, owner) {
+                (Self::SOLID, _) | (_, None) => Self::SOLID,
+                (Self::FREE, Some(owner)) => owner,
+                (own, Some(owner)) if own == owner => own,
+                _ => Self::SHARED,
+            };
+        }
+    }
+
+    pub fn is_open(&self, cell: usize, owner: u32) -> bool {
+        self.0[cell] == Self::FREE || self.0[cell] == owner
+    }
+
+    /// Whether no owner could make room here.
+    pub fn is_solid(&self, cell: usize) -> bool {
+        self.0[cell] == Self::SOLID
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cell_is_open_to_the_only_one_who_closes_it() {
+        let mut walls = Walls::new(6);
+        walls.close(1..4, Some(7));
+        walls.close(3..5, Some(8));
+        walls.close(5..6, None);
+        walls.close(5..6, Some(7));
+        let open =
+            |owner| -> Vec<usize> { (0..6).filter(|&at| walls.is_open(at, owner)).collect() };
+        assert_eq!(open(7), [0, 1, 2]);
+        assert_eq!(open(8), [0, 4]);
+        assert_eq!(open(9), [0]);
+        let solid: Vec<usize> = (0..6).filter(|&at| walls.is_solid(at)).collect();
+        assert_eq!(solid, [5]);
+    }
+}

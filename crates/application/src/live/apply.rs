@@ -4,14 +4,14 @@
 use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use pcbcraft_domain::geometry::{Change, Point};
+use pcbcraft_domain::geometry::{Change, Locks, Point};
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::validate::Violation;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::{described, listed, Desk, OnErrors};
-use crate::geometry::{difference, Draft};
+use crate::geometry::{difference, Draft, UNLOCK};
 use crate::ports::{Copper, DraftFindings, Edit, Form, Motion, Moved, Part, WaitingChange};
 
 /// A draft on its way into KiCad.
@@ -88,8 +88,15 @@ pub fn apply(desk: &mut Desk, proposal: &Proposal) -> Result<Value> {
         Err(err) => Some(format!("KiCad did not confirm the change: {err:#}.")),
         Ok(drc) => {
             let worse = drc["ok"] != true;
+            let changed = drc["netChanged"] != json!([]);
             answer["drc"] = drc;
-            if worse {
+            if changed {
+                Some(
+                    "KiCad gave new copper another net when it filled the zones, see \
+                     drc.netChanged. A track of its own net at a via keeps the via on that net."
+                        .to_string(),
+                )
+            } else if worse {
                 Some("KiCad's DRC is worse with the change than without it, see drc.".to_string())
             } else if broken.iter().any(joins_nets) {
                 Some(
@@ -233,30 +240,41 @@ fn confirm(
     let after = DraftFindings {
         violations: after?,
         changes,
+        loaded: None,
     };
     desk.waiting.store(board, change)?;
-    Ok(difference(&before?, &after))
+    let changed = desk.changed(&change.copper)?.into_iter().map(described);
+    let mut answer = difference(&before?, &after);
+    answer["netChanged"] = changed.collect();
+    Ok(answer)
 }
 
 /// One thing KiCad has to do.
 #[derive(Clone)]
 enum Step {
-    Draw(Copper),
+    Draw {
+        copper: Copper,
+        free: bool,
+    },
     Move {
         reference: String,
         motion: Motion,
+        /// It is locked, and moves because the user agreed.
+        locked: bool,
     },
     /// Tracks and vias of these nets.
     Remove {
         nets: Vec<String>,
         ids: Vec<String>,
+        /// Some are locked, and go because the user agreed.
+        locked: bool,
     },
 }
 
 impl Step {
     fn edits(self) -> Vec<Edit> {
         match self {
-            Self::Draw(copper) => vec![Edit::Add(copper)],
+            Self::Draw { copper, free } => vec![Edit::Add { copper, free }],
             Self::Move { motion, .. } => vec![Edit::Move(motion)],
             Self::Remove { ids, .. } => ids.into_iter().map(Edit::Delete).collect(),
         }
@@ -276,10 +294,12 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
     };
     let mut steps = Vec::new();
     for item in items {
+        let free = draft.stands_alone(item);
         let mut add = |net: &str, form: Form| {
             let id = Uuid::new_v4().to_string();
             let net = net.to_string();
-            steps.push((item.id, Step::Draw(Copper { id, net, form })));
+            let copper = Copper { id, net, form };
+            steps.push((item.id, Step::Draw { copper, free }));
         };
         match &item.change {
             Change::Track {
@@ -314,8 +334,16 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
                 add(net, form);
             }
             Change::Move { reference, to } => {
-                let part =
-                    movable(&parts, reference).with_context(|| format!("change {}", item.id))?;
+                let locks = Locks::new(draft.moves_locked(reference));
+                let part = movable(&parts, reference, locks)
+                    .with_context(|| format!("change {}", item.id))?;
+                if let Some(why) = draft.stuck(reference, *to) {
+                    bail!(
+                        "change {}: {reference} cannot be moved through KiCad's API: {why}. Move \
+                         it by hand in KiCad, save the board, and make the draft on that board",
+                        item.id
+                    );
+                }
                 let motion = Motion {
                     id: part.id.clone(),
                     at: point(&to.at),
@@ -323,12 +351,22 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
                     flip: to.back != part.back,
                 };
                 let reference = reference.clone();
-                steps.push((item.id, Step::Move { reference, motion }));
+                let locked = part.locked;
+                let step = Step::Move {
+                    reference,
+                    motion,
+                    locked,
+                };
+                steps.push((item.id, step));
             }
             Change::Unroute { ids } => {
                 let nets = draft.nets_of(ids).into_iter().map(String::from).collect();
-                let ids = ids.clone();
-                steps.push((item.id, Step::Remove { nets, ids }));
+                let step = Step::Remove {
+                    nets,
+                    ids: ids.clone(),
+                    locked: draft.removes_locked(ids),
+                };
+                steps.push((item.id, step));
             }
         }
     }
@@ -336,14 +374,16 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
     Ok(steps)
 }
 
-fn movable<'a>(parts: &'a [Part], reference: &str) -> Result<&'a Part> {
+/// `locks` is about the lock that the board file has. One that came later, in
+/// KiCad, was never agreed to.
+fn movable<'a>(parts: &'a [Part], reference: &str, locks: Locks) -> Result<&'a Part> {
     let mut named = parts.iter().filter(|part| part.reference == reference);
     let (Some(part), None) = (named.next(), named.next()) else {
         bail!("KiCad does not have exactly one part {reference}");
     };
     ensure!(
-        !part.locked,
-        "{reference} is locked. Unlock it in KiCad first"
+        !part.locked || locks == Locks::Override,
+        "{reference} is locked. {UNLOCK}"
     );
     Ok(part)
 }
@@ -353,7 +393,7 @@ fn owners(desk: &Desk, before: &str, steps: &[(u32, Step)]) -> Result<BTreeMap<S
     let mut owners = BTreeMap::new();
     for (change, step) in steps {
         let ids = match step {
-            Step::Draw(copper) => vec![copper.id.clone()],
+            Step::Draw { copper, .. } => vec![copper.id.clone()],
             Step::Move { motion, .. } => desk.files.ids_within(before, &motion.id)?,
             Step::Remove { .. } => Vec::new(),
         };
@@ -373,8 +413,10 @@ fn waiting(desk: &mut Desk, name: String, steps: &[(u32, Step)]) -> Result<Waiti
     };
     for (_, step) in steps {
         match step {
-            Step::Draw(copper) => change.copper.push(copper.clone()),
-            Step::Move { reference, motion } => {
+            Step::Draw { copper, .. } => change.copper.push(copper.clone()),
+            Step::Move {
+                reference, motion, ..
+            } => {
                 let now = desk.open.originals(std::slice::from_ref(&motion.id))?;
                 change.moved.push(Moved {
                     reference: reference.clone(),
@@ -406,7 +448,7 @@ fn check_names(desk: &mut Desk, steps: &[(u32, Step)]) -> Result<()> {
     let copper: Vec<(u32, &Copper)> = steps
         .iter()
         .filter_map(|(change, step)| match step {
-            Step::Draw(copper) => Some((*change, copper)),
+            Step::Draw { copper, .. } => Some((*change, copper)),
             Step::Move { .. } | Step::Remove { .. } => None,
         })
         .collect();
@@ -415,8 +457,17 @@ fn check_names(desk: &mut Desk, steps: &[(u32, Step)]) -> Result<()> {
     }
     let nets = desk.open.nets()?;
     let nets: Vec<&str> = nets.iter().map(String::as_str).collect();
+    // What the draft takes away can be drawn again.
+    let removed = steps.iter().filter_map(|(_, step)| match step {
+        Step::Remove { ids, .. } => Some(ids),
+        Step::Draw { .. } | Step::Move { .. } => None,
+    });
+    let removed: HashSet<&String> = removed.flatten().collect();
     let there = desk.open.copper()?.into_iter();
-    let there: HashSet<(String, Form)> = there.map(place).collect();
+    let there: HashSet<(String, Form)> = there
+        .filter(|one| !removed.contains(&one.id))
+        .map(place)
+        .collect();
     for (change, piece) in copper {
         if !nets.contains(&piece.net.as_str()) {
             let message = unknown("net", &piece.net, &nets);
@@ -464,7 +515,7 @@ fn name_of(steps: &[(u32, Step)]) -> String {
     let (mut tracks, mut vias, mut removed) = (0, 0, 0);
     for (_, step) in steps {
         match step {
-            Step::Draw(copper) => {
+            Step::Draw { copper, .. } => {
                 nets.push(copper.net.clone());
                 match copper.form {
                     Form::Track { .. } => tracks += 1,
@@ -472,7 +523,7 @@ fn name_of(steps: &[(u32, Step)]) -> String {
                 }
             }
             Step::Move { reference, .. } => parts.push(reference.clone()),
-            Step::Remove { nets: own, ids } => {
+            Step::Remove { nets: own, ids, .. } => {
                 nets.extend(own.iter().cloned());
                 removed += ids.len();
             }
@@ -504,25 +555,31 @@ fn items_json(steps: &[(u32, Step)]) -> Vec<Value> {
     let mut items: Vec<Value> = Vec::new();
     for (change, step) in steps {
         let piece = match step {
-            Step::Move { reference, motion } => {
+            Step::Move {
+                reference,
+                motion,
+                locked,
+            } => {
                 items.push(json!({
                     "change": change,
                     "kind": "move",
                     "ref": reference,
                     "ids": [motion.id],
+                    "locked": locked,
                 }));
                 continue;
             }
-            Step::Remove { nets, ids } => {
+            Step::Remove { nets, ids, locked } => {
                 items.push(json!({
                     "change": change,
                     "kind": "unroute",
                     "nets": nets,
                     "removed": ids.len(),
+                    "locked": locked,
                 }));
                 continue;
             }
-            Step::Draw(piece) => piece,
+            Step::Draw { copper, .. } => copper,
         };
         let known = items.iter_mut().find(|item| item["change"] == *change);
         if let Some(ids) = known.and_then(|item| item["ids"].as_array_mut()) {

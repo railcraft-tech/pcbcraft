@@ -170,7 +170,7 @@ impl ValidatorInterface for PartAvailability {
                             } else {
                                 crate::ports::TestStatus::Failed
                             },
-                            details: case.details,
+                            details: case.details.into_iter().map(Into::into).collect(),
                             assertions: 1,
                             ..Line::default()
                         })

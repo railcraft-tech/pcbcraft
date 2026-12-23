@@ -6,7 +6,7 @@ use rhai::Dynamic;
 use serde_json::json;
 
 use super::api::{function_name, Kind, EXPOSED, INDEX};
-use super::{convert, run, signatures, Limits, Request, Session};
+use super::{convert, run, signatures, Clock, Limits, Request, Session, DEFAULT_TIMEOUT};
 use crate::commands::output::{
     Artifact, Frontend, MediaType, Outcome, Product, ScratchDir, Target,
 };
@@ -148,7 +148,12 @@ fn only_plain_values_and_allowlisted_types_reach_a_script() {
         let plain = ["()", "bool", "i64", "f64", "string", "blob"];
         assert!(plain.contains(&value.type_name()), "{}", value.type_name());
     }
-    let session = Session::new(Path::new("/"), Frontend::Mcp, None);
+    let session = Session::new(
+        Path::new("/"),
+        Frontend::Mcp,
+        None,
+        Clock::start(DEFAULT_TIMEOUT),
+    );
     let artifact = Artifact {
         name: "x.csv".into(),
         media: MediaType::Csv,
@@ -349,14 +354,6 @@ fn cwd_and_unknown_keys_are_refused() {
 fn limits_stop_a_runaway_script_and_eval_is_off() {
     let dir = board();
     let limits = Limits {
-        operations: 10_000,
-        ..Limits::default()
-    };
-    let loops = script_with(&dir, "loop {}", limits);
-    assert_eq!(loops.code, 1);
-    assert!(loops.notes.contains("operations"), "{}", loops.notes);
-
-    let limits = Limits {
         timeout: std::time::Duration::from_millis(200),
         ..Limits::default()
     };
@@ -368,6 +365,70 @@ fn limits_stop_a_runaway_script_and_eval_is_off() {
     assert_eq!(eval.code, 2, "{}", eval.notes);
     let clock = script(&dir, "timestamp()");
     assert_eq!(clock.code, 1, "{}", clock.notes);
+}
+
+#[test]
+fn a_script_can_stop_itself_before_the_time_limit_does() {
+    let dir = board();
+    let limits = Limits {
+        timeout: std::time::Duration::from_millis(400),
+        ..Limits::default()
+    };
+    let source = "
+        let rounds = 0;
+        while time_left() > 0.2 { rounds += 1; }
+        #{ rounds: rounds, sum: elapsed() + time_left() }
+    ";
+    let value = emitted(script_with(&dir, source, limits));
+    let value = data(&value[0]);
+    assert!(value["rounds"].as_i64().unwrap() > 0, "{value}");
+    assert!(
+        (value["sum"].as_f64().unwrap() - 0.4).abs() < 0.01,
+        "{value}"
+    );
+}
+
+#[test]
+fn a_reserved_word_says_how_to_write_it() {
+    let dir = board();
+    let dotted = script(&dir, "if ARGS.go == true { 1 }");
+    assert_eq!(dotted.code, 2);
+    assert!(
+        dotted.notes.contains("'go' is a reserved keyword")
+            && dotted.notes.contains(r#"map["go"]"#)
+            && dotted.notes.contains(r##"#{ "go": 1 }"##),
+        "{}",
+        dotted.notes
+    );
+    // What the message and the page recommend works.
+    let quoted = r##"let m = #{ "go": 1, "package": 2 }; m["go"] + m["package"]"##;
+    assert_eq!(data(&emitted(script(&dir, quoted))[0]), &json!(3));
+}
+
+/// The page lists every word that Rhai refuses after a dot, and only those.
+#[test]
+fn the_page_lists_the_reserved_words() {
+    let page = std::fs::read_to_string(Path::new(PAGES).join("language.md")).unwrap();
+    let section = page.split("## Reserved words").nth(1).unwrap();
+    let list = section
+        .lines()
+        .find(|line| line.starts_with("`as`"))
+        .unwrap();
+    let words: Vec<&str> = list
+        .split(['`', ',', ' ', '.'])
+        .filter(|word| !word.is_empty())
+        .collect();
+    let engine = rhai::Engine::new_raw();
+    for word in &words {
+        assert!(engine.compile(format!("m.{word}")).is_err(), "{word}");
+    }
+    for word in [
+        "exit", "begin", "end", "each", "then", "unless", "when", "where", "type", "class", "net",
+        "layer", "value", "part", "name", "at", "ref", "to", "from",
+    ] {
+        assert!(engine.compile(format!("m.{word}")).is_ok(), "{word}");
+    }
+    assert!(words.len() > 50, "{}", words.len());
 }
 
 #[test]
@@ -626,7 +687,12 @@ fn api_pages() -> Vec<String> {
 #[test]
 fn every_documented_example_compiles() {
     let dir = board();
-    let session = std::rc::Rc::new(Session::new(&dir, Frontend::Mcp, None));
+    let session = std::rc::Rc::new(Session::new(
+        &dir,
+        Frontend::Mcp,
+        None,
+        Clock::start(DEFAULT_TIMEOUT),
+    ));
     let engine = super::engine::build(&session, &Limits::default(), &dir, None);
     let pages: Vec<String> = GUIDES
         .iter()
@@ -740,6 +806,55 @@ fn deep_recursion_within_the_limits_does_not_overflow_a_small_caller_stack() {
 }
 
 #[test]
+fn a_failed_test_run_is_an_answer_with_its_findings() {
+    let dir = board();
+    let outcome = script(
+        &dir,
+        r#"
+        let run = tests_single_run(#{ type_name: "JLCPCBDFM", spec: #{ project: "board.kicad_pro" } });
+        #{ ok: run.ok, rings: run.findings.filter(|f| f.subtest == "annular-ring") }
+        "#,
+    );
+    assert!(
+        outcome.notes.contains("[tests_single_run] 1 of"),
+        "{}",
+        outcome.notes
+    );
+    let items = emitted(outcome);
+    let run = data(&items[0]);
+    assert_eq!(run["ok"], false);
+    let ring = &run["rings"][0];
+    assert_eq!(ring["test"], "JLCPCBDFM");
+    assert_eq!(ring["severity"], "error");
+    assert_eq!(ring["unit"], "mm");
+    assert!(
+        ring["value"].as_f64().unwrap() < ring["limit"].as_f64().unwrap(),
+        "{ring}"
+    );
+}
+
+#[test]
+fn a_test_run_that_cannot_start_throws() {
+    let dir = board();
+    let items = emitted(script(
+        &dir,
+        r#"
+        let error = ();
+        try {
+            tests_single_run(#{ type_name: "EMCValidator", spec: #{ project: "board.kicad_pro", nope: 1 } })
+        } catch (err) { error = err }
+        error
+        "#,
+    ));
+    let error = data(&items[0]);
+    assert_eq!(error["code"], 2, "{error}");
+    assert!(
+        error["message"].as_str().unwrap().contains("nope"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_failed_test_run_reports_through_the_tool_error() {
     let dir = board();
     let items = emitted(script(
@@ -747,7 +862,9 @@ fn a_failed_test_run_reports_through_the_tool_error() {
         r#"
         let error = ();
         try {
-            tests_single_run(#{ type_name: "JLCPCBDFM", spec: #{ project: "board.kicad_pro" } })
+            tests_single_run(#{
+                type_name: "JLCPCBDFM", spec: #{ project: "board.kicad_pro" }, format: "human",
+            })
         } catch (err) { error = err }
         error
         "#,
@@ -1083,6 +1200,19 @@ fn a_board_member_fails_like_a_tool() {
             r#"b.check(#{ net: "SIG", via: [1, 1], input: "x" })"#,
             "the board is open",
         ),
+        (r#"b.escape("R1", 7)"#, "Board.escape: no pad on R1 '7'"),
+        (
+            r#"b.escape("R1", 1)"#,
+            "no track width is given, and the net class of the project has none",
+        ),
+        (
+            r#"b.escape("R1", #{ via: [20, 20] })"#,
+            "Board.escape: invalid type",
+        ),
+        (
+            r#"b.nearest("SIG", [21, 24], #{ source: "edge" })"#,
+            "ask for pad, track, via, or zone",
+        ),
         (r#"b.picture(#{ format: "json" })"#, "always a PNG"),
         (r#"board("nothing.kicad_pcb")"#, "nothing.kicad_pcb"),
     ] {
@@ -1183,6 +1313,76 @@ fn proposed_copper_sees_what_was_proposed_before() {
 }
 
 #[test]
+fn a_pad_says_whether_it_can_be_left_and_what_is_in_the_way() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let ask = #{ width: 0.25, via: #{ diameter: 0.6, drill: 0.3 }, layers: "F.Cu" };
+        let part = b.escape("R1", ask);
+        emit([[part.ok, part.closed, part.pads.len()], [true, 0, 2]]);
+        emit([b.escape("R1", 1, ask).connected, true]);
+        // A fence of GND around R1.1, with an opening on the left that is
+        // 0.53 wide. A track needs 0.25 and twice 0.15.
+        let d = b.draft();
+        d.unroute("SIG");
+        d.track(#{
+            net: "GND", layer: "F.Cu", width: 0.25, angle: "free", force: true,
+            points: [[18.2, 19.61], [18.2, 19], [20.15, 19], [20.15, 21], [18.2, 21], [18.2, 20.39]],
+        });
+        let fenced = d.as_board();
+        let closed = fenced.escape("R1", 1, ask);
+        emit([[closed.ok, closed.connected, closed.layers], [false, false, []]]);
+        let place = closed.blocked[0];
+        emit([[place.way, place.kind, place.layer, place.at], ["track", "track", "F.Cu", [18.2, 20.0]]]);
+        emit([[place.missingMm, place.fitsWidth, place.fixed], [0.01, 0.23, false]]);
+        let hit = place.violations[0];
+        emit([[hit.net, hit.gapMm, hit.requiredMm, hit.layers], ["GND", 0.14, 0.15, ["F.Cu"]]]);
+        emit([fenced.escape("R1", ask).pads[0].pad, "1"]);
+        // A thinner track, or a via.
+        let thin = fenced.escape("R1", "1", ask + #{ width: 0.23 });
+        emit([d.track(thin.track).ok, true]);
+        let both = ask + #{ layers: ["F.Cu", "B.Cu"] };
+        let beside = fenced.escape("R1", 1, both);
+        emit([[beside.ok, beside.viaInPadHelps], [false, true]]);
+        let below = fenced.escape("R1", 1, both + #{ via_in_pad: true });
+        emit([[below.ok, below.viaInPad, below.viaLayers], [true, true, ["B.Cu"]]]);
+        emit([d.via(below.via).ok, true]);
+        "#,
+        11,
+    );
+}
+
+#[test]
+fn the_nearest_copper_and_a_via_beside_a_point() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let near = b.nearest("SIG", [21, 26]);
+        emit([[near.len(), near[0].source, near[0].at, near[0].distanceMm], [5, "track", [21.0, 24.0], 1.875]]);
+        let pad = b.nearest("GND", [21, 26], #{ source: "pad", layer: "F.Cu", count: 1 });
+        emit([pad.map(|row| [row.ref, row.pad, row.layers]), [["R1", "2", ["F.Cu"]]]]);
+        let d = b.draft();
+        let size = #{ width: 0.25, diameter: 0.6, drill: 0.3 };
+        // GND is a pour on B.Cu, and SIG has tracks on F.Cu only.
+        let gnd = d.stitch(#{ net: "GND", near: [21, 24] } + size);
+        emit([[gnd.ok, gnd.added, gnd.id, gnd.track, gnd.distanceMm > 0.5], [true, true, 1, (), true]]);
+        let sig = d.stitch(#{ net: "SIG", near: [21, 25] } + size);
+        emit([[sig.ok, sig.track.ok, sig.track.id], [true, true, 3]]);
+        emit([d.summary("SIG").looseEnds, []]);
+        d.undo();
+        emit([d.items().len(), 1]);
+        let none = d.stitch(#{ net: "SIG", near: [35, 15] } + size);
+        emit([[none.ok, none.added, none.why], [false, false, "nothing of the net to connect it to within 2 mm"]]);
+        "#,
+        7,
+    );
+}
+
+#[test]
 fn a_moved_part_is_seen_by_every_question() {
     let dir = board();
     assert_pairs(
@@ -1250,6 +1450,91 @@ fn a_removed_track_makes_room_for_another_way() {
 }
 
 #[test]
+fn a_draft_finds_the_way_for_a_net() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        d.unroute("SIG");
+        // From pad to pad, on the front.
+        let one = d.route(#{ net: "SIG", width: 0.25, vias: false, layers: ["F.Cu"] });
+        emit([[one.ok, one.vias, one.missing, one.outOfTime], [true, 0, [], false]]);
+        emit([one.widthsMm.keys(), ["0.25"]]);
+        emit([d.items().len() > 1 && d.summary("SIG").ok, true]);
+        // It is there already.
+        let again = d.route(#{ net: "SIG", width: 0.25, vias: false });
+        emit([[again.ok, again.added, again.connected], [true, false, 0]]);
+        // One step to take back, whatever it is made of.
+        d.undo();
+        emit([d.items().map(|item| item.kind), ["unroute"]]);
+        let two = d.route(#{ net: "SIG", from: "R1.1", to: "R2.1", width: 0.25, vias: false });
+        emit([[two.ok, two.connected], [true, 1]]);
+        // Without time it stops, and says so.
+        d.undo();
+        let none = d.route(#{ net: "SIG", width: 0.25, vias: false, time: 0 });
+        emit([[none.ok, none.outOfTime], [false, true]]);
+        "#,
+        7,
+    );
+}
+
+#[test]
+fn many_nets_take_the_sizes_of_their_class() {
+    let dir = board();
+    let file = dir.join("board.kicad_pro");
+    let mut project: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    project["net_settings"]["classes"] = json!([{
+        "name": "Default", "clearance": 0.2, "track_width": 0.3, "via_diameter": 0.6,
+        "via_drill": 0.3
+    }]);
+    std::fs::write(&file, project.to_string()).unwrap();
+    assert_pairs(
+        &dir,
+        r#"
+        let d = board().draft();
+        d.unroute("SIG");
+        let answer = d.autoroute(#{ nets: ["SIG"], time: 20 });
+        emit([[answer.ok, answer.connected, answer.open], [true, ["SIG"], []]]);
+        emit([answer.widthsMm.keys(), ["0.3"]]);
+        emit([d.summary().ok, true]);
+        "#,
+        3,
+    );
+}
+
+#[test]
+fn a_draft_starts_from_the_items_of_another() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        d.unroute("SIG");
+        d.via(#{ net: "SIG", at: [19.175, 18], diameter: 0.6, drill: 0.3 });
+        d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: [[19.175, 20], [19.175, 18]] });
+        d.move_all([#{ ref: "R3", rotation: 90 }], #{ force: true });
+        d.remove(2);
+        // Through JSON, as from a file.
+        let again = b.draft(parse_json(#{ items: d.items() }.to_json()).items);
+        emit([again.items() == d.items(), true]);
+        emit([again.summary() == d.summary(), true]);
+        emit([again.items().map(|item| item.id), [1, 3, 4]]);
+        // Numbers go on after the last one.
+        emit([again.via(#{ net: "SIG", at: [19.175, 18], diameter: 0.6, drill: 0.3 }).id, 5]);
+        // The moves of a list can be given again.
+        let moves = d.items().filter(|item| item.kind == "move");
+        let answer = b.draft().move_all(moves, #{ force: true });
+        emit([[answer.added, answer.parts[0].ref, answer.parts[0].rotation], [true, "R3", 90.0]]);
+        "#,
+        5,
+    );
+}
+
+#[test]
 fn a_draft_is_drawn_where_it_changes_the_board() {
     let dir = board();
     let items = emitted(script(
@@ -1298,6 +1583,38 @@ fn a_draft_member_fails_like_a_tool() {
         (r#"d.move("R9", #{ at: [1, 1] })"#, "no footprint 'R9'"),
         (r#"d.move("R1", #{})"#, "give at, rotation, or side"),
         (r#"d.move("R1", #{ side: "top" })"#, "unknown variant `top`"),
+        (
+            r#"d.move_all([#{ ref: "R1" }])"#,
+            "R1: give at, rotation, or side",
+        ),
+        (r#"d.move_all([])"#, "at least one part"),
+        (
+            r#"board().draft([#{ kind: "via", net: "sig", at: [1, 1] }])"#,
+            "Board.draft: change 1: no net 'sig'",
+        ),
+        (r#"d.route("sig")"#, "did you mean 'SIG'?"),
+        (
+            r#"d.route(#{ vias: false })"#,
+            "Draft.route: net is missing",
+        ),
+        (r#"d.route("SIG")"#, "no track width is given"),
+        (
+            r#"d.route(#{ net: "SIG", from: "R1", width: 0.2 })"#,
+            "'R1' is not a pad",
+        ),
+        (
+            r#"d.route(#{ net: "SIG", from: "R2.2", width: 0.2, vias: false })"#,
+            "R2.2 is not a pad of SIG",
+        ),
+        (
+            r#"d.route(#{ net: "SIG", width: 0.2, vias: false, layers: ["F.CU"] })"#,
+            "no copper layer 'F.CU'",
+        ),
+        (
+            r#"d.autoroute(#{ nets: ["SIG"], width: 0.2 })"#,
+            "unknown field `width`",
+        ),
+        (r#"d.autoroute(#{ keep: ["sig"] })"#, "did you mean 'SIG'?"),
         (r#"d.unroute("sig")"#, "did you mean 'SIG'?"),
         (r#"d.unroute(#{})"#, "say what to remove"),
         (

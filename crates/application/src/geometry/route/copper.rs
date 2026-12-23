@@ -1,0 +1,658 @@
+//! The copper of a draft while it is routed: which of it can be moved, what is
+//! connected, and which rules a new piece breaks.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use pcbcraft_domain::geometry::maze::CELL;
+use pcbcraft_domain::geometry::{
+    distance, filled_separation, outline_window, segment_distance, stadium_axis, BoardGeometry,
+    Change, CopperItem, Grid, Islands, Outline, Point, Shape, Source, Window,
+};
+
+use super::super::check::{close, near, place, reach, Candidate, Measure};
+use super::super::draft::{length, Draft, PadId};
+use super::super::pours::{connected, starved, Fill, Fills, Group, Pads};
+use super::field::{Drill, Field, Kit, Nets};
+use super::router::nearest;
+
+/// Copper this close touches.
+const TOUCH: f64 = 1e-6;
+
+/// The pad of a pour that nothing is connected to.
+pub(super) fn plane() -> PadId {
+    PadId {
+        part: String::new(),
+        number: "plane".into(),
+        nth: 0,
+    }
+}
+
+/// What a net is routed with, as places in the [`Kit`].
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Tools {
+    /// The widest first. The others are for places beside pads.
+    pub pens: Vec<usize>,
+    pub drill: Option<usize>,
+}
+
+/// Which copper may be moved.
+#[derive(Debug, Clone, Default)]
+pub(super) enum Movable {
+    #[default]
+    Nothing,
+    /// All that is not held, but for these nets and pieces.
+    AllBut(BTreeSet<String>, BTreeSet<Piece>),
+}
+
+/// A track or via that can be moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Piece {
+    /// Of the board file, by its first shape.
+    Base(usize),
+    /// A change of the draft.
+    Item(u32),
+}
+
+/// What a piece is good for.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Use {
+    None,
+    /// A track with a free end is good for these pieces and pads, which meet
+    /// it on its way.
+    UpTo(Things),
+    Full,
+}
+
+/// Pieces, and shapes of pads.
+type Things = BTreeSet<Result<Piece, usize>>;
+
+/// The middle line and half the width of a straight track.
+fn axis(shape: &Shape) -> Option<(Point, Point, f64)> {
+    match &shape.occupied {
+        Outline::Path(path) if shape.source == Source::Track => stadium_axis(path),
+        _ => None,
+    }
+}
+
+/// What stays the same while a grid is routed on. Threads share it.
+pub(super) struct Scene {
+    pub kit: Kit,
+    /// For each net that is routed or can be moved.
+    pub tools: BTreeMap<String, Tools>,
+    pub nets: Nets,
+    /// Closed by what cannot be moved.
+    pub field: Field,
+    pub movable: Movable,
+    /// The largest distance any rule asks for.
+    pub reach: f64,
+    /// Layers past those for tracks, where only pours are.
+    planes: Vec<String>,
+}
+
+/// The copper at one moment.
+#[derive(Clone)]
+pub(super) struct Copper {
+    pub scene: Arc<Scene>,
+    pub draft: Draft,
+    /// The pours as they were at the last [`Self::refill`], however much was
+    /// moved since. None when no net that is routed or moved has any.
+    pub fills: Option<Arc<Fills>>,
+    /// Pads that had too few bridges to their pour at the start, and those
+    /// that lost some until the last [`Self::refill`].
+    before: Arc<BTreeMap<String, Pads>>,
+    starved: Arc<BTreeMap<String, Pads>>,
+}
+
+impl Movable {
+    fn piece(&self, draft: &Draft, index: usize) -> Option<Piece> {
+        let Self::AllBut(nets, pieces) = self else {
+            return None;
+        };
+        let shape = &draft.board().shapes[index];
+        if shape.net.as_ref().is_none_or(|net| nets.contains(net)) {
+            return None;
+        }
+        let base = draft.base();
+        let piece = if index < base.shapes.len() {
+            let item = base.copper_with(index)?;
+            item.hold
+                .is_none()
+                .then_some(Piece::Base(item.shapes.start))
+        } else {
+            draft.owners(None).of(index).map(Piece::Item)
+        };
+        piece.filter(|piece| !pieces.contains(piece))
+    }
+
+    /// All but these nets, and but copper that nothing would say how to make
+    /// again: what no pad is connected to, and vias that no track goes to, such
+    /// as those that stitch two pours.
+    pub fn all_but(nets: BTreeSet<String>, draft: &Draft) -> Self {
+        let all = Self::AllBut(nets, BTreeSet::new());
+        let mut loose: BTreeMap<&str, BTreeSet<Piece>> = BTreeMap::new();
+        for (index, shape) in draft.board().shapes.iter().enumerate() {
+            if let Some((piece, net)) = all.piece(draft, index).zip(shape.net.as_deref()) {
+                loose.entry(net).or_default().insert(piece);
+            }
+        }
+        for (net, own) in &mut loose {
+            for group in draft.groups(net) {
+                for index in group.shapes {
+                    if let Some(piece) = all.piece(draft, index) {
+                        own.remove(&piece);
+                    }
+                }
+            }
+        }
+        let mut stay: BTreeSet<Piece> = loose.into_values().flatten().collect();
+        stay.extend(all.lone_vias(draft));
+        match all {
+            Self::AllBut(nets, _) => Self::AllBut(nets, stay),
+            Self::Nothing => Self::Nothing,
+        }
+    }
+
+    fn lone_vias(&self, draft: &Draft) -> BTreeSet<Piece> {
+        let board = draft.board();
+        let mut tracks: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
+        for (index, shape) in board.shapes.iter().enumerate() {
+            if let Some(net) = shape.net.as_ref().filter(|_| shape.source == Source::Track) {
+                tracks.entry((net, &shape.layer)).or_default().push(index);
+            }
+        }
+        let (mut all, mut held) = (BTreeSet::new(), BTreeSet::new());
+        for (index, via) in board.shapes.iter().enumerate() {
+            if via.source != Source::Via {
+                continue;
+            }
+            let Some((piece, net)) = self.piece(draft, index).zip(via.net.as_ref()) else {
+                continue;
+            };
+            all.insert(piece);
+            let window = board.shape_window(index).occupied;
+            let mut own = tracks
+                .get(&(net.as_str(), via.layer.as_str()))
+                .into_iter()
+                .flatten();
+            if own.any(|&track| {
+                close(board, track, window, TOUCH)
+                    && filled_separation(&via.occupied, &board.shapes[track].occupied).distance
+                        <= TOUCH
+            }) {
+                held.insert(piece);
+            }
+        }
+        &all - &held
+    }
+}
+
+impl Scene {
+    /// `layers` are those for tracks.
+    pub fn new(
+        draft: &Draft,
+        (kit, tools): (Kit, BTreeMap<String, Tools>),
+        layers: &[String],
+        grid: Grid,
+        movable: Movable,
+    ) -> Self {
+        let board = draft.board();
+        let nets = Nets::of(board);
+        let pours = board.pours.iter();
+        let own = pours.filter(|pour| pour.net.as_ref().is_some_and(|net| tools.contains_key(net)));
+        let mut planes: Vec<String> = Vec::new();
+        for layer in own.flat_map(|pour| &pour.layers) {
+            if !layers.contains(layer) && !planes.contains(layer) {
+                planes.push(layer.clone());
+            }
+        }
+        let moves = (0..board.shapes.len()).map(|index| movable.piece(draft, index).is_some());
+        let moves: Vec<bool> = moves.collect();
+        let skip = |index: usize| moves[index];
+        Self {
+            field: Field::of(board, (&draft.rules, &nets), grid, layers, &kit, &skip),
+            reach: reach(board, &draft.rules),
+            kit,
+            tools,
+            nets,
+            movable,
+            planes,
+        }
+    }
+
+    pub fn grid(&self) -> &Grid {
+        &self.field.grid
+    }
+
+    /// The layers for tracks, and past them the planes.
+    pub fn layers(&self) -> impl Iterator<Item = (usize, &str)> {
+        let layers = self.field.layers.iter().chain(&self.planes);
+        layers.map(String::as_str).enumerate()
+    }
+
+    /// What a length costs to go.
+    pub fn price(&self, mm: f64) -> u32 {
+        (mm / self.grid().step * f64::from(CELL)) as u32
+    }
+
+    pub fn moves(&self) -> bool {
+        matches!(self.movable, Movable::AllBut(..))
+    }
+
+    pub fn drill(&self, net: &str) -> Drill {
+        let drill = self.tools[net].drill;
+        self.kit.drills[drill.expect("only a drill makes vias")]
+    }
+}
+
+impl Copper {
+    pub fn new(scene: Scene, draft: Draft) -> Self {
+        let mut copper = Self {
+            scene: Arc::new(scene),
+            draft,
+            fills: None,
+            before: Arc::default(),
+            starved: Arc::default(),
+        };
+        copper.refill();
+        copper.before = std::mem::take(&mut copper.starved);
+        copper
+    }
+
+    /// Fill the pours anew around the copper there is now.
+    pub fn refill(&mut self) {
+        let poured = self.poured().next().is_some();
+        self.fills = poured.then(|| Arc::clone(self.draft.shared_fills()));
+        let Some(fills) = &self.fills else {
+            return;
+        };
+        let mut starved = fills.starved.clone();
+        starved.retain(|net, pads| {
+            if let Some(before) = self.before.get(net) {
+                pads.retain(|pad| !before.contains(pad));
+            }
+            !pads.is_empty() && self.scene.tools.contains_key(net)
+        });
+        self.starved = Arc::new(starved);
+    }
+
+    /// Whether a pad has too few bridges to its pour that had enough.
+    pub fn starves(&self) -> bool {
+        !self.starved.is_empty()
+    }
+
+    /// The pads of a net that have too few bridges and tracks to its pours, as
+    /// those were filled last.
+    pub fn hungry(&self, net: &str) -> Pads {
+        let fills = self.fills.as_ref();
+        fills.map_or_else(Pads::new, |fills| {
+            starved(self.board(), &self.draft.rules, net, &fills.fills)
+        })
+    }
+
+    /// The nets with pours that are routed or can be moved.
+    pub fn poured(&self) -> impl Iterator<Item = &String> {
+        let nets = self.draft.base().pours.iter();
+        let nets: BTreeSet<&String> = nets.filter_map(|pour| pour.net.as_ref()).collect();
+        let nets = nets.into_iter();
+        nets.filter(|net| self.scene.tools.contains_key(*net))
+    }
+
+    pub fn fills(&self) -> impl Iterator<Item = &Fill> {
+        self.fills.iter().flat_map(|fills| &fills.fills)
+    }
+
+    pub fn board(&self) -> &BoardGeometry {
+        self.draft.board()
+    }
+
+    /// The track or via a shape belongs to, when it can be moved.
+    pub fn piece_of(&self, index: usize) -> Option<Piece> {
+        self.scene.movable.piece(&self.draft, index)
+    }
+
+    /// The connected copper of a net, group by group. A pour that nothing is
+    /// connected to yet is one too, with [`plane`] for a pad. A pad that has
+    /// lost too many of its bridges needs a track to the pour.
+    pub fn groups(&self, net: &str) -> Vec<Group> {
+        let fills = self.fills.as_ref();
+        let fills = fills.map_or(&[][..], |fills| &fills.fills);
+        let none = Pads::new();
+        let starved = self.starved.get(net).unwrap_or(&none);
+        let mut groups = connected(self.board(), net, fills, starved);
+        if groups.iter().all(|group| group.islands.is_empty()) {
+            let pours = &self.board().pours;
+            let own = fills.iter().enumerate();
+            let own = own.filter(|(_, fill)| pours[fill.pour].net.as_deref() == Some(net));
+            let islands = own.flat_map(|(index, fill)| {
+                let areas = fill.areas.iter().enumerate();
+                areas.map(move |(island, area)| (*area, (index, island as u32 + 1)))
+            });
+            let largest = islands.max_by(|one, other| one.0.total_cmp(&other.0));
+            groups.extend(largest.map(|(_, island)| Group {
+                pads: Pads::from([plane()]),
+                shapes: Vec::new(),
+                islands: vec![island],
+            }));
+        }
+        groups
+    }
+
+    /// The islands of pours that some groups have, with their layers.
+    pub fn islands_of(&self, groups: &[Group]) -> Vec<(usize, &Islands, BTreeSet<u32>)> {
+        let mut found = Vec::new();
+        for (index, fill) in self.fills().enumerate() {
+            let own = groups.iter().flat_map(|group| &group.islands);
+            let own = own.filter(|island| island.0 == index);
+            let own: BTreeSet<u32> = own.map(|island| island.1).collect();
+            let layer = self.scene.layers().find(|layer| layer.1 == fill.layer);
+            if let Some((layer, _)) = layer.filter(|_| !own.is_empty()) {
+                found.push((layer, &fill.islands, own));
+            }
+        }
+        found
+    }
+
+    /// The track or via of the board file with this first shape.
+    fn item(&self, first: usize) -> &CopperItem {
+        let item = self.draft.base().copper_with(first);
+        item.expect("a piece is a track or via")
+    }
+
+    /// Where the shapes of a change are on the board.
+    fn indexes_of(&self, id: u32) -> impl Iterator<Item = usize> + '_ {
+        let owners = self.draft.owners(None);
+        let shapes = self.draft.base().shapes.len()..self.board().shapes.len();
+        shapes.filter(move |&index| owners.of(index) == Some(id))
+    }
+
+    pub fn shapes_of(&self, piece: Piece) -> Vec<Shape> {
+        let shapes = &self.board().shapes;
+        match piece {
+            Piece::Base(first) => shapes[self.item(first).shapes.clone()].to_vec(),
+            Piece::Item(id) => {
+                let own = self.indexes_of(id);
+                own.map(|index| shapes[index].clone()).collect()
+            }
+        }
+    }
+
+    /// Whether a piece is still there.
+    pub fn has(&self, piece: Piece) -> bool {
+        match piece {
+            Piece::Base(first) => !self.board().shapes[first].is_blank(),
+            Piece::Item(id) => self.draft.items.iter().any(|item| item.id == id),
+        }
+    }
+
+    /// Take a piece away. The indexes of what comes later on the board move
+    /// up, also those in the groups.
+    pub fn take(&mut self, piece: Piece, groups: &mut [Group]) {
+        match piece {
+            Piece::Base(first) => {
+                let ids = vec![self.item(first).id.clone()];
+                self.draft.put(Change::Unroute { ids });
+            }
+            Piece::Item(id) => {
+                let gone: Vec<usize> = self.indexes_of(id).collect();
+                self.draft.remove(id).expect("it is on the draft");
+                for index in groups.iter_mut().flat_map(|group| &mut group.shapes) {
+                    *index -= gone.iter().filter(|gone| **gone < *index).count();
+                }
+            }
+        }
+    }
+
+    /// The ends of a track with its layer, or the middle of a via on all.
+    pub fn ends(&self, piece: Piece) -> Vec<(Point, Option<String>)> {
+        match piece {
+            Piece::Base(first) => {
+                let item = self.item(first);
+                if item.shapes.len() > 1 {
+                    return vec![(item.ends[0], None)];
+                }
+                let layer = &self.draft.base().shapes[first].layer;
+                item.ends.map(|end| (end, Some(layer.clone()))).to_vec()
+            }
+            Piece::Item(id) => {
+                let item = self.draft.items.iter().find(|item| item.id == id);
+                match item.map(|item| &item.change) {
+                    Some(Change::Via { at, .. }) => vec![(*at, None)],
+                    Some(Change::Track { points, layer, .. }) => {
+                        let ends = [points.first(), points.last()].into_iter().flatten();
+                        ends.map(|end| (*end, Some(layer.clone()))).collect()
+                    }
+                    _ => Vec::new(),
+                }
+            }
+        }
+    }
+
+    /// How wide a track is.
+    fn width(&self, piece: Piece) -> Option<f64> {
+        let shapes = self.shapes_of(piece);
+        let first = shapes.first()?;
+        first.width.or_else(|| Some(2.0 * axis(first)?.2))
+    }
+
+    /// Tracks, vias, and pads of a net at a point, on one layer or on any.
+    pub fn touching(&self, at: Point, layer: Option<&str>, net: &str) -> Vec<usize> {
+        let dot = Outline::Circle {
+            center: at,
+            radius: TOUCH,
+        };
+        self.touched_by(&dot, layer, net)
+    }
+
+    fn touched_by(&self, outline: &Outline, layer: Option<&str>, net: &str) -> Vec<usize> {
+        let board = self.board();
+        let mut found = near(board, outline_window(outline), TOUCH);
+        found.retain(|&index| {
+            let shape = &board.shapes[index];
+            matches!(shape.source, Source::Track | Source::Via | Source::Pad)
+                && shape.net.as_deref() == Some(net)
+                && layer.is_none_or(|layer| shape.layer == layer)
+                && filled_separation(outline, &shape.occupied).distance <= TOUCH
+        });
+        found
+    }
+
+    /// The pads and pieces among some shapes. A via and a through pad have a
+    /// shape on each layer.
+    fn things(&self, shapes: Vec<usize>, but: Piece) -> Things {
+        let shapes = shapes.into_iter();
+        let things = shapes.map(|index| self.piece_of(index).ok_or(index));
+        things.filter(|own| *own != Ok(but)).collect()
+    }
+
+    /// Whether nothing is lost without a piece: it is a via that connects
+    /// fewer than two things, or a track with a free end where nothing but the
+    /// things at its other end is connected to it.
+    pub fn leads_nowhere(&self, piece: Piece, net: &str) -> bool {
+        self.use_of(piece, net) == Use::None
+    }
+
+    pub fn use_of(&self, piece: Piece, net: &str) -> Use {
+        let ends = self.ends(piece);
+        let at = |(at, layer): &(Point, Option<String>)| {
+            let layer = layer.as_deref();
+            let things = self.things(self.touching(*at, layer, net), piece);
+            (things, self.in_pour(*at, layer, net))
+        };
+        let [from, to] = &ends[..] else {
+            let (things, poured) = ends.first().map(at).unwrap_or_default();
+            return if things.len() + usize::from(poured) < 2 {
+                Use::None
+            } else {
+                Use::Full
+            };
+        };
+        let (from, to) = (at(from), at(to));
+        let is_free = |end: &(BTreeSet<_>, bool)| end.0.is_empty() && !end.1;
+        if !is_free(&from) && !is_free(&to) {
+            return Use::Full;
+        }
+        let mut along = BTreeSet::new();
+        for shape in self.shapes_of(piece) {
+            let own = self.touched_by(&shape.occupied, Some(&shape.layer), net);
+            along.extend(self.things(own, piece));
+        }
+        along.retain(|own| !from.0.contains(own) && !to.0.contains(own));
+        let both = is_free(&from) && is_free(&to);
+        // What only touches the round end that is in use does not need the rest.
+        let used = &ends[usize::from(is_free(&from))];
+        if let Some(width) = self.width(piece).filter(|_| !both) {
+            let round = Outline::Circle {
+                center: used.0,
+                radius: width / 2.0,
+            };
+            let near = self.touched_by(&round, used.1.as_deref(), net);
+            let near = self.things(near, piece);
+            along.retain(|own| !near.contains(own));
+        }
+        // Both ends free, and on the way one thing: a stub all the same.
+        if along.len() <= usize::from(both) {
+            Use::None
+        } else {
+            Use::UpTo(along)
+        }
+    }
+
+    /// A track without its tail: it ends where the last of these things meets
+    /// it. `None` when that is where it ends now, and for an arc.
+    pub fn without_tail(&self, piece: Piece, along: &Things, net: &str) -> Option<Change> {
+        let (layer, width, mut points) = match piece {
+            Piece::Base(first) => {
+                let shape = &self.board().shapes[first];
+                axis(shape)?;
+                let ends = self.item(first).ends.to_vec();
+                (&shape.layer, self.width(piece)?, ends)
+            }
+            Piece::Item(id) => {
+                let item = self.draft.items.iter().find(|item| item.id == id)?;
+                let Change::Track {
+                    layer,
+                    width,
+                    points,
+                    ..
+                } = &item.change
+                else {
+                    return None;
+                };
+                (layer, *width, points.clone())
+            }
+        };
+        let is_met = self.touching(points[0], Some(layer), net).len() > 1;
+        if !is_met && !self.in_pour(points[0], Some(layer), net) {
+            points.reverse();
+        }
+        // A track of the board is not replaced to end beside the other one.
+        let reach = match piece {
+            Piece::Base(_) => TOUCH,
+            Piece::Item(_) => width / 2.0,
+        };
+        // Where the others meet it: the piece of the line, and how far on it.
+        let shapes = along.iter().flat_map(|own| match own {
+            Ok(piece) => self.shapes_of(*piece),
+            Err(index) => vec![self.board().shapes[*index].clone()],
+        });
+        let meets = shapes
+            .filter(|shape| shape.layer == *layer)
+            .flat_map(|shape| {
+                let middle = outline_window(&shape.occupied).center();
+                let (from, to, _) = axis(&shape).unwrap_or((middle, middle, 0.0));
+                let lines = points.windows(2).enumerate();
+                let near = lines.map(move |(line, pair)| {
+                    let (_, at) = segment_distance(pair[0], pair[1], from, to);
+                    (line, nearest(at, (pair[0], pair[1])))
+                });
+                let near = near.filter(|(_, on)| {
+                    let end = Outline::Circle {
+                        center: *on,
+                        radius: reach,
+                    };
+                    filled_separation(&end, &shape.occupied).distance <= TOUCH
+                });
+                near.collect::<Vec<_>>()
+            });
+        let last = meets
+            .map(|(line, on)| (line, distance(points[line], on), on))
+            .max_by(|one, other| (one.0, one.1).partial_cmp(&(other.0, other.1)).unwrap())?;
+        let left: f64 = length(&points);
+        points.truncate(last.0 + 1);
+        points.push(last.2);
+        points.dedup_by(|one, other| distance(*one, *other) < TOUCH);
+        (points.len() > 1 && length(&points) + TOUCH < left).then(|| Change::Track {
+            net: net.into(),
+            layer: layer.clone(),
+            width,
+            points,
+        })
+    }
+
+    /// Whether a pour of the net is at a point.
+    fn in_pour(&self, at: Point, layer: Option<&str>, net: &str) -> bool {
+        let mut own = self.fills().filter(|fill| {
+            let pour = &self.draft.base().pours[fill.pour];
+            pour.net.as_deref() == Some(net) && layer.is_none_or(|layer| fill.layer == layer)
+        });
+        own.any(|fill| {
+            let cell = fill.islands.grid.cell(at);
+            cell.is_some_and(|cell| fill.islands.at(cell).is_some())
+        })
+    }
+
+    /// What is near a line with these corners.
+    pub fn around(&self, points: &[Point], width: f64) -> Vec<usize> {
+        let xs = || points.iter().map(|at| at.x);
+        let ys = || points.iter().map(|at| at.y);
+        let half = width / 2.0;
+        let window = Window {
+            x_min: xs().fold(f64::INFINITY, f64::min) - half,
+            x_max: xs().fold(f64::NEG_INFINITY, f64::max) + half,
+            y_min: ys().fold(f64::INFINITY, f64::min) - half,
+            y_max: ys().fold(f64::NEG_INFINITY, f64::max) + half,
+        };
+        near(self.board(), window, self.scene.reach)
+    }
+
+    /// The rules that a new track or via breaks. Of other changes none.
+    pub fn broken_by(&self, change: &Change) -> Vec<Measure> {
+        let (net, piece, around) = match change {
+            Change::Via {
+                net,
+                at,
+                diameter,
+                drill,
+            } => {
+                let piece = Candidate::Via {
+                    at: *at,
+                    diameter: Some(*diameter),
+                    drill: Some(*drill),
+                };
+                (net, piece, self.around(&[*at], *diameter))
+            }
+            Change::Track {
+                net,
+                layer,
+                width,
+                points,
+            } => {
+                let piece = Candidate::Track {
+                    points: points.clone(),
+                    layer: layer.clone(),
+                    width: Some(*width),
+                };
+                (net, piece, self.around(points, *width))
+            }
+            Change::Move { .. } | Change::Unroute { .. } => return Vec::new(),
+        };
+        let (board, rules) = (self.board(), &self.draft.rules);
+        let Ok((placed, mut measures, _)) = place(board, rules, net, &piece) else {
+            return Vec::new();
+        };
+        measures.extend(placed.measures(board, &around, rules, self.draft.owners(None)));
+        measures.retain(Measure::broken);
+        measures
+    }
+}

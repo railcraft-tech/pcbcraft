@@ -10,7 +10,7 @@ use crate::sexp_util::{child, child_atom, child_number, number_at, property, xy_
 
 /// Since this format a footprint has `(transform ...)` in place of `(at ...)`,
 /// and the areas and points in it are relative to it.
-const TRANSFORMS: f64 = 20_260_616.0;
+pub(crate) const TRANSFORMS: f64 = 20_260_616.0;
 /// Since this one a bold text has a thicker line than its file says.
 const BOLD_LINES: f64 = 20_260_826.0;
 const BOLDER: f64 = 1.6;

@@ -8,13 +8,13 @@
 use std::collections::HashMap;
 
 use pcbcraft_domain::geometry::{
-    BoardGeometry, ClearanceClass, CopperItem, Curve, FootprintName, Hold, Outline, PadForm,
-    PathOutline, Point, Shape, Source,
+    BoardGeometry, ClearanceClass, CopperItem, Curve, FootprintName, Forbids, Hold, IslandRule,
+    Outline, PadForm, PadLink, PathOutline, Point, Pour, Relief, Shape, Snag, Source,
 };
 
 const MAGIC: &[u8; 4] = b"PCBG";
 /// Bump when the layout below changes.
-const FORMAT: u8 = 3;
+const FORMAT: u8 = 9;
 
 const SOURCES: [Source; 9] = [
     Source::Track,
@@ -29,6 +29,13 @@ const SOURCES: [Source; 9] = [
 ];
 
 const PAD_FORMS: [PadForm; 3] = [PadForm::Smd, PadForm::Through, PadForm::NonPlated];
+
+const PAD_LINKS: [PadLink; 4] = [
+    PadLink::Solid,
+    PadLink::Thermal,
+    PadLink::ThermalThrough,
+    PadLink::None,
+];
 
 const FLAG_BLOCKS: u8 = 1;
 const FLAG_INSET: u8 = 2;
@@ -54,6 +61,11 @@ pub fn encode(board: &BoardGeometry) -> Vec<u8> {
         writer.f64(footprint.rotation);
         writer.u8(u8::from(footprint.back));
         writer.u8(u8::from(footprint.locked));
+        let own = footprint.snags.iter();
+        let own = own.filter_map(|snag| Snag::ALL.iter().position(|one| one == snag));
+        let own: Vec<u8> = own.map(|index| index as u8).collect();
+        writer.varint(own.len() as u64);
+        own.into_iter().for_each(|index| writer.u8(index));
     }
     writer.varint(board.shapes.len() as u64);
     for shape in &board.shapes {
@@ -70,6 +82,10 @@ pub fn encode(board: &BoardGeometry) -> Vec<u8> {
         let hold = Hold::ALL.iter().position(|hold| Some(*hold) == item.hold);
         writer.u8(hold.map_or(0, |index| index as u8 + 1));
     }
+    writer.varint(board.pours.len() as u64);
+    for pour in &board.pours {
+        writer.pour(pour);
+    }
     writer.finish()
 }
 
@@ -79,7 +95,7 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
     let copper_layers = reader.list(1, |reader| reader.string())?;
     let outer_copper_mm = reader.opt_f64()?;
     let inner_copper_mm = reader.opt_f64()?;
-    let footprints = reader.list(29, |reader| {
+    let footprints = reader.list(30, |reader| {
         Some(FootprintName {
             reference: reader.string()?,
             name: reader.string()?,
@@ -88,6 +104,9 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
             rotation: reader.f64()?,
             back: reader.u8()? != 0,
             locked: reader.u8()? != 0,
+            snags: reader.list(1, |reader| {
+                Snag::ALL.get(usize::from(reader.u8()?)).copied()
+            })?,
         })
     })?;
     let shapes = reader.list(30, |reader| reader.shape())?;
@@ -107,6 +126,7 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
             },
         })
     })?;
+    let pours = reader.list(60, |reader| reader.pour())?;
     reader.done()?;
     Some(BoardGeometry {
         copper_layers,
@@ -115,6 +135,7 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
         inner_copper_mm,
         footprints,
         copper,
+        pours,
         windows: Default::default(),
     })
 }
@@ -225,6 +246,18 @@ impl Writer {
                 self.u8(3);
                 self.opt_string(net.as_deref());
             }
+            ClearanceClass::Keepout(forbids) => {
+                self.u8(4);
+                let all = [
+                    forbids.tracks,
+                    forbids.vias,
+                    forbids.pads,
+                    forbids.pours,
+                    forbids.parts,
+                ];
+                let bits = all.iter().rev();
+                self.u8(bits.fold(0, |bits, one| bits << 1 | u8::from(*one)));
+            }
         }
         self.f64(shape.clearance_mm);
         self.f64(shape.mask_expansion_mm);
@@ -234,9 +267,52 @@ impl Writer {
             .and_then(|form| PAD_FORMS.iter().position(|item| *item == form));
         self.u8(form.map_or(0, |index| index as u8 + 1));
         self.opt_f64(shape.text_height_mm);
+        self.varint(u64::from(shape.pad_nth));
+        self.u8(u8::from(shape.relief.is_some()));
+        if let Some(relief) = &shape.relief {
+            self.f64(relief.turn);
+            self.opt_f64(relief.first);
+            let link = relief
+                .link
+                .and_then(|own| PAD_LINKS.iter().position(|link| *link == own));
+            self.u8(link.map_or(0, |index| index as u8 + 1));
+            self.opt_f64(relief.gap_mm);
+            self.opt_f64(relief.bridge_mm);
+        }
+        self.opt_f64(shape.own_clearance_mm);
         self.outline(&shape.occupied);
         if !same {
             self.outline(&shape.clearance);
+        }
+    }
+
+    fn pour(&mut self, pour: &Pour) {
+        self.string(&pour.id);
+        self.string(&pour.name);
+        self.opt_string(pour.net.as_deref());
+        self.varint(pour.layers.len() as u64);
+        for layer in &pour.layers {
+            self.string(layer);
+        }
+        self.outline(&pour.outline);
+        self.varint(pour.holes.len() as u64);
+        for hole in &pour.holes {
+            self.outline(hole);
+        }
+        self.varint(u64::from(pour.priority));
+        self.f64(pour.gap_mm);
+        self.f64(pour.min_width_mm);
+        let link = PAD_LINKS.iter().position(|link| *link == pour.pads);
+        self.u8(link.unwrap_or(0) as u8);
+        self.f64(pour.thermal_gap_mm);
+        self.f64(pour.bridge_mm);
+        match pour.islands {
+            IslandRule::Remove => self.u8(0),
+            IslandRule::Keep => self.u8(1),
+            IslandRule::RemoveBelow(area) => {
+                self.u8(2);
+                self.f64(area);
+            }
         }
     }
 
@@ -381,6 +457,29 @@ impl<'a> Reader<'a> {
         }
     }
 
+    fn pour(&mut self) -> Option<Pour> {
+        Some(Pour {
+            id: self.string()?,
+            name: self.string()?,
+            net: self.opt_string()?,
+            layers: self.list(1, Self::string)?,
+            outline: self.outline()?,
+            holes: self.list(18, Self::outline)?,
+            priority: u32::try_from(self.varint()?).ok()?,
+            gap_mm: self.f64()?,
+            min_width_mm: self.f64()?,
+            pads: *PAD_LINKS.get(usize::from(self.u8()?))?,
+            thermal_gap_mm: self.f64()?,
+            bridge_mm: self.f64()?,
+            islands: match self.u8()? {
+                0 => IslandRule::Remove,
+                1 => IslandRule::Keep,
+                2 => IslandRule::RemoveBelow(self.f64()?),
+                _ => return None,
+            },
+        })
+    }
+
     fn shape(&mut self) -> Option<Shape> {
         let source = *SOURCES.get(usize::from(self.u8()?))?;
         let layer = self.string()?;
@@ -396,6 +495,17 @@ impl<'a> Reader<'a> {
             3 => ClearanceClass::Copper {
                 net: self.opt_string()?,
             },
+            4 => {
+                let bits = self.u8()?;
+                let bit = |place: u8| bits >> place & 1 == 1;
+                ClearanceClass::Keepout(Forbids {
+                    tracks: bit(0),
+                    vias: bit(1),
+                    pads: bit(2),
+                    pours: bit(3),
+                    parts: bit(4),
+                })
+            }
             _ => return None,
         };
         let clearance_mm = self.f64()?;
@@ -406,6 +516,21 @@ impl<'a> Reader<'a> {
             index => Some(*PAD_FORMS.get(usize::from(index) - 1)?),
         };
         let text_height_mm = self.opt_f64()?;
+        let pad_nth = u16::try_from(self.varint()?).ok()?;
+        let relief = match self.u8()? {
+            0 => None,
+            _ => Some(Relief {
+                turn: self.f64()?,
+                first: self.opt_f64()?,
+                link: match self.u8()? {
+                    0 => None,
+                    index => Some(*PAD_LINKS.get(usize::from(index) - 1)?),
+                },
+                gap_mm: self.opt_f64()?,
+                bridge_mm: self.opt_f64()?,
+            }),
+        };
+        let own_clearance_mm = self.opt_f64()?;
         let occupied = self.outline()?;
         let clearance = if flags & FLAG_SAME_OUTLINE != 0 {
             occupied.clone()
@@ -426,6 +551,9 @@ impl<'a> Reader<'a> {
             drill_length_mm,
             pad_form,
             text_height_mm,
+            relief,
+            own_clearance_mm,
+            pad_nth,
             inset: flags & FLAG_INSET != 0,
             inward: flags & FLAG_INWARD != 0,
             occupied,

@@ -84,6 +84,7 @@ impl Change {
             inner_copper_mm: None,
             footprints: Vec::new(),
             copper: Vec::new(),
+            pours: Vec::new(),
             windows: WindowCache::default(),
         };
         apply_clearance(&mut added, rules);
@@ -115,6 +116,9 @@ impl Shape {
             drill_length_mm: None,
             pad_form: None,
             text_height_mm: None,
+            relief: None,
+            own_clearance_mm: None,
+            pad_nth: 0,
             inset: false,
             inward: false,
             clearance: outline.clone(),
@@ -133,7 +137,7 @@ impl Shape {
         blank
     }
 
-    fn is_blank(&self) -> bool {
+    pub fn is_blank(&self) -> bool {
         self.layer.is_empty()
     }
 }
@@ -235,6 +239,7 @@ impl BoardGeometry {
         let mut board = Self {
             shapes: Vec::with_capacity(self.shapes.len()),
             copper: Vec::new(),
+            pours: self.pours.clone(),
             windows: WindowCache::default(),
             copper_layers: self.copper_layers.clone(),
             outer_copper_mm: self.outer_copper_mm,
@@ -334,7 +339,9 @@ fn same_barrel(a: &Shape, b: &Shape) -> bool {
     let centre = |shape: &Shape| outline_window(&shape.occupied).center();
     match (a.source, b.source) {
         (Source::Via, Source::Via) => distance(centre(a), centre(b)) <= TOUCH,
-        (Source::Pad, Source::Pad) => a.reference == b.reference && a.pad == b.pad,
+        (Source::Pad, Source::Pad) => {
+            a.reference == b.reference && a.pad == b.pad && a.pad_nth == b.pad_nth
+        }
         _ => false,
     }
 }
@@ -377,6 +384,7 @@ mod tests {
             inner_copper_mm: None,
             footprints: Vec::new(),
             copper: Vec::new(),
+            pours: Vec::new(),
             windows: Default::default(),
         };
         let rules = ClearanceRules {
@@ -427,6 +435,25 @@ mod tests {
         let joined = board(&[front, back, via(5.0, 0.0)]);
         assert_eq!(joined_copper(&joined, "SIG", false), [[0, 1, 2, 3]]);
         assert!(joined_copper(&joined, "GND", false).is_empty());
+    }
+
+    #[test]
+    fn two_pads_with_one_number_do_not_join_their_layers() {
+        // Round ones aslant of each other: their boxes meet, their copper not.
+        let mut board = board(&[]);
+        for (nth, place) in [at(0.0, 0.0), at(1.6, 1.6)].into_iter().enumerate() {
+            for layer in layers() {
+                let round = Outline::Circle {
+                    center: place,
+                    radius: 1.0,
+                };
+                let mut pad = Shape::copper(Source::Pad, &layer, "SIG", 2.0, round);
+                (pad.reference, pad.pad) = (Some("SW1".into()), Some("1".into()));
+                pad.pad_nth = nth as u16;
+                board.push_shape(pad);
+            }
+        }
+        assert_eq!(joined_copper(&board, "SIG", false), [[0, 1], [2, 3]]);
     }
 
     #[test]

@@ -8,6 +8,7 @@ mod graphics;
 mod items;
 mod outline;
 mod pads;
+mod snags;
 mod tracks;
 mod zones;
 
@@ -27,8 +28,8 @@ use serde_json::Value;
 use crate::board_text::board_sexp;
 use crate::net::{atom_at, children, head, SExpr};
 use crate::sexp_util::{
-    at_pair, child, child_atom, descendant_number, is_locked, layer_thickness, property,
-    stroke_width, xy_child,
+    at_pair, child, child_atom, child_number, descendant_number, is_locked, layer_thickness,
+    property, stroke_width, xy_child,
 };
 use edges::{chain_edge, mark_cutouts, EdgeSeg};
 use graphics::{courtyard_loops, graphic, silk_property, YardSeg};
@@ -39,9 +40,11 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
     let copper = copper_layers(&expr);
     let nets = net_table(&expr);
     let mask_expansion = descendant_number(&expr, "pad_to_mask_clearance").unwrap_or(0.0);
+    let format = child_number(&expr, "version").unwrap_or(0.0);
     let mut shapes = Vec::new();
     let mut footprints = Vec::new();
     let mut copper_items = Vec::new();
+    let mut pours = Vec::new();
     let mut edge_lines: Vec<EdgeSeg> = Vec::new();
     let holds = tracks::holds(&expr);
     for item in children(&expr).iter().skip(1) {
@@ -52,7 +55,7 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
                     item,
                     &copper,
                     &nets,
-                    mask_expansion,
+                    (mask_expansion, format),
                     &mut shapes,
                     &mut footprints,
                     &mut edge_lines,
@@ -61,7 +64,10 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
             Some("segment") => shapes.extend(tracks::track_segment(item, &nets)?),
             Some("arc") => shapes.extend(tracks::track_arc(item, &nets)?),
             Some("via") => shapes.extend(tracks::via_shapes(item, &copper, &nets)?),
-            Some("zone") => shapes.extend(zones::zone_shapes(item, &copper, &nets)),
+            Some("zone") => {
+                shapes.extend(zones::zone_shapes(item, &copper, &nets));
+                pours.extend(zones::pour(item, &copper, &nets));
+            }
             Some(name) if name.starts_with("gr_") => {
                 graphic(item, Place::identity(), &mut shapes, &mut edge_lines, None)?;
             }
@@ -81,6 +87,7 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
         inner_copper_mm,
         footprints,
         copper: copper_items,
+        pours,
         windows: Default::default(),
     })
 }
@@ -170,8 +177,15 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
             );
         }
     }
+    let ignored = value
+        .pointer("/board/design_settings/rule_severities/starved_thermal")
+        .is_some_and(|severity| severity == "ignore");
     Ok(ClearanceRules {
         min_clearance,
+        min_bridges: match ignored {
+            true => 0,
+            false => number("min_resolved_spokes", 2.0) as usize,
+        },
         min_hole_to_hole: number("min_hole_to_hole", 0.0),
         min_track_width: number("min_track_width", 0.0),
         min_via_diameter: number("min_via_diameter", 0.0),
@@ -189,7 +203,7 @@ fn footprint(
     expr: &SExpr,
     copper: &[String],
     nets: &HashMap<String, String>,
-    mask_expansion: f64,
+    (mask_expansion, format): (f64, f64),
     shapes: &mut Vec<Shape>,
     footprints: &mut Vec<FootprintName>,
     edge_lines: &mut Vec<EdgeSeg>,
@@ -201,6 +215,10 @@ fn footprint(
     let place = Place { at, rot };
     let reference = property(expr, "Reference");
     let name = atom_at(expr, 1);
+    // Mounting holes are often all named `REF**`: their pads are different ones.
+    let same = shapes.iter().filter(|shape| shape.source == Source::Pad);
+    let same = same.filter(|shape| shape.reference == reference);
+    let first_nth = same.map(|pad| pad.pad_nth + 1).max().unwrap_or(0);
     if let (Some(reference), Some(name)) = (&reference, name) {
         footprints.push(FootprintName {
             reference: reference.clone(),
@@ -210,9 +228,11 @@ fn footprint(
             rotation: rot,
             back: child_atom(expr, "layer") == Some("B.Cu"),
             locked: is_locked(expr),
+            snags: snags::of(expr, format),
         });
     }
     let mut yard: Vec<YardSeg> = Vec::new();
+    let mut numbers: HashMap<&str, u16> = HashMap::new();
     for item in children(expr).iter().skip(1) {
         match head(item) {
             Some(kind @ ("fp_line" | "fp_arc"))
@@ -234,15 +254,28 @@ fn footprint(
                     });
                 }
             }
-            Some("pad") => shapes.extend(pads::pad_shapes(
-                item,
-                &place,
-                copper,
-                nets,
-                &reference,
-                name.unwrap_or(""),
-                mask_expansion,
-            )?),
+            Some("pad") => {
+                let mut pad = pads::pad_shapes(
+                    item,
+                    &place,
+                    copper,
+                    nets,
+                    &reference,
+                    name.unwrap_or(""),
+                    (mask_expansion, zones::pad_link(expr)),
+                )?;
+                // One of the pad goes before that of the footprint, and zero
+                // is none.
+                let own = child_number(item, "clearance").or(child_number(expr, "clearance"));
+                let own = own.filter(|own| *own > 0.0);
+                let known = numbers.entry(atom_at(item, 1).unwrap_or(""));
+                let nth = known.and_modify(|nth| *nth += 1).or_insert(first_nth);
+                for shape in &mut pad {
+                    shape.pad_nth = *nth;
+                    shape.own_clearance_mm = own;
+                }
+                shapes.extend(pad);
+            }
             Some("property") => silk_property(item, place, &reference, shapes),
             Some("zone") => shapes.extend(zones::zone_shapes(item, copper, nets)),
             Some(kind) if kind.starts_with("fp_") => {
@@ -282,6 +315,9 @@ fn make_shape(
         drill_length_mm: None,
         pad_form: None,
         text_height_mm: None,
+        relief: None,
+        own_clearance_mm: None,
+        pad_nth: 0,
         inset,
         inward: false,
         clearance: occupied.clone(),

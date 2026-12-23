@@ -13,7 +13,7 @@ use super::classify::prefix_is;
 use super::model::{Model, Pad, Part};
 use super::nets::{is_ground, is_power};
 use super::{finish, number_schema, object_schema};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
 #[derive(Debug, Deserialize)]
@@ -76,10 +76,13 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
                 .filter(|cap| cap.pads.iter().any(|pad| pad.net == rail))
                 .collect();
             if on_rail.is_empty() {
-                findings.push((
-                    TestStatus::Failed,
-                    format!("{} has no decoupling capacitor on {rail}", ic.reference),
-                ));
+                let text = format!("{} has no decoupling capacitor on {rail}", ic.reference);
+                findings.push(
+                    Finding::new(TestStatus::Failed, text)
+                        .part(&ic.reference)
+                        .net(rail)
+                        .at(ic.center),
+                );
                 continue;
             }
             let pads: Vec<&Pad> = ic.pads.iter().filter(|pad| pad.net == rail).collect();
@@ -92,14 +95,22 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
                     .zip([TestStatus::Failed, TestStatus::Failed, TestStatus::Warning])
                     .find(|(limit, _)| gap + 1e-6 >= *limit);
                 match limit {
-                    Some((limit, status)) => findings.push((
-                        status,
-                        format!(
-                            "{} to {} is {gap:.2} mm on {rail}, past {limit:.0} mm",
-                            pad_label(&ic.reference, pad),
-                            cap.reference
-                        ),
-                    )),
+                    Some((limit, status)) => findings.push(
+                        Finding::new(
+                            status,
+                            format!(
+                                "{} to {} is {gap:.2} mm on {rail}, past {limit:.0} mm",
+                                pad_label(&ic.reference, pad),
+                                cap.reference
+                            ),
+                        )
+                        .part(&ic.reference)
+                        .pad(pad.number.as_deref())
+                        .other_part(&cap.reference)
+                        .net(rail)
+                        .at(pad.at)
+                        .measured(gap, limit, "mm"),
+                    ),
                     None => {
                         placed.insert((cap.reference.as_str(), rail));
                     }
@@ -183,7 +194,7 @@ fn via_findings(
     caps: &[&Part],
     placed: &BTreeSet<(&str, &str)>,
     settings: &Settings,
-) -> Vec<(TestStatus, String)> {
+) -> Vec<Finding> {
     if model.board.copper_layers.len() <= 2 || model.barrels().next().is_none() {
         return Vec::new();
     }
@@ -207,23 +218,37 @@ fn via_findings(
                     .iter()
                     .map(|at| distance(*at, pad.at))
                     .min_by(f64::total_cmp);
-                match (ground.nearest(pad.at), rail_gap) {
-                    (Some(left), Some(right)) => Some(left.min(right)),
-                    (left, right) => left.or(right),
-                }
+                let gap = match (ground.nearest(pad.at), rail_gap) {
+                    (Some(left), Some(right)) => left.min(right),
+                    (left, right) => left.or(right)?,
+                };
+                Some((gap, pad))
             })
-            .min_by(f64::total_cmp);
+            .min_by(|left, right| left.0.total_cmp(&right.0));
         match nearest {
-            None => findings.push((
-                TestStatus::Warning,
-                format!("{reference} has no ground or {rail} via on the board"),
-            )),
-            Some(gap) if gap + 1e-6 >= settings.via_mm => findings.push((
-                TestStatus::Warning,
-                format!(
-                    "{reference} ground pad is {gap:.2} mm from the nearest ground or {rail} via"
-                ),
-            )),
+            None => findings.push(
+                Finding::new(
+                    TestStatus::Warning,
+                    format!("{reference} has no ground or {rail} via on the board"),
+                )
+                .part(reference)
+                .net(rail)
+                .at(cap.center),
+            ),
+            Some((gap, pad)) if gap + 1e-6 >= settings.via_mm => findings.push(
+                Finding::new(
+                    TestStatus::Warning,
+                    format!(
+                        "{reference} ground pad is {gap:.2} mm from the nearest ground or {rail} via"
+                    ),
+                )
+                .part(reference)
+                .pad(pad.number.as_deref())
+                .net(&pad.net)
+                .other_net(rail)
+                .at(pad.at)
+                .measured(gap, settings.via_mm, "mm"),
+            ),
             Some(_) => {}
         }
     }
@@ -232,28 +257,22 @@ fn via_findings(
 
 /// Warns when the schematic gives values for the rail's capacitors and none
 /// is small enough to decouple high frequencies.
-fn hf_finding(
-    model: &Model<'_>,
-    caps: &[&Part],
-    rail: &str,
-    hf_max_uf: f64,
-) -> Option<(TestStatus, String)> {
+fn hf_finding(model: &Model<'_>, caps: &[&Part], rail: &str, hf_max_uf: f64) -> Option<Finding> {
     let values: Vec<f64> = caps
         .iter()
         .filter(|cap| cap.pads.iter().any(|pad| pad.net == rail))
         .filter_map(|cap| farads(model.values.get(&cap.reference)?))
         .collect();
-    if values.is_empty()
-        || values
-            .iter()
-            .any(|value| *value <= hf_max_uf * 1e-6 * (1.0 + 1e-9))
-    {
+    let smallest_uf = values.into_iter().min_by(f64::total_cmp)? * 1e6;
+    if smallest_uf <= hf_max_uf * (1.0 + 1e-9) {
         return None;
     }
-    Some((
-        TestStatus::Warning,
-        format!("{rail} has no capacitor of {hf_max_uf} µF or less"),
-    ))
+    let text = format!("{rail} has no capacitor of {hf_max_uf} µF or less");
+    Some(
+        Finding::new(TestStatus::Warning, text)
+            .net(rail)
+            .measured(smallest_uf, hf_max_uf, "µF"),
+    )
 }
 
 fn farads(value: &str) -> Option<f64> {
@@ -307,7 +326,7 @@ mod tests {
         let lines = run(&board, &spec_only());
         let found = line(&lines, "decoupling");
         assert_eq!(found.status, TestStatus::Failed, "{:?}", found.details);
-        assert!(found.details[0].contains("AVDD"), "{:?}", found.details);
+        assert!(found.texts()[0].contains("AVDD"), "{:?}", found.details);
         // A capacitor from AVDD to AVSS counts: AVSS is ground.
         board.shapes.push(pad("C1", "AVDD", Point::new(10.0, 12.0)));
         board.shapes.push(pad("C1", "AVSS", Point::new(11.0, 12.0)));
@@ -355,7 +374,7 @@ mod tests {
         assert_eq!(found.status, TestStatus::Failed, "{:?}", found.details);
         assert_eq!(found.details.len(), 1, "{:?}", found.details);
         assert!(
-            found.details[0].starts_with("U1 pad 9 to C1"),
+            found.texts()[0].starts_with("U1 pad 9 to C1"),
             "{:?}",
             found.details
         );
@@ -377,7 +396,7 @@ mod tests {
         let lines = run_with_values(&board, &[("C1", "10uF")], &spec_only());
         let found = line(&lines, "decoupling");
         assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
-        assert_eq!(found.details, vec!["+3V3 has no capacitor of 1 µF or less"]);
+        assert_eq!(found.texts(), vec!["+3V3 has no capacitor of 1 µF or less"]);
         let lines = run_with_values(&board, &[("C1", "100n")], &spec_only());
         assert_eq!(line(&lines, "decoupling").status, TestStatus::Passed);
         // Unreadable or missing values skip the value rule.
@@ -406,7 +425,7 @@ mod tests {
         let found = line(&lines, "decoupling");
         assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
         assert!(
-            found.details[0].contains("C1 ground pad is"),
+            found.texts()[0].contains("C1 ground pad is"),
             "{:?}",
             found.details
         );

@@ -9,7 +9,7 @@ use clap::ValueEnum;
 
 use self::args::{
     BoardProfile, OutputFormat, ALTERNATIVES_FORMATS, DISTANCE_FORMATS, DUMP_FORMATS,
-    NET_CLASS_FORMATS, NET_DUMP_FORMATS, SCRIPT_API_FORMATS, SCRIPT_LIST_FORMATS,
+    NET_CLASS_FORMATS, NET_DUMP_FORMATS, SCRIPT_API_FORMATS, SCRIPT_LIST_FORMATS, TESTS_FORMATS,
 };
 use self::geometry::GeometryKind;
 use self::output::Outcome;
@@ -141,7 +141,7 @@ fn registry() -> Vec<Tool> {
             description: "Move a finished draft into the board that is open in KiCad, as the last step of a change. Plan first with a draft in script_run: a check there takes 1 to 2 ms and names what is in the way, while KiCad takes a track across a foreign pad without a word and needs seconds of DRC to notice. Sends everything as one undo step, fills the zones, compares KiCad's DRC with the one before, and saves the board when it is no worse. Otherwise on_errors decides. ok true: confirmed and saved. takenBack true: the board is as before, go back to the draft. kept true: the change is in the editor and not saved; end it with kicad_resolve. In a script, apply() of a draft does the same.",
             input_schema: schema(
                 json!({
-                    "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All changes of the draft, exactly as its items() returns them: {kind: \"track\", net, layer, width, points}, {kind: \"via\", net, at, diameter, drill}, {kind: \"move\", ref, at, rotation, side}, and {kind: \"unroute\", ids} for old tracks and vias to remove, in board millimetres. A size left out comes from the net class, and a move keeps what is left out. Instead of ids, unroute takes net, pad (\"R1.2\"), part, or at with net and layer."},
+                    "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All changes of the draft, exactly as its items() returns them: {kind: \"track\", net, layer, width, points}, {kind: \"via\", net, at, diameter, drill}, {kind: \"move\", ref, at, rotation, side}, and {kind: \"unroute\", ids} for old tracks and vias to remove, in board millimetres. A size left out comes from the net class, and a move keeps what is left out. locked: true on a move or an unroute also changes what is locked in KiCad, when the user agreed. Instead of ids, unroute takes net, pad (\"R1.2\"), part, or at with net and layer."},
                     "name": {"type": "string", "description": "Name of the undo step in KiCad, for example \"SIG on F.Cu\". Made from the changes when left out."},
                     "on_errors": {"type": "string", "enum": kicad::ON_ERRORS, "description": "When KiCad's DRC gets worse: take_back removes the change again, keep leaves it in the editor without saving. Defaults to kicad.on_errors in pcbcraft.yaml, otherwise take_back."},
                     "force": {"type": "boolean", "description": "Send a draft that breaks pcbcraft's rules and let KiCad's DRC decide. For places that the custom rules of the project allow."},
@@ -171,11 +171,12 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "kicad_resolve",
-            description: "End a change that kicad_apply or kicad_schematic_apply left open (kept true): save it with its errors, or take it back. Save only what the user accepted. Edits that came after it are never saved or removed. For the schematic, take_back also undoes the change that was saved last, as long as nobody saved these sheets since.",
+            description: "End a change that kicad_apply or kicad_schematic_apply left open (kept true): save it with its errors, or take it back. Save only what the user accepted. Edits that a person made are never removed, and saved only with edits. For the schematic, take_back also undoes the change that was saved last, as long as nobody saved these sheets since.",
             input_schema: schema(
                 json!({
                     "decision": {"type": "string", "enum": kicad::DECISIONS, "description": "save, or take_back."},
                     "document": {"type": "string", "enum": kicad::DOCUMENTS, "description": "Which change: the one on the board, or the one of the schematic. Defaults to board."},
+                    "edits": {"type": "boolean", "description": "With save: save the board as it is in KiCad, with everything a person edited there and did not save, also when no change waits. kicad_status lists it under differences. Only when the user agreed."},
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
                 }),
@@ -199,7 +200,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "board_net_classes_list",
-            description: "List the net classes in the KiCad project, with the patterns and assignments that put nets in them.",
+            description: "List the net classes in the KiCad project, with the patterns and assignments that put nets in them, and the nets of the board that more than one class claims, with the one that wins.",
             input_schema: schema(
                 json!({
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file."},
@@ -211,7 +212,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "board_net_classes_add",
-            description: "Add a net class to the KiCad project. Lengths are millimetres, for example 0.2 or 0.2mm; an omitted length comes from Default. pattern adds net name patterns that assign nets to the class. An existing name is refused unless replace is true, which changes only the given fields and adds the new patterns.",
+            description: "Add a net class to the KiCad project. Lengths are millimetres, for example 0.2 or 0.2mm; an omitted length comes from Default. pattern adds net name patterns that assign nets to the class. An existing name is refused unless replace is true, which changes only the given fields and adds the new patterns. The answer says how many nets of the board each pattern catches, and warns about nets that match only through their sheet path, unconnected pins, and nets where another class wins.",
             input_schema: schema(
                 json!({
                     "name": {"type": "string", "description": "Class name, for example Power."},
@@ -333,7 +334,8 @@ fn registry() -> Vec<Tool> {
                     "group": {"type": "string", "description": "Run the files named under tests.groups in pcbcraft.yaml. Not together with name."},
                     "junit_xml": {"type": "string", "description": "Write a JUnit XML report to this path. Relative to cwd. The console output stays."},
                     "baseline": {"type": "string", "description": "Report only findings that are not in this baseline file, relative to cwd, and count the new, known, and gone ones. Known failures do not fail the run. Use it after an edit to see what the edit broke."},
-                    "save_baseline": {"type": "string", "description": "Save the findings of this run to this file, relative to cwd, for a later baseline. Test types that did not run keep their entries."}
+                    "save_baseline": {"type": "string", "description": "Save the findings of this run to this file, relative to cwd, for a later baseline. Test types that did not run keep their entries."},
+                    "format": format_property(TESTS_FORMATS, "human prints a report that cuts long lists. json gives every finding as data: test, subtest, severity, message, and where known net, ref, at [x, y] in mm, value, limit, and unit. Defaults to human.")
                 }),
                 &[],
             ),
@@ -377,7 +379,8 @@ fn registry() -> Vec<Tool> {
                         "additionalProperties": true
                     },
                     "baseline": {"type": "string", "description": "Report only findings that are not in this baseline file, relative to cwd, and count the new, known, and gone ones. Known failures do not fail the run. Use it after an edit to see what the edit broke."},
-                    "save_baseline": {"type": "string", "description": "Save the findings of this run to this file, relative to cwd, for a later baseline. Test types that did not run keep their entries."}
+                    "save_baseline": {"type": "string", "description": "Save the findings of this run to this file, relative to cwd, for a later baseline. Test types that did not run keep their entries."},
+                    "format": format_property(TESTS_FORMATS, "human prints a report that cuts long lists. json gives every finding as data: test, subtest, severity, message, and where known net, ref, at [x, y] in mm, value, limit, and unit. Defaults to human.")
                 }),
                 &["type_name", "spec"],
             ),
@@ -517,6 +520,7 @@ fn registry() -> Vec<Tool> {
                     "mark": marks_property(),
                     "labels": {"type": "boolean", "description": "Name every part on the picture. Needs format png."},
                     "grid": {"type": "number", "description": "Draw a grid with this many millimetres between lines, numbered along the top and left edge. Use it to read positions off the picture. Needs format png."},
+                    "width": {"type": "integer", "description": "Width of the picture in pixels. Omit it for one as large as is useful. Needs format png."},
                     "highlight": {"type": "array", "items": {"type": "string"}, "description": "Nets drawn in blue over the faded picture, for example [\"/USB_P\"]. Needs format png."},
                     "output": {"type": "string", "description": "JSON defaults to stdout. PNG defaults to pcb-geometry.png. inline returns the file in the response: a PNG as an image."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."},

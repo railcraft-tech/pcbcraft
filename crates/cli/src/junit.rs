@@ -226,10 +226,11 @@ pub fn write_report(path: &Path, report: &Report) -> Result<()> {
     Ok(())
 }
 
-/// Forwards every event and keeps a JUnit report of the same run.
+/// Forwards every event, and keeps the lines and a JUnit report of the same run.
 pub struct Capture<P> {
     inner: P,
     report: Report,
+    lines: Vec<TestLine>,
 }
 
 impl<P> Capture<P> {
@@ -241,11 +242,13 @@ impl<P> Capture<P> {
                 suites: Vec::new(),
                 errors: Vec::new(),
             },
+            lines: Vec::new(),
         }
     }
 
-    pub fn report(&self) -> &Report {
-        &self.report
+    /// The JUnit report, and every line of the run with all its findings.
+    pub fn finish(self) -> (Report, Vec<TestLine>) {
+        (self.report, self.lines)
     }
 }
 
@@ -279,6 +282,7 @@ impl<P: TestPrinter> TestPrinter for Capture<P> {
                 details: line.details.clone(),
             });
         }
+        self.lines.push(line.clone());
         self.inner.test_line(line);
     }
 

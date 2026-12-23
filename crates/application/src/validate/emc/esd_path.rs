@@ -8,7 +8,7 @@ use super::classify::{is_connector, is_tvs};
 use super::model::{pad_gap, Model, Part};
 use super::nets::is_ground;
 use super::{finish, number_schema, object_schema};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
 #[derive(Debug, Deserialize)]
@@ -56,38 +56,47 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             continue;
         }
         if gap + 1e-6 > settings.max_mm {
-            findings.push((
-                TestStatus::Warning,
-                format!("{} is {gap:.1} mm from {connector}", device.reference),
-            ));
+            let text = format!("{} is {gap:.1} mm from {connector}", device.reference);
+            findings.push(
+                Finding::new(TestStatus::Warning, text)
+                    .part(&device.reference)
+                    .other_part(connector)
+                    .at(device.center)
+                    .measured(gap, settings.max_mm, "mm"),
+            );
         }
         // A clamp between two lines has no ground of its own.
-        let Some(vias) = device
+        let Some((vias, pad)) = device
             .pads
             .iter()
             .filter(|pad| is_ground(&pad.net))
-            .map(|pad| ground.count_within(pad.at, settings.via_radius_mm) as u32)
-            .max()
+            .map(|pad| {
+                let vias = ground.count_within(pad.at, settings.via_radius_mm);
+                (vias as u32, pad)
+            })
+            .max_by_key(|(vias, _)| *vias)
         else {
             continue;
         };
-        if vias == 0 && settings.min_vias > 0 {
-            findings.push((
-                TestStatus::Failed,
-                format!(
-                    "{} has no ground via within {:.0} mm",
-                    device.reference, settings.via_radius_mm
-                ),
-            ));
-        } else if vias < settings.min_vias {
-            findings.push((
-                TestStatus::Warning,
-                format!(
-                    "{} has {vias} ground via within {:.0} mm",
-                    device.reference, settings.via_radius_mm
-                ),
-            ));
+        if vias >= settings.min_vias {
+            continue;
         }
+        let (status, count) = match vias {
+            0 => (TestStatus::Failed, "no".to_string()),
+            _ => (TestStatus::Warning, vias.to_string()),
+        };
+        let text = format!(
+            "{} has {count} ground via within {:.0} mm",
+            device.reference, settings.via_radius_mm
+        );
+        findings.push(
+            Finding::new(status, text)
+                .part(&device.reference)
+                .pad(pad.number.as_deref())
+                .net(&pad.net)
+                .at(pad.at)
+                .measured(vias.into(), settings.min_vias.into(), "vias"),
+        );
     }
     finish("esd-path", findings)
 }
@@ -114,7 +123,15 @@ fn protected<'a>(device: &Part, connectors: &[&'a Part]) -> Option<(f64, &'a str
 mod tests {
     use super::super::test_support::*;
     use crate::ports::TestStatus;
-    use pcbcraft_domain::geometry::{FootprintName, Point};
+    use pcbcraft_domain::geometry::{BoardGeometry, FootprintName, Point};
+
+    /// A pin on `net` and a ground pin beside it.
+    fn connector(board: &mut BoardGeometry, reference: &str, net: &str, at: Point) {
+        board.shapes.push(pad(reference, net, at));
+        board
+            .shapes
+            .push(pad(reference, "GND", Point::new(at.x, at.y - 2.0)));
+    }
 
     #[test]
     fn a_tvs_needs_ground_vias_beside_it() {
@@ -122,9 +139,7 @@ mod tests {
         board
             .footprints
             .push(FootprintName::named("D1", "Package_TO_SOT_SMD:SOT-23_TVS"));
-        board
-            .shapes
-            .push(pad("J1", "USB_D+", Point::new(10.0, 10.0)));
+        connector(&mut board, "J1", "USB_D+", Point::new(10.0, 10.0));
         board
             .shapes
             .push(pad("D1", "USB_D+", Point::new(14.0, 10.0)));
@@ -145,17 +160,15 @@ mod tests {
         board
             .footprints
             .push(FootprintName::named("D1", "Package_TO_SOT_SMD:SOT-23_TVS"));
-        board.shapes.push(pad("J1", "SDA", Point::new(12.0, 10.0)));
-        board
-            .shapes
-            .push(pad("J2", "USB_D+", Point::new(44.0, 10.0)));
+        connector(&mut board, "J1", "SDA", Point::new(12.0, 10.0));
+        connector(&mut board, "J2", "USB_D+", Point::new(44.0, 10.0));
         board
             .shapes
             .push(pad("D1", "USB_D+", Point::new(14.0, 10.0)));
         let lines = run(&board, &spec_only());
         // No ground pad, so nothing about vias.
         assert_eq!(
-            line(&lines, "esd-path").details,
+            line(&lines, "esd-path").texts(),
             vec!["D1 is 30.0 mm from J2"]
         );
     }

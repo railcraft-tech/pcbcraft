@@ -35,7 +35,7 @@ use serde_json::{json, Map, Value};
 
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 use model::Model;
 
 const DETAIL_CAP: usize = 12;
@@ -280,7 +280,7 @@ impl ValidatorInterface for EMCValidator {
 }
 
 /// Every check reports through this: the worst finding wins, details are capped.
-fn finish(name: &str, findings: Vec<(TestStatus, String)>) -> Line {
+fn finish(name: &str, findings: Vec<Finding>) -> Line {
     Line::from_findings(name, findings, DETAIL_CAP)
 }
 
@@ -358,7 +358,7 @@ mod tests {
             }
         }
         assert_eq!(
-            line(&lines, "cavity-resonance").details[0],
+            line(&lines, "cavity-resonance").texts()[0],
             "no two neighbouring planes"
         );
     }

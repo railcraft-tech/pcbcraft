@@ -8,13 +8,19 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::scheduler::stable_label;
-use super::validator::{worse, Line};
+use super::validator::{worse, Line, WARNING_MARK};
 use crate::ports::TestStatus;
 
 const VERSION: u32 = 1;
 
+/// What a finding is remembered by. The mark of a warning on a failed line is
+/// not a part of it: the same finding has none once the failures are repaired.
+fn remembered(text: &str) -> &str {
+    text.strip_prefix(WARNING_MARK).unwrap_or(text)
+}
+
 /// What a test that fails without a detail is remembered by.
-const BARE: &str = "(no detail)";
+pub(super) const BARE: &str = "(no detail)";
 
 /// Saved findings by test, such as `JLCPCBDFM.body-spacing`. A finding is its
 /// text, so one that moved or changed its value counts as new.
@@ -26,7 +32,7 @@ pub struct Baseline {
 }
 
 /// How a run compares with its baseline.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct BaselineCounts {
     pub new: usize,
     pub known: usize,
@@ -72,8 +78,15 @@ pub struct Comparison {
 
 impl Comparison {
     pub fn new(known: Option<&Baseline>) -> Self {
+        let left = known.map(|baseline| {
+            let mut left = baseline.findings.clone();
+            for text in left.values_mut().flatten() {
+                *text = remembered(text).to_string();
+            }
+            left
+        });
         Self {
-            left: known.map(|baseline| baseline.findings.clone()),
+            left,
             ..Self::default()
         }
     }
@@ -91,38 +104,33 @@ impl Comparison {
             line.details.push(BARE.into());
         }
         let key = format!("{group}.{}", stable_label(&line.name, line.subtest));
-        let findings: Vec<(String, TestStatus)> = line
-            .details
-            .iter()
-            .enumerate()
-            .map(|(index, detail)| (detail.clone(), line.severity(index)))
-            .collect();
         let found = self.found.entry(key.clone()).or_default();
-        found.extend(findings.iter().map(|(detail, _)| detail.clone()));
+        let details = line.details.iter();
+        found.extend(details.map(|finding| remembered(&finding.text).to_string()));
         let Some(left) = &mut self.left else {
             return;
         };
         let known = left.entry(key).or_default();
-        let fresh: Vec<(String, TestStatus)> = findings
-            .into_iter()
-            .filter(|(detail, _)| {
-                let at = known.iter().position(|have| have == detail);
-                if let Some(at) = at {
-                    known.swap_remove(at);
-                }
-                at.is_none()
-            })
-            .collect();
-        self.counts.known += line.details.len() - fresh.len();
-        self.counts.new += fresh.len();
-        line.status = fresh
+        let before = line.details.len();
+        let own = line.status;
+        line.details.retain(|finding| {
+            let text = remembered(&finding.text);
+            let at = known.iter().position(|have| have == text);
+            if let Some(at) = at {
+                known.swap_remove(at);
+            }
+            at.is_none()
+        });
+        self.counts.known += before - line.details.len();
+        self.counts.new += line.details.len();
+        line.status = line
+            .details
             .iter()
-            .fold(TestStatus::Passed, |status, (_, next)| worse(status, *next));
-        if fresh.is_empty() {
+            .map(|finding| finding.status.unwrap_or(own))
+            .fold(TestStatus::Passed, worse);
+        if line.details.is_empty() {
             line.notes.clear();
         }
-        line.severities = fresh.iter().map(|(_, status)| *status).collect();
-        line.details = fresh.into_iter().map(|(detail, _)| detail).collect();
     }
 
     fn ran(&self, key: &str) -> bool {
@@ -166,13 +174,14 @@ impl Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ports::Finding;
 
     fn line(name: &str, findings: &[(TestStatus, &str)]) -> Line {
         Line::from_findings(
             name,
             findings
                 .iter()
-                .map(|(status, text)| (*status, text.to_string()))
+                .map(|(status, text)| Finding::new(*status, *text))
                 .collect(),
             1,
         )
@@ -215,7 +224,7 @@ mod tests {
         );
         run.apply("DFM", &mut next);
         assert_eq!(next.status, Failed);
-        assert_eq!(next.details, ["b", "c"]);
+        assert_eq!(next.texts(), ["b", "c"]);
         assert_eq!(
             run.counts().unwrap(),
             BaselineCounts {
@@ -233,6 +242,22 @@ mod tests {
         let mut next = line("gap", &[(Failed, "a"), (Warning, "w")]);
         run.apply("DFM", &mut next);
         assert_eq!(next.status, Warning);
+    }
+
+    #[test]
+    fn a_known_warning_stays_known_when_the_failures_beside_it_are_repaired() {
+        let known = saved(&mut [line("gap", &[(Failed, "a"), (Warning, "w")])]);
+        assert_eq!(known.findings["DFM.gap"], ["a", "w"]);
+        // An older file has the mark that is printed on a failed line.
+        let older = r#"{"version": 1, "findings": {"DFM.gap": ["a", "warning: w"]}}"#;
+        for known in [known, Baseline::parse(older).unwrap()] {
+            for now in [vec![(Warning, "w")], vec![(Failed, "a"), (Warning, "w")]] {
+                let mut run = Comparison::new(Some(&known));
+                let mut next = line("gap", &now);
+                run.apply("DFM", &mut next);
+                assert_eq!((next.status, run.counts().unwrap().new), (Passed, 0));
+            }
+        }
     }
 
     #[test]

@@ -23,7 +23,7 @@ The full reference is [Scripting API](scripting-api/README.md). In short:
 - Tools with a `format` return data (maps and arrays) unless the call asks for `format: "human"`.
 - A failing tool throws a [`ToolError`](scripting-api/ToolError.md), which `try` / `catch` can handle.
 - `emit(value)` and the script's last expression are what the run returns: text, JSON, files, or images.
-- A script sees nothing else: no clock, no `eval`, no network or process access, and files only through the tools and `read_text`/`write_text`. It runs for at most 300 seconds unless `--timeout` says otherwise.
+- A script sees nothing else: no time of day, no `eval`, no network or process access, and files only through the tools and `read_text`/`write_text`. It runs for at most 300 seconds unless `--timeout` says otherwise.
 
 ## Named scripts
 
@@ -214,7 +214,7 @@ let ratio = bottom / (top + bottom);
 }
 ```
 
-Where a validator already exists, call it instead of repeating its rule: `tests_single_run(#{ type_name: "ResistorPower", spec: #{ ... } })` returns its report, and throws a `ToolError` with code 1 when it fails.
+Where a validator already exists, call it instead of repeating its rule: `tests_single_run(#{ type_name: "ResistorPower", spec: #{ ... } })` returns `ok` and its `findings` as data, also when it fails.
 
 ### Your own search for alternatives
 

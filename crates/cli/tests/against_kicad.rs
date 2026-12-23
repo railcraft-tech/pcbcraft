@@ -438,9 +438,12 @@ fn a_draft_agrees_with_the_drc_of_its_copy() {
             net: "/right/OUT", layer: "B.Cu",
             points: [ends[0], [ends[0][0], 96.0], [ends[1][0], 96.0], ends[1]]
         });
+        // Alone in the pour of GND: KiCad would make it GND.
+        good.via(#{ net: "/right/OUT", at: [105, 102], diameter: 0.6, drill: 0.3 });
         let bad = b.draft();
         bad.move("R20", #{ at: [127.2, 98.0], force: true });
         bad.track(#{ net: "GND", layer: "F.Cu", points: [[108, 89], [108, 91]], force: true });
+        bad.via(#{ net: "/right/OUT", at: [108, 90], diameter: 0.6, drill: 0.3, force: true });
         [
             #{ summary: good.summary(), joined: good.summary("/right/OUT").joined, kicad: good.verify() },
             #{ summary: bad.summary(), kicad: bad.verify() },
@@ -457,7 +460,11 @@ fn a_draft_agrees_with_the_drc_of_its_copy() {
         "{kicad}"
     );
     let missing = |when: &str| kicad["unrouted"][when].as_u64().unwrap();
-    assert_eq!(missing("after") + 1, missing("before"), "{kicad}");
+    // The track closes one, and the lone via is a new one.
+    assert_eq!(missing("after"), missing("before"), "{kicad}");
+    let alone = &good["summary"]["freeVias"];
+    assert_eq!(alone.as_array().unwrap().len(), 1, "{good}");
+    assert_eq!(kicad["netChanged"], serde_json::json!([]), "{kicad}");
     // The copy finds the libraries that the project has.
     let mut own: BTreeMap<String, u64> = BTreeMap::new();
     for finding in project.drc()["violations"].as_array().unwrap() {
@@ -481,8 +488,14 @@ fn a_draft_agrees_with_the_drc_of_its_copy() {
         }
     }
     assert!(found.contains(&(1, "courtyards_overlap")), "{bad}");
-    // KiCad gives the crossing track the net of the one it lies on.
+    // KiCad gives the crossing track the net of the one it lies on, and says
+    // so of a via.
     assert_eq!(bad["kicad"]["keepsRules"], false, "{bad}");
+    let changed = &bad["kicad"]["netChanged"];
+    assert_eq!(changed.as_array().unwrap().len(), 1, "{changed}");
+    assert_eq!(changed[0]["change"], 2, "{changed}");
+    assert_ne!(changed[0]["became"], "GND", "{changed}");
+    assert!(found.contains(&(3, "shorting_items")), "{bad}");
     assert_eq!(
         std::fs::read(project.path("board.kicad_pcb")).unwrap(),
         board

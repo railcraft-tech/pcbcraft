@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::model::Model;
 use super::nets::is_switch_node;
 use super::{finish, number_schema, object_schema, string_list_schema, tokens};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
 #[derive(Debug, Deserialize)]
@@ -51,14 +51,18 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     }
     let mut findings = Vec::new();
     for (net, area) in area_by_net {
-        let status = if area + 1e-6 >= settings.fail_mm2 {
-            TestStatus::Failed
+        let (status, limit) = if area + 1e-6 >= settings.fail_mm2 {
+            (TestStatus::Failed, settings.fail_mm2)
         } else if area + 1e-6 >= settings.warn_mm2 {
-            TestStatus::Warning
+            (TestStatus::Warning, settings.warn_mm2)
         } else {
             continue;
         };
-        findings.push((status, format!("{net} copper is {area:.1} mm²")));
+        findings.push(
+            Finding::new(status, format!("{net} copper is {area:.1} mm²"))
+                .net(net)
+                .measured(area, limit, "mm²"),
+        );
     }
     finish("switching-copper", findings)
 }

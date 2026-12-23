@@ -4,8 +4,8 @@ use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{listed, Desk};
-use crate::ports::SavedState;
+use super::{listed, Desk, EDITS};
+use crate::ports::{SavedState, WaitingChange};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -15,12 +15,20 @@ pub enum Decision {
 }
 
 /// Save the waiting change or take it back. Neither touches edits that came
-/// after it: with some, only taking back is possible.
-pub fn resolve(desk: &mut Desk, decision: Decision) -> Result<Value> {
-    let change = desk
-        .waiting
-        .load(desk.board)?
-        .context("no change of apply waits on this board")?;
+/// after it: with some, only taking back is possible. `edits` saves those that
+/// a person made as well, and does so when no change waits.
+pub fn resolve(desk: &mut Desk, decision: Decision, edits: bool) -> Result<Value> {
+    ensure!(
+        !edits || decision == Decision::Save,
+        "edits goes with save. What a person edited is undone in KiCad"
+    );
+    let waiting = desk.waiting.load(desk.board)?;
+    if edits {
+        return save_all(desk, waiting);
+    }
+    let change = waiting.with_context(|| {
+        format!("no change of apply waits on this board. To save what a person edited, {EDITS}")
+    })?;
     let now = desk.open.text()?;
     let ended = desk.files.compare(desk.board, &now)? == SavedState::Same;
     let (saved, problem) = if ended {
@@ -57,5 +65,41 @@ pub fn resolve(desk: &mut Desk, decision: Decision) -> Result<Value> {
         "saved": saved,
         "takenBack": !saved,
         "problem": problem,
+    }))
+}
+
+/// Save the board as it is in KiCad, whoever edited it, and say what that was
+/// besides the change that waited.
+fn save_all(desk: &mut Desk, waiting: Option<WaitingChange>) -> Result<Value> {
+    let now = desk.open.text()?;
+    let checked = waiting.as_ref().and_then(|own| own.checked.as_deref());
+    let (edits, note) = match (desk.files.compare(desk.board, &now)?, checked) {
+        (SavedState::Same, _) => (Some(Vec::new()), None),
+        (_, Some(checked)) => (Some(desk.files.differences(checked, &now)?), None),
+        (SavedState::Unsaved(edits), None) => {
+            let note = waiting.as_ref().map(|own| {
+                let name = &own.name;
+                format!("KiCad did not confirm '{name}', so edits has what is from it as well.")
+            });
+            (Some(edits), note)
+        }
+        (SavedState::OlderFormat(format), None) => {
+            let note = format!(
+                "The file had the older format {format}, which KiCad converts, so it is not known \
+                 what was edited."
+            );
+            (None, Some(note))
+        }
+    };
+    desk.save(&now)?;
+    Ok(json!({
+        "ok": true,
+        "board": desk.board.display().to_string(),
+        "name": waiting.map(|own| own.name),
+        "saved": true,
+        "takenBack": false,
+        "edits": edits,
+        "note": note,
+        "problem": null,
     }))
 }

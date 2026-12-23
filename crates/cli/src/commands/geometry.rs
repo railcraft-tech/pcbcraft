@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Subcommand};
 use pcbcraft_application::board::rules::{self, NetRules};
 use pcbcraft_application::geometry::{
@@ -14,13 +14,12 @@ use pcbcraft_application::geometry::{
     DistanceOptions, DistanceReport, Draft, DraftPicture, DumpOptions, Fit, FreeOptions, Guides,
     OccupiedOptions,
 };
-use pcbcraft_application::ports::NetClassStore;
+use pcbcraft_application::ports::{DraftFindings, NetClassStore};
 use pcbcraft_domain::geometry::{
     parse_millimetres, parse_window, BoardGeometry, ClearanceRules, Point, Window,
 };
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net_class::NetClassTable;
-use pcbcraft_domain::validate::Violation;
 use pcbcraft_kicad::geometry::{load_board_items, load_cached, load_clearance_rules};
 use pcbcraft_kicad::net_classes::KicadNetClasses;
 use pcbcraft_kicad::project::{require_file, resolve_in};
@@ -106,6 +105,11 @@ pub struct DumpArgs {
     #[arg(long, value_name = "MM")]
     #[serde(default)]
     grid: Option<f64>,
+    /// Width of the picture in pixels. Without it the picture is as large as
+    /// it is useful. Needs `--format png`.
+    #[arg(long, value_name = "PX")]
+    #[serde(default)]
+    width: Option<u32>,
     /// Comma-separated nets drawn in blue over the faded picture. Needs `--format png`.
     #[arg(long, value_delimiter = ',')]
     #[serde(default)]
@@ -564,8 +568,8 @@ pub(crate) fn rules_json(loaded: &Loaded, net: &str) -> Result<Value> {
 pub(crate) fn verify_draft(
     loaded: &Loaded,
     draft: &Draft,
-    before: Option<&[Violation]>,
-) -> Result<(Vec<Violation>, Value)> {
+    before: Option<&DraftFindings>,
+) -> Result<(DraftFindings, Value)> {
     let kicad = pcbcraft_kicad::KiCad::from_env();
     verify(&kicad, &loaded.saved.path, draft, before)
 }
@@ -604,6 +608,13 @@ pub(crate) fn dump(
     if !(highlight.is_empty() && guides.is_empty()) && !png {
         bail!("labels, grid, and highlight need format png");
     }
+    if let Some(width) = args.width {
+        ensure!(png, "width needs format png");
+        ensure!(
+            (MIN_WIDTH..=MAX_SIDE).contains(&width),
+            "width is from {MIN_WIDTH} to {MAX_SIDE} pixels"
+        );
+    }
     let options = DumpOptions {
         all: args.all,
         detailed: args.detailed,
@@ -626,9 +637,15 @@ pub(crate) fn dump(
             Target::Inline => EMITTED_IMAGE_SIDE,
             _ => MAX_SIDE,
         };
+        let window = window.unwrap_or(view.window);
+        let max_side = args.width.map_or(max_side, |width| {
+            let shown = window.grown(PICTURE_MARGIN_MM);
+            let side = f64::from(width) * (shown.longer_side() / shown.width()).max(1.0);
+            (side.round() as u32).min(max_side)
+        });
         let (bytes, frame) = geometry_png(
             &view.shapes,
-            window.unwrap_or(view.window),
+            window,
             options.detailed,
             options.precision,
             max_side,
@@ -656,6 +673,8 @@ pub(crate) fn dump(
     }
 }
 
+/// Narrower pictures show nothing.
+const MIN_WIDTH: u32 = 64;
 const PNG_NAME: &str = "pcb-geometry.png";
 const JSON_NAME: &str = "pcb-geometry.json";
 

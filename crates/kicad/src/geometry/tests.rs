@@ -1,6 +1,7 @@
 use pcbcraft_domain::geometry::{
     apply_clearance, contains, outline_window, parse_window, point_blocked, shape_meets_window,
-    BoardGeometry, ClearanceRules, Curve, Hold, Outline, Point, Source,
+    BoardGeometry, ClearanceClass, ClearanceRules, Curve, Hold, IslandRule, Outline, PadLink,
+    Point, Relief, Shape, Source,
 };
 
 use super::{parse_board, parse_tracks};
@@ -650,6 +651,35 @@ fn hidden_footprint_text_draws_no_silk_box() {
 }
 
 #[test]
+fn a_text_is_as_high_and_as_wide_as_its_letters() {
+    let of = |effects: &str| {
+        let board = parse_board(&format!(
+            r#"(kicad_pcb (layers (0 "F.Cu" signal))
+              (gr_text "1=>>" (at 10 10) (layer "F.Cu") (effects {effects})))"#
+        ))
+        .unwrap();
+        let text = of(&board, Source::Graphic)[0].clone();
+        assert_eq!(text.clearance_class, ClearanceClass::Copper { net: None });
+        outline_window(&text.occupied)
+    };
+    // The height comes first. KiCad finds copper of the letters 1.17 above the
+    // middle.
+    let tall = of("(font (size 2.032 1.524) (thickness 0.3048))");
+    assert!((8.6..8.83).contains(&tall.y_min), "{tall:?}");
+    assert!((11.0..11.4).contains(&tall.y_max), "{tall:?}");
+    assert!((5.8..7.5).contains(&tall.width()), "{tall:?}");
+    assert!((tall.x_min + tall.x_max - 20.0).abs() < 1e-6, "{tall:?}");
+    let left = of("(font (size 1 1)) (justify left bottom)");
+    assert!(left.x_min > 9.9 && left.x_max > 12.0, "{left:?}");
+    assert!(left.y_max < 10.1, "{left:?}");
+    let mirrored = of("(font (size 1 1)) (justify left bottom mirror)");
+    assert!(
+        mirrored.x_max < 10.1 && mirrored.x_min < 8.0,
+        "{mirrored:?}"
+    );
+}
+
+#[test]
 fn rotated_text_turns_its_box() {
     let board = parse_board(
         r#"(kicad_pcb (layers (0 "F.Cu" signal))
@@ -827,4 +857,155 @@ fn ellipses_of_kicad_11_are_drawn_with_arcs() {
             .all(|(own, kicad)| (own - kicad).abs() < 0.003);
         assert!(is_near, "{own:?} is {kicad:?} in KiCad");
     }
+}
+
+#[test]
+fn a_clearance_of_a_pad_goes_before_that_of_its_footprint() {
+    let board = parse_board(
+        r#"(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+        (footprint "J" (layer "F.Cu") (at 5 5) (clearance 0.5)
+            (property "Reference" "J1" (at 0 0) (layer "F.Fab"))
+            (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "A"))
+            (pad "2" smd rect (at 3 0) (size 1 1) (layers "F.Cu") (net "B") (clearance 0.1))
+            (pad "3" smd rect (at 6 0) (size 1 1) (layers "F.Cu") (net "C") (clearance 0))
+            (pad "" np_thru_hole circle (at 9 0) (size 1 1) (drill 1) (layers "*.Cu") (clearance 1.5)))
+        (footprint "R" (layer "F.Cu") (at 5 9)
+            (property "Reference" "R1" (at 0 0) (layer "F.Fab"))
+            (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "A"))))"#,
+    )
+    .unwrap();
+    let own: Vec<_> = board
+        .shapes
+        .iter()
+        .map(|shape| shape.own_clearance_mm)
+        .collect();
+    // Zero is none, also over the one of the footprint.
+    assert_eq!(own, [Some(0.5), Some(0.1), None, Some(1.5), None]);
+    let read = super::binary::decode(&super::binary::encode(&board)).unwrap();
+    assert_eq!(read, board);
+}
+
+#[test]
+fn the_line_around_a_custom_pad_is_copper() {
+    let board = parse_board(
+        r#"(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+        (footprint "U" (layer "F.Cu") (at 5 5)
+            (property "Reference" "U1" (at 0 0) (layer "F.Fab"))
+            (pad "1" smd custom (at 0 0) (size 0.01 0.01) (layers "F.Cu") (options (anchor circle))
+                (primitives
+                    (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 1) (xy 0 1)) (width 0.1) (fill yes))
+                    (gr_circle (center 3 0) (end 3.5 0) (width 0.2) (fill yes))))))"#,
+    )
+    .unwrap();
+    let right = |shape: &Shape| outline_window(&shape.occupied).x_max;
+    let pads = of(&board, Source::Pad);
+    let edges: Vec<f64> = pads.iter().map(|pad| right(pad)).collect();
+    // The anchor, half of the line beyond the polygon, and the same for the circle.
+    for (found, wanted) in edges.iter().zip([5.005, 6.05, 8.6]) {
+        assert!((found - wanted).abs() < 1e-9, "{edges:?}");
+    }
+}
+
+#[test]
+fn a_pad_says_how_pours_are_tied_to_it() {
+    let board = parse_board(
+        r#"(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+        (footprint "Lib:Switch" (layer "F.Cu") (at 5 5 90) (zone_connect 2)
+            (property "Reference" "SW1" (at 0 0) (layer "F.Fab"))
+            (pad "1" thru_hole circle (at 0 0 90) (size 2 2) (drill 1) (layers "*.Cu") (net "GND"))
+            (pad "1" smd rect (at 3 0 120) (size 2 1) (layers "F.Cu") (net "GND")
+                (zone_connect 1) (thermal_gap 0.7) (thermal_bridge_width 0.3) (thermal_bridge_angle 45))
+            (pad "2" smd roundrect (at 6 0 90) (size 2 1) (layers "F.Cu") (roundrect_rratio 0.2))))"#,
+    )
+    .unwrap();
+    let pads = of(&board, Source::Pad);
+    let found: Vec<_> = pads
+        .iter()
+        .map(|pad| (pad.layer.as_str(), pad.pad_nth, pad.relief.unwrap()))
+        .collect();
+    let relief = |turn, first, link, gap_mm| Relief {
+        turn,
+        first: Some(first),
+        link: Some(link),
+        gap_mm,
+        bridge_mm: gap_mm.map(|_| 0.3),
+    };
+    let round = relief(90.0, 45.0, PadLink::Solid, None);
+    let own = relief(120.0, 45.0, PadLink::Thermal, Some(0.7));
+    let other = relief(90.0, 90.0, PadLink::Solid, None);
+    assert_eq!(
+        found,
+        [
+            ("F.Cu", 0, round),
+            ("B.Cu", 0, round),
+            ("F.Cu", 1, own),
+            ("F.Cu", 0, other)
+        ]
+    );
+    let read = super::binary::decode(&super::binary::encode(&board)).unwrap();
+    assert_eq!(read, board);
+}
+
+#[test]
+fn pads_of_parts_with_one_reference_are_told_apart() {
+    let hole = |x: u32| {
+        format!(
+            r#"(footprint "Lib:Hole" (layer "F.Cu") (at {x} 5)
+            (property "Reference" "REF**" (at 0 0) (layer "F.Fab"))
+            (pad "1" thru_hole circle (at 0 0) (size 3 3) (drill 2) (layers "*.Cu") (net "GND"))
+            (pad "1" smd circle (at 4 0) (size 1 1) (layers "F.Cu") (net "GND")))"#
+        )
+    };
+    let layers = r#"(layers (0 "F.Cu" signal) (2 "B.Cu" signal))"#;
+    let board = format!("(kicad_pcb {layers} {} {})", hole(5), hole(15));
+    let board = parse_board(&board).unwrap();
+    let nths: Vec<u16> = of(&board, Source::Pad)
+        .iter()
+        .map(|pad| pad.pad_nth)
+        .collect();
+    assert_eq!(nths, [0, 0, 1, 2, 2, 3]);
+}
+
+#[test]
+fn a_zone_brings_its_rules_and_a_rule_area_what_it_forbids() {
+    let board = parse_board(
+        r#"(kicad_pcb (version 20240108)
+        (layers (0 "F.Cu" signal) (4 "In1.Cu" power) (2 "B.Cu" signal))
+        (zone (net "GND") (layers "F&B.Cu") (uuid "z1") (name "ground") (priority 3)
+            (connect_pads yes (clearance 0.15)) (min_thickness 0.12)
+            (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.4) (island_removal_mode 2) (island_area_min 1.5))
+            (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9) (xy 0 9)))
+            (polygon (pts (xy 2 2) (xy 3 2) (xy 3 3))))
+        (zone (net "VCC") (layer "In1.Cu") (uuid "z2") (connect_pads (clearance 0.2))
+            (fill (thermal_gap 0.5)) (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9))))
+        (zone (net "GND") (layer "F.Cu") (attr (teardrop (type padvia)))
+            (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))
+        (zone (layer "F.Cu") (name "area")
+            (keepout (tracks allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
+            (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))
+        )"#,
+    )
+    .unwrap();
+    let [ground, supply] = &board.pours[..] else {
+        panic!("{:?}", board.pours);
+    };
+    assert_eq!((ground.id.as_str(), ground.name.as_str()), ("z1", "ground"));
+    assert_eq!(ground.net.as_deref(), Some("GND"));
+    assert_eq!(ground.layers, ["F.Cu", "B.Cu"]);
+    assert_eq!((ground.priority, ground.holes.len()), (3, 1));
+    assert_eq!((ground.gap_mm, ground.min_width_mm), (0.15, 0.12));
+    assert_eq!((ground.pads, ground.thermal_gap_mm), (PadLink::Solid, 0.3));
+    assert_eq!((ground.bridge_mm, supply.bridge_mm), (0.4, 0.5));
+    assert_eq!(ground.islands, IslandRule::RemoveBelow(1.5));
+    assert_eq!((supply.pads, supply.priority), (PadLink::Thermal, 0));
+    assert_eq!(supply.min_width_mm, 0.25);
+    assert_eq!(supply.islands, IslandRule::Remove);
+    let area = of(&board, Source::Keepout)[0];
+    let ClearanceClass::Keepout(forbids) = area.clearance_class else {
+        panic!("{area:?}");
+    };
+    assert!(forbids.vias && forbids.pours && !forbids.tracks && !forbids.pads);
+    // All of it survives the cache.
+    let read = super::binary::decode(&super::binary::encode(&board)).unwrap();
+    assert_eq!(read, board);
 }

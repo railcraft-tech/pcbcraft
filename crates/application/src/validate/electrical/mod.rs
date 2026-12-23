@@ -918,7 +918,7 @@ fn failed(name: &str, detail: &str) -> Line {
         name: name.to_string(),
         subtest: true,
         status: crate::ports::TestStatus::Failed,
-        details: vec![detail.to_string()],
+        details: vec![detail.into()],
         assertions: 1,
         ..Line::default()
     }
@@ -929,7 +929,7 @@ fn skipped(name: &str, detail: &str) -> Line {
         name: name.to_string(),
         subtest: true,
         status: crate::ports::TestStatus::Skipped,
-        details: vec![detail.to_string()],
+        details: vec![detail.into()],
         assertions: 1,
         ..Line::default()
     }
@@ -1047,6 +1047,7 @@ mod tests {
                     inner_copper_mm: None,
                     footprints: Vec::new(),
                     copper: Vec::new(),
+                    pours: Vec::new(),
                     windows: Default::default(),
                 },
             ))
@@ -1258,7 +1259,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(lines[0].status, crate::ports::TestStatus::Failed);
-        assert!(lines[0].details[0].contains("4.7kohm"));
+        assert!(lines[0].texts()[0].contains("4.7kohm"));
     }
 
     #[test]
@@ -1322,7 +1323,7 @@ mod tests {
         .unwrap();
         assert_eq!(lines.len(), 1);
         assert!(!lines[0].subtest);
-        assert!(lines[0].details[0].contains("no resistors"));
+        assert!(lines[0].texts()[0].contains("no resistors"));
     }
 
     #[test]
@@ -1386,7 +1387,7 @@ mod tests {
         .unwrap();
         assert_eq!(lines[0].name, "rail VBAT");
         assert_eq!(lines[0].status, crate::ports::TestStatus::Failed);
-        assert_eq!(lines[0].details, ["no net 'VBAT'; did you mean '/VBAT'?"]);
+        assert_eq!(lines[0].texts(), ["no net 'VBAT'; did you mean '/VBAT'?"]);
     }
 
     #[test]
@@ -1492,7 +1493,7 @@ mod tests {
             "{:?}",
             lines[0]
         );
-        assert!(lines[0].details[0].contains("6.3V"));
+        assert!(lines[0].texts()[0].contains("6.3V"));
     }
 
     #[test]
@@ -1651,7 +1652,7 @@ mod tests {
         .unwrap();
         assert_eq!(lines[0].status, crate::ports::TestStatus::Failed);
         assert!(!lines[0].subtest);
-        assert!(lines[0].details[0].contains("no rails"));
+        assert!(lines[0].texts()[0].contains("no rails"));
     }
 
     #[test]
@@ -1733,7 +1734,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].status, crate::ports::TestStatus::Skipped);
         assert_eq!(lines[0].name, "R1");
-        assert!(lines[0].details[0].contains("current rating"));
+        assert!(lines[0].texts()[0].contains("current rating"));
     }
 
     #[test]

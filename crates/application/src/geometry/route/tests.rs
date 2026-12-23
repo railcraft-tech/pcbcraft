@@ -1,0 +1,872 @@
+use std::sync::Arc;
+
+use pcbcraft_domain::geometry::{
+    apply_clearance, distance, rectangle, stadium, BoardGeometry, Change, ClearanceClass,
+    ClearanceRules, CopperItem, Curve, Hold, IslandRule, NetClass, Outline, PadLink, PathOutline,
+    Point, Pour, Relief, Shape, Source,
+};
+use serde_json::{json, Value};
+
+use super::super::check::tests::{rules, shape};
+use super::super::check::Candidate;
+use super::super::draft::tests::at;
+use super::super::draft::Draft;
+use super::super::pours::tests::pour;
+use super::copper::{Copper, Piece, Use};
+use super::field::grids;
+use super::{RouteEnd, RouteOptions};
+
+const NO_HURRY: &(dyn Fn() -> f64 + Sync) = &|| 1.0;
+
+/// A board to route on, 20 × 10 mm around the origin.
+struct Table(BoardGeometry);
+
+impl Table {
+    fn new(layers: &[&str]) -> Self {
+        Self(BoardGeometry {
+            copper_layers: layers.iter().map(|layer| layer.to_string()).collect(),
+            shapes: vec![shape(
+                Source::Edge,
+                "Edge.Cuts",
+                None,
+                rectangle(at(0.0, 0.0), 20.0, 10.0),
+            )],
+            ..BoardGeometry::default()
+        })
+    }
+
+    /// A pad on the front, 0.6 mm square. Each is a part of its own.
+    fn pad(mut self, part: &str, net: &str, x: f64, y: f64) -> Self {
+        let mut pad = shape(
+            Source::Pad,
+            "F.Cu",
+            Some(net),
+            rectangle(at(x, y), 0.6, 0.6),
+        );
+        pad.reference = Some(part.into());
+        pad.pad = Some("1".into());
+        self.0.shapes.push(pad);
+        self
+    }
+
+    fn track(mut self, net: &str, layer: &str, from: (f64, f64), to: (f64, f64)) -> Self {
+        let ends = [at(from.0, from.1), at(to.0, to.1)];
+        let line = stadium(ends[0], ends[1], 0.25);
+        self.copper(vec![shape(Source::Track, layer, Some(net), line)], ends);
+        self
+    }
+
+    fn copper(&mut self, shapes: Vec<Shape>, ends: [Point; 2]) {
+        let first = self.0.shapes.len();
+        self.0.copper.push(CopperItem {
+            id: format!("item{first}"),
+            shapes: first..first + shapes.len(),
+            ends,
+            length_mm: distance(ends[0], ends[1]),
+            hold: None,
+        });
+        self.0.shapes.extend(shapes);
+    }
+
+    /// A track on the front along a part of a circle.
+    fn arc(&mut self, net: &str, middle: Point, radius: f64, [from, to]: [f64; 2]) {
+        let on = |radius: f64, angle: f64| {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            at(middle.x + radius * cos, middle.y + radius * sin)
+        };
+        let arc = |radius: f64, end: f64| Curve::Arc {
+            to: on(radius, end),
+            mid: on(radius, (from + to) / 2.0),
+        };
+        let line = |to: Point| Curve::Line { to };
+        let (inner, outer) = (radius - 0.125, radius + 0.125);
+        let copper = Outline::Path(PathOutline {
+            start: on(outer, from),
+            segments: vec![
+                arc(outer, to),
+                line(on(inner, to)),
+                arc(inner, from),
+                line(on(outer, from)),
+            ],
+        });
+        let copper = vec![shape(Source::Track, "F.Cu", Some(net), copper)];
+        self.copper(copper, [on(radius, from), on(radius, to)]);
+    }
+
+    fn locked(mut self) -> Self {
+        self.0.copper.last_mut().unwrap().hold = Some(Hold::Locked);
+        self
+    }
+
+    fn pour(mut self, net: &str, layer: &str) -> Self {
+        self.0.pours.push(Pour {
+            layers: vec![layer.into()],
+            pads: PadLink::Solid,
+            islands: IslandRule::Remove,
+            ..pour(net, rectangle(at(0.0, 0.0), 19.0, 9.0))
+        });
+        self
+    }
+
+    fn draft(self) -> Draft {
+        self.with(rules())
+    }
+
+    fn with(mut self, rules: ClearanceRules) -> Draft {
+        apply_clearance(&mut self.0, &rules);
+        Draft::new(Arc::new(self.0), Arc::new(rules))
+    }
+}
+
+fn route(draft: &mut Draft, net: &str, options: &RouteOptions) -> Value {
+    draft.route(net, options, NO_HURRY).unwrap()
+}
+
+/// Nothing breaks a rule, leads nowhere, or was connected before and is not
+/// now.
+fn assert_sound(draft: &Draft) {
+    let summary = draft.summary(None).unwrap();
+    assert_eq!(summary["ok"], true, "{summary}");
+    assert_eq!(summary["looseEnds"], json!([]), "{summary}");
+}
+
+fn push() -> RouteOptions {
+    RouteOptions {
+        push: true,
+        ..RouteOptions::default()
+    }
+}
+
+#[test]
+fn a_net_goes_around_what_is_in_the_way() {
+    let mut draft = Table::new(&["F.Cu"])
+        .pad("R1", "SDA", -5.0, 0.0)
+        .pad("R2", "SDA", 5.0, 0.0)
+        .track("GND", "F.Cu", (0.0, -4.0), (0.0, 2.0))
+        .draft();
+    let answer = route(&mut draft, "SDA", &RouteOptions::default());
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["connected"], 1);
+    assert_eq!(answer["vias"], 0);
+    // Up to y = 2.45 and down again.
+    let length = answer["lengthMm"].as_f64().unwrap();
+    assert!((11.5..12.5).contains(&length), "{answer}");
+    let items = draft.items_json();
+    let points = items[0]["points"].as_array().unwrap();
+    let mut ends = [points[0].clone(), points[points.len() - 1].clone()];
+    ends.sort_by_key(ToString::to_string);
+    assert_eq!(ends, [json!([-5.0, 0.0]), json!([5.0, 0.0])]);
+    assert_sound(&draft);
+    assert_eq!(route(&mut draft, "SDA", &push())["added"], false);
+    draft.undo();
+    assert!(draft.is_empty());
+}
+
+#[test]
+fn without_a_way_it_says_what_is_there() {
+    let fenced = || {
+        Table::new(&["F.Cu", "B.Cu"])
+            .pad("R1", "SDA", -5.0, 0.0)
+            .pad("R2", "SDA", 5.0, 0.0)
+            .pad("R3", "SDA", 7.0, 0.0)
+            .track("GND", "F.Cu", (0.0, -4.8), (0.0, 4.8))
+    };
+    let flat = RouteOptions {
+        no_vias: true,
+        layers: vec!["F.Cu".into()],
+        ..RouteOptions::default()
+    };
+    let mut draft = fenced().locked().draft();
+    let answer = route(&mut draft, "SDA", &flat);
+    assert_eq!(
+        (&answer["ok"], &answer["connected"]),
+        (&json!(false), &json!(1))
+    );
+    let missing = &answer["missing"][0];
+    assert_eq!(missing["pads"], json!(["R1.1"]));
+    assert_eq!(missing["movable"], false, "{missing}");
+    assert_eq!(missing["violations"][0]["net"], "GND");
+    assert_sound(&draft);
+    // With a pad on each side somebody could move it.
+    let fence = fenced()
+        .pad("R4", "GND", 0.0, -4.0)
+        .pad("R5", "GND", 0.0, 4.0);
+    let mut draft = fence.draft();
+    let answer = route(&mut draft, "SDA", &flat);
+    assert_eq!(answer["missing"][0]["movable"], true, "{answer}");
+    // Below it there is room.
+    let answer = route(&mut draft, "SDA", &RouteOptions::default());
+    assert_eq!((&answer["ok"], &answer["vias"]), (&json!(true), &json!(2)));
+    assert_sound(&draft);
+}
+
+#[test]
+fn a_track_gets_narrower_beside_its_pad_only() {
+    // 0.65 mm between the neighbours: no room for 0.5 mm and 0.2 on each side.
+    let mut draft = Table::new(&["F.Cu"])
+        .pad("R1", "VCC", -5.0, 0.0)
+        .pad("R2", "VCC", 5.0, 0.0)
+        .track("GND", "F.Cu", (-6.0, 0.45), (-4.3, 0.45))
+        .track("GND", "F.Cu", (-6.0, -0.45), (-4.3, -0.45))
+        .track("GND", "F.Cu", (-6.0, -0.45), (-6.0, 0.45))
+        .draft();
+    let wide = RouteOptions {
+        width: Some(0.5),
+        ..RouteOptions::default()
+    };
+    assert_eq!(route(&mut draft, "VCC", &wide)["ok"], false);
+    let neck = RouteOptions {
+        neck: Some(0.2),
+        ..wide
+    };
+    let answer = route(&mut draft, "VCC", &neck);
+    assert_eq!(answer["ok"], true, "{answer}");
+    let widths = &answer["widthsMm"];
+    let (wide, narrow) = (&widths["0.5"], &widths["0.2"]);
+    assert!(wide.as_f64().unwrap() > 8.0, "{answer}");
+    assert!(narrow.as_f64().unwrap_or(0.0) < 1.5, "{answer}");
+    assert_sound(&draft);
+}
+
+#[test]
+fn two_ends_are_connected_and_the_rest_is_left() {
+    let mut draft = Table::new(&["F.Cu"])
+        .pad("R1", "SDA", -5.0, 0.0)
+        .pad("R2", "SDA", 0.0, 3.0)
+        .pad("R3", "SDA", 5.0, 0.0)
+        .draft();
+    let pad = |part: &str| Some(RouteEnd::Pad(part.into(), "1".into()));
+    let options = RouteOptions {
+        from: pad("R1"),
+        to: pad("R3"),
+        ..RouteOptions::default()
+    };
+    let answer = route(&mut draft, "SDA", &options);
+    assert_eq!(
+        (&answer["ok"], &answer["lengthMm"]),
+        (&json!(true), &json!(10.0))
+    );
+    let options = RouteOptions {
+        from: Some(RouteEnd::At(at(0.0, 3.0))),
+        ..RouteOptions::default()
+    };
+    let answer = route(&mut draft, "SDA", &options);
+    assert_eq!(
+        (&answer["ok"], &answer["lengthMm"]),
+        (&json!(true), &json!(3.0))
+    );
+    let wrong = RouteOptions {
+        from: pad("R9"),
+        ..RouteOptions::default()
+    };
+    let error = draft.route("SDA", &wrong, NO_HURRY).unwrap_err();
+    assert_eq!(error.to_string(), "R9.1 is not a pad of SDA");
+}
+
+#[test]
+fn a_plane_is_reached_with_one_via() {
+    let mut draft = Table::new(&["F.Cu", "In1.Cu", "B.Cu"])
+        .pad("R1", "GND", -5.0, 0.0)
+        .pad("R2", "GND", 5.0, 0.0)
+        .pour("GND", "In1.Cu")
+        .draft();
+    let answer = route(&mut draft, "GND", &RouteOptions::default());
+    assert_eq!(
+        (&answer["ok"], &answer["vias"]),
+        (&json!(true), &json!(2)),
+        "{answer}"
+    );
+    assert!(answer["lengthMm"].as_f64().unwrap() < 2.0, "{answer}");
+    assert_sound(&draft);
+}
+
+/// A fence across the board that has to go around the end of the new track.
+fn gate() -> Table {
+    Table::new(&["F.Cu"])
+        .pad("R1", "SDA", -5.0, 0.0)
+        .pad("R2", "SDA", 5.0, 0.0)
+        .pad("R3", "SCL", 0.0, -3.5)
+        .pad("R4", "SCL", 0.0, 3.5)
+        .track("SCL", "F.Cu", (0.0, -3.5), (0.0, 3.5))
+        .track("GND", "F.Cu", (-1.0, 4.3), (1.0, 4.3))
+        .track("GND", "F.Cu", (-1.0, -4.3), (1.0, -4.3))
+}
+
+#[test]
+fn a_track_of_another_net_makes_room() {
+    let mut draft = gate().draft();
+    let answer = route(&mut draft, "SDA", &RouteOptions::default());
+    assert_eq!(answer["ok"], false);
+    assert_eq!(answer["missing"][0]["movable"], true, "{answer}");
+    let answer = route(&mut draft, "SDA", &push());
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["moved"], json!(["SCL"]), "{answer}");
+    let summary = draft.summary(None).unwrap();
+    assert_eq!(summary["opens"], json!([]), "{summary}");
+    assert_sound(&draft);
+    assert!(draft.undo().is_some() && draft.is_empty());
+
+    let kept = RouteOptions {
+        keep: vec!["SCL".into()],
+        ..push()
+    };
+    assert_eq!(route(&mut draft, "SDA", &kept)["ok"], false);
+    let mut locked = gate();
+    locked.0.copper[0].hold = Some(Hold::Locked);
+    assert_eq!(route(&mut locked.draft(), "SDA", &push())["ok"], false);
+}
+
+#[test]
+fn a_track_of_the_draft_makes_room_too() {
+    let mut draft = Table::new(&["F.Cu"])
+        .pad("R1", "SDA", -5.0, 0.0)
+        .pad("R2", "SDA", 5.0, 0.0)
+        .pad("R3", "SCL", 0.0, -3.5)
+        .pad("R4", "SCL", 0.0, 3.5)
+        .draft();
+    assert_eq!(
+        route(&mut draft, "SCL", &RouteOptions::default())["ok"],
+        true
+    );
+    draft
+        .route(
+            "SDA",
+            &RouteOptions {
+                no_vias: true,
+                ..push()
+            },
+            NO_HURRY,
+        )
+        .map(|answer| {
+            assert_eq!(answer["ok"], true, "{answer}");
+        })
+        .unwrap();
+    let summary = draft.summary(None).unwrap();
+    assert_eq!(summary["opens"], json!([]), "{summary}");
+    assert_sound(&draft);
+}
+
+#[test]
+fn what_a_track_cuts_out_of_a_pour_is_connected_again() {
+    let mut draft = Table::new(&["F.Cu", "B.Cu"])
+        .pad("R1", "SDA", 0.0, -4.0)
+        .pad("R2", "SDA", 0.0, 4.0)
+        .pad("R3", "GND", -5.0, 0.0)
+        .pad("R4", "GND", 5.0, 0.0)
+        .pour("GND", "F.Cu")
+        .track("GND", "B.Cu", (-0.5, -4.8), (-0.5, -4.7))
+        .draft();
+    let before = draft.summary(None).unwrap();
+    assert_eq!(before["opens"], json!([]));
+    // On the front it goes across the pour, from edge to edge.
+    let mut front = draft.clone();
+    let flat = RouteOptions {
+        layers: vec!["F.Cu".into()],
+        ..RouteOptions::default()
+    };
+    route(&mut front, "SDA", &flat);
+    let answer = route(&mut draft, "SDA", &push());
+    assert_eq!(answer["ok"], true, "{answer}");
+    let summary = draft.summary(None).unwrap();
+    assert_eq!(
+        (&summary["cutOff"], &summary["opens"]),
+        (&json!([]), &json!([]))
+    );
+    assert_sound(&draft);
+}
+
+#[test]
+fn an_attempt_keeps_a_route_only_when_it_is_whole() {
+    let mut draft = gate().draft();
+    let before = draft.items().len();
+    let answer = draft
+        .attempt::<pcbcraft_domain::geometry::GeometryError>(
+            "through",
+            &Default::default(),
+            |mut own| {
+                let answer = own
+                    .route("SDA", &RouteOptions::default(), NO_HURRY)
+                    .unwrap();
+                assert_eq!(
+                    (&answer["ok"], &answer["added"]),
+                    (&json!(false), &json!(false))
+                );
+                let refusal = own.take_refusal().expect("it was refused");
+                (
+                    own,
+                    Err(super::super::Interrupted::Stopped(
+                        super::super::Stop::Blocked(refusal),
+                    )),
+                )
+            },
+        )
+        .unwrap();
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(draft.items().len(), before);
+}
+
+/// Pads at random places, in nets of two and three.
+fn random(seed: u32, nets: usize) -> Table {
+    let mut seed = seed;
+    let mut next = |least: f64, most: f64| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let share = f64::from(seed >> 8) / f64::from(1u32 << 24);
+        ((least + share * (most - least)) * 20.0).round() / 20.0
+    };
+    let mut table = Table::new(&["F.Cu", "B.Cu"]);
+    let mut taken: Vec<Point> = Vec::new();
+    for net in 0..nets {
+        for pad in 0..2 + net % 2 {
+            let place = std::iter::repeat_with(|| at(next(-9.0, 9.0), next(-4.0, 4.0)))
+                .take(500)
+                .find(|own| taken.iter().all(|other| distance(*own, *other) > 1.3));
+            let Some(place) = place else { continue };
+            taken.push(place);
+            table = table.pad(
+                &format!("U{net}{pad}"),
+                &format!("N{net}"),
+                place.x,
+                place.y,
+            );
+        }
+    }
+    table
+}
+
+#[test]
+fn random_boards_are_connected_and_keep_every_rule() {
+    for seed in 1..=4 {
+        let mut draft = random(seed, 14).draft();
+        let mut twin = draft.clone();
+        let answer = draft.autoroute(&[], &push(), NO_HURRY).unwrap();
+        assert_eq!(answer["ok"], true, "seed {seed}: {answer}");
+        assert_eq!(answer["connected"].as_array().unwrap().len(), 14);
+        assert_sound(&draft);
+        // Whichever thread is faster.
+        twin.autoroute(&[], &push(), NO_HURRY).unwrap();
+        assert_eq!(draft.items_json(), twin.items_json(), "seed {seed}");
+    }
+}
+
+#[test]
+fn time_that_is_over_leaves_a_sound_board() {
+    let calls = std::sync::atomic::AtomicU32::new(0);
+    for limit in [0, 3, 30, 300] {
+        calls.store(0, std::sync::atomic::Ordering::Relaxed);
+        let left = || {
+            let count = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            1.0 - f64::from(count.min(limit)) / f64::from(limit.max(1))
+        };
+        let mut draft = random(3, 14).draft();
+        let answer = draft.autoroute(&[], &push(), &left).unwrap();
+        if answer["ok"] == false {
+            assert_eq!(answer["outOfTime"], true, "{answer}");
+        }
+        assert_sound(&draft);
+    }
+}
+
+#[test]
+fn pads_with_one_number_are_connected_one_by_one() {
+    let mut table = Table::new(&["F.Cu"])
+        .pad("SW1", "SDA", -5.0, 0.0)
+        .pad("SW1", "SDA", 5.0, 0.0)
+        .pad("R1", "SDA", 0.0, 3.0);
+    table.0.shapes[2].pad_nth = 1;
+    let mut draft = table.draft();
+    let answer = route(&mut draft, "SDA", &RouteOptions::default());
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["connected"], 2);
+}
+
+#[test]
+fn a_pour_is_kept_whole_when_its_net_has_no_tracks() {
+    // SDA has to cross the back, where GND is only a pour, and would divide it.
+    let mut draft = Table::new(&["F.Cu", "B.Cu"])
+        .pad("R1", "SDA", -9.0, 0.0)
+        .pad("R2", "SDA", 9.0, 0.0)
+        .track("VCC", "F.Cu", (0.0, -4.4), (0.0, 4.4))
+        .locked()
+        .pour("GND", "B.Cu")
+        .draft();
+    let holes = [(-4.0, 3.0), (4.0, 3.0), (-4.0, -3.0), (4.0, -3.0)];
+    for (x, y) in holes {
+        let via = Candidate::Via {
+            at: at(x, y),
+            diameter: None,
+            drill: None,
+        };
+        draft.add("VCC", &via, false).unwrap();
+    }
+    let answer = draft.autoroute(&["SDA".into()], &push(), NO_HURRY).unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+    let summary = draft.summary(None).unwrap();
+    assert_eq!(summary["cutOff"], json!([]), "{summary}");
+}
+
+#[test]
+fn a_way_through_open_solder_mask_is_the_last_choice() {
+    let logo = |height: f64| {
+        let mut table = Table::new(&["F.Cu"])
+            .pad("R1", "SDA", -5.0, 0.0)
+            .pad("R2", "SDA", 5.0, 0.0);
+        let mut logo = shape(
+            Source::Graphic,
+            "F.Mask",
+            None,
+            rectangle(at(0.0, 0.0), 2.0, height),
+        );
+        logo.clearance_class = ClearanceClass::None;
+        logo.blocks = false;
+        table.0.shapes.push(logo);
+        let mut draft = table.draft();
+        let answer = route(&mut draft, "SDA", &RouteOptions::default());
+        assert_eq!(answer["ok"], true, "{answer}");
+        answer["lengthMm"].as_f64().unwrap()
+    };
+    assert!(logo(4.0) > 11.0);
+    // From edge to edge there is no way around.
+    assert!(logo(10.0) < 10.1);
+}
+
+#[test]
+fn a_clearance_of_its_own_holds_for_the_router_too() {
+    let length = |mut table: Table, objects: Vec<Shape>| {
+        table.0.shapes.extend(objects);
+        let mut draft = table.draft();
+        let answer = route(&mut draft, "SDA", &RouteOptions::default());
+        assert_eq!(answer["ok"], true, "{answer}");
+        answer["lengthMm"].as_f64().unwrap()
+    };
+    let table = || {
+        Table::new(&["F.Cu"])
+            .pad("R1", "SDA", -5.0, 0.0)
+            .pad("R2", "SDA", 5.0, 0.0)
+    };
+    let hole = |own: Option<f64>| {
+        let mut hole = shape(
+            Source::Hole,
+            "drill",
+            None,
+            rectangle(at(0.0, 0.0), 1.0, 1.0),
+        );
+        hole.clearance_class = ClearanceClass::Hole;
+        hole.own_clearance_mm = own;
+        vec![hole]
+    };
+    let near = length(table(), hole(None));
+    assert!(length(table(), hole(Some(1.5))) > near + 0.5);
+
+    // A wall with a gap of 0.55 mm. Two gaps of 0.2 mm and a track of 0.25 mm
+    // do not fit in it, but its pads ask for less.
+    let wall = table()
+        .track("VCC", "F.Cu", (0.0, -4.4), (0.0, -0.575))
+        .locked()
+        .track("VCC", "F.Cu", (0.0, 0.575), (0.0, 4.4))
+        .locked();
+    let pads = [-0.575, 0.575].map(|y| {
+        let mut pad = shape(
+            Source::Pad,
+            "F.Cu",
+            Some("VCC"),
+            rectangle(at(0.0, y), 0.6, 0.6),
+        );
+        pad.own_clearance_mm = Some(0.11);
+        pad
+    });
+    assert!(length(wall, pads.into()) < 10.1);
+}
+
+#[test]
+fn a_via_has_to_be_larger_than_its_drill() {
+    let mut draft = Table::new(&["F.Cu", "B.Cu"])
+        .pad("R1", "SDA", -5.0, 0.0)
+        .pad("R2", "SDA", 5.0, 0.0)
+        .track("GND", "F.Cu", (0.0, -4.8), (0.0, 4.8))
+        .draft();
+    let inside_out = RouteOptions {
+        diameter: Some(0.5),
+        drill: Some(0.8),
+        ..RouteOptions::default()
+    };
+    let error = draft.route("SDA", &inside_out, NO_HURRY).unwrap_err();
+    assert!(error.to_string().contains("not smaller than its diameter"));
+    assert!(draft.is_empty());
+}
+
+#[test]
+fn nets_see_each_other_when_nothing_may_be_moved() {
+    // Each crosses all of the others.
+    let mut table = Table::new(&["F.Cu", "B.Cu"]);
+    for net in 0..5 {
+        let (name, y) = (format!("N{net}"), 1.6 * f64::from(net) - 3.2);
+        table = table.pad(&format!("L{net}"), &name, -7.0, y);
+        table = table.pad(&format!("R{net}"), &name, 7.0, -y);
+    }
+    let mut draft = table.draft();
+    let answer = draft.autoroute(&[], &RouteOptions::default(), NO_HURRY);
+    let answer = answer.unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["moved"], json!([]));
+    assert_sound(&draft);
+}
+
+#[test]
+fn a_board_without_a_closed_outline_is_routed_too() {
+    let table = || {
+        Table::new(&["F.Cu"])
+            .pad("R1", "SDA", -5.0, 0.0)
+            .pad("R2", "SDA", 5.0, 0.0)
+            .track("GND", "F.Cu", (0.0, -1.0), (0.0, 1.0))
+    };
+    let line = |from: Point, to: Point| {
+        let mut line = shape(Source::Edge, "Edge.Cuts", None, stadium(from, to, 0.05));
+        line.inset = false;
+        line
+    };
+    // Nothing drawn yet, one side of it, and one that no point of a grid is on.
+    let nowhere = line(at(50.0, 50.0), at(50.0, 50.0));
+    let side = line(at(-10.0, 4.0), at(10.0, 4.0));
+    let upright = line(at(9.03, -4.0), at(9.03, 4.0));
+    for edge in [nowhere, side, upright] {
+        let mut table = table();
+        table.0.shapes[0] = edge;
+        let mut draft = table.draft();
+        let answer = route(&mut draft, "SDA", &RouteOptions::default());
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_sound(&draft);
+    }
+}
+
+#[test]
+fn a_net_that_nobody_can_make_again_stays() {
+    let mut rules = rules();
+    rules.classes[0].track_width = None;
+    rules.classes.push(NetClass {
+        name: "Signal".into(),
+        track_width: Some(0.25),
+        ..NetClass::default()
+    });
+    rules.assignments = vec![("SDA".into(), "Signal".into())];
+    // The only way is through an arc of VCC, and nothing else says how wide a
+    // track of that net is.
+    let mut table = Table::new(&["F.Cu"])
+        .pad("R1", "SDA", -5.0, 0.0)
+        .pad("R2", "SDA", 5.0, 0.0)
+        .pad("R3", "VCC", 0.0, -1.0)
+        .pad("R4", "VCC", 0.0, 1.0)
+        .track("GND", "F.Cu", (0.0, -4.4), (0.0, -1.7))
+        .locked()
+        .track("GND", "F.Cu", (0.0, 4.4), (0.0, 1.7))
+        .locked();
+    table.arc("VCC", at(-1.0, 0.0), 2f64.sqrt(), [-45.0, 45.0]);
+    let mut draft = table.with(rules);
+    let answer = route(&mut draft, "SDA", &push());
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert!(draft.items().is_empty());
+}
+
+#[test]
+fn vias_between_two_pours_stay_where_they_are() {
+    let mut draft = Table::new(&["F.Cu", "B.Cu"])
+        .pad("R1", "SDA", -5.0, 0.0)
+        .pad("R2", "SDA", 5.0, 0.0)
+        .pad("R3", "GND", -8.0, 3.0)
+        .pour("GND", "F.Cu")
+        .pour("GND", "B.Cu")
+        .draft();
+    // They leave no way between them.
+    for y in -4..=4 {
+        let via = Candidate::Via {
+            at: at(0.0, f64::from(y)),
+            diameter: None,
+            drill: None,
+        };
+        draft.add("GND", &via, false).unwrap();
+    }
+    let answer = route(&mut draft, "SDA", &push());
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(answer["missing"][0]["movable"], false, "{answer}");
+    assert_eq!(draft.items().len(), 9);
+}
+
+#[test]
+fn a_moved_track_keeps_its_width_to_the_nanometre() {
+    // 6 mil, which is also the least that the board allows.
+    let mut table = gate();
+    table.0.shapes[5].occupied = stadium(at(0.0, -3.5), at(0.0, 3.5), 0.1524);
+    let mut draft = table.with(ClearanceRules {
+        min_track_width: 0.1524,
+        ..rules()
+    });
+    let answer = route(&mut draft, "SDA", &push());
+    assert_eq!(answer["ok"], true, "{answer}");
+    let items = draft.items_json();
+    let mut moved = items.iter().filter(|item| item["net"] == "SCL");
+    assert!(moved.all(|item| item["width"] == 0.1524), "{items:?}");
+    assert_sound(&draft);
+}
+
+#[test]
+fn a_way_ends_on_an_arc_and_not_beside_it() {
+    // A quarter of a circle at the end of a track. The part of it that is
+    // nearest to R2 is its middle, and the center of its window lies beside it.
+    for (radius, off) in [(1.3, 0.1), (1.4, 0.2)] {
+        let mut table = Table::new(&["F.Cu"])
+            .pad("R1", "SDA", -8.0, 0.0)
+            .track("SDA", "F.Cu", (-8.0, 0.0), (-6.0, 0.0))
+            .pad("R2", "SDA", off - 6.0, off - radius)
+            .track("GND", "F.Cu", (-8.0, -0.5), (-6.0, -0.5))
+            .locked();
+        table.arc("SDA", at(-6.0, -radius), radius, [90.0, 0.0]);
+        let mut draft = table.draft();
+        let answer = route(&mut draft, "SDA", &RouteOptions::default());
+        assert_eq!(answer["ok"], true, "{radius}: {answer}");
+        assert!(answer["lengthMm"].as_f64().unwrap() < 1.4, "{answer}");
+        assert_sound(&draft);
+    }
+}
+
+#[test]
+fn a_stub_after_a_narrow_place_leads_nowhere() {
+    let mut draft = Table::new(&["F.Cu"])
+        .pad("R1", "SDA", -5.0, 0.0)
+        .pad("R2", "SDA", -5.0, 3.0)
+        .draft();
+    let points = [-5.0, 0.0, 0.2, 0.4];
+    let mut last = 0;
+    for (line, width) in points.windows(2).zip([0.25, 0.15, 0.25]) {
+        let track = Candidate::Track {
+            points: vec![at(line[0], 0.0), at(line[1], 0.0)],
+            layer: "F.Cu".into(),
+            width: Some(width),
+        };
+        let added = draft.add("SDA", &track, false).unwrap();
+        last = added["id"].as_u64().unwrap() as u32;
+    }
+    // The wide piece before the narrow one touches it with its round end.
+    let job = draft.job(Vec::new(), &push()).unwrap();
+    let grid = grids(draft.board(), &job.kit.pens).remove(0);
+    let copper: Copper = draft.copper(&job, grid);
+    assert_eq!(copper.use_of(Piece::Item(last), "SDA"), Use::None);
+}
+
+#[test]
+fn only_the_end_that_is_not_used_is_a_tail() {
+    // The first track begins in a pour, the other one meets it on its way.
+    let points = |low: f64| {
+        let mut table = Table::new(&["F.Cu"])
+            .pad("R1", "SDA", 0.0, 4.0)
+            .pad("R2", "SDA", -9.0, 0.0)
+            .track("SDA", "F.Cu", (-7.0, 0.0), (3.0, 0.0))
+            .track("SDA", "F.Cu", (0.0, low), (0.0, 4.0))
+            .pour("SDA", "F.Cu");
+        table.0.pours[0].outline = rectangle(at(-7.0, 0.0), 4.0, 9.0);
+        let draft = table.draft();
+        let first = Piece::Base(draft.base().copper[0].shapes.start);
+        let job = draft.job(Vec::new(), &push()).unwrap();
+        let grid = grids(draft.board(), &job.kit.pens).remove(0);
+        let copper = draft.copper(&job, grid);
+        let Use::UpTo(along) = copper.use_of(first, "SDA") else {
+            panic!("{:?}", copper.use_of(first, "SDA"));
+        };
+        match copper.without_tail(first, &along, "SDA") {
+            Some(Change::Track { points, .. }) => points,
+            _ => Vec::new(),
+        }
+    };
+    let short = points(-0.2);
+    assert_eq!(short.len(), 2);
+    assert!(distance(short[0], at(-7.0, 0.0)) < 1e-6, "{short:?}");
+    assert!(distance(short[1], at(0.0, 0.0)) < 1e-6, "{short:?}");
+    // It only touches the side, so the new end would be beside it.
+    assert_eq!(points(0.2), []);
+}
+
+#[test]
+fn a_track_of_the_board_loses_the_end_that_is_not_used_any_more() {
+    // SCL goes through a lane of GND and has to go around SDA later. Then it
+    // leaves its old track before the lane, which R3 still needs up to there.
+    let mut draft = Table::new(&["F.Cu"])
+        .pad("R1", "SCL", -8.9, 0.0)
+        .pad("R2", "SCL", 8.9, 0.0)
+        .track("SCL", "F.Cu", (-8.9, 0.0), (3.0, 0.0))
+        .track("SCL", "F.Cu", (3.0, 0.0), (8.9, 0.0))
+        .track("GND", "F.Cu", (0.0, 0.6), (4.0, 0.6))
+        .locked()
+        .track("GND", "F.Cu", (0.0, -0.6), (4.0, -0.6))
+        .locked()
+        .pad("R3", "SCL", -2.0, 0.0)
+        .pad("R4", "SDA", 4.6, 2.5)
+        .pad("R5", "SDA", 4.6, -2.5)
+        .draft();
+    let options = RouteOptions {
+        layers: vec!["F.Cu".into()],
+        no_vias: true,
+        ..push()
+    };
+    let answer = route(&mut draft, "SDA", &options);
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["moved"], json!(["SCL"]));
+    assert_eq!(draft.gone().len(), 2, "{:?}", draft.items());
+    assert_sound(&draft);
+}
+
+#[test]
+fn a_track_that_a_pad_needs_beside_its_bridges_stays() {
+    // R3 has a bridge up, one down, and a track. SDA cuts the first, and the
+    // track does not reach the pour any more. The long one has to give way.
+    let mut table = Table::new(&["F.Cu"])
+        .pad("R1", "SDA", -5.0, 1.35)
+        .pad("R2", "SDA", 5.0, 1.35)
+        .pad("R3", "GND", 0.0, 0.0)
+        .pad("R4", "GND", 0.0, -3.5)
+        .track("GND", "F.Cu", (0.0, 0.0), (0.0, 0.9))
+        .track("GND", "F.Cu", (3.0, -4.4), (3.0, 4.4))
+        .track("VCC", "F.Cu", (-0.75, -0.6), (-0.75, 0.6))
+        .locked()
+        .track("VCC", "F.Cu", (0.75, -0.6), (0.75, 0.6))
+        .locked()
+        .pour("GND", "F.Cu");
+    table.0.pours[0].pads = PadLink::Thermal;
+    for pad in &mut table.0.shapes {
+        pad.relief = (pad.source == Source::Pad).then_some(Relief {
+            turn: 0.0,
+            first: Some(90.0),
+            link: None,
+            gap_mm: None,
+            bridge_mm: None,
+        });
+    }
+    let mut draft = table.with(ClearanceRules {
+        min_bridges: 2,
+        ..rules()
+    });
+    let answer = route(&mut draft, "SDA", &push());
+    assert_eq!(answer["ok"], true, "{answer}");
+    let summary = draft.summary(None).unwrap();
+    assert_eq!(summary["starved"], json!([]), "{summary}");
+}
+
+#[test]
+fn when_the_time_is_over_only_one_way_is_explained() {
+    let mut table = Table::new(&["F.Cu"]);
+    for pad in 0..6 {
+        let x = 3.0 * f64::from(pad) - 7.5;
+        table = table.pad(&format!("R{pad}"), "SDA", x, 0.0);
+        table = table
+            .track("GND", "F.Cu", (x + 1.5, -4.8), (x + 1.5, 4.8))
+            .locked();
+    }
+    let draft = table.draft();
+    let explained = |left: &(dyn Fn() -> f64 + Sync)| {
+        let answer = draft.clone().route("SDA", &RouteOptions::default(), left);
+        let answer = answer.unwrap();
+        let missing = answer["missing"].as_array().unwrap();
+        assert_eq!(missing.len(), 5, "{answer}");
+        let told = missing.iter().filter(|own| own["violations"].is_array());
+        told.count()
+    };
+    assert_eq!(explained(NO_HURRY), 5);
+    assert_eq!(explained(&|| 0.0), 1);
+}

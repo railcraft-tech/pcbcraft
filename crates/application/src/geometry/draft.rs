@@ -3,12 +3,12 @@
 //! here writes to a KiCad file.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pcbcraft_domain::geometry::{
     distance, filled_separation, footprint_motion, joined_copper, map_outline, occupied_window,
     opposite_layer, outline_window, overlap_depth, track_paths, BoardGeometry, Change,
-    ClearanceRules, FootprintName, GeometryError, Outline, Placement, Point, Shape, Source,
+    ClearanceRules, FootprintName, GeometryError, Locks, Outline, Placement, Point, Shape, Source,
     TrackAngle, Window,
 };
 use pcbcraft_domain::names::unknown;
@@ -21,6 +21,7 @@ use super::check::{
     Owners, Placed,
 };
 use super::dump::round_mm;
+use super::pours::Fills;
 use super::unroute::copper_json;
 
 /// Gaps this much wider than the rules ask for still count as the smallest
@@ -33,10 +34,17 @@ const YARD_TOUCH: f64 = 1e-3;
 /// Groups of pads, and pads in one group, that a summary names.
 const NAMED: usize = 12;
 
+/// What to do about something locked.
+pub(crate) const UNLOCK: &str =
+    "When the user agrees to change what is locked, give locked: true. \
+     Or unlock it in KiCad: select it, right-click, Locking > Unlock, and save the board";
+
 /// One change of a draft. The id stays the same when others are removed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DraftItem {
     pub id: u32,
+    /// The first of the changes that were made together with it.
+    pub(super) batch: u32,
     pub change: Change,
 }
 
@@ -47,9 +55,15 @@ pub struct MoveTo {
     pub rotation: Option<f64>,
     /// To the back face, or to the front.
     pub back: Option<bool>,
+    pub locks: Locks,
 }
 
 impl MoveTo {
+    /// Whether it says nothing about the place.
+    pub fn is_empty(&self) -> bool {
+        self.at.is_none() && self.rotation.is_none() && self.back.is_none()
+    }
+
     pub fn at(at: Point) -> Self {
         Self {
             at: Some(at),
@@ -85,6 +99,24 @@ impl From<Placement> for MoveTo {
             at: Some(to.at),
             rotation: Some(to.rotation),
             back: Some(to.back),
+            locks: Locks::Keep,
+        }
+    }
+}
+
+/// A part that was put somewhere, and whether it can be there.
+struct Placing {
+    reference: String,
+    from: Placement,
+    to: Placement,
+    attached: Vec<(usize, String, Point)>,
+}
+
+impl Placing {
+    fn change(&self) -> Change {
+        Change::Move {
+            reference: self.reference.clone(),
+            to: self.to,
         }
     }
 }
@@ -105,6 +137,18 @@ pub struct Draft {
     pub(super) attempts: Vec<Attempt>,
     /// The attempt that is running on this draft.
     pub(super) block: Option<Block>,
+    /// The pours of the base and of the board, filled when they are asked for.
+    pub(super) base_fills: Arc<OnceLock<Fills>>,
+    pub(super) fills: OnceLock<Arc<Fills>>,
+}
+
+/// Whether a net is in more pieces than on the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Open {
+    No,
+    /// Only as the pours are now. Filled anew, they connect it.
+    UntilFilled,
+    Yes,
 }
 
 impl Draft {
@@ -122,7 +166,15 @@ impl Draft {
             next: 1,
             attempts: Vec::new(),
             block: None,
+            base_fills: Arc::default(),
+            fills: OnceLock::new(),
         }
+    }
+
+    /// The board, to be changed.
+    pub(super) fn board_mut(&mut self) -> &mut BoardGeometry {
+        self.fills = OnceLock::new();
+        Arc::make_mut(&mut self.board)
     }
 
     /// The model that the checks use. A removed track is a blank in it.
@@ -197,6 +249,18 @@ impl Draft {
         angle: TrackAngle,
         force: bool,
     ) -> Result<Value, GeometryError> {
+        let (track, answer) = self.run_track(net, (points, layer, width), angle)?;
+        Ok(self.keep(net, &track, answer, force))
+    }
+
+    /// The smoothest legal track through `points`, or the smoothest one, with
+    /// what the check says about it.
+    pub(super) fn run_track(
+        &self,
+        net: &str,
+        (points, layer, width): (&[Point], &str, Option<f64>),
+        angle: TrackAngle,
+    ) -> Result<(Candidate, Value), GeometryError> {
         let mut first = None;
         for points in track_paths(points, angle, |at| self.connected(at, layer, net)) {
             let track = Candidate::Track {
@@ -206,15 +270,14 @@ impl Draft {
             };
             let answer = self.check(net, &track)?;
             if answer["ok"] == true {
-                return Ok(self.keep(net, &track, answer, force));
+                return Ok((track, answer));
             }
             first.get_or_insert((track, answer));
         }
-        let (track, answer) = first.expect("there is always a way");
-        Ok(self.keep(net, &track, answer, force))
+        Ok(first.expect("there is always a way"))
     }
 
-    fn check(&self, net: &str, candidate: &Candidate) -> Result<Value, GeometryError> {
+    pub(super) fn check(&self, net: &str, candidate: &Candidate) -> Result<Value, GeometryError> {
         check_among(&self.board, &self.rules, net, candidate, self.owners(None))
     }
 
@@ -225,7 +288,13 @@ impl Draft {
     }
 
     /// Add a checked change when it is legal or forced, and say so.
-    fn keep(&mut self, net: &str, candidate: &Candidate, mut answer: Value, force: bool) -> Value {
+    pub(super) fn keep(
+        &mut self,
+        net: &str,
+        candidate: &Candidate,
+        mut answer: Value,
+        force: bool,
+    ) -> Value {
         let size = |key: &str| answer["candidate"][key].as_f64().unwrap_or_default();
         let change = match candidate {
             Candidate::Via { at, .. } => Change::Via {
@@ -245,7 +314,11 @@ impl Draft {
             Some(self.put(change))
         } else {
             if self.in_attempt() {
-                let item = DraftItem { id: 0, change };
+                let item = DraftItem {
+                    id: 0,
+                    batch: 0,
+                    change,
+                };
                 let measures = self.measures(&item).0;
                 self.refuse(&item.change, &measures);
             }
@@ -265,12 +338,10 @@ impl Draft {
         }
         let shapes = change.shapes(&self.base.copper_layers, &self.rules);
         let id = self.remember(change);
+        self.owners.extend(shapes.iter().map(|_| id));
         if !shapes.is_empty() {
-            let board = Arc::make_mut(&mut self.board);
-            for shape in shapes {
-                board.push_shape(shape);
-                self.owners.push(id);
-            }
+            let board = self.board_mut();
+            shapes.into_iter().for_each(|shape| board.push_shape(shape));
         }
         id
     }
@@ -278,7 +349,11 @@ impl Draft {
     fn remember(&mut self, change: Change) -> u32 {
         let id = self.next;
         self.next += 1;
-        self.items.push(DraftItem { id, change });
+        self.items.push(DraftItem {
+            id,
+            batch: id,
+            change,
+        });
         id
     }
 
@@ -289,10 +364,96 @@ impl Draft {
         to: MoveTo,
         force: bool,
     ) -> Result<Value, GeometryError> {
+        let mut answer = self.move_parts(&[(reference, to)], force)?;
+        let mut part = answer["parts"][0].take();
+        for key in ["unit", "ok", "violations", "added"] {
+            part[key] = answer[key].take();
+        }
+        for violation in part["violations"].as_array_mut().into_iter().flatten() {
+            violation.as_object_mut().map(|own| own.remove("ownRef"));
+        }
+        Ok(part)
+    }
+
+    /// Move several footprints at once, all or none. Only the places where they
+    /// end are checked, so two parts can change places.
+    pub fn move_parts(
+        &mut self,
+        moves: &[(&str, MoveTo)],
+        force: bool,
+    ) -> Result<Value, GeometryError> {
+        let mut placings: Vec<Placing> = Vec::new();
+        for (reference, to) in moves {
+            if placings.iter().any(|one| one.reference == *reference) {
+                return Err(GeometryError::Unknown(format!(
+                    "{reference} is in the list twice"
+                )));
+            }
+            placings.push(self.placing(reference, *to)?);
+        }
+        for one in &placings {
+            self.place_part(&one.reference, one.to);
+        }
+        let mut violations: Vec<Value> = Vec::new();
+        let mut parts = Vec::new();
+        let mut refused = None;
+        for (index, one) in placings.iter().enumerate() {
+            let checked = self.check_part(&one.reference);
+            if !checked.violations.is_empty() {
+                refused.get_or_insert((index, checked.measures));
+            }
+            // Two parts in each other's way are told once.
+            let told = |violation: &Value| {
+                let mut before = placings[..index].iter();
+                before.any(|other| violation["ref"] == other.reference.as_str())
+            };
+            for mut violation in checked.violations {
+                if !told(&violation) {
+                    violation["ownRef"] = json!(one.reference);
+                    violations.push(violation);
+                }
+            }
+            parts.push(json!({
+                "ref": one.reference,
+                "at": point_json(one.to.at),
+                "rotation": round_mm(one.to.rotation),
+                "side": side(one.to.back),
+                "cutsPours": checked.pours,
+                "looseTracks": self.loose(&one.reference, &one.attached),
+                "stuck": self.stuck(&one.reference, one.to),
+                "id": null,
+            }));
+        }
+        let added = force || refused.is_none();
+        if added {
+            let batch = self.next;
+            for (one, part) in placings.into_iter().zip(&mut parts) {
+                part["id"] = json!(self.remember(one.change()));
+                self.items.last_mut().expect("it was added").batch = batch;
+            }
+        } else {
+            if let Some((index, measures)) = refused {
+                self.refuse(&placings[index].change(), &measures);
+            }
+            for one in &placings {
+                self.place_part(&one.reference, one.from);
+            }
+        }
+        Ok(json!({
+            "unit": "mm",
+            "ok": violations.is_empty(),
+            "violations": violations,
+            "parts": parts,
+            "added": added,
+        }))
+    }
+
+    /// Where a part is to go, with what is attached to it now.
+    fn placing(&self, reference: &str, to: MoveTo) -> Result<Placing, GeometryError> {
         let part = self.footprint(reference)?;
-        if part.locked {
+        if part.locked && to.locks == Locks::Keep {
             return Err(GeometryError::Unknown(format!(
-                "{reference} is locked. Unlock it in KiCad first"
+                "{reference} is locked. {UNLOCK}"
             )));
         }
         let from = part.placement();
@@ -309,34 +470,19 @@ impl Draft {
                 "a part moves to finite numbers".into(),
             ));
         }
-        let attached = self.attached(reference);
-        self.place_part(reference, to);
-        let loose = self.loose(reference, attached);
-        let checked = self.check_part(reference);
-        let change = Change::Move {
+        Ok(Placing {
             reference: reference.into(),
+            from,
             to,
-        };
-        let id = if force || checked.violations.is_empty() {
-            Some(self.remember(change))
-        } else {
-            self.refuse(&change, &checked.measures);
-            self.place_part(reference, from);
-            None
-        };
-        Ok(json!({
-            "unit": "mm",
-            "ok": checked.violations.is_empty(),
-            "ref": reference,
-            "at": point_json(to.at),
-            "rotation": round_mm(to.rotation),
-            "side": side(to.back),
-            "violations": checked.violations,
-            "cutsPours": checked.pours,
-            "looseTracks": loose,
-            "added": id.is_some(),
-            "id": id,
-        }))
+            attached: self.attached(reference),
+        })
+    }
+
+    /// Whether the board file has the part locked, so that a move of it on the
+    /// draft was agreed to.
+    pub(crate) fn moves_locked(&self, reference: &str) -> bool {
+        let mut parts = self.base.footprints.iter();
+        parts.any(|part| part.reference == reference && part.locked)
     }
 
     fn footprint(&self, reference: &str) -> Result<&FootprintName, GeometryError> {
@@ -365,7 +511,7 @@ impl Draft {
             .expect("the part is on the board");
         let home = base.footprints[index].placement();
         let motion = footprint_motion(home, to);
-        let board = Arc::make_mut(&mut self.board);
+        let board = self.board_mut();
         let part = &mut board.footprints[index];
         (part.at, part.rotation, part.back) = (to.at, to.rotation, to.back);
         for (index, shape) in base.shapes.iter().enumerate() {
@@ -374,6 +520,7 @@ impl Draft {
                     map_outline(&shape.occupied, motion),
                     map_outline(&shape.clearance, motion),
                 );
+                moved.relief = shape.relief.map(|relief| relief.moved(home, to));
                 if home.back != to.back {
                     moved.layer = opposite_layer(&shape.layer, &base.copper_layers);
                 }
@@ -413,9 +560,9 @@ impl Draft {
     }
 
     /// Those of `attached` that no pad of the part reaches any more.
-    fn loose(&self, reference: &str, attached: Vec<(usize, String, Point)>) -> Vec<Value> {
+    fn loose(&self, reference: &str, attached: &[(usize, String, Point)]) -> Vec<Value> {
         let mut listed: Vec<Value> = Vec::new();
-        for (index, pad, at) in attached {
+        for &(index, ref pad, at) in attached {
             let shape = &self.board.shapes[index];
             let held = self.part_shapes(reference).any(|pad| {
                 pad.source == Source::Pad
@@ -435,11 +582,17 @@ impl Draft {
         listed
     }
 
-    /// Take back the last change that is still there.
+    /// Take back the last change that is still there, with all that was made
+    /// together with it. The number is that of the first of them.
     pub fn undo(&mut self) -> Option<u32> {
-        let id = self.items.last()?.id;
-        self.remove(id).ok()?;
-        Some(id)
+        let batch = self.items.last()?.batch;
+        let mut undone = None;
+        while let Some(last) = self.items.last().filter(|last| last.batch == batch) {
+            let id = last.id;
+            self.remove(id).ok()?;
+            undone = Some(id);
+        }
+        undone
     }
 
     /// Take back one change. A part goes to its move before that one, or back
@@ -472,13 +625,11 @@ impl Draft {
             return Ok(());
         }
         let first = self.base.shapes.len();
-        let board = Arc::make_mut(&mut self.board);
-        for own in (0..self.owners.len()).rev() {
-            if self.owners[own] == id {
-                board.remove_shape(first + own);
-                self.owners.remove(own);
-            }
-        }
+        let owned = (0..self.owners.len()).rev();
+        let own: Vec<usize> = owned.filter(|&own| self.owners[own] == id).collect();
+        let board = self.board_mut();
+        own.iter().for_each(|own| board.remove_shape(first + own));
+        self.owners.retain(|owner| *owner != id);
         Ok(())
     }
 
@@ -651,7 +802,7 @@ impl Draft {
                         }
                     }
                 }
-                Change::Move { .. } => {
+                Change::Move { reference, to } => {
                     let (measures, mut violations, pours) = self.measures(item);
                     for violation in &mut violations {
                         violation["change"] = json!(item.id);
@@ -661,20 +812,35 @@ impl Draft {
                     value["smallestMargin"] = self.smallest([(item.id, measures)]);
                     value["violations"] = json!(violations);
                     value["cutsPours"] = json!(pours);
+                    value["stuck"] = json!(self.stuck(reference, *to));
                     parts.push(value);
                 }
             }
         }
         let nets: Vec<Value> = names.iter().map(|net| self.net_summary(net)).collect();
-        let mut opens: Vec<&str> = nets
-            .iter()
-            .filter(|net| net["opens"] == true)
-            .filter_map(|net| net["net"].as_str())
-            .collect();
+        let listed = |key: &str| -> Vec<&str> {
+            let nets = nets.iter().filter(|net| net[key] == true);
+            nets.filter_map(|net| net["net"].as_str()).collect()
+        };
+        let (mut opens, mut until_filled) = (listed("opens"), listed("untilFilled"));
         // Nets that only a moved part has.
         let mut others = self.moved_nets();
-        others.retain(|net| !names.contains(net) && self.opens(net));
-        opens.extend(others);
+        others.retain(|net| !names.contains(net));
+        for net in others {
+            match self.opens(net) {
+                Open::No => {}
+                Open::UntilFilled => until_filled.push(net),
+                Open::Yes => opens.push(net),
+            }
+        }
+        // Nets whose pour was cut by copper of others.
+        let (pours, cut_off) = self.pours_cut();
+        for net in cut_off.iter().filter_map(|cut| cut["net"].as_str()) {
+            until_filled.retain(|other| *other != net);
+            if !opens.contains(&net) {
+                opens.push(net);
+            }
+        }
         let total = |key: &str| -> f64 { nets.iter().filter_map(|net| net[key].as_f64()).sum() };
         let every = |key: &str| -> Vec<&Value> {
             let lists = nets.iter().chain(&parts).map(|value| &value[key]);
@@ -689,7 +855,12 @@ impl Draft {
             "vias": total("vias") as usize,
             "violations": violations,
             "looseEnds": every("looseEnds"),
+            "freeVias": every("freeVias"),
             "opens": opens,
+            "untilFilled": until_filled,
+            "pours": pours,
+            "cutOff": cut_off,
+            "starved": self.starved_json(),
             "nets": nets,
             "parts": parts,
         }))
@@ -702,17 +873,19 @@ impl Draft {
         let mut pours: Vec<Value> = Vec::new();
         let mut measured = Vec::new();
         let mut loose = Vec::new();
+        let mut free = Vec::new();
         for item in &self.items {
             match &item.change {
                 Change::Track {
                     net: own,
                     layer,
+                    width,
                     points,
-                    ..
                 } if own == net => {
                     *lengths.entry(layer).or_default() += length(points);
                     for end in [points.first(), points.last()].into_iter().flatten() {
-                        if !self.meets(*end, layer, net, item.id) {
+                        let meets = self.meets(*end, layer, net, item.id);
+                        if !meets && !self.is_poured(*end, *width, layer, net) {
                             loose.push(json!({
                                 "change": item.id,
                                 "layer": layer,
@@ -721,7 +894,12 @@ impl Draft {
                         }
                     }
                 }
-                Change::Via { net: own, .. } if own == net => vias += 1,
+                Change::Via { net: own, at, .. } if own == net => {
+                    vias += 1;
+                    if self.stands_alone(item) {
+                        free.push(self.via_json(item.id, net, *at));
+                    }
+                }
                 _ => continue,
             }
             let (measures, broken, cut) = self.measures(item);
@@ -745,6 +923,10 @@ impl Draft {
         gone.retain(|&item| self.base.copper_net(item) == Some(net));
         let mut removed = copper_json(&self.base, &gone);
         removed.as_object_mut().and_then(|own| own.remove("nets"));
+        let open = match self.cut_off(net).is_empty() {
+            true => self.opens(net),
+            false => Open::Yes,
+        };
         json!({
             "net": net,
             "ok": violations.is_empty(),
@@ -756,18 +938,33 @@ impl Draft {
             "violations": violations,
             "cutsPours": pours,
             "looseEnds": loose,
+            "freeVias": free,
             "joined": self.joined(net),
-            "opens": self.opens(net),
+            "opens": open == Open::Yes,
+            "untilFilled": open == Open::UntilFilled,
         })
     }
 
     /// Whether the net is in more pieces than on the board, because a track of
     /// it is gone or a pad went elsewhere.
-    pub(super) fn opens(&self, net: &str) -> bool {
+    pub(super) fn opens(&self, net: &str) -> Open {
         let gone = self.gone();
         let mut gone = gone.iter().map(|&item| self.base.copper_net(item));
         let loses = gone.any(|own| own == Some(net)) || self.moved_nets().contains(net);
-        loses && pad_groups(&self.board, net, true).len() > pad_groups(&self.base, net, true).len()
+        let pieces = |board| pad_groups(board, net, true).len();
+        if !loses || pieces(&self.board) <= pieces(&self.base) {
+            return Open::No;
+        }
+        let pieces = |fills: &Fills| fills.nets.get(net).map(Vec::len);
+        if !self.base.pours.is_empty() {
+            let pieces = (pieces(self.fills()), pieces(self.base_fills()));
+            if let (Some(now), Some(before)) = pieces {
+                if now <= before {
+                    return Open::UntilFilled;
+                }
+            }
+        }
+        Open::Yes
     }
 
     /// The nets on the pads of every part that moves.
@@ -808,6 +1005,45 @@ impl Draft {
             })
     }
 
+    /// Whether a change is a via that no track and no pad of its net touches.
+    /// Such a via hangs on a pour, or on nothing.
+    pub fn stands_alone(&self, item: &DraftItem) -> bool {
+        let Change::Via { net, .. } = &item.change else {
+            return false;
+        };
+        let owners = self.owners(None);
+        let first = self.base.shapes.len();
+        (first..self.board.shapes.len())
+            .filter(|&index| owners.of(index) == Some(item.id))
+            .filter(|&index| self.board.shapes[index].source == Source::Via)
+            .all(|index| {
+                let own = &self.board.shapes[index];
+                let around = near(&self.board, outline_window(&own.occupied), TOUCH);
+                !around.into_iter().any(|other| {
+                    let other = &self.board.shapes[other];
+                    matches!(other.source, Source::Track | Source::Pad)
+                        && other.layer == own.layer
+                        && other.net.as_deref() == Some(net)
+                        && filled_separation(&own.occupied, &other.occupied).distance <= TOUCH
+                })
+            })
+    }
+
+    /// A via for the summary, with the layers where a pour of its net is.
+    fn via_json(&self, id: u32, net: &str, at: Point) -> Value {
+        let on_pour = |layer: &&String| {
+            self.copper_at(at, layer, net)
+                .any(|index| self.board.shapes[index].source == Source::Zone)
+        };
+        let layers = self.base.copper_layers.iter().filter(on_pour);
+        json!({
+            "change": id,
+            "net": net,
+            "at": point_json(at),
+            "pours": layers.collect::<Vec<_>>(),
+        })
+    }
+
     /// Whether other copper of the net, pours included, is at the end of a track.
     fn meets(&self, end: Point, layer: &str, net: &str, id: u32) -> bool {
         let owners = self.owners(Some(id));
@@ -816,7 +1052,7 @@ impl Draft {
     }
 
     /// The copper of a net at a point, as indexes into the shapes.
-    fn copper_at<'a>(
+    pub(super) fn copper_at<'a>(
         &'a self,
         at: Point,
         layer: &'a str,
@@ -851,11 +1087,8 @@ impl Draft {
                 .iter()
                 .take(NAMED)
                 .map(|group| {
-                    let mut names: Vec<String> = group
-                        .iter()
-                        .take(NAMED)
-                        .map(|(reference, pad)| format!("{reference}.{pad}"))
-                        .collect();
+                    let mut names: Vec<String> =
+                        group.iter().take(NAMED).map(PadId::to_string).collect();
                     if group.len() > NAMED {
                         names.push(format!("and {} more", group.len() - NAMED));
                     }
@@ -884,6 +1117,9 @@ impl Draft {
                 "rotation": round_mm(home.rotation),
                 "side": side(home.back),
             });
+            if self.moves_locked(reference) {
+                value["locked"] = json!(true);
+            }
         }
         value
     }
@@ -928,6 +1164,9 @@ impl Draft {
                 let mut value = copper_json(&self.base, &self.copper_of(&own));
                 value["kind"] = json!("unroute");
                 value["ids"] = json!(ids);
+                if self.removes_locked(ids) {
+                    value["locked"] = json!(true);
+                }
                 value
             }
         }
@@ -1042,17 +1281,43 @@ impl Draft {
 }
 
 /// The pads of a net that copper connects, group by group, the largest first.
-fn pad_groups(board: &BoardGeometry, net: &str, pours: bool) -> Vec<BTreeSet<(String, String)>> {
-    let text = |value: &Option<String>| value.clone().unwrap_or_default();
-    let groups = joined_copper(board, net, pours).into_iter().map(|group| {
-        let shapes = group.into_iter().map(|index| &board.shapes[index]);
-        let pads = shapes.filter(|shape| shape.source == Source::Pad);
-        let pads = pads.map(|pad| (text(&pad.reference), text(&pad.pad)));
-        pads.collect::<BTreeSet<_>>()
-    });
+fn pad_groups(board: &BoardGeometry, net: &str, pours: bool) -> Vec<BTreeSet<PadId>> {
+    let groups = joined_copper(board, net, pours);
+    let groups = groups.iter().map(|group| pads_of(board, group));
     let mut groups: Vec<_> = groups.filter(|group| !group.is_empty()).collect();
     groups.sort_by_key(|group| std::cmp::Reverse(group.len()));
     groups
+}
+
+/// One pad of the board. A part may have several with the same number.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct PadId {
+    pub part: String,
+    pub number: String,
+    pub nth: u16,
+}
+
+impl PadId {
+    pub fn of(pad: &Shape) -> Self {
+        Self {
+            part: pad.reference.clone().unwrap_or_default(),
+            number: pad.pad.clone().unwrap_or_default(),
+            nth: pad.pad_nth,
+        }
+    }
+}
+
+impl std::fmt::Display for PadId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.part, self.number)
+    }
+}
+
+/// The pads among some shapes.
+pub(super) fn pads_of(board: &BoardGeometry, shapes: &[usize]) -> BTreeSet<PadId> {
+    let shapes = shapes.iter().map(|&index| &board.shapes[index]);
+    let pads = shapes.filter(|shape| shape.source == Source::Pad);
+    pads.map(PadId::of).collect()
 }
 
 #[derive(Default)]
@@ -1084,6 +1349,7 @@ pub fn point_json(point: Point) -> Value {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use super::super::attempt::{AttemptOptions, Interrupted};
     use super::super::check::tests::{board, rules, shape};
     use super::*;
     use pcbcraft_domain::geometry::{apply_clearance, rectangle, CopperItem};
@@ -1181,6 +1447,20 @@ pub(super) mod tests {
         assert_eq!(same["connects"][0]["draft"], 1, "{same}");
         let plain = check_among(&draft.base, &draft.rules, "VCC", &across, Owners::default());
         assert_eq!(plain.unwrap()["ok"], true);
+    }
+
+    #[test]
+    fn a_via_without_a_track_or_pad_of_its_net_stands_alone() {
+        let mut draft = draft();
+        draft.add("VCC", &via(-6.0, -6.0), false).unwrap();
+        let of = |draft: &Draft| draft.summary(None).unwrap()["freeVias"].clone();
+        let alone = json!([{"change": 1, "net": "VCC", "at": [-6.0, -6.0], "pours": ["B.Cu"]}]);
+        assert_eq!(of(&draft), alone);
+        assert!(draft.stands_alone(draft.items()[0]));
+        let way = track("F.Cu", &[(-6.0, -6.0), (-3.0, -6.0)]);
+        draft.add("VCC", &way, false).unwrap();
+        assert_eq!(of(&draft), json!([]));
+        assert!(!draft.stands_alone(draft.items()[1]), "a track is no via");
     }
 
     #[test]
@@ -1376,12 +1656,96 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_locked_part_stays() {
-        let mut draft = draft();
-        Arc::make_mut(&mut draft.board).footprints[0].locked = true;
+    fn a_locked_part_moves_only_with_consent() {
+        let mut board = (*draft().base).clone();
+        board.footprints[0].locked = true;
+        let mut draft = Draft::new(Arc::new(board), Arc::new(rules()));
         let to = MoveTo::at(at(-5.0, -5.0));
         let err = draft.move_part("R1", to, true).unwrap_err().to_string();
-        assert!(err.contains("R1 is locked"), "{err}");
+        assert!(
+            err.contains("R1 is locked") && err.contains("locked: true"),
+            "{err}"
+        );
+        let agreed = MoveTo {
+            locks: Locks::Override,
+            ..to
+        };
+        assert_eq!(draft.move_part("R1", agreed, false).unwrap()["ok"], true);
+        draft
+            .move_part("R2", MoveTo::at(at(0.0, 6.0)), false)
+            .unwrap();
+        let items = draft.items_json();
+        assert_eq!(items[0]["locked"], true, "{items:?}");
+        assert_eq!(items[1]["locked"], Value::Null, "{items:?}");
+    }
+
+    #[test]
+    fn parts_change_places_when_only_the_end_counts() {
+        let mut draft = draft();
+        // The courtyards are 3.2 wide, and the parts 5 apart.
+        let places = [("R1", at(0.0, 5.0)), ("R2", at(-5.0, 5.0))];
+        let moves = places.map(|(name, to)| (name, MoveTo::at(to)));
+        assert_eq!(
+            draft.move_part("R1", moves[0].1, false).unwrap()["added"],
+            false
+        );
+        let start = Arc::clone(draft.board());
+        let answer = draft.move_parts(&moves, false).unwrap();
+        assert_eq!(
+            (&answer["ok"], &answer["added"], &answer["violations"]),
+            (&json!(true), &json!(true), &json!([])),
+            "{answer}"
+        );
+        let ids = [&answer["parts"][0]["id"], &answer["parts"][1]["id"]];
+        assert_eq!(ids, [&json!(1), &json!(2)]);
+        assert_eq!(draft.summary(None).unwrap()["ok"], true);
+        assert_eq!(draft.items_json()[1]["at"], json!([-5.0, 5.0]));
+        // One step back is both parts.
+        assert_eq!(draft.undo(), Some(1));
+        assert!(draft.is_empty());
+        assert_eq!(*draft.board(), start);
+
+        // All or none, and two parts that are in each other's way say so once.
+        let both = [("R1", at(0.0, 9.0)), ("R2", at(1.0, 9.0))];
+        let both = both.map(|(name, to)| (name, MoveTo::at(to)));
+        let answer = draft.move_parts(&both, false).unwrap();
+        assert_eq!(answer["added"], false, "{answer}");
+        let yards = answer["violations"].as_array().unwrap().iter();
+        let yards: Vec<&Value> = yards
+            .filter(|one| one["rule"] == "courtyard-overlap")
+            .collect();
+        assert_eq!(yards.len(), 1, "{answer}");
+        assert_eq!(
+            (&yards[0]["ownRef"], &yards[0]["ref"]),
+            (&json!("R1"), &json!("R2"))
+        );
+        assert!(draft.is_empty());
+        assert_eq!(*draft.board(), start);
+        assert_eq!(draft.move_parts(&both, true).unwrap()["added"], true);
+
+        let twice = draft.move_parts(&[moves[0], moves[0]], false);
+        assert!(twice.unwrap_err().to_string().contains("twice"));
+    }
+
+    #[test]
+    fn an_attempt_keeps_parts_that_change_places() {
+        let mut draft = draft();
+        let places = [("R1", at(0.0, 5.0)), ("R2", at(-5.0, 5.0))];
+        let moves = places.map(|(name, to)| (name, MoveTo::at(to)));
+        let options = AttemptOptions {
+            only_try: true,
+            ..AttemptOptions::default()
+        };
+        let row = draft.attempt("swap", &options, |mut own| {
+            let done = own.move_parts(&moves, false);
+            let done = done.map(|answer| assert_eq!(answer["ok"], true));
+            (own, done.map_err(Interrupted::Failed))
+        });
+        assert_eq!(row.unwrap()["result"], "fits");
+        assert!(draft.is_empty());
+        let chosen = draft.choose(None).unwrap().unwrap();
+        assert_eq!(chosen["result"], "kept", "{chosen}");
+        assert_eq!(draft.items().len(), 2);
     }
 
     #[test]

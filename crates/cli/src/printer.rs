@@ -154,11 +154,14 @@ mod tests {
         });
         printer.test_line(&TestLine {
             group: "ERCValidator".into(),
+            file: "t".into(),
             name: "erc-test".into(),
             subtest: false,
             status: TestStatus::Passed,
             duration: Duration::from_millis(290),
             details: Vec::new(),
+            notes: Vec::new(),
+            findings: Vec::new(),
         });
         printer.summary(&RunSummary {
             elapsed: Duration::from_millis(904),
@@ -182,11 +185,14 @@ mod tests {
         let mut printer = ConsolePrinter::new(&mut buffer, false);
         printer.test_line(&TestLine {
             group: "DRCValidator".into(),
+            file: "t".into(),
             name: "drc-test".into(),
             subtest: false,
             status: TestStatus::Failed,
             duration: Duration::from_millis(10),
             details: vec!["error: clearance".into()],
+            notes: Vec::new(),
+            findings: Vec::new(),
         });
         printer.summary(&RunSummary {
             elapsed: Duration::from_millis(10),
@@ -209,11 +215,14 @@ mod tests {
         let mut printer = ConsolePrinter::new(&mut buffer, false);
         printer.test_line(&TestLine {
             group: "VoltageRating".into(),
+            file: "t".into(),
             name: "C21".into(),
             subtest: true,
             status: TestStatus::Skipped,
             duration: Duration::ZERO,
             details: Vec::new(),
+            notes: Vec::new(),
+            findings: Vec::new(),
         });
         printer.summary(&RunSummary {
             elapsed: Duration::from_millis(1),
@@ -235,11 +244,14 @@ mod tests {
         let mut printer = ConsolePrinter::new(&mut buffer, false);
         printer.test_line(&TestLine {
             group: "JLCPCBDFM".into(),
+            file: "t".into(),
             name: "annular-ring".into(),
             subtest: true,
             status: TestStatus::Warning,
             duration: Duration::from_millis(4),
             details: vec!["0.150 mm is below the recommended 0.200 mm".into()],
+            notes: Vec::new(),
+            findings: Vec::new(),
         });
         printer.summary(&RunSummary {
             elapsed: Duration::from_millis(4),

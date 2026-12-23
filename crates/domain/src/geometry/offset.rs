@@ -37,6 +37,18 @@ pub(super) fn offset_path(path: &PathOutline, distance: f64) -> PathOutline {
     offset_curved(&edges, distance).unwrap_or_else(|| path.clone())
 }
 
+/// In square millimetres. Arcs count as fine chords.
+pub fn outline_area(outline: &Outline) -> f64 {
+    match outline {
+        Outline::Circle { radius, .. } => std::f64::consts::PI * radius * radius,
+        Outline::Path(_) => {
+            let sides = super::boundary_segments(outline);
+            let sides = sides.iter().map(|(a, b)| a.x * b.y - b.x * a.y);
+            (sides.sum::<f64>() / 2.0).abs()
+        }
+    }
+}
+
 fn path_area(path: &PathOutline) -> f64 {
     let mut points = vec![path.start];
     for curve in &path.segments {

@@ -7,12 +7,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pcbcraft_application::geometry::{
-    board_summary, centre_json, distance_json, find_pad, find_symbol, net_pads, outline_map,
-    point_from_json, point_json, round_mm, select_shapes, shape_map, window_json, DraftPicture,
-    ShapeFilter,
+    board_summary, centre_json, distance_json, escape_pad, escape_part, find_pad, find_symbol,
+    nearest_json, net_pads, outline_map, point_from_json, point_json, round_mm, select_shapes,
+    shape_map, window_json, DraftPicture, EscapeOptions, NearestOptions, ShapeFilter,
 };
+use pcbcraft_application::ports::DraftFindings;
 use pcbcraft_domain::geometry::{self as domain, parse_window, BoardGeometry, Window};
-use pcbcraft_domain::validate::Violation;
 use rhai::{Array, Dynamic, EvalAltResult, Map, Position, INT};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -38,9 +38,26 @@ struct Open {
     /// Kept, because KiCad takes seconds to answer.
     unrouted: OnceCell<Dynamic>,
     /// What KiCad says about the board without a draft, once one was verified.
-    findings: OnceCell<Vec<Violation>>,
+    findings: OnceCell<DraftFindings>,
     /// The board is the model of a draft, which KiCad's file does not have.
     drafted: bool,
+}
+
+/// One name or several.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum Names {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Names {
+    pub(super) fn all(self) -> Vec<String> {
+        match self {
+            Self::One(name) => vec![name],
+            Self::Many(names) => names,
+        }
+    }
 }
 
 /// One shape of a board. Its outlines become maps only when they are read.
@@ -109,6 +126,52 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
             commands::find_free(&board.0.loaded, &board.args(args, &["ignore"])?)
         })
     });
+    registrar.method("Board", "escape", |board: &mut Board, reference: &str| {
+        board.escape(reference, None, Map::new())
+    });
+    registrar.method(
+        "Board",
+        "escape",
+        |board: &mut Board, reference: &str, args: Map| board.escape(reference, None, args),
+    );
+    registrar.method(
+        "Board",
+        "escape",
+        |board: &mut Board, reference: &str, pad: &str| {
+            board.escape(reference, Some(pad), Map::new())
+        },
+    );
+    registrar.method(
+        "Board",
+        "escape",
+        |board: &mut Board, reference: &str, pad: INT| {
+            board.escape(reference, Some(&pad.to_string()), Map::new())
+        },
+    );
+    registrar.method(
+        "Board",
+        "escape",
+        |board: &mut Board, reference: &str, pad: &str, args: Map| {
+            board.escape(reference, Some(pad), args)
+        },
+    );
+    registrar.method(
+        "Board",
+        "escape",
+        |board: &mut Board, reference: &str, pad: INT, args: Map| {
+            board.escape(reference, Some(&pad.to_string()), args)
+        },
+    );
+    registrar.method(
+        "Board",
+        "nearest",
+        |board: &mut Board, net: &str, from: Dynamic| board.nearest(net, from, Map::new()),
+    );
+    registrar.method(
+        "Board",
+        "nearest",
+        |board: &mut Board, net: &str, from: Dynamic, args: Map| board.nearest(net, from, args),
+    );
     registrar.method("Board", "is_occupied", |board: &mut Board, at: Dynamic| {
         board.is_occupied(at, Map::new())
     });
@@ -134,7 +197,12 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
         board.picture(args)
     });
     registrar.method("Board", "unrouted", |board: &mut Board| board.unrouted());
-    registrar.method("Board", "draft", |board: &mut Board| board.draft());
+    registrar.method("Board", "draft", |board: &mut Board| {
+        board.draft(Array::new())
+    });
+    registrar.method("Board", "draft", |board: &mut Board, items: Array| {
+        board.draft(items)
+    });
     register_shape(registrar);
 }
 
@@ -256,14 +324,30 @@ impl Board {
         Self::new(&self.0.session, loaded, true)
     }
 
-    fn draft(&self) -> Fallible<Draft> {
+    /// The share that is left of some seconds from now on, or of the time of
+    /// the script but for the last ones when that is less.
+    pub fn time_for(&self, seconds: f64) -> impl Fn() -> f64 + Sync {
+        const LAST: f64 = 2.0;
+        let clock = self.0.session.clock;
+        let whole = seconds.min(clock.left().as_secs_f64() - LAST);
+        let end = clock.elapsed().as_secs_f64() + whole;
+        move || {
+            if whole > 0.0 {
+                (end - clock.elapsed().as_secs_f64()).max(0.0) / whole
+            } else {
+                0.0
+            }
+        }
+    }
+
+    fn draft(&self, items: Array) -> Fallible<Draft> {
         if self.0.drafted {
             return Err(thrown(
                 "Board.draft",
                 "this board is a draft already; copy the draft instead: let other = d;",
             ));
         }
-        Ok(Draft::new(self.clone()))
+        Draft::new(self.clone(), items).map_err(|err| thrown("Board.draft", format!("{err:#}")))
     }
 
     pub(super) fn loaded(&self) -> &Loaded {
@@ -291,7 +375,7 @@ impl Board {
     /// What KiCad says about `draft` and not about this board.
     pub(super) fn verify(&self, draft: &draft::Model) -> anyhow::Result<Value> {
         self.unchanged()?;
-        let known = self.0.findings.get().map(Vec::as_slice);
+        let known = self.0.findings.get();
         let (before, value) = commands::verify_draft(&self.0.loaded, draft, known)?;
         self.unchanged()?;
         let _ = self.0.findings.set(before);
@@ -302,7 +386,7 @@ impl Board {
     pub(super) fn apply(&self, draft: &draft::Model, args: Map) -> anyhow::Result<Value> {
         self.unchanged()?;
         let options = self.args(args, &[])?;
-        let known = self.0.findings.get().map(Vec::as_slice);
+        let known = self.0.findings.get().map(|own| own.violations.as_slice());
         let cwd = self.0.session.cwd();
         kicad::apply_draft(cwd, &self.0.loaded, draft, &options, known)
     }
@@ -334,6 +418,17 @@ impl Board {
         }
         as_tool_arguments(&mut object, lists)?;
         Ok(serde_json::from_value(Value::Object(object))?)
+    }
+
+    /// An array of a script as data, with every entry of one kind.
+    pub(super) fn list<T: DeserializeOwned>(&self, list: Array) -> anyhow::Result<Vec<T>> {
+        self.read(list.into())
+    }
+
+    /// A script value as data, for arguments that no tool has.
+    pub(super) fn read<T: DeserializeOwned>(&self, value: Dynamic) -> anyhow::Result<T> {
+        let value = convert::from_script(&self.0.session, value).map_err(anyhow::Error::msg)?;
+        Ok(serde_json::from_value(value)?)
     }
 
     fn summary(&self, key: &str) -> Fallible<Dynamic> {
@@ -383,6 +478,64 @@ impl Board {
                 })
             })
             .collect())
+    }
+
+    fn escape(&self, reference: &str, pad: Option<&str>, args: Map) -> Fallible<Dynamic> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Keys {
+            width: Option<f64>,
+            /// A map, or a point would be read as a size.
+            #[serde(default)]
+            via: serde_json::Map<String, Value>,
+            via_in_pad: Option<bool>,
+            layers: Option<Names>,
+            distance: Option<f64>,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct ViaSize {
+            diameter: Option<f64>,
+            drill: Option<f64>,
+        }
+        self.answer("escape", || {
+            let keys: Keys = self.read(args.into())?;
+            let via: ViaSize = serde_json::from_value(keys.via.into())?;
+            let usual = EscapeOptions::default();
+            let options = EscapeOptions {
+                width: keys.width,
+                diameter: via.diameter,
+                drill: via.drill,
+                via_in_pad: keys.via_in_pad.unwrap_or(usual.via_in_pad),
+                layers: keys.layers.map(Names::all),
+                distance: keys.distance.unwrap_or(usual.distance),
+            };
+            let (board, rules) = (self.geometry(), &self.0.loaded.rules);
+            Ok(match pad {
+                Some(pad) => escape_pad(board, rules, (reference, pad), &options)?,
+                None => escape_part(board, rules, reference, &options)?,
+            })
+        })
+    }
+
+    fn nearest(&self, net: &str, from: Dynamic, args: Map) -> Fallible<Dynamic> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Keys {
+            layer: Option<Names>,
+            source: Option<Names>,
+            count: Option<usize>,
+        }
+        self.answer("nearest", || {
+            let from = point_from_json(&self.read(from)?)?;
+            let keys: Keys = self.read(args.into())?;
+            let options = NearestOptions {
+                layers: keys.layer.map(Names::all),
+                sources: keys.source.map(Names::all),
+                count: keys.count.unwrap_or(NearestOptions::default().count),
+            };
+            Ok(nearest_json(self.geometry(), net, from, &options)?.into())
+        })
     }
 
     fn is_occupied(&self, at: Dynamic, args: Map) -> Fallible<Dynamic> {

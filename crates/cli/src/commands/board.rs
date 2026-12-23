@@ -2,16 +2,20 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::fab::{self, FabProfile};
 use pcbcraft_kicad::board_setup::{self, read_copper};
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::KiCadCli;
+use serde::Serialize;
 
 use pcbcraft_application::board::net_classes::{self, AddReport};
-use pcbcraft_domain::geometry::parse_millimetres;
+use pcbcraft_application::board::net_coverage::{self, Overlap};
+use pcbcraft_domain::geometry::{parse_millimetres, BoardGeometry, ClearanceRules};
 use pcbcraft_domain::net_class::{format_mm, validate, NetClass, NetClassTable};
+use pcbcraft_kicad::geometry::{load_cached, load_clearance_rules};
 use pcbcraft_kicad::net_classes::KicadNetClasses;
 
 use super::args::{
@@ -98,13 +102,21 @@ fn project_and_board(
 }
 
 pub fn net_classes_list(cwd: &Path, args: &NetClassListArgs) -> Outcome {
-    let result = (|| {
+    let result: Result<Outcome> = (|| {
         let (pro, _) = project_and_board(cwd, args.input.as_deref())?;
         let table = net_classes::list(&KicadNetClasses, &pro)?;
-        match args.format {
-            OutputFormat::Json => Outcome::serialized(&table),
-            _ => Ok(Outcome::text(render_classes(&table))),
-        }
+        let (loaded, note) = noted(rules_and_board(cwd, args.input.as_deref(), &pro));
+        let overlaps = loaded.map(|(rules, board)| {
+            net_coverage::overlaps(&rules, &net_coverage::board_nets(&board))
+        });
+        let outcome = match args.format {
+            OutputFormat::Json => Outcome::serialized(&ClassList { table, overlaps })?,
+            _ => {
+                let shared = net_coverage::render_overlaps(&overlaps.unwrap_or_default());
+                Outcome::text(render_classes(&table) + shared.as_str())
+            }
+        };
+        Ok(outcome.after(&note))
     })();
     result.unwrap_or_else(|err| Outcome::error(1, format!("{err:#}\n")))
 }
@@ -114,7 +126,7 @@ pub fn net_classes_add(cwd: &Path, args: &NetClassAddArgs) -> Outcome {
         Ok(class) => class,
         Err(err) => return Outcome::error(2, format!("{err:#}\n")),
     };
-    let result = (|| {
+    let result: Result<Outcome> = (|| {
         let (pro, board) = project_and_board(cwd, args.input.as_deref())?;
         let report = net_classes::add(&KicadNetClasses, &pro, &class, &args.pattern, args.replace)?;
         let text = match report {
@@ -148,9 +160,58 @@ pub fn net_classes_add(cwd: &Path, args: &NetClassAddArgs) -> Outcome {
             }
             AddReport::Unchanged(name) => format!("{name} already has these values\n"),
         };
-        Ok(text + open_note(&board).as_str())
+        // The class is written by now, so a board that cannot be read is no failure.
+        let (loaded, note) = noted(match args.pattern.is_empty() {
+            true => Ok(None),
+            false => rules_and_board(cwd, args.input.as_deref(), &pro),
+        });
+        let caught: String = loaded
+            .map(|(rules, board)| {
+                let nets = net_coverage::board_nets(&board);
+                net_coverage::caught(&rules, &class.name, &args.pattern, &nets)
+            })
+            .unwrap_or_default()
+            .iter()
+            .map(net_coverage::Catch::render)
+            .collect();
+        Ok(Outcome::text(text + caught.as_str() + open_note(&board).as_str()).after(&note))
     })();
-    finish(result, 1)
+    result.unwrap_or_else(|err| Outcome::error(1, format!("{err:#}\n")))
+}
+
+/// The net classes, and the nets that more than one of them claims.
+#[derive(Serialize)]
+struct ClassList {
+    #[serde(flatten)]
+    table: NetClassTable,
+    /// Missing when the project has no board to take the nets from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    overlaps: Option<Vec<Overlap>>,
+}
+
+type RulesAndBoard = (Arc<ClearanceRules>, Arc<BoardGeometry>);
+
+/// The rules of the project as it is now, and its board if there is one.
+fn rules_and_board(cwd: &Path, input: Option<&Path>, pro: &Path) -> Result<Option<RulesAndBoard>> {
+    let project = resolve_in(cwd, input, None, None)?;
+    let path = project
+        .board
+        .clone()
+        .unwrap_or_else(|| pro.with_extension("kicad_pcb"));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let rules = load_clearance_rules(pro)?;
+    let board = load_cached(&project.cache_dir(), &path, &rules)?;
+    Ok(Some((rules, board)))
+}
+
+/// Nothing and a note for stderr when the board cannot be read.
+fn noted(loaded: Result<Option<RulesAndBoard>>) -> (Option<RulesAndBoard>, String) {
+    match loaded {
+        Ok(loaded) => (loaded, String::new()),
+        Err(err) => (None, format!("the nets were not checked: {err:#}\n")),
+    }
 }
 
 pub fn net_classes_remove(cwd: &Path, args: &NetClassRemoveArgs) -> Outcome {
@@ -174,7 +235,7 @@ pub fn net_classes_remove(cwd: &Path, args: &NetClassRemoveArgs) -> Outcome {
 /// A line saying KiCad has the project open, whose next save would undo this.
 fn open_note(board: &std::path::Path) -> String {
     if pcbcraft_kicad::saved::open_in_kicad(board) {
-        "KiCad has this project open: close it without saving and open it again, or its next save puts the old net classes back\n".into()
+        "KiCad has this project open, or left its lock file behind in a crash. If it is open, close it without saving and open it again, or its next save puts the old net classes back\n".into()
     } else {
         String::new()
     }

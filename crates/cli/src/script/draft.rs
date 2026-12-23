@@ -3,18 +3,21 @@
 
 use std::sync::Arc;
 
+use anyhow::Context;
 pub use pcbcraft_application::geometry::Draft as Model;
 use pcbcraft_application::geometry::{
-    point_from_json, AttemptOptions, Candidate, DraftPicture, Face, Interrupted, MoveTo, Selection,
-    Stop,
+    point_from_json, AttemptOptions, Candidate, DraftPicture, Face, Interrupted, MoveTo, RouteEnd,
+    RouteOptions, Selection, StitchOptions, Stop,
 };
-use pcbcraft_domain::geometry::{GeometryError, TrackAngle};
+use pcbcraft_application::live::draft_of;
+use pcbcraft_domain::geometry::{GeometryError, Locks, TrackAngle};
 use rhai::{Array, Dynamic, EvalAltResult, FnPtr, Map, NativeCallContext, Position, INT};
+use serde::de::IgnoredAny;
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::api::Registrar;
-use super::board::{dynamic, thrown, Board};
+use super::board::{dynamic, thrown, Board, Names};
 use super::Fallible;
 
 /// Assigning a draft to another variable copies it, like any script value.
@@ -49,12 +52,126 @@ struct ViaArgs {
     force: bool,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RouteArgs {
+    #[serde(default)]
+    net: String,
+    from: Option<Value>,
+    to: Option<Value>,
+    #[serde(default)]
+    layers: Vec<String>,
+    width: Option<f64>,
+    neck: Option<f64>,
+    diameter: Option<f64>,
+    drill: Option<f64>,
+    vias: Option<bool>,
+    #[serde(default)]
+    via_in_pad: bool,
+    #[serde(default)]
+    push: bool,
+    #[serde(default)]
+    keep: Vec<String>,
+    time: Option<f64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AutorouteArgs {
+    #[serde(default)]
+    nets: Vec<String>,
+    #[serde(default)]
+    layers: Vec<String>,
+    vias: Option<bool>,
+    #[serde(default)]
+    via_in_pad: bool,
+    push: Option<bool>,
+    #[serde(default)]
+    keep: Vec<String>,
+    time: Option<f64>,
+}
+
+/// Seconds that connecting one net or several may take when the script does
+/// not say.
+const ROUTE_TIME: f64 = 60.0;
+const AUTOROUTE_TIME: f64 = 300.0;
+
+/// `"R1.1"` or `[x, y]`.
+fn route_end(end: &Value) -> anyhow::Result<RouteEnd> {
+    let Some(text) = end.as_str() else {
+        return Ok(RouteEnd::At(point_from_json(end)?));
+    };
+    let (part, pad) = text
+        .rsplit_once('.')
+        .with_context(|| format!("'{text}' is not a pad; write it like \"R1.1\""))?;
+    Ok(RouteEnd::Pad(part.into(), pad.into()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StitchArgs {
+    net: String,
+    near: Value,
+    radius: Option<f64>,
+    diameter: Option<f64>,
+    drill: Option<f64>,
+    width: Option<f64>,
+    #[serde(default)]
+    via_in_pad: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MoveArgs {
     at: Option<Value>,
     rotation: Option<f64>,
     side: Option<Face>,
+    #[serde(default)]
+    locked: bool,
+    #[serde(default)]
+    force: bool,
+}
+
+impl MoveArgs {
+    fn to(&self) -> anyhow::Result<MoveTo> {
+        let to = MoveTo {
+            at: self.at.as_ref().map(point_from_json).transpose()?,
+            rotation: self.rotation,
+            back: self.side.map(Face::is_back),
+            locks: Locks::new(self.locked),
+        };
+        anyhow::ensure!(!to.is_empty(), "give at, rotation, or side");
+        Ok(to)
+    }
+}
+
+/// One of several moves, also as `items` of a draft gives it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveOne {
+    r#ref: String,
+    at: Option<Value>,
+    rotation: Option<f64>,
+    side: Option<Face>,
+    #[serde(default)]
+    locked: bool,
+    #[serde(rename = "id")]
+    _id: Option<IgnoredAny>,
+    #[serde(rename = "kind")]
+    _kind: Option<MoveKind>,
+    #[serde(rename = "from")]
+    _from: Option<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MoveKind {
+    Move,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveAllArgs {
     #[serde(default)]
     force: bool,
 }
@@ -65,13 +182,6 @@ struct AttemptArgs {
     joins: Option<Names>,
     #[serde(default = "yes")]
     keep: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Names {
-    One(String),
-    Many(Vec<String>),
 }
 
 fn yes() -> bool {
@@ -106,22 +216,56 @@ pub fn register(registrar: &mut Registrar) {
             Ok(draft.model.add(&args.net, &via, args.force)?)
         })
     });
+    registrar.method("Draft", "stitch", |draft: &mut Draft, args: Map| {
+        draft.change("stitch", |draft| {
+            let args: StitchArgs = draft.board.read(args.into())?;
+            let usual = StitchOptions::near(point_from_json(&args.near)?);
+            let options = StitchOptions {
+                radius: args.radius.unwrap_or(usual.radius),
+                diameter: args.diameter,
+                drill: args.drill,
+                width: args.width,
+                via_in_pad: args.via_in_pad,
+                ..usual
+            };
+            Ok(draft.model.stitch(&args.net, &options)?)
+        })
+    });
     registrar.method(
         "Draft",
         "move",
         |draft: &mut Draft, reference: &str, args: Map| {
             draft.change("move", |draft| {
                 let args: MoveArgs = draft.board.args(args, &[])?;
-                let to = MoveTo {
-                    at: args.at.as_ref().map(point_from_json).transpose()?,
-                    rotation: args.rotation,
-                    back: args.side.map(Face::is_back),
-                };
-                anyhow::ensure!(to != MoveTo::default(), "give at, rotation, or side");
-                Ok(draft.model.move_part(reference, to, args.force)?)
+                Ok(draft.model.move_part(reference, args.to()?, args.force)?)
             })
         },
     );
+    registrar.method("Draft", "move_all", |draft: &mut Draft, moves: Array| {
+        draft.move_all(moves, Map::new())
+    });
+    registrar.method(
+        "Draft",
+        "move_all",
+        |draft: &mut Draft, moves: Array, args: Map| draft.move_all(moves, args),
+    );
+    registrar.method("Draft", "route", |draft: &mut Draft, net: &str| {
+        draft.route(|_| {
+            Ok(RouteArgs {
+                net: net.into(),
+                ..RouteArgs::default()
+            })
+        })
+    });
+    registrar.method("Draft", "route", |draft: &mut Draft, args: Map| {
+        draft.route(|board| board.args(args, &["layers", "keep"]))
+    });
+    registrar.method("Draft", "autoroute", |draft: &mut Draft| {
+        draft.autoroute(Map::new())
+    });
+    registrar.method("Draft", "autoroute", |draft: &mut Draft, args: Map| {
+        draft.autoroute(args)
+    });
     registrar.method("Draft", "unroute", |draft: &mut Draft, net: &str| {
         draft.unroute(|_| {
             Ok(Selection {
@@ -165,6 +309,9 @@ pub fn register(registrar: &mut Registrar) {
     registrar.method("Draft", "summary", |draft: &mut Draft| draft.summary(None));
     registrar.method("Draft", "summary", |draft: &mut Draft, net: &str| {
         draft.summary(Some(net))
+    });
+    registrar.method("Draft", "refill", |draft: &mut Draft| {
+        dynamic("Draft.refill", draft.model.refill())
     });
     registrar.method("Draft", "picture", |draft: &mut Draft| {
         draft.picture(Map::new())
@@ -306,14 +453,17 @@ fn track_angle(value: Option<&Value>) -> anyhow::Result<TrackAngle> {
 }
 
 impl Draft {
-    pub(super) fn new(board: Board) -> Self {
+    /// With the changes that `items` of a draft gave.
+    pub(super) fn new(board: Board, items: Array) -> anyhow::Result<Self> {
         let loaded = board.loaded();
-        let model = Model::new(Arc::clone(&loaded.board), Arc::clone(&loaded.rules));
-        Self {
+        let (base, rules) = (Arc::clone(&loaded.board), Arc::clone(&loaded.rules));
+        let items: Vec<Value> = board.list(items)?;
+        let model = draft_of(base, rules, &items)?;
+        Ok(Self {
             board,
             model,
             verified: None,
-        }
+        })
     }
 
     /// Run `work`, which may change the draft, and return what it answers.
@@ -335,12 +485,76 @@ impl Draft {
         dynamic(&name, value)
     }
 
+    fn route(
+        &mut self,
+        args: impl FnOnce(&Board) -> anyhow::Result<RouteArgs>,
+    ) -> Fallible<Dynamic> {
+        self.change("route", |draft| {
+            let args = args(&draft.board)?;
+            anyhow::ensure!(!args.net.is_empty(), "net is missing");
+            let end = |end: &Option<Value>| end.as_ref().map(route_end).transpose();
+            let options = RouteOptions {
+                from: end(&args.from)?,
+                to: end(&args.to)?,
+                layers: args.layers,
+                width: args.width,
+                neck: args.neck,
+                diameter: args.diameter,
+                drill: args.drill,
+                no_vias: args.vias == Some(false),
+                via_in_pad: args.via_in_pad,
+                push: args.push,
+                keep: args.keep,
+            };
+            let left = draft.board.time_for(args.time.unwrap_or(ROUTE_TIME));
+            Ok(draft.model.route(&args.net, &options, &left)?)
+        })
+    }
+
+    fn autoroute(&mut self, args: Map) -> Fallible<Dynamic> {
+        self.change("autoroute", |draft| {
+            let args: AutorouteArgs = draft.board.args(args, &["nets", "layers", "keep"])?;
+            let options = RouteOptions {
+                layers: args.layers,
+                no_vias: args.vias == Some(false),
+                via_in_pad: args.via_in_pad,
+                push: args.push.unwrap_or(true),
+                keep: args.keep,
+                ..RouteOptions::default()
+            };
+            let left = draft.board.time_for(args.time.unwrap_or(AUTOROUTE_TIME));
+            Ok(draft.model.autoroute(&args.nets, &options, &left)?)
+        })
+    }
+
+    fn move_all(&mut self, moves: Array, args: Map) -> Fallible<Dynamic> {
+        self.change("move_all", |draft| {
+            let args: MoveAllArgs = draft.board.args(args, &[])?;
+            let moves: Vec<MoveOne> = draft.board.list(moves)?;
+            anyhow::ensure!(!moves.is_empty(), "give at least one part to move");
+            let mut all = Vec::new();
+            for own in &moves {
+                let to = MoveArgs {
+                    at: own.at.clone(),
+                    rotation: own.rotation,
+                    side: own.side,
+                    locked: own.locked,
+                    force: args.force,
+                };
+                let to = to.to().with_context(|| own.r#ref.clone())?;
+                all.push((own.r#ref.as_str(), to));
+            }
+            Ok(draft.model.move_parts(&all, args.force)?)
+        })
+    }
+
     fn unroute(
         &mut self,
         what: impl FnOnce(&Board) -> anyhow::Result<Selection>,
     ) -> Fallible<Dynamic> {
         self.change("unroute", |draft| {
-            Ok(draft.model.unroute(what(&draft.board)?.pick()?)?)
+            let what = what(&draft.board)?;
+            Ok(draft.model.unroute(what.pick()?, Locks::new(what.locked))?)
         })
     }
 
@@ -357,11 +571,7 @@ impl Draft {
             .args(args, &[])
             .map_err(|err| thrown(MEMBER, format!("{err:#}")))?;
         let options = AttemptOptions {
-            joins: match args.joins {
-                None => Vec::new(),
-                Some(Names::One(net)) => vec![net],
-                Some(Names::Many(nets)) => nets,
-            },
+            joins: args.joins.map(Names::all).unwrap_or_default(),
             only_try: !args.keep,
         };
         let row = self.block(ctx, name, &options, work)?;

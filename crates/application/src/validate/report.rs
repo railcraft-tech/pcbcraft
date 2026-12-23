@@ -1,0 +1,211 @@
+//! A finished run as data: every test, and every finding the printed output
+//! cuts or folds away.
+
+use serde::Serialize;
+
+use super::baseline::{BaselineCounts, BARE};
+use super::scheduler::{stable_label, RunTotals};
+use crate::ports::{Finding, TestLine, TestStatus};
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RunReport {
+    /// No test failed. Warnings do not fail a run.
+    pub ok: bool,
+    pub summary: Summary,
+    pub tests: Vec<TestResult>,
+    pub findings: Vec<FoundIn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<BaselineCounts>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Summary {
+    pub tests: usize,
+    pub failed: usize,
+    pub warnings: usize,
+    pub skipped: usize,
+}
+
+/// The test a result or a finding belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TestName {
+    /// Test type, such as `EMCValidator`.
+    pub test: String,
+    /// The part of the test, under the name `tests.skipped` knows; missing
+    /// when the line is about the whole file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtest: Option<String>,
+    /// The test file, or the type for a single run.
+    pub file: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TestResult {
+    #[serde(flatten)]
+    pub name: TestName,
+    pub status: TestStatus,
+    /// What the test says besides its findings.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FoundIn {
+    #[serde(flatten)]
+    pub name: TestName,
+    pub severity: FindingSeverity,
+    #[serde(flatten)]
+    pub finding: Finding,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FindingSeverity {
+    Error,
+    Warning,
+}
+
+impl FindingSeverity {
+    fn of(status: TestStatus) -> Option<Self> {
+        match status {
+            TestStatus::Failed => Some(Self::Error),
+            TestStatus::Warning => Some(Self::Warning),
+            TestStatus::Passed | TestStatus::Skipped => None,
+        }
+    }
+}
+
+impl RunReport {
+    pub fn new(lines: Vec<TestLine>, totals: &RunTotals, baseline: Option<BaselineCounts>) -> Self {
+        let mut report = Self {
+            ok: totals.failed == 0,
+            summary: Summary {
+                tests: totals.tests,
+                failed: totals.failed,
+                warnings: totals.warnings,
+                skipped: totals.skipped,
+            },
+            tests: Vec::new(),
+            findings: Vec::new(),
+            baseline,
+        };
+        for line in lines {
+            report.add(line);
+        }
+        report
+    }
+
+    fn add(&mut self, line: TestLine) {
+        let name = TestName {
+            subtest: line.subtest.then(|| stable_label(&line.name, true)),
+            test: line.group,
+            file: line.file,
+        };
+        let mut notes = line.notes;
+        let before = self.findings.len();
+        for finding in line.findings {
+            match FindingSeverity::of(finding.status.unwrap_or(line.status)) {
+                Some(severity) => self.findings.push(FoundIn {
+                    name: name.clone(),
+                    severity,
+                    finding,
+                }),
+                None => notes.push(finding.text),
+            }
+        }
+        // A test can fail without saying more than its name.
+        if let (true, Some(severity)) = (
+            self.findings.len() == before,
+            FindingSeverity::of(line.status),
+        ) {
+            self.findings.push(FoundIn {
+                name: name.clone(),
+                severity,
+                finding: BARE.into(),
+            });
+        }
+        self.tests.push(TestResult {
+            name,
+            status: line.status,
+            notes,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pcbcraft_domain::geometry::Point;
+    use serde_json::json;
+    use std::time::Duration;
+
+    fn line(name: &str, status: TestStatus, findings: Vec<Finding>) -> TestLine {
+        TestLine {
+            group: "EMCValidator".into(),
+            file: "emc".into(),
+            name: name.into(),
+            subtest: true,
+            status,
+            duration: Duration::ZERO,
+            details: Vec::new(),
+            notes: Vec::new(),
+            findings,
+        }
+    }
+
+    #[test]
+    fn a_finding_has_its_test_severity_and_what_is_known_of_its_place() {
+        let via = Finding::new(TestStatus::Warning, "SDA via far from ground")
+            .net("SDA")
+            .at(Point::new(12.0, 34.5))
+            .measured(2.34567, 1.0, "mm");
+        let clock = Finding::new(TestStatus::Failed, "SCK via far from ground");
+        let totals = RunTotals {
+            tests: 1,
+            failed: 1,
+            ..RunTotals::default()
+        };
+        let lines = vec![line("return-path", TestStatus::Failed, vec![clock, via])];
+        let report = serde_json::to_value(RunReport::new(lines, &totals, None)).unwrap();
+        assert_eq!(
+            report,
+            json!({
+                "ok": false,
+                "summary": {"tests": 1, "failed": 1, "warnings": 0, "skipped": 0},
+                "tests": [
+                    {"test": "EMCValidator", "subtest": "return-path", "file": "emc", "status": "failed"}
+                ],
+                "findings": [
+                    {
+                        "test": "EMCValidator", "subtest": "return-path", "file": "emc",
+                        "severity": "error", "message": "SCK via far from ground"
+                    },
+                    {
+                        "test": "EMCValidator", "subtest": "return-path", "file": "emc",
+                        "severity": "warning", "message": "SDA via far from ground",
+                        "net": "SDA", "at": [12.0, 34.5],
+                        "value": 2.34567, "limit": 1.0, "unit": "mm"
+                    }
+                ]
+            })
+        );
+    }
+
+    #[test]
+    fn a_passed_detail_is_a_note_and_a_bare_failure_is_still_a_finding() {
+        let mut whole_file = line("names", TestStatus::Failed, Vec::new());
+        whole_file.subtest = false;
+        let report = RunReport::new(
+            vec![
+                line("esd-path", TestStatus::Passed, vec!["no clamps".into()]),
+                whole_file,
+            ],
+            &RunTotals::default(),
+            None,
+        );
+        assert_eq!(report.tests[0].notes, ["no clamps"]);
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(report.findings[0].severity, FindingSeverity::Error);
+        assert_eq!(report.findings[0].name.subtest, None);
+    }
+}

@@ -276,6 +276,7 @@ fn net_classes_are_added_listed_replaced_and_removed() {
     assert_eq!(power["priority"], 0);
     assert_eq!(list["references"][0]["text"], "VBUS*");
     assert_eq!(list["references"][0]["class"], "Power");
+    assert_eq!(list["overlaps"], serde_json::json!([]));
 
     assert_eq!(code(&with(&["add", "Power", "board.kicad_pro"])), 1);
     assert_eq!(code(&with(&["add", "Power", "--track-width", "wide"])), 2);
@@ -299,6 +300,88 @@ fn net_classes_are_added_listed_replaced_and_removed() {
         text.contains("Default") && !text.contains("Power"),
         "{text}"
     );
+}
+
+#[test]
+fn net_classes_say_which_nets_they_catch_and_which_class_wins() {
+    let board = Board::new("net-coverage");
+    let text = |args: &[&str]| {
+        let all: Vec<&str> = ["board", "net-classes"]
+            .iter()
+            .chain(args)
+            .copied()
+            .collect();
+        let output = board.run(&all, None);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let added = text(&["add", "Fast", "--track-width", "0.2", "--pattern", "S*"]);
+    assert!(
+        added.contains("added pattern S* -> Fast\nS* catches 1 net: SIG\n"),
+        "{added}"
+    );
+    // The next class goes after the first, so the first one keeps the net.
+    let added = text(&["add", "Slow", "--pattern", "?IG", "--pattern", "VBUS*"]);
+    assert!(
+        added.contains("another class wins for 1 net of ?IG: SIG (Fast)"),
+        "{added}"
+    );
+    assert!(added.contains("VBUS* catches no net"), "{added}");
+
+    let list = text(&["list"]);
+    assert!(
+        list.ends_with("Fast wins over Slow for 1 net: SIG\n"),
+        "{list}"
+    );
+    let list = board.json(&["board", "net-classes", "list", "--format", "json"]);
+    assert_eq!(
+        list["overlaps"],
+        serde_json::json!([{"net": "SIG", "wins": "Fast", "classes": ["Fast", "Slow"]}])
+    );
+
+    // Without a board there are no nets to look at, and the command still works.
+    std::fs::remove_file(board.0.join("board.kicad_pcb")).unwrap();
+    let added = text(&["add", "Late", "board.kicad_pro", "--pattern", "X"]);
+    assert!(!added.contains("catches"), "{added}");
+    let list = board.json(&[
+        "board",
+        "net-classes",
+        "list",
+        "board.kicad_pro",
+        "--format",
+        "json",
+    ]);
+    assert!(list.get("overlaps").is_none(), "{list}");
+}
+
+#[test]
+fn a_test_run_as_json_has_the_findings_and_the_exit_code() {
+    let board = Board::new("tests-json");
+    let output = board.run(
+        &["tests", "single-run", "JLCPCBDFM", "--format", "json"],
+        Some(r#"{"project":"board.kicad_pro"}"#),
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let run: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(run["ok"], false);
+    assert_eq!(run["summary"]["failed"], 1);
+    let findings = run["findings"].as_array().unwrap();
+    let failed: Vec<&Value> = findings
+        .iter()
+        .filter(|finding| finding["severity"] == "error")
+        .collect();
+    assert_eq!(failed.len(), 1, "{run}");
+    assert_eq!(failed[0]["subtest"], "annular-ring");
+    assert!(close(&failed[0]["value"], 0.15), "{run}");
+
+    // A spec that is refused leaves stdout to the data.
+    let output = board.run(
+        &["tests", "single-run", "JLCPCBDFM", "--format", "json"],
+        Some(r#"{"nope":1}"#),
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(!output.stderr.is_empty(), "{output:?}");
 }
 
 #[test]
@@ -550,7 +633,8 @@ fn an_open_board_is_a_warning_and_the_data_stays_clean() {
     let output = board.run(&find, None);
     let warning = String::from_utf8(output.stderr).unwrap();
     assert!(
-        warning.starts_with("board.kicad_pcb: saved ") && warning.contains("KiCad has it open"),
+        warning.starts_with("board.kicad_pcb: saved ")
+            && warning.contains("KiCad has it open, or left"),
         "{warning}"
     );
     serde_json::from_slice::<Value>(&output.stdout).expect("JSON on stdout");
@@ -663,4 +747,13 @@ fn a_picture_can_name_the_parts_and_fade_all_but_one_net() {
     assert!(!ok && error.contains("did you mean 'SIG'"), "{error}");
     let json = board.run(&["geometry", "dump", "board.kicad_pro", "--labels"], None);
     assert!(!json.status.success());
+
+    // The width of a PNG is at byte 16 of the file.
+    let (ok, error, narrow) = picture("narrow.png", &["--width", "300"]);
+    let narrow = narrow.unwrap_or_default();
+    assert!(ok, "{error}");
+    let width = u32::from_be_bytes(narrow[16..20].try_into().unwrap());
+    assert!((299..=301).contains(&width), "{width}");
+    let (ok, error, _) = picture("dot.png", &["--width", "3"]);
+    assert!(!ok && error.contains("64 to 4096"), "{error}");
 }

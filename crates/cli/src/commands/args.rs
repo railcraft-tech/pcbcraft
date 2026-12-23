@@ -12,10 +12,11 @@ use serde_json::Value;
 
 /// Output format of every command with a `format` option.
 /// Each command accepts only the subset listed in its `*_FORMATS` constant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OutputFormat {
     /// A report for a person. `text` is the older name and is still accepted.
+    #[default]
     #[value(alias = "text")]
     #[serde(alias = "text")]
     Human,
@@ -29,6 +30,7 @@ pub const DISTANCE_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputForma
 pub const ALTERNATIVES_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Yaml];
 pub const NET_CLASS_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 pub const NET_DUMP_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
+pub const TESTS_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 pub const SCRIPT_LIST_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 pub const SCRIPT_API_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 
@@ -87,6 +89,10 @@ pub fn net_class_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat,
 
 pub fn net_dump_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
     OutputFormat::restricted(d, NET_DUMP_FORMATS)
+}
+
+pub fn tests_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
+    OutputFormat::restricted(d, TESTS_FORMATS)
 }
 
 pub fn script_list_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
@@ -279,6 +285,10 @@ pub struct RunArgs {
     /// Save the findings of this run as a baseline.
     #[arg(long, value_name = "FILE")]
     pub save_baseline: Option<PathBuf>,
+    /// human prints a report, json every finding as data.
+    #[arg(long, value_parser = OutputFormat::parser(TESTS_FORMATS), default_value = "human")]
+    #[serde(deserialize_with = "tests_format")]
+    pub format: OutputFormat,
 }
 
 #[derive(Debug, Args, Deserialize, Default)]
@@ -323,6 +333,10 @@ pub struct SingleRunArgs {
     #[arg(long, value_name = "FILE")]
     #[serde(default)]
     pub save_baseline: Option<PathBuf>,
+    /// human prints a report, json every finding as data.
+    #[arg(long, value_parser = OutputFormat::parser(TESTS_FORMATS), default_value = "human")]
+    #[serde(default, deserialize_with = "tests_format")]
+    pub format: OutputFormat,
 }
 
 pub fn known_type_names() -> PossibleValuesParser {
@@ -499,7 +513,7 @@ pub struct NetClassListArgs {
     /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
     #[serde(default)]
     pub input: Option<PathBuf>,
-    /// `human` prints one line per class. `json` prints classes and references.
+    /// `human` prints one line per class. `json` prints classes, references, and overlaps.
     #[arg(long, value_parser = OutputFormat::parser(NET_CLASS_FORMATS), default_value = "human")]
     #[serde(default = "human", deserialize_with = "net_class_format")]
     pub format: OutputFormat,

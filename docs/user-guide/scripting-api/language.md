@@ -14,7 +14,7 @@ Scripts are [Rhai](https://rhai.rs/book/). The engine starts empty (`Engine::new
 | `BasicMapPackage` | map methods: `keys`, `values`, `contains`, `to_json`, and the rest |
 | `MoreStringPackage` | string methods: `split`, `trim`, `contains`, `replace`, `sub_string`, and the rest |
 
-`BasicTimePackage` is off, so a script has no clock and its output does not depend on when it runs. `BitFieldPackage` is off too.
+`BasicTimePackage` is off, so a script cannot read the time of day. [`elapsed()`](run.md#elapsed) and [`time_left()`](run.md#time_left) say how long the run has taken and what is left of its limit. `BitFieldPackage` is off too.
 
 ## Functions that use the object they run on
 
@@ -52,7 +52,9 @@ let hit = #{ part: "C25804", "package": "0603" };
 let size = hit["package"];            // hit.package is an error
 ```
 
-Others that look like names: `case`, `default`, `in`, `is`, `match`, `module`, `new`, `private`, `shared`, `static`, `this`, `use`, and `with`.
+None of them can be the name of a variable or a function either. The same goes for a key of `ARGS`: read `--arg go=true` with `ARGS["go"]`. These are all of them:
+
+`as`, `async`, `await`, `break`, `call`, `case`, `catch`, `const`, `continue`, `curry`, `debug`, `default`, `do`, `else`, `eval`, `export`, `false`, `fn`, `for`, `go`, `goto`, `if`, `import`, `in`, `is`, `is_def_fn`, `is_def_var`, `is_shared`, `let`, `loop`, `match`, `module`, `new`, `nil`, `null`, `package`, `print`, `private`, `protected`, `public`, `return`, `shared`, `spawn`, `static`, `super`, `switch`, `sync`, `this`, `thread`, `throw`, `true`, `try`, `until`, `use`, `var`, `void`, `while`, `with`, `yield`.
 
 ## JSON
 
@@ -69,14 +71,13 @@ Others that look like names: `case`, `default`, `in`, `is`, `match`, `module`, `
 | Limit | Value |
 |---|---|
 | Time | 300 s, or `timeout` (`--timeout` on the CLI) |
-| Operations | 500 million |
 | Call depth | 64 |
 | Expression depth | 64 |
 | String size | 64 MiB |
 | Array, map, and `Blob` size | 1,048,576 items, so a `Blob` holds at most 1 MiB. Keep larger files as an [`Artifact`](Artifact.md) |
 | Files and output made by the run | 512 MiB: artifacts, tool results, emitted values, and collected `print` output |
 
-The time limit is checked on every script operation, and `timeout` is from 1 second to one day. A tool call that is already running, such as `kicad-cli`, finishes first. The script runs on a thread of its own with a large stack, so deep recursion within the limits cannot crash the MCP server.
+The time limit is checked on every script operation, and `timeout` is from 1 second to one day. There is no limit on the number of operations. A tool call that is already running, such as `kicad-cli`, finishes first. The script runs on a thread of its own with a large stack, so deep recursion within the limits cannot crash the MCP server.
 
 ## Errors
 

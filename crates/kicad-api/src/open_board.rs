@@ -227,7 +227,7 @@ impl LiveBoard {
         let mut delete = DeleteItems::new();
         for edit in edits {
             match edit {
-                Edit::Add(copper) => create.items.push(item_of(copper)?),
+                Edit::Add { copper, free } => create.items.push(item_of(copper, *free)?),
                 Edit::Delete(id) => delete.item_ids.push(id_of(id)),
                 Edit::Move(motion) => {
                     let now = if motion.flip {
@@ -531,6 +531,13 @@ mod tests {
         }
     }
 
+    fn added(copper: Copper) -> Edit {
+        Edit::Add {
+            copper,
+            free: false,
+        }
+    }
+
     #[test]
     fn every_edit_goes_into_one_commit() {
         let (kicad, mut board) = open();
@@ -538,12 +545,12 @@ mod tests {
         assert_eq!(board.nets().unwrap(), ["", "GND"]);
         let new = [track("a", "F.Cu"), track("b", "B.Cu")];
         board
-            .change("GND: 2 tracks", &new.clone().map(Edit::Add))
+            .change("GND: 2 tracks", &new.clone().map(added))
             .unwrap();
         assert_eq!(log(), ["begin", "create 2", "commit GND: 2 tracks"]);
         assert_eq!(board.copper().unwrap(), new);
 
-        let edits = [Edit::Delete("a".into()), Edit::Add(track("c", "F.Cu"))];
+        let edits = [Edit::Delete("a".into()), added(track("c", "F.Cu"))];
         board.change("GND", &edits).unwrap();
         assert_eq!(log(), ["begin", "create 1", "delete 1", "commit GND"]);
         let ids: Vec<String> = board
@@ -563,7 +570,7 @@ mod tests {
     #[test]
     fn one_refused_edit_drops_the_commit() {
         let (kicad, mut board) = open();
-        let add = |id: &str, layer: &str| Edit::Add(track(id, layer));
+        let add = |id: &str, layer: &str| added(track(id, layer));
         board.change("GND", &[add("a", "F.Cu")]).unwrap();
         for (edits, reason) in [
             (vec![add("b", "F.Cu"), add("a", "F.Cu")], "already exists"),
@@ -613,7 +620,7 @@ mod tests {
             flip: false,
         };
         // It can go into one commit with copper.
-        let edits = [Edit::Move(motion.clone()), Edit::Add(track("a", "F.Cu"))];
+        let edits = [Edit::Move(motion.clone()), added(track("a", "F.Cu"))];
         board.change("R1", &edits).unwrap();
         let log = std::mem::take(&mut kicad.lock().unwrap().log);
         assert_eq!(log, ["begin", "update 1", "create 1", "commit R1"]);

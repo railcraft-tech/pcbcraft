@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{finish, object_schema};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
 #[derive(Debug, Deserialize)]
@@ -64,18 +64,18 @@ pub(super) fn run(settings: &Settings) -> Line {
     if settings.spectrum.is_empty() || settings.bands.is_empty() {
         return finish(
             "harmonic-limits",
-            vec![(
+            vec![Finding::new(
                 TestStatus::Failed,
-                "settings.spectrum and settings.bands are required; this check has no built-in limit table".into(),
+                "settings.spectrum and settings.bands are required; this check has no built-in limit table".to_string(),
             )],
         );
     }
     if settings.citation.trim().is_empty() {
         return finish(
             "harmonic-limits",
-            vec![(
+            vec![Finding::new(
                 TestStatus::Failed,
-                "settings.citation is required and must name the limit source".into(),
+                "settings.citation is required and must name the limit source".to_string(),
             )],
         );
     }
@@ -84,10 +84,10 @@ pub(super) fn run(settings: &Settings) -> Line {
         if !line.frequency_hz.is_finite() || line.frequency_hz <= 0.0 || !line.level.is_finite() {
             return finish(
                 "harmonic-limits",
-                vec![(
+                vec![Finding::new(
                     TestStatus::Failed,
                     "each spectral line needs a positive finite frequencyHz and a finite level"
-                        .into(),
+                        .to_string(),
                 )],
             );
         }
@@ -95,7 +95,7 @@ pub(super) fn run(settings: &Settings) -> Line {
         if !seen.insert(key) {
             return finish(
                 "harmonic-limits",
-                vec![(
+                vec![Finding::new(
                     TestStatus::Failed,
                     format!("duplicate frequency {:.6} Hz", line.frequency_hz),
                 )],
@@ -106,17 +106,17 @@ pub(super) fn run(settings: &Settings) -> Line {
     if !matches!(column, "peak" | "quasiPeak" | "average") {
         return finish(
             "harmonic-limits",
-            vec![(
+            vec![Finding::new(
                 TestStatus::Failed,
-                "limitColumn must be peak, quasiPeak, or average".into(),
+                "limitColumn must be peak, quasiPeak, or average".to_string(),
             )],
         );
     }
-    let mut findings = vec![(
+    let mut findings = vec![Finding::new(
         TestStatus::Passed,
-        "This comparison is not a compliance determination.".into(),
+        "This comparison is not a compliance determination.".to_string(),
     )];
-    findings.push((
+    findings.push(Finding::new(
         TestStatus::Passed,
         format!("citation: {}", settings.citation.trim()),
     ));
@@ -135,7 +135,10 @@ pub(super) fn run(settings: &Settings) -> Line {
             })
             .collect();
         let Some(limit) = limit.filter(|_| !points.is_empty()) else {
-            findings.push((TestStatus::Warning, format!("{} not assessed", band.name)));
+            findings.push(Finding::new(
+                TestStatus::Warning,
+                format!("{} not assessed", band.name),
+            ));
             continue;
         };
         let mut worst: Option<(f64, &SpectralLine, f64)> = None;
@@ -163,13 +166,11 @@ pub(super) fn run(settings: &Settings) -> Line {
         } else {
             (TestStatus::Failed, "above_limit_screen")
         };
-        findings.push((
-            status,
-            format!(
-                "{} {:.0} Hz level {:.3} limit {:.3} margin {:.3} dB {word}",
-                band.name, point.frequency_hz, point.level, at, margin
-            ),
-        ));
+        let text = format!(
+            "{} {:.0} Hz level {:.3} limit {:.3} margin {:.3} dB {word}",
+            band.name, point.frequency_hz, point.level, at, margin
+        );
+        findings.push(Finding::new(status, text).measured(point.level, at, "dB"));
     }
     finish("harmonic-limits", findings)
 }
@@ -287,10 +288,10 @@ mod tests {
         assert!(found
             .details
             .iter()
-            .any(|detail| detail.contains("near_limit")));
+            .any(|detail| detail.text.contains("near_limit")));
         assert!(found
             .details
             .iter()
-            .any(|detail| detail.contains("not a compliance determination")));
+            .any(|detail| detail.text.contains("not a compliance determination")));
     }
 }

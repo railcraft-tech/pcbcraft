@@ -3,7 +3,7 @@
 //! The text is edited in place so KiCad's own formatting, key order and number
 //! spelling survive. Only the touched value changes.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 
 use super::{format_mm, Change};
 
@@ -390,7 +390,8 @@ pub(crate) struct Member {
     pub value: (usize, usize),
 }
 
-/// Entries of the array or object at `container`.
+/// Entries of the array or object at `container`. An error when `container`
+/// is not where one is, which happens after an edit in front of its end.
 pub(crate) fn members(text: &str, container: (usize, usize)) -> Result<Vec<Member>> {
     let is_object = text.as_bytes().get(container.0) == Some(&b'{');
     let close = container.1 - 1;
@@ -413,16 +414,19 @@ pub(crate) fn members(text: &str, container: (usize, usize)) -> Result<Vec<Membe
             key = Some(name);
         }
         let end = end_of_value(text, index)?;
+        ensure!(end > index, "expected a value at byte {index}");
         out.push(Member {
             start,
             key,
             value: (index, end),
         });
         index = skip_ws(text, end);
-        if text.as_bytes().get(index) == Some(&b',') {
-            index += 1;
+        match text.as_bytes().get(index) {
+            Some(b',') => index += 1,
+            _ => ensure!(index >= close, "expected ',' at byte {index}"),
         }
     }
+    ensure!(index == close, "the list does not end where it should");
     Ok(out)
 }
 
@@ -610,5 +614,19 @@ mod tests {
         bump(&mut text, &["s"], "b", "warning", &mut changes).unwrap();
         assert_eq!(text, r#"{"s": {"a": "warning", "b": "error"}}"#);
         assert_eq!(changes.len(), 1);
+    }
+
+    #[test]
+    fn a_place_that_is_out_of_date_is_an_error() {
+        let list = r#"[ {"a": 1}, {"b": 2} ]"#;
+        let mut text = format!(r#"{{"x": {list}, "y": [3]}}"#);
+        let place = find_value(&text, &["x"]).unwrap();
+        assert_eq!(members(&text, place).unwrap().len(), 2);
+        assert!(members("[]", (0, 2)).unwrap().is_empty());
+        remove_member(&mut text, place, 1).unwrap();
+        assert!(members(&text, place).is_err(), "{text}");
+        for (text, place) in [("[1 2]", (0, 5)), ("[]]", (0, 3)), ("[1,,2]", (0, 6))] {
+            assert!(members(text, place).is_err(), "{text}");
+        }
     }
 }

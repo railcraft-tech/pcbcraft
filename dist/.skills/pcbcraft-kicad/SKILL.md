@@ -15,7 +15,7 @@ description: >
 
 **Plan in pcbcraft, move to KiCad last.**
 
-1. Ask the board and try variants in a script with a draft: `board()`, `b.draft()`. A check takes 1 to 2 ms and says what is in the way and by how much. The pcbcraft-scripting skill has the recipe.
+1. Ask the board and try variants in a script with a draft: `board()`, `b.draft()`. A check takes 1 to 2 ms and says what is in the way and by how much. The pcbcraft-scripting skill has the recipe. Nets that only have to be connected are found by `d.route(net)` and `d.autoroute()`. You draw the ones that matter: supplies, pairs, clocks, antennas.
 2. Look at `d.summary()` and `d.picture()`, and improve the draft until it is finished. Then run `d.verify()` once: KiCad checks a copy.
 3. Run `d.apply()` once. KiCad gets the whole change in one step, fills the zones, runs its DRC, and saves the board when nothing got worse. This is the final confirmation.
 
@@ -23,7 +23,7 @@ Never use KiCad to find out whether something fits. It draws a track across a fo
 
 ## Before the first apply
 
-`kicad_status` says whether the board is open in a running KiCad and has no unsaved edits. When it is not ready, `problem` says what is missing, and usually only the user can do it: turn on the API, open the board, save it, close a dialog. Ask them. Do not work around it, and never edit the `.kicad_pcb` file while KiCad has it open.
+`kicad_status` says whether the board is open in a running KiCad and has no unsaved edits. When it is not ready, `problem` says what is missing, and usually only the user can do it: turn on the API, open the board, save it, close a dialog. Ask them. `differences` names each edit that is not saved, so you can say what it is. When the user wants you to save it, call `kicad_resolve` with `save` and `edits: true`. Its `edits` say what was saved, and null there means that nobody knows, see `note`. Do not work around it, and never edit the `.kicad_pcb` file while KiCad has it open.
 
 Everything before `apply` works without KiCad running. So plan first, and ask the user to open KiCad when the draft is finished.
 
@@ -42,7 +42,7 @@ Read the answer:
 | Answer | What is true | What to do |
 |---|---|---|
 | `ok: true` | On the board, confirmed by KiCad's DRC, saved | Say so. Later questions see the new board |
-| `takenBack: true` | The DRC got worse, and the board is as before | Read `drc.appeared`, go back to the draft, not to KiCad |
+| `takenBack: true` | The DRC got worse, and the board is as before | Read `drc.appeared` and `drc.netChanged`, which names new copper that touches another net. Go back to the draft, not to KiCad |
 | `kept: true` | In the editor, not saved | Say what `problem` and `drc` say, and end it with `kicad_resolve` |
 | `applied: false` with `violations` | The draft breaks a rule, and KiCad was not asked | Change the draft |
 | An error | Nothing was changed | Do what the message says |
@@ -58,10 +58,13 @@ d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: [[20, 27.825], [23.17
 emit(d.summary().opens);                                // [], or the nets that are not connected again yet
 ```
 
-- Before `apply`, `opens` in the summary is empty. A net in it lost a connection, which makes the DRC worse, so everything would be taken back. The one exception is a net that a pour connects when KiCad fills it again.
-- Locked parts and tracks stay, and so do groups and length tuning patterns. Somebody meant that. Say what is locked and ask, instead of planning around it in silence.
-- A few parts cannot be moved through KiCad's API, for example one with a dimension in its footprint. The error names the part and the reason. Ask the user to move it by hand and to save, then go on with the rest.
-- `d.verify()` cannot check a part that goes to its other side. `apply` does.
+- Before `apply`, `opens` in the summary is empty. A net in it lost a connection, which makes the DRC worse, so everything would be taken back. A net in `untilFilled` is fine: its pour connects it when KiCad fills it again.
+- After a move, `d.route(net)` connects each net that `opens` names, and says what is in the way when it cannot. `d.as_board().escape("U1")` says before that whether every pad of a part can still be left.
+- Tracks and vias cut the pours they go through. `cutOff` in the summary has to be empty as well, or a plane falls into islands and pads lose their supply. `d.refill()` shows the islands of each pour before and after. Move the tracks that cut it, or give the pads another way. `starved` has to be empty too: pads with too few thermal bridges left are an error in the DRC.
+- Locked parts and tracks stay, and so do groups and length tuning patterns. Somebody meant that. `stays` in the answer of `unroute` sums it up by net and reason. Say what is locked and ask, instead of planning around it in silence. When the user agrees, `locked: true` on that `move` or `unroute` goes over the lock, and the change says so in `items()`. Groups and patterns have to be changed in KiCad by hand, and unlocking does not help there.
+- Two parts that change places go in one `d.move_all([...])`. Only the end has to fit.
+- A via that no track and no pad of its net touches is in `freeVias` of the summary. For one between two planes that is right. One without `pours` connects nothing.
+- Some parts cannot be moved through KiCad's API, for example one with a group in its footprint, and many radio modules because of their keepout. `stuck` in the answer of `move` says why, and `verify` is not `ok` with such a part. Look at it before you plan around the new place. Ask the user to move the part by hand and to save, then go on with the rest.
 
 ## The schematic
 

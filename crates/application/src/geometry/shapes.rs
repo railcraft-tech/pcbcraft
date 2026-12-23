@@ -236,6 +236,9 @@ mod tests {
             drill_length_mm: None,
             pad_form: None,
             text_height_mm: None,
+            relief: None,
+            own_clearance_mm: None,
+            pad_nth: 0,
             inset: false,
             inward: false,
             occupied: outline.clone(),
@@ -264,6 +267,7 @@ mod tests {
                 FootprintName::named("H1", "Hole"),
             ],
             copper: Vec::new(),
+            pours: Vec::new(),
             windows: Default::default(),
         }
     }

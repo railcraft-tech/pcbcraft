@@ -50,6 +50,11 @@ pub fn closest<'a>(wanted: &str, names: &[&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
+/// Whether KiCad named the net after one pin that is connected to nothing.
+pub fn is_unconnected(net: &str) -> bool {
+    net.trim().starts_with("unconnected-(")
+}
+
 /// Sorts names by the numbers in them: `R2` before `R10`, and `U1.2` before
 /// `U1.10`.
 pub fn natural(name: &str) -> Vec<(String, u64)> {

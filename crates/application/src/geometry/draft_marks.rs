@@ -363,7 +363,7 @@ mod tests {
     use super::super::draft::tests::{at, draft, track};
     use super::super::MoveTo;
     use super::*;
-    use pcbcraft_domain::geometry::Pick;
+    use pcbcraft_domain::geometry::{Locks, Pick};
 
     fn frame() -> PixelFrame {
         PixelFrame::centred(at(0.0, 0.0), 50.0, 1000, 1000, false)
@@ -404,7 +404,7 @@ mod tests {
     #[test]
     fn what_is_removed_is_covered_and_outlined() {
         let mut draft = draft();
-        draft.unroute(Pick::Net("SDA")).unwrap();
+        draft.unroute(Pick::Net("SDA"), Locks::Keep).unwrap();
         let marks = draft.marks(&frame(), None);
         let covers = |mark: &&Mark| mark.style.fill == Some(WHITE) && mark.style.opacity > 0.8;
         assert_eq!(marks.iter().filter(covers).count(), 2);

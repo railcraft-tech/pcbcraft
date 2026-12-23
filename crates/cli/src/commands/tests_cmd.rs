@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 use pcbcraft_application::ports::{RunSummary, TestPrinter};
 use pcbcraft_application::validate::{
     known_types, order, relative_path, run_tests_skipping, write_one, write_scaffold, Baseline,
-    Comparison, LoadedTest, TestContext,
+    Comparison, LoadedTest, RunReport, TestContext,
 };
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::validate::TestFile;
@@ -15,7 +15,7 @@ use pcbcraft_kicad::saved::SavedFile;
 use pcbcraft_kicad::{KiCad, ProjectCards};
 use pcbcraft_suppliers::LiveStock;
 
-use super::args::{InitTypeArgs, RunArgs, SingleRunArgs, TestsDir};
+use super::args::{InitTypeArgs, OutputFormat, RunArgs, SingleRunArgs, TestsDir};
 use super::output::{place, wrote, Outcome};
 use crate::junit::{self, Capture, Report};
 use crate::printer::{memory_label, ConsolePrinter};
@@ -146,7 +146,7 @@ fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<Outcome> {
             cwd,
             args.junit_xml.as_deref(),
             &Report::schema(parse_errors),
-            Outcome::status(2, utf8(stdout), ""),
+            blocked(utf8(stdout), args.format),
         ));
     }
     execute(
@@ -156,6 +156,7 @@ fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<Outcome> {
         color,
         &config.skipped,
         (args.baseline.as_deref(), args.save_baseline.as_deref()),
+        args.format,
     )
 }
 
@@ -186,6 +187,7 @@ fn single_run_result(cwd: &Path, args: &SingleRunArgs, color: bool) -> Result<Ou
         color,
         &skipped,
         (args.baseline.as_deref(), args.save_baseline.as_deref()),
+        args.format,
     )
 }
 
@@ -241,6 +243,7 @@ fn execute(
     color: bool,
     skipped: &[String],
     (baseline, save): (Option<&Path>, Option<&Path>),
+    format: OutputFormat,
 ) -> Result<Outcome> {
     // Read first: a missing baseline should not cost a whole run.
     let known = match baseline.map(|path| read_baseline(&place(cwd, path))) {
@@ -276,17 +279,17 @@ fn execute(
             warnings: totals.warnings,
         });
     }
-    let report = printer.report().clone();
-    drop(printer);
+    let (report, lines) = printer.finish();
     let mut stdout = utf8(stdout);
     let output = if totals.blocked {
-        Outcome::status(2, stdout, String::new())
+        blocked(stdout, format)
     } else {
         let mut stderr = String::new();
         for entry in &totals.unmatched_skips {
             stderr.push_str(&format!("skipped entry '{entry}' did not match a test\n"));
         }
-        if let Some(counts) = comparison.counts() {
+        let counts = comparison.counts();
+        if let Some(counts) = counts {
             stdout.push_str(&format!(
                 "Baseline: {} new, {} known, {} gone\n",
                 counts.new, counts.known, counts.gone
@@ -307,9 +310,33 @@ fn execute(
             stderr.push_str(&wrote(&path));
         }
         let code = if totals.failed == 0 { 0 } else { 1 };
-        Outcome::status(code, stdout, stderr)
+        if format == OutputFormat::Json {
+            if totals.failed > 0 {
+                stderr.push_str(&format!(
+                    "{} of {} tests failed\n",
+                    totals.failed, totals.tests
+                ));
+            }
+            let data = RunReport::new(lines, &totals, counts);
+            Outcome {
+                notes: stderr,
+                code,
+                ..Outcome::serialized(&data)?
+            }
+        } else {
+            Outcome::status(code, stdout, stderr)
+        }
     };
     Ok(attach_junit(cwd, junit, &report, output).about(files))
+}
+
+/// A run that did not start. Its errors are no test data, so with `json` they
+/// go where every other error goes.
+fn blocked(errors: String, format: OutputFormat) -> Outcome {
+    match format {
+        OutputFormat::Json => Outcome::error(2, errors),
+        _ => Outcome::status(2, errors, ""),
+    }
 }
 
 /// The schematic and board of every project under test, as they are now.
@@ -610,7 +637,7 @@ pub fn format_test_list(
 #[cfg(test)]
 mod tests {
     use super::{format_test_list, keep_grouped, keep_named};
-    use crate::commands::args::{InitTypeArgs, RunArgs, SingleRunArgs, TestsDir};
+    use crate::commands::args::{InitTypeArgs, OutputFormat, RunArgs, SingleRunArgs, TestsDir};
     use crate::commands::output::scratch;
     use crate::commands::output::Frontend;
     use pcbcraft_application::validate::{known_types, order, LoadedTest};
@@ -711,6 +738,7 @@ DRCValidator
             stdin_json: None,
             baseline: None,
             save_baseline: None,
+            format: OutputFormat::Human,
         };
         let output = super::single_run(Path::new("."), &missing, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2);
@@ -722,6 +750,7 @@ DRCValidator
             stdin_json: None,
             baseline: None,
             save_baseline: None,
+            format: OutputFormat::Human,
         };
         super::read_piped_spec(&mut empty, Some(" \n".into())).unwrap();
         let output = super::single_run(Path::new("."), &empty, false).deliver(Frontend::Cli);
@@ -734,6 +763,7 @@ DRCValidator
             stdin_json: Some("[1]".into()),
             baseline: None,
             save_baseline: None,
+            format: OutputFormat::Human,
         };
         let output = super::single_run(Path::new("."), &array, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -745,6 +775,7 @@ DRCValidator
             stdin_json: Some("{".into()),
             baseline: None,
             save_baseline: None,
+            format: OutputFormat::Human,
         };
         let output = super::single_run(Path::new("."), &broken, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -756,6 +787,7 @@ DRCValidator
             stdin_json: Some(r#"{"project":"a.kicad_pro"}"#.into()),
             baseline: None,
             save_baseline: None,
+            format: OutputFormat::Human,
         };
         let output = super::single_run(Path::new("."), &both, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -770,6 +802,7 @@ DRCValidator
             stdin_json: None,
             baseline: None,
             save_baseline: None,
+            format: OutputFormat::Human,
         };
         let loaded = super::load_single(Path::new("/boards/radio"), &relative).unwrap();
         assert_eq!(loaded.name, "ERCValidator");
@@ -782,6 +815,7 @@ DRCValidator
             stdin_json: None,
             baseline: None,
             save_baseline: None,
+            format: OutputFormat::Human,
         };
         let loaded = super::load_single(Path::new("/boards/radio"), &absolute).unwrap();
         assert_eq!(loaded.spec["project"], "/abs/board.kicad_pro");
@@ -795,6 +829,7 @@ DRCValidator
             stdin_json: None,
             baseline: None,
             save_baseline: None,
+            format: OutputFormat::Human,
         };
         let output = super::single_run(Path::new("."), &args, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -982,6 +1017,7 @@ DRCValidator
             junit_xml: None,
             baseline: None,
             save_baseline: None,
+            format: OutputFormat::Human,
         };
         let output = super::run(&cwd, &both, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -994,6 +1030,7 @@ DRCValidator
             junit_xml: Some(cwd.join("report.xml")),
             baseline: None,
             save_baseline: None,
+            format: OutputFormat::Human,
         };
         let output = super::run(&cwd, &missing_group, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -1028,6 +1065,7 @@ DRCValidator
             junit_xml: None,
             baseline: None,
             save_baseline: None,
+            format: OutputFormat::Human,
         };
         let output = super::run(&cwd, &quick, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);

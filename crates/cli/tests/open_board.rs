@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use pcbcraft_application::geometry::{Draft, MoveTo};
-use pcbcraft_application::ports::{BoardEditor, Edit, Motion, OpenBoard, SavedBoard};
+use pcbcraft_application::ports::{BoardEditor, DraftChecker, Edit, Motion, OpenBoard, SavedBoard};
 use pcbcraft_domain::geometry::{outline_window, BoardGeometry, ClearanceRules, Point, Shape};
 use pcbcraft_kicad::geometry::parse_board;
 use pcbcraft_kicad::KiCad;
@@ -29,10 +29,13 @@ const NOTHING: [String; 0] = [];
 /// There is one KiCad, and the tests run at the same time.
 static KICAD: Mutex<()> = Mutex::new(());
 
-fn opened() -> Box<dyn OpenBoard> {
+fn board_file() -> PathBuf {
     let board = std::env::var("PCBCRAFT_OPEN_BOARD").expect("PCBCRAFT_OPEN_BOARD names a copy");
-    let board = PathBuf::from(board).canonicalize().unwrap();
-    KicadApi::from_env().open(&board).unwrap()
+    PathBuf::from(board).canonicalize().unwrap()
+}
+
+fn opened() -> Box<dyn OpenBoard> {
+    KicadApi::from_env().open(&board_file()).unwrap()
 }
 
 /// Every part with a name of its own, by the same way and angle, as KiCad is
@@ -96,6 +99,7 @@ fn drafted(base: &Arc<BoardGeometry>, moves: &[(String, Motion)]) -> Draft {
             at: Some(Point::new(x, y)),
             rotation: Some(motion.rotation),
             back: Some(home.back != motion.flip),
+            ..MoveTo::default()
         };
         draft.move_part(reference, to, true).unwrap();
     }
@@ -117,6 +121,8 @@ fn by_part(board: &BoardGeometry) -> HashMap<String, Vec<&Shape>> {
     found
 }
 
+/// To a tenth of a micrometre: KiCad finds the middle of a turned arc anew, and
+/// on a short one the rounding shows.
 fn same_window(one: &Shape, other: &Shape) -> bool {
     let (a, b) = (
         outline_window(&one.occupied),
@@ -129,7 +135,7 @@ fn same_window(one: &Shape, other: &Shape) -> bool {
         a.y_max - b.y_max,
     ]
     .iter()
-    .all(|gap| gap.abs() < 1e-5)
+    .all(|gap| gap.abs() < 1e-4)
 }
 
 #[test]
@@ -202,6 +208,65 @@ fn every_part_goes_where_a_draft_puts_it_and_comes_back() {
     }
     let left = files.differences(&before, &open.text().unwrap()).unwrap();
     assert_eq!(left, NOTHING);
+}
+
+/// The DRC of `verify` runs on a copy in which pcbcraft has turned the parts
+/// over. KiCad has to do the same with them.
+#[test]
+#[ignore = "needs KiCad with the board of PCBCRAFT_OPEN_BOARD open"]
+fn the_copy_that_is_verified_has_the_parts_as_kicad_moves_them() {
+    let _alone = KICAD.lock().unwrap_or_else(PoisonError::into_inner);
+    let files = KiCad::from_env();
+    let mut open = opened();
+    let base = Arc::new(parse_board(&open.text().unwrap()).unwrap());
+    let ways = [
+        (0.0, true),
+        (90.0, true),
+        (180.0, true),
+        (33.0, true),
+        (90.0, false),
+        (33.0, false),
+    ];
+    for (turn, flip) in ways {
+        let mut moves = moves(&mut *open, &base, turn, flip);
+        // What only KiCad can turn over spoils the copy, and is named.
+        let copy = loop {
+            let draft = drafted(&base, &moves);
+            match files.drc_with(&board_file(), &draft.items()) {
+                Ok(found) => break found.loaded.unwrap(),
+                Err(err) => {
+                    let told = format!("{err:#}");
+                    let count = moves.len();
+                    moves.retain(|(name, _)| !told.starts_with(&format!("move {name}: ")));
+                    assert!(moves.len() < count, "{told}");
+                    println!("skipped: {told}");
+                }
+            }
+        };
+        open.change("Move every part", &edits(&moves)).unwrap();
+        let live = parse_board(&open.text().unwrap()).unwrap();
+        open.undo().unwrap();
+        let (copy, live) = (by_part(&copy), by_part(&live));
+        let mut names: Vec<&String> = copy.keys().chain(live.keys()).collect();
+        names.sort_unstable();
+        names.dedup();
+        let of = |board: &HashMap<String, Vec<&Shape>>, name| -> Vec<Shape> {
+            let shapes = board.get(name).into_iter().flatten();
+            shapes.map(|shape| (*shape).clone()).collect()
+        };
+        for name in names {
+            let (copy, live) = (of(&copy, name), of(&live, name));
+            let fits = copy.len() == live.len()
+                && copy
+                    .iter()
+                    .all(|one| live.iter().any(|other| same_window(one, other)));
+            assert!(
+                fits,
+                "{name}, turned by {turn}, over: {flip}\ncopy {copy:?}\nKiCad {live:?}"
+            );
+        }
+        println!("{} parts by {turn}, over: {flip}", moves.len());
+    }
 }
 
 #[test]

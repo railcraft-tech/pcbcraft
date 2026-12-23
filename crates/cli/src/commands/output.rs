@@ -429,7 +429,8 @@ impl Outcome {
 }
 
 /// `board.kicad_pcb: saved 2026-12-22 14:02:11, 3 min ago`, and a warning when
-/// an editor has it open.
+/// it has the lock file of an editor. That says who made it and not whether the
+/// editor still runs.
 fn describe_file(file: &SavedFile, now: SystemTime) -> String {
     let name = file.path.file_name().unwrap_or_default().to_string_lossy();
     let mut parts = Vec::new();
@@ -449,7 +450,10 @@ fn describe_file(file: &SavedFile, now: SystemTime) -> String {
         ));
     }
     if file.open {
-        parts.push("KiCad has it open, and edits not saved there are not in this answer".into());
+        parts.push(format!(
+            "KiCad has it open, or left ~{name}.lck behind in a crash. Edits not saved there are \
+             not in this answer"
+        ));
     }
     if parts.is_empty() {
         return String::new();

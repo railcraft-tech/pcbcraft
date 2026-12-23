@@ -26,7 +26,8 @@ It works with KiCad 10 and 11 on Linux and macOS. KiCad 11 is not released yet, 
   "board": "/home/me/radio/radio.kicad_pcb",
   "open": true,
   "unsaved": true,
-  "problem": "The board has edits in KiCad that are not in the file. Save it in KiCad.",
+  "differences": ["footprint C113 (Reference: at 0 1.2 0 → 0 1.4 0)"],
+  "problem": "The board has edits in KiCad that are not in the file: footprint C113 (Reference: at 0 1.2 0 → 0 1.4 0). When they are finished, save the board in KiCad, or call kicad_resolve with save and edits: true when the user agrees.",
   "running": [{"version": "10.0.8", "socket": "/tmp/kicad/api.sock", "boards": ["/home/me/radio/radio.kicad_pcb"], "schematics": [], "problem": null}],
   "schematic": {"ok": true, "live": false, "file": "/home/me/radio/radio.kicad_sch", "problem": null, "waiting": null, "copy": null}
 }
@@ -34,6 +35,7 @@ It works with KiCad 10 and 11 on Linux and macOS. KiCad 11 is not released yet, 
 
 - `ok` is true when the board is open and the file has everything that the editor has. Otherwise `problem` says what to do.
 - `unsaved` compares the open board with the file. It is null when that cannot be told: the board is not open, or the file has the format of an older KiCad, which is converted when it is opened. Save the board once in KiCad then.
+- `differences` names every item that the open board has in another way than the file, and what changed in it first: how the file has it, and how KiCad has it. An angle of -90 and one of 270 degrees are the same, and zone fills do not count.
 - A project without a board has null for all of these, and only `schematic` counts.
 - `running` lists every KiCad that listens, with what it has open. An entry with a `problem` was found and did not answer, usually because a dialog is open in it.
 - `schematic` says the same about the sheets, on its own: they can be ready when the board is not. `live` is true when KiCad 11 has the schematic open and shows a change at once. `waiting` names a change that waits for a decision, and `copy` is where it can be looked at.
@@ -62,6 +64,8 @@ What it does, in this order:
 4. Fills the zones, and compares KiCad's DRC with the one before.
 5. Saves the board in KiCad when the DRC is no worse. Until then the file is as it was.
 
+A new via that no track and no pad of its net touches, such as one between two ground planes, becomes a *free* via, as when you place it by hand. KiCad 10.0.7 and later then leave its net alone. An older one can give it the net of a pour around it, and then `apply` takes the change back and says so.
+
 A draft can hold new tracks, vias, moved parts, and removed tracks together. The answer:
 
 | Key | Meaning |
@@ -72,8 +76,8 @@ A draft can hold new tracks, vias, moved parts, and removed tracks together. The
 | `problem` | Why, and what to do. Null when `ok` |
 | `items` | Each change with its number, `kind`, `net` or `ref`, and the `ids` of its tracks and vias, or of its part, in KiCad. Removed tracks have their `nets` and their number, `removed` |
 | `violations` | The rules of pcbcraft that the draft breaks |
-| `opens` | Nets that the draft leaves in more pieces than on the board, by the pours as they are filled now. The DRC then finds a connection missing, unless filling the pours again closes it |
-| `drc` | What KiCad's DRC reports more or less than before: `errors`, `appeared`, `gone`, `unrouted`, and `total`, as in [`verify`](scripting-api/Draft.md#verify) |
+| `opens` | Nets that the draft leaves in more pieces than on the board, also with the pours filled again. The DRC then finds a connection missing |
+| `drc` | What KiCad's DRC reports more or less than before: `errors`, `appeared`, `gone`, `unrouted`, and `total`, as in [`verify`](scripting-api/Draft.md#verify). `netChanged` lists new copper that took another net when the zones were filled |
 
 An error (exit code 1) means that nothing was changed. The DRC takes seconds, 10 to 20 on a large board.
 
@@ -83,25 +87,34 @@ To take a saved change back by hand, press undo in KiCad twice: filling the zone
 
 A part moves with its pads, texts, and drawings. `side` puts it on the front or on the back, and KiCad turns it over by its own flip command. Tracks stay where they are. A connection that breaks makes the DRC worse, so remove the old tracks and draw the new ones in the same draft.
 
-Some parts cannot be moved this way, and `apply` ends with an error that names the reason:
+A locked part stays, unless the change says `locked: true`. The lock stays on.
 
-- Locked parts. Unlock the part in KiCad first.
-- Parts with a dimension or a group in the footprint. KiCad's API does not carry them, so the part would lose them.
-- Parts with a text box or a rectangle with round corners, by other angles than 90, 180, and 270 degrees, and parts with a picture by any angle.
+Some parts cannot be moved this way, because KiCad's API loses something in their footprint, or because pcbcraft cannot turn it:
 
-Move such a part by hand in KiCad, save, and make the draft on the new board.
+- Parts with a group, a dimension, a table, component classes, or a stackup of their own.
+- Parts with a keepout whose fill settings are not KiCad's defaults, or with a locked zone. A keepout is never filled, but its settings are in the file, and KiCad's DRC warns when they differ from those in the library. Many radio modules and switches of KiCad's own library have such a keepout.
+- In KiCad 10, parts with a text box whose border is not the plain one of 0.1 mm, and parts with a hatched drawing.
+- Parts with a text box or a rectangle with round corners, by other angles than 90, 180, and 270 degrees, and parts with a picture by any angle or to the other side.
 
-KiCad takes a moved part as a new version of the whole footprint. pcbcraft therefore compares the board before and after. When something got lost or something else changed, it presses undo in KiCad, and the error says what it was. A common case is a forced draft that puts a pad on a track of another net: KiCad changes the net of the track without a word. Another one is a text that is turned against its part: KiCad 11.0.0-rc1 forgets that angle, which is repaired in later versions.
+`move` and `summary` say so under `stuck`, `verify` is not `ok` with such a part, and `apply` ends with an error before it changes anything. Move the part by hand in KiCad, save, and make the draft on the new board. Net ties, and parts with a copper zone in the footprint, can be moved.
+
+KiCad takes a moved part as a new version of the whole footprint. pcbcraft therefore compares the board before and after as well. When something got lost or something else changed, it presses undo in KiCad, and the error says what it was. A common case is a forced draft that puts a pad on a track of another net: KiCad changes the net of the track without a word. KiCad 11.0.0-rc1 has two of its own: it forgets the angle of a text that is turned against its part, which is repaired in later versions, and it puts zones and text boxes in a footprint in the wrong place.
 
 ### Removing old tracks
 
 A draft can remove tracks and vias of the board, by net, by a point on the track, by pad, by part, or by their ids: see [`unroute`](scripting-api/Draft.md#unroutewhat). In KiCad they go in the same undo step as the new ones, and `take_back` puts them back with the ids they had.
 
-Three kinds stay, and the draft says so before anything happens:
+Three kinds stay, and the draft says so under `stays` before anything happens:
 
-- Locked tracks and vias. Unlock them in KiCad first.
+- Locked tracks and vias, unless the change says `locked: true`.
 - Tracks of a length tuning pattern. KiCad deletes the whole pattern with any of them.
 - Tracks and vias in a group. KiCad's API does not carry the group, so they could not be put back into it.
+
+The last two have to be changed by hand in KiCad. Unlocking does not help there.
+
+### What is locked
+
+Somebody locked it on purpose, so `force` does not go over a lock. `locked: true` on a move or an unroute does, for this change alone, and `items` in the answer says so again. It is meant for a user who agreed. To take the locks off instead, select the tracks or parts in KiCad, right-click, choose Locking > Unlock, and save the board.
 
 ### When the DRC gets worse
 
@@ -123,8 +136,10 @@ A draft that connects copper of two nets is never saved by itself, also when `--
 
 `pcbcraft kicad status` names a change that waits, and `apply` refuses the next one until it is ended:
 
-- `pcbcraft kicad resolve save` saves the board with it. It refuses when something else was edited in KiCad since, because it would save those edits as well. Save in KiCad then.
+- `pcbcraft kicad resolve save` saves the board with it. It refuses when something else was edited in KiCad since, because it would save those edits as well. Save in KiCad then, or add `--edits`.
 - `pcbcraft kicad resolve take_back` removes the change, and leaves other edits alone.
+
+`pcbcraft kicad resolve save --edits` saves the board as it is in KiCad, with everything a person edited there. It works without a waiting change too, so an agent can save the board when the user asks for it. `kicad status` lists those edits under `differences`, and the answer lists them under `edits`, without what the waiting change did. `edits` is null when the file had the format of an older KiCad, because the two cannot be compared then, and `note` says so.
 
 Saving or undoing the change in KiCad itself ends it as well. What is needed to take it back is in `.pcbcraft/kicad/` beside the board, so this also works in a later session.
 

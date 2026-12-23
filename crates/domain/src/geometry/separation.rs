@@ -566,7 +566,7 @@ fn segment_point(start: Point, end: Point, point: Point) -> (f64, Point) {
     )
 }
 
-fn closest_on_segment(point: Point, start: Point, end: Point) -> Point {
+pub fn closest_on_segment(point: Point, start: Point, end: Point) -> Point {
     let length_sq = distance(start, end).powi(2);
     if length_sq < TOUCH {
         return start;

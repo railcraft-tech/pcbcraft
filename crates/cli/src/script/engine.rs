@@ -22,7 +22,6 @@ use super::{
 #[derive(Debug, Clone)]
 pub struct Limits {
     pub timeout: Duration,
-    pub operations: u64,
     pub call_levels: usize,
     pub expression_depth: usize,
     pub string_size: usize,
@@ -34,7 +33,6 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             timeout: DEFAULT_TIMEOUT,
-            operations: 500_000_000,
             call_levels: 64,
             expression_depth: 64,
             string_size: 64 << 20,
@@ -79,8 +77,8 @@ pub fn build(
     cancel: Option<Arc<AtomicBool>>,
 ) -> Engine {
     let mut engine = Engine::new_raw();
+    // No limit on operations: the time limit ends a loop without an end.
     engine
-        .set_max_operations(limits.operations)
         .set_max_call_levels(limits.call_levels)
         .set_max_expr_depths(limits.expression_depth, limits.expression_depth)
         .set_max_string_size(limits.string_size)
@@ -91,7 +89,7 @@ pub fn build(
 
     // Checked on every operation: one operation can take long, such as
     // joining two large strings, and the clock is cheap to read.
-    let deadline = Instant::now().checked_add(limits.timeout);
+    let deadline = session.clock.deadline();
     engine.on_progress(move |_| {
         if cancel
             .as_ref()

@@ -11,7 +11,7 @@ use pcbcraft_domain::validate::Violation;
 
 use crate::board_text::{board_sexp, moved};
 use crate::draft::uuids_within;
-use crate::fabrication::KiCad;
+use crate::fabrication::{KiCad, Zones};
 use crate::net::{atom_at, children, head, SExpr};
 use crate::saved::open_in_kicad;
 use crate::scratch::{copy_library_tables, ScratchDir};
@@ -73,6 +73,24 @@ impl SavedBoard for KiCad {
     }
 
     fn drc(&self, board: &Path, text: &str, refill: bool) -> Result<Vec<Violation>> {
+        let zones = if refill {
+            Zones::Refill
+        } else {
+            Zones::AsFilled
+        };
+        Ok(self.drc_of_copy(board, text, zones)?.0)
+    }
+}
+
+impl KiCad {
+    /// The DRC of a text under the rules beside `board`, and the text of the
+    /// copy afterwards.
+    pub(crate) fn drc_of_copy(
+        &self,
+        board: &Path,
+        text: &str,
+        zones: Zones,
+    ) -> Result<(Vec<Violation>, String)> {
         let dir = ScratchDir::new("drc-copy");
         let copy = dir.join("board.kicad_pcb");
         std::fs::write(&copy, text)?;
@@ -86,7 +104,8 @@ impl SavedBoard for KiCad {
         }
         // It compares the footprints with those of the libraries.
         copy_library_tables(board.parent().unwrap_or(Path::new("")), &dir)?;
-        self.run_drc(&copy, refill)
+        let found = self.run_drc(&copy, zones, true)?;
+        Ok((found, std::fs::read_to_string(&copy)?))
     }
 }
 
@@ -97,7 +116,65 @@ fn read(text: &str) -> Result<SExpr> {
 fn tree_of(text: &str) -> Result<SExpr> {
     let mut board = board_sexp(text)?;
     order_corners(&mut board);
+    settle_angles(&mut board);
+    settle_lists(&mut board);
     Ok(board)
+}
+
+/// The members of a group in order, and the pads of a net tie as `"1, 2"`.
+/// KiCad writes them so, whatever the file had.
+fn settle_lists(item: &mut SExpr) {
+    let kind = head(item).unwrap_or_default().to_string();
+    let SExpr::List(parts) = item else {
+        return;
+    };
+    match kind.as_str() {
+        "members" => parts[1..].sort_by_cached_key(|member| match member {
+            SExpr::Atom(id) => id.clone(),
+            SExpr::List(_) => String::new(),
+        }),
+        "net_tie_pad_groups" => {
+            for group in &mut parts[1..] {
+                if let SExpr::Atom(pads) = group {
+                    *pads = pads
+                        .split(',')
+                        .map(str::trim)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                }
+            }
+        }
+        _ => parts.iter_mut().for_each(settle_lists),
+    }
+}
+
+/// Every angle from 0 up to 360, and none that is 0. KiCad's API answers 270
+/// for a text that the file has at -90.
+fn settle_angles(item: &mut SExpr) {
+    let angle = match head(item) {
+        Some("at") => Some(3),
+        Some("rotate" | "angle") => Some(1),
+        _ => None,
+    };
+    let SExpr::List(parts) = item else {
+        return;
+    };
+    let Some(at) = angle else {
+        return parts.iter_mut().for_each(settle_angles);
+    };
+    let known = parts.get(at).and_then(|own| match own {
+        SExpr::Atom(text) => text.parse::<f64>().ok(),
+        SExpr::List(_) => None,
+    });
+    match known.map(|angle| (angle, angle.rem_euclid(360.0))) {
+        Some((_, 0.0)) if parts.len() == at + 1 && at > 1 => {
+            parts.pop();
+        }
+        Some((angle, settled)) if settled != angle => {
+            parts[at] = SExpr::Atom(settled.to_string());
+        }
+        _ => {}
+    }
 }
 
 /// Every rectangle from its least corner to its greatest. KiCad 11 can name
@@ -132,8 +209,42 @@ fn order_corners(item: &mut SExpr) {
 }
 
 /// The items only one of two boards has, or has more often, each kind of name
-/// once. An item that was changed counts as one of each.
+/// once. One that both have in another way says what changed first.
 fn differences(one: &SExpr, other: &SExpr, skip: impl Fn(&SExpr) -> bool) -> Vec<String> {
+    let uneven = uneven(one, other, skip);
+    let mut names: Vec<String> = Vec::new();
+    for (count, item) in &uneven {
+        let twin = uuid(item).and_then(|id| {
+            let mut others = uneven
+                .iter()
+                .filter(|(other, _)| (*other > 0) != (*count > 0));
+            others.find(|(_, other)| uuid(other) == Some(id))
+        });
+        match twin {
+            None => names.push(name_of(item)),
+            // The one from the first board speaks for both.
+            Some((_, twin)) if *count > 0 => {
+                let change = change_between(item, twin);
+                names.push(match change {
+                    Some(change) => format!("{} ({change})", name_of(item)),
+                    None => name_of(item),
+                });
+            }
+            Some(_) => {}
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// How often more the first of two boards has an item. What both have as often
+/// is left out.
+fn uneven<'a>(
+    one: &'a SExpr,
+    other: &'a SExpr,
+    skip: impl Fn(&SExpr) -> bool,
+) -> Vec<(i64, &'a SExpr)> {
     let mut counted: BTreeMap<String, (i64, &SExpr)> = BTreeMap::new();
     for (board, step) in [(one, 1), (other, -1)] {
         let items = children(board).iter();
@@ -143,11 +254,76 @@ fn differences(one: &SExpr, other: &SExpr, skip: impl Fn(&SExpr) -> bool) -> Vec
             counted.entry(text).or_insert((0, item)).0 += step;
         }
     }
-    let uneven = counted.values().filter(|(count, _)| *count != 0);
-    let mut names: Vec<String> = uneven.map(|(_, item)| name_of(item)).collect();
-    names.sort_unstable();
-    names.dedup();
-    names
+    let uneven = counted.into_values().filter(|(count, _)| *count != 0);
+    uneven.collect()
+}
+
+/// The first thing that differs in an item: `Reference: at 0 1 90 → 0 1 0`,
+/// `pad 2: size 1 1 → 1 2`, or `without model`.
+fn change_between(one: &SExpr, other: &SExpr) -> Option<String> {
+    let text = |item: &SExpr| {
+        let mut text = String::new();
+        write(item, &mut text);
+        text
+    };
+    let is_plain = |item: &SExpr| {
+        let words = children(item).iter();
+        words.skip(1).all(|word| matches!(word, SExpr::Atom(_)))
+    };
+    if is_plain(one) && is_plain(other) {
+        let (one, other) = (words(one), words(other));
+        return Some(format!("{} → {}", one.join(" "), other.get(1..)?.join(" ")));
+    }
+    let (has, had) = (parts_by_name(other), parts_by_name(one));
+    for (name, part) in &had {
+        let Some(now) = has.get(name) else {
+            return Some(format!("without {}", name.0));
+        };
+        if text(part) != text(now) {
+            let change = change_between(part, now)?;
+            return Some(if is_plain(part) {
+                change
+            } else {
+                format!("{}: {change}", name.0)
+            });
+        }
+    }
+    let new = has.keys().find(|name| !had.contains_key(name));
+    if let Some(new) = new {
+        return Some(format!("with a {}", new.0));
+    }
+    let (one, other) = (words(one), words(other));
+    let same = one.iter().zip(&other).take_while(|(a, b)| a == b).count();
+    let (one, other) = (one[same..].join(" "), other[same..].join(" "));
+    (one != other).then(|| format!("{one} → {other}"))
+}
+
+/// Its atoms, the name of its kind first.
+fn words(item: &SExpr) -> Vec<&str> {
+    let words = children(item).iter().filter_map(|word| match word {
+        SExpr::Atom(word) => Some(word.as_str()),
+        SExpr::List(_) => None,
+    });
+    words.collect()
+}
+
+/// The parts of an item, each by its name and its place among those of the
+/// same name. Derived ones do not count.
+fn parts_by_name(item: &SExpr) -> BTreeMap<(String, usize), &SExpr> {
+    let mut named: BTreeMap<(String, usize), &SExpr> = BTreeMap::new();
+    for part in children(item).iter().filter(|part| !derived(part)) {
+        let Some(kind) = head(part) else {
+            continue;
+        };
+        let name = match kind {
+            "property" => atom_at(part, 1).unwrap_or(kind).to_string(),
+            "pad" => format!("pad {}", atom_at(part, 1).unwrap_or_default()),
+            kind => kind.to_string(),
+        };
+        let place = (0..).find(|place| !named.contains_key(&(name.clone(), *place)));
+        named.insert((name, place.unwrap_or_default()), part);
+    }
+    named
 }
 
 /// What KiCad writes about itself, and what it makes anew from the rest: the
@@ -270,10 +446,13 @@ fn distorted(before: &SExpr, after: &SExpr, motion: &Motion) -> Vec<String> {
         turn: motion.rotation - angle,
     };
     // What has no uuid describes the part, or is a 3D model.
-    let mut wrong = differences(before, after, |item| {
+    let unnamed = uneven(before, after, |item| {
         let own = head(item) == Some("at") || (motion.flip && head(item) == Some("layer"));
         own || uuid(item).is_some()
     });
+    let mut wrong: Vec<String> = unnamed.iter().map(|(_, item)| name_of(item)).collect();
+    wrong.sort_unstable();
+    wrong.dedup();
     let named = |part| -> BTreeMap<&str, &SExpr> {
         let items = children(part).iter();
         items.filter_map(|item| Some((uuid(item)?, item))).collect()
@@ -341,6 +520,9 @@ impl Shift {
             && one.iter().zip(other).all(|(one, other)| match head(one) {
                 Some("effects") if over => alike(&turned_over(one), other),
                 Some("polygon") => alike(&self.moved(one), other),
+                // The outlines of a text in a font of the system. KiCad draws
+                // them anew, with as many corners when it is the same font.
+                Some("render_cache") => corners(one) == corners(other),
                 _ => alike(one, other),
             })
     }
@@ -352,6 +534,11 @@ impl Shift {
             rotate_point(own, self.to, -self.turn)
         })
     }
+}
+
+fn corners(item: &SExpr) -> usize {
+    let own = usize::from(head(item) == Some("xy"));
+    own + children(item).iter().map(corners).sum::<usize>()
 }
 
 /// `(fp_rect (start 0 0) (end 2 1) ...)` as a polygon with the same corners, in
@@ -452,6 +639,7 @@ mod tests {
             .replace(" (version 20260206) (layer", " (layer");
         assert_eq!(compare(&plain, BOARD), SavedState::Same);
         let moved = BOARD.replace("(at 1", "(at 3");
+        // Without an id nothing says that the two are one.
         let unsaved = SavedState::Unsaved(vec!["footprint R1".into()]);
         assert_eq!(compare(BOARD, &moved), unsaved);
         let older = BOARD.replace("20260206", "20240108");
@@ -497,7 +685,46 @@ mod tests {
         let more = r#"(via (at 1 0) (layers "F.Cu" "B.Cu") (net "SDA")) (segment"#;
         assert_eq!(
             differences(&[("(segment", more), ("0.2", "0.3")]),
-            ["track of GND on F.Cu", "via of SDA"]
+            ["track of GND on F.Cu (width 0.2 → 0.3)", "via of SDA"]
+        );
+    }
+
+    #[test]
+    fn a_full_turn_is_no_difference_and_other_changes_are_told() {
+        let differences = |change: &[(&str, &str)]| {
+            let other = with(PART, change);
+            KiCad::from_env().differences(PART, &other).unwrap()
+        };
+        for same in ["(at 0 -1 450)", "(at 0 -1 -270)"] {
+            assert_eq!(differences(&[("(at 0 -1 90)", same)]), [""; 0]);
+        }
+        for (old, new, told) in [
+            (
+                "(at 0 -1 90)",
+                "(at 0 -1 -90)",
+                "Reference: at 0 -1 90 → 0 -1 270",
+            ),
+            ("(at 10 20 90)", "(at 10 21 90)", "at 10 20 90 → 10 21 90"),
+            (
+                "(size 1 1) (layers",
+                "(size 1 2) (layers",
+                "pad 1: size 1 1 → 1 2",
+            ),
+            ("\"R1\"", "\"R2\"", "Reference: R1 → R2"),
+            (
+                "(xy 10 19)",
+                "(xy 10 18)",
+                "zone: polygon: pts: xy 10 19 → 10 18",
+            ),
+            ("(descr \"a resistor\")", "", "without descr"),
+            ("(descr", "(locked yes) (descr", "with a locked"),
+        ] {
+            let told = format!("footprint R1 ({told})");
+            assert_eq!(differences(&[(old, new)]), [told]);
+        }
+        assert_eq!(
+            differences(&[("(width 0.2)", "(width 0.3)")]),
+            ["track of GND on F.Cu (width 0.2 → 0.3)"]
         );
     }
 
@@ -528,7 +755,29 @@ mod tests {
             KiCad::from_env().differences(PART, &other).unwrap()
         };
         assert_eq!(differences(turned), [""; 0]);
-        assert_eq!(differences(&turned.replace("0.5", "0.6")), ["footprint R1"]);
+        assert_eq!(
+            differences(&turned.replace("0.5", "0.6")),
+            ["footprint R1 (fp_rect: end 1 0.5 → 1 0.6)"]
+        );
+    }
+
+    /// KiCad sorts them whenever it saves a board.
+    #[test]
+    fn the_order_of_the_members_of_a_group_does_not_count() {
+        let group = |members: &str| {
+            let group = format!(r#"(group "" (uuid "g") (members {members})) (segment"#);
+            BOARD.replace("(segment", &group)
+        };
+        let kicad = KiCad::from_env();
+        let differences = |one: &str, other: &str| {
+            let found = kicad.differences(&group(one), &group(other));
+            found.unwrap()
+        };
+        assert_eq!(differences(r#""b" "a" "c""#, r#""a" "b" "c""#), [""; 0]);
+        assert_eq!(
+            differences(r#""b" "a""#, r#""a" "c""#),
+            ["group (members a b → a c)"]
+        );
     }
 
     /// What moving `PART` did wrong, when KiCad has it with these changes.
@@ -664,7 +913,7 @@ mod tests {
             ),
             (
                 ("(width 0.2)", "(width 0.3)"),
-                "track of GND on F.Cu".into(),
+                "track of GND on F.Cu (width 0.2 → 0.3)".into(),
             ),
         ] {
             let mut changes = TURNED.to_vec();
@@ -685,6 +934,40 @@ mod tests {
             changes.remove(index);
             assert_eq!(wrong(180.0, &changes), [name]);
         }
+    }
+
+    /// KiCad writes `"1, 2"` for the `"1,2"` of a file, and draws the outlines
+    /// of a text in a font of the system anew.
+    #[test]
+    fn a_net_tie_and_a_text_in_another_font_go_along() {
+        let text = r#"(fp_text user "t" (at 0 1 90) (layer "F.SilkS") (uuid "f")
+            (render_cache "t" 90 (polygon (pts (xy 11 20) (xy 11 21) (xy 12 21)))))"#;
+        let before = with(
+            PART,
+            &[(
+                "(descr \"a resistor\")",
+                &format!("(net_tie_pad_groups \"1,2\" \"3\") {text}"),
+            )],
+        );
+        let after = |groups: &str, corners: &str| {
+            let mut changes = TURNED.to_vec();
+            let cache = format!("(at 0 1 180) (layer \"F.SilkS\") (uuid \"f\") (render_cache \"t\" 180 (polygon (pts {corners})))");
+            changes.push((
+                r#"(at 0 1 90) (layer "F.SilkS") (uuid "f")
+            (render_cache "t" 90 (polygon (pts (xy 11 20) (xy 11 21) (xy 12 21))))"#,
+                &cache,
+            ));
+            changes.push((r#""1,2" "3""#, groups));
+            moved_from(&before, 180.0, false, &changes)
+        };
+        let corners = "(xy 30 4) (xy 31 4) (xy 31 3)";
+        assert_eq!(after(r#""1, 2" "3""#, corners), [""; 0]);
+        let tie = "net_tie_pad_groups in footprint R1";
+        assert_eq!(after(r#""1, 3" "3""#, corners), [tie]);
+        // Another font, because the right one is not installed.
+        let other = "(xy 30 4) (xy 31 4) (xy 31 3) (xy 30 3)";
+        let text = "text on F.SilkS in footprint R1";
+        assert_eq!(after(r#""1, 2" "3""#, other), [text]);
     }
 
     #[test]

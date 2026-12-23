@@ -70,17 +70,42 @@ pub enum Pick<'a> {
     Ids(&'a [String]),
 }
 
+/// What a change does with something that is locked in KiCad.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Locks {
+    #[default]
+    Keep,
+    /// Whoever locked it agreed to this one change.
+    Override,
+}
+
+impl Locks {
+    pub fn new(overridden: bool) -> Self {
+        if overridden {
+            Self::Override
+        } else {
+            Self::Keep
+        }
+    }
+}
+
 /// Indexes into [`BoardGeometry::copper`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Picked {
     pub items: BTreeSet<usize>,
     /// What belongs to the choice and has a [`Hold`].
     pub stays: BTreeSet<usize>,
+    locks: Locks,
 }
 
 impl BoardGeometry {
     /// The tracks and vias that `pick` means, without those that are `gone`.
-    pub fn pick(&self, pick: Pick, gone: &BTreeSet<usize>) -> Result<Picked, GeometryError> {
+    pub fn pick(
+        &self,
+        pick: Pick,
+        gone: &BTreeSet<usize>,
+        locks: Locks,
+    ) -> Result<Picked, GeometryError> {
         let drawn = |shape: &Shape| matches!(shape.source, Source::Track | Source::Via);
         if self.copper.is_empty() && self.shapes.iter().any(drawn) {
             return Err(GeometryError::Unknown(
@@ -88,7 +113,10 @@ impl BoardGeometry {
                     .into(),
             ));
         }
-        let mut picked = Picked::default();
+        let mut picked = Picked {
+            locks,
+            ..Picked::default()
+        };
         match pick {
             Pick::Net(net) => {
                 self.known_net(net)?;
@@ -160,7 +188,8 @@ impl BoardGeometry {
 
     /// Put an item where it belongs. Whether it is new among those to go.
     fn take(&self, item: usize, picked: &mut Picked) -> bool {
-        if self.copper[item].hold.is_some() {
+        let released = |hold| hold == Hold::Locked && picked.locks == Locks::Override;
+        if self.copper[item].hold.is_some_and(|hold| !released(hold)) {
             picked.stays.insert(item);
             return false;
         }
@@ -659,7 +688,13 @@ mod tests {
         }
 
         fn picked(&self, pick: Pick) -> Vec<&str> {
-            self.ids(&self.0.pick(pick, &BTreeSet::new()).unwrap().items)
+            self.ids(
+                &self
+                    .0
+                    .pick(pick, &BTreeSet::new(), Locks::Keep)
+                    .unwrap()
+                    .items,
+            )
         }
 
         fn at(&self, x: f64, y: f64) -> Vec<&str> {
@@ -671,7 +706,10 @@ mod tests {
         }
 
         fn error(&self, pick: Pick) -> String {
-            self.0.pick(pick, &BTreeSet::new()).unwrap_err().to_string()
+            self.0
+                .pick(pick, &BTreeSet::new(), Locks::Keep)
+                .unwrap_err()
+                .to_string()
         }
     }
 
@@ -726,9 +764,9 @@ mod tests {
         assert!(nameless.error(Pick::Net("SIG")).contains("have no ids"));
         // What is gone is not found again.
         let gone = BTreeSet::from([2, 3]);
-        let rest = board.0.pick(Pick::Part("R1"), &gone).unwrap();
+        let rest = board.0.pick(Pick::Part("R1"), &gone, Locks::Keep).unwrap();
         assert_eq!(board.ids(&rest.items), ["out", "down"]);
-        assert!(board.0.pick(Pick::Ids(&ids), &gone).is_err());
+        assert!(board.0.pick(Pick::Ids(&ids), &gone, Locks::Keep).is_err());
     }
 
     #[test]
@@ -806,10 +844,16 @@ mod tests {
     fn what_has_a_hold_stays_and_ends_the_stretch() {
         let mut board = joined();
         board.0.copper[3].hold = Some(Hold::Locked);
-        let picked = board.0.pick(Pick::Part("R1"), &BTreeSet::new()).unwrap();
+        let picked = board
+            .0
+            .pick(Pick::Part("R1"), &BTreeSet::new(), Locks::Keep)
+            .unwrap();
         assert_eq!(board.ids(&picked.items), ["out", "down", "across"]);
         assert_eq!(board.ids(&picked.stays), ["on"]);
-        let all = board.0.pick(Pick::Net("SIG"), &BTreeSet::new()).unwrap();
+        let all = board
+            .0
+            .pick(Pick::Net("SIG"), &BTreeSet::new(), Locks::Keep)
+            .unwrap();
         assert_eq!((all.items.len(), all.stays.len()), (5, 1));
     }
 

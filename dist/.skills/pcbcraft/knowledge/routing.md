@@ -110,6 +110,7 @@ Current-sense and feedback lines are **Kelvin** connections: two tracks from the
 
 - Before: `board_rules` for the net, `board_unrouted` for the ends, `geometry_find_free` for a via.
 - Each piece: `geometry_check` says whether that copper of that net may go there. For several routes, use `script_run`, which can propose tracks and vias and check them together.
+- Nets that only have to be connected: `d.route(net)` and `d.autoroute()` in a script find the way, inside the clearances and with the pours kept whole. They know nothing about return paths, pairs, or lengths, so draw the critical nets first and tell the router to leave them alone.
 - After: `DRCValidator`, `RoutingAngles`, and `net_dump` for length, vias, and unjoined pins.
 - `return-path` (via without a ground via), `crosstalk`, `clock-routing`, `board-edge`, `via-stitching`, `diff-pair-skew`. Their limits are the outer bounds, the numbers here are the goal.
 - **Tracks over a gap in their plane:** [plane-gaps](../scripts/plane-gaps.rhai). It walks along every track, or those of `net=NAME`, and reports how many millimetres the return current has to go around, places where the reference changes to another net, and tracks without a plane. Fill the zones and save first. On a small dense board many findings are slow signals: judge clocks, pairs, and converter nets first.

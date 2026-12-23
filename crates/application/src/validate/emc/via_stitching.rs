@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use super::model::Model;
 use super::nets::is_ground;
 use super::{finish, lambda_mm, object_schema, pass};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 use crate::validate::spatial::PointGrid;
 use crate::validate::validator::Line;
 
@@ -49,9 +49,9 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     let Some(lambda) = lambda_mm(settings.frequency_mhz, settings.epsilon_r) else {
         return finish(
             NAME,
-            vec![(
+            vec![Finding::new(
                 TestStatus::Failed,
-                "frequencyMHz and epsilonR must be positive".into(),
+                "frequencyMHz and epsilonR must be positive",
             )],
         );
     };
@@ -72,14 +72,17 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     if ground.is_empty() {
         return finish(
             NAME,
-            vec![(TestStatus::Warning, "no ground stitching vias".into())],
+            vec![Finding::new(
+                TestStatus::Warning,
+                "no ground stitching vias",
+            )],
         );
     }
     let (gap, at) = gap;
     if gap > limit + 1e-6 {
         finish(
             NAME,
-            vec![(
+            vec![Finding::new(
                 TestStatus::Warning,
                 format!(
                     "farthest ground copper, at {:.2},{:.2}, is {gap:.1} mm from a ground via, above {limit:.1} mm at {:.0} MHz",
@@ -87,7 +90,9 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
                     at.y,
                     settings.frequency_mhz
                 ),
-            )],
+            )
+            .at(at)
+            .measured(gap, limit, "mm")],
         )
     } else {
         pass(
@@ -180,7 +185,7 @@ mod tests {
         // The farthest samples inside are (18, 2) and (2, 18); a bounding-box
         // sample in the notch, (20, 20), would be 28.3 mm away.
         assert_eq!(found.status, TestStatus::Warning);
-        assert!(found.details[0].contains(" 18.1 mm"), "{:?}", found.details);
+        assert!(found.texts()[0].contains(" 18.1 mm"), "{:?}", found.details);
     }
 
     #[test]

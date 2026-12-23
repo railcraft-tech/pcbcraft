@@ -122,6 +122,9 @@ mod tests {
             drill_length_mm: None,
             pad_form: None,
             text_height_mm: None,
+            relief: None,
+            own_clearance_mm: None,
+            pad_nth: 0,
             inset: false,
             inward: false,
             clearance: outline.clone(),
@@ -154,6 +157,7 @@ mod tests {
             inner_copper_mm: None,
             footprints: vec![r10, FootprintName::named("R2", "R_0402")],
             copper: Vec::new(),
+            pours: Vec::new(),
             windows: Default::default(),
         };
         let summary = board_summary(&board);

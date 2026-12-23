@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
-use super::listed;
+use super::{listed, EDITS};
 use crate::ports::{
     BoardEditor, DocumentKind, FoundKicad, OpenBoard, SavedBoard, SavedState, WaitingChanges,
 };
@@ -40,6 +40,7 @@ pub fn status(
             "board": null,
             "open": null,
             "unsaved": null,
+            "differences": [],
             "problem": null,
             "running": running_json(&running),
         });
@@ -65,11 +66,16 @@ pub fn status(
         ),
         Err(problem) => (None, Some(problem.clone())),
     };
+    let differences = match &state {
+        Ok(SavedState::Unsaved(differences)) => differences.as_slice(),
+        _ => &[],
+    };
     json!({
         "ok": problem.is_none(),
         "board": board.display().to_string(),
         "open": open,
         "unsaved": unsaved,
+        "differences": differences,
         "problem": problem,
         "running": running_json(&running),
     })
@@ -103,8 +109,9 @@ fn closed_problem(running: &[FoundKicad], files: &dyn SavedBoard, board: &Path) 
             format!("A KiCad is running, and it is not known what it has open: {problem}.")
         } else if files.locked(board) {
             format!(
-                "KiCad seems to have {shown} open, but its API does not answer. {SWITCH_ON} If \
-                 KiCad is not running, a crash left the lock file ~*.lck beside the board."
+                "A lock file ~*.lck beside {shown} says that KiCad has it open, but no API \
+                 answers. {SWITCH_ON} If KiCad is not running, a crash left the lock file: open \
+                 the board in KiCad again."
             )
         } else if running.is_empty() {
             format!("No KiCad with its API on is running. Open {shown} in KiCad. {SWITCH_ON}")
@@ -129,7 +136,8 @@ pub(super) fn difference_problem(
                 change.name
             ),
             _ => format!(
-                "The board has edits in KiCad that are not in the file: {}. Save it in KiCad.",
+                "The board has edits in KiCad that are not in the file: {}. When they are finished, \
+                 {EDITS}.",
                 listed(edits)
             ),
         }),

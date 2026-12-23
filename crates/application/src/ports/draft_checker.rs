@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use pcbcraft_domain::geometry::BoardGeometry;
 use pcbcraft_domain::validate::Violation;
 
 use crate::geometry::DraftItem;
@@ -18,4 +19,7 @@ pub struct DraftFindings {
     pub violations: Vec<Violation>,
     /// The change behind each uuid of the copy that a change added or moved.
     pub changes: BTreeMap<String, u32>,
+    /// The board as KiCad had it for the check: with the nets it gave the
+    /// copper, and with the zones filled again.
+    pub loaded: Option<BoardGeometry>,
 }

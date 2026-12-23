@@ -63,7 +63,8 @@ pub(super) fn copper_item(
         shapes,
         ends,
         length_mm,
-        hold: locked.or_else(|| holds.get(id).copied()),
+        // Unlocking does not take it out of a group.
+        hold: holds.get(id).copied().or(locked),
     })
 }
 

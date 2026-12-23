@@ -1,12 +1,14 @@
-//! Zone fills and rule-area keepouts.
+//! Zones: their fills, their rules for filling them, and rule areas.
 
 use std::collections::HashMap;
 
-use pcbcraft_domain::geometry::{ClearanceClass, Shape, Source};
+use pcbcraft_domain::geometry::{
+    ClearanceClass, Forbids, IslandRule, PadLink, Pour, Shape, Source,
+};
 
 use super::{make_shape, net_of};
 use crate::net::{atom_at, children, head, SExpr};
-use crate::sexp_util::{child, child_atom, layer_tokens, pts_outline};
+use crate::sexp_util::{child, child_atom, child_number, item_id, layer_tokens, pts_outline};
 
 pub(super) fn zone_shapes(
     expr: &SExpr,
@@ -16,7 +18,7 @@ pub(super) fn zone_shapes(
     let net = net_of(expr, nets);
     let layers = zone_layers(expr, copper);
     let mut shapes = Vec::new();
-    if let Some(blocks) = keepout_blocks(expr) {
+    if let Some(forbids) = forbidden(expr) {
         if let Some(outline) = pts_outline(child(expr, "polygon").unwrap_or(expr)) {
             for layer in &layers {
                 shapes.push(make_shape(
@@ -26,8 +28,8 @@ pub(super) fn zone_shapes(
                     None,
                     net.clone(),
                     None,
-                    blocks,
-                    ClearanceClass::None,
+                    forbids.anything(),
+                    ClearanceClass::Keepout(forbids),
                     false,
                     outline.clone(),
                 ));
@@ -101,13 +103,76 @@ pub(super) fn zone_layers(expr: &SExpr, copper: &[String]) -> Vec<String> {
     layers
 }
 
-/// None for an ordinary zone; for a keepout, whether anything is `not_allowed`.
-fn keepout_blocks(expr: &SExpr) -> Option<bool> {
+/// What `(zone_connect …)` of a pad or a footprint says instead of the zone.
+pub(super) fn pad_link(expr: &SExpr) -> Option<PadLink> {
+    Some(match child_atom(expr, "zone_connect")? {
+        "0" => PadLink::None,
+        "1" => PadLink::Thermal,
+        "2" => PadLink::Solid,
+        "3" => PadLink::ThermalThrough,
+        _ => return None,
+    })
+}
+
+/// `None` for an ordinary zone.
+fn forbidden(expr: &SExpr) -> Option<Forbids> {
     let keepout = child(expr, "keepout")?;
-    Some(
-        children(keepout)
-            .iter()
-            .skip(1)
-            .any(|item| atom_at(item, 1) == Some("not_allowed")),
-    )
+    let not_allowed = |what: &str| child_atom(keepout, what) == Some("not_allowed");
+    Some(Forbids {
+        tracks: not_allowed("tracks"),
+        vias: not_allowed("vias"),
+        pads: not_allowed("pads"),
+        pours: not_allowed("copperpour"),
+        parts: not_allowed("footprints"),
+    })
+}
+
+/// A copper zone with its rules, by KiCad's defaults where the file has none.
+/// `None` for a rule area, a drawing on another layer, and a teardrop, which
+/// is not poured but shaped.
+pub(super) fn pour(
+    expr: &SExpr,
+    copper: &[String],
+    nets: &HashMap<String, String>,
+) -> Option<Pour> {
+    let teardrop = child(expr, "attr").and_then(|attr| child(attr, "teardrop"));
+    if child(expr, "keepout").is_some() || teardrop.is_some() {
+        return None;
+    }
+    let mut layers = zone_layers(expr, copper);
+    layers.retain(|layer| copper.contains(layer));
+    let mut polygons = children(expr)
+        .iter()
+        .filter(|item| head(item) == Some("polygon"))
+        .filter_map(pts_outline);
+    let outline = polygons.next().filter(|_| !layers.is_empty())?;
+    let pads = child(expr, "connect_pads");
+    let fill = child(expr, "fill");
+    let in_fill = |name: &str| fill.and_then(|fill| child_number(fill, name));
+    Some(Pour {
+        id: item_id(expr).unwrap_or_default().into(),
+        name: child_atom(expr, "name").unwrap_or_default().into(),
+        net: net_of(expr, nets).filter(|net| !net.is_empty()),
+        layers,
+        outline,
+        holes: polygons.collect(),
+        priority: child_number(expr, "priority").unwrap_or(0.0) as u32,
+        gap_mm: pads
+            .and_then(|pads| child_number(pads, "clearance"))
+            .unwrap_or(0.5),
+        min_width_mm: child_number(expr, "min_thickness").unwrap_or(0.25),
+        pads: match pads.and_then(|pads| atom_at(pads, 1)) {
+            Some("yes") => PadLink::Solid,
+            Some("no") => PadLink::None,
+            Some("thru_hole_only") => PadLink::ThermalThrough,
+            _ => PadLink::Thermal,
+        },
+        thermal_gap_mm: in_fill("thermal_gap").unwrap_or(0.5),
+        bridge_mm: in_fill("thermal_bridge_width").unwrap_or(0.5),
+        islands: match in_fill("island_removal_mode") {
+            Some(1.0) => IslandRule::Keep,
+            Some(2.0) => IslandRule::RemoveBelow(in_fill("island_area_min").unwrap_or(0.0)),
+            _ => IslandRule::Remove,
+        },
+    })
 }

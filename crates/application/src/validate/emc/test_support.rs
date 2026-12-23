@@ -76,6 +76,7 @@ pub fn quiet() -> BoardGeometry {
 pub fn bare() -> BoardGeometry {
     BoardGeometry {
         copper: Vec::new(),
+        pours: Vec::new(),
         windows: Default::default(),
         copper_layers: vec!["F.Cu".into(), "B.Cu".into()],
         outer_copper_mm: Some(0.035),
@@ -217,6 +218,9 @@ pub fn shape(
         drill_length_mm: None,
         pad_form: form,
         text_height_mm: None,
+        relief: None,
+        own_clearance_mm: None,
+        pad_nth: 0,
         inset: source == Source::Edge,
         inward: false,
         occupied: occupied.clone(),

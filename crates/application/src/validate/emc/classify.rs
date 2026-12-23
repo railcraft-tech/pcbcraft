@@ -34,8 +34,11 @@ fn contains_word(text: &str, needles: &[&str]) -> bool {
         .any(|needle| upper.contains(&needle.to_ascii_uppercase()))
 }
 
+/// A lone solder pad called `J1` is a wire joint, not a connector.
+const CONNECTOR_PINS: usize = 2;
+
 pub(super) fn is_connector(part: &Part) -> bool {
-    if is_tvs(part) {
+    if is_tvs(part) || part.pins().count() < CONNECTOR_PINS {
         return false;
     }
     let library = split_footprint(part).0.to_ascii_uppercase();
@@ -103,6 +106,7 @@ pub(super) fn is_sensitive_part(part: &Part) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::model::Pad;
     use super::*;
     use pcbcraft_domain::geometry::Point;
 
@@ -111,8 +115,17 @@ mod tests {
             reference: reference.into(),
             footprint: footprint.into(),
             value: value.into(),
+            back: None,
             center: Point::new(0.0, 0.0),
-            pads: Vec::new(),
+            pads: vec![pad("1", "SDA"), pad("2", "GND")],
+        }
+    }
+
+    fn pad(number: &str, net: &str) -> Pad {
+        Pad {
+            number: Some(number.into()),
+            net: net.into(),
+            at: Point::new(0.0, 0.0),
         }
     }
 
@@ -122,6 +135,20 @@ mod tests {
         assert!(!is_external(&part("J1", "usb-parts:PinHeader_1x04", "")));
         assert!(is_connector(&part("X1", "Connector_JST:JST_PH_2P", "")));
         assert!(is_external(&part("J2", "Connector_USB:USB_C_16P", "")));
+    }
+
+    #[test]
+    fn a_connector_has_two_pins_with_nets() {
+        let mut joint = part("J1", "Connector_Wire:SolderWire_1x01", "");
+        joint.pads = vec![pad("1", "VBUS")];
+        assert!(!is_connector(&joint));
+        // The front and the back pad of one wire joint.
+        joint.pads.push(pad("1", "VBUS"));
+        assert!(!is_connector(&joint));
+        joint.pads.push(pad("2", ""));
+        assert!(!is_connector(&joint));
+        joint.pads.push(pad("3", "GND"));
+        assert!(is_connector(&joint));
     }
 
     #[test]

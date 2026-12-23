@@ -7,10 +7,16 @@ mod distance;
 mod draft;
 mod draft_marks;
 mod dump;
+mod escape;
 mod free;
 mod guides;
+mod nearest;
 mod occupied;
+mod pours;
+mod route;
 mod shapes;
+mod stitch;
+mod stuck;
 mod summary;
 mod unroute;
 mod unrouted;
@@ -22,19 +28,24 @@ pub use distance::{
     distance_between, distance_json, render_distance, DistanceOptions, DistanceReport, Neighbour,
     OutlineSource, Side, SymbolDistance, SymbolNeighbours,
 };
+pub(crate) use draft::UNLOCK;
 pub use draft::{point_json, Draft, DraftItem, Face, MoveTo};
 pub use draft_marks::DraftPicture;
 pub use dump::{
     dump_json, dump_view, find_symbol, outline_from_json, point_from_json, round_mm, symbol_view,
     view_json, DumpOptions, DumpView,
 };
+pub use escape::{escape_pad, escape_part, EscapeOptions};
 pub use free::{free_json, Fit, FreeOptions};
 pub use guides::{grid, Guides};
+pub use nearest::{nearest_json, NearestOptions};
 pub use occupied::{occupied_json, OccupiedOptions};
+pub use route::{RouteEnd, RouteOptions};
 pub use shapes::{
     centre_json, find_pad, net_pads, outline_map, select_shapes, shape_map, window_json,
     ShapeFilter,
 };
+pub use stitch::StitchOptions;
 pub use summary::board_summary;
 pub use unroute::Selection;
 pub use unrouted::{unrouted_json, BoardItem};

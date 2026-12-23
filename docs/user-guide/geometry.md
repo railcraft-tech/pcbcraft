@@ -6,11 +6,11 @@ A footprint reference, net, or layer that is not on the board is an error naming
 
 ### How old the answer is
 
-pcbcraft reads the saved file. When pcbnew has the board open, every command that reads it warns on stderr: `board.kicad_pcb: saved 2026-12-22 14:02:11, 3 min ago; KiCad has it open, and edits not saved there are not in this answer`. The sign is the lock file KiCad keeps beside an open board, which a crashed KiCad leaves behind. Over MCP the first part comes with every answer. The exports, `net dump`, and the tests do the same, for the schematic too where they read it.
+pcbcraft reads the saved file. When pcbnew has the board open, every command that reads it warns on stderr: `board.kicad_pcb: saved 2026-12-22 14:02:11, 3 min ago; KiCad has it open, or left ~board.kicad_pcb.lck behind in a crash. Edits not saved there are not in this answer`. The sign is the lock file KiCad keeps beside an open board. A crashed KiCad leaves it behind, and it names only a computer and a user, so nobody can tell the two apart from it. Over MCP the first part comes with every answer. The exports, `net dump`, and the tests do the same, for the schematic too where they read it.
 
 ### What is on the board
 
-`pcbcraft board summary` prints the board in one small JSON reply: the `outline` window, `copperLayers`, every footprint under `footprints` (`ref`, `value`, `footprint`, `side`, the anchor `at`, `rotation` in degrees, the `courtyard` window, and the number of `pads`), and every net under `nets` (`name`, the number of `pads`, and whether it has `copper`: tracks, vias, or a pour). `board` is the file read, `savedSecondsAgo` how long ago it was saved, and `openInKicad` whether KiCad has it open. pcbcraft reads the saved file, so changes in an open pcbnew count only after a save.
+`pcbcraft board summary` prints the board in one small JSON reply: the `outline` window, `copperLayers`, every footprint under `footprints` (`ref`, `value`, `footprint`, `side`, the anchor `at`, `rotation` in degrees, the `courtyard` window, and the number of `pads`), and every net under `nets` (`name`, the number of `pads`, and whether it has `copper`: tracks, vias, or a pour). `board` is the file read, `savedSecondsAgo` how long ago it was saved, and `openInKicad` whether it has the lock file of an open board. pcbcraft reads the saved file, so changes in an open pcbnew count only after a save.
 
 ### What is left to route
 
@@ -18,11 +18,11 @@ pcbcraft reads the saved file. When pcbnew has the board open, every command tha
 
 ### May I put this here
 
-`pcbcraft geometry check --net GND --via 20.5,17` checks a via that is not on the board yet. `pcbcraft geometry check --net SDA --layer F.Cu --track 10,20 --track 15,20 --track 15,25` checks a track through those corners. `--diameter`, `--drill`, and `--width` default to the net class. `ok` is the answer. `violations` has one entry per rule and object: `rule` (`clearance`, `hole-clearance`, `hole-to-hole`, `board-edge`, `keepout`, `via-diameter`, `via-drill`, `annular-ring`, `track-width`), `gapMm`, `requiredMm`, `at`, and what is in the way. `connects` is the copper of the same net it would touch. A pour of another net is refilled around new copper, so it is listed under `cutsPours` and is not a violation. The needed clearance is the larger of the two nets' classes.
+`pcbcraft geometry check --net GND --via 20.5,17` checks a via that is not on the board yet. `pcbcraft geometry check --net SDA --layer F.Cu --track 10,20 --track 15,20 --track 15,25` checks a track through those corners. `--diameter`, `--drill`, and `--width` default to the net class. `ok` is the answer. `violations` has one entry per rule and object: `rule` (`clearance`, `hole-clearance`, `hole-to-hole`, `board-edge`, `keepout`, `via-diameter`, `via-drill`, `annular-ring`, `track-width`), `gapMm`, `requiredMm`, `at`, and what is in the way. `connects` is the copper of the same net it would touch. A pour of another net is refilled around new copper, so it is listed under `cutsPours` and is not a violation. The needed clearance is the larger of the two nets' classes. A clearance set on a pad or its footprint holds instead, also when it is smaller, but never below the minimum of the board. A slot without plating keeps copper as far away as the board edge does.
 
 `pcbcraft geometry find-free --near 20,17 --net GND` returns the nearest places where such a via passes the same check. `--size 2.4x1.2 --side back` looks for a part instead: its courtyard must clear the courtyards, pads, holes, and keepouts of that face and stay inside the board. Tracks and vias under it are not counted. `--ignore C6` leaves out a part that is being moved. `--radius` (5 mm), `--step` (0.1 mm), and `--count` (5) bound the search.
 
-`customRules` is true when the project has a `.kicad_dru` file with rules. These commands do not read them; run `DRCValidator` for the final word.
+`customRules` is true when the project has a `.kicad_dru` file with rules. These commands do not read them, and they do not look for openings of the solder mask, such as a logo, under a new via; run `DRCValidator` for the final word.
 
 ### Checking for free space at given coordinates
 
@@ -78,7 +78,7 @@ Neighbours are grouped by side. `same side` and `opposite side` are relative to 
 
 ### Reading a picture
 
-`--labels`, `--grid MM`, and `--highlight NET` make a PNG readable on its own; `export 2d` takes them too. `--labels` puts each part's reference on its courtyard, dark for the front and teal for the back, and only for the faces the picture shows. With both faces in view the labels of parts opposite each other overlap; `--layer F.Cu` or `--layer B.Cu` leaves one face. `--grid 1` draws a line every millimetre with its coordinate along the top and left edge. `--highlight /USB_P` fades the picture and draws that net in blue; several nets are comma-separated.
+`--labels`, `--grid MM`, and `--highlight NET` make a PNG readable on its own; `export 2d` takes them too. `--labels` puts each part's reference on its courtyard, dark for the front and teal for the back, and only for the faces the picture shows. With both faces in view the labels of parts opposite each other overlap; `--layer F.Cu` or `--layer B.Cu` leaves one face. `--grid 1` draws a line every millimetre with its coordinate along the top and left edge. `--highlight /USB_P` fades the picture and draws that net in blue; several nets are comma-separated. `--width 1600` sets the width of the picture in pixels, up to 4096. A tall or a small window can come out narrower: no side is longer than 4096 pixels, and a millimetre has at most 200.
 
 Over MCP, every picture comes with a line that says what it shows, for example `2048×999 px, 92.48 px/mm; x 12.10 to 34.24 mm from left to right, y 12.00 to 22.80 mm from top to bottom`. A view from the back runs from the larger X to the smaller one.
 

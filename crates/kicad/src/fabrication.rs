@@ -21,6 +21,15 @@ pub struct KiCad {
     pub cli: KiCadCli,
 }
 
+/// What a DRC does with the zones first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Zones {
+    AsFilled,
+    Refill,
+    /// Fill them and write the board as KiCad has it then. Only for copies.
+    RefillAndSave,
+}
+
 impl KiCad {
     pub fn from_env() -> Self {
         Self {
@@ -42,8 +51,15 @@ impl KiCad {
         Ok(missing(&self.drc(&board)?))
     }
 
-    /// KiCad's DRC on a board file. `refill` fills its pours again first.
-    pub(crate) fn run_drc(&self, path: &Path, refill: bool) -> Result<Vec<Violation>> {
+    /// KiCad's DRC on a board file. `is_compared` is for one that is set against
+    /// another: by itself KiCad names one error of each track, and which one
+    /// that is changes with the copper around it.
+    pub(crate) fn run_drc(
+        &self,
+        path: &Path,
+        zones: Zones,
+        is_compared: bool,
+    ) -> Result<Vec<Violation>> {
         let dir = ScratchDir::new("drc");
         let output = dir.join("drc.json");
         let mut args: Vec<String> = vec![
@@ -55,8 +71,14 @@ impl KiCad {
             "--units".into(),
             "mm".into(),
         ];
-        if refill {
+        if zones != Zones::AsFilled {
             args.push("--refill-zones".into());
+        }
+        if zones == Zones::RefillAndSave {
+            args.push("--save-board".into());
+        }
+        if is_compared {
+            args.push("--all-track-errors".into());
         }
         // Parity needs the schematic; a board on its own is still checked.
         if path.with_extension("kicad_sch").is_file() {
@@ -381,7 +403,7 @@ impl Fabrication for KiCad {
     fn drc(&self, board: &Path) -> Result<Vec<Violation>> {
         let path = board_file(board);
         let before = inputs(&path);
-        let found = self.run_drc(&path, true)?;
+        let found = self.run_drc(&path, Zones::Refill, false)?;
         // A save during the run leaves it unclear which board was checked.
         if let Some(checked) = before.filter(|before| inputs(&path) == Some(*before)) {
             let mut known = remembered();
@@ -550,6 +572,37 @@ mod tests {
         ));
         assert!(!uses_aux_origin("(kicad_pcb (setup))"));
         assert!(!uses_aux_origin("not a board"));
+    }
+
+    #[test]
+    fn a_drc_that_is_compared_names_every_error_of_a_track() {
+        let dir = ScratchDir::new("compared");
+        std::fs::create_dir_all(dir.join("")).unwrap();
+        let calls = dir.join("calls.txt");
+        let bin = dir.join("kicad-cli");
+        write_program(
+            &bin,
+            &format!(
+                "#!/bin/sh\necho \"$@\" >> '{}'\nwhile [ \"$1\" != --output ]; do shift; done\n\
+                 printf '%s' '{}' > \"$2\"\n",
+                calls.display(),
+                r#"{"violations":[],"unconnected_items":[],"schematic_parity":[]}"#
+            ),
+        );
+        let kicad = KiCad {
+            cli: KiCadCli::at(bin),
+        };
+        let board = dir.join("radio.kicad_pcb");
+        std::fs::write(&board, "(kicad_pcb)").unwrap();
+        kicad.drc(&board).unwrap();
+        let copy = kicad.drc_of_copy(&board, "(kicad_pcb)", Zones::RefillAndSave);
+        copy.unwrap();
+        let calls = std::fs::read_to_string(&calls).unwrap();
+        let has_all: Vec<bool> = calls
+            .lines()
+            .map(|call| call.contains("--all-track-errors"))
+            .collect();
+        assert_eq!(has_all, [false, true]);
     }
 
     #[test]

@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use pcbcraft_domain::geometry::Point;
 use pcbcraft_domain::validate::{Report, Severity, Violation};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::scheduler::TestContext;
 use super::validator::{project_schema, Job, Line, ValidatorInterface};
-use crate::ports::Fabrication;
+use crate::ports::{Fabrication, Finding, TestStatus};
 
 pub struct ErcValidator;
 
@@ -94,29 +95,22 @@ pub(crate) fn report_line(file_name: &str, report: &Report) -> Line {
     if excluded > 0 {
         notes.push(format!("{excluded} excluded in KiCad"));
     }
-    let details = shown.iter().map(|item| violation_text(item)).collect();
-    let severities = shown
-        .iter()
-        .map(|item| match item.severity {
-            Severity::Error => crate::ports::TestStatus::Failed,
-            _ => crate::ports::TestStatus::Warning,
-        })
-        .collect();
+    let details = shown.iter().map(|item| finding(item)).collect();
     Line {
         name: file_name.to_string(),
         subtest: false,
         status: if report.has_error() {
-            crate::ports::TestStatus::Failed
+            TestStatus::Failed
         } else if shown.is_empty() {
-            crate::ports::TestStatus::Passed
+            TestStatus::Passed
         } else {
-            crate::ports::TestStatus::Warning
+            TestStatus::Warning
         },
         notes,
         details,
-        severities,
         cap: Some(DETAIL_CAP),
         assertions: 1 + report.violations.len(),
+        ..Line::default()
     }
 }
 
@@ -125,6 +119,20 @@ fn rank(severity: Severity) -> u8 {
         Severity::Error => 0,
         Severity::Warning => 1,
         Severity::Exclusion => 2,
+    }
+}
+
+/// A violation as a finding, at the first object that has a place.
+fn finding(item: &Violation) -> Finding {
+    let status = match item.severity {
+        Severity::Error => TestStatus::Failed,
+        _ => TestStatus::Warning,
+    };
+    let found = Finding::new(status, violation_text(item));
+    let mut places = item.items.iter();
+    match places.find_map(|object| Some(Point::new(object.x_mm?, object.y_mm?))) {
+        Some(at) => found.at(at),
+        None => found,
     }
 }
 
@@ -178,7 +186,7 @@ mod tests {
             line.notes[0],
             "in all: 40 error items_not_allowed, 1 error unconnected_items"
         );
-        assert!(line.details[1].starts_with("error unconnected_items"));
+        assert!(line.details[1].text.starts_with("error unconnected_items"));
         assert_eq!(line.printed().last().unwrap(), "16 more");
         assert_eq!(line.details.len(), 41);
     }
@@ -191,12 +199,13 @@ mod tests {
             violation(Severity::Error, "unconnected_items"),
         ]);
         let line = report_line("drc", &report);
-        assert_eq!(line.status, crate::ports::TestStatus::Failed);
+        assert_eq!(line.status, TestStatus::Failed);
         assert_eq!(
-            line.details[0],
+            line.texts()[0],
             "error unconnected_items: Missing connection between items\n    Pad 1 of R1 on F.Cu at 10.00,20.50"
         );
-        assert!(line.details[1].starts_with("warning silk_overlap"));
+        assert_eq!(line.details[0].at, Some([10.0, 20.5]));
+        assert!(line.details[1].text.starts_with("warning silk_overlap"));
         assert_eq!(line.notes, ["1 excluded in KiCad"]);
     }
 }

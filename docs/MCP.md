@@ -26,7 +26,7 @@ A name that matches nothing (a net, a footprint reference, a layer, a test, a te
 
 `board_setup` is `pcbcraft board setup PROFILE`. `profile` is `jlcpcb`, `pcbway`, `custom`, or `show`. Any other value is refused. Pass `file` when the profile is `custom`.
 
-`board_net_classes_list`, `board_net_classes_add`, and `board_net_classes_remove` are `pcbcraft board net-classes list|add|remove`. Lengths are strings in millimetres, for example `"0.2"` or `"0.2mm"`. `pattern` is a list of net name patterns that `add` assigns to the class. `add` needs `replace: true` to change an existing class. `remove` needs `force: true` when net patterns or assignments still name the class.
+`board_net_classes_list`, `board_net_classes_add`, and `board_net_classes_remove` are `pcbcraft board net-classes list|add|remove`. Lengths are strings in millimetres, for example `"0.2"` or `"0.2mm"`. `pattern` is a list of net name patterns that `add` assigns to the class. The answer says how many nets each one catches, and warns about nets it may not be meant for. `list` names the nets that more than one class claims. `add` needs `replace: true` to change an existing class. `remove` needs `force: true` when net patterns or assignments still name the class.
 
 `parts_search` is `pcbcraft parts search`. The CLI reads a JSON attribute object from stdin or from the `params` file. The tool takes that object as `attributes`. `param` is the list of `key=value` entries, the same as repeating `-p`.
 
@@ -48,11 +48,11 @@ A name that matches nothing (a net, a footprint reference, a layer, a test, a te
 
 `script_api` documents what a script can use. Without `object` it returns the index. With `object` it returns that page and its signatures: an allowlist name such as `Image` or `tools`, or a tool name such as `export_2d`. It also returns the pages of the user guide, such as `geometry`, `kicad`, or `scripting`, and takes a link as the pages have it. `format: "json"` returns the allowlist as data. The pages are [docs/user-guide/scripting-api](user-guide/scripting-api/README.md).
 
-`tests_run` and `tests_single_run` take `save_baseline` and `baseline`, a file relative to `cwd`: save the findings before an edit, then run with `baseline` after it to get only the new ones. See [Tests](user-guide/tests.md#what-did-my-edit-break).
+`tests_run` and `tests_single_run` take `save_baseline` and `baseline`, a file relative to `cwd`: save the findings before an edit, then run with `baseline` after it to get only the new ones. See [Tests](user-guide/tests.md#what-did-my-edit-break). Both take `format`: `json` returns every finding as data, with its net, part, place, value, and limit where the test knows them. The default `human` cuts long lists. See [The findings as data](user-guide/tests.md#the-findings-as-data).
 
 `output: "inline"` returns a file in the response instead of writing it: a PNG from `export_2d` or `geometry_dump` comes back as an image you can see, and a CSV or JSON file as text. `./inline` is a file named inline.
 
-A picture comes with a line that says which millimetres it shows. `labels: true` names the parts on it, `grid: 1` draws numbered millimetre lines, and `highlight: ["/USB_P"]` picks out nets.
+A picture comes with a line that says which millimetres it shows. `labels: true` names the parts on it, `grid: 1` draws numbered millimetre lines, `highlight: ["/USB_P"]` picks out nets, and `width: 1000` makes a picture that is 1000 pixels wide.
 
 `export_2d` and `geometry_dump` with `format: "png"` take `mark`, a list of marks drawn on the picture in board millimetres, such as `{"kind": "arrow", "from": [10, 20], "to": [15, 20], "color": "cyan"}`. `script_api` with `object: "Mark"` documents them. `geometry_dump` takes `net`, a list of nets to keep; a net or layer the board does not have is an error. `net_dump` takes `format: "json"` for the pins, the joins, and `unjoined`, the pins no track or via reaches. `output: "inline"` on a PDF or zip is an error: pass a path.
 

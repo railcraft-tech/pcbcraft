@@ -51,7 +51,12 @@ pub trait OpenBoard {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Edit {
-    Add(Copper),
+    Add {
+        copper: Copper,
+        /// A via that keeps its net whatever it touches. KiCad calls it a free
+        /// via, and makes those that a person places apart from tracks so.
+        free: bool,
+    },
     /// Delete the item with this id.
     Delete(String),
     Move(Motion),
@@ -62,7 +67,7 @@ pub enum Edit {
 impl Edit {
     pub fn id(&self) -> &str {
         match self {
-            Self::Add(copper) => &copper.id,
+            Self::Add { copper, .. } => &copper.id,
             Self::Delete(id) => id,
             Self::Move(motion) => &motion.id,
             Self::Restore(original) => &original.id,

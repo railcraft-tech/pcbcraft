@@ -3,11 +3,11 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 
 use super::scheduler::TestContext;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Line {
     pub name: String,
     pub subtest: bool,
@@ -15,12 +15,13 @@ pub struct Line {
     /// Printed above the findings, such as the limit they are measured against.
     pub notes: Vec<String>,
     /// Every finding, worst first. Printing keeps the first `cap`; a baseline
-    /// compares them all, so nothing is left out here.
-    pub details: Vec<String>,
-    /// The status of each finding. Empty when they all have the line's status.
-    pub severities: Vec<TestStatus>,
+    /// compares them all and the data of a run lists them all, so nothing is
+    /// left out here.
+    pub details: Vec<Finding>,
     /// Findings printed; the rest are counted. `None` prints all of them.
     pub cap: Option<usize>,
+    /// Print which findings of a failed line only warn.
+    pub marks_warnings: bool,
     pub assertions: usize,
 }
 
@@ -32,12 +33,15 @@ impl Default for Line {
             status: TestStatus::Passed,
             notes: Vec::new(),
             details: Vec::new(),
-            severities: Vec::new(),
             cap: None,
+            marks_warnings: false,
             assertions: 1,
         }
     }
 }
+
+/// Stands before a warning on a line that fails.
+pub(super) const WARNING_MARK: &str = "warning: ";
 
 /// The more severe of two statuses: Failed beats Warning beats Passed.
 /// Skipped only survives when both sides are skipped.
@@ -51,16 +55,18 @@ pub fn worse(left: TestStatus, right: TestStatus) -> TestStatus {
 }
 
 impl Line {
-    /// The status of the finding at `index` in `details`.
-    pub fn severity(&self, index: usize) -> TestStatus {
-        self.severities.get(index).copied().unwrap_or(self.status)
-    }
-
     /// What is printed: the notes, the findings up to the cap, and a count of the rest.
     pub fn printed(&self) -> Vec<String> {
         let mut lines = self.notes.clone();
         let cap = self.cap.unwrap_or(usize::MAX);
-        lines.extend(self.details.iter().take(cap).cloned());
+        let marks = self.marks_warnings && self.status == TestStatus::Failed;
+        lines.extend(self.details.iter().take(cap).map(|finding| {
+            if marks && finding.status == Some(TestStatus::Warning) {
+                format!("{WARNING_MARK}{}", finding.text)
+            } else {
+                finding.text.clone()
+            }
+        }));
         if self.details.len() > cap {
             lines.push(format!("{} more", self.details.len() - cap));
         }
@@ -73,44 +79,40 @@ impl Line {
             name: name.into(),
             subtest: true,
             status: TestStatus::Passed,
-            details,
+            details: details.into_iter().map(Finding::from).collect(),
             assertions: 1,
             ..Line::default()
         }
     }
 
-    /// A subtest built from `(status, text)` findings: the status is the worst
-    /// finding, and at most `cap` detail lines are kept, failures first,
-    /// followed by "N more" when some were dropped. When the line fails, the
-    /// kept warnings say so, so a reader can tell which lines failed it.
-    pub fn from_findings(name: &str, mut findings: Vec<(TestStatus, String)>, cap: usize) -> Self {
+    /// A subtest built from its findings: the status is the worst one, and at
+    /// most `cap` of them are printed, failures first, followed by "N more"
+    /// when some were left out. When the line fails, the printed warnings say
+    /// so, so a reader can tell which lines failed it.
+    pub fn from_findings(name: &str, mut findings: Vec<Finding>, cap: usize) -> Self {
+        let rank = |finding: &Finding| finding.status.unwrap_or(TestStatus::Passed);
         let status = findings
             .iter()
-            .fold(TestStatus::Passed, |acc, (status, _)| worse(acc, *status));
-        let assertions = 1 + findings.len();
-        findings.sort_by_key(|(status, _)| severity_rank(*status));
-        let failed = status == TestStatus::Failed;
-        let severities = findings.iter().map(|(status, _)| *status).collect();
-        let details = findings
-            .into_iter()
-            .map(|(status, text)| {
-                if failed && status == TestStatus::Warning {
-                    format!("warning: {text}")
-                } else {
-                    text
-                }
-            })
-            .collect();
+            .fold(TestStatus::Passed, |acc, finding| worse(acc, rank(finding)));
+        findings.sort_by_key(|finding| severity_rank(rank(finding)));
         Self {
             name: name.into(),
             subtest: true,
             status,
-            details,
-            severities,
+            assertions: 1 + findings.len(),
+            details: findings,
             cap: Some(cap),
-            assertions,
+            marks_warnings: true,
             ..Line::default()
         }
+    }
+
+    #[cfg(test)]
+    pub fn texts(&self) -> Vec<&str> {
+        self.details
+            .iter()
+            .map(|finding| finding.text.as_str())
+            .collect()
     }
 }
 
@@ -237,10 +239,13 @@ mod tests {
 
     #[test]
     fn a_failure_is_kept_when_warnings_fill_the_cap() {
-        let mut findings: Vec<(TestStatus, String)> = (0..5)
-            .map(|index| (TestStatus::Warning, format!("via {index} far from ground")))
+        let mut findings: Vec<Finding> = (0..5)
+            .map(|index| Finding::new(TestStatus::Warning, format!("via {index} far from ground")))
             .collect();
-        findings.push((TestStatus::Failed, "clock via far from ground".into()));
+        findings.push(Finding::new(
+            TestStatus::Failed,
+            "clock via far from ground",
+        ));
         let line = Line::from_findings("return-path", findings, 3);
         assert_eq!(line.status, TestStatus::Failed);
         let printed = line.printed();
@@ -248,6 +253,7 @@ mod tests {
         assert_eq!(printed[1], "warning: via 0 far from ground");
         assert_eq!(printed.last().unwrap(), "3 more");
         assert_eq!(line.details.len(), 6);
-        assert_eq!(line.severity(1), TestStatus::Warning);
+        assert_eq!(line.details[1].status, Some(TestStatus::Warning));
+        assert_eq!(line.details[1].text, "via 0 far from ground");
     }
 }

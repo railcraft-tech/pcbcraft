@@ -1,0 +1,151 @@
+//! What is in the way but can be moved: tracks and vias. Unlike walls they
+//! come and go while the search works.
+
+use pcbcraft_domain::geometry::Shape;
+
+use super::super::draft::Draft;
+use super::copper::Scene;
+use super::field::once;
+
+/// For each cell how many things close it, and whose they are. The count is in
+/// the lowest bits. Above it is the sum of a mark for each net, so that a net
+/// can tell whether all of them are its own.
+#[derive(Clone)]
+pub(super) struct Traffic {
+    /// For each pen and layer.
+    tracks: Vec<Vec<Vec<u32>>>,
+    /// For each drill.
+    vias: Vec<Vec<u32>>,
+}
+
+const COUNT_BITS: u32 = 10;
+
+/// What one thing of a net adds to a cell. The number is mixed well, so that
+/// the marks of two nets do not add up to twice that of a third.
+fn mark(net: u32) -> u32 {
+    let mixed = net.wrapping_mul(0x9E37_79B1);
+    let mixed = (mixed ^ mixed >> 15).wrapping_mul(0x85EB_CA6B);
+    (mixed ^ mixed >> 13) << COUNT_BITS | 1
+}
+
+fn is_busy(cell: u32, net: u32) -> bool {
+    let count = cell & ((1 << COUNT_BITS) - 1);
+    cell != count.wrapping_mul(mark(net))
+}
+
+impl Traffic {
+    pub fn new(scene: &Scene) -> Self {
+        let cells = scene.grid().len();
+        let layers = scene.field.layers.len();
+        Self {
+            tracks: vec![vec![vec![0; cells]; layers]; scene.kit.pens.len()],
+            vias: vec![vec![0; cells]; scene.kit.drills.len()],
+        }
+    }
+
+    /// Add the shapes of tracks and vias, or take them away.
+    pub fn count(&mut self, scene: &Scene, draft: &Draft, shapes: &[Shape], there: bool) {
+        let (grid, rules, nets) = (scene.grid(), &draft.rules, &scene.nets);
+        let stamp = |cells: &mut [u32], owner: Option<u32>| {
+            let own = mark(owner.unwrap_or_default());
+            for cell in cells {
+                *cell = if there {
+                    cell.wrapping_add(own)
+                } else {
+                    cell.wrapping_sub(own)
+                };
+            }
+        };
+        for (pen, on_layers) in scene.kit.pens.iter().zip(&mut self.tracks) {
+            for (layer, cells) in scene.field.layers.iter().zip(on_layers) {
+                for shape in shapes {
+                    // A cell comes more than once from one shape, always in
+                    // the same way, so that it is taken away again.
+                    if let Some(away) = pen.away(shape, layer, nets, grid.step) {
+                        away.close(grid, &shape.occupied, &mut |span| {
+                            stamp(&mut cells[span], away.owner);
+                        });
+                    }
+                }
+            }
+        }
+        for (drill, cells) in scene.kit.drills.iter().zip(&mut self.vias) {
+            for shape in once(shapes.iter()) {
+                for away in drill.away(shape, rules, nets) {
+                    away.close(grid, &shape.occupied, &mut |span| {
+                        stamp(&mut cells[span], away.owner);
+                    });
+                }
+            }
+        }
+    }
+
+    /// Whether something of another net is in the way of a pen.
+    pub fn on(&self, pen: usize, layer: usize, cell: usize, net: u32) -> bool {
+        is_busy(self.tracks[pen][layer][cell], net)
+    }
+
+    pub fn at_via(&self, drill: usize, cell: usize, net: u32) -> bool {
+        is_busy(self.vias[drill][cell], net)
+    }
+}
+
+/// Where nets wanted the same place, and how often. A way through there costs
+/// more each time, until one of them goes elsewhere.
+#[derive(Clone)]
+pub(super) struct Quarrels {
+    /// For each layer.
+    cells: Vec<Vec<u16>>,
+}
+
+/// A layer and a cell.
+pub(super) type Place = (usize, usize);
+
+impl Quarrels {
+    pub fn new(scene: &Scene) -> Self {
+        let cells = scene.grid().len();
+        Self {
+            cells: vec![vec![0; cells]; scene.field.layers.len()],
+        }
+    }
+
+    pub fn note(&mut self, (layer, cell): Place) {
+        self.cells[layer][cell] += 1;
+    }
+
+    pub fn forget(&mut self, (layer, cell): Place) {
+        self.cells[layer][cell] -= 1;
+    }
+
+    pub fn at(&self, layer: usize, cell: usize) -> u32 {
+        u32::from(self.cells[layer][cell])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cell_is_busy_for_all_but_the_only_owner() {
+        let mut cell = 0u32;
+        assert!(!is_busy(cell, 7));
+        for _ in 0..3 {
+            cell = cell.wrapping_add(mark(7));
+        }
+        assert!(!is_busy(cell, 7) && is_busy(cell, 8));
+        cell = cell.wrapping_add(mark(8));
+        assert!(is_busy(cell, 7) && is_busy(cell, 8) && is_busy(cell, 9));
+        for net in [7, 7, 7] {
+            cell = cell.wrapping_sub(mark(net));
+        }
+        assert!(is_busy(cell, 7) && !is_busy(cell, 8));
+        assert_eq!(cell.wrapping_sub(mark(8)), 0);
+        // Nor is it free for a net with a number in between.
+        for (one, other) in (2..60).flat_map(|one| (2..60).map(move |other| (one, other))) {
+            let cell = mark(one).wrapping_add(mark(other));
+            let free = (2..60).filter(|net| !is_busy(cell, *net)).count();
+            assert_eq!(free, usize::from(one == other), "{one} {other}");
+        }
+    }
+}

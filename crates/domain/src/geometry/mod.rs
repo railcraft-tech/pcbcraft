@@ -6,15 +6,25 @@ mod corners;
 mod draft;
 mod facts;
 mod frame;
+mod islands;
+pub mod maze;
 mod offset;
+mod pour;
+mod raster;
 pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
 pub use corners::{track_paths, TrackAngle};
 pub use draft::{footprint_motion, joined_copper, map_outline, opposite_layer, Change, Placement};
 pub use facts::{BoardFacts, Dielectric, EmptyZone};
+pub use islands::{Closed, Each, Islands};
 use offset::offset_path;
+pub use offset::outline_area;
+pub use pour::{Forbids, IslandRule, PadLink, Pour, Relief};
+pub use raster::Grid;
 mod routing;
 mod separation;
+mod snag;
 mod unroute;
+pub mod ways;
 use separation::{curves, path_box};
 
 pub use frame::{
@@ -27,9 +37,11 @@ pub use routing::{
     TrackPiece, ViaAt, JOIN_MM,
 };
 pub use separation::{
-    boundary_gap, boundary_segments, filled_separation, overlap_depth, segment_distance, Separation,
+    boundary_gap, boundary_segments, closest_on_segment, filled_separation, overlap_depth,
+    segment_distance, Separation,
 };
-pub use unroute::{CopperItem, Hold, Pick, Picked};
+pub use snag::Snag;
+pub use unroute::{CopperItem, Hold, Locks, Pick, Picked};
 
 use thiserror::Error;
 
@@ -147,6 +159,8 @@ pub enum ClearanceClass {
     Hole,
     /// Closed board outline. The clearance is an inset, not an outward halo.
     Edge,
+    /// A rule area. It has no clearance around it.
+    Keepout(Forbids),
     None,
 }
 
@@ -156,6 +170,9 @@ pub struct Shape {
     pub layer: String,
     pub reference: Option<String>,
     pub pad: Option<String>,
+    /// Which of the pads with this reference and number it is, from 0. Several
+    /// parts can have the same reference.
+    pub pad_nth: u16,
     pub net: Option<String>,
     pub width: Option<f64>,
     pub blocks: bool,
@@ -168,6 +185,11 @@ pub struct Shape {
     pub pad_form: Option<PadForm>,
     /// Silk text height. Stroke graphics leave this empty.
     pub text_height_mm: Option<f64>,
+    /// Of the copper of a pad: how pours of its net are tied to it.
+    pub relief: Option<Relief>,
+    /// Set on the pad or its footprint. It holds instead of the clearances of
+    /// the nets, and `clearance_mm` has it already.
+    pub own_clearance_mm: Option<f64>,
     /// Closed board outline: clearance is inset and blocks outside that inset.
     pub inset: bool,
     /// Filled by [`apply_clearance`] when `inset` is set.
@@ -177,6 +199,15 @@ pub struct Shape {
 }
 
 impl Shape {
+    /// How far copper of another net keeps away that asks for `clearance`.
+    pub fn gap_to(&self, clearance: f64) -> f64 {
+        if self.own_clearance_mm.is_some() {
+            self.clearance_mm
+        } else {
+            clearance.max(self.clearance_mm)
+        }
+    }
+
     /// The same object with other outlines. The outlines it has are not
     /// copied first; those of a pour are most of its size.
     pub fn with_outlines(&self, occupied: Outline, clearance: Outline) -> Self {
@@ -194,6 +225,9 @@ impl Shape {
             drill_length_mm: self.drill_length_mm,
             pad_form: self.pad_form,
             text_height_mm: self.text_height_mm,
+            relief: self.relief,
+            own_clearance_mm: self.own_clearance_mm,
+            pad_nth: self.pad_nth,
             inset: self.inset,
             inward: self.inward,
             occupied,
@@ -216,6 +250,8 @@ pub struct FootprintName {
     /// Mounted on the back face.
     pub back: bool,
     pub locked: bool,
+    /// What keeps KiCad's API from moving it.
+    pub snags: Vec<Snag>,
 }
 
 impl FootprintName {
@@ -229,6 +265,7 @@ impl FootprintName {
             rotation: 0.0,
             back: false,
             locked: false,
+            snags: Vec::new(),
         }
     }
 
@@ -250,6 +287,8 @@ pub struct BoardGeometry {
     pub footprints: Vec<FootprintName>,
     /// The tracks and vias of the file, by the ids it gives them.
     pub copper: Vec<CopperItem>,
+    /// The copper zones of the file.
+    pub pours: Vec<Pour>,
     /// Filled on first use by [`BoardGeometry::shape_windows`]. Leave it at
     /// `Default::default()`; [`apply_clearance`] clears it.
     pub windows: WindowCache,
@@ -745,6 +784,34 @@ pub fn ray_hits(outline: &Outline, origin: Point, direction: Point) -> Vec<f64> 
     }
 }
 
+/// The ends of the middle line of a straight track, or of anything else that
+/// [`stadium`] made.
+pub fn middle_line(outline: &Outline) -> Option<(Point, Point)> {
+    match outline {
+        Outline::Circle { center, .. } => Some((*center, *center)),
+        Outline::Path(path) => stadium_axis(path).map(|(from, to, _)| (from, to)),
+    }
+}
+
+/// The middle line and the radius of an outline that [`stadium`] made.
+pub fn stadium_axis(path: &PathOutline) -> Option<(Point, Point, f64)> {
+    let [Curve::Line { to: a }, Curve::Arc { to: b, mid: tip }, Curve::Line { to: c }, Curve::Arc { to: d, mid: tail }] =
+        path.segments[..]
+    else {
+        return None;
+    };
+    let middle = |a: Point, b: Point| scale(add(a, b), 0.5);
+    let (from, to) = (middle(c, d), middle(a, b));
+    let radius = distance(a, b) / 2.0;
+    let along = norm(sub(to, from));
+    let same = |one: Point, other: Point| distance(one, other) < 1e-6;
+    (same(d, path.start)
+        && same(tip, add(to, scale(along, radius)))
+        && same(tail, sub(from, scale(along, radius)))
+        && same(sub(a, b), sub(d, c)))
+    .then_some((from, to, radius))
+}
+
 pub fn stadium(start: Point, end: Point, width: f64) -> Outline {
     let radius = width / 2.0;
     if distance(start, end) < EPS {
@@ -1106,52 +1173,46 @@ fn point_in_path(path: &PathOutline, point: Point) -> bool {
     if on_path(path, point, 1e-6) {
         return true;
     }
-    // Ray towards +X. A vertex on the ray counts as "not above", for lines and
-    // arcs alike, so a joint is never counted twice.
-    let mut crossings = 0;
-    let mut cursor = path.start;
-    for curve in &path.segments {
-        match curve {
-            Curve::Line { to } => {
-                if segment_crosses_ray(cursor, *to, point) {
-                    crossings += 1;
-                }
-                cursor = *to;
-            }
-            Curve::Arc { to, mid } => {
-                if let Some((center, radius)) = circle_through(cursor, *mid, *to) {
-                    let direction = signed_sweep(cursor, *mid, *to, center).signum();
-                    // A point a hair inside the arc, next to the endpoint at `from`.
-                    let nudged = |from: Point, towards: f64| {
-                        let angle = 1e-3 * direction * towards;
-                        let (sin, cos) = angle.sin_cos();
-                        let (dx, dy) = (from.x - center.x, from.y - center.y);
-                        center.y + dx * sin + dy * cos
-                    };
-                    let above = |y: f64| y > point.y + 1e-9;
-                    for hit in ray_circle(point, Point::new(1.0, 0.0), center, radius) {
-                        let at = add(point, Point::new(hit, 0.0));
-                        if !on_arc(cursor, *mid, *to, center, at) {
-                            continue;
-                        }
-                        if distance(at, cursor) < 1e-7 {
-                            if above(nudged(cursor, 1.0)) {
-                                crossings += 1;
-                            }
-                        } else if distance(at, *to) < 1e-7 {
-                            if above(nudged(*to, -1.0)) {
-                                crossings += 1;
-                            }
-                        } else {
-                            crossings += 1;
-                        }
-                    }
-                }
-                cursor = *to;
+    // The parity of the edges that a ray towards +X crosses. An arc is its
+    // chord and the area between the two, which turns inside and outside
+    // around. Both ask `is_left`, so rounding cannot count a corner twice.
+    let mut inside = false;
+    let mut start = path.start;
+    // Rounding can leave a hair between the last point and the first.
+    let closing = Curve::Line { to: path.start };
+    for curve in path.segments.iter().chain([&closing]) {
+        let (Curve::Line { to } | Curve::Arc { to, .. }) = *curve;
+        let left = is_left(start, to, point);
+        if (start.y > point.y) != (to.y > point.y) && left == (to.y > start.y) {
+            inside = !inside;
+        }
+        if let Curve::Arc { mid, .. } = *curve {
+            let bulges_left = cross(sub(mid, start), sub(to, start)) < 0.0;
+            if left == bulges_left
+                && circle_through(start, mid, to)
+                    .is_some_and(|(center, radius)| distance(point, center) < radius)
+            {
+                inside = !inside;
             }
         }
+        start = to;
     }
-    crossings % 2 == 1
+    inside
+}
+
+/// Whether `point` is to the left of the way from `start` to `end`. On the
+/// line it counts as a hair above and beside it, as in [`point_in_path`],
+/// where a corner at the height of the point is not above it.
+fn is_left(start: Point, end: Point, point: Point) -> bool {
+    let way = sub(end, start);
+    let side = cross(way, sub(point, start));
+    if side != 0.0 {
+        side > 0.0
+    } else if way.x != 0.0 {
+        way.x > 0.0
+    } else {
+        way.y < 0.0
+    }
 }
 
 /// A box that holds the edge from `start`. An arc counts with its whole circle,
@@ -1211,15 +1272,6 @@ fn distance_to_curve(start: Point, curve: &Curve, point: Point) -> f64 {
             }
         }
     }
-}
-
-fn segment_crosses_ray(start: Point, end: Point, origin: Point) -> bool {
-    let above = |y: f64| y > origin.y + 1e-9;
-    if above(start.y) == above(end.y) {
-        return false;
-    }
-    let x = start.x + (origin.y - start.y) * (end.x - start.x) / (end.y - start.y);
-    x > origin.x
 }
 
 /// Distance from `point` to the nearest point of the segment `start`–`end`.
@@ -1620,6 +1672,9 @@ mod tests {
             drill_length_mm: None,
             pad_form: None,
             text_height_mm: None,
+            relief: None,
+            own_clearance_mm: None,
+            pad_nth: 0,
             inset: false,
             inward: false,
             occupied: Outline::Circle {
@@ -1679,12 +1734,16 @@ mod tests {
                 drill_length_mm: None,
                 pad_form: None,
                 text_height_mm: None,
+                relief: None,
+                own_clearance_mm: None,
+                pad_nth: 0,
                 inset: false,
                 inward: false,
                 occupied: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
                 clearance: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
             }],
             copper: Vec::new(),
+            pours: Vec::new(),
             windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());
@@ -1719,12 +1778,16 @@ mod tests {
                 drill_length_mm: None,
                 pad_form: None,
                 text_height_mm: None,
+                relief: None,
+                own_clearance_mm: None,
+                pad_nth: 0,
                 inset: false,
                 inward: false,
                 occupied: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
                 clearance: stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), 0.25),
             }],
             copper: Vec::new(),
+            pours: Vec::new(),
             windows: Default::default(),
         };
         let unfilled = board.clone();
@@ -1773,6 +1836,9 @@ mod tests {
                 drill_length_mm: None,
                 pad_form: None,
                 text_height_mm: None,
+                relief: None,
+                own_clearance_mm: None,
+                pad_nth: 0,
                 inset: false,
                 inward: false,
                 occupied: polygon(&[
@@ -1789,6 +1855,7 @@ mod tests {
                 ]),
             }],
             copper: Vec::new(),
+            pours: Vec::new(),
             windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());
@@ -1898,5 +1965,96 @@ mod tests {
             }
         }
         assert!(inside > 500 && outside > 500, "{inside} {outside}");
+    }
+
+    /// The file rounds the numbers of a pad, so a corner, where an edge meets
+    /// an arc, is a hair above or below the round number that a track has. A
+    /// point there is on the same side as its neighbours.
+    #[test]
+    fn a_point_at_the_height_of_a_corner_is_on_the_side_of_its_neighbours() {
+        let mut checked = 0;
+        for turn in 0..48 {
+            let turn = f64::from(turn) * 7.5;
+            let middle = Point::new(101.125, 103.55);
+            let pad = round_rect(middle, 1.15, 1.8, 0.25, turn);
+            let Outline::Path(path) = &pad else {
+                panic!("a path");
+            };
+            let flat = polygon(&sample_path(path, 1e-4, None));
+            let Outline::Path(flat) = &flat else {
+                panic!("a path");
+            };
+            let hairs = [0.0, 1e-12, -1e-12, 3.5e-7, -3.5e-7];
+            for (step, (corner, _)) in (-80..=80)
+                .flat_map(|step| separation::curves(path).map(move |corner| (step, corner)))
+            {
+                for hair in hairs {
+                    let point = Point::new(middle.x + f64::from(step) * 0.025, corner.y + hair);
+                    if on_path(path, point, 1e-3) {
+                        continue;
+                    }
+                    let near = [-1e-5, 1e-5].map(|off| Point::new(point.x, point.y + off));
+                    let expected = near.map(|near| winds_around(flat, near));
+                    assert_eq!(expected[0], expected[1], "{turn} {point:?}");
+                    assert_eq!(contains(&pad, point), expected[0], "{turn} {point:?}");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 50_000, "{checked}");
+    }
+
+    /// The same question answered in another way: how often the corners go
+    /// around the point.
+    fn winds_around(path: &PathOutline, point: Point) -> bool {
+        let turned = separation::curves(path).map(|(start, curve)| {
+            let (Curve::Line { to } | Curve::Arc { to, .. }) = curve;
+            let (from, to) = (sub(start, point), sub(*to, point));
+            cross(from, to).atan2(dot(from, to))
+        });
+        turned.sum::<f64>().abs() > std::f64::consts::PI
+    }
+
+    #[test]
+    fn arcs_of_every_size_bulge_to_their_own_side() {
+        for (sweep, way) in [30.0_f64, 90.0, 179.0, 181.0, 270.0, 350.0]
+            .into_iter()
+            .flat_map(|sweep| [(sweep, 1.0), (sweep, -1.0)])
+        {
+            let on = |radius: f64, part: f64| {
+                let angle = (20.0 + way * sweep * part).to_radians();
+                Point::new(5.0 + radius * angle.cos(), 7.0 + radius * angle.sin())
+            };
+            let slice = Outline::Path(PathOutline {
+                start: on(2.0, 0.0),
+                segments: vec![
+                    Curve::Arc {
+                        mid: on(2.0, 0.5),
+                        to: on(2.0, 1.0),
+                    },
+                    Curve::Line {
+                        to: Point::new(5.0, 7.0),
+                    },
+                    Curve::Line { to: on(2.0, 0.0) },
+                ],
+            });
+            for part in [0.02, 0.3, 0.5, 0.8, 0.98] {
+                assert!(contains(&slice, on(1.99, part)), "{sweep} {way} {part}");
+                assert!(contains(&slice, on(0.5, part)), "{sweep} {way} {part}");
+                assert!(!contains(&slice, on(2.01, part)), "{sweep} {way} {part}");
+            }
+            // The end of an outline can miss its beginning by a rounding.
+            let Outline::Path(mut open) = slice.clone() else {
+                panic!("a path");
+            };
+            open.start.y += 3e-14;
+            let level = Point::new(5.2, open.start.y - 1e-14);
+            assert_eq!(
+                contains(&Outline::Path(open), level),
+                contains(&slice, level)
+            );
+            let beside = 1.0 + (360.0 - sweep) / sweep / 2.0;
+            assert!(!contains(&slice, on(1.0, beside)), "{sweep} {way}");
+        }
     }
 }

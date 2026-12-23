@@ -17,9 +17,27 @@ If a class with that name already exists, `add` exits with code 1. Pass `--repla
 
 `--pattern` assigns nets to the class. Each pattern becomes one `netclass_patterns` entry. In a pattern, `*` matches any run of characters and `?` matches one character. Repeat the flag to add more patterns. A pattern the class already has is skipped, and `--replace` adds new patterns while keeping the old ones. If the project has no `netclass_patterns` list, it is created.
 
+KiCad matches a pattern as a wildcard and as a regular expression, against the whole net name with its sheet path. That can catch far more than meant, so `add` reads the board and says what each pattern of the command catches:
+
+```text
+added pattern *GPIO* -> GPIO
+*GPIO* catches 28 nets: /GPIO7; /GPIO8; /Motor, GPIO header/SHUNT; /Motor, GPIO header/VREF; unconnected-(U3-GPIO12-Pad11); and 23 more
+warning: *GPIO* matches 10 nets only through the sheet path, not the net's own name: /Motor, GPIO header/SHUNT; /Motor, GPIO header/VREF; and 8 more
+warning: *GPIO* matches 16 unconnected pins: unconnected-(U3-GPIO12-Pad11); and 15 more
+warning: another class wins for 1 net of *GPIO*: /GPIO7 (Fast)
+```
+
+A pattern that spells out a path, such as `/Motor*/*`, means the sheet and gets no warning for it. A pattern that catches no net is a warning too. Without a board file there are no nets to look at, and these lines are left out.
+
 ## list
 
-`list` prints one line per class, followed by the nets its patterns and assignments name. `--format json` prints `classes` and `references`.
+`list` prints one line per class, followed by the nets its patterns and assignments name. Then it names the nets of the board that belong to more than one class, and the class that wins:
+
+```text
+Fast wins over GPIO for 2 nets: /GPIO7; /GPIO8
+```
+
+The winning class sets the lengths, and the next one fills in those it leaves out. `--format json` prints `classes`, `references`, and `overlaps`: each net with more than one class, as `net`, `wins`, and `classes` in order of priority. `overlaps` is missing when the project has no board file. Unconnected pins are left out.
 
 ## Which rules hold for a net
 

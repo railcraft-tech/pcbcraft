@@ -15,7 +15,8 @@ type SharedModule = Shared<rhai::Module>;
 
 use super::api::Registrar;
 use super::{
-    board, draft, helpers, schematic, schematic_draft, tools, values, Session, DEFAULT_TIMEOUT,
+    board, circuit, draft, helpers, schematic, schematic_draft, tools, values, Session,
+    DEFAULT_TIMEOUT,
 };
 
 /// Resource limits of one run.
@@ -119,5 +120,6 @@ pub fn build(
     draft::register(&mut registrar);
     schematic::register(&mut registrar, session);
     schematic_draft::register(&mut registrar);
+    circuit::register(&mut registrar, session);
     engine
 }

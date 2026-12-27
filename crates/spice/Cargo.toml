@@ -1,0 +1,12 @@
+[package]
+name = "pcbcraft-spice"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+description = "Runs ngspice"
+
+[dependencies]
+pcbcraft-application = { path = "../application" }
+pcbcraft-domain = { path = "../domain" }
+anyhow = "1"

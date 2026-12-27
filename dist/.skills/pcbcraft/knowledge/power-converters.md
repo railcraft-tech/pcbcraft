@@ -150,7 +150,7 @@ Output at lowest, nominal, and highest input, each at no, half, and full load. T
 - `switching-copper` measures the switch node (warns at 25 mm², fails at 100). `inductor-leakage` measures the distance to sensitive parts.
 - `Divider` with `expect` for VOUT, `VoltageRating` for the capacitors.
 - `net_dump` on the switch node and FB: length, vias.
-- Not measured: the area of the hot loop along the real copper, stability, saturation, ripple. Say so.
+- Not measured: the area of the hot loop along the real copper, stability of the control loop, saturation, ripple. Say so.
 
 ## Usual mistakes
 

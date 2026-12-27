@@ -117,7 +117,8 @@ Ground loops through two supplies or a USB cable cause hum. Cures, in order: one
 - [cap-loops](../scripts/cap-loops.rhai) with the chip lists for every pair of nets the way from pin to capacitor and back, and the vias at the capacitor. Goal: below 4 mm in all, two vias.
 - `net_dump` for the length of a sense line.
 - `Divider` and `TimeConstant` for filters and dividers.
-- Not measured: bias loss of capacitors, ferrite resonance, shared currents in the plane.
+- A ferrite bead with its capacitors: a script can simulate the resonance, see the pcbcraft-scripting skill.
+- Not measured: bias loss of capacitors, shared currents in the plane.
 
 ## Usual mistakes
 

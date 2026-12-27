@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use pcbcraft_application::geometry::outline_from_json;
+use pcbcraft_domain::circuit::{read, Unit};
 use pcbcraft_domain::geometry::outline_window;
 use pcbcraft_domain::parts::parse_quantity;
 use rhai::{Array, Blob, Dynamic, Map, FLOAT};
@@ -80,9 +81,20 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
     });
 
     registrar.function("parse_value", |text: &str| -> Fallible<FLOAT> {
-        parse_quantity(text)
-            .map(|quantity| quantity.si)
-            .map_err(fail)
+        // The values of a catalog have no times and frequencies.
+        let others = [Unit::Second, Unit::Hertz];
+        let written = |unit: &Unit| {
+            text.trim_end()
+                .ends_with(['s', 'z'])
+                .then(|| read(text, *unit))
+        };
+        match parse_quantity(text) {
+            Ok(quantity) => Ok(quantity.si),
+            Err(err) => {
+                let mut read = others.iter().filter_map(written).filter_map(Result::ok);
+                read.next().ok_or_else(|| fail(err))
+            }
+        }
     });
 }
 

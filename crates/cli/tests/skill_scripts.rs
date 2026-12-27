@@ -1,4 +1,5 @@
-//! The scripts shipped with the pcbcraft skill, run on a board made for them.
+//! The scripts shipped with the pcbcraft skill, run on a board made for them, and
+//! those that simulate on a small schematic.
 //!
 //! The board is 60 × 40 mm with ground on the back. A slot 1 mm wide cuts that
 //! ground from the top edge down to y = 14.
@@ -58,6 +59,28 @@ impl Board {
         self.run(script, args)
             .unwrap_or_else(|err| panic!("{script}: {err}"))
     }
+}
+
+/// A schematic with C1 on +5V, C2 and C3 on +3V3, and an inductor L1 from +5V to
+/// the net SENSE.
+fn sheets(name: &str) -> Board {
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/small-schematic"
+    );
+    let dir = std::env::temp_dir().join(format!("pcbcraft-skill-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(fixture).unwrap() {
+        let entry = entry.unwrap();
+        let mut text = std::fs::read_to_string(entry.path()).unwrap();
+        if entry.file_name() == "mcu.kicad_sch" {
+            text = text
+                .replace("\"R1\"", "\"L1\"")
+                .replace("\"10k\"", "\"2.2uH\"");
+        }
+        std::fs::write(dir.join(entry.file_name()), text).unwrap();
+    }
+    Board { dir }
 }
 
 const NETS: [&str; 7] = ["", "GND", "SLOT", "WHOLE", "VIN", "SW", "RF"];
@@ -362,4 +385,87 @@ fn decoder_pins_reads_the_table_the_direction_and_a_swapped_output() {
     );
     let error = wrong.run("decoder-pins", &["ref=J1", "type=mtc21"]);
     assert!(error.unwrap_err().contains("type is one of"));
+}
+
+#[test]
+fn scripts_that_simulate_say_what_they_need() {
+    let sheets = sheets("needs");
+    for (script, args, wanted) in [
+        (
+            "hot-plug",
+            &["net=+3V3"][..],
+            "pass the net and the voltage",
+        ),
+        (
+            "hot-plug",
+            &["net=/MCU/SENSE", "volts=5"],
+            "no capacitor from /MCU/SENSE",
+        ),
+        (
+            "hot-plug",
+            &["net=+3V3", "volts=5", "real={\"C1\":{}}"],
+            "C1 is no capacitor from +3V3 to GND",
+        ),
+        ("inrush", &["volts=12"], "pass the net and the voltage"),
+        (
+            "filter-damping",
+            &["coil=L1"],
+            "pass coil, net, volts, and watts",
+        ),
+        (
+            "filter-damping",
+            &["coil=L1", "net=+3V3", "volts=5", "watts=1"],
+            "not on +3V3",
+        ),
+    ] {
+        let error = sheets.run(script, args).unwrap_err();
+        assert!(error.contains(wanted), "{script} {args:?}: {error}");
+    }
+}
+
+/// Run with `make test-spice`.
+#[test]
+#[ignore = "needs ngspice"]
+fn ngspice_scripts_answer() {
+    let sheets = sheets("ngspice");
+    let number = |value: &Value| value.as_f64().unwrap_or_else(|| panic!("{value}"));
+
+    let plug = sheets.json("hot-plug", &["net=+3V3", "volts=20"]);
+    let peak = |report: &Value, which: &str| number(&report[which]["peakVolts"]);
+    assert!((28.0..40.0).contains(&peak(&plug, "asBuilt")), "{plug}");
+    assert!((20.0..23.0).contains(&peak(&plug, "damped")), "{plug}");
+    assert_eq!(plug["assumed"]["C2"]["value"], 11e-6);
+    let real = "real={\"C2\":{\"value\":\"4uF\",\"esr\":\"5mΩ\"}}";
+    let less = sheets.json("hot-plug", &["net=+3V3", "volts=20", real]);
+    assert!(peak(&less, "asBuilt") > peak(&plug, "asBuilt"), "{less}");
+
+    let args = ["net=+3V3", "volts=12", "more=470uF"];
+    let contact = sheets.json("inrush", &args);
+    // 12 V at 0.1 Ω.
+    assert!(
+        (number(&contact["peakAmperes"]) - 120.0).abs() < 1.0,
+        "{contact}"
+    );
+    // C V² / 2 R.
+    assert!((number(&contact["i2t"]) - 0.354).abs() < 0.004, "{contact}");
+    let soft = sheets.json("inrush", &[&args[..], &["ramp=5ms"]].concat());
+    // C V / t, and half of C V².
+    assert!((number(&soft["peakAmperes"]) - 1.18).abs() < 0.02, "{soft}");
+    assert!(
+        (number(&soft["switchJoules"]) - 0.0354).abs() < 0.001,
+        "{soft}"
+    );
+
+    let args = ["coil=L1", "net=+5V", "volts=4.5", "watts=5"];
+    let ringing = sheets.json("filter-damping", &args);
+    assert_eq!(ringing["ok"], false, "{ringing}");
+    assert_eq!(ringing["filter"], serde_json::json!(["L1", "C1"]));
+    // Resonance of 2.2 uH and 5 uF.
+    assert!(
+        (number(&ringing["peakHz"]) / 47_987.0 - 1.0).abs() < 0.02,
+        "{ringing}"
+    );
+    let real = "real={\"C1\":{\"value\":\"47uF\",\"esr\":\"0.3Ω\"}}";
+    let damped = sheets.json("filter-damping", &[&args[..], &[real]].concat());
+    assert_eq!(damped["ok"], true, "{damped}");
 }

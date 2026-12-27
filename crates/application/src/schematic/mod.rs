@@ -17,11 +17,12 @@ mod report;
 mod steps;
 mod take;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod verify;
 
 pub use apply::{apply, resolve, status, Desk, Proposal};
 pub use draft::{Basis, Draft, Drawn};
 pub use libraries::Libraries;
 pub use picture::{Show, View};
+pub use read::PartOnNets;
 pub use steps::Step;

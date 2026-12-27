@@ -5,6 +5,7 @@
 
 mod api;
 mod board;
+mod circuit;
 mod convert;
 mod draft;
 mod engine;
@@ -165,6 +166,8 @@ pub struct Session {
     names: RefCell<BTreeSet<String>>,
     /// KiCad files the tools read, each state of a file once.
     files: RefCell<Vec<SavedFile>>,
+    /// What simulated circuits left out, as far as it is said already.
+    left_out: RefCell<BTreeSet<String>>,
 }
 
 impl Session {
@@ -182,6 +185,7 @@ impl Session {
             emitted: RefCell::new(Vec::new()),
             names: RefCell::new(BTreeSet::new()),
             files: RefCell::new(Vec::new()),
+            left_out: RefCell::new(BTreeSet::new()),
         }
     }
 
@@ -254,6 +258,20 @@ impl Session {
         for file in files {
             if !known.contains(&file) {
                 known.push(file);
+            }
+        }
+    }
+
+    /// Say what a simulated circuit leaves out. A loop over many circuits says
+    /// each thing once.
+    fn leaves_out(&self, gaps: Vec<String>) {
+        let mut known = self.left_out.borrow_mut();
+        for gap in gaps {
+            if known.is_empty() {
+                self.note("The simulation leaves out what the circuit does not say:");
+            }
+            if known.insert(gap.clone()) {
+                self.note(&format!("- {gap}"));
             }
         }
     }

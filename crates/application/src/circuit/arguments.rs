@@ -1,0 +1,277 @@
+//! What a script says of a part, as an element.
+
+use anyhow::{bail, ensure, Context, Result};
+use pcbcraft_domain::circuit::{read, read_written, Breakdown, Diode, Drive, Element, Unit};
+use pcbcraft_domain::names::unknown;
+use serde_json::{Map, Value};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartKind {
+    Resistor,
+    Capacitor,
+    Inductor,
+    Diode,
+    Voltage,
+    Current,
+    Load,
+}
+
+/// The keys that choose how a source goes over time.
+const FORMS: [&str; 4] = ["value", "step", "points", "pulse"];
+
+impl PartKind {
+    pub const ALL: [Self; 7] = [
+        Self::Resistor,
+        Self::Capacitor,
+        Self::Inductor,
+        Self::Diode,
+        Self::Voltage,
+        Self::Current,
+        Self::Load,
+    ];
+
+    /// Also the name of the function that adds one.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Resistor => "resistor",
+            Self::Capacitor => "capacitor",
+            Self::Inductor => "inductor",
+            Self::Diode => "diode",
+            Self::Voltage => "voltage",
+            Self::Current => "current",
+            Self::Load => "load",
+        }
+    }
+
+    fn keys(self) -> &'static [&'static str] {
+        match self {
+            Self::Resistor => &["value"],
+            Self::Capacitor => &["value", "esr", "esl", "start"],
+            Self::Inductor => &["value", "resistance", "start"],
+            Self::Diode => &[
+                "forward",
+                "at",
+                "breakdown",
+                "clamp",
+                "clamp_at",
+                "capacitance",
+            ],
+            Self::Voltage | Self::Current => &[
+                "value", "step", "points", "pulse", "at", "rise", "width", "period",
+            ],
+            Self::Load => &["power", "above"],
+        }
+    }
+
+    pub(super) fn has_plain_value(self) -> bool {
+        self.keys().contains(&"value")
+    }
+
+    pub(super) fn example(self) -> &'static str {
+        match self {
+            Self::Diode => "#{ forward: \"0.45V\", at: \"1A\" }",
+            Self::Load => "#{ power: \"6W\", above: \"8V\" }",
+            _ => "#{ value: 10 }",
+        }
+    }
+
+    /// Whether a source gets another form over time, to which the arguments of
+    /// the old one mean nothing.
+    pub(super) fn is_other_form(self, old: &Map<String, Value>, new: &Map<String, Value>) -> bool {
+        let is_new = |form: &&str| new.contains_key(*form) && !old.contains_key(*form);
+        matches!(self, Self::Voltage | Self::Current) && FORMS.iter().any(is_new)
+    }
+}
+
+/// The value in the field of a symbol.
+pub(super) fn written(kind: PartKind, text: &str) -> Result<f64> {
+    let unit = match kind {
+        PartKind::Capacitor => Unit::Farad,
+        PartKind::Inductor => Unit::Henry,
+        _ => Unit::Ohm,
+    };
+    Ok(read_written(text, unit)?)
+}
+
+pub(super) fn element(kind: PartKind, args: &Map<String, Value>) -> Result<Element> {
+    for key in args.keys() {
+        if !kind.keys().contains(&&**key) {
+            bail!("{}", unknown("key", key, kind.keys()));
+        }
+    }
+    let args = Args(args);
+    Ok(match kind {
+        PartKind::Resistor => Element::Resistor {
+            ohms: args.at_least_zero("value", Unit::Ohm)?.context(NO_VALUE)?,
+        },
+        PartKind::Capacitor => Element::Capacitor {
+            farads: args.above_zero("value", Unit::Farad)?.context(NO_VALUE)?,
+            esr: args.at_least_zero("esr", Unit::Ohm)?,
+            esl: args.at_least_zero("esl", Unit::Henry)?,
+            start: args.number("start", Unit::Volt)?,
+        },
+        PartKind::Inductor => Element::Inductor {
+            henries: args.above_zero("value", Unit::Henry)?.context(NO_VALUE)?,
+            resistance: args.at_least_zero("resistance", Unit::Ohm)?,
+            start: args.number("start", Unit::Ampere)?,
+        },
+        PartKind::Diode => Element::Diode(diode(&args)?),
+        PartKind::Voltage => Element::Voltage(drive(&args, Unit::Volt)?),
+        PartKind::Current => Element::Current(drive(&args, Unit::Ampere)?),
+        PartKind::Load => Element::Load {
+            watts: args
+                .above_zero("power", Unit::Watt)?
+                .context("a load needs power")?,
+            above: args.above_zero("above", Unit::Volt)?.context(
+                "a load needs above: the voltage below which it no longer takes its full power, \
+                 such as the undervoltage lockout of a converter",
+            )?,
+        },
+    })
+}
+
+const NO_VALUE: &str = "it needs a value";
+
+fn diode(args: &Args) -> Result<Diode> {
+    const FORWARD: &str = "a diode needs forward and at: the forward voltage, and at which current";
+    let volts = args.above_zero("breakdown", Unit::Volt)?;
+    let clamp = args.above_zero("clamp", Unit::Volt)?;
+    let clamp_at = args.above_zero("clamp_at", Unit::Ampere)?;
+    let ohms = match (volts, clamp, clamp_at) {
+        (_, None, None) => None,
+        (Some(volts), Some(clamp), Some(amperes)) => {
+            ensure!(clamp > volts, "clamp is a voltage above breakdown");
+            Some((clamp - volts) / amperes)
+        }
+        _ => bail!(
+            "breakdown, clamp, and clamp_at belong together: where the diode begins to conduct, \
+             and the voltage it has at the current clamp_at"
+        ),
+    };
+    Ok(Diode {
+        forward: args.above_zero("forward", Unit::Volt)?.context(FORWARD)?,
+        at: args.above_zero("at", Unit::Ampere)?.context(FORWARD)?,
+        breakdown: volts.map(|volts| Breakdown { volts, ohms }),
+        capacitance: args.above_zero("capacitance", Unit::Farad)?,
+    })
+}
+
+/// How long an edge takes when nobody says so: next to nothing.
+const EDGE: f64 = 10e-9;
+
+fn drive(args: &Args, unit: Unit) -> Result<Drive> {
+    let forms = FORMS.iter().filter(|form| args.0.contains_key(**form));
+    let form = match forms.collect::<Vec<_>>()[..] {
+        [form] => *form,
+        [] => bail!("a source needs one of {}", FORMS.join(", ")),
+        _ => bail!("a source has only one of {}", FORMS.join(", ")),
+    };
+    let allowed: &[&str] = match form {
+        "step" => &["at", "rise"],
+        "pulse" => &["at", "rise", "width", "period"],
+        _ => &[],
+    };
+    for key in args.0.keys().filter(|key| *key != form) {
+        ensure!(allowed.contains(&&**key), "{key} means nothing with {form}");
+    }
+    let at = args.at_least_zero("at", Unit::Second)?.unwrap_or(0.0);
+    let rise = args.above_zero("rise", Unit::Second)?;
+    Ok(match form {
+        "value" => Drive::Constant(args.number("value", unit)?.context(NO_VALUE)?),
+        "step" => {
+            let (from, to) = args.pair("step", unit)?;
+            let edge = at + rise.unwrap_or(EDGE);
+            let mut points = vec![(0.0, from), (edge, to)];
+            if at > 0.0 {
+                points.insert(1, (at, from));
+            }
+            Drive::Points(points)
+        }
+        "points" => Drive::Points(args.points("points", unit)?),
+        _ => {
+            let (low, high) = args.pair("pulse", unit)?;
+            let period = args.above_zero("period", Unit::Second)?;
+            let period = period.context("a pulse needs its period")?;
+            let width = args.above_zero("width", Unit::Second)?;
+            let width = width.unwrap_or(period / 2.0);
+            let rise = rise.unwrap_or(EDGE.min(period / 1000.0));
+            ensure!(
+                rise < width && width + rise < period,
+                "a pulse is longer than its rise, and both fit into the period"
+            );
+            Drive::Pulses {
+                low,
+                high,
+                at,
+                width,
+                period,
+                rise,
+            }
+        }
+    })
+}
+
+/// A number in the SI unit, or a text such as `10uF`.
+pub(super) fn amount(value: &Value, unit: Unit) -> Result<f64> {
+    match value {
+        Value::Number(number) => number.as_f64().context("too large a number"),
+        Value::String(text) => Ok(read(text, unit)?),
+        _ => bail!("a value is a number or a text such as \"10uF\""),
+    }
+}
+
+struct Args<'a>(&'a Map<String, Value>);
+
+impl Args<'_> {
+    fn number(&self, key: &str, unit: Unit) -> Result<Option<f64>> {
+        let value = self.0.get(key).filter(|value| !value.is_null());
+        value
+            .map(|value| amount(value, unit).with_context(|| key.to_string()))
+            .transpose()
+    }
+
+    fn at_least_zero(&self, key: &str, unit: Unit) -> Result<Option<f64>> {
+        let value = self.number(key, unit)?;
+        ensure!(value.is_none_or(|own| own >= 0.0), "{key} is below 0");
+        Ok(value)
+    }
+
+    fn above_zero(&self, key: &str, unit: Unit) -> Result<Option<f64>> {
+        let value = self.number(key, unit)?;
+        ensure!(value.is_none_or(|own| own > 0.0), "{key} has to be above 0");
+        Ok(value)
+    }
+
+    fn pair(&self, key: &str, unit: Unit) -> Result<(f64, f64)> {
+        let pair = self.0.get(key).and_then(Value::as_array);
+        let Some([from, to]) = pair.map(Vec::as_slice) else {
+            bail!("{key} is two values: from, and to");
+        };
+        let read = |value| amount(value, unit).with_context(|| key.to_string());
+        Ok((read(from)?, read(to)?))
+    }
+
+    fn points(&self, key: &str, unit: Unit) -> Result<Vec<(f64, f64)>> {
+        const SHAPE: &str = "points is a list of [time, value]";
+        let rows = self.0.get(key).and_then(Value::as_array).context(SHAPE)?;
+        let mut points: Vec<(f64, f64)> = Vec::new();
+        for row in rows {
+            let Some([time, value]) = row.as_array().map(Vec::as_slice) else {
+                bail!(SHAPE);
+            };
+            let time = amount(time, Unit::Second).context("the time of a point")?;
+            let value = amount(value, unit).context("the value of a point")?;
+            let before = points.last().map_or(-1.0, |(before, _)| *before);
+            ensure!(
+                time >= 0.0 && time > before,
+                "the times of points grow from 0 on"
+            );
+            points.push((time, value));
+        }
+        let (first, value) = *points.first().context(SHAPE)?;
+        if first > 0.0 {
+            points.insert(0, (0.0, value));
+        }
+        Ok(points)
+    }
+}

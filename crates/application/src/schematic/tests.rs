@@ -194,7 +194,7 @@ fn refused(draft: &mut Draft, step: Value) -> String {
 }
 
 /// A supply on a sheet of its own.
-pub(super) fn supply_sheet() -> Draft {
+pub(crate) fn supply_sheet() -> Draft {
     let mut draft = draft();
     let steps = [
         json!({"kind": "sheet", "name": "Power supply"}),

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use pcbcraft_application::ports::{SchematicFiles, SchematicTrial};
 use pcbcraft_application::schematic::{Basis, Show, View};
-use rhai::{Dynamic, Map};
+use rhai::{Array, Dynamic, Map};
 use serde_json::Value;
 
 use crate::commands::kicad::kicad_for;
@@ -15,6 +15,7 @@ use crate::commands::schematic as commands;
 
 use super::api::Registrar;
 use super::board::{dynamic, thrown};
+use super::circuit::Circuit;
 use super::schematic_draft::{Model, SchematicDraft};
 use super::values::Image;
 use super::{convert, Fallible, Session};
@@ -80,6 +81,16 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
     registrar.method("Schematic", "picture", |own: &mut Schematic, args: Map| {
         own.picture(args)
     });
+    registrar.method(
+        "Schematic",
+        "circuit",
+        |own: &mut Schematic, refs: Array| own.circuit(refs, Map::new()),
+    );
+    registrar.method(
+        "Schematic",
+        "circuit",
+        |own: &mut Schematic, refs: Array, args: Map| own.circuit(refs, args),
+    );
     registrar.method("Schematic", "draft", |own: &mut Schematic| own.draft());
 }
 
@@ -122,6 +133,11 @@ impl Schematic {
         let name = format!("Schematic.{member}");
         let value = ask(&self.0.basis).map_err(|err| thrown(&name, format!("{err:#}")))?;
         dynamic(&name, value)
+    }
+
+    fn circuit(&self, refs: Array, args: Map) -> Fallible<Circuit> {
+        Circuit::taken(&self.0.session, &self.0.basis, refs, args)
+            .map_err(|err| thrown("Schematic.circuit", format!("{err:#}")))
     }
 
     fn draft(&self) -> Fallible<SchematicDraft> {

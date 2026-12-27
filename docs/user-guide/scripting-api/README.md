@@ -18,8 +18,14 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 ## The schematic
 
 - [`schematic`](Schematic.md#schematic): open the project's schematic once, with all of its sheets.
-- [`Schematic`](Schematic.md): the open schematic: `sheets`, `parts`, `nets`, `part`, `pins`, `net`, `symbol`, `find_symbol`, `find_footprint`, `problems`, `picture`, `draft`.
+- [`Schematic`](Schematic.md): the open schematic: `sheets`, `parts`, `nets`, `part`, `pins`, `net`, `symbol`, `find_symbol`, `find_footprint`, `problems`, `picture`, `circuit`, `draft`.
 - [`SchematicDraft`](SchematicDraft.md): new sheets, groups, parts, and connections that pcbcraft draws: `sheet`, `group`, `place`, `move`, `set`, `delete`, `connect`, `net`, `power`, `source`, `disconnect`, `no_connect`, `text`, `undo`, `remove`, `items`, `summary`, `report`, `picture`, `verify`, `as_schematic`, `apply`.
+
+## Simulation
+
+- [`circuit`](Circuit.md#circuit): make an empty circuit. `s.circuit(["C1", "L1"])` makes one with parts of the schematic.
+- [`Circuit`](Circuit.md): a few parts with a source and a load, for ngspice: `resistor`, `capacitor`, `inductor`, `diode`, `voltage`, `current`, `load`, `set`, `remove`, `parts`, `nets`, `gaps`, `netlist`, `transient`, `impedance`, `gain`.
+- [`Transient`](Transient.md): voltages and currents over time: `time`, `signal`, `at`, `crossings`, `energy`, `points`.
 
 ## Types
 
@@ -41,7 +47,7 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 - [`read_text`, `read_blob`, `write_text`](files.md): files relative to the project directory.
 - [`parse_csv`, `to_csv`](data.md): CSV text to rows of maps and back.
 - [`bounds`, `centre`](geometry.md): the window and centre of an Outline.
-- [`parse_value`](electrical.md): a component value such as `4k7` or `100nF` in SI units.
+- [`parse_value`](electrical.md): a value such as `4k7`, `100nF`, or `5ms` in SI units.
 
 ## Map shapes
 

@@ -7,7 +7,8 @@ description: >
   labels), for calculations over many parts or nets (dividers, RC time
   constants, power, totals), for a custom part-alternative search with your
   own scoring, for geometry over many points (free-space scans, distance
-  checks, sweeps), and for proposing a route or a placement: tracks,
+  checks, sweeps), for simulating a few parts of a circuit with ngspice
+  (hot plug, inrush, filter damping), and for proposing a route or a placement: tracks,
   vias, moved parts, and old tracks taken away, checked step by step and
   shown as a picture. Use whenever answering would otherwise take
   more than a few dependent pcbcraft calls, or a loop over parts or nets.
@@ -240,6 +241,30 @@ let bottom = value.call("R2");
 
 When a validator covers the rule (`Divider`, `TimeConstant`, `ResistorPower`, `VoltageRating`), run it with `tests_single_run(#{ type_name: ..., spec: #{ ... } })` instead of re-deriving it. Each of its `findings` has `subtest`, `severity`, `message`, and where known `net`, `ref`, `at`, `value`, `limit`, and `unit`.
 
+## Simulating a piece of the circuit
+
+`schematic().circuit([...])` takes resistors, capacitors, and inductors with their nets and values. Add what the rest of the world does: `c.voltage`, `c.current`, `c.load`, a cable as `c.resistor` and `c.inductor`, a clamp as `c.diode`. Then ask `c.transient`, `c.impedance`, or `c.gain`. Use it for 5 to 15 parts and a question that you can put into one sentence. When a formula or a validator gives the answer, take that. It needs the program ngspice.
+
+```rhai
+// needs: ngspice, schematic
+let c = schematic().circuit(["C2", "C3"]);
+c.set("C3", #{ esr: "5mΩ" });
+c.voltage("reg", ["out", "GND"], 3.3);
+c.resistor("track", ["out", "+3V3"], "20mΩ");
+c.current("mcu", ["+3V3", "GND"], #{ step: ["50mA", "500mA"], at: "10us", rise: "100ns" });
+let lowest = #{};
+for value in ["22uF", "10uF", "5uF"] {                 // what is left of C2 under voltage
+    c.set("C2", #{ value: value, esr: "5mΩ" });
+    lowest[value] = c.transient(#{ time: "100us" }).signal("+3V3").min;
+}
+lowest
+```
+
+- The notes of a run list what the circuit leaves out. Pass them on, and say which values are guesses. Do not give more than two digits of a result.
+- Try the values that are worst: a ceramic capacitor with half of its value, the longest cable, the highest supply.
+- When the first result surprises you, look at `c.parts`, and estimate the size with a formula.
+- `script_api` with `object: "Circuit"` has all parts and their arguments.
+
 ## Your own algorithm for finding alternatives
 
 `parts_alternatives` applies fixed YAML rules. A script can query `parts_search` per BOM row, widen the query step by step (basic parts first, then all), and rank hits by its own score: stock, price, basic or extended, matching parameters. Return the top few per designator.
@@ -256,7 +281,7 @@ for row in parse_csv(export_bom()).filter(|row| row["LCSC Part #"] == "") {
 out
 ```
 
-## Complex simulations and geometric operations
+## Complex geometric operations
 
 Loop geometry queries instead of calling them one by one. Examples: scan a grid with `b.is_occupied` for the largest free spot, check every decoupling capacitor's distance to its IC with `b.distance`, or sweep a footprint along the edge. Draw the result so the user can check it.
 

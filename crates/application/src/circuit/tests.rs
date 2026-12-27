@@ -1,0 +1,306 @@
+use std::cell::RefCell;
+use std::time::Duration;
+
+use pcbcraft_domain::circuit::RawPlot;
+use serde_json::{json, Map, Value};
+
+use super::{Circuit, PartKind, SweepArgs, TransientArgs};
+use crate::ports::CircuitSimulator;
+use crate::schematic::Basis;
+
+const LIMIT: Duration = Duration::from_secs(1);
+
+/// Answers each netlist with the same numbers and keeps it.
+struct Simulator {
+    plot: anyhow::Result<RawPlot, String>,
+    asked: RefCell<String>,
+}
+
+impl Simulator {
+    fn new(names: &[&str], real: &[&[f64]], imaginary: &[&[f64]]) -> Self {
+        let columns = |all: &[&[f64]]| all.iter().map(|own| own.to_vec()).collect();
+        Self {
+            plot: Ok(RawPlot {
+                names: names.iter().map(|name| name.to_string()).collect(),
+                real: columns(real),
+                imaginary: columns(imaginary),
+            }),
+            asked: RefCell::default(),
+        }
+    }
+}
+
+impl CircuitSimulator for Simulator {
+    fn run(&self, netlist: &str, _: Duration) -> anyhow::Result<RawPlot> {
+        *self.asked.borrow_mut() = netlist.to_string();
+        self.plot.clone().map_err(anyhow::Error::msg)
+    }
+}
+
+fn add(circuit: &mut Circuit, kind: PartKind, name: &str, nets: [&str; 2], value: Value) {
+    let added = circuit.add(kind, name, nets.map(String::from), value);
+    added.unwrap_or_else(|err| panic!("{name}: {err:#}"));
+}
+
+fn refused(kind: PartKind, value: Value) -> String {
+    let mut circuit = Circuit::empty(None).unwrap();
+    let nets = ["A", "GND"].map(String::from);
+    let err = circuit.add(kind, "X", nets, value).unwrap_err();
+    format!("{err:#}")
+}
+
+fn map(value: Value) -> Map<String, Value> {
+    serde_json::from_value(value).unwrap()
+}
+
+fn over_time(value: Value) -> TransientArgs {
+    serde_json::from_value(value).unwrap()
+}
+
+/// The part of a netlist that the arguments of one source make.
+fn source(value: Value) -> String {
+    let mut circuit = Circuit::empty(None).unwrap();
+    add(&mut circuit, PartKind::Voltage, "V1", ["A", "GND"], value);
+    let netlist = circuit.netlist(&over_time(json!({"time": 1}))).unwrap();
+    let line = netlist.lines().nth(1).unwrap();
+    line.strip_prefix("vs1 n1 0 ").unwrap().to_string()
+}
+
+#[test]
+fn sources_over_time() {
+    for (value, wanted) in [
+        (json!(12), "DC 1.2e1"),
+        (json!("3.3V"), "DC 3.3e0"),
+        (
+            json!({"step": [0, 20], "at": "1us", "rise": "1us"}),
+            "PWL(0e0 0e0 1e-6 0e0 2e-6 2e1)",
+        ),
+        (json!({"step": ["5V", 0]}), "PWL(0e0 5e0 1e-8 0e0)"),
+        (
+            json!({"points": [["1ms", 1], [2, "2V"]]}),
+            "PWL(0e0 1e0 1e-3 1e0 2e0 2e0)",
+        ),
+        (
+            json!({"pulse": [-1, 1], "period": 4, "width": 2, "rise": 1}),
+            "PULSE(-1e0 1e0 0e0 1e0 1e0 1e0 4e0)",
+        ),
+    ] {
+        assert_eq!(source(value.clone()), wanted, "{value}");
+    }
+}
+
+#[test]
+fn wrong_arguments_say_what_is_right() {
+    for (kind, value, wanted) in [
+        (
+            PartKind::Resistor,
+            json!("10uF"),
+            "'10uF' is not a value such as 4k7",
+        ),
+        (PartKind::Resistor, json!(-1), "value is below 0"),
+        (PartKind::Resistor, json!({}), "needs a value"),
+        (
+            PartKind::Capacitor,
+            json!({"value": 0}),
+            "value has to be above 0",
+        ),
+        (
+            PartKind::Capacitor,
+            json!({"value": 1e-6, "ers": 1}),
+            "no key 'ers'; known: 'esl', 'esr'",
+        ),
+        (
+            PartKind::Voltage,
+            json!({"at": 1}),
+            "needs one of value, step, points, pulse",
+        ),
+        (
+            PartKind::Voltage,
+            json!({"value": 1, "step": [0, 1]}),
+            "only one of",
+        ),
+        (
+            PartKind::Voltage,
+            json!({"value": 1, "at": 1}),
+            "at means nothing with value",
+        ),
+        (
+            PartKind::Voltage,
+            json!({"points": [[1, 1], [1, 2]]}),
+            "times of points grow",
+        ),
+        (
+            PartKind::Voltage,
+            json!({"pulse": [0, 1]}),
+            "needs its period",
+        ),
+        (
+            PartKind::Voltage,
+            json!({"pulse": [0, 1], "period": 1, "width": 1}),
+            "fit into the period",
+        ),
+        (PartKind::Diode, json!("0.7V"), "described by a map"),
+        (PartKind::Diode, json!({"forward": 0.7}), "forward and at"),
+        (
+            PartKind::Diode,
+            json!({"forward": 0.7, "at": 1, "clamp": 30}),
+            "belong together",
+        ),
+        (
+            PartKind::Diode,
+            json!({"forward": 0.7, "at": 1, "breakdown": 30, "clamp": 20, "clamp_at": 1}),
+            "clamp is a voltage above breakdown",
+        ),
+        (PartKind::Load, json!({"power": 6}), "undervoltage lockout"),
+    ] {
+        let err = refused(kind, value.clone());
+        assert!(err.contains(wanted), "{value}: {err}");
+    }
+}
+
+#[test]
+fn a_change_keeps_what_it_does_not_name() {
+    let mut circuit = Circuit::empty(None).unwrap();
+    let step = json!({"step": [0, 12], "at": "1us"});
+    add(&mut circuit, PartKind::Voltage, "V1", ["A", "GND"], step);
+    let cap = json!({"value": "10uF", "esr": "5mΩ"});
+    add(&mut circuit, PartKind::Capacitor, "C1", ["A", "GND"], cap);
+
+    let before = circuit.clone();
+    circuit.set("C1", map(json!({"value": "4uF"}))).unwrap();
+    circuit.set("V1", map(json!({"step": [0, 24]}))).unwrap();
+    let parts = circuit.parts();
+    assert_eq!(parts[0]["at"], "1us");
+    assert_eq!(
+        (&parts[1]["value"], &parts[1]["esr"]),
+        (&json!("4uF"), &json!("5mΩ"))
+    );
+    assert_eq!(before.parts()[1]["value"], "10uF");
+
+    circuit.set("V1", map(json!({"value": 5}))).unwrap();
+    assert_eq!(circuit.parts()[0].get("at"), None);
+    circuit.set("C1", map(json!({"esr": null}))).unwrap();
+    assert_eq!(circuit.gaps(), ["no ESR: C1"]);
+    // A change that is refused changes nothing.
+    assert!(circuit.set("C1", map(json!({"value": "x"}))).is_err());
+    assert_eq!(circuit.parts()[1]["value"], "4uF");
+    circuit.remove("C1").unwrap();
+    assert!(circuit.set("C1", map(json!({"value": 1}))).is_err());
+}
+
+#[test]
+fn a_message_of_the_simulator_names_the_net() {
+    let mut circuit = Circuit::empty(None).unwrap();
+    add(
+        &mut circuit,
+        PartKind::Voltage,
+        "V1",
+        ["VIN", "GND"],
+        json!(5),
+    );
+    let simulator = Simulator {
+        plot: Err("check node n1".into()),
+        asked: RefCell::default(),
+    };
+    let args = over_time(json!({"time": "1ms"}));
+    let err = circuit.transient(&simulator, &args, LIMIT).unwrap_err();
+    assert_eq!(err.to_string(), "check node VIN");
+}
+
+#[test]
+fn the_time_and_the_steps_have_limits() {
+    let mut circuit = Circuit::empty(None).unwrap();
+    add(
+        &mut circuit,
+        PartKind::Voltage,
+        "V1",
+        ["VIN", "GND"],
+        json!(5),
+    );
+    let ask = |args: Value| circuit.netlist(&over_time(args));
+    assert!(ask(json!({"time": "1ms"}))
+        .unwrap()
+        .contains(".tran 1e-6 1e-3 0 1e-6\n"));
+    for (args, wanted) in [
+        (json!({"time": 0}), "time has to be above 0"),
+        (json!({"time": 1, "step": 2}), "at most time"),
+        (json!({"time": 1, "step": "1ns"}), "take a longer one"),
+        (json!({"time": "1V"}), "'1V' is not a value such as 100us"),
+    ] {
+        let err = format!("{:#}", ask(args.clone()).unwrap_err());
+        assert!(err.contains(wanted), "{args}: {err}");
+    }
+}
+
+#[test]
+fn an_impedance_and_a_gain_are_data() {
+    let mut circuit = Circuit::empty(None).unwrap();
+    add(
+        &mut circuit,
+        PartKind::Voltage,
+        "V1",
+        ["IN", "GND"],
+        json!(5),
+    );
+    add(
+        &mut circuit,
+        PartKind::Resistor,
+        "R1",
+        ["IN", "OUT"],
+        json!(5),
+    );
+    let simulator = Simulator::new(
+        &["frequency", "v(n1)", "v(n3)"],
+        &[&[10.0, 100.0], &[0.0, 0.0], &[1.0, 0.0]],
+        &[&[0.0, 0.0], &[0.0, 0.0], &[0.0, 0.1]],
+    );
+    let sweep: SweepArgs = serde_json::from_value(json!({"from": 10, "to": "100Hz"})).unwrap();
+    let impedance = circuit
+        .impedance(&simulator, "OUT", None, &sweep, LIMIT)
+        .unwrap();
+    assert_eq!(
+        impedance["max"],
+        json!({"hz": 10.0, "ohm": 1.0, "degrees": 0.0})
+    );
+    assert_eq!(
+        impedance["min"],
+        json!({"hz": 100.0, "ohm": 0.1, "degrees": 90.0})
+    );
+    assert!(simulator
+        .asked
+        .borrow()
+        .contains("iz 0 n3 DC 0 AC 1\n.ac dec 30 1e1 1e2\n"));
+
+    let gain = circuit
+        .gain(&simulator, "V1", "OUT", &sweep, LIMIT)
+        .unwrap();
+    assert_eq!(gain["points"][1]["db"], json!(-20.0));
+    assert!(simulator.asked.borrow().contains("DC 5e0 AC 1\n"));
+    let err = circuit.gain(&simulator, "R1", "OUT", &sweep, LIMIT);
+    assert!(err.unwrap_err().to_string().contains("no voltage source"));
+    let err = circuit.impedance(&simulator, "OUTT", None, &sweep, LIMIT);
+    assert!(err.unwrap_err().to_string().contains("did you mean 'OUT'"));
+}
+
+fn supply() -> std::rc::Rc<Basis> {
+    let draft = crate::schematic::tests::supply_sheet();
+    std::rc::Rc::new(draft.as_basis())
+}
+
+#[test]
+fn parts_come_from_the_schematic() {
+    let basis = supply();
+    let circuit = Circuit::from_schematic(&basis, &["R1".into()], None).unwrap();
+    let row = json!({
+        "name": "R1", "kind": "resistor", "value": 10e3, "nets": ["+5V", "Net-(U1-EN)"]
+    });
+    assert_eq!(circuit.parts(), json!([row]));
+    let gaps = circuit.gaps().join("\n");
+    assert!(gaps.contains("on +5V but not in the circuit: U1"), "{gaps}");
+
+    let err = Circuit::from_schematic(&basis, &["U1".into()], None).unwrap_err();
+    let err = format!("{err:#}");
+    assert!(err.contains("only R, C, and L"), "{err}");
+    let err = Circuit::from_schematic(&basis, &["C77".into()], None).unwrap_err();
+    assert!(format!("{err:#}").contains("no part 'C77'"));
+}

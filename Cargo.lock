@@ -1508,6 +1508,7 @@ dependencies = [
  "pcbcraft-kicad",
  "pcbcraft-kicad-api",
  "pcbcraft-render",
+ "pcbcraft-spice",
  "pcbcraft-suppliers",
  "png",
  "rhai",
@@ -1584,6 +1585,15 @@ dependencies = [
  "resvg",
  "tiny-skia 0.11.4",
  "ttf-parser 0.19.2",
+]
+
+[[package]]
+name = "pcbcraft-spice"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "pcbcraft-application",
+ "pcbcraft-domain",
 ]
 
 [[package]]

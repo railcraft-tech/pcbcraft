@@ -8,7 +8,7 @@
 CARGO ?= cargo
 PREFIX ?= $(HOME)/.local
 
-.PHONY: all build test test-kicad install
+.PHONY: all build test test-kicad test-spice install
 
 all: build
 
@@ -23,6 +23,11 @@ test:
 test-kicad:
 	$(CARGO) test -p pcbcraft --bins --test against_kicad --test fixture_board -- --ignored
 	$(CARGO) test -p pcbcraft-kicad --lib installed_kicad -- --ignored
+
+# Compares simulated circuits with solutions that are known, and runs the
+# examples and ready scripts that simulate. Needs the program ngspice.
+test-spice:
+	$(CARGO) test -p pcbcraft --bins --test skill_scripts ngspice -- --ignored
 
 install:
 	$(CARGO) build --release -p pcbcraft

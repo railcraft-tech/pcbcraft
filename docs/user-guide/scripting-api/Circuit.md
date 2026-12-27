@@ -1,0 +1,155 @@
+# Circuit
+
+[Scripting API](README.md)
+
+A few parts of the schematic, with what the rest of the world does to them: a source, a cable, a load. [ngspice](https://ngspice.sourceforge.io) calculates what happens, in some 10 to 60 ms. Use it for what no formula of the [tests](../tests.md) covers: how high a voltage goes when a cable is plugged in, how large a current is while capacitors charge, whether an input filter rings.
+
+```rhai
+// needs: ngspice, schematic
+let s = schematic();
+let c = s.circuit(["C2", "C3"]);                    // on +3V3 and GND, with their values
+c.set("C2", #{ value: "12uF", esr: "4mΩ" });        // what is left of 22 uF under voltage
+c.voltage("supply", ["plug", "GND"], #{ step: [0, 5], at: "1us" });
+c.resistor("wire", ["plug", "cable"], "50mΩ");
+c.inductor("cable", ["cable", "+3V3"], "0.7uH");
+let t = c.transient(#{ time: "200us" });
+t.signal("+3V3").max                                // 8.5: far above the 5 V
+```
+
+**A result is only as good as what the circuit knows.** Each run notes once what it leaves out, such as capacitors without ESR, and other parts on the same nets: see [`c.gaps()`](#gaps). Pass it on together with the number. A capacitor as the schematic has it is not the worst case: with less capacitance the peak above is higher.
+
+It needs the program ngspice (`apt install ngspice`, `brew install ngspice`, `pacman -S ngspice`). The variable `NGSPICE` names another one than the one that is installed. A circuit can be made and changed without it.
+
+A `Circuit` is a value: `let other = c;` is a variant that goes its own way. Three circuits that are needed often are in the pcbcraft skill as ready scripts: `hot-plug`, `filter-damping`, and `inrush`.
+
+A failing method throws the same map as a tool, a [`ToolError`](ToolError.md), with `tool` set to the member, for example `Circuit.transient`.
+
+## circuit
+
+`circuit()` makes an empty circuit. [`s.circuit(references)`](Schematic.md#circuitreferences-args) makes one with parts of the schematic. Both take `#{ ground: "GND_ISO" }` for the net from which all voltages are counted. That is `GND` when nobody says otherwise.
+
+## Parts
+
+Every part has two ends: `c.resistor(name, [from, to], value)`. A name is given once. A net is one of the schematic, by its full name or the last part of it, or a new one: any other name makes one.
+
+A value is a number in the SI unit or a text such as `"10uF"`, `"50mΩ"`, or `"100us"`. The unit may be left out: `"10u"`. In place of the value alone, a map says more.
+
+### .resistor(name, nets, value)
+
+`value` in ohms.
+
+### .capacitor(name, nets, value)
+
+| Key | Meaning |
+|---|---|
+| `value` | Farads. A ceramic capacitor has 30 to 80 % of its value left under voltage: look into its datasheet |
+| `esr` | Its resistance. Ceramic 2 to 10 mΩ, polymer 10 to 50 mΩ, aluminium 0.1 to 1 Ω. Without it nothing damps |
+| `esl` | Its inductance and that of its connections, about 1 nH |
+| `start` | The voltage across it when the time begins |
+
+### .inductor(name, nets, value)
+
+`value` in henries, `resistance` of the winding, and `start`, the current in it when the time begins. A cable is an inductor of about 0.7 uH and a resistor of 0.05 to 0.1 Ω for each metre. A ferrite bead is an inductor with a resistor between the same nets. The inductance does not fall with the current as that of a real one does.
+
+### .diode(name, nets, args)
+
+It conducts from the first net to the second.
+
+| Key | Meaning |
+|---|---|
+| `forward`, `at` | The forward voltage, and at which current. Needed |
+| `breakdown` | In reverse it conducts from this voltage on: a clamp or Zener diode |
+| `clamp`, `clamp_at` | The voltage it has in reverse at the current `clamp_at`, from the datasheet of a clamp |
+| `capacitance` | Farads between its ends |
+
+`c.diode("D1", ["GND", "VIN"], #{ forward: 0.9, at: 1, breakdown: 26.7, clamp: 38.9, clamp_at: 15.4 })` is a clamp of 24 V.
+
+### .voltage(name, nets, value)
+
+A voltage between the nets, positive at the first one. It has no resistance of its own. It has one of these forms:
+
+| Key | Over time |
+|---|---|
+| `value` | Always the same |
+| `step: [from, to]` | From one value to the other at the time `at`, 0 by default, within `rise`, 10 ns by default |
+| `points: [[time, value], ...]` | Straight lines between these points |
+| `pulse: [low, high]` | High for `width` in every `period`, from `at` on, with edges of `rise`. `width` is half of the period by default |
+
+### .current(name, nets, value)
+
+A current from the first net through the source to the second, in the same forms. `["VIN", "GND"]` is a load that takes it. A load that jumps is `#{ step: ["0.1A", "1A"], at: "50us", rise: "1us" }`.
+
+### .load(name, nets, args)
+
+A load that takes the same `power` at each voltage, as a converter does. Below `above`, its undervoltage lockout, it is a resistor. Both are needed: `#{ power: "6W", above: "8V" }`.
+
+### .set(name, changes)
+
+Changes some arguments of a part. The others stay, and `()` takes one away: `c.set("C1", #{ esr: () })`. A source that gets another form over time loses the arguments of the old one.
+
+### .remove(name)
+
+Takes a part out.
+
+## What is in it
+
+### .parts
+
+Every part: `name`, `kind`, `nets`, and its arguments as they were given. Values from the schematic are numbers.
+
+### .nets
+
+The nets that its parts are on.
+
+### .gaps()
+
+What the circuit leaves out, as an array of texts:
+
+```text
+capacitance as written, without what is lost under voltage: C3
+no ESR: C3
+no winding resistance: cable
+on +3V3 but not in the circuit: U1, U2
+```
+
+### .netlist(args)
+
+What ngspice gets for `transient` with the same arguments, for a look or for another program. Nets and parts are numbered in it.
+
+## Asking it
+
+### .transient(args)
+
+Voltages and currents over `time`, as a [`Transient`](Transient.md). The sources have their first value for a long time before it begins, so everything has come to rest. When a part has a `start`, there is no time before: every other capacitor is empty then, and no current flows.
+
+`step` is the longest step of the calculation, a thousandth of `time` by default. ngspice takes shorter ones where something happens. Choose `time` as some ten times what you expect: 10 periods of a ringing, 5 time constants.
+
+### .impedance(net, args)
+
+The impedance between a net and the ground, or between two nets, `c.impedance(["A", "B"], ...)`, over the frequencies `from` to `to`, with `points` in each decade, 30 by default:
+
+```rhai
+// needs: ngspice
+let c = circuit();
+c.voltage("supply", ["in", "GND"], 12);
+c.inductor("L1", ["in", "VIN"], #{ value: "2.2uH", resistance: "30mΩ" });
+c.capacitor("C1", ["VIN", "GND"], #{ value: "5uF", esr: "5mΩ" });
+let z = c.impedance("VIN", #{ from: "1kHz", to: "10MHz", points: 100 });
+print(`${z.max.ohm} ohm at ${z.max.hz} Hz`);          // 12.5 ohm at 48 kHz: it rings
+c.capacitor("C2", ["VIN", "GND"], #{ value: "47uF", esr: "0.5Ω" });
+c.impedance("VIN", #{ from: "1kHz", to: "10MHz" }).max.ohm
+```
+
+The answer has `max`, `min`, and `points`, each with `hz`, `ohm`, and `degrees`. A sharp peak lies between two points when there are few of them. Sources count with their last value and have no impedance (a voltage) or an endless one (a current).
+
+### .gain(source, net, args)
+
+How much of a voltage source arrives at a net, over the same arguments: `max`, `min`, and `points`, each with `hz`, `db`, and `degrees`. 0 dB is all of it. `g.points.find(|p| p.db < g.points[0].db - 3.0).hz` is the corner of a low-pass filter.
+
+## When there is no answer
+
+A run is an error, and never a number that looks right, when
+
+- nothing is on the ground net, or no direct current can reach a net: only capacitors are on it,
+- voltage sources and inductors without resistance make a loop,
+- ngspice finds no voltages to begin with, or does not come to the end of the time.

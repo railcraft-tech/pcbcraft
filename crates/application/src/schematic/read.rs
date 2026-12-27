@@ -1,6 +1,7 @@
 //! What there is on the sheets.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use pcbcraft_domain::circuit::NetParts;
 use pcbcraft_domain::names::natural;
 use pcbcraft_domain::schematic::{
     flaws, mm, Area, Flaw, FlawKind, Found, LibSymbol, Page, Place, Plan, Sheet, Spot, Symbol,
@@ -89,6 +90,14 @@ pub(super) fn part_pins(plan: &Plan, net: usize) -> Vec<String> {
     let mut names: Vec<String> = ends.map(|end| plan.end_name(end)).collect();
     names.sort_by_cached_key(|name| natural(name));
     names
+}
+
+/// A part as a circuit sees it.
+pub struct PartOnNets {
+    pub value: String,
+    pub is_fitted: bool,
+    /// One for each pin.
+    pub nets: Vec<String>,
 }
 
 impl Basis {
@@ -240,6 +249,50 @@ impl Basis {
                 "pins": part_pins(&self.plan, net).len(),
                 "sheets": self.sheets_of(net),
             })
+        });
+        nets.collect()
+    }
+
+    /// What a circuit takes from a part: its value, and the net of each pin.
+    pub fn part_on_nets(&self, reference: &str) -> Result<PartOnNets> {
+        let units = self.plan.part(reference)?;
+        let symbol = units[0].symbol;
+        let value = symbol.value().to_string();
+        let is_left_out = |word: &str| word.eq_ignore_ascii_case("DNP");
+        let mut nets = Vec::new();
+        for found in &units {
+            let unit = found.symbol.unit_on(&self.schematic.pages[found.page].path);
+            for own in found.symbol.pins_of(unit) {
+                let mut pins = found.symbol.lib.pins.iter();
+                let index = pins.position(|pin| std::ptr::eq(pin, own.pin));
+                let net = index.and_then(|index| self.plan.net_of(&found.end(index)));
+                let net = net.filter(|net| self.plan.is_used(*net));
+                let net = net.map(|net| self.plan.net_name(net));
+                let number = &own.pin.number;
+                nets.push(net.with_context(|| format!("pin {number} is not connected"))?);
+            }
+        }
+        Ok(PartOnNets {
+            is_fitted: !symbol.dnp && !value.split_whitespace().any(is_left_out),
+            value,
+            nets,
+        })
+    }
+
+    /// Every net with the parts on it, each of them once.
+    pub fn parts_on_nets(&self) -> NetParts {
+        let nets = self.plan.nets().map(|net| {
+            let ends = self.plan.net_ends(net);
+            let parts = ends.filter_map(|end| {
+                let found = self.plan.symbol_of(end)?;
+                let path = &self.schematic.pages[found.page].path;
+                let is_part = found.symbol.is_part();
+                is_part.then(|| found.symbol.reference(path).to_string())
+            });
+            let mut parts: Vec<String> = parts.collect();
+            parts.sort_by_cached_key(|name| natural(name));
+            parts.dedup();
+            (self.plan.net_name(net), parts)
         });
         nets.collect()
     }

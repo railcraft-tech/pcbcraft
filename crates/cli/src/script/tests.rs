@@ -443,6 +443,7 @@ fn helpers_read_csv_values_and_outlines() {
         #{
             ohms: parse_value(rows[0].Comment),
             farads: parse_value(rows[1].Comment),
+            others: [parse_value("5ms"), parse_value("10 kHz")],
             csv: to_csv(rows, ["Comment"]),
             centre: centre(pad),
             inside: bounds(pad).xMin < centre(pad)[0],
@@ -452,6 +453,7 @@ fn helpers_read_csv_values_and_outlines() {
     let value = data(&items[0]);
     assert_eq!(value["ohms"], 4700.0);
     assert!((value["farads"].as_f64().unwrap() - 1e-7).abs() < 1e-15);
+    assert_eq!(value["others"], json!([0.005, 10e3]));
     assert_eq!(value["csv"], "Comment\n4k7\n100nF\n");
     assert_eq!(value["centre"].as_array().unwrap().len(), 2);
     assert_eq!(value["inside"], true);
@@ -773,6 +775,26 @@ fn the_kicad_examples_in_the_guide_and_the_skill_run() {
 #[ignore = "needs kicad-cli"]
 fn the_schematic_kicad_examples_run() {
     run_examples(pages_with_sheets(), &["kicad-cli", "schematic"]);
+}
+
+/// The pages about simulated circuits.
+const CIRCUITS: [&str; 2] = [
+    concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/user-guide/scripting-api/Circuit.md"
+    ),
+    concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/user-guide/scripting-api/Transient.md"
+    ),
+];
+
+#[test]
+#[ignore = "needs ngspice"]
+fn the_ngspice_examples_run() {
+    run_examples(CIRCUITS, &["ngspice"]);
+    let pages = GUIDES.iter().copied().chain(CIRCUITS);
+    run_examples(pages, &["ngspice", "schematic"]);
 }
 
 #[test]
@@ -1950,4 +1972,171 @@ fn a_type_page_lists_only_its_own_signatures() {
         signatures.contains("Board.shapes(map) -> array"),
         "{signatures}"
     );
+}
+
+// Simulated circuits.
+
+#[test]
+fn a_circuit_is_a_value_and_says_what_it_leaves_out() {
+    let dir = sheets();
+    let items = emitted(script(
+        &dir,
+        r#"
+        let c = schematic().circuit(["C3", "R2"]);
+        let other = c;
+        other.set("C3", #{ value: "50nF", esr: 0.005 });
+        other.remove("R2");
+        emit(c.parts);
+        emit(other);
+        emit([c.nets, other.gaps()]);
+        other.voltage("V1", ["+3V3", "GND"], 3.3);
+        emit(other.netlist(#{ time: "1us" }));
+        "#,
+    ));
+    assert_eq!(
+        *data(&items[0]),
+        json!([
+            {"name": "C3", "kind": "capacitor", "nets": ["+3V3", "GND"], "value": 100e-9},
+            {"name": "R2", "kind": "resistor", "nets": ["/MCU/SENSE", "GND"], "value": 4700.0},
+        ])
+    );
+    assert_eq!(
+        *data(&items[1]),
+        json!([{"name": "C3", "kind": "capacitor", "nets": ["+3V3", "GND"], "value": "50nF", "esr": 0.005}])
+    );
+    assert_eq!(
+        *data(&items[2]),
+        json!([
+            ["+3V3", "GND", "/MCU/SENSE"],
+            ["on +3V3 but not in the circuit: C2, U1, U2"]
+        ])
+    );
+    match &items[3] {
+        Product::Text(text) => assert!(text.contains("vs2 n1 0 DC 3.3e0\n"), "{text}"),
+        other => panic!("not text: {other:?}"),
+    }
+}
+
+#[test]
+fn a_circuit_member_fails_like_a_tool() {
+    let dir = sheets();
+    for (source, tool, message) in [
+        (
+            r#"schematic().circuit(["U1"])"#,
+            "Schematic.circuit",
+            "only R, C, and L",
+        ),
+        (
+            r#"schematic().circuit(["C33"])"#,
+            "Schematic.circuit",
+            "no part 'C33'",
+        ),
+        (
+            r#"circuit(#{ gnd: "0V" })"#,
+            "circuit",
+            "unknown field `gnd`",
+        ),
+        (
+            r#"circuit().resistor("R1", ["A"], 1)"#,
+            "Circuit.resistor",
+            "between two nets",
+        ),
+        (
+            r#"circuit().resistor("R1", ["A", "GND"], "1uF")"#,
+            "Circuit.resistor",
+            "R1: value",
+        ),
+        (
+            r#"circuit().set("R1", #{ value: 1 })"#,
+            "Circuit.set",
+            "no part 'R1'",
+        ),
+        (
+            r#"circuit().transient(#{ time: 1 })"#,
+            "Circuit.transient",
+            "has no parts",
+        ),
+        (
+            r#"circuit().transient(#{ tme: 1 })"#,
+            "Circuit.transient",
+            "unknown field `tme`",
+        ),
+        (
+            r#"let c = circuit(); c.capacitor("C1", ["A", "GND"], 1e-6); c.impedance("A", #{ from: 1, to: 10 })"#,
+            "Circuit.impedance",
+            "no direct current can flow between A and GND",
+        ),
+    ] {
+        let caught = format!("try {{ {source}; }} catch (e) {{ emit([e.tool, e.message]); }}");
+        let items = emitted(script(&dir, &caught));
+        let error = data(&items[0]);
+        assert_eq!(error[0], tool, "{source}: {error}");
+        assert!(
+            error[1].as_str().unwrap().contains(message),
+            "{source}: {error}"
+        );
+    }
+}
+
+/// Circuits whose solution is known: `cargo test -p pcbcraft ngspice -- --ignored`.
+#[test]
+#[ignore = "needs ngspice"]
+fn ngspice_finds_what_is_known() {
+    let dir = board();
+    let outcome = script(
+        &dir,
+        r#"
+        // R and C.
+        let c = circuit();
+        c.voltage("V1", ["in", "GND"], #{ step: [0, 5] });
+        c.resistor("R1", ["in", "out"], "1k");
+        c.capacitor("C1", ["out", "GND"], "1u");
+        let t = c.transient(#{ time: "20ms" });
+        let e = 2.718281828;
+        emit([t.at("out", "1ms"), 5.0 * (1.0 - 1.0 / e)]);
+        emit([t.crossings("out", 2.5)[0].time, 0.00069315]);
+        emit([t.energy("R1"), 1.25e-5]);
+        emit([t.energy("C1"), 1.25e-5]);
+        emit([t.energy("V1"), -2.5e-5]);
+        // A ringing R, L, and C.
+        let c = circuit();
+        c.voltage("V1", ["in", "GND"], #{ step: [0, 12] });
+        c.inductor("L1", ["in", "out"], #{ value: "1uH", resistance: "0.1Ω" });
+        c.capacitor("C1", ["out", "GND"], "10uF");
+        let damping = 0.05 * 10.0.sqrt();
+        let over = (-3.14159265 * damping / (1.0 - damping * damping).sqrt()).exp();
+        emit([c.transient(#{ time: "100us" }).signal("out").max, 12.0 * (1.0 + over)]);
+        // At the resonance the gain is 1 / (2 z sqrt(1 - z²)).
+        let sweep = #{ from: "10kHz", to: "100kHz", points: 1000 };
+        let peak = 1.0 / (2.0 * damping * (1.0 - damping * damping).sqrt());
+        emit([c.gain("V1", "out", sweep).max.db, 20.0 * peak.log()]);
+        let low = c.impedance("out", #{ from: 1, to: 10 }).min;
+        emit([low.ohm, 0.1]);
+        // A capacitor that keeps a converter running.
+        let c = circuit();
+        c.capacitor("C1", ["v", "GND"], #{ value: "470uF", start: 12 });
+        c.load("X", ["v", "GND"], #{ power: "6W", above: 5 });
+        let t = c.transient(#{ time: "10ms" });
+        emit([t.crossings("v", 8)[0].time, 470e-6 * (144.0 - 64.0) / 12.0]);
+        // Diodes: a clamp, and one that conducts.
+        let c = circuit();
+        c.current("I1", ["GND", "v"], 10);
+        c.resistor("R1", ["v", "GND"], "1M");
+        c.diode("D1", ["GND", "v"], #{ forward: 0.9, at: 1, breakdown: 26.7, clamp: 38.9, clamp_at: 15.4 });
+        emit([c.transient(#{ time: 1 }).at("v", 0.5), 26.7 + 10.0 * (38.9 - 26.7) / 15.4]);
+        c.remove("D1");
+        c.diode("D1", ["v", "GND"], #{ forward: 3, at: 10 });
+        emit([c.transient(#{ time: 1 }).at("v", 0.5), 3.0]);
+        "#,
+    );
+    let gap = "- no ESR: C1\n";
+    assert_eq!(outcome.notes.matches(gap).count(), 1, "{}", outcome.notes);
+    let items = emitted(outcome);
+    assert_eq!(items.len(), 11);
+    for (index, item) in items.iter().enumerate() {
+        let pair = data(item);
+        let (found, wanted) = (pair[0].as_f64().unwrap(), pair[1].as_f64().unwrap());
+        let share = (found - wanted).abs() / wanted.abs();
+        assert!(share < 2e-3, "{index}: {found} is not {wanted}");
+    }
 }

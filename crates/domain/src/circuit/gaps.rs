@@ -1,0 +1,120 @@
+//! What a circuit does not know. A result is only as good as that.
+
+use super::{Circuit, Element, Part};
+
+impl Circuit {
+    /// Each thing that is left out, as a line for a person.
+    pub fn gaps(&self) -> Vec<String> {
+        let mut gaps = Vec::new();
+        let mut say = |what: &str, is_so: &dyn Fn(&Part) -> bool| {
+            let names: Vec<&str> = self
+                .parts()
+                .iter()
+                .filter(|part| is_so(part))
+                .map(|part| &*part.name)
+                .collect();
+            if !names.is_empty() {
+                gaps.push(format!("{what}: {}", names.join(", ")));
+            }
+        };
+        say(
+            "capacitance as written, without what is lost under voltage",
+            &|part| part.as_written && matches!(part.element, Element::Capacitor { .. }),
+        );
+        say("no ESR", &|part| {
+            matches!(part.element, Element::Capacitor { esr: None, .. })
+        });
+        say("no winding resistance", &|part| {
+            matches!(
+                part.element,
+                Element::Inductor {
+                    resistance: None,
+                    ..
+                }
+            )
+        });
+        say("inductance that does not fall with the current", &|part| {
+            part.as_written && matches!(part.element, Element::Inductor { .. })
+        });
+        say(
+            "a clamp whose voltage does not rise with the current",
+            &|part| {
+                matches!(&part.element, Element::Diode(diode)
+                if diode.breakdown.is_some_and(|own| own.ohms.is_none()))
+            },
+        );
+        if !self.not_fitted.is_empty() {
+            gaps.push(format!(
+                "not fitted, so left out: {}",
+                self.not_fitted.join(", ")
+            ));
+        }
+        for net in self.nets() {
+            if net == self.ground {
+                continue;
+            }
+            let ends = self
+                .parts()
+                .iter()
+                .filter(|part| part.nets.iter().any(|own| own == net));
+            let ends: Vec<&str> = ends.map(|part| &*part.name).collect();
+            let others = self.schematic.get(net).into_iter().flatten();
+            let others: Vec<&str> = others
+                .map(|name| &**name)
+                .filter(|name| !ends.contains(name))
+                .filter(|name| !self.not_fitted.iter().any(|own| own == name))
+                .collect();
+            if let ([only], true) = (&ends[..], others.is_empty()) {
+                gaps.push(format!("nothing but {only} is on {net}"));
+            }
+            if !others.is_empty() {
+                gaps.push(format!(
+                    "on {net} but not in the circuit: {}",
+                    listed(&others)
+                ));
+            }
+        }
+        gaps
+    }
+}
+
+/// A net can have hundreds of parts.
+fn listed(names: &[&str]) -> String {
+    const SHOWN: usize = 12;
+    if names.len() <= SHOWN {
+        return names.join(", ");
+    }
+    let rest = names.len() - SHOWN;
+    format!("{}, and {rest} more", names[..SHOWN].join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{capacitor, part, resistor};
+    use super::super::{Circuit, NetParts};
+
+    #[test]
+    fn says_what_is_left_out() {
+        let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        let nets = NetParts::from([
+            ("GND".to_string(), names(&["C1", "C2", "U1", "U9"])),
+            ("VIN".to_string(), names(&["C1", "C2", "C3", "U1"])),
+        ]);
+        let mut own = Circuit::new("GND", nets).unwrap();
+        let mut c1 = part("C1", ["VIN", "GND"], capacitor(1e-5));
+        c1.as_written = true;
+        own.add(c1).unwrap();
+        own.add(part("R1", ["VIN", "plug"], resistor(1.0))).unwrap();
+        own.skip("C3");
+        assert_eq!(
+            own.gaps(),
+            [
+                "capacitance as written, without what is lost under voltage: C1",
+                "no ESR: C1",
+                "not fitted, so left out: C3",
+                "on VIN but not in the circuit: C2, U1",
+                "nothing but R1 is on plug",
+            ]
+        );
+    }
+}

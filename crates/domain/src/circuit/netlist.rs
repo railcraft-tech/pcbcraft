@@ -1,0 +1,449 @@
+//! The netlist for ngspice.
+//!
+//! A netlist can hold commands that ngspice runs, any program among them. So
+//! nothing that somebody wrote gets into it: nets and parts are numbered, and
+//! values are numbers.
+
+use std::fmt::Write;
+
+use super::{Circuit, Drive, Element, Fallible};
+
+/// The voltage of heat at 27 °C, the temperature that ngspice assumes.
+const THERMAL_VOLTAGE: f64 = 0.025_865;
+
+/// A resistor of 0 Ω would divide by zero.
+const LEAST_OHMS: f64 = 1e-6;
+
+/// The resistance of a clamp of which nobody said how its voltage rises.
+const CLAMP_OHMS: f64 = 0.05;
+
+/// What is asked. Times are in seconds, frequencies in hertz.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Analysis {
+    Transient {
+        time: f64,
+        /// The longest step.
+        step: f64,
+    },
+    /// A current of 1 A goes into `into` and comes out of `from`.
+    Impedance {
+        into: String,
+        from: String,
+        sweep: Sweep,
+    },
+    /// The part with this index is a source of 1 V or 1 A.
+    Gain { source: usize, sweep: Sweep },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sweep {
+    pub from: f64,
+    pub to: f64,
+    pub points_per_decade: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Netlist {
+    pub text: String,
+    /// The words of the netlist and what they stand for.
+    words: Vec<(String, String)>,
+}
+
+impl Netlist {
+    pub fn new(circuit: &Circuit, analysis: &Analysis) -> Fallible<Self> {
+        let is_transient = matches!(analysis, Analysis::Transient { .. });
+        let starts = is_transient && circuit.has_start();
+        circuit.check(!starts)?;
+        let mut words = Vec::new();
+        for (index, net) in circuit.nets().into_iter().enumerate() {
+            if net != circuit.ground {
+                words.push((format!("n{}", index + 1), net.to_string()));
+            }
+        }
+        let node = |net: &str| {
+            let word = words.iter().find(|(_, name)| name == net);
+            word.map_or("0".to_string(), |(word, _)| word.clone())
+        };
+        let mut text = String::from("* pcbcraft\n");
+        for (index, part) in circuit.parts().iter().enumerate() {
+            let ends = [node(&part.nets[0]), node(&part.nets[1])];
+            let source = match analysis {
+                Analysis::Transient { .. } => Source::Time,
+                Analysis::Gain { source, .. } if *source == index => Source::Asked,
+                _ => Source::Settled,
+            };
+            write_part(&mut text, index, ends, &part.element, source, starts);
+        }
+        match analysis {
+            Analysis::Transient { time, step } => {
+                let start = if starts { " uic" } else { "" };
+                line(
+                    &mut text,
+                    format_args!(".tran {step:e} {time:e} 0 {step:e}{start}"),
+                );
+            }
+            Analysis::Impedance { into, from, sweep } => {
+                let (into, from) = (node(into), node(from));
+                line(&mut text, format_args!("iz {from} {into} DC 0 AC 1"));
+                write_sweep(&mut text, sweep);
+            }
+            Analysis::Gain { sweep, .. } => write_sweep(&mut text, sweep),
+        }
+        text.push_str(".options reltol=1e-4\n.end\n");
+        for (index, part) in circuit.parts().iter().enumerate() {
+            words.push((format!("part{}", index + 1), part.name.clone()));
+        }
+        Ok(Self { text, words })
+    }
+
+    /// A message of the simulator with the names of nets and parts.
+    pub fn readable(&self, message: &str) -> String {
+        let mut readable = String::new();
+        let mut rest = message;
+        while !rest.is_empty() {
+            let is_word = |c: char| c.is_ascii_alphanumeric();
+            let end = match rest.starts_with(is_word) {
+                true => rest.find(|c| !is_word(c)),
+                false => rest.find(is_word),
+            };
+            let (word, after) = rest.split_at(end.unwrap_or(rest.len()));
+            readable.push_str(self.meaning(word).unwrap_or(word));
+            rest = after;
+        }
+        readable
+    }
+
+    fn meaning(&self, word: &str) -> Option<&str> {
+        let find = |wanted: &str| {
+            let found = self.words.iter().find(|(own, _)| own == wanted);
+            found.map(|(_, name)| &**name)
+        };
+        find(word).or_else(|| {
+            // A part has several devices and nets of its own: r3, vi3, m3a.
+            let kind = word.trim_end_matches(|c: char| c.is_ascii_digit());
+            let number = &word[kind.len()..];
+            let is_ours = [
+                "r", "c", "l", "d", "b", "i", "vs", "vi", "rs", "ls", "cj", "m", "x", "y",
+            ];
+            is_ours
+                .contains(&kind)
+                .then(|| find(&format!("part{number}")))
+                .flatten()
+        })
+    }
+}
+
+/// The name that the result has for the voltage of a net, by the place of the
+/// net in [`Circuit::nets`].
+pub(super) fn voltage_of(index: usize) -> String {
+    format!("v(n{})", index + 1)
+}
+
+/// The name that the result has for the current through a part.
+pub(super) fn current_of(index: usize, element: &Element) -> String {
+    match element {
+        Element::Voltage(_) => format!("i(vs{})", index + 1),
+        _ => format!("i(vi{})", index + 1),
+    }
+}
+
+/// What a source is during the analysis.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Time,
+    Settled,
+    /// The one whose effect is asked for.
+    Asked,
+}
+
+fn line(text: &mut String, args: std::fmt::Arguments) {
+    let _ = writeln!(text, "{args}");
+}
+
+fn write_sweep(text: &mut String, sweep: &Sweep) {
+    let Sweep {
+        from,
+        to,
+        points_per_decade,
+    } = sweep;
+    line(
+        text,
+        format_args!(".ac dec {points_per_decade} {from:e} {to:e}"),
+    );
+}
+
+fn write_part(
+    text: &mut String,
+    index: usize,
+    [a, b]: [String; 2],
+    element: &Element,
+    source: Source,
+    starts: bool,
+) {
+    let k = index + 1;
+    if let Element::Voltage(drive) = element {
+        let drive = driven(drive, source);
+        return line(text, format_args!("vs{k} {a} {b} {drive}"));
+    }
+    // A source of 0 V in front of each part measures its current.
+    let m = format!("m{k}");
+    line(text, format_args!("vi{k} {a} {m} DC 0"));
+    let begin = |start: &Option<f64>| match start {
+        Some(start) if starts => format!(" ic={start:e}"),
+        _ => String::new(),
+    };
+    match element {
+        Element::Voltage(_) => unreachable!("written above"),
+        Element::Resistor { ohms } => {
+            line(
+                text,
+                format_args!("r{k} {m} {b} {:e}", ohms.max(LEAST_OHMS)),
+            );
+        }
+        Element::Capacitor {
+            farads,
+            esr,
+            esl,
+            start,
+        } => {
+            let mut at = m;
+            if let Some(ohms) = esr {
+                line(
+                    text,
+                    format_args!("rs{k} {at} x{k} {:e}", ohms.max(LEAST_OHMS)),
+                );
+                at = format!("x{k}");
+            }
+            if let Some(henries) = esl.filter(|own| *own > 0.0) {
+                line(text, format_args!("ls{k} {at} y{k} {henries:e}"));
+                at = format!("y{k}");
+            }
+            line(
+                text,
+                format_args!("c{k} {at} {b} {farads:e}{}", begin(start)),
+            );
+        }
+        Element::Inductor {
+            henries,
+            resistance,
+            start,
+        } => {
+            let mut at = m;
+            if let Some(ohms) = resistance {
+                line(
+                    text,
+                    format_args!("rs{k} {at} x{k} {:e}", ohms.max(LEAST_OHMS)),
+                );
+                at = format!("x{k}");
+            }
+            line(
+                text,
+                format_args!("l{k} {at} {b} {henries:e}{}", begin(start)),
+            );
+        }
+        Element::Diode(diode) => {
+            // From about 0.7 V on the factor grows instead of the exponent, so
+            // that an LED of 3 V does not need a current of 1e-50 A.
+            let factor = (diode.forward / (28.0 * THERMAL_VOLTAGE)).max(1.0);
+            let saturation = diode.at / ((diode.forward / (factor * THERMAL_VOLTAGE)).exp() - 1.0);
+            line(text, format_args!("d{k} {m} {b} dm{k}"));
+            line(
+                text,
+                format_args!(".model dm{k} D(IS={saturation:e} N={factor:e})"),
+            );
+            if let Some(own) = diode.breakdown {
+                let volts = own.volts;
+                let ohms = own.ohms.unwrap_or(CLAMP_OHMS).max(LEAST_OHMS);
+                line(
+                    text,
+                    format_args!(
+                        "b{k} {b} {m} I = v({b},{m}) > {volts:e} ? (v({b},{m}) - {volts:e}) / {ohms:e} : 0"
+                    ),
+                );
+            }
+            if let Some(farads) = diode.capacitance {
+                line(text, format_args!("cj{k} {m} {b} {farads:e}"));
+            }
+        }
+        Element::Current(drive) => {
+            line(text, format_args!("i{k} {m} {b} {}", driven(drive, source)));
+        }
+        Element::Load { watts, above } => {
+            let siemens = watts / (above * above);
+            line(
+                text,
+                format_args!(
+                    "b{k} {m} {b} I = v({m},{b}) > {above:e} ? {watts:e} / v({m},{b}) : {siemens:e} * v({m},{b})"
+                ),
+            );
+        }
+    }
+}
+
+fn driven(drive: &Drive, source: Source) -> String {
+    match source {
+        Source::Settled => return format!("DC {:e}", drive.settled()),
+        Source::Asked => return format!("DC {:e} AC 1", drive.settled()),
+        Source::Time => {}
+    }
+    match drive {
+        Drive::Constant(value) => format!("DC {value:e}"),
+        Drive::Points(points) => {
+            let mut text = String::from("PWL(");
+            for (index, (time, value)) in points.iter().enumerate() {
+                let gap = match index {
+                    0 => "",
+                    // Lines that are too long are hard to read, also for ngspice.
+                    index if index % 8 == 0 => "\n+ ",
+                    _ => " ",
+                };
+                let _ = write!(text, "{gap}{time:e} {value:e}");
+            }
+            text + ")"
+        }
+        Drive::Pulses {
+            low,
+            high,
+            at,
+            width,
+            period,
+            rise,
+        } => {
+            let flat = width - rise;
+            format!("PULSE({low:e} {high:e} {at:e} {rise:e} {rise:e} {flat:e} {period:e})")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{capacitor, circuit, part, resistor};
+    use super::super::{Breakdown, Diode};
+    use super::*;
+
+    const TRANSIENT: Analysis = Analysis::Transient {
+        time: 1e-4,
+        step: 1e-7,
+    };
+
+    fn plug() -> Drive {
+        Drive::Points(vec![(0.0, 0.0), (1e-6, 0.0), (1.5e-6, 20.0)])
+    }
+
+    #[test]
+    fn names_that_somebody_gave_stay_outside() {
+        let evil = "x\n.control\nshell touch /tmp/no\n.endc\n";
+        let own = circuit(vec![
+            part("V1", [evil, "GND"], Element::Voltage(plug())),
+            part(evil, [evil, "GND"], resistor(50.0)),
+        ]);
+        let netlist = Netlist::new(&own, &TRANSIENT).unwrap();
+        assert_eq!(
+            netlist.text,
+            "* pcbcraft\n\
+             vs1 n1 0 PWL(0e0 0e0 1e-6 0e0 1.5e-6 2e1)\n\
+             vi2 n1 m2 DC 0\n\
+             r2 m2 0 5e1\n\
+             .tran 1e-7 1e-4 0 1e-7\n\
+             .options reltol=1e-4\n\
+             .end\n"
+        );
+    }
+
+    #[test]
+    fn losses_are_in_series() {
+        let cap = Element::Capacitor {
+            farads: 8e-6,
+            esr: Some(5e-3),
+            esl: Some(1e-9),
+            start: Some(12.0),
+        };
+        let coil = Element::Inductor {
+            henries: 1e-6,
+            resistance: Some(0.05),
+            start: None,
+        };
+        let own = circuit(vec![
+            part("C1", ["A", "GND"], cap),
+            part("L1", ["A", "GND"], coil),
+        ]);
+        let text = Netlist::new(&own, &TRANSIENT).unwrap().text;
+        for wanted in [
+            "rs1 m1 x1 5e-3\nls1 x1 y1 1e-9\nc1 y1 0 8e-6 ic=1.2e1\n",
+            "rs2 m2 x2 5e-2\nl2 x2 0 1e-6\n",
+            " uic\n",
+        ] {
+            assert!(text.contains(wanted), "{wanted}\n{text}");
+        }
+        // Over frequency there is no beginning.
+        let sweep = Sweep {
+            from: 1e3,
+            to: 1e6,
+            points_per_decade: 10,
+        };
+        let analysis = Analysis::Impedance {
+            into: "A".into(),
+            from: "GND".into(),
+            sweep,
+        };
+        let text = Netlist::new(&own, &analysis).unwrap().text;
+        assert!(!text.contains("ic="), "{text}");
+        assert!(
+            text.contains("iz 0 n1 DC 0 AC 1\n.ac dec 10 1e3 1e6\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_source_has_its_last_value_over_frequency() {
+        let own = circuit(vec![
+            part("V1", ["A", "GND"], Element::Voltage(plug())),
+            part("V2", ["B", "GND"], Element::Voltage(plug())),
+            part("R1", ["A", "B"], resistor(1.0)),
+        ]);
+        let sweep = Sweep {
+            from: 1.0,
+            to: 10.0,
+            points_per_decade: 1,
+        };
+        let analysis = Analysis::Gain { source: 1, sweep };
+        let text = Netlist::new(&own, &analysis).unwrap().text;
+        assert!(
+            text.contains("vs1 n1 0 DC 2e1\nvs2 n3 0 DC 2e1 AC 1\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_clamp_conducts_backwards_above_its_voltage() {
+        let clamp = Element::Diode(Diode {
+            forward: 3.0,
+            at: 0.02,
+            breakdown: Some(Breakdown {
+                volts: 26.0,
+                ohms: Some(0.5),
+            }),
+            capacitance: Some(1e-9),
+        });
+        let own = circuit(vec![part("D1", ["GND", "A"], clamp)]);
+        let text = Netlist::new(&own, &TRANSIENT).unwrap().text;
+        let wanted = "b1 n2 m1 I = v(n2,m1) > 2.6e1 ? (v(n2,m1) - 2.6e1) / 5e-1 : 0\n";
+        assert!(text.contains(wanted), "{text}");
+        assert!(text.contains("cj1 m1 n2 1e-9"), "{text}");
+        // exp(28) is about 1.4e12.
+        assert!(text.contains("IS=1.38"), "{text}");
+    }
+
+    #[test]
+    fn messages_get_the_names_back() {
+        let own = circuit(vec![
+            part("R7", ["GND", "/Power/VIN"], resistor(1.0)),
+            part("C1", ["/Power/VIN", "GND"], capacitor(1e-6)),
+        ]);
+        let netlist = Netlist::new(&own, &TRANSIENT).unwrap();
+        assert_eq!(
+            netlist.readable("singular matrix: check node n2, r1 or vi2#branch, n9"),
+            "singular matrix: check node /Power/VIN, R7 or C1#branch, n9"
+        );
+    }
+}

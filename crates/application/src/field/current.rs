@@ -184,11 +184,17 @@ fn left_out(net: &str, heat: bool, air: Air, mut gaps: Vec<String>, flow: &Flow)
     } else {
         gaps.push("the heat: all numbers are for copper at 20 °C".into());
     }
-    if flow.step > 0.25 {
-        gaps.push(format!(
+    match flow.narrowest {
+        Some(narrowest) if narrowest < flow.step * 2.0 => gaps.push(format!(
+            "bends and ends of narrow tracks: the grid has cells of {} mm, and the narrowest track is {} mm wide",
+            short(flow.step),
+            short(narrowest)
+        )),
+        _ if flow.step > 0.25 => gaps.push(format!(
             "details of the copper smaller than {} mm",
             short(flow.step)
-        ));
+        )),
+        _ => {}
     }
     gaps
 }

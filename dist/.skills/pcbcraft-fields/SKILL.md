@@ -85,10 +85,10 @@ These programs are good at physics and know nothing of your parts. Compared with
 | Answer | Error of the calculation | What is uncertain on top of it |
 |---|---|---|
 | `b.impedance` | 1 to 2 % | ±10 % of a board from the factory: width, thickness, εr |
-| `b.current`: drop | About 1 % | Copper thickness: ordered 35 µm may be 28 to 40 |
+| `b.current`: drop | 1 to 2 %. Also behind a large pour, where `leftOut` says how wide the cells of the grid are | Copper thickness: ordered 35 µm may be 28 to 40 |
 | `b.current`: warming | Some per cent | Air, case, neighbours: easily 30 % |
 | `b.heat` | Some per cent | The power, and the same |
-| `b.fields`: S21, delay | 0.1 dB, 2 % | The parts at the ends |
+| `b.fields`: S21, `delayPs`, `lineOhms` | 0.1 dB, 3 %, 4 %. More for wide lines and thick boards, where the ends count | The parts at the ends |
 | `b.fields`: S11 | Meaningless below about −25 dB: the ends of the model reflect as much | The parts at the ends |
 
 - **A field model holds copper and insulation, and no parts.** The input of a chip, a filter, or a capacitor belongs into ngspice. Take ohms, picoseconds, milliohms, nanohenries from here to there.

@@ -1,5 +1,7 @@
 //! Voltages and currents over time, and what somebody wants to know of them.
 
+use std::borrow::Cow;
+
 use super::netlist::{current_of, voltage_of};
 use super::{refuse, Circuit, Fallible, RawPlot};
 
@@ -143,24 +145,24 @@ impl Transient {
         self.time.len()
     }
 
-    fn voltage(&self, net: &str) -> Fallible<Vec<f64>> {
+    fn voltage(&self, net: &str) -> Fallible<Cow<'_, [f64]>> {
         let net = self.circuit.known_net(net)?;
         if net == self.circuit.ground {
-            return Ok(vec![0.0; self.time.len()]);
+            return Ok(vec![0.0; self.time.len()].into());
         }
         let nets = self.circuit.nets();
         let index = nets.iter().position(|own| *own == net);
-        Ok(self.voltages[index.expect("a known net")].clone())
+        Ok((&self.voltages[index.expect("a known net")]).into())
     }
 
-    fn curve(&self, signal: &Signal) -> Fallible<Vec<f64>> {
+    fn curve(&self, signal: &Signal) -> Fallible<Cow<'_, [f64]>> {
         match signal {
             Signal::Net(net) => self.voltage(net),
             Signal::Between(one, other) => {
                 let (one, other) = (self.voltage(one)?, self.voltage(other)?);
-                Ok(one.iter().zip(other).map(|(a, b)| a - b).collect())
+                Ok(one.iter().zip(&*other).map(|(a, b)| a - b).collect())
             }
-            Signal::Current(part) => Ok(self.currents[self.circuit.index(part)?].clone()),
+            Signal::Current(part) => Ok((&self.currents[self.circuit.index(part)?]).into()),
         }
     }
 
@@ -261,13 +263,13 @@ impl Transient {
 }
 
 /// The places of at most about `count` values. The highest and the lowest of
-/// each stretch are among them, so no peak gets lost.
+/// each stretch are among them, so no peak gets lost, and so are both ends.
 pub fn with_peaks(values: &[f64], count: usize) -> Vec<usize> {
     if values.len() <= count {
         return (0..values.len()).collect();
     }
     let stretches = (count / 2).max(1);
-    let mut kept = Vec::new();
+    let mut kept = vec![0];
     for stretch in 0..stretches {
         let part = stretch * values.len() / stretches..(stretch + 1) * values.len() / stretches;
         let by_value = |a: &usize, b: &usize| values[*a].total_cmp(&values[*b]);
@@ -280,6 +282,8 @@ pub fn with_peaks(values: &[f64], count: usize) -> Vec<usize> {
             kept.push(one.max(other));
         }
     }
+    kept.push(values.len() - 1);
+    kept.dedup();
     kept
 }
 
@@ -359,7 +363,7 @@ mod tests {
             4
         );
         let points = result.points(&Signal::parse("A"), 0.0, 3.0, 2).unwrap();
-        assert_eq!(points, [(1.0, 10.0), (3.0, -10.0)]);
+        assert_eq!(points, [(0.0, 0.0), (1.0, 10.0), (3.0, -10.0)]);
         let points = result.points(&Signal::parse("A"), 0.5, 1.5, 100).unwrap();
         assert_eq!(points, [(0.5, 5.0), (1.0, 10.0), (1.5, 5.0)]);
     }

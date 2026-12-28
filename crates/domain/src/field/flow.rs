@@ -9,7 +9,10 @@ use crate::geometry::{contains, outline_window, BoardGeometry, Point, Source, Wi
 use super::plate::{
     area, cell, cells_of, even, levels, rounded, step_of, wall, Kinds, Level, COPPER_SIEMENS,
 };
-use super::{cover, is_copper, widths, Barrel, Bricks, Diffusion, Edge, Face, Nodes, Side, Stack};
+use super::{
+    cover, is_copper, widths, Barrel, Bricks, Diffusion, Edge, Face, Nodes, Side, Stack, LINES,
+    MANY_LINES,
+};
 
 /// Where a current goes in or out: one or more pads.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +49,8 @@ pub struct Flow {
     holes: Vec<Hole>,
     /// The side of a cell in millimetres.
     pub step: f64,
+    /// The width of the narrowest track.
+    pub narrowest: Option<f64>,
 }
 
 /// A plated hole, with the bricks that carry its current.
@@ -71,12 +76,17 @@ pub struct FlowAnswer {
     pub watts: f64,
     pub spots: Vec<Spot>,
     /// Where the most amperes go through a square millimetre: the place, the
-    /// layer, and how many.
+    /// layer, and how many, as the mean over some [`AROUND`] bricks.
     pub densest: Option<(Point, usize, f64)>,
     /// The plated hole with the most current, and how many carry some.
     pub hole: Option<(Point, f64)>,
     pub holes: usize,
 }
+
+/// So many bricks to each side count for the density at a place. That is about the
+/// width of the narrowest track. In a single brick it depends on the direction
+/// of the track, because the side of one at an angle is made of steps.
+const AROUND: usize = 2;
 
 impl Flow {
     pub fn new(
@@ -102,21 +112,16 @@ impl Flow {
         });
         let window = window.ok_or_else(none)?;
         // Four cells across the narrowest track, unless that is too many.
-        let narrow = widths(board, net).map_or(0.4, |(least, _)| least);
-        let wanted = (narrow / 4.0).clamp(0.04, 0.25);
+        let narrowest = widths(board, net).map(|(least, _)| least);
+        let wanted = (narrowest.unwrap_or(0.4) / 4.0).clamp(0.04, 0.25);
         let square = copper_area(board, stack, net, window);
         if square <= 0.0 {
             return Err(none());
         }
         let step = wanted.max((square / most as f64).sqrt());
-        Self::with_step(
-            board,
-            stack,
-            net,
-            [from].into_iter().chain(to),
-            window,
-            step,
-        )
+        let terminals = [from].into_iter().chain(to);
+        let own = Self::with_step(board, stack, net, terminals, window, step)?;
+        Ok(Self { narrowest, ..own })
     }
 
     fn with_step<'a>(
@@ -168,13 +173,20 @@ impl Flow {
             let lines = [bricks.x.clone(), bricks.y.clone()];
             let lines = [lines[0].as_slice(), lines[1].as_slice()];
             let name = &stack.copper[*layer].name;
-            cover(board, name, lines, is_own, |column, row, _, share| {
-                let share = step_of(share);
-                if share > 0.0 {
-                    let brick = bricks.index([column, row, index]);
-                    bricks.body[brick] = kinds.body(COPPER_SIEMENS * share, 0.0);
-                }
-            });
+            cover(
+                board,
+                name,
+                lines,
+                MANY_LINES,
+                is_own,
+                |column, row, _, share| {
+                    let share = step_of(share);
+                    if share > 0.0 {
+                        let brick = bricks.index([column, row, index]);
+                        bricks.body[brick] = kinds.body(COPPER_SIEMENS * share, 0.0);
+                    }
+                },
+            );
         }
         for ((column, row, index), siemens) in walls {
             let brick = bricks.index([column, row, index]);
@@ -239,6 +251,7 @@ impl Flow {
             sinks,
             holes,
             step,
+            narrowest: None,
         })
     }
 
@@ -271,25 +284,21 @@ impl Flow {
         for face in &self.question.faces {
             is_terminal[face.brick] = true;
         }
+        // The heat in the copper of a layer, and how much copper that is.
+        let mut warm = vec![(0.0, 0.0); bricks.body.len()];
         for brick in bricks.filled() {
             let watts = self.question.power_in(&self.nodes, values, brick);
             let at = bricks.middle(brick);
             own.watts += watts;
             own.spots.push(Spot { at, watts });
             let body = self.question.bodies[usize::from(bricks.body[brick]) - 1];
-            let Level::Copper(layer) = self.levels[bricks.place(brick)[2]] else {
-                continue;
-            };
-            // A brick with little copper is the side of something.
-            if is_terminal[brick] || body.conductivity < COPPER_SIEMENS * 0.6 {
-                continue;
-            }
-            let slope = (watts / bricks.volume(brick) / body.conductivity).sqrt();
-            let density = COPPER_SIEMENS * slope * 1e-6;
-            if own.densest.is_none_or(|(_, _, most)| density > most) {
-                own.densest = Some((Point::new(at[0], at[1]), layer, density));
+            let is_copper = matches!(self.levels[bricks.place(brick)[2]], Level::Copper(_));
+            if is_copper && !is_terminal[brick] {
+                let share = body.conductivity / COPPER_SIEMENS;
+                warm[brick] = (watts, bricks.volume(brick) * share);
             }
         }
+        own.densest = self.densest(&warm);
         for hole in &self.holes {
             let through = |level: usize| {
                 let own = hole.cells.iter().map(|(column, row)| {
@@ -318,6 +327,43 @@ impl Flow {
     }
 }
 
+impl Flow {
+    /// `warm` has the watts and the cubic metres of copper of each brick. The
+    /// heat of a cubic metre is the square of the density over the conductivity.
+    fn densest(&self, warm: &[(f64, f64)]) -> Option<(Point, usize, f64)> {
+        let bricks = &self.question.bricks;
+        let [columns, rows, _] = bricks.counts();
+        let mut own: Option<(usize, f64)> = None;
+        for (brick, (_, copper)) in warm.iter().enumerate() {
+            if *copper <= 0.0 {
+                continue;
+            }
+            let [column, row, level] = bricks.place(brick);
+            let near =
+                |at: usize, count: usize| at.saturating_sub(AROUND)..count.min(at + AROUND + 1);
+            let (mut watts, mut whole) = (0.0, 0.0);
+            for row in near(row, rows) {
+                for column in near(column, columns) {
+                    let (more, copper) = warm[bricks.index([column, row, level])];
+                    watts += more;
+                    whole += copper;
+                }
+            }
+            let square = watts / whole;
+            if own.is_none_or(|(_, most)| square > most) {
+                own = Some((brick, square));
+            }
+        }
+        let (brick, square) = own?;
+        let at = bricks.middle(brick);
+        let Level::Copper(layer) = self.levels[bricks.place(brick)[2]] else {
+            return None;
+        };
+        let density = (square * COPPER_SIEMENS).sqrt() * 1e-6;
+        Some((Point::new(at[0], at[1]), layer, density))
+    }
+}
+
 /// The copper of a net on all layers, in square millimetres.
 fn copper_area(board: &BoardGeometry, stack: &Stack, net: &str, window: Window) -> f64 {
     let step = (window.longer_side() / 100.0).max(0.05);
@@ -330,6 +376,7 @@ fn copper_area(board: &BoardGeometry, stack: &Stack, net: &str, window: Window) 
             board,
             &layer.name,
             [&x, &y],
+            LINES,
             is_own,
             |column, row, _, share| {
                 sum += share * area(&x, &y, (column, row));
@@ -471,6 +518,49 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("no copper on the board"));
+    }
+
+    /// A pour needs a grid that is as coarse as the track on it is wide. The
+    /// track still has to conduct as much as it does.
+    #[test]
+    fn a_track_keeps_its_copper_on_a_coarse_grid() {
+        for (width, step) in [(0.2, 0.173), (0.2, 0.288), (0.3, 0.288), (0.15, 0.173)] {
+            let way = stadium(Point::new(0.0, 0.0), Point::new(10.0, 0.0), width);
+            let own = board(
+                &["F.Cu", "B.Cu"],
+                vec![
+                    pad("F.Cu", 0.0),
+                    pad("F.Cu", 10.0),
+                    shape(Source::Track, "F.Cu", "A", way),
+                ],
+            );
+            let stack = Stack::of(&own, &BoardFacts::default()).unwrap();
+            let ends = [terminal(&[0], 0.0), terminal(&[1], 1.0)];
+            // The track lies elsewhere between the lines each time.
+            for shift in [0.0, 0.03, 0.07, 0.11] {
+                let window = Window {
+                    x_min: -1.0,
+                    x_max: 11.0,
+                    y_min: -3.0 - shift,
+                    y_max: 3.0,
+                };
+                let flow = Flow::with_step(&own, &stack, "A", ends.iter(), window, step);
+                let question = flow.unwrap().question;
+                let bricks = &question.bricks;
+                let [columns, rows, levels] = bricks.counts();
+                let across = (0..rows).map(|row| {
+                    let brick = bricks.index([columns / 2, row, levels - 1]);
+                    let body = usize::from(bricks.body[brick]).checked_sub(1);
+                    let share = body.map_or(0.0, |own| question.bodies[own].conductivity);
+                    share / COPPER_SIEMENS * bricks.size(brick)[1]
+                });
+                let found = across.sum::<f64>();
+                assert!(
+                    (found / width - 1.0).abs() < 0.02,
+                    "{width} mm in steps of {step} mm, {shift}: {found}"
+                );
+            }
+        }
     }
 
     /// A straight strip whose voltages are known.

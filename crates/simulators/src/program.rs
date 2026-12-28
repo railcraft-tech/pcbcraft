@@ -93,7 +93,16 @@ impl Program {
         })?;
         let status = self.wait(child, start)?;
         let log = fs::read(start.log).unwrap_or_default();
-        Ok((status, String::from_utf8_lossy(&log).into_owned()))
+        let log = String::from_utf8_lossy(&log).into_owned();
+        if let Some(signal) = signal_of(status) {
+            // The last lines are those of ordinary progress and say nothing of it.
+            bail!(
+                "{} crashed (signal {signal}), so its installation may be broken. Last it said: {}",
+                self.name,
+                tail(&log, 3)
+            );
+        }
+        Ok((status, log))
     }
 
     fn wait(&self, mut child: Child, start: &Start) -> Result<ExitStatus> {
@@ -104,8 +113,7 @@ impl Program {
                 return Ok(status);
             }
             if let Some(reason) = self.enough(child.id(), started.elapsed(), start) {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop(&mut child);
                 bail!("{} {reason}", self.name);
             }
             std::thread::sleep(pause);
@@ -141,6 +149,55 @@ impl Program {
             format!("took {own} GiB of memory, more than half of this computer; {instead}")
         })
     }
+}
+
+/// What ended a program that did not end by itself.
+fn signal_of(status: ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    return std::os::unix::process::ExitStatusExt::signal(&status);
+    #[cfg(not(unix))]
+    return status.code().filter(|_| false);
+}
+
+/// Stops a program and all that it started. A launcher only waits for another
+/// program, and so does GHDL when it was built with LLVM or GCC. They stay in the
+/// process group of this one, so that Ctrl+C in a terminal still reaches them.
+fn stop(child: &mut Child) {
+    let started = started_by(child.id());
+    let _ = child.kill();
+    if !started.is_empty() {
+        let mut command = Command::new("kill");
+        command
+            .arg("-KILL")
+            .args(started.iter().map(u32::to_string));
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        let _ = command.stderr(Stdio::null()).status();
+    }
+    let _ = child.wait();
+}
+
+/// The processes below one, at any depth. Only Linux says it in files.
+fn started_by(id: u32) -> Vec<u32> {
+    let parent = |id: u32| -> Option<u32> {
+        let text = fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
+        // The name before it is in brackets and can have any letters.
+        let after = text.rsplit_once(')')?.1;
+        after.split_whitespace().nth(1)?.parse().ok()
+    };
+    let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
+    let all = entries.filter_map(|entry| {
+        let id = entry.file_name().to_str()?.parse().ok()?;
+        Some((id, parent(id)?))
+    });
+    let all: Vec<(u32, u32)> = all.collect();
+    let mut own = vec![id];
+    let mut next = 0;
+    while let Some(above) = own.get(next).copied() {
+        let below = all.iter().filter(|(_, parent)| *parent == above);
+        own.extend(below.map(|(id, _)| *id));
+        next += 1;
+    }
+    own.split_off(1)
 }
 
 /// How much memory the computer has. Only Linux says it in a file.
@@ -253,6 +310,35 @@ pub mod tests {
             "{err}"
         );
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn what_a_launcher_started_is_stopped_with_it() {
+        let dir = Dir::new("launcher");
+        let log = dir.path().join("log");
+        let program = plays(&dir, "x", "sleep 60 & echo $!; wait");
+        let err = program.run(&start(&dir, &log, Duration::from_millis(300)));
+        assert!(err.unwrap_err().to_string().contains("did not finish"));
+        let id = fs::read_to_string(&log).unwrap();
+        let stat = format!("/proc/{}/stat", id.trim());
+        let started = Instant::now();
+        // It is gone, or waits for whoever takes over the orphans to notice.
+        while fs::read_to_string(&stat).is_ok_and(|text| !text.contains(") Z")) {
+            assert!(started.elapsed() < Duration::from_secs(3), "it goes on");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_crash_is_no_answer_and_no_mistake_of_the_input() {
+        let dir = Dir::new("crash");
+        let log = dir.path().join("log");
+        let program = plays(&dir, "x", "echo almost done; kill -SEGV $$");
+        let err = program.run(&start(&dir, &log, Duration::from_secs(5)));
+        let err = err.unwrap_err().to_string();
+        assert!(err.contains("x crashed (signal 11)"), "{err}");
+        assert!(err.ends_with("Last it said: almost done"), "{err}");
     }
 
     #[test]

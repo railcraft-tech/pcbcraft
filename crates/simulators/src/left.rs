@@ -1,6 +1,7 @@
 //! The files that a run left behind.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -21,16 +22,35 @@ pub fn write(case: &RawCase, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// What changed in a folder since `before`, but for the input of the run.
-pub fn files(case: &RawCase, dir: &Path, before: SystemTime) -> Vec<RawFile> {
+/// What changed in a folder since `before`, but for the input of the run. Only
+/// those that somebody `wants` come with their text.
+pub fn files(
+    case: &RawCase,
+    dir: &Path,
+    before: SystemTime,
+    wants: fn(&Path) -> bool,
+) -> Vec<RawFile> {
     let mut own = Vec::new();
-    collect(dir, dir, before, DEPTH, &mut own);
+    collect(dir, dir, before, wants, DEPTH, &mut own);
     own.retain(|file| case.main != file.name && !case.files.iter().any(|own| own.0 == file.name));
     own.sort_by(|a, b| a.name.cmp(&b.name));
     own
 }
 
-fn collect(root: &Path, dir: &Path, before: SystemTime, depth: usize, own: &mut Vec<RawFile>) {
+/// Whether the first byte of a file is this one.
+pub fn begins_with(path: &Path, byte: u8) -> bool {
+    let mut first = [0];
+    File::open(path).is_ok_and(|mut file| file.read_exact(&mut first).is_ok()) && first == [byte]
+}
+
+fn collect(
+    root: &Path,
+    dir: &Path,
+    before: SystemTime,
+    wants: fn(&Path) -> bool,
+    depth: usize,
+    own: &mut Vec<RawFile>,
+) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -40,7 +60,7 @@ fn collect(root: &Path, dir: &Path, before: SystemTime, depth: usize, own: &mut 
             continue;
         };
         if kind.is_dir() && depth > 1 {
-            collect(root, &path, before, depth - 1, own);
+            collect(root, &path, before, wants, depth - 1, own);
         }
         let Ok(file) = entry.metadata() else {
             continue;
@@ -50,7 +70,7 @@ fn collect(root: &Path, dir: &Path, before: SystemTime, depth: usize, own: &mut 
         if !kind.is_file() || !is_new || own.len() >= MOST_FILES {
             continue;
         }
-        let text = (file.len() <= MOST_BYTES)
+        let text = (file.len() <= MOST_BYTES && wants(&path))
             .then(|| fs::read(&path).ok())
             .flatten();
         let text = text.filter(|bytes| !bytes.contains(&0));

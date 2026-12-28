@@ -82,7 +82,8 @@ The answer then has the curves, and what the commands printed:
 |---|---|
 | `over` | What the curves run over: `name`, `unit`, `from`, `to`, and the number of `steps`. Not there for a single point such as `.op` |
 | `signals` | By name: `max`, `maxAt`, `min`, `minAt`, `first`, `last`, over time also `mean` and `rms`. A single point has `value` |
-| `points` | In a signal: `[time, value]`. Over frequency `[hertz, size, degrees]` |
+| `moreSignals` | The names of the signals after the first 20. Ask for them with `--signal`, or write the answer to a file with `--output`, which has all of them |
+| `points` | In a signal: `[time, value]`. Over frequency `[hertz, size, degrees]`. With more than 8 signals they need `--signal` or `--output` |
 | `messages` | What ngspice complained about. It can complain and go on, so read them |
 | `printed` | What the commands of the netlist printed, line by line |
 

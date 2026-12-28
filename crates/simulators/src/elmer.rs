@@ -106,10 +106,18 @@ impl RawProgram for Elmer {
         log.push_str(&text);
         Ok(RawFiles {
             is_success: is_success && text.contains(DONE),
-            files: left::files(case, dir, before),
+            files: left::files(case, dir, before, is_scalar),
             log,
         })
     }
+}
+
+/// A file of SaveScalars, which has another one with its names, or that one. A
+/// field takes many megabytes, and nobody reads it here.
+fn is_scalar(path: &Path) -> bool {
+    let mut names = path.as_os_str().to_os_string();
+    names.push(".names");
+    path.extension().is_some_and(|own| own == "names") || Path::new(&names).is_file()
 }
 
 /// The lines in which Elmer says what is wrong, or else the last ones.
@@ -180,7 +188,7 @@ echo "ELMER SOLVER FINISHED; ALL DONE""#;
     #[test]
     fn a_raw_run_makes_the_mesh_first_and_lists_what_is_new() {
         let dir = Dir::new("elmer-raw");
-        let script = r#"echo "$@"; mkdir -p plate; echo 1.5 > plate/x.dat; echo "ALL DONE""#;
+        let script = r#"echo "$@"; mkdir -p plate; echo 1.5 > plate/x.dat; echo a > plate/x.dat.names; echo b > plate/x.vtu; echo "ALL DONE""#;
         let case = RawCase {
             main: "case.sif".into(),
             files: vec![
@@ -194,8 +202,16 @@ echo "ELMER SOLVER FINISHED; ALL DONE""#;
         assert!(own.is_success);
         let lines: Vec<&str> = own.log.lines().collect();
         assert_eq!(lines, ["1 2 plate.grd", "ALL DONE", "case.sif", "ALL DONE"]);
-        assert_eq!(own.files.len(), 1, "{:?}", own.files);
-        assert_eq!(own.files[0].name, "plate/x.dat");
-        assert_eq!(own.files[0].text.as_deref(), Some("1.5\n"));
+        let files = own.files.iter();
+        let files: Vec<_> = files.map(|own| (&*own.name, own.text.as_deref())).collect();
+        // Of the field itself only the size is told.
+        assert_eq!(
+            files,
+            [
+                ("plate/x.dat", Some("1.5\n")),
+                ("plate/x.dat.names", Some("a\n")),
+                ("plate/x.vtu", None)
+            ]
+        );
     }
 }

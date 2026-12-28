@@ -10,8 +10,9 @@ pub const COPPER_SIEMENS: f64 = 5.8e7;
 /// Copper on the wall of a hole.
 const PLATING_MM: f64 = 0.02;
 /// The share of copper in a brick is one of so many steps, because each step is
-/// a material of its own.
-const SHARES: f64 = 8.0;
+/// a material of its own. A track that is as wide as one brick is right to one
+/// step at each of its sides, so eight of them were wrong by up to an eighth.
+const SHARES: f64 = 128.0;
 
 /// What a row of bricks is, from the back to the front.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,8 +157,8 @@ mod tests {
 
     #[test]
     fn values_round_to_a_few_kinds() {
-        assert_eq!(step_of(0.05), 0.0);
-        assert_eq!(step_of(0.4), 0.375);
+        assert_eq!(step_of(0.003), 0.0);
+        assert_eq!(step_of(0.4), 0.3984375);
         assert!((rounded(123_456.0) - 120_000.0).abs() < 1e-6);
         let mut kinds = Kinds::default();
         assert_eq!(kinds.body(1.0, 0.0), 1);

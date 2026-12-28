@@ -678,8 +678,8 @@ fn registry() -> Vec<Tool> {
                 json!({
                     "file": {"type": "string", "description": "Netlist file, relative to cwd. Pass one of file and netlist."},
                     "netlist": {"type": "string", "description": "The netlist, for example \"V1 in 0 AC 1\\nR1 in out 1k\\nC1 out 0 100n\\n.ac dec 20 10 1Meg\". M is milli, Meg is mega. Node 0 is ground. Pass one of file and netlist."},
-                    "signal": {"type": "array", "items": {"type": "string"}, "description": "Signals to return, for example [\"v(out)\", \"i(v1)\"]. Omit it for all but those inside subcircuits. The current of other parts needs .options savecurrents and is called i(@r1[i])."},
-                    "points": {"type": "integer", "description": "Add about this many points of each curve, with every peak: [time, value], and over frequency [hertz, size, degrees]. Omit it for the summary alone."},
+                    "signal": {"type": "array", "items": {"type": "string"}, "description": "Signals to return, for example [\"v(out)\", \"i(v1)\"]. Omit it for all but those inside subcircuits; after 20 the others are only named. The current of other parts needs .options savecurrents and is called i(@r1[i])."},
+                    "points": {"type": "integer", "description": "Add about this many points of each curve, with every peak: [time, value], and over frequency [hertz, size, degrees]. Above 8 signals name them. Omit it for the summary alone."},
                     "format": format_property(SPICE_FORMATS, "json for the numbers, png for a chart of the one analysis in the netlist, with at most 8 lines. Defaults to json."),
                     "output": {"type": "string", "description": "JSON defaults to the response. PNG defaults to spice.png. inline returns the picture as an image."}
                 }),

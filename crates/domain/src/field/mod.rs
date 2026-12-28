@@ -18,7 +18,7 @@ mod stack;
 mod waves;
 
 pub use bricks::{Body, Bricks, Diffusion, Edge, Face, Nodes, Side};
-pub use copper::{cover, is_copper, Barrel};
+pub use copper::{cover, is_copper, Barrel, LINES, MANY_LINES};
 pub use cut::{length_of, places, widths, Cut, Impedance, Owner, Place, Strip};
 pub use flow::{Flow, FlowAnswer, FlowError, Spot, Terminal};
 pub use heat::{pad_spots, Heat, Warm};

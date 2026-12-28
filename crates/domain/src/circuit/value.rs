@@ -45,18 +45,23 @@ impl Unit {
 }
 
 /// `4k7`, `10uF`, `100us`, or a number in the SI unit. The unit may be left out,
-/// so `10u` will do for a capacitor.
+/// so `10u` will do for a capacitor. There may be a space before the unit, but
+/// not before more digits: `1k 0603` is not 1.0603 kΩ.
 pub fn read(text: &str, unit: Unit) -> Fallible<f64> {
-    let compact: String = text
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
+    let mut words = text.split_whitespace();
+    let mut compact = words.next().unwrap_or_default().to_string();
+    let mut is_one = true;
+    for word in words {
+        is_one &= !word.contains(|c: char| c.is_ascii_digit());
+        compact.push_str(word);
+    }
+    let compact = compact
         .replace(['\u{3a9}', '\u{2126}', 'ω'], "ohm")
         .replace(['µ', 'μ'], "u");
-    if let Some(value) = number(&compact, unit) {
-        return Ok(value);
+    match number(&compact, unit) {
+        Some(value) if is_one => Ok(value),
+        _ => refuse!("'{text}' is not a value such as {}", unit.example()),
     }
-    refuse!("'{text}' is not a value such as {}", unit.example())
 }
 
 fn number(compact: &str, unit: Unit) -> Option<f64> {
@@ -84,27 +89,68 @@ fn number(compact: &str, unit: Unit) -> Option<f64> {
 }
 
 /// The value in the field of a symbol, where more may follow: `10uF 50V`,
-/// `4.7u 3A`, `10 kΩ 1%`, or `100n/50V`.
+/// `4.7u 3A`, `10 kΩ 1%`, or `100n/50V`. A person wrote it for persons, so what
+/// can be read in two ways is an error and not a guess.
 pub fn read_written(text: &str, unit: Unit) -> Fallible<f64> {
-    if let Ok(value) = read(text, unit) {
-        return Ok(value);
-    }
-    let mut words = text
-        .split(|c: char| c.is_whitespace() || matches!(c, '/' | ',' | ';'))
-        .filter(|word| !word.is_empty());
-    let first = words.next().unwrap_or_default();
-    if first.parse::<f64>().is_ok() {
-        let second = words.next().unwrap_or_default();
-        if let Ok(value) = read(&format!("{first}{second}"), unit) {
-            return Ok(value);
+    let mut words = text.split_whitespace();
+    let word = words.next().unwrap_or_default();
+    let mut own = first_value(word, text)?;
+    let next = words.next().unwrap_or_default();
+    // Nothing was cut off, so the unit may be in the next word.
+    if own == word.replacen(',', ".", 1) && own.parse::<f64>().is_ok() {
+        if next.len() == 3 && next.bytes().all(|own| own.is_ascii_digit()) {
+            refuse!("'{text}' may be one number or two; write it without the space");
+        }
+        let letters = next.find(|c: char| !c.is_alphabetic());
+        let joined = format!("{own}{}", &next[..letters.unwrap_or(next.len())]);
+        if read(&joined, unit).is_ok() {
+            own = joined;
         }
     }
-    match read(first, unit) {
-        Ok(value) => Ok(value),
-        Err(_) => refuse!(
+    let Ok(value) = read(&own, unit) else {
+        refuse!(
             "'{text}' does not begin with a value such as {}",
             unit.example()
-        ),
+        );
+    };
+    if matches!(unit, Unit::Farad | Unit::Henry) && !says_its_size(&own) {
+        refuse!(
+            "'{text}' may count in µ, in p, or be a code; write it with its unit, such as {}",
+            unit.example()
+        );
+    }
+    Ok(value)
+}
+
+/// The first of the values that `/`, `;`, and `,` keep apart in a word. Between
+/// two digits a comma is the decimal point, as in `4,7k`.
+fn first_value(word: &str, text: &str) -> Fallible<String> {
+    let word = word.split(['/', ';']).next().unwrap_or_default();
+    let Some((whole, rest)) = word.split_once(',') else {
+        return Ok(word.into());
+    };
+    let is_number = !whole.is_empty() && whole.bytes().all(|own| own.is_ascii_digit());
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if !is_number || digits == 0 {
+        return Ok(whole.into());
+    }
+    if digits == 3 && whole != "0" || rest.contains([',', '.']) {
+        refuse!("the comma in '{text}' may be a decimal point or not; write it with a point");
+    }
+    Ok(format!("{whole}.{rest}"))
+}
+
+/// Whether a capacitor or an inductor has a prefix or its unit. `0.1` is meant
+/// in µF, `100` in pF, `104` is a code, `4R7` has µH, and `f` may be femto.
+fn says_its_size(value: &str) -> bool {
+    let is_plain = value.parse::<f64>().is_ok();
+    match is_plain {
+        // 1e-6 is no way to write anything but the SI unit.
+        true => value.contains(['e', 'E']),
+        false => {
+            value.contains(['p', 'P', 'n', 'N', 'u', 'U', 'µ', 'μ', 'm', 'F', 'H', 'h'])
+                || value.to_ascii_lowercase().ends_with("farad")
+        }
     }
 }
 
@@ -158,6 +204,9 @@ mod tests {
             ("nan", Unit::Ohm),
             ("DNP", Unit::Farad),
             ("R", Unit::Ohm),
+            ("1k 2512", Unit::Ohm),
+            ("10 000", Unit::Ohm),
+            ("4,7k", Unit::Ohm),
         ] {
             let read = read(text, unit);
             assert!(read.is_err(), "{text}: {read:?}");
@@ -175,11 +224,58 @@ mod tests {
             ("100n/50V", Unit::Farad, 100e-9),
             ("22", Unit::Ohm, 22.0),
             ("22 1%", Unit::Ohm, 22.0),
+            // A number after it is the size of the case or a voltage.
+            ("1k 0603", Unit::Ohm, 1e3),
+            ("1k 2512", Unit::Ohm, 1e3),
+            ("22 0603", Unit::Ohm, 22.0),
+            ("100n 50", Unit::Farad, 100e-9),
+            ("10u 0805", Unit::Farad, 10e-6),
+            ("10 k", Unit::Ohm, 1e4),
+            ("10 k1%", Unit::Ohm, 1e4),
+            ("4k7 Ω", Unit::Ohm, 4700.0),
+            ("100 nF/50V", Unit::Farad, 100e-9),
+            // A decimal comma, and one that is none.
+            ("4,7k", Unit::Ohm, 4700.0),
+            ("0,1R", Unit::Ohm, 0.1),
+            ("0,1uF", Unit::Farad, 100e-9),
+            ("0,100uF", Unit::Farad, 100e-9),
+            ("4,7 u 3A", Unit::Henry, 4.7e-6),
+            ("10k,1%", Unit::Ohm, 1e4),
+            ("4.7k,1%", Unit::Ohm, 4700.0),
+            ("100n,50V", Unit::Farad, 100e-9),
+            // With its unit or as a power of ten it is meant.
+            ("1F 5.5V", Unit::Farad, 1.0),
+            ("1 H", Unit::Henry, 1.0),
+            ("1e-6", Unit::Farad, 1e-6),
         ] {
             let value = read_written(text, unit).unwrap_or_else(|err| panic!("{text}: {err}"));
             assert!(close(value, wanted), "{text}: {value}");
         }
         assert!(read_written("C", Unit::Farad).is_err());
         assert!(read_written("X7R 10u", Unit::Farad).is_err());
+    }
+
+    /// A wrong value looks as good as a right one.
+    #[test]
+    fn a_field_that_can_mean_two_things_is_refused() {
+        for (text, unit, wanted) in [
+            ("1,000", Unit::Ohm, "comma"),
+            ("2,200uF", Unit::Farad, "comma"),
+            ("1,000.5", Unit::Ohm, "comma"),
+            ("10 000", Unit::Ohm, "one number or two"),
+            ("100,1%", Unit::Ohm, "begin with a value"),
+            ("0.1", Unit::Farad, "with its unit"),
+            ("0.1 50V", Unit::Farad, "with its unit"),
+            ("100", Unit::Farad, "with its unit"),
+            ("104", Unit::Farad, "with its unit"),
+            ("100f", Unit::Farad, "with its unit"),
+            ("4R7", Unit::Farad, "with its unit"),
+            ("4R7", Unit::Henry, "with its unit"),
+            ("100", Unit::Henry, "with its unit"),
+        ] {
+            let read = read_written(text, unit);
+            let err = read.expect_err(text).to_string();
+            assert!(err.contains(wanted), "{text}: {err}");
+        }
     }
 }

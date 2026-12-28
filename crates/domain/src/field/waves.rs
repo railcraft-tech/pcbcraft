@@ -13,7 +13,7 @@ use crate::geometry::{
 use super::copper::{is_copper, spans};
 use super::openems::{nearest, position, Block, WavePort, Waves, ABSORBING};
 use super::port::Port;
-use super::{cover, length_of, lines, widths, Barrel, Sizes, Stack, Terminal};
+use super::{cover, length_of, lines, widths, Barrel, Sizes, Stack, Terminal, LINES};
 
 /// Around the net, and above and below the board.
 const MARGIN_MM: f64 = 3.0;
@@ -438,6 +438,7 @@ fn sheets<'a>(
             board,
             &layer.name,
             [x, y],
+            LINES,
             |_| true,
             |column, row, net, share| {
                 let next = FILLED + nets.len() as u32;

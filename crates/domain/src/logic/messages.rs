@@ -1,7 +1,7 @@
 //! What GHDL prints. It ends with 0 also when an assertion failed, so the text
 //! decides.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Severity {
     Note,
     Warning,

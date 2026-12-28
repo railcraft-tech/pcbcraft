@@ -226,7 +226,7 @@ let own = b.current("+5V", #{ from: "J1", to: "U2.1", amps: "1.5A", heat: false 
 | `ambient` | Temperature of the air in °C, 25 by default |
 | `air` | What each side gives to the air, in W/(m²·K), 10 by default |
 
-The answer has `drops` with `millivolts` for each sink, `milliohms` when there is one sink, `watts`, `densest` (`ampsPerMm2`, `at`, `layer`), `vias` (`count`, `mostAmps`, `at`), and with heat `riseK` and `hottest`.
+The answer has `drops` with `millivolts` for each sink, `milliohms` when there is one sink, `watts`, `densest` (`ampsPerMm2` as the mean over about the width of the narrowest track, `at`, `layer`), `vias` (`count`, `mostAmps`, `at`), and with heat `riseK` and `hottest`.
 
 ### .heat(parts, args)
 
@@ -259,7 +259,7 @@ let own = board().fields("RF", #{ from: "U1", to: "J2", points: 5 });
 | `solid` | `true` closes all gaps in the planes, to see what they cost |
 | `run` | `false` starts no program. The answer is `cells`, `steps`, `aboutSeconds`, `leftOut`, and `xml`, the input of openEMS |
 
-The answer has `points` (`hertz`, `s11Db`, `s21Db`), `worst`, `matchedToHertz`, `delayPs`, `lengthMm`, `planes`, and `cells`. When there is less time left than it takes, it is an error at once.
+The answer has `points` (`hertz`, `s11Db`, `s21Db`), `worst`, `matchedToHertz`, `delayPs`, `lineOhms`, `lengthMm`, `planes`, and `cells`. `delayPs` and `lineOhms` are those of an even line that would do the same as all that is between the ends, so a gap in the plane raises both; they are `()` when nothing there behaves like a line. When there is less time left than it takes, it is an error at once.
 
 ## Proposals
 

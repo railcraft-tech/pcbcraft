@@ -34,6 +34,8 @@ Every part but the MOSFET has two ends: `c.resistor(name, [from, to], value)`. A
 
 A value is a number in the SI unit or a text such as `"10uF"`, `"50mΩ"`, or `"100us"`. The unit may be left out: `"10u"`. In place of the value alone, a map says more.
 
+The value of a part of the schematic is read from its field, where more may follow: `10uF 50V`, `4,7k 1%`, `1k 0603`. What can mean two things is an error and not a guess: `1,000`, and a capacitor or an inductor without its unit, such as `0.1`, `104`, or `4R7`. Write the unit into the schematic, or leave the part out and add it by hand.
+
 ### .resistor(name, nets, value)
 
 `value` in ohms.

@@ -1,11 +1,10 @@
 //! What is left of a fast signal at the other end of its tracks.
 
-use std::f64::consts::PI;
 use std::time::Duration;
 
 use anyhow::{bail, ensure, Result};
 use pcbcraft_domain::circuit::Unit;
-use pcbcraft_domain::field::openems::{decibels, magnitude, Phasor, Waves};
+use pcbcraft_domain::field::openems::{decibels, line_between, magnitude, Phasor, Waves};
 use pcbcraft_domain::field::{Flow, Scene, WaveOptions};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -160,10 +159,10 @@ impl FieldsWork {
             .iter()
             .min_by(|a, b| magnitude(a.2).total_cmp(&magnitude(b.2)));
         let worst = worst.expect("there is a point");
-        // At a low frequency the phase has not turned around yet.
+        // At a low frequency the way is short for a wave.
         let low = waves.hertz / 40.0;
-        let early = waves.scattering(&run.signals, low)[1];
-        let delay = -early.1.atan2(early.0) / (2.0 * PI * low);
+        let early = waves.scattering(&run.signals, low);
+        let line = line_between(early[0], early[1], waves.ohms, low);
         let planes =
             self.scene.planes.each_ref().map(
                 |(layer, net)| json!({ "layer": plate.board.copper_layers[*layer], "net": net }),
@@ -175,7 +174,8 @@ impl FieldsWork {
             "planes": planes,
             "ohms": waves.ohms,
             "lengthMm": short(self.scene.length_mm),
-            "delayPs": short(delay * 1e12),
+            "delayPs": line.map(|own| short(own.seconds * 1e12)),
+            "lineOhms": line.map(|own| short(own.ohms)),
             "worst": { "hertz": short(worst.0), "s21Db": short(decibels(worst.2)) },
             "points": rows,
             "cells": waves.cells(),

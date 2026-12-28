@@ -1,5 +1,7 @@
 //! Line charts: panels under each other over one axis.
 
+use std::collections::HashMap;
+
 use anyhow::{anyhow, Result};
 use pcbcraft_domain::chart::{labelled, Axis, Chart, Line, Panel};
 use tiny_skia::{
@@ -7,7 +9,6 @@ use tiny_skia::{
     Transform,
 };
 
-use crate::geometry_png::encode;
 use crate::text::{measure, text_path};
 
 type Rgb = [u8; 3];
@@ -73,6 +74,40 @@ pub fn chart_png(chart: &Chart) -> Result<Vec<u8>> {
     let middle = (margins.left + WIDTH - margins.right - measure(&name, TEXT).width) / 2.0;
     sheet.text(&name, TEXT, middle, top + TEXT, QUIET_INK);
     encode(&sheet.0)
+}
+
+/// Lines on white have few colours, also with their soft edges, so a palette
+/// loses nothing and takes a sixth of the bytes.
+fn encode(sheet: &Pixmap) -> Result<Vec<u8>> {
+    let mut palette = Vec::new();
+    let mut known: HashMap<Rgb, usize> = HashMap::new();
+    let mut places = Vec::with_capacity(sheet.pixels().len());
+    // The sheet is opaque.
+    let pixels = sheet.pixels().iter();
+    let colours = pixels.map(|own| [own.red(), own.green(), own.blue()]);
+    for colour in colours.clone() {
+        let place = *known.entry(colour).or_insert_with(|| {
+            palette.extend(colour);
+            palette.len() / 3 - 1
+        });
+        places.push(place as u8);
+    }
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, sheet.width(), sheet.height());
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Best);
+    encoder.set_filter(png::FilterType::NoFilter);
+    if known.len() <= 256 {
+        encoder.set_color(png::ColorType::Indexed);
+        encoder.set_palette(palette);
+    } else {
+        encoder.set_color(png::ColorType::Rgb);
+        places = colours.flatten().collect();
+    }
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&places)?;
+    drop(writer);
+    Ok(bytes)
 }
 
 fn with_unit(name: &str, unit: &str) -> String {
@@ -514,6 +549,19 @@ mod tests {
         assert!(LINES[..3].iter().all(|colour| has(&png, *colour)));
         assert!(!has(&png, LINES[3]));
         assert_eq!(crate::png_size(&png).unwrap().0, WIDTH as u32);
+        assert!(png.len() < 50_000, "{}", png.len());
+    }
+
+    #[test]
+    fn a_picture_with_many_colours_keeps_all_of_them() {
+        let mut sheet = Sheet::new(20).unwrap();
+        for shade in 0..300_u32 {
+            let colour = [shade as u8, (shade >> 8) as u8, 7];
+            let place = Rect::from_xywh(shade as f32, 0.0, 1.0, 1.0).unwrap();
+            sheet.fill(Some(PathBuilder::from_rect(place)), colour);
+        }
+        let png = encode(&sheet.0).unwrap();
+        assert_eq!(Pixmap::decode_png(&png).unwrap(), sheet.0);
     }
 
     #[test]

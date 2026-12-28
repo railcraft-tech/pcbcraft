@@ -11,6 +11,7 @@ use super::flow::Spot;
 use super::plate::{area, cell, cells_of, levels, rounded, step_of, wall, Kinds, Level};
 use super::{
     cover, is_copper, lines, Barrel, Bricks, Diffusion, Edge, Face, Nodes, Side, Sizes, Stack,
+    LINES,
 };
 
 /// In watts per metre and kelvin.
@@ -152,6 +153,7 @@ impl Heat {
                 board,
                 &layer.name,
                 ends,
+                LINES,
                 |_| true,
                 |column, row, _, share| {
                     own[row * columns + column] += share;

@@ -31,11 +31,13 @@ pub struct SpiceRunArgs {
     #[serde(default)]
     pub netlist: Option<String>,
     /// A signal to return, repeatable, for example `v(out)` or `i(v1)`. Omit it
-    /// for all but those inside subcircuits.
+    /// for all but those inside subcircuits. Of more than 20 it then names the
+    /// others, unless the answer goes to a file.
     #[arg(long)]
     #[serde(default)]
     signal: Vec<String>,
-    /// Add about this many points of each curve, with every peak.
+    /// Add about this many points of each curve, with every peak. With more than
+    /// 8 signals it takes `--signal`, or a file for the answer.
     #[arg(long)]
     #[serde(default)]
     points: Option<usize>,
@@ -85,7 +87,8 @@ fn answer(cwd: &Path, args: &SpiceRunArgs, netlist: &str) -> Result<Outcome> {
         let notes: String = messages.map(|line| format!("ngspice: {line}\n")).collect();
         return Ok(Outcome::file(PNG_NAME, MediaType::Png, bytes, target).after(&notes));
     }
-    let value = answer.json(&args.signal, args.points)?;
+    let is_file = output.is_some_and(|path| path != Path::new("-"));
+    let value = answer.json(&args.signal, args.points, is_file)?;
     match output {
         Some(path) if path != Path::new("-") => {
             let text = serde_json::to_string_pretty(&value)? + "\n";

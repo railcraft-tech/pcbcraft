@@ -89,8 +89,8 @@ A pin that the symbol calls an input can only be read by its model. All others c
 | `ended`, `at` | `finish`: the test called `std.env.finish`. `time`: it was stopped, which is good only when you passed `time`. `idle`: nothing was left to happen. `unsettled`: signals went on to change without any time passing |
 | `why` | What else is wrong when no assertion failed, for example that nothing in the source asserts anything |
 | `nets` | Nets that floated at an input, or had no clear level, for longer than `settle`: `net`, `at`, `problem`, and the `pins` on it. Only the first ones, because they cause the others. `later` counts those |
-| `failures` | Assertions that failed: `at`, `severity`, `file`, `line`, `text`. The first 20. `moreFailures` counts the rest |
-| `reports` | Notes and warnings of the source, in the same form |
+| `failures` | Assertions that failed: `at`, `severity`, `file`, `line`, `text`. The first 20 different ones. One that fails again and again has `count` and `lastAt`. `moreFailures` counts the rest |
+| `reports` | Notes and warnings of the source, in the same form. The first 50 different ones, and `moreReports` |
 | `messages` | What GHDL itself said |
 | `pulls` | Resistors that it found: `R1 pulls /SEL to +3V3` |
 | `joined` | Nets that a wire made one |

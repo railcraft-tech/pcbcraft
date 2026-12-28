@@ -47,7 +47,7 @@ The datasheet of the exact part comes before these files, and so do the limits o
 
 ### Ready scripts
 
-They measure what no test covers. The last three simulate a few parts of the schematic and need the program ngspice; their answer depends on what you know about the parts, so give `real` values from the datasheets and pass on what `assumed` and the notes say. With `picture=1` they also draw their curves. Run one with `script_run`, `file` set to its path in the folder of this skill, and `arg` as a list such as `["net=USB_D_P"]`; on the CLI `pcbcraft script run FILE --arg net=USB_D_P`. The comment at the top of each lists its arguments. Fill the zones in KiCad and save first. The answer is data: judge it with the knowledge file, and say what it does not cover.
+They measure what no test covers. The last three simulate a few parts of the schematic and need the program ngspice; their answer depends on what you know about the parts, so give `real` values from the datasheets and pass on what `assumed`, `guessed`, and the notes say. With `picture=1` they also draw their curves. Run one with `script_run`, `file` set to its path in the folder of this skill, and `arg` as a list such as `["net=USB_D_P"]`; on the CLI `pcbcraft script run FILE --arg net=USB_D_P`. The comment at the top of each lists its arguments. Fill the zones in KiCad and save first. The answer is data: judge it with the knowledge file, and say what it does not cover.
 
 | Question | Script | Needs |
 |---|---|---|

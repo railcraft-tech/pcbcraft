@@ -35,7 +35,7 @@ let there = b.current("+3V3", ask);
 | `milliohms` | With one sink |
 | `watts` | Lost in this copper |
 | `vias` | How many there are, and the current of the busiest |
-| `densest` | Where the current is closest together, in A/mm² |
+| `densest` | Where the current is closest together, in A/mm², as the mean over about the width of the narrowest track |
 | `riseK`, `hottest` | Warming above the air by this current alone, and where. The drop holds for the warm copper. Not with `heat: false` |
 
 | Option | |
@@ -51,7 +51,7 @@ let there = b.current("+3V3", ask);
 |---|---|
 | `mostAmps` above 1 A for a 0.3 mm via | More vias. A row in the way of the current shares badly: the first ones carry most. Spread them across the way |
 | `mostAmps` close to the whole current, `count` above 1 | They are in series, or the others are off the way |
-| `densest` at a corner or beside a via | A finer grid makes this number larger without an end. Do not judge by it alone: it says *where* the neck is, and `riseK` says whether it matters |
+| `densest` at a corner or beside a via | The real peak in the inner corner is higher, and has no end in this model. Do not judge by it alone: it says *where* the neck is, and `riseK` says whether it matters |
 | `densest` 100 A/mm² | Usual for 1 A in 0.3 mm. Fine for a short neck, 10 to 20 K for a long track |
 | `riseK` below 10 | Good |
 | 10 to 20 | Fine when the air is cool |

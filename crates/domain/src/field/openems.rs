@@ -208,6 +208,34 @@ impl Waves {
     }
 }
 
+/// The even line that does the same as what is between two ports.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Between {
+    pub seconds: f64,
+    pub ohms: f64,
+}
+
+/// From S11 and S21 between resistors of `ohms`, at a frequency at which the way
+/// is short for a wave. The phase of S21 alone is no delay: when the line has
+/// another impedance than the resistors, it also has what goes to and fro.
+pub fn line_between(back: Phasor, through: Phasor, ohms: f64, hertz: f64) -> Option<Between> {
+    let sent = ratio((1.0, 0.0), through);
+    let returned = ratio(back, through);
+    // The loss is a conductivity here, which at a low frequency counts for much.
+    let leak = -returned.0;
+    let coil = (sent.1 + returned.1) / (1.0 + leak);
+    let plate = sent.1 - returned.1 - coil * leak;
+    // Noise in the place of a line.
+    if !(coil > 0.0 && plate > 0.0) {
+        return None;
+    }
+    let turn = (coil * plate).sqrt().atan2(sent.0 - leak);
+    Some(Between {
+        seconds: turn / (2.0 * PI * hertz),
+        ohms: ohms * (coil / plate).sqrt(),
+    })
+}
+
 fn ends(lines: &[f64]) -> (f64, f64) {
     (lines[0], lines[lines.len() - 1])
 }
@@ -376,6 +404,53 @@ mod tests {
         // A tenth of a nanosecond is 36 degrees at 1 GHz.
         let degrees = back[1].1.atan2(back[1].0).to_degrees();
         assert!((degrees + 36.0).abs() < 0.01, "{degrees}");
+    }
+
+    /// S11 and S21 of an even line between two resistors of 50 ohms. `leak` is
+    /// what goes through its insulation, as a share of what its capacitance takes.
+    fn scattered(ohms: f64, seconds: f64, leak: f64, hertz: f64) -> (Phasor, Phasor) {
+        let times = |a: Phasor, b: Phasor| (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0);
+        let root = |own: Phasor| {
+            let size = magnitude(own);
+            (
+                ((size + own.0) / 2.0).sqrt(),
+                own.1.signum() * ((size - own.0) / 2.0).sqrt(),
+            )
+        };
+        let turn = 2.0 * PI * hertz * seconds;
+        // Per ohm of the line: a coil, and a capacitance beside a resistance.
+        let (coil, plate) = ((0.0, turn), (leak * turn, turn));
+        let way = root(times(coil, plate));
+        let line = root(ratio(coil, plate));
+        let (sin, cos) = way.1.sin_cos();
+        let sinh = (way.0.sinh() * cos, way.0.cosh() * sin);
+        let cosh = (way.0.cosh() * cos, way.0.sinh() * sin);
+        let size = ohms / 50.0;
+        let b = times(times(line, sinh), (size, 0.0));
+        let c = times(ratio(sinh, line), (1.0 / size, 0.0));
+        let all = (2.0 * cosh.0 + b.0 + c.0, 2.0 * cosh.1 + b.1 + c.1);
+        (ratio((b.0 - c.0, b.1 - c.1), all), ratio((2.0, 0.0), all))
+    }
+
+    #[test]
+    fn the_delay_is_that_of_the_line_whatever_its_impedance() {
+        // At 125 MHz the conductivity of FR4 at 2.5 GHz takes 0.4 of the current.
+        for leak in [0.0, 0.36] {
+            for ohms in [30.0, 50.0, 75.0, 125.0] {
+                for seconds in [20e-12, 60e-12, 300e-12] {
+                    let (back, through) = scattered(ohms, seconds, leak, 125e6);
+                    let own = line_between(back, through, 50.0, 125e6).unwrap();
+                    let name = format!("{ohms} ohms, {seconds} s, {leak}: {own:?}");
+                    assert!((own.seconds / seconds - 1.0).abs() < 3e-3, "{name}");
+                    assert!((own.ohms / ohms - 1.0).abs() < 3e-3, "{name}");
+                }
+            }
+        }
+        // What the phase of S21 says for 125 ohms.
+        let (_, through) = scattered(125.0, 60e-12, 0.0, 125e6);
+        let phase = -through.1.atan2(through.0) / (2.0 * PI * 125e6);
+        assert!((phase / 60e-12 - 1.45).abs() < 0.01, "{phase}");
+        assert_eq!(line_between((0.9, 0.0), (1.0, 0.1), 50.0, 1e9), None);
     }
 
     #[test]

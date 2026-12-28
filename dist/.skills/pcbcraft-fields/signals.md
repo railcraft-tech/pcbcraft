@@ -92,21 +92,23 @@ print(`${plan.cells} cells, about ${plan.aboutSeconds} s`);
 
 let now = b.fields("CLK", ask);
 let whole = b.fields("CLK", ask + #{ solid: true });    // the same with all gaps in the planes closed
+let coil = |r| r.lineOhms * r.delayPs / 1000.0;         // nH from end to end
 let escaped = |r| r.points.map(|p| #{
     GHz: p.hertz / 1e9, s11: p.s11Db, s21: p.s21Db,
     lost: 1.0 - 10.0 ** (p.s11Db / 10.0) - 10.0 ** (p.s21Db / 10.0),
 });
-#{ now: escaped.call(now), whole: escaped.call(whole), delays: [now.delayPs, whole.delayPs], leftOut: now.leftOut }
+#{ now: escaped.call(now), whole: escaped.call(whole), gapNanohenries: coil.call(now) - coil.call(whole), leftOut: now.leftOut }
 ```
 
-In this example a supply track lies in the ground layer, right across the way of the clock. Closed, −0.08 dB arrive at 5 GHz. With the gap it is −3.3 dB, the reflection rises from −24 to −10 dB, 43 % of the power goes neither back nor through, and the delay grows from 56 to 80 ps.
+In this example a supply track lies in the ground layer, right across the way of the clock. Closed, −0.08 dB arrive at 5 GHz. With the gap it is −3.3 dB, the reflection rises from −24 to −10 dB, and 43 % of the power goes neither back nor through. The delay grows from 56 to 77 ps and `lineOhms` from 48 to 66: the gap is a coil of 2.3 nH in the line.
 
 | Key | Meaning |
 |---|---|
 | `points` | `hertz`, `s11Db`, `s21Db` |
 | `worst` | The frequency at which the least arrives |
 | `matchedToHertz` | Up to here less than a tenth of the power comes back |
-| `delayPs`, `lengthMm` | At low frequency. A clean outer line has about 6 ps/mm |
+| `delayPs`, `lengthMm` | How long the way takes, whatever its impedance is, at a low frequency. A clean outer line has about 6 ps/mm |
+| `lineOhms` | The impedance of an even line that would do the same as all that is between the ends. For a clean line that is `b.impedance`, within 4 %; with a plane 1.5 mm below, the ends make the way some per cent longer |
 | `planes` | The layer and net that each port stands on |
 
 - **Leave `hertz` at 5 GHz**, also for slower signals, and read the lower rows. A lower limit takes a longer pulse and more time, not less.
@@ -138,7 +140,7 @@ A whole link has a budget for S21: some dB for chips, connectors, and cable. One
 | **S11 and S21 are both low: the balance does not add up** | Power leaves between the planes, or into the air: 1 − 10^(S11/10) − 10^(S21/10) | Ground vias beside each layer change, close the gap. This is the part that an EMC test sees |
 | S21 is low already at the lowest rows, and `leftOut` speaks of the way back | The planes at both ends are not joined, or are different nets | Ground via, or a capacitor between the two planes, near the change |
 | S21 wavers at some GHz with several narrow dips | The space between two planes rings, at 150 / (its length in mm · √εr) GHz | Ground vias along the edge and near the line |
-| Delay longer than 6 to 7 ps/mm | The return current takes a detour | Look for the gap with `plane-gaps` |
+| Delay longer than 6 to 7 ps/mm, and `lineOhms` above `b.impedance` | The return current takes a detour | Look for the gap with `plane-gaps` |
 
 ### What usual things cost
 
@@ -159,9 +161,11 @@ Measured with `b.fields` on four layers, 0.21 mm to the plane, in a 50 Ω line o
 
 ### From the result to the signal
 
-The extra delay of a spot, compared with a clean line, says what an edge sees: **of the edge comes back about extra delay / rise time**, as a short bump. 23 ps with an edge of 1 ns: 2 %, nobody sees it. With 0.1 ns: 23 %.
+Between its ends a line has **L = lineOhms · delayPs / 1000** in nanohenries and **C = delayPs / lineOhms** in picofarads. What a spot adds, compared with a clean line, is the spot as a part for ngspice: a gap, a via, or a neck is a coil in series, a pad a capacitor to ground. The gap above has 5.05 nH and 1.17 pF, without it there are 2.73 nH and 1.17 pF, so it is a coil of 2.3 nH.
 
-The same as a part for ngspice, between two lines of impedance Z0: a gap, a via, or a neck is a coil in series, **L = 2 · Z0 · extra delay** (23 ps: 2.3 nH). A pad is a capacitor to ground, **C = 2 · extra delay / Z0** (11 ps: 0.44 pF). Whole lines go there as `T1 a 0 b 0 Z0=50.6 TD=55p`. The [pcbcraft-spice](../pcbcraft-spice/SKILL.md) skill has such netlists, with the driver and the input of the receiver, which decide what the signal really looks like.
+The part says what an edge sees. It delays the edge by **(L / Z0 + C · Z0) / 2**, for example 2.3 nH / 50 Ω / 2 = 23 ps, and 0.44 pF · 50 Ω / 2 = 11 ps. That is the last column of the table above. **Of the edge comes back about this delay / rise time**, as a short bump: 23 ps with an edge of 1 ns is 2 %, and nobody sees it. With 0.1 ns it is 23 %.
+
+Whole lines go there as `T1 a 0 b 0 Z0=50.6 TD=55p`. The [pcbcraft-spice](../pcbcraft-spice/SKILL.md) skill has such netlists, with the driver and the input of the receiver, which decide what the signal really looks like.
 
 ## When it is not good enough
 

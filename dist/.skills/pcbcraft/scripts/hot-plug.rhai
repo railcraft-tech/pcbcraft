@@ -14,9 +14,12 @@
 // `asBuilt` is the net as it is. `damped` has an electrolytic capacitor of 47 uF
 // and 0.35 ohms beside it, to see whether one would help. Less capacitance means
 // a higher peak, and ceramics lose much of theirs under voltage. So without
-// `real` one from 1 uF on counts with half of its value and 5 mΩ, and one from
-// 47 uF on is taken for an electrolytic with 0.3 ohms: look at `assumed`. A
-// fuse, a ferrite bead, or a MOSFET between connector and net is not in it.
+// `real` a ceramic counts with 5 mΩ, and from 1 uF on with half of its value. An
+// electrolytic counts with 0.3 ohms and all of it. The symbol or the footprint
+// says which one it is. When they do not, one from 47 uF on is taken for an
+// electrolytic and is in `guessed`: a big ceramic does not damp like that, so
+// the peak is higher than the answer. `assumed` has all values. A fuse, a
+// ferrite bead, or a MOSFET between connector and net is not in it.
 
 if ARGS.net == () || ARGS.volts == () { throw "pass the net and the voltage, for example --arg net=VIN --arg volts=20"; }
 let ground = ARGS.ground ?? "GND";
@@ -35,16 +38,30 @@ fn capacitors(s, net, ground) {
     found
 }
 
+// Whether a capacitor is an electrolytic, by the names of KiCad's libraries. ()
+// when they do not say it.
+fn is_electrolytic(part) {
+    let footprint = `${part.footprint}`;
+    if `${part.symbol}`.contains("Polarized") || footprint.contains(":CP_") || footprint.contains(":C_Elec") { return true; }
+    if footprint.contains(":C_") { return false; }
+}
+
 let s = schematic();
 let refs = capacitors(s, ARGS.net, ground);
 if refs.len() == 0 { throw `no capacitor from ${ARGS.net} to ${ground}`; }
 for name in real.keys() { if !(name in refs) { throw `${name} is no capacitor from ${ARGS.net} to ${ground}. There are ${refs}`; } }
 let c = s.circuit(refs, #{ ground: ground });
 let assumed = #{};
+let guessed = [];
 for part in c.parts {
     let own = real[part.name] ?? #{};
-    if own.esr == () { own.esr = if part.value >= 47e-6 { 0.3 } else { 0.005 }; }
-    if own.value == () { own.value = if part.value >= 1e-6 && part.value < 47e-6 { part.value / 2.0 } else { part.value }; }
+    let big = is_electrolytic(s.parts.find(|own| own.ref == part.name));
+    if big == () {
+        big = part.value >= 47e-6;
+        if big && (own.esr == () || own.value == ()) { guessed.push(`${part.name}: an electrolytic, because of its value`); }
+    }
+    if own.esr == () { own.esr = if big { 0.3 } else { 0.005 }; }
+    if own.value == () { own.value = if part.value >= 1e-6 && !big { part.value / 2.0 } else { part.value }; }
     c.set(part.name, own);
     assumed[part.name] = own;
 }
@@ -90,4 +107,5 @@ if ARGS.picture != () {
     asBuilt: as_built.answer,
     damped: damped.answer,
     assumed: assumed,
+    guessed: guessed,
 }

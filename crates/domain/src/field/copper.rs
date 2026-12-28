@@ -7,9 +7,12 @@ use crate::geometry::{
     Window,
 };
 
-/// Lines through each row of cells. The share of a track along them is right to
-/// a part of this many of a cell, and that of one across them is exact.
-const LINES: usize = 16;
+/// Lines through each row of cells, when the copper is only seen as a whole. The
+/// share of a track along them is right to a part of this many of a cell, and
+/// that of one across them is exact.
+pub const LINES: usize = 16;
+/// The same when a narrow track has to carry a current.
+pub const MANY_LINES: usize = 64;
 
 /// A plated hole.
 #[derive(Debug, Clone, PartialEq)]
@@ -75,12 +78,14 @@ pub fn merged(mut spans: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
 }
 
 /// How much of each cell between the lines `x` and `y` the copper of each net
-/// covers on one layer. `each` gets the column, the row, the net, and the share
-/// from 0 to 1, but only for nets that `is_wanted`.
+/// covers on one layer, seen along so many `lines` through each row. `each` gets
+/// the column, the row, the net, and the share from 0 to 1, but only for nets
+/// that `is_wanted`.
 pub fn cover<'a>(
     board: &'a BoardGeometry,
     layer: &str,
     [x, y]: [&[f64]; 2],
+    lines: usize,
     is_wanted: impl Fn(Option<&str>) -> bool,
     mut each: impl FnMut(usize, usize, Option<&'a str>, f64),
 ) {
@@ -112,8 +117,8 @@ pub fn cover<'a>(
         }
         near.retain(|(own, _)| own.y_max > ends[0]);
         let mut sums: BTreeMap<(usize, Option<&str>), f64> = BTreeMap::new();
-        for line in 0..LINES {
-            let share = (line as f64 + 0.5) / LINES as f64;
+        for line in 0..lines {
+            let share = (line as f64 + 0.5) / lines as f64;
             let at = ends[0] + (ends[1] - ends[0]) * share;
             let mut by_net: BTreeMap<Option<&str>, Vec<(f64, f64)>> = BTreeMap::new();
             for (own, shape) in &near {
@@ -137,7 +142,7 @@ pub fn cover<'a>(
                         let wide = x[column + 1] - x[column];
                         let part = to.min(x[column + 1]) - from.max(x[column]);
                         if part > 0.0 {
-                            *sums.entry((column, net)).or_default() += part / wide / LINES as f64;
+                            *sums.entry((column, net)).or_default() += part / wide / lines as f64;
                         }
                         column += 1;
                     }
@@ -263,6 +268,7 @@ pub(super) mod tests {
             &own,
             "F.Cu",
             [&lines, &lines],
+            LINES,
             wanted,
             |column, row, net, share| {
                 if column == 1 {
@@ -277,7 +283,7 @@ pub(super) mod tests {
         }
         let mut count = 0;
         let only = |net: Option<&str>| net == Some("B");
-        cover(&own, "F.Cu", [&lines, &lines], only, |_, _, _, _| {
+        cover(&own, "F.Cu", [&lines, &lines], LINES, only, |_, _, _, _| {
             count += 1
         });
         assert_eq!(count, 3);

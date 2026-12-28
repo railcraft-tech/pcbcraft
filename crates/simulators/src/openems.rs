@@ -8,7 +8,7 @@ use anyhow::{bail, Context, Result};
 use pcbcraft_application::ports::{RawCase, RawFiles, RawProgram, WaveRun, WaveSolver};
 use pcbcraft_domain::field::openems::{Signal, Waves, CASE};
 
-use crate::left;
+use crate::left::{self, begins_with};
 use crate::program::{folder, tail, Cancel, Program, Start};
 
 pub struct OpenEms {
@@ -69,6 +69,9 @@ impl WaveSolver for OpenEms {
         if !is_success {
             bail!("openEMS cannot calculate the waves: {}", tail(&log, 3));
         }
+        if let Some(name) = lost(&log, question.ports.len()) {
+            bail!("openEMS left out {name}, a piece of a port, so its answer would be of another circuit");
+        }
         let read = |name: String| -> Result<Signal> {
             let text = fs::read_to_string(dir.join(&name));
             let text = text.with_context(|| format!("openEMS gave no result: {}", tail(&log, 3)));
@@ -87,6 +90,17 @@ impl WaveSolver for OpenEms {
     }
 }
 
+/// A piece of a port that openEMS says it does not use: a resistor, or what
+/// sends. It lies between the lines of the grid then, and the run goes on.
+fn lost(log: &str, ports: usize) -> Option<&str> {
+    let lines = log.lines().filter(|line| line.contains("Unused primitive"));
+    let mut words = lines.flat_map(|line| line.split(|c: char| !c.is_ascii_alphanumeric()));
+    words.find(|word| {
+        let port = word.strip_prefix(['r', 'e']).map(str::parse::<usize>);
+        port.is_some_and(|own| own.is_ok_and(|own| (1..=ports).contains(&own)))
+    })
+}
+
 impl RawProgram for OpenEms {
     fn run_case(&self, case: &RawCase, dir: &Path, limit: Duration) -> Result<RawFiles> {
         left::write(case, dir)?;
@@ -94,7 +108,8 @@ impl RawProgram for OpenEms {
         let (is_success, log) = self.start(&case.main, &case.options, dir, limit)?;
         Ok(RawFiles {
             is_success,
-            files: left::files(case, dir, before),
+            // A probe begins with a comment. Dumps of a field can be large.
+            files: left::files(case, dir, before, |path| begins_with(path, b'%')),
             log,
         })
     }
@@ -138,6 +153,22 @@ mod tests {
         assert_eq!(own.signals[0][1].values, [3.0, 4.0]);
         let err = openems(&dir, "echo bad; exit 1").run(&waves(), LIMIT);
         assert!(err.unwrap_err().to_string().ends_with("the waves: bad"));
+    }
+
+    #[test]
+    fn a_port_that_is_not_there_is_an_error() {
+        let dir = Dir::new("openems-lost");
+        let says = |what: &str| {
+            let script = format!(
+                "echo \"Warning: Unused primitive: {what}\"; printf '0 1\\n1 2\\n' | tee ut1 > it1"
+            );
+            openems(&dir, &script).run(&waves(), LIMIT)
+        };
+        let err = says("Box (ID: 11) of 'r1'!").unwrap_err().to_string();
+        assert!(err.contains("left out r1"), "{err}");
+        // Copper that lies in other copper, which is usual, and a port of nobody.
+        assert!(says("Box (ID: 1) of 'copper'!").is_ok());
+        assert!(says("Box (ID: 1) of 'r7'!").is_ok());
     }
 
     #[test]

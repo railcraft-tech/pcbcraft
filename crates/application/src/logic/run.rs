@@ -1,6 +1,7 @@
 //! Running a test, and whether it passed. The simulator does not say: it ends
 //! well also when an assertion failed.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -13,7 +14,8 @@ use crate::ports::{LogicJob, LogicSimulator};
 
 /// A test that is wrong fails in every step.
 const MOST_FAILURES: usize = 20;
-const MOST_REPORTS: usize = 200;
+/// Different ones. A test may print a table.
+const MOST_REPORTS: usize = 50;
 /// When to stop a test that does not end.
 const TIME: &str = "1ms";
 const WIRING_FILE: &str = "pcbcraft-wiring.vhd";
@@ -121,17 +123,19 @@ impl LogicAnswer {
         if !checks.is_empty() {
             own["nets"] = json!(checks);
         }
-        let failures: Vec<&Message> = self.asserted().collect();
-        let shown = failures.iter().take(MOST_FAILURES);
-        own["failures"] = shown.map(|message| shown_message(message)).collect();
-        if failures.len() > MOST_FAILURES {
-            own["moreFailures"] = json!(failures.len() - MOST_FAILURES);
+        let (failures, more) = shown(self.asserted(), MOST_FAILURES);
+        own["failures"] = json!(failures);
+        if more > 0 {
+            own["moreFailures"] = json!(more);
         }
         let reports = self.said.messages.iter();
         let reports = reports.filter(|own| own.severity < Severity::Error);
-        let reports: Vec<Value> = reports.take(MOST_REPORTS).map(shown_message).collect();
+        let (reports, more) = shown(reports, MOST_REPORTS);
         if !reports.is_empty() {
             own["reports"] = json!(reports);
+        }
+        if more > 0 {
+            own["moreReports"] = json!(more);
         }
         if !self.said.others.is_empty() {
             own["messages"] = json!(self.said.others);
@@ -217,14 +221,40 @@ impl Connections {
     }
 }
 
-fn shown_message(message: &Message) -> Value {
-    json!({
-        "at": message.at,
-        "severity": message.severity.as_str(),
-        "file": message.file,
-        "line": message.line,
-        "text": message.text,
-    })
+/// The first `most` different messages, and how many messages are in none of
+/// them. A line that says the same in every step is one, with how often and
+/// until when.
+fn shown<'a>(all: impl Iterator<Item = &'a Message>, most: usize) -> (Vec<Value>, usize) {
+    let mut places: HashMap<(&str, u32, Severity, &str), usize> = HashMap::new();
+    let mut found: Vec<(&Message, &Message, usize)> = Vec::new();
+    let mut more = 0;
+    for own in all {
+        let key = (&*own.file, own.line, own.severity, &*own.text);
+        if let Some(place) = places.get(&key) {
+            let (_, last, count) = &mut found[*place];
+            (*last, *count) = (own, *count + 1);
+        } else if found.len() < most {
+            places.insert(key, found.len());
+            found.push((own, own, 1));
+        } else {
+            more += 1;
+        }
+    }
+    let rows = found.into_iter().map(|(first, last, count)| {
+        let mut row = json!({
+            "at": first.at,
+            "severity": first.severity.as_str(),
+            "file": first.file,
+            "line": first.line,
+            "text": first.text,
+        });
+        if count > 1 {
+            row["count"] = json!(count);
+            row["lastAt"] = json!(last.at);
+        }
+        row
+    });
+    (rows.collect(), more)
 }
 
 #[cfg(test)]
@@ -300,6 +330,31 @@ mod tests {
         let own = run_logic(&says, own, None, Path::new("."), limit).unwrap();
         assert!(!own.passed());
         assert!(own.json()["why"][0].as_str().unwrap().contains("asserts"));
+    }
+
+    #[test]
+    fn what_is_said_again_and_again_is_told_once() {
+        let mut text = String::new();
+        for step in 0..1000 {
+            text += &format!("t.vhd:7:2:@{step}ns:(assertion warning): metavalue\n");
+            text += &format!("t.vhd:9:2:@{step}ns:(assertion error): wrong\n");
+        }
+        for step in 0..60 {
+            text += &format!("t.vhd:8:2:@{step}ns:(report note): row {step}\n");
+        }
+        text += "simulation finished @1us\n";
+        let own = answer(text.leak(), "", None);
+        assert_eq!(own["ok"], false);
+        let first = json!({
+            "at": "0ns", "severity": "error", "file": "t.vhd", "line": 9,
+            "text": "wrong", "count": 1000, "lastAt": "999ns",
+        });
+        assert_eq!(own["failures"], json!([first]));
+        assert_eq!(own.get("moreFailures"), None);
+        assert_eq!(own["reports"][0]["count"], 1000);
+        assert_eq!(own["reports"][1].get("count"), None);
+        assert_eq!(own["reports"].as_array().unwrap().len(), MOST_REPORTS);
+        assert_eq!(own["moreReports"], 11);
     }
 
     #[test]

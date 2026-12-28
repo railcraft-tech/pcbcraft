@@ -18,6 +18,10 @@ use crate::ports::{RawRun, RawSimulator};
 const CHART_POINTS: usize = 3000;
 /// More points are a file, not an answer.
 const MOST_POINTS: usize = 5000;
+/// Of more signals than these an answer has only the names.
+const MOST_SIGNALS: usize = 20;
+/// The points of more signals than these have to be asked for by name.
+const MOST_CURVES: usize = 8;
 
 pub struct RawAnswer(RawRun);
 
@@ -42,15 +46,23 @@ struct Curve<'a> {
 
 impl RawAnswer {
     /// Each analysis with its signals: all that the netlist names, or `names`.
-    /// `points` is how many points of each curve to add.
-    pub fn json(&self, names: &[String], points: Option<usize>) -> Result<Value> {
+    /// `points` is how many points of each curve to add. A file `is_whole`; an
+    /// answer has the first signals only, unless they were asked for by name.
+    pub fn json(&self, names: &[String], points: Option<usize>, is_whole: bool) -> Result<Value> {
         let points = points.unwrap_or(0);
         ensure!(points <= MOST_POINTS, "points is at most {MOST_POINTS}");
         self.check(names)?;
+        let is_open = names.is_empty() && !is_whole;
+        let most = if is_open { MOST_SIGNALS } else { usize::MAX };
+        let count = self.0.plots.iter().map(|plot| columns(plot, names).len());
+        let count = count.max().unwrap_or(0);
+        ensure!(
+            points == 0 || !is_open || count <= MOST_CURVES,
+            "the points of {count} signals are a file and not an answer: name the ones to return in signal, or pass output"
+        );
         let analyses = self.0.plots.iter();
-        let mut answer = json!({
-            "analyses": analyses.map(|plot| analysis(plot, names, points)).collect::<Vec<_>>(),
-        });
+        let analyses = analyses.map(|plot| analysis(plot, names, points, most));
+        let mut answer = json!({ "analyses": analyses.collect::<Vec<_>>() });
         for (key, lines) in [("messages", &self.0.messages), ("printed", &self.0.printed)] {
             if !lines.is_empty() {
                 answer[key] = json!(lines);
@@ -144,7 +156,8 @@ fn axis(plot: &RawPlot) -> Option<&[f64]> {
     is_axis.then_some(&plot.real[0])
 }
 
-fn curves<'a>(plot: &'a RawPlot, names: &[String]) -> Vec<Curve<'a>> {
+/// Where the signals are: `names`, or all that the netlist names.
+fn columns(plot: &RawPlot, names: &[String]) -> Vec<usize> {
     let names: Vec<String> = names.iter().map(|name| normal(name)).collect();
     let first = usize::from(axis(plot).is_some());
     let columns = (first..plot.names.len()).filter(|column| {
@@ -154,24 +167,25 @@ fn curves<'a>(plot: &'a RawPlot, names: &[String]) -> Vec<Curve<'a>> {
             false => names.contains(own),
         }
     });
-    let curve = |column: usize| {
-        let real = &plot.real[column];
-        let imaginary = plot.imaginary.get(column);
-        let pairs = |own: fn(f64, f64) -> f64| -> Option<Vec<f64>> {
-            let pairs = real.iter().zip(imaginary?);
-            Some(pairs.map(|(re, im)| own(*re, *im)).collect())
-        };
-        Curve {
-            name: &plot.names[column],
-            unit: unit_of(plot, column),
-            values: pairs(f64::hypot).unwrap_or_else(|| real.clone()),
-            degrees: pairs(|re, im| im.atan2(re).to_degrees()),
-        }
-    };
-    columns.map(curve).collect()
+    columns.collect()
 }
 
-fn analysis(plot: &RawPlot, names: &[String], points: usize) -> Value {
+fn curve(plot: &RawPlot, column: usize) -> Curve<'_> {
+    let real = &plot.real[column];
+    let imaginary = plot.imaginary.get(column);
+    let pairs = |own: fn(f64, f64) -> f64| -> Option<Vec<f64>> {
+        let pairs = real.iter().zip(imaginary?);
+        Some(pairs.map(|(re, im)| own(*re, *im)).collect())
+    };
+    Curve {
+        name: &plot.names[column],
+        unit: unit_of(plot, column),
+        values: pairs(f64::hypot).unwrap_or_else(|| real.clone()),
+        degrees: pairs(|re, im| im.atan2(re).to_degrees()),
+    }
+}
+
+fn analysis(plot: &RawPlot, names: &[String], points: usize, most: usize) -> Value {
     let mut own = json!({ "analysis": plot.analysis });
     let axis = axis(plot);
     if let Some(over) = axis {
@@ -184,9 +198,17 @@ fn analysis(plot: &RawPlot, names: &[String], points: usize) -> Value {
             "steps": over.len(),
         });
     }
-    let signals = curves(plot, names).into_iter();
-    let signals = signals.map(|curve| (curve.name.to_string(), signal(plot, axis, &curve, points)));
+    let columns = columns(plot, names);
+    let (shown, others) = columns.split_at(columns.len().min(most));
+    let signals = shown.iter().map(|column| {
+        let curve = curve(plot, *column);
+        (curve.name.to_string(), signal(plot, axis, &curve, points))
+    });
     own["signals"] = Value::Object(signals.collect::<Map<_, _>>());
+    if !others.is_empty() {
+        let names = others.iter().map(|column| &plot.names[*column]);
+        own["moreSignals"] = json!(names.collect::<Vec<_>>());
+    }
     let internal = plot.names.iter().filter(|name| is_internal(name)).count();
     if names.is_empty() && internal > 0 {
         own["internalSignals"] = json!(internal);
@@ -244,7 +266,8 @@ fn chart(plot: &RawPlot, names: &[String]) -> Result<Chart> {
         goes_on(|a, b| a <= b) || goes_on(|a, b| a >= b),
         "a sweep inside a sweep cannot be drawn; take one of them away"
     );
-    let curves = curves(plot, names);
+    let curves = columns(plot, names).into_iter();
+    let curves: Vec<Curve> = curves.map(|column| curve(plot, column)).collect();
     let over_frequency = plot.names[0] == "frequency" && axis.iter().all(|own| *own > 0.0);
     let mut panels: Vec<Panel> = Vec::new();
     let mut add = |name: &str, unit: &str, curve: &Curve, values: &[f64]| {
@@ -369,7 +392,7 @@ mod tests {
     fn each_analysis_is_summed_up() {
         let point = plot("Operating Point", &[("v(out)", "voltage")], vec![vec![5.0]]);
         let own = answer(vec![over_time(), over_frequency(), point]);
-        let all = own.json(&[], None).unwrap();
+        let all = own.json(&[], None, false).unwrap();
         let time = &all["analyses"][0];
         assert_eq!(
             time["over"],
@@ -397,7 +420,7 @@ mod tests {
     fn signals_and_points_are_chosen() {
         let own = answer(vec![over_time(), over_frequency()]);
         let all = own
-            .json(&names(&["V( OUT )", "v(x1.m)"]), Some(10))
+            .json(&names(&["V( OUT )", "v(x1.m)"]), Some(10), false)
             .unwrap();
         let time = &all["analyses"][0]["signals"];
         assert_eq!(time.as_object().unwrap().len(), 2);
@@ -409,9 +432,33 @@ mod tests {
             all["analyses"][1]["signals"]["v(out)"]["points"],
             json!([[1e3, 1.0, 0.0], [1e4, 0.1, -90.0]])
         );
-        let err = own.json(&names(&["v(oot)"]), None).unwrap_err().to_string();
+        let err = own.json(&names(&["v(oot)"]), None, false).unwrap_err();
+        let err = err.to_string();
         assert!(err.contains("did you mean 'v(out)'"), "{err}");
-        assert!(own.json(&[], Some(MOST_POINTS + 1)).is_err());
+        assert!(own.json(&[], Some(MOST_POINTS + 1), false).is_err());
+    }
+
+    #[test]
+    fn many_signals_are_named_and_not_all_summed_up() {
+        let all: Vec<String> = (0..30).map(|own| format!("v(n{own})")).collect();
+        let mut kinds = vec![("time", "time")];
+        kinds.extend(all.iter().map(|name| (&**name, "voltage")));
+        let plot = plot("Transient Analysis", &kinds, vec![vec![0.0, 1.0]; 31]);
+        let own = answer(vec![plot]);
+        let short = own.json(&[], None, false).unwrap();
+        let short = &short["analyses"][0];
+        assert_eq!(short["signals"].as_object().unwrap().len(), MOST_SIGNALS);
+        assert_eq!(short["moreSignals"].as_array().unwrap().len(), 10);
+        assert_eq!(short["moreSignals"][0], "v(n20)");
+        let err = own.json(&[], Some(100), false).unwrap_err().to_string();
+        assert!(err.contains("points of 30 signals"), "{err}");
+        // By name, or in a file, there are all of them.
+        for (names, is_whole) in [(&all[..], false), (&[], true)] {
+            let own = own.json(names, Some(100), is_whole).unwrap();
+            let own = &own["analyses"][0];
+            assert_eq!(own["signals"].as_object().unwrap().len(), 30);
+            assert_eq!(own.get("moreSignals"), None);
+        }
     }
 
     #[test]

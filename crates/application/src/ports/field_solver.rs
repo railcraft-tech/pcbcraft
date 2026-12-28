@@ -50,7 +50,7 @@ pub struct RawFile {
     /// Relative to the folder of the run.
     pub name: String,
     pub bytes: u64,
-    /// The start of a file that is text, or all of it when it is not too long.
+    /// All of a file that is text, not too long, and of a kind that is read here.
     pub text: Option<String>,
 }
 

@@ -418,7 +418,8 @@ impl Outcome {
             output.stdout.clear();
             output.fail(&format!(
                 "the reply is {} kB, more than the {} kB returned over MCP. Narrow the request \
-                 (geometry tools take window, layer, and net), pass output to write it to a \
+                 (geometry tools take window, layer, and net; simulations take signal and \
+                 fewer points), pass output to write it to a \
                  file, or read it inside script_run and return only the answer",
                 size >> 10,
                 MCP_TEXT_BYTES >> 10

@@ -10,7 +10,7 @@ use crate::geometry::{
 
 use super::copper::is_copper;
 use super::waves::WaveError;
-use super::{cover, Barrel, Stack, Terminal};
+use super::{cover, Barrel, Stack, Terminal, LINES};
 
 /// How far from a pad a port can be, along the copper of its net.
 const REACH_MM: f64 = 3.0;
@@ -135,6 +135,7 @@ impl Walk<'_> {
                 self.board,
                 name,
                 [&x, &y],
+                LINES,
                 |_| true,
                 |_, _, net, share| {
                     all += share;

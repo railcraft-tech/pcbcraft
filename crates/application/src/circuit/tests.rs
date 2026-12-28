@@ -4,7 +4,7 @@ use std::time::Duration;
 use pcbcraft_domain::circuit::RawPlot;
 use serde_json::{json, Map, Value};
 
-use super::{Circuit, PartKind, SweepArgs, TransientArgs};
+use super::{Circuit, Ends, PartKind, SweepArgs, TransientArgs};
 use crate::ports::CircuitSimulator;
 use crate::schematic::Basis;
 
@@ -156,6 +156,41 @@ fn wrong_arguments_say_what_is_right() {
         let err = refused(kind, value.clone());
         assert!(err.contains(wanted), "{value}: {err}");
     }
+}
+
+#[test]
+fn a_mosfet_is_described_by_its_datasheet() {
+    let nets = json!({ "drain": "OUT", "gate": "G", "source": "VIN" });
+    let good = json!({ "channel": "p", "threshold": "1.5V", "resistance": "50mΩ", "at": "10V" });
+    let mut circuit = Circuit::empty(None).unwrap();
+    let ends = Ends::read(PartKind::Mosfet, nets.clone()).unwrap();
+    circuit
+        .add(PartKind::Mosfet, "Q1", ends.clone(), good.clone())
+        .unwrap();
+    assert_eq!(circuit.nets(), ["OUT", "VIN", "G"]);
+    assert_eq!(circuit.parts()[0]["nets"], nets);
+    circuit
+        .set("Q1", map(json!({ "ciss": "1nF", "crss": "100pF" })))
+        .unwrap();
+    assert_eq!(circuit.parts()[0]["nets"], nets);
+
+    for (key, value, wanted) in [
+        ("channel", json!("x"), "\"n\" or \"p\""),
+        ("threshold", json!("-1.5V"), "above 0"),
+        ("at", json!("1V"), "above the threshold"),
+        ("resistance", Value::Null, "needs resistance and at"),
+        ("ciss", json!("1nF"), "belong together"),
+        ("gate", json!("G"), "gate"),
+    ] {
+        let mut args = map(good.clone());
+        args.insert(key.into(), value);
+        let added = circuit.add(PartKind::Mosfet, "Q2", ends.clone(), args.into());
+        let err = format!("{:#}", added.unwrap_err());
+        assert!(err.contains(wanted), "{key}: {err}");
+    }
+    let err = Ends::read(PartKind::Mosfet, json!(["OUT", "VIN"])).unwrap_err();
+    assert!(format!("{err:#}").contains("drain"), "{err:#}");
+    assert!(Ends::read(PartKind::Resistor, nets).is_err());
 }
 
 #[test]

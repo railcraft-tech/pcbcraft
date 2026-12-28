@@ -2154,12 +2154,45 @@ fn ngspice_finds_what_is_known() {
         c.remove("D1");
         c.diode("D1", ["v", "GND"], #{ forward: 3, at: 10 });
         emit([c.transient(#{ time: 1 }).at("v", 0.5), 3.0]);
+        // A MOSFET that is on, and one in saturation: 2.5 A/V² from 50 mΩ at 8 V over the threshold.
+        let c = circuit();
+        let fet = #{ channel: "n", threshold: 2, resistance: "50mΩ", at: 10 };
+        c.mosfet("Q1", #{ drain: "d", gate: "g", source: "GND" }, fet);
+        c.voltage("V1", ["g", "GND"], 10);
+        c.current("I1", ["GND", "d"], 1);
+        emit([c.transient(#{ time: 1 }).at("d", 0.5), 8.0 - (64.0 - 0.8).sqrt()]);
+        c.remove("I1");
+        c.voltage("V2", ["d", "GND"], 10);
+        c.set("V1", #{ value: 3 });
+        emit([c.transient(#{ time: 1 }).at("I(Q1)", 0.5), 1.25]);
+        // The current into the gate and the capacitance to the drain make the slope.
+        let c = circuit();
+        c.voltage("V1", ["v", "GND"], 10);
+        c.resistor("R1", ["v", "d"], "1M");
+        fet.ciss = "200pF";
+        fet.crss = "100pF";
+        c.mosfet("Q1", #{ drain: "d", gate: "g", source: "GND" }, fet);
+        c.resistor("R2", ["g", "GND"], "100G");
+        c.current("I1", ["GND", "g"], #{ step: [0, "1uA"] });
+        let t = c.transient(#{ time: "2ms" });
+        emit([t.crossings("d", 2)[0].time - t.crossings("d", 8)[0].time, 6e-4]);
+        // Against reverse polarity: through the diode first, then through the channel.
+        let c = circuit();
+        c.voltage("V1", ["in", "GND"], #{ step: [0, 12], rise: "1ms" });
+        c.mosfet("Q1", #{ drain: "in", gate: "GND", source: "out" }, #{ channel: "p", threshold: 2, resistance: "50mΩ", at: 10 });
+        c.resistor("R1", ["out", "GND"], 12);
+        let t = c.transient(#{ time: "2ms" });
+        // The end at the higher voltage is the one that counts, so 10 V over the threshold.
+        emit([t.signal(["in", "out"]).last, 10.0 - (100.0 - 2.0 * 11.96 / 12.0 / 2.5).sqrt()]);
+        emit([t.at("out", "0.15ms"), 1.8 - 0.731]);
+        c.set("V1", #{ step: [0, -12], rise: "1ms" });
+        if c.transient(#{ time: "2ms" }).signal("out").min < -0.01 { throw "it conducts backwards"; }
         "#,
     );
     let gap = "- no ESR: C1\n";
     assert_eq!(outcome.notes.matches(gap).count(), 1, "{}", outcome.notes);
     let items = emitted(outcome);
-    assert_eq!(items.len(), 11);
+    assert_eq!(items.len(), 16);
     for (index, item) in items.iter().enumerate() {
         let pair = data(item);
         let (found, wanted) = (pair[0].as_f64().unwrap(), pair[1].as_f64().unwrap());

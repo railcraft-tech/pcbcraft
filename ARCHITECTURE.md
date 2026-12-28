@@ -179,7 +179,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 
 ## Simulated circuits
 
-- `domain::circuit::Circuit` is a handful of parts with two ends, from a schematic or described by hand, never a whole board: chips have no model. `application::circuit::Circuit` keeps beside it how each part was described, so that `set` can change one argument. For scripts only.
+- `domain::circuit::Circuit` is a handful of parts, from a schematic or described by hand, never a whole board: chips have no model. `application::circuit::Circuit` keeps beside it how each part was described, so that `set` can change one argument. A part has two ends, between which its current and its energy count. Only a MOSFET has a third, `Part::gate`, into which no direct current flows.
 - `Netlist` numbers nets and parts and writes values as numbers. No name and no text from a file or a script gets into a netlist, because ngspice runs commands that it finds in one. `Netlist::readable` puts the names back into its messages. A model or netlist from outside would break this rule.
 - Each part has a source of 0 V in front of it, which measures its current the same way in every analysis.
 - ngspice only calculates. The peaks, crossings, and energies are measured in `transient.rs` and `response.rs` on the numbers of its result file, because ngspice ends with 0 also when a measurement failed.

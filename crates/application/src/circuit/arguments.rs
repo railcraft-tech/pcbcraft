@@ -1,7 +1,9 @@
 //! What a script says of a part, as an element.
 
 use anyhow::{bail, ensure, Context, Result};
-use pcbcraft_domain::circuit::{read, read_written, Breakdown, Diode, Drive, Element, Unit};
+use pcbcraft_domain::circuit::{
+    read, read_written, Breakdown, Channel, Diode, Drive, Element, GateCharge, Mosfet, Unit,
+};
 use pcbcraft_domain::names::unknown;
 use serde_json::{Map, Value};
 
@@ -11,6 +13,7 @@ pub enum PartKind {
     Capacitor,
     Inductor,
     Diode,
+    Mosfet,
     Voltage,
     Current,
     Load,
@@ -20,11 +23,12 @@ pub enum PartKind {
 const FORMS: [&str; 4] = ["value", "step", "points", "pulse"];
 
 impl PartKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
         Self::Diode,
+        Self::Mosfet,
         Self::Voltage,
         Self::Current,
         Self::Load,
@@ -37,6 +41,7 @@ impl PartKind {
             Self::Capacitor => "capacitor",
             Self::Inductor => "inductor",
             Self::Diode => "diode",
+            Self::Mosfet => "mosfet",
             Self::Voltage => "voltage",
             Self::Current => "current",
             Self::Load => "load",
@@ -56,6 +61,15 @@ impl PartKind {
                 "clamp_at",
                 "capacitance",
             ],
+            Self::Mosfet => &[
+                "channel",
+                "threshold",
+                "resistance",
+                "at",
+                "ciss",
+                "crss",
+                "body",
+            ],
             Self::Voltage | Self::Current => &[
                 "value", "step", "points", "pulse", "at", "rise", "width", "period",
             ],
@@ -70,6 +84,9 @@ impl PartKind {
     pub(super) fn example(self) -> &'static str {
         match self {
             Self::Diode => "#{ forward: \"0.45V\", at: \"1A\" }",
+            Self::Mosfet => {
+                "#{ channel: \"p\", threshold: \"1.5V\", resistance: \"50mΩ\", at: \"10V\" }"
+            }
             Self::Load => "#{ power: \"6W\", above: \"8V\" }",
             _ => "#{ value: 10 }",
         }
@@ -116,6 +133,7 @@ pub(super) fn element(kind: PartKind, args: &Map<String, Value>) -> Result<Eleme
             start: args.number("start", Unit::Ampere)?,
         },
         PartKind::Diode => Element::Diode(diode(&args)?),
+        PartKind::Mosfet => Element::Mosfet(mosfet(&args)?),
         PartKind::Voltage => Element::Voltage(drive(&args, Unit::Volt)?),
         PartKind::Current => Element::Current(drive(&args, Unit::Ampere)?),
         PartKind::Load => Element::Load {
@@ -153,6 +171,46 @@ fn diode(args: &Args) -> Result<Diode> {
         at: args.above_zero("at", Unit::Ampere)?.context(FORWARD)?,
         breakdown: volts.map(|volts| Breakdown { volts, ohms }),
         capacitance: args.above_zero("capacitance", Unit::Farad)?,
+    })
+}
+
+/// Of the body diode of silicon.
+const BODY_DIODE: f64 = 0.8;
+
+fn mosfet(args: &Args) -> Result<Mosfet> {
+    let channel = match args.0.get("channel").and_then(Value::as_str) {
+        Some("n" | "N") => Channel::N,
+        Some("p" | "P") => Channel::P,
+        _ => bail!("a MOSFET needs its channel, \"n\" or \"p\""),
+    };
+    let threshold = args.above_zero("threshold", Unit::Volt)?;
+    let threshold = threshold.context("a MOSFET needs its threshold, a voltage above 0")?;
+    const RESISTANCE: &str = "a MOSFET needs resistance and at: what it has between drain and \
+                              source when it is on, and with which voltage on the gate";
+    let ohms = args.above_zero("resistance", Unit::Ohm)?;
+    let ohms = ohms.context(RESISTANCE)?;
+    let at = args.above_zero("at", Unit::Volt)?.context(RESISTANCE)?;
+    ensure!(at > threshold, "at is a gate voltage above the threshold");
+    let ciss = args.above_zero("ciss", Unit::Farad)?;
+    let crss = args.above_zero("crss", Unit::Farad)?;
+    let gate = match (ciss, crss) {
+        (None, None) => None,
+        (Some(ciss), Some(crss)) => {
+            ensure!(ciss >= crss, "crss is a part of ciss, so it is not larger");
+            Some(GateCharge {
+                to_source: ciss - crss,
+                to_drain: crss,
+            })
+        }
+        _ => bail!("ciss and crss belong together: the datasheet has both"),
+    };
+    Ok(Mosfet {
+        channel,
+        threshold,
+        ohms,
+        at,
+        body: args.above_zero("body", Unit::Volt)?.unwrap_or(BODY_DIODE),
+        gate,
     })
 }
 

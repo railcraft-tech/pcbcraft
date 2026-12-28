@@ -1,5 +1,5 @@
-//! A piece of a circuit to simulate: parts with two ends, and the nets between
-//! them. It is written as a netlist for a simulator, and its result file is read
+//! A piece of a circuit to simulate: parts with two ends, transistors with a gate
+//! as well, and the nets between them. It is written as a netlist for a simulator, and its result file is read
 //! and measured here.
 
 mod gaps;
@@ -56,6 +56,8 @@ pub enum Element {
     },
     /// It conducts from the first end to the second.
     Diode(Diode),
+    /// From the drain to the source. Its gate is [`Part::gate`].
+    Mosfet(Mosfet),
     /// The first end is the positive one.
     Voltage(Drive),
     /// The current goes in at the first end.
@@ -75,6 +77,33 @@ pub struct Diode {
     pub at: f64,
     pub breakdown: Option<Breakdown>,
     pub capacitance: Option<f64>,
+}
+
+/// All values are above 0, for both channels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mosfet {
+    pub channel: Channel,
+    /// Between gate and source, from which on it conducts.
+    pub threshold: f64,
+    /// Between drain and source with the voltage `at` on the gate.
+    pub ohms: f64,
+    pub at: f64,
+    /// The forward voltage of its body diode at 1 A.
+    pub body: f64,
+    pub gate: Option<GateCharge>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    N,
+    P,
+}
+
+/// The capacitances of a gate, which decide how fast it switches.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GateCharge {
+    pub to_source: f64,
+    pub to_drain: f64,
 }
 
 /// A clamp or Zener diode in reverse: nothing up to `volts`, then a resistance.
@@ -116,9 +145,23 @@ impl Drive {
 pub struct Part {
     pub name: String,
     pub nets: [String; 2],
+    /// The net of the gate, which only a transistor has. No direct current flows
+    /// into it.
+    pub gate: Option<String>,
     pub element: Element,
     /// The value is still the one that the schematic has.
     pub as_written: bool,
+}
+
+impl Part {
+    /// Every net that it is on.
+    fn all_nets(&self) -> impl Iterator<Item = &str> {
+        self.nets.iter().chain(&self.gate).map(|net| &**net)
+    }
+
+    fn is_on(&self, net: &str) -> bool {
+        self.all_nets().any(|own| own == net)
+    }
 }
 
 /// The nets of a schematic with the references of the parts on them.
@@ -160,6 +203,13 @@ impl Circuit {
         if part.nets[0] == part.nets[1] {
             refuse!("both ends of {} are on {}", part.name, part.nets[0]);
         }
+        part.gate = part.gate.map(|gate| self.net(&gate)).transpose()?;
+        if part.gate.is_some() != matches!(part.element, Element::Mosfet(_)) {
+            refuse!(
+                "{}: a MOSFET has a gate, and no other part has one",
+                part.name
+            );
+        }
         self.parts.push(part);
         Ok(())
     }
@@ -187,8 +237,8 @@ impl Circuit {
     /// The nets that its parts are on, in the order of the parts.
     pub fn nets(&self) -> Vec<&str> {
         let mut nets: Vec<&str> = Vec::new();
-        for net in self.parts.iter().flat_map(|part| &part.nets) {
-            if !nets.contains(&&**net) {
+        for net in self.parts.iter().flat_map(Part::all_nets) {
+            if !nets.contains(&net) {
                 nets.push(net);
             }
         }
@@ -258,7 +308,7 @@ impl Circuit {
             let on: Vec<&str> = self
                 .parts
                 .iter()
-                .filter(|part| part.nets.iter().any(|own| own == net))
+                .filter(|part| part.is_on(net))
                 .map(|part| &*part.name)
                 .collect();
             refuse!(
@@ -352,6 +402,7 @@ pub(crate) mod tests {
         Part {
             name: name.into(),
             nets: nets.map(String::from),
+            gate: None,
             element,
             as_written: false,
         }
@@ -402,6 +453,39 @@ pub(crate) mod tests {
         own.check(false).unwrap();
         own.add(part("R1", ["MID", "GND"], resistor(1e6))).unwrap();
         own.check(true).unwrap();
+    }
+
+    pub fn mosfet(channel: Channel) -> Element {
+        Element::Mosfet(Mosfet {
+            channel,
+            threshold: 2.0,
+            ohms: 0.05,
+            at: 10.0,
+            body: 0.8,
+            gate: None,
+        })
+    }
+
+    #[test]
+    fn a_gate_needs_something_that_drives_it() {
+        let mut own = circuit(vec![
+            part("V1", ["IN", "GND"], Element::Voltage(Drive::Constant(5.0))),
+            part("R1", ["OUT", "GND"], resistor(10.0)),
+        ]);
+        let mut q1 = part("Q1", ["OUT", "IN"], mosfet(Channel::P));
+        let err = own.add(q1.clone()).unwrap_err().to_string();
+        assert!(err.contains("a MOSFET has a gate"), "{err}");
+        q1.gate = Some("G".into());
+        own.add(q1).unwrap();
+        assert_eq!(own.nets(), ["IN", "GND", "OUT", "G"]);
+        let err = own.check(true).unwrap_err().to_string();
+        assert!(err.contains("the voltage of G"), "{err}");
+        assert!(err.contains("only Q1 is there"), "{err}");
+        own.add(part("R2", ["G", "GND"], resistor(1e4))).unwrap();
+        own.check(true).unwrap();
+        let mut r3 = part("R3", ["G", "GND"], resistor(1e4));
+        r3.gate = Some("G".into());
+        assert!(own.add(r3).is_err());
     }
 
     #[test]

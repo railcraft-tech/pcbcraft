@@ -164,7 +164,7 @@ img
 
 ### .circuit(references, args)
 
-A [`Circuit`](Circuit.md) from resistors, capacitors, and inductors, with their nets and the values that the sheets have: `s.circuit(["C1", "C2", "L1"])`. The value may be followed by more, as in `10uF 50V`. A part that is not fitted is left out. Of a chip, a diode, or a connector pcbcraft does not know what it does, so describe that on its nets with the methods of the circuit. `#{ ground: "GND_ISO" }` names another ground than `GND`.
+A [`Circuit`](Circuit.md) from resistors, capacitors, and inductors, with their nets and the values that the sheets have: `s.circuit(["C1", "C2", "L1"])`. The value may be followed by more, as in `10uF 50V`. A part that is not fitted is left out. Of a chip, a diode, a transistor, or a connector pcbcraft does not know what it does, so describe that on its nets with the methods of the circuit. `#{ ground: "GND_ISO" }` names another ground than `GND`.
 
 ## Changing it
 

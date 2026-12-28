@@ -43,6 +43,18 @@ impl Circuit {
                 if diode.breakdown.is_some_and(|own| own.ohms.is_none()))
             },
         );
+        let gate = |part: &Part| match &part.element {
+            Element::Mosfet(own) => Some(own.gate.is_some()),
+            _ => None,
+        };
+        say("no gate capacitance, so it switches at once", &|part| {
+            gate(part) == Some(false)
+        });
+        say(
+            "gate capacitance that does not grow at a low voltage, and a current in between \
+             off and on that is only estimated",
+            &|part| gate(part) == Some(true),
+        );
         if !self.not_fitted.is_empty() {
             gaps.push(format!(
                 "not fitted, so left out: {}",
@@ -53,10 +65,7 @@ impl Circuit {
             if net == self.ground {
                 continue;
             }
-            let ends = self
-                .parts()
-                .iter()
-                .filter(|part| part.nets.iter().any(|own| own == net));
+            let ends = self.parts().iter().filter(|part| part.is_on(net));
             let ends: Vec<&str> = ends.map(|part| &*part.name).collect();
             let others = self.schematic.get(net).into_iter().flatten();
             let others: Vec<&str> = others

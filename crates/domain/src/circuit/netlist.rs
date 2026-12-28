@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use super::{Circuit, Drive, Element, Fallible};
+use super::{Channel, Circuit, Drive, Element, Fallible, Mosfet};
 
 /// The voltage of heat at 27 °C, the temperature that ngspice assumes.
 const THERMAL_VOLTAGE: f64 = 0.025_865;
@@ -72,7 +72,8 @@ impl Netlist {
                 Analysis::Gain { source, .. } if *source == index => Source::Asked,
                 _ => Source::Settled,
             };
-            write_part(&mut text, index, ends, &part.element, source, starts);
+            let gate = part.gate.as_deref().map(node);
+            write_part(&mut text, index, ends, gate, &part.element, source, starts);
         }
         match analysis {
             Analysis::Transient { time, step } => {
@@ -123,7 +124,8 @@ impl Netlist {
             let kind = word.trim_end_matches(|c: char| c.is_ascii_digit());
             let number = &word[kind.len()..];
             let is_ours = [
-                "r", "c", "l", "d", "b", "i", "vs", "vi", "rs", "ls", "cj", "m", "x", "y",
+                "r", "c", "l", "d", "b", "i", "vs", "vi", "rs", "ls", "cj", "m", "x", "y", "mq",
+                "mm", "dm", "cs", "cd",
             ];
             is_ours
                 .contains(&kind)
@@ -176,6 +178,7 @@ fn write_part(
     text: &mut String,
     index: usize,
     [a, b]: [String; 2],
+    gate: Option<String>,
     element: &Element,
     source: Source,
     starts: bool,
@@ -242,15 +245,7 @@ fn write_part(
             );
         }
         Element::Diode(diode) => {
-            // From about 0.7 V on the factor grows instead of the exponent, so
-            // that an LED of 3 V does not need a current of 1e-50 A.
-            let factor = (diode.forward / (28.0 * THERMAL_VOLTAGE)).max(1.0);
-            let saturation = diode.at / ((diode.forward / (factor * THERMAL_VOLTAGE)).exp() - 1.0);
-            line(text, format_args!("d{k} {m} {b} dm{k}"));
-            line(
-                text,
-                format_args!(".model dm{k} D(IS={saturation:e} N={factor:e})"),
-            );
+            write_junction(text, k, [&m, &b], diode.forward, diode.at);
             if let Some(own) = diode.breakdown {
                 let volts = own.volts;
                 let ohms = own.ohms.unwrap_or(CLAMP_OHMS).max(LEAST_OHMS);
@@ -265,6 +260,10 @@ fn write_part(
                 line(text, format_args!("cj{k} {m} {b} {farads:e}"));
             }
         }
+        Element::Mosfet(own) => {
+            let gate = gate.expect("Circuit::add wants a gate");
+            write_mosfet(text, k, [&m, &gate, &b], own);
+        }
         Element::Current(drive) => {
             line(text, format_args!("i{k} {m} {b} {}", driven(drive, source)));
         }
@@ -276,6 +275,56 @@ fn write_part(
                     "b{k} {m} {b} I = v({m},{b}) > {above:e} ? {watts:e} / v({m},{b}) : {siemens:e} * v({m},{b})"
                 ),
             );
+        }
+    }
+}
+
+/// What a diode does forwards.
+fn write_junction(text: &mut String, k: usize, [from, to]: [&str; 2], forward: f64, at: f64) {
+    // From about 0.7 V on the factor grows instead of the exponent, so that an
+    // LED of 3 V does not need a current of 1e-50 A.
+    let factor = (forward / (28.0 * THERMAL_VOLTAGE)).max(1.0);
+    let saturation = at / ((forward / (factor * THERMAL_VOLTAGE)).exp() - 1.0);
+    line(text, format_args!("d{k} {from} {to} dm{k}"));
+    line(
+        text,
+        format_args!(".model dm{k} D(IS={saturation:e} N={factor:e})"),
+    );
+}
+
+/// The simple square law, with the resistance at the gate voltage that the
+/// datasheet names. The diode of the model itself is made to do nothing, because
+/// its forward voltage cannot be chosen.
+fn write_mosfet(text: &mut String, k: usize, [drain, gate, source]: [&str; 3], own: &Mosfet) {
+    let slope = 1.0 / (own.ohms.max(LEAST_OHMS) * (own.at - own.threshold));
+    let (kind, sign) = match own.channel {
+        Channel::N => ("nmos", 1.0),
+        Channel::P => ("pmos", -1.0),
+    };
+    line(
+        text,
+        format_args!("mq{k} {drain} {gate} {source} {source} mm{k}"),
+    );
+    line(
+        text,
+        format_args!(
+            ".model mm{k} {kind}(LEVEL=1 VTO={:e} KP={slope:e} IS=1e-30)",
+            sign * own.threshold
+        ),
+    );
+    let body = match own.channel {
+        Channel::N => [source, drain],
+        Channel::P => [drain, source],
+    };
+    write_junction(text, k, body, own.body, 1.0);
+    if let Some(charge) = own.gate {
+        for (name, farads, end) in [
+            ("cs", charge.to_source, source),
+            ("cd", charge.to_drain, drain),
+        ] {
+            if farads > 0.0 {
+                line(text, format_args!("{name}{k} {gate} {end} {farads:e}"));
+            }
         }
     }
 }
@@ -317,8 +366,8 @@ fn driven(drive: &Drive, source: Source) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{capacitor, circuit, part, resistor};
-    use super::super::{Breakdown, Diode};
+    use super::super::tests::{capacitor, circuit, mosfet, part, resistor};
+    use super::super::{Breakdown, Diode, GateCharge, Part};
     use super::*;
 
     const TRANSIENT: Analysis = Analysis::Transient {
@@ -432,6 +481,40 @@ mod tests {
         assert!(text.contains("cj1 m1 n2 1e-9"), "{text}");
         // exp(28) is about 1.4e12.
         assert!(text.contains("IS=1.38"), "{text}");
+    }
+
+    #[test]
+    fn a_transistor_has_its_diode_the_right_way_round() {
+        let text = |channel, charge| {
+            let mut element = mosfet(channel);
+            if let Element::Mosfet(own) = &mut element {
+                own.gate = charge;
+            }
+            let own = circuit(vec![
+                Part {
+                    gate: Some("G".into()),
+                    ..part("Q1", ["D", "GND"], element)
+                },
+                part("R1", ["G", "D"], resistor(1.0)),
+            ]);
+            Netlist::new(&own, &TRANSIENT).unwrap().text
+        };
+        let charge = GateCharge {
+            to_source: 9e-10,
+            to_drain: 1e-10,
+        };
+        let n = text(Channel::N, Some(charge));
+        for wanted in [
+            "vi1 n1 m1 DC 0\nmq1 m1 n3 0 0 mm1\n",
+            ".model mm1 nmos(LEVEL=1 VTO=2e0 KP=2.5e0 IS=1e-30)\n",
+            "d1 0 m1 dm1\n",
+            "cs1 n3 0 9e-10\ncd1 n3 m1 1e-10\n",
+        ] {
+            assert!(n.contains(wanted), "{wanted}\n{n}");
+        }
+        let p = text(Channel::P, None);
+        assert!(p.contains("pmos(LEVEL=1 VTO=-2e0"), "{p}");
+        assert!(p.contains("d1 m1 0 dm1\n") && !p.contains("cs1"), "{p}");
     }
 
     #[test]

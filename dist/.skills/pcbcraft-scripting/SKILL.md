@@ -243,7 +243,7 @@ When a validator covers the rule (`Divider`, `TimeConstant`, `ResistorPower`, `V
 
 ## Simulating a piece of the circuit
 
-`schematic().circuit([...])` takes resistors, capacitors, and inductors with their nets and values. Add what the rest of the world does: `c.voltage`, `c.current`, `c.load`, a cable as `c.resistor` and `c.inductor`, a clamp as `c.diode`. Then ask `c.transient`, `c.impedance`, or `c.gain`. Use it for 5 to 15 parts and a question that you can put into one sentence. When a formula or a validator gives the answer, take that. It needs the program ngspice.
+`schematic().circuit([...])` takes resistors, capacitors, and inductors with their nets and values. Add what the rest of the world does: `c.voltage`, `c.current`, `c.load`, a cable as `c.resistor` and `c.inductor`, a clamp as `c.diode`, a load switch as `c.mosfet` with the nets that `s.pins("Q1")` shows. Then ask `c.transient`, `c.impedance`, or `c.gain`. Use it for 5 to 15 parts and a question that you can put into one sentence. When a formula or a validator gives the answer, take that. It needs the program ngspice.
 
 ```rhai
 // needs: ngspice, schematic

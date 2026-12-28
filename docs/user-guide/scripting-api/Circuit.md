@@ -30,7 +30,7 @@ A failing method throws the same map as a tool, a [`ToolError`](ToolError.md), w
 
 ## Parts
 
-Every part has two ends: `c.resistor(name, [from, to], value)`. A name is given once. A net is one of the schematic, by its full name or the last part of it, or a new one: any other name makes one.
+Every part but the MOSFET has two ends: `c.resistor(name, [from, to], value)`. A name is given once. A net is one of the schematic, by its full name or the last part of it, or a new one: any other name makes one.
 
 A value is a number in the SI unit or a text such as `"10uF"`, `"50mΩ"`, or `"100us"`. The unit may be left out: `"10u"`. In place of the value alone, a map says more.
 
@@ -64,6 +64,40 @@ It conducts from the first net to the second.
 
 `c.diode("D1", ["GND", "VIN"], #{ forward: 0.9, at: 1, breakdown: 26.7, clamp: 38.9, clamp_at: 15.4 })` is a clamp of 24 V.
 
+### .mosfet(name, nets, args)
+
+`nets` is a map, so that nothing gets mixed up: `#{ drain: "OUT", gate: "G", source: "VIN" }`. All values are above 0, also those that the datasheet of a P-channel gives with a minus.
+
+| Key | Meaning |
+|---|---|
+| `channel` | `"n"` or `"p"` |
+| `threshold` | The gate voltage from which on it conducts, V<sub>GS(th)</sub> |
+| `resistance`, `at` | R<sub>DS(on)</sub>, and the gate voltage at which the datasheet gives it |
+| `ciss`, `crss` | The capacitances of the gate. Without them it switches at once |
+| `body` | The forward voltage of its body diode at 1 A, 0.8 V by default |
+
+The current counts from the drain to the source, so in a P-channel that feeds a load it is below 0. `t.energy("Q1")` is the heat in it: compare it with the safe operating area for the time that it takes.
+
+```rhai
+// needs: ngspice
+let c = circuit();                                  // a load switch that charges 470 uF slowly
+c.voltage("battery", ["VBAT", "GND"], 12);
+c.capacitor("C1", ["OUT", "GND"], #{ value: "470uF", esr: "0.1Ω" });
+c.resistor("load", ["OUT", "GND"], "1k");
+c.mosfet("Q1", #{ drain: "OUT", gate: "G", source: "VBAT" },
+    #{ channel: "p", threshold: "1.8V", resistance: "30mΩ", at: "10V", ciss: "1.5nF", crss: "150pF" });
+c.resistor("R1", ["VBAT", "G"], "100k");
+c.resistor("R2", ["G", "EN"], "22k");
+c.capacitor("C2", ["G", "OUT"], #{ value: "100nF", esr: "1k" });
+c.voltage("switch", ["EN", "GND"], #{ step: [12, 0], at: "1ms" });
+let t = c.transient(#{ time: "20ms" });
+print(t.signal("I(Q1)").min);                       // -1.85 A
+print(t.energy("Q1"));                              // 0.033 J, as much as C1 has in the end
+t.chart(["OUT", "G", "I(Q1)"])
+```
+
+It is good for how a switch turns on, for inrush, and for protection against reverse polarity. It is not good for switching losses of a converter: the real capacitances are several times larger at a low voltage, and between off and on the current is only estimated.
+
 ### .voltage(name, nets, value)
 
 A voltage between the nets, positive at the first one. It has no resistance of its own. It has one of these forms:
@@ -95,7 +129,7 @@ Takes a part out.
 
 ### .parts
 
-Every part: `name`, `kind`, `nets`, and its arguments as they were given. Values from the schematic are numbers.
+Every part: `name`, `kind`, `nets` as they were given with their full names, and its arguments. Values from the schematic are numbers.
 
 ### .nets
 

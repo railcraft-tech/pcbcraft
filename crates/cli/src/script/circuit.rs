@@ -5,7 +5,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use pcbcraft_application::chart::{self, ChartArgs};
-use pcbcraft_application::circuit::{measure, Circuit as Model, PartKind, Transient as Curves};
+use pcbcraft_application::circuit::{
+    measure, Circuit as Model, Ends, PartKind, Transient as Curves,
+};
 use pcbcraft_application::schematic::Basis;
 use pcbcraft_domain::chart::Chart;
 use pcbcraft_render::chart_png;
@@ -51,11 +53,9 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
         registrar.method(
             TYPE,
             kind.name(),
-            move |own: &mut Circuit, name: &str, nets: Array, value: Dynamic| {
-                let add = || -> anyhow::Result<()> {
-                    let nets: Vec<String> = arguments(nets.into())?;
-                    let nets = <[String; 2]>::try_from(nets);
-                    let nets = nets.map_err(|_| anyhow::anyhow!("a part is between two nets"))?;
+            move |own: &mut Circuit, name: &str, nets: Dynamic, value: Dynamic| {
+                let mut add = || -> anyhow::Result<()> {
+                    let nets = Ends::read(kind, json_of(&nets)?)?;
                     own.model.add(kind, name, nets, json_of(&value)?)
                 };
                 add().map_err(|err| wrong(kind.name(), format!("{name}: {err:#}")))

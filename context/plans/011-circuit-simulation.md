@@ -1,6 +1,6 @@
 # Simulating a piece of a circuit
 
-Status: phases 1 to 4a are done since 2026-12-28. See [Phases](#phases).
+Status: phases 1 to 4b are done since 2026-12-28. See [Phases](#phases).
 
 pcbcraft checks a circuit with closed formulas: `Divider`, `TimeConstant`, `VoltageRating`, `ResistorPower`. They say nothing about what happens in between: how high the input goes when a cable is plugged in, whether an input filter rings, how large the current is while a capacitor charges. The knowledge files end with "Not measured: overshoot, filter damping". ngspice answers such questions in some 10 to 60 ms.
 
@@ -73,7 +73,7 @@ A message of ngspice about `n3` is shown with the name of the net.
 | 2. Over frequency | `impedance`, `gain`, `load` | Done |
 | 3. Ready scripts | Hot plug, input filter, inrush, in the skill, and the knowledge files lead to them | Done |
 | 4a. Pictures | `t.chart(signals)`, `chart(lines)`, and `picture=1` in the ready scripts | Done |
-| 4b. MOSFETs | `c.mosfet`: a switch that turns on slowly, a transistor against reverse polarity | Open |
+| 4b. MOSFETs | `c.mosfet`: a switch that turns on slowly, a transistor against reverse polarity. The square law from the threshold and R<sub>DS(on)</sub>, a body diode, and two constant capacitances | Done |
 | 4c. A test type | `Simulation`, which fails when a limit is exceeded | Open |
 
 Phase 4 was to wait until the ready scripts have helped with a real board. The user decided on 2026-12-28 to go on, so each part can be dropped without the others.

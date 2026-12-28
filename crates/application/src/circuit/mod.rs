@@ -14,6 +14,7 @@ use anyhow::{bail, Context, Result};
 use pcbcraft_domain::circuit as domain;
 use pcbcraft_domain::circuit::{NetParts, Part};
 use pcbcraft_domain::electrical::{passive_kind, Kind};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 pub use arguments::PartKind;
@@ -35,6 +36,44 @@ pub struct Circuit {
 struct Given {
     kind: PartKind,
     args: Map<String, Value>,
+}
+
+/// The nets that a part is on.
+#[derive(Debug, Clone)]
+pub struct Ends {
+    nets: [String; 2],
+    gate: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Terminals {
+    drain: String,
+    gate: String,
+    source: String,
+}
+
+impl From<[String; 2]> for Ends {
+    fn from(nets: [String; 2]) -> Self {
+        Self { nets, gate: None }
+    }
+}
+
+impl Ends {
+    /// Two nets, or for a transistor a map that says which is which.
+    pub fn read(kind: PartKind, nets: Value) -> Result<Self> {
+        if kind != PartKind::Mosfet {
+            let nets = serde_json::from_value::<[String; 2]>(nets);
+            return Ok(nets.context("a part is between two nets")?.into());
+        }
+        let ends: Terminals = serde_json::from_value(nets).context(
+            "the nets of a MOSFET are a map: #{ drain: \"OUT\", gate: \"G\", source: \"VIN\" }",
+        )?;
+        Ok(Self {
+            nets: [ends.drain, ends.source],
+            gate: Some(ends.gate),
+        })
+    }
 }
 
 impl Circuit {
@@ -73,7 +112,7 @@ impl Circuit {
             None => bail!(
                 "only R, C, and L have a value that says what they do. Describe on the nets of \
                  {reference} what it does there: load or current for what a chip takes, diode, \
-                 or an inductor and a resistor for a ferrite bead"
+                 mosfet, or an inductor and a resistor for a ferrite bead"
             ),
         };
         let [one, other] = <[String; 2]>::try_from(part.nets).map_err(|nets| {
@@ -86,15 +125,15 @@ impl Circuit {
         // 100nF is 1e-7, not 1.0000000000000001e-7.
         let value = run::short(arguments::written(kind, &part.value)?);
         let args = Map::from_iter([("value".to_string(), json!(value))]);
-        self.put(kind, reference, [one, other], args, true)
+        self.put(kind, reference, Ends::from([one, other]), args, true)
     }
 
-    /// A part between two nets. `value` is a map of arguments, or the value alone.
+    /// A part on its nets. `value` is a map of arguments, or the value alone.
     pub fn add(
         &mut self,
         kind: PartKind,
         name: &str,
-        nets: [String; 2],
+        ends: impl Into<Ends>,
         value: Value,
     ) -> Result<()> {
         let args = match value {
@@ -108,14 +147,14 @@ impl Circuit {
                 ),
             },
         };
-        self.put(kind, name, nets, args, false)
+        self.put(kind, name, ends.into(), args, false)
     }
 
     fn put(
         &mut self,
         kind: PartKind,
         name: &str,
-        nets: [String; 2],
+        Ends { nets, gate }: Ends,
         args: Map<String, Value>,
         as_written: bool,
     ) -> Result<()> {
@@ -125,6 +164,7 @@ impl Circuit {
         self.model.add(Part {
             name: name.to_string(),
             nets,
+            gate,
             element: arguments::element(kind, &args)?,
             as_written,
         })?;
@@ -168,7 +208,13 @@ impl Circuit {
             let mut row = given.args.clone();
             row.insert("name".into(), json!(part.name));
             row.insert("kind".into(), json!(given.kind.name()));
-            row.insert("nets".into(), json!(part.nets));
+            let nets = match (&part.gate, &part.nets) {
+                (Some(gate), [drain, source]) => {
+                    json!({ "drain": drain, "gate": gate, "source": source })
+                }
+                (None, nets) => json!(nets),
+            };
+            row.insert("nets".into(), nets);
             Value::Object(row)
         });
         parts.collect()

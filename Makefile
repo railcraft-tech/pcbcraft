@@ -25,9 +25,10 @@ test-kicad:
 	$(CARGO) test -p pcbcraft-kicad --lib installed_kicad -- --ignored
 
 # Compares simulated circuits with solutions that are known, and runs the
-# examples and ready scripts that simulate. Needs the program ngspice.
+# examples, ready scripts, and the test type that simulate. Needs the program
+# ngspice, and kicad-cli for the test type.
 test-spice:
-	$(CARGO) test -p pcbcraft --bins --test skill_scripts ngspice -- --ignored
+	$(CARGO) test -p pcbcraft --bins --test skill_scripts --test simulation ngspice -- --ignored
 
 install:
 	$(CARGO) build --release -p pcbcraft

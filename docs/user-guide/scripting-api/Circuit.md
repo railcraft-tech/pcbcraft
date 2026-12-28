@@ -20,7 +20,7 @@ t.signal("+3V3").max                                // 8.5: far above the 5 V
 
 It needs the program ngspice (`apt install ngspice`, `brew install ngspice`, `pacman -S ngspice`). The variable `NGSPICE` names another one than the one that is installed. A circuit can be made and changed without it.
 
-A `Circuit` is a value: `let other = c;` is a variant that goes its own way. Three circuits that are needed often are in the pcbcraft skill as ready scripts: `hot-plug`, `filter-damping`, and `inrush`.
+A `Circuit` is a value: `let other = c;` is a variant that goes its own way. Three circuits that are needed often are in the pcbcraft skill as ready scripts: `hot-plug`, `filter-damping`, and `inrush`. The [test type](../tests.md#types) `Simulation` holds a circuit against limits.
 
 A failing method throws the same map as a tool, a [`ToolError`](ToolError.md), with `tool` set to the member, for example `Circuit.transient`.
 

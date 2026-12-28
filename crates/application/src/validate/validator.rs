@@ -205,6 +205,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
     use super::jlcpcb_dfm::JLCPCBDFM;
     use super::net_names::NetNames;
     use super::routing_angles::RoutingAngles;
+    use super::simulation::Simulation;
     static ALL: &[&dyn ValidatorInterface] = &[
         &ErcValidator,
         &DrcValidator,
@@ -221,6 +222,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
         &TimeConstant,
         &ParallelPassives,
         &SeriesPassives,
+        &Simulation,
         &EMCValidator,
     ];
     ALL

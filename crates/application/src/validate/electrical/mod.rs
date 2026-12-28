@@ -1081,6 +1081,7 @@ mod tests {
             cards,
             boards: &NO_BOARD,
             symbols: &NO_SYMBOLS,
+            simulator: &super::super::scheduler::tests::NoSimulator,
         };
         validator
             .run(file_name, spec, &ctx)?

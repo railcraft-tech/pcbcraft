@@ -37,6 +37,10 @@ pub struct SweepArgs {
 }
 
 impl TransientArgs {
+    pub(crate) fn new(time: Value, step: Option<Value>) -> Self {
+        Self { time, step }
+    }
+
     fn analysis(&self) -> Result<(Analysis, f64)> {
         let time = amount(&self.time, Unit::Second).context("time")?;
         let step = self.step.as_ref().map(|step| amount(step, Unit::Second));
@@ -170,6 +174,6 @@ fn answer(response: &Response, row: impl Fn(Sample) -> Value) -> Value {
 }
 
 /// Six digits, which is more than the values of parts deserve.
-pub(super) fn short(value: f64) -> f64 {
+pub(crate) fn short(value: f64) -> f64 {
     format!("{value:.5e}").parse().unwrap_or(value)
 }

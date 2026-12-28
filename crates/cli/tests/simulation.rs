@@ -1,0 +1,92 @@
+//! The test type `Simulation` on a project, with KiCad and ngspice.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{json, Value};
+
+/// A copy, because reading the nets of a project leaves files beside it.
+struct Project(PathBuf);
+
+impl Project {
+    fn new() -> Self {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/crosscheck");
+        let dir = std::env::temp_dir().join(format!("pcbcraft-simulation-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in std::fs::read_dir(fixture).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), dir.join(file.file_name())).unwrap();
+        }
+        Self(dir)
+    }
+
+    /// R2 (4k7) and R1 (10k) divide what is on GPIO1, with 1 uF at the middle.
+    fn run(&self, limits: Value) -> (Option<i32>, Value) {
+        let spec = json!({
+            "project": "board.kicad_pro",
+            "schematic": { "R1": {}, "R2": {} },
+            "parts": {
+                "drive": { "kind": "voltage", "nets": ["GPIO1", "GND"], "step": ["0V", "12V"], "at": "1ms" },
+                "filter": { "kind": "capacitor", "nets": ["SIG", "GND"], "value": "1uF", "esr": 0 }
+            },
+            "time": "40ms",
+            "expect": limits
+        });
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
+            .args(["tests", "single-run", "Simulation", "--format", "json"])
+            .current_dir(&self.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(spec.to_string().as_bytes()).unwrap();
+        drop(stdin);
+        let output = child.wait_with_output().unwrap();
+        let report = serde_json::from_slice(&output.stdout).expect("JSON output");
+        (output.status.code(), report)
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Run with `make test-spice`.
+#[test]
+#[ignore = "needs ngspice and kicad-cli"]
+fn ngspice_holds_a_circuit_against_its_limits() {
+    let project = Project::new();
+    // 12 V · 10 / 14.7 is 8.163 V.
+    let limits = json!({
+        "early": { "signal": "SIG", "max": "0.01V", "to": "1ms" },
+        "level": { "signal": "SIG", "max": "8.17V" },
+        "settled": { "signal": "SIG", "min": "8.16V", "from": "35ms" }
+    });
+    let (code, report) = project.run(limits);
+    assert_eq!(code, Some(0), "{report}");
+    let notes = report["tests"][0]["notes"].to_string();
+    assert!(notes.contains("not simulated: on GPIO1"), "{report}");
+
+    let limits = json!({
+        "level": { "signal": "SIG", "max": "8V" },
+        // 12 V over 4.7 kΩ while the capacitor is empty.
+        "surge": { "signal": "I(filter)", "max": "2mA" }
+    });
+    let (code, report) = project.run(limits);
+    assert_eq!(code, Some(1), "{report}");
+    let findings = report["findings"].as_array().unwrap();
+    for (name, value, limit, unit) in [
+        ("level", 12.0 * 10.0 / 14.7, 8.0, "V"),
+        ("surge", 12.0 / 4700.0, 0.002, "A"),
+    ] {
+        let own = findings.iter().find(|own| own["subtest"] == name).unwrap();
+        let found = own["value"].as_f64().unwrap();
+        assert!((found - value).abs() < value * 1e-3, "{own}");
+        assert_eq!((&own["limit"], &own["unit"]), (&json!(limit), &json!(unit)));
+    }
+}

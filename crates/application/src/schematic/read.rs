@@ -100,6 +100,14 @@ pub struct PartOnNets {
     pub nets: Vec<String>,
 }
 
+impl PartOnNets {
+    /// Whether somebody puts it on the board. Many write `DNP` into the value.
+    pub(crate) fn is_fitted(value: &str, dnp: bool) -> bool {
+        let is_left_out = |word: &str| word.eq_ignore_ascii_case("DNP");
+        !dnp && !value.split_whitespace().any(is_left_out)
+    }
+}
+
 impl Basis {
     fn page_name(&self, page: usize) -> &str {
         &self.schematic.pages[page].name
@@ -258,7 +266,6 @@ impl Basis {
         let units = self.plan.part(reference)?;
         let symbol = units[0].symbol;
         let value = symbol.value().to_string();
-        let is_left_out = |word: &str| word.eq_ignore_ascii_case("DNP");
         let mut nets = Vec::new();
         for found in &units {
             let unit = found.symbol.unit_on(&self.schematic.pages[found.page].path);
@@ -273,7 +280,7 @@ impl Basis {
             }
         }
         Ok(PartOnNets {
-            is_fitted: !symbol.dnp && !value.split_whitespace().any(is_left_out),
+            is_fitted: PartOnNets::is_fitted(&value, symbol.dnp),
             value,
             nets,
         })

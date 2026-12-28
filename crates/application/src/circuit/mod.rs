@@ -1,25 +1,31 @@
 //! A piece of a circuit that a simulator calculates: parts taken from a
 //! schematic or described by hand, and the questions about it.
 
-mod arguments;
+pub(crate) mod arguments;
 pub mod measure;
 mod run;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use run::short;
+
 pub use pcbcraft_domain::circuit::Transient;
 pub use run::{SweepArgs, TransientArgs};
+
+use std::collections::BTreeSet;
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::circuit as domain;
 use pcbcraft_domain::circuit::{NetParts, Part};
 use pcbcraft_domain::electrical::{passive_kind, Kind};
+use pcbcraft_domain::names::natural;
+use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 pub use arguments::PartKind;
 
-use crate::schematic::Basis;
+use crate::schematic::{Basis, PartOnNets};
 
 /// The net that voltages are counted from when nobody names one.
 pub const GROUND: &str = "GND";
@@ -95,16 +101,66 @@ impl Circuit {
         references: &[String],
         ground: Option<&str>,
     ) -> Result<Self> {
-        let mut own = Self::on(basis.parts_on_nets(), ground)?;
+        let find = |reference: &str| basis.part_on_nets(reference);
+        Self::taken(basis.parts_on_nets(), find, references, ground)
+    }
+
+    /// The same from the parts and nets that the tests of a project look at.
+    pub fn from_graph(
+        graph: &NetGraph,
+        references: &[String],
+        ground: Option<&str>,
+    ) -> Result<Self> {
+        let names = graph.components.iter().map(|part| part.reference.as_str());
+        let names: BTreeSet<&str> = names.collect();
+        let mut nets = NetParts::new();
+        for net in &graph.nets {
+            let on = net.pins.iter().map(|pin| pin.reference.as_str());
+            let mut on: Vec<String> = on
+                .filter(|name| names.contains(name))
+                .map(Into::into)
+                .collect();
+            on.sort_by_cached_key(|name| natural(name));
+            on.dedup();
+            nets.entry(net.name.clone()).or_default().extend(on);
+        }
+        let find = |reference: &str| {
+            let part = graph
+                .components
+                .iter()
+                .find(|own| own.reference == reference);
+            let part = part.with_context(|| format!("there is no part {reference}"))?;
+            let ends = graph.nets.iter().flat_map(|net| {
+                let own = net.pins.iter().filter(|pin| pin.reference == reference);
+                own.map(|pin| (natural(&pin.number), &net.name))
+            });
+            let mut ends: Vec<_> = ends.collect();
+            ends.sort();
+            Ok(PartOnNets {
+                is_fitted: PartOnNets::is_fitted(&part.value, part.dnp),
+                value: part.value.clone(),
+                nets: ends.into_iter().map(|(_, net)| net.clone()).collect(),
+            })
+        };
+        Self::taken(nets, find, references, ground)
+    }
+
+    fn taken(
+        nets: NetParts,
+        find: impl Fn(&str) -> Result<PartOnNets>,
+        references: &[String],
+        ground: Option<&str>,
+    ) -> Result<Self> {
+        let mut own = Self::on(nets, ground)?;
         for reference in references {
-            own.take(basis, reference)
+            let part = find(reference);
+            part.and_then(|part| own.take(part, reference))
                 .with_context(|| format!("take {reference} from the schematic"))?;
         }
         Ok(own)
     }
 
-    fn take(&mut self, basis: &Basis, reference: &str) -> Result<()> {
-        let part = basis.part_on_nets(reference)?;
+    fn take(&mut self, part: PartOnNets, reference: &str) -> Result<()> {
         let kind = match passive_kind(reference) {
             Some(Kind::Resistor) => PartKind::Resistor,
             Some(Kind::Capacitor) => PartKind::Capacitor,
@@ -194,6 +250,15 @@ impl Circuit {
         Ok(())
     }
 
+    /// Leaves a part this share of its value, as voltage does to a ceramic capacitor.
+    pub(crate) fn keep(&mut self, name: &str, share: f64) -> Result<()> {
+        let index = self.model.index(name)?;
+        let value = self.given[index].args.get("value").and_then(Value::as_f64);
+        let value = value.context("it has no value of the schematic")?;
+        let value = json!(run::short(value * share));
+        self.set(name, Map::from_iter([("value".to_string(), value)]))
+    }
+
     pub fn remove(&mut self, name: &str) -> Result<()> {
         let index = self.model.index(name)?;
         self.model.remove(index);
@@ -218,6 +283,10 @@ impl Circuit {
             Value::Object(row)
         });
         parts.collect()
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.model.index(name).is_ok()
     }
 
     pub fn nets(&self) -> Vec<&str> {

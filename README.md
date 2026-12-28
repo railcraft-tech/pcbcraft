@@ -27,7 +27,7 @@ Connecting with GitHub Actions you can monitor components availability more freq
 - Integrated MCP
 - Changing a board: a script plans tracks, vias, and moved parts and checks them in milliseconds, and `pcbcraft kicad apply` moves the finished change into the KiCad that has the board open, which confirms it with its DRC
 - Drawing schematics: a script says which parts there are and what is connected, `pcbcraft` draws readable sheets, and `pcbcraft kicad schematic-apply` saves them after KiCad has checked a copy
-- Simulating a piece of a schematic with ngspice from a script: the peak when a supply is plugged in, the inrush current, the damping of an input filter
+- Simulating a piece of a schematic with ngspice, from a script with charts or as a test with limits: the peak when a supply is plugged in, the inrush current, the damping of an input filter
 - JLCPCB DFM check made locally as part of a unit test to better prepare board for the order
 - `pcbcraft board setup` raises KiCad design rules to JLCPCB, PCBWay, or a custom JSON profile before fabrication
 - `pcbcraft board rules --net NAME` prints the rules that hold for one net, and the class each comes from

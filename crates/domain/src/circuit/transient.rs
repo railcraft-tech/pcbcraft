@@ -25,6 +25,17 @@ impl Signal {
     }
 }
 
+/// For a person.
+impl std::fmt::Display for Signal {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::Net(net) => write!(f, "{net}"),
+            Self::Between(one, other) => write!(f, "{one} to {other}"),
+            Self::Current(part) => write!(f, "I({part})"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transient {
     circuit: Circuit,

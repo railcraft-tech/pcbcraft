@@ -13,10 +13,11 @@ use pcbcraft_domain::validate::TestFile;
 use pcbcraft_kicad::project::resolve_in;
 use pcbcraft_kicad::saved::SavedFile;
 use pcbcraft_kicad::{KiCad, ProjectCards};
+use pcbcraft_spice::Ngspice;
 use pcbcraft_suppliers::LiveStock;
 
 use super::args::{InitTypeArgs, OutputFormat, RunArgs, SingleRunArgs, TestsDir};
-use super::output::{place, wrote, Outcome};
+use super::output::{place, wrote, Outcome, ScratchDir};
 use crate::junit::{self, Capture, Report};
 use crate::printer::{memory_label, ConsolePrinter};
 
@@ -258,6 +259,8 @@ fn execute(
     let kicad = KiCad::from_env();
     let stock = LiveStock::default();
     let cards = ProjectCards;
+    let scratch = ScratchDir::new("tests");
+    let ngspice = Ngspice::from_env(scratch.to_path_buf());
     let ctx = TestContext {
         fabrication: &kicad,
         used_parts: &kicad,
@@ -266,6 +269,7 @@ fn execute(
         cards: &cards,
         boards: &kicad,
         symbols: &kicad,
+        simulator: &ngspice,
     };
     let totals = run_tests_skipping(tests, &ctx, &mut printer, skipped, Some(&mut comparison))?;
     if !totals.blocked {

@@ -7,8 +7,8 @@ use jsonschema::{Draft, Validator as JsonValidator};
 use serde_json::Value;
 
 use crate::ports::{
-    BoardSource, Fabrication, NetGraphSource, PartCards, PartStock, SchematicSymbols, SuiteHeader,
-    TestLine, TestPrinter, TestStatus, UsedParts,
+    BoardSource, CircuitSimulator, Fabrication, NetGraphSource, PartCards, PartStock,
+    SchematicSymbols, SuiteHeader, TestLine, TestPrinter, TestStatus, UsedParts,
 };
 
 pub struct TestContext<'a> {
@@ -19,6 +19,7 @@ pub struct TestContext<'a> {
     pub cards: &'a dyn PartCards,
     pub boards: &'a dyn BoardSource,
     pub symbols: &'a dyn SchematicSymbols,
+    pub simulator: &'a dyn CircuitSimulator,
 }
 
 #[derive(Debug, Clone)]
@@ -318,7 +319,7 @@ impl Default for RunTotals {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::validator::Line;
     use super::*;
     use crate::ports::Finding;
@@ -380,6 +381,13 @@ mod tests {
     }
     const NO_SYMBOLS: NoSymbols = NoSymbols;
 
+    pub(crate) struct NoSimulator;
+    impl CircuitSimulator for NoSimulator {
+        fn run(&self, _: &str, _: Duration) -> Result<pcbcraft_domain::circuit::RawPlot> {
+            anyhow::bail!("no simulator here")
+        }
+    }
+
     fn context<'a>(
         fab: &'a FakeFab,
         graph: &'a EmptyGraph,
@@ -395,6 +403,7 @@ mod tests {
             cards,
             boards: &NO_BOARD,
             symbols: &NO_SYMBOLS,
+            simulator: &NoSimulator,
         }
     }
 
@@ -623,6 +632,7 @@ mod tests {
             cards: &EmptyCards,
             boards: &NO_BOARD,
             symbols: &NO_SYMBOLS,
+            simulator: &NoSimulator,
         };
         let tests = vec![
             LoadedTest {
@@ -708,6 +718,7 @@ mod tests {
             cards: &EmptyCards,
             boards: &NO_BOARD,
             symbols: &NO_SYMBOLS,
+            simulator: &NoSimulator,
         };
         let tests = vec![LoadedTest {
             name: "availability-test".into(),

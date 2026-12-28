@@ -90,6 +90,7 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 - [`TimeConstant`](tests/TimeConstant.md) — τ of one resistor and one capacitor on the same two nets. `expect` uses times such as `1ms`.
 - [`ParallelPassives`](tests/ParallelPassives.md) — the equivalent of resistors that share both nets.
 - [`SeriesPassives`](tests/SeriesPassives.md) — the equivalent of two resistors or two capacitors whose middle net has only those two pins.
+- [`Simulation`](tests/Simulation.md) — a few parts over time, calculated by ngspice. `expect` maps a name to a signal and its limits. Needs the program ngspice.
 - [`EMCValidator`](tests/EMCValidator.md) — geometric EMC risk screen. `checks` turns each subtest on or off and overrides its defaults.
 
 Run `pcbcraft components sync` before the catalog and electrical checks. A rail is an object with string `min` and `max`, both required (`"3.3V"`). A bare number is a schema error.

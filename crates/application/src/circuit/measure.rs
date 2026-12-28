@@ -19,7 +19,11 @@ pub struct Window {
 }
 
 impl Window {
-    fn times(&self, result: &Transient) -> Result<(f64, f64)> {
+    pub(crate) fn new(from: Option<Value>, to: Option<Value>) -> Self {
+        Self { from, to }
+    }
+
+    pub(crate) fn times(&self, result: &Transient) -> Result<(f64, f64)> {
         let time = |value: &Option<Value>, or: f64| match value {
             Some(value) => amount(value, Unit::Second),
             None => Ok(or),
@@ -44,7 +48,7 @@ pub struct ChartArgs {
 pub const POINTS: usize = 200;
 
 /// A net, two nets, or `I(L1)`.
-fn signal_of(name: &Value) -> Result<Signal> {
+pub(crate) fn signal_of(name: &Value) -> Result<Signal> {
     let nets = name.as_array().map(Vec::as_slice);
     match (name, nets) {
         (Value::String(name), _) => Ok(Signal::parse(name)),
@@ -52,6 +56,13 @@ fn signal_of(name: &Value) -> Result<Signal> {
             Ok(Signal::Between(one.clone(), other.clone()))
         }
         _ => bail!("a signal is a net, two nets, or a current such as \"I(L1)\""),
+    }
+}
+
+pub(crate) fn unit_of(signal: &Signal) -> Unit {
+    match signal {
+        Signal::Current(_) => Unit::Ampere,
+        _ => Unit::Volt,
     }
 }
 
@@ -79,10 +90,7 @@ pub fn value_at(result: &Transient, name: &Value, time: &Value) -> Result<f64> {
 /// When a signal goes through a level, and whether it rises there.
 pub fn crossings(result: &Transient, name: &Value, level: &Value) -> Result<Value> {
     let signal = signal_of(name)?;
-    let unit = match signal {
-        Signal::Current(_) => Unit::Ampere,
-        _ => Unit::Volt,
-    };
+    let unit = unit_of(&signal);
     let level = amount(level, unit).context("level")?;
     let crossings = result.crossings(&signal, level)?.into_iter();
     let rows = crossings.map(|own| json!({ "time": short(own.time), "rising": own.is_rising }));
@@ -111,10 +119,7 @@ pub fn chart(result: &Transient, names: &Value, args: &ChartArgs) -> Result<Char
         Value::Array(names) => names.as_slice(),
         name => std::slice::from_ref(name),
     };
-    let window = Window {
-        from: args.from.clone(),
-        to: args.to.clone(),
-    };
+    let window = Window::new(args.from.clone(), args.to.clone());
     let (from, to) = window.times(result)?;
     let panel = |name: &str, unit: &str| Panel {
         name: name.into(),
@@ -128,10 +133,10 @@ pub fn chart(result: &Transient, names: &Value, args: &ChartArgs) -> Result<Char
     for name in names {
         let signal = signal_of(name)?;
         let points = result.points(&signal, from, to, CHART_POINTS)?;
-        let (panel, name) = match signal {
-            Signal::Net(net) => (&mut voltages, net),
-            Signal::Between(one, other) => (&mut voltages, format!("{one} to {other}")),
-            Signal::Current(part) => (&mut currents, format!("I({part})")),
+        let name = signal.to_string();
+        let panel = match signal {
+            Signal::Current(_) => &mut currents,
+            _ => &mut voltages,
         };
         panel.lines.push(Line { name, points });
     }

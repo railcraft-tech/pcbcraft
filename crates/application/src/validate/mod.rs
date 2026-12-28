@@ -12,6 +12,7 @@ mod net_names;
 mod report;
 mod routing_angles;
 mod scheduler;
+mod simulation;
 mod skip;
 mod spatial;
 mod validator;

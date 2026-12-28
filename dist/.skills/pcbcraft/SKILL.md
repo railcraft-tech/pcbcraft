@@ -133,6 +133,7 @@ These types are not created by `tests init defaults`. `tests init type` writes o
 - `TimeConstant` reports `τ` for one resistor and one capacitor across the same two nets. `expect` uses times such as `1ms`.
 - `ParallelPassives` reports the equivalent of resistors that share both nets.
 - `SeriesPassives` reports the equivalent of two resistors or two capacitors whose middle net has only those two pins.
+- `Simulation` calculates a few parts over time with ngspice and fails when a signal leaves its limits. Find the answer with a script first, and make a test of it when a later change must not break it. For a ceramic capacitor write `keeps`, the share that voltage leaves of it, and no `value`: a value hides later changes of the schematic.
 - `EMCValidator` is the EMC risk screen. See the `emc` skill.
 
 Rails are objects with string `min` and `max`, both required, for example `"3.3V"`. A bare number is a schema error. Run `pcbcraft components sync` before these tests.

@@ -1,0 +1,45 @@
+# Simulation
+
+[Tests](../tests.md)
+
+A piece of the circuit over time, calculated by [ngspice](https://ngspice.sourceforge.io) and held against limits: the peak when a supply is plugged in, the inrush current, the time that a rail needs. Use it for a question that is answered already and has to stay so when somebody changes a value. To find the answer, take a [script](../scripting-api/Circuit.md): it is quicker to change, and it draws the curves.
+
+```json
+{
+  "type": "Simulation",
+  "spec": {
+    "project": "../../board.kicad_pro",
+    "schematic": {
+      "C1": { "keeps": 0.5, "esr": "5mΩ" },
+      "C2": { "esr": "0.3Ω" }
+    },
+    "parts": {
+      "supply": { "kind": "voltage", "nets": ["plug", "GND"], "step": ["0V", "20V"], "at": "1us" },
+      "wire": { "kind": "resistor", "nets": ["plug", "cable"], "value": "90mΩ" },
+      "cable": { "kind": "inductor", "nets": ["cable", "VIN"], "value": "0.7uH", "resistance": 0 }
+    },
+    "time": "200us",
+    "expect": {
+      "peak": { "signal": "VIN", "max": "36V" },
+      "settled": { "signal": "VIN", "min": "19V", "from": "150us" },
+      "surge": { "signal": "I(wire)", "max": "60A" }
+    }
+  }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `schematic` | Resistors, capacitors, and inductors of the schematic, by reference. They have its nets and values. The map says what they are in use, with the keys of [the script methods](../scripting-api/Circuit.md#parts), and `keeps` for the share of the value that is left. `{}` takes a part as it is |
+| `parts` | What the rest of the world does: the source, the cable, the load. `kind` is `resistor`, `capacitor`, `inductor`, `diode`, `mosfet`, `voltage`, `current`, or `load`. `nets` and the other keys are those of the script method with this name |
+| `time`, `step` | How long, and the longest step of the calculation |
+| `ground` | The net that voltages are counted from, `GND` by default |
+| `expect` | The limits, each with a name without spaces |
+
+A limit has a `signal`, and `min`, `max`, or both, with their unit. The signal is a net, two nets such as `["VIN", "OUT"]`, or a current such as `"I(wire)"`, as in a [`Transient`](../scripting-api/Transient.md). `from` and `to` choose a part of the time.
+
+Every limit is a line that starts with its name, so a skip is `Simulation.peak`. A value outside of its limits fails.
+
+The first line also notes what the simulation leaves out: parts without ESR, and other parts on the same nets. **A line that passes is only as good as the values in the file.** A ceramic capacitor has 30 to 80 % of its value left under voltage, and with less of it the peak is higher. So write into `keeps` what the datasheet says for this voltage: 0.5 of 10 uF is 5 uF. `keeps` still follows the schematic, so the test sees when somebody puts a smaller capacitor there. A `value` in the file hides such a change.
+
+Without ngspice the test fails. Leave the file out of the group that runs on a computer without it: `pcbcraft tests init type Simulation hot-plug` writes a skeleton and adds it to `quick`. It also needs `kicad-cli`, the schematic, and the board, as the other tests of nets do.

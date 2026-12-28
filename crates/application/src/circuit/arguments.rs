@@ -270,7 +270,7 @@ fn drive(args: &Args, unit: Unit) -> Result<Drive> {
 }
 
 /// A number in the SI unit, or a text such as `10uF`.
-pub(super) fn amount(value: &Value, unit: Unit) -> Result<f64> {
+pub(crate) fn amount(value: &Value, unit: Unit) -> Result<f64> {
     match value {
         Value::Number(number) => number.as_f64().context("too large a number"),
         Value::String(text) => Ok(read(text, unit)?),

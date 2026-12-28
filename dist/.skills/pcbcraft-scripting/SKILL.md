@@ -262,6 +262,7 @@ lowest
 
 - The notes of a run list what the circuit leaves out. Pass them on, and say which values are guesses. Do not give more than two digits of a result.
 - Try the values that are worst: a ceramic capacitor with half of its value, the longest cable, the highest supply.
+- `t.chart(["VIN", "I(L1)"], #{ levels: #{ "converter": "36V" } })` is a picture for the user, and `chart([#{ name, points }], ...)` lays variants over each other. For a decision take the numbers of `t.signal`: they are exact and cost less.
 - When the first result surprises you, look at `c.parts`, and estimate the size with a formula.
 - `script_api` with `object: "Circuit"` has all parts and their arguments.
 

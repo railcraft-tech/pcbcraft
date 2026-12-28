@@ -1,12 +1,14 @@
 //! Questions about voltages and currents over time, as a script asks them.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
+use pcbcraft_domain::chart::{Chart, Level, Line, Panel, Scale};
 use pcbcraft_domain::circuit::{Signal, Transient, Unit};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use super::arguments::amount;
 use super::run::short;
+use crate::chart::volts_or_amperes;
 
 /// A part of the time.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -14,6 +16,28 @@ use super::run::short;
 pub struct Window {
     from: Option<Value>,
     to: Option<Value>,
+}
+
+impl Window {
+    fn times(&self, result: &Transient) -> Result<(f64, f64)> {
+        let time = |value: &Option<Value>, or: f64| match value {
+            Some(value) => amount(value, Unit::Second),
+            None => Ok(or),
+        };
+        let from = time(&self.from, 0.0).context("from")?;
+        Ok((from, time(&self.to, result.end()).context("to")?))
+    }
+}
+
+/// How a chart of signals looks.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChartArgs {
+    from: Option<Value>,
+    to: Option<Value>,
+    title: Option<String>,
+    /// Limits to draw, by name, as texts with their unit.
+    levels: Option<Map<String, Value>>,
 }
 
 /// How many points of a curve a script gets when it does not say.
@@ -33,12 +57,7 @@ fn signal_of(name: &Value) -> Result<Signal> {
 
 /// The largest, the smallest, and the mean of a signal.
 pub fn summary(result: &Transient, name: &Value, window: &Window) -> Result<Value> {
-    let time = |value: &Option<Value>, or: f64| match value {
-        Some(value) => amount(value, Unit::Second),
-        None => Ok(or),
-    };
-    let from = time(&window.from, 0.0).context("from")?;
-    let to = time(&window.to, result.end()).context("to")?;
+    let (from, to) = window.times(result)?;
     let own = result.summary(&signal_of(name)?, from, to)?;
     Ok(json!({
         "max": short(own.max),
@@ -72,12 +91,72 @@ pub fn crossings(result: &Transient, name: &Value, level: &Value) -> Result<Valu
 
 /// Pairs of time and value, with every peak.
 pub fn points(result: &Transient, name: &Value, count: usize) -> Result<Value> {
-    let points = result.points(&signal_of(name)?, count.max(2))?.into_iter();
-    let rows = points.map(|(time, value)| json!([short(time), short(value)]));
+    let points = result.points(&signal_of(name)?, 0.0, result.end(), count.max(2))?;
+    let rows = points.into_iter();
+    let rows = rows.map(|(time, value)| json!([short(time), short(value)]));
     Ok(rows.collect())
 }
 
 /// What a part takes in, in joules.
 pub fn energy(result: &Transient, part: &str) -> Result<f64> {
     Ok(short(result.energy(part)?))
+}
+
+/// More than a chart is wide in pixels.
+const CHART_POINTS: usize = 3000;
+
+/// Signals over time: the voltages in one panel, the currents in another.
+pub fn chart(result: &Transient, names: &Value, args: &ChartArgs) -> Result<Chart> {
+    let names = match names {
+        Value::Array(names) => names.as_slice(),
+        name => std::slice::from_ref(name),
+    };
+    let window = Window {
+        from: args.from.clone(),
+        to: args.to.clone(),
+    };
+    let (from, to) = window.times(result)?;
+    let panel = |name: &str, unit: &str| Panel {
+        name: name.into(),
+        unit: unit.into(),
+        scale: Scale::Linear,
+        lines: Vec::new(),
+        levels: Vec::new(),
+    };
+    let mut voltages = panel("Voltage", "V");
+    let mut currents = panel("Current", "A");
+    for name in names {
+        let signal = signal_of(name)?;
+        let points = result.points(&signal, from, to, CHART_POINTS)?;
+        let (panel, name) = match signal {
+            Signal::Net(net) => (&mut voltages, net),
+            Signal::Between(one, other) => (&mut voltages, format!("{one} to {other}")),
+            Signal::Current(part) => (&mut currents, format!("I({part})")),
+        };
+        panel.lines.push(Line { name, points });
+    }
+    for (name, value) in args.levels.iter().flatten() {
+        let (value, is_current) = volts_or_amperes(value).with_context(|| name.clone())?;
+        let panel = if is_current {
+            &mut currents
+        } else {
+            &mut voltages
+        };
+        let name = name.clone();
+        ensure!(
+            !panel.lines.is_empty(),
+            "the level {name} has no line in its unit"
+        );
+        panel.levels.push(Level { name, value });
+    }
+    let panels = [voltages, currents].into_iter();
+    let chart = Chart {
+        title: args.title.clone(),
+        across: "Time".into(),
+        unit: "s".into(),
+        scale: Scale::Linear,
+        panels: panels.filter(|panel| !panel.lines.is_empty()).collect(),
+    };
+    chart.check()?;
+    Ok(chart)
 }

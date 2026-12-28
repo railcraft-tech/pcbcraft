@@ -1,6 +1,6 @@
 # Simulating a piece of a circuit
 
-Status: phases 1 to 3 are done since 2026-12-28. Phase 4 waits for experience with them. See [Phases](#phases).
+Status: phases 1 to 4a are done since 2026-12-28. See [Phases](#phases).
 
 pcbcraft checks a circuit with closed formulas: `Divider`, `TimeConstant`, `VoltageRating`, `ResistorPower`. They say nothing about what happens in between: how high the input goes when a cable is plugged in, whether an input filter rings, how large the current is while a capacitor charges. The knowledge files end with "Not measured: overshoot, filter damping". ngspice answers such questions in some 10 to 60 ms.
 
@@ -52,7 +52,8 @@ A circuit is a value, like a draft: `let other = c;` is a variant. A sweep or a 
 | The arguments of each part, taking parts from a schematic, running an analysis | `application/src/circuit/` |
 | The port `CircuitSimulator` | `application/src/ports/` |
 | Starting ngspice, its time limit, its messages | `crates/spice`, a new adapter |
-| `Circuit` and `Transient` | `cli/src/script/circuit.rs` |
+| A chart as data, and drawing it | `domain/src/chart.rs`, `render/src/chart.rs` |
+| `Circuit`, `Transient`, and `chart` | `cli/src/script/circuit.rs` |
 
 ## When a result counts
 
@@ -71,9 +72,11 @@ A message of ngspice about `n3` is shown with the name of the net.
 | 1. Over time | `circuit`, parts, sources, `transient`, what is left out | Done |
 | 2. Over frequency | `impedance`, `gain`, `load` | Done |
 | 3. Ready scripts | Hot plug, input filter, inrush, in the skill, and the knowledge files lead to them | Done |
-| 4. After use on real boards | A picture of the curves. MOSFETs. A test type, `Simulation`, that fails when a limit is exceeded | Open |
+| 4a. Pictures | `t.chart(signals)`, `chart(lines)`, and `picture=1` in the ready scripts | Done |
+| 4b. MOSFETs | `c.mosfet`: a switch that turns on slowly, a transistor against reverse polarity | Open |
+| 4c. A test type | `Simulation`, which fails when a limit is exceeded | Open |
 
-Phase 4 is not to be built before the ready scripts have helped with a real board. A test type fixes the arguments for good.
+Phase 4 was to wait until the ready scripts have helped with a real board. The user decided on 2026-12-28 to go on, so each part can be dropped without the others.
 
 ## Tests
 

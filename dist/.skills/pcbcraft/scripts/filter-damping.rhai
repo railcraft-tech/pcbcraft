@@ -10,6 +10,7 @@
 //   real    what the parts are in use, by reference, for example
 //           {"L1":{"resistance":"40mΩ"},"C1":{"value":"5uF","esr":"3mΩ"}}
 //   ground  the net that everything returns to (GND)
+//   picture 1 also gives a picture of the impedance over frequency
 //
 // `marginDb` is how far the highest impedance lies below that of the converter.
 // 6 dB is the least, 10 dB is good. Without `real` a ceramic capacitor from 1 uF
@@ -55,8 +56,14 @@ for part in c.parts {
 }
 c.voltage("supply", [input, zero], ARGS.volts);
 
-let peak = c.impedance(net, #{ from: "100Hz", to: "10MHz", points: 200 }).max;
+let filter = c.impedance(net, #{ from: "100Hz", to: "10MHz", points: 200 });
+let peak = filter.max;
 let converter = ARGS.volts.to_float() * ARGS.volts / ARGS.watts;
+if ARGS.picture != () {
+    let line = #{ name: "filter", points: filter.points.map(|p| [p.hz, p.ohm]) };
+    let levels = #{ "converter": converter, "6 dB below": converter / 2.0 };
+    emit(chart([line], #{ x: "Frequency, Hz", y: "Impedance, ohm", log: "xy", levels: levels }));
+}
 let margin = 20.0 * (converter / peak.ohm).log();
 #{
     filter: refs,

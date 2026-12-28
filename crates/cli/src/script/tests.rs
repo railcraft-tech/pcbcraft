@@ -778,7 +778,11 @@ fn the_schematic_kicad_examples_run() {
 }
 
 /// The pages about simulated circuits.
-const CIRCUITS: [&str; 2] = [
+const CIRCUITS: [&str; 3] = [
+    concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/user-guide/scripting-api/chart.md"
+    ),
     concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../docs/user-guide/scripting-api/Circuit.md"
@@ -2015,6 +2019,29 @@ fn a_circuit_is_a_value_and_says_what_it_leaves_out() {
         Product::Text(text) => assert!(text.contains("vs2 n1 0 DC 3.3e0\n"), "{text}"),
         other => panic!("not text: {other:?}"),
     }
+}
+
+#[test]
+fn a_chart_is_an_image() {
+    let dir = board();
+    let items = emitted(script(
+        &dir,
+        r#"
+        let line = |name, height| #{ name: name, points: [[0, 0.0], [1e-3, height], [2e-3, 0.5]] };
+        let args = #{ x: "Time, s", y: "Voltage, V", levels: #{ "limit": 5 } };
+        let own = chart([line.call("a", 1.0), line.call("b", 3.0)], args);
+        emit(own.width);
+        emit(own);
+        try { chart([line.call("a", 1.0)], #{ log: "y" }); } catch (err) { emit([err.tool, err.message]); }
+        "#,
+    ));
+    assert_eq!(*data(&items[0]), json!(1200));
+    let failed = data(&items[2]);
+    assert_eq!(failed[0], "chart");
+    assert!(
+        failed[1].as_str().unwrap().contains("logarithmic"),
+        "{failed}"
+    );
 }
 
 #[test]

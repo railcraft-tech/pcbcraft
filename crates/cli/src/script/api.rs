@@ -302,7 +302,14 @@ pub static EXPOSED: &[Exposed] = &[
         kind: Kind::Type,
         summary: "Voltages and currents over time, from Circuit.transient.",
         page: page!("Transient.md"),
-        members: Members::Listed(&["time", "signal", "at", "crossings", "energy", "points"]),
+        members: Members::Listed(&["time", "signal", "at", "crossings", "energy", "points", "chart"]),
+    },
+    Exposed {
+        name: "chart",
+        kind: Kind::Function,
+        summary: "Draw lines over each other as an Image: variants of a circuit, or an impedance over frequency.",
+        page: page!("chart.md"),
+        members: Members::None,
     },
     Exposed {
         name: "Artifact",

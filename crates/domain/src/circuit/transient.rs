@@ -228,9 +228,14 @@ impl Transient {
 
     /// At most about `count` points of a curve. The highest and the lowest of
     /// each stretch are among them, so no peak gets lost.
-    pub fn points(&self, signal: &Signal, count: usize) -> Fallible<Vec<(f64, f64)>> {
-        let curve = self.curve(signal)?;
-        let all = self.time.iter().copied().zip(curve).collect::<Vec<_>>();
+    pub fn points(
+        &self,
+        signal: &Signal,
+        from: f64,
+        to: f64,
+        count: usize,
+    ) -> Fallible<Vec<(f64, f64)>> {
+        let all = self.piece(&self.curve(signal)?, from, to)?;
         if all.len() <= count {
             return Ok(all);
         }
@@ -325,9 +330,17 @@ mod tests {
     #[test]
     fn fewer_points_keep_the_peaks() {
         let result = result();
-        assert_eq!(result.points(&Signal::parse("A"), 100).unwrap().len(), 4);
-        let points = result.points(&Signal::parse("A"), 2).unwrap();
+        assert_eq!(
+            result
+                .points(&Signal::parse("A"), 0.0, 3.0, 100)
+                .unwrap()
+                .len(),
+            4
+        );
+        let points = result.points(&Signal::parse("A"), 0.0, 3.0, 2).unwrap();
         assert_eq!(points, [(1.0, 10.0), (3.0, -10.0)]);
+        let points = result.points(&Signal::parse("A"), 0.5, 1.5, 100).unwrap();
+        assert_eq!(points, [(0.5, 5.0), (1.0, 10.0), (1.5, 5.0)]);
     }
 
     #[test]

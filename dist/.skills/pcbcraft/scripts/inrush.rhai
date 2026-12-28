@@ -8,6 +8,7 @@
 //           "5ms". Without it a contact closes at once
 //   more    capacitance that is not in the schematic, for example "470uF"
 //   ground  the net that everything returns to (GND)
+//   picture 1 also gives a picture of the voltage and the current
 //
 // `i2t` is for the fuse, in A²s. `switchJoules` is what the soft start has to
 // take in: compare it with the safe operating area of the MOSFET for the time of
@@ -44,6 +45,7 @@ let t = c.transient(#{ time: ramp + 12.0 * ohms * farads });
 let amperes = t.signal("I(series)");
 let there = t.crossings(ARGS.net, 0.9 * volts);
 let charge = amperes.mean * t.time;
+if ARGS.picture != () { emit(t.chart([ARGS.net, "I(series)"])); }
 #{
     capacitors: refs,
     farads: farads,

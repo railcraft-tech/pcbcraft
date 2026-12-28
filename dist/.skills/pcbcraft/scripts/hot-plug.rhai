@@ -8,6 +8,8 @@
 //   real    what capacitors are at this voltage, by reference, for example
 //           {"C1":{"value":"4uF","esr":"3mΩ"},"C5":{"esr":"0.3Ω"}}
 //   ground  the net that everything returns to (GND)
+//   limit   what the most sensitive part on the net stands, for the picture
+//   picture 1 also gives a picture of both curves
 //
 // `asBuilt` is the net as it is. `damped` has an electrolytic capacitor of 47 uF
 // and 0.35 ohms beside it, to see whether one would help. Less capacitance means
@@ -60,15 +62,32 @@ fn look(c, net) {
     let time = 1e-6 + 60.0 * (parse_value(`${c.parts.find(|p| p.name == "cable").value}H`) * farads).sqrt();
     let t = c.transient(#{ time: time });
     let volts = t.signal(net);
-    #{ peakVolts: volts.max, peakAtSeconds: volts.maxAt, peakAmperes: t.signal("I(wire)").max }
+    #{
+        answer: #{ peakVolts: volts.max, peakAtSeconds: volts.maxAt, peakAmperes: t.signal("I(wire)").max },
+        points: t.points(net, 2000),
+        time: time,
+    }
 }
 
 let damped = c;
 damped.capacitor("extra", [ARGS.net, ground], #{ value: "47uF", esr: 0.35 });
+let as_built = look(c, ARGS.net);
+let damped = look(damped, ARGS.net);
+if ARGS.picture != () {
+    // With more capacitance it takes longer: the first part of it is enough.
+    let end = as_built.time;
+    let lines = [
+        #{ name: "as built", points: as_built.points },
+        #{ name: "damped", points: damped.points.filter(|point| point[0] <= end) },
+    ];
+    let args = #{ x: "Time, s", y: `${ARGS.net}, V`, title: `${ARGS.volts} V plugged in, ${metres} m of cable` };
+    if ARGS.limit != () { args.levels = #{ "limit": ARGS.limit }; }
+    emit(chart(lines, args));
+}
 #{
     net: ARGS.net,
     volts: ARGS.volts,
-    asBuilt: look(c, ARGS.net),
-    damped: look(damped, ARGS.net),
+    asBuilt: as_built.answer,
+    damped: damped.answer,
     assumed: assumed,
 }

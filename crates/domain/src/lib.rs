@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod chart;
 pub mod circuit;
 pub mod cpl;
 pub mod drawing;

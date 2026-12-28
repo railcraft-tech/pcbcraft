@@ -25,13 +25,14 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 
 - [`circuit`](Circuit.md#circuit): make an empty circuit. `s.circuit(["C1", "L1"])` makes one with parts of the schematic.
 - [`Circuit`](Circuit.md): a few parts with a source and a load, for ngspice: `resistor`, `capacitor`, `inductor`, `diode`, `voltage`, `current`, `load`, `set`, `remove`, `parts`, `nets`, `gaps`, `netlist`, `transient`, `impedance`, `gain`.
-- [`Transient`](Transient.md): voltages and currents over time: `time`, `signal`, `at`, `crossings`, `energy`, `points`.
+- [`Transient`](Transient.md): voltages and currents over time: `time`, `signal`, `at`, `crossings`, `energy`, `points`, `chart`.
+- [`chart`](chart.md): draw lines over each other: variants of a circuit, or an impedance over frequency.
 
 ## Types
 
 - [`Artifact`](Artifact.md): a file a command made, held in memory: CSV, JSON, PNG, PDF, or zip.
 - [`artifact`](Artifact.md#artifact): make an Artifact from a name and text or a Blob.
-- [`Image`](Image.md): a PNG of the board or of a sheet with marks drawn on it at their positions: lines, arrows, outlines, labels, and markers.
+- [`Image`](Image.md): a PNG of the board, of a sheet, or of a chart, with marks drawn on it at their positions: lines, arrows, outlines, labels, and markers.
 - [`read_image`](Image.md#read_image): read a PNG as an Image without a board frame.
 
 ## The run

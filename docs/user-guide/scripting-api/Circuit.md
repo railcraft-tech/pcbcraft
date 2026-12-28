@@ -140,7 +140,7 @@ c.capacitor("C2", ["VIN", "GND"], #{ value: "47uF", esr: "0.5Ω" });
 c.impedance("VIN", #{ from: "1kHz", to: "10MHz" }).max.ohm
 ```
 
-The answer has `max`, `min`, and `points`, each with `hz`, `ohm`, and `degrees`. A sharp peak lies between two points when there are few of them. Sources count with their last value and have no impedance (a voltage) or an endless one (a current).
+The answer has `max`, `min`, and `points`, each with `hz`, `ohm`, and `degrees`. A sharp peak lies between two points when there are few of them. [`chart`](chart.md) draws them. Sources count with their last value and have no impedance (a voltage) or an endless one (a current).
 
 ### .gain(source, net, args)
 

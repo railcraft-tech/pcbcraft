@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod chart;
 mod geometry_png;
 mod overlay;
 mod pdf;
@@ -7,6 +8,7 @@ mod svg_page;
 mod svg_png;
 mod text;
 
+pub use chart::chart_png;
 pub use geometry_png::{geometry_png, MAX_SIDE, PICTURE_MARGIN_MM};
 pub use overlay::{overlay_png, paint_marks, pixel_frame, shrink_png};
 pub use pdf::PdfRenderer;

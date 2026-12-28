@@ -439,6 +439,24 @@ fn ngspice_scripts_answer() {
     let less = sheets.json("hot-plug", &["net=+3V3", "volts=20", real]);
     assert!(peak(&less, "asBuilt") > peak(&plug, "asBuilt"), "{less}");
 
+    // The picture comes beside the same answer.
+    for (script, args) in [
+        (
+            "hot-plug",
+            &["net=+3V3", "volts=20", "limit=6", "picture=1"][..],
+        ),
+        ("inrush", &["net=+3V3", "volts=12", "ramp=5ms", "picture=1"]),
+        (
+            "filter-damping",
+            &["coil=L1", "net=+5V", "volts=4.5", "watts=5", "picture=1"],
+        ),
+    ] {
+        let picture = sheets.dir.join("chart.png");
+        sheets.json(script, args);
+        assert!(picture.metadata().unwrap().len() > 1000, "{script}");
+        std::fs::remove_file(picture).unwrap();
+    }
+
     let args = ["net=+3V3", "volts=12", "more=470uF"];
     let contact = sheets.json("inrush", &args);
     // 12 V at 0.1 Ω.

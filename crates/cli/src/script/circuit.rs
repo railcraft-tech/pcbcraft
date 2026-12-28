@@ -4,16 +4,22 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use pcbcraft_application::chart::{self, ChartArgs};
 use pcbcraft_application::circuit::{measure, Circuit as Model, PartKind, Transient as Curves};
 use pcbcraft_application::schematic::Basis;
+use pcbcraft_domain::chart::Chart;
+use pcbcraft_render::chart_png;
 use pcbcraft_spice::Ngspice;
 use rhai::{Array, Dynamic, Map, FLOAT, INT};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::commands::output::{Artifact, MediaType};
+
 use super::api::Registrar;
 use super::board::{dynamic, thrown};
+use super::values::Image;
 use super::{convert, Fallible, Session};
 
 /// Assigning a circuit to another variable copies it, like any script value.
@@ -127,10 +133,39 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
             dynamic("Circuit.gain", answer)
         },
     );
-    register_transient(registrar);
+    register_transient(registrar, session);
+    register_chart(registrar, session);
 }
 
-fn register_transient(registrar: &mut Registrar) {
+/// The function that draws any lines over each other.
+fn register_chart(registrar: &mut Registrar, session: &Rc<Session>) {
+    let draw = |session: &Session, lines: Array, args: Map| -> Fallible<Image> {
+        let draw = || {
+            let args: ChartArgs = arguments(args.into())?;
+            picture(session, &chart::of_lines(json_of(&lines.into())?, &args)?)
+        };
+        draw().map_err(|err| thrown("chart", format!("{err:#}")))
+    };
+    let owner = Rc::clone(session);
+    registrar.function("chart", move |lines: Array| draw(&owner, lines, Map::new()));
+    let owner = Rc::clone(session);
+    registrar.function("chart", move |lines: Array, args: Map| {
+        draw(&owner, lines, args)
+    });
+}
+
+fn picture(session: &Session, chart: &Chart) -> anyhow::Result<Image> {
+    let bytes = chart_png(chart)?;
+    session.charge(bytes.len()).map_err(anyhow::Error::msg)?;
+    Ok(Image::new(Artifact {
+        name: "chart.png".into(),
+        media: MediaType::Png,
+        bytes: bytes.into(),
+        frame: None,
+    }))
+}
+
+fn register_transient(registrar: &mut Registrar, session: &Rc<Session>) {
     const TYPE: &str = "Transient";
     registrar.type_::<Transient>(TYPE);
     registrar.getter(TYPE, "time", |own: &mut Transient| -> FLOAT { own.0.end() });
@@ -176,6 +211,16 @@ fn register_transient(registrar: &mut Registrar) {
         |own: &mut Transient, name: Dynamic, count: INT| {
             own.points(name, usize::try_from(count).unwrap_or(0))
         },
+    );
+    let owner = Rc::clone(session);
+    registrar.method(TYPE, "chart", move |own: &mut Transient, names: Dynamic| {
+        own.chart(&owner, names, Map::new())
+    });
+    let owner = Rc::clone(session);
+    registrar.method(
+        TYPE,
+        "chart",
+        move |own: &mut Transient, names: Dynamic, args: Map| own.chart(&owner, names, args),
     );
 }
 
@@ -266,5 +311,13 @@ impl Transient {
         self.answer("points", |own| {
             measure::points(own, &json_of(&name)?, count)
         })
+    }
+
+    fn chart(&self, session: &Session, names: Dynamic, args: Map) -> Fallible<Image> {
+        let draw = || {
+            let args = arguments(args.into())?;
+            picture(session, &measure::chart(&self.0, &json_of(&names)?, &args)?)
+        };
+        draw().map_err(|err| thrown("Transient.chart", format!("{err:#}")))
     }
 }

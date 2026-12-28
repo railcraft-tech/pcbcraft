@@ -8,10 +8,11 @@ description: >
   constants, power, totals), for a custom part-alternative search with your
   own scoring, for geometry over many points (free-space scans, distance
   checks, sweeps), for simulating a few parts of a circuit with ngspice
-  (hot plug, inrush, filter damping), and for proposing a route or a placement: tracks,
+  (hot plug, inrush, filter damping), for the impedance, voltage drop, and
+  heat of the copper, and for proposing a route or a placement: tracks,
   vias, moved parts, and old tracks taken away, checked step by step and
-  shown as a picture. Use whenever answering would otherwise take
-  more than a few dependent pcbcraft calls, or a loop over parts or nets.
+  shown as a picture. Use whenever answering would otherwise take more than
+  a few dependent pcbcraft calls, or a loop over parts or nets.
 ---
 
 # pcbcraft scripting
@@ -267,6 +268,36 @@ lowest
 - When the first result surprises you, look at `c.parts`, and estimate the size with a formula.
 - `script_api` with `object: "Circuit"` has all parts and their arguments.
 - For a bipolar transistor, an op-amp, or a model of a manufacturer there is `spice_run`, which takes a netlist and knows nothing of the schematic. It comes last: see the [pcbcraft-spice](../pcbcraft-spice/SKILL.md) skill.
+
+## Fields on the board
+
+Four methods of a `Board` calculate what happens in its copper. The copper, the layers, and the nets come from the file, so the board needs its physical stackup and filled zones. `leftOut` in each answer says what was assumed and what is missing: pass it on.
+
+| Method | Answers | Takes about |
+|---|---|---|
+| `b.impedance("RF")`, `b.impedance(["USB_P", "USB_N"])` | Impedance of a line or a pair as it is routed, by sections | 1 to 6 s |
+| `b.current("+5V", #{ from: "J1", to: #{ "U2": 1.5 } })` | Voltage drop, warming, the densest place, the busiest via | 10 to 20 s |
+| `b.heat(#{ "U2": 0.6 }, #{ ambient: 40 })` | How warm the board gets under parts | 7 to 15 s |
+| `b.fields("CLK", #{ from: "U3", to: "U1" })` | What arrives of a fast signal and what comes back | 20 s to some minutes |
+
+The first three need the program Elmer, the last one openEMS. A draft gives a board with its proposed copper, so a loop can compare variants before anything changes:
+
+```rhai
+// needs: elmer
+let b = board();
+let ohms = #{};
+for width in [0.25, 0.3, 0.35] {
+    let d = b.draft();
+    d.track(#{ net: "RF", layer: "F.Cu", width: width, points: [[5, 20], [15, 20]] });
+    let own = d.as_board().impedance("RF");
+    ohms[width.to_string()] = own.sections.find(|s| s.widthMm == width).ohms;
+}
+ohms
+```
+
+Ask `b.fields` with `run: false` first: it says how long it will take. A script has 300 s unless `timeout` says otherwise. When to use these, and how to judge the answers, is in the [pcbcraft-fields](../pcbcraft-fields/SKILL.md) skill.
+
+Whether chips work together, such as address decoders and bus drivers, is a question for `ghdl_run`: see the [pcbcraft-ghdl](../pcbcraft-ghdl/SKILL.md) skill.
 
 ## Your own algorithm for finding alternatives
 

@@ -51,7 +51,7 @@ A circuit is a value, like a draft: `let other = c;` is a variant. A sweep or a 
 | The format of ngspice's result file, and what is measured in it | `domain/src/circuit/` |
 | The arguments of each part, taking parts from a schematic, running an analysis | `application/src/circuit/` |
 | The port `CircuitSimulator` | `application/src/ports/` |
-| Starting ngspice, its time limit, its messages | `crates/spice`, a new adapter |
+| Starting ngspice, its time limit, its messages | `crates/spice`, a new adapter. Since [plan 012](012-logic-and-field-simulation.md) it is `crates/simulators` |
 | A chart as data, and drawing it | `domain/src/chart.rs`, `render/src/chart.rs` |
 | `Circuit`, `Transient`, and `chart` | `cli/src/script/circuit.rs` |
 
@@ -75,32 +75,25 @@ A message of ngspice about `n3` is shown with the name of the net.
 | 4a. Pictures | `t.chart(signals)`, `chart(lines)`, and `picture=1` in the ready scripts | Done |
 | 4b. MOSFETs | `c.mosfet`: a switch that turns on slowly, a transistor against reverse polarity. The square law from the threshold and R<sub>DS(on)</sub>, a body diode, and two constant capacitances | Done |
 | 4c. A test type | `Simulation`, which fails when a voltage or a current leaves its limits | Done |
-| 5. A netlist written by hand | `spice_run`, the check in front of it, and the skill `pcbcraft-spice` | Done |
+| 5. A netlist written by hand | `spice_run` and the skill `pcbcraft-spice`. The check in front of it was dropped again | Done |
 
 Phase 4 was to wait until the ready scripts have helped with a real board. The user decided on 2026-12-28 to go on, so each part can be dropped without the others.
 
 ## A netlist written by hand
 
-The user asked for an emergency exit on 2026-12-28: a raw mode for what a `Circuit` cannot describe, with a check that blocks the call when a shell is used in it.
+The user asked for an emergency exit on 2026-12-28: a raw mode for what a `Circuit` cannot describe. At first it had a check in front of it that refused every netlist in which ngspice could start a program or open a file.
 
-What starts a program in ngspice 47 with `-n -b`, each of them tried:
+**The check was dropped on the same day.** The user decided so: an agent that calls this tool has a shell anyway, so the check protected nothing. It cost the use of `.include`, `.lib`, and `.control`, which real models need. ngspice now gets the netlist as it is.
 
-- `shell` in a `.control` block, in any case, and also after `.end`
-- a first line `*ng_script`, which turns the file into commands
-- a comment that begins with `*#`, as in `*#shell ls`
-- an included file or library with any of these
-- the code model `d_process`
-
-- **A list of what is allowed, not of what is forbidden.** Nobody knows all the ways, and a new version can bring another one.
-- **ngspice gets a text that pcbcraft wrote from the lines that passed.** So comments do not reach it.
-- **Nothing is mended.** A line that is refused stops the call and is named, with what to do instead. Only lines that print a report are left out, and the answer lists them.
 - **The skill and the description of the tool put it last.** It knows nothing of the schematic and cannot say what it leaves out.
-- **The check is the only wall.** A sandbox around ngspice would be a second one. It differs on each system and is not there.
+- **A server for clients that must not start programs** turns ngspice off with `pcbcraft mcp --no-ngspice`.
+- **The `Circuit` stays as it was.** pcbcraft writes its netlist from numbers, and no text from outside gets into it.
+- Files that a netlist includes are relative to its own file, or to the project directory. What its commands print comes back under `printed`.
 
 ## Tests
 
 - **Without ngspice,** so in CI: values, netlists as text, the result file from bytes, measurements on curves that are known, circuits that cannot be calculated, and the adapter with a program that plays ngspice.
-- **Netlists that start a program,** with ngspice: each is given to ngspice as it is, which shows that it works, and then to `spice run`, which must not start it.
+- **A netlist written by hand,** with ngspice: with an included model, with commands, and with a mistake.
 - **With ngspice,** `make test-spice`: circuits with a known solution. The charge of an RC, the overshoot of an RLC, the peak impedance of a filter, the energy that a resistor takes while a capacitor charges, the hold time of a capacitor under constant power.
 
 ## Found on the way

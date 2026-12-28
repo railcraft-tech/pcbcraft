@@ -7,13 +7,12 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use pcbcraft_application::circuit::run_raw;
-use pcbcraft_domain::circuit::Refused;
 use pcbcraft_render::chart_png;
-use pcbcraft_spice::Ngspice;
 use serde::Deserialize;
 
 use super::args::{json, spice_format, OutputFormat, SPICE_FORMATS};
 use super::output::{place, MediaType, Outcome, ScratchDir, Target};
+use super::programs;
 
 const PNG_NAME: &str = "spice.png";
 const JSON_NAME: &str = "spice.json";
@@ -50,14 +49,11 @@ pub struct SpiceRunArgs {
     output: Option<PathBuf>,
 }
 
-/// A netlist that is refused, and a wrong argument, end with 2; a circuit that
-/// ngspice cannot calculate ends with 1.
+/// A wrong argument ends with 2; a circuit that ngspice cannot calculate ends
+/// with 1.
 pub fn run(cwd: &Path, args: &SpiceRunArgs) -> Outcome {
     match netlist(cwd, args) {
-        Ok(netlist) => match answer(cwd, args, &netlist) {
-            Err(err) if err.is::<Refused>() => Outcome::error(2, format!("pcbcraft: {err}\n")),
-            answer => Outcome::from_result(answer),
-        },
+        Ok(netlist) => Outcome::from_result(answer(cwd, args, &netlist)),
         Err(err) => Outcome::error(2, format!("pcbcraft: {err:#}\n")),
     }
 }
@@ -75,8 +71,11 @@ fn netlist(cwd: &Path, args: &SpiceRunArgs) -> Result<String> {
 
 fn answer(cwd: &Path, args: &SpiceRunArgs, netlist: &str) -> Result<Outcome> {
     let scratch = ScratchDir::new("spice");
-    let ngspice = Ngspice::from_env(scratch.to_path_buf());
-    let answer = run_raw(&ngspice, netlist, LIMIT)?;
+    let ngspice = programs::ngspice(&scratch)?;
+    // What it includes is beside its file.
+    let dir = args.file.as_ref().map(|file| place(cwd, file));
+    let dir = dir.as_deref().and_then(Path::parent).unwrap_or(cwd);
+    let answer = run_raw(&ngspice, netlist, dir, LIMIT)?;
     let output = args.output.as_deref();
     if args.format == OutputFormat::Png {
         let bytes = chart_png(&answer.chart(&args.signal)?)?;
@@ -126,15 +125,5 @@ mod tests {
         let (code, err) = run(json!({ "file": "a.cir" }));
         assert_eq!(code, 2);
         assert!(err.contains("cannot read /nonexistent/a.cir"), "{err}");
-    }
-
-    /// Without ngspice as well: the check comes first.
-    #[test]
-    fn a_netlist_with_a_shell_is_refused() {
-        let netlist = "V1 a 0 1\nR1 a 0 1k\n.op\n.control\nshell ls\n.endc\n";
-        let (code, err) = run(json!({ "netlist": netlist }));
-        assert_eq!(code, 2);
-        assert!(err.contains("nothing was run"), "{err}");
-        assert!(err.contains("line 4, `.control`"), "{err}");
     }
 }

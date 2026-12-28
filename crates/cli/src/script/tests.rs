@@ -17,15 +17,26 @@ const SHEETS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/small-schematic"
 );
+const FIELDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fields");
 const PAGES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../docs/user-guide/scripting-api"
 );
 
 fn board() -> ScratchDir {
+    copy_of(FIXTURE)
+}
+
+/// Four layers with a stackup, a pair, two lines of 50 ohms, a supply through
+/// vias, and a mistake: a track in the ground plane, across the way of CLK.
+fn lines() -> ScratchDir {
+    copy_of(FIELDS)
+}
+
+fn copy_of(fixture: &str) -> ScratchDir {
     let dir = ScratchDir::new("script-test");
     for file in ["board.kicad_pcb", "board.kicad_pro"] {
-        std::fs::copy(Path::new(FIXTURE).join(file), dir.join(file)).unwrap();
+        std::fs::copy(Path::new(fixture).join(file), dir.join(file)).unwrap();
     }
     dir
 }
@@ -646,23 +657,27 @@ fn drawing_refuses_unknown_style_keys_and_bad_points() {
 
 // Examples in the guide, the skill, and the API pages.
 
-const GUIDES: &[&str] = &[
-    concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/user-guide/scripting.md"
-    ),
-    concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../dist/.skills/pcbcraft-scripting/SKILL.md"
-    ),
-    concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../dist/.skills/pcbcraft-spice/SKILL.md"
-    ),
-    concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/user-guide/spice.md"
-    ),
+macro_rules! pages {
+    ($($path:literal),* $(,)?) => {
+        &[$(concat!(env!("CARGO_MANIFEST_DIR"), "/../../", $path)),*]
+    };
+}
+
+const GUIDES: &[&str] = pages![
+    "docs/user-guide/scripting.md",
+    "docs/user-guide/spice.md",
+    "docs/user-guide/ghdl.md",
+    "docs/user-guide/fields.md",
+    "dist/.skills/pcbcraft-scripting/SKILL.md",
+    "dist/.skills/pcbcraft-spice/SKILL.md",
+    "dist/.skills/pcbcraft-spice/recipes.md",
+    "dist/.skills/pcbcraft-ghdl/SKILL.md",
+    "dist/.skills/pcbcraft-ghdl/models.md",
+    "dist/.skills/pcbcraft-fields/SKILL.md",
+    "dist/.skills/pcbcraft-fields/signals.md",
+    "dist/.skills/pcbcraft-fields/power.md",
+    "dist/.skills/pcbcraft-fields/elmer.md",
+    "dist/.skills/pcbcraft-fields/openems.md",
 ];
 
 /// The ```rhai blocks of a page, with what their `// needs:` first line asks for.
@@ -722,25 +737,68 @@ fn every_documented_example_compiles() {
 }
 
 /// Runs the examples that need exactly these things, each on a project as it is
-/// in the repository.
-fn run_examples<'a>(pages: impl IntoIterator<Item = &'a str>, only_with: &[&str]) {
+/// in the repository, and says how many there were.
+fn run_some_examples<'a>(pages: impl IntoIterator<Item = &'a str>, only_with: &[&str]) -> usize {
+    let has = |needs: &[&str]| only_with.iter().any(|need| needs.contains(need));
+    let mut limits = Limits::default();
+    if has(&["openems"]) {
+        // A gap in a plane rings, and then a run takes minutes.
+        limits.timeout = std::time::Duration::from_secs(600);
+    }
     let mut count = 0;
     for page in pages {
         for (source, needs) in examples(page) {
             if needs.iter().map(String::as_str).collect::<Vec<_>>() != only_with {
                 continue;
             }
-            let dir = if only_with.contains(&"schematic") {
+            let dir = if has(&["schematic"]) {
                 sheets()
+            } else if has(&["elmer", "openems"]) {
+                lines()
             } else {
                 board()
             };
-            let output = script(&dir, &source).deliver(Frontend::Mcp);
+            let output = script_with(&dir, &source, limits.clone()).deliver(Frontend::Mcp);
             assert_eq!(output.code, 0, "{page}:\n{source}\n{}", output.stderr);
             count += 1;
         }
     }
+    count
+}
+
+fn run_examples<'a>(pages: impl IntoIterator<Item = &'a str>, only_with: &[&str]) {
+    let count = run_some_examples(pages, only_with);
     assert!(count > 0, "no example needs {only_with:?}");
+}
+
+/// What an example can need, in this order, and a test runs it. The last one
+/// takes the network, so nothing runs it.
+const NEEDS: [&[&str]; 11] = [
+    &[],
+    &["schematic"],
+    &["kicad-cli"],
+    &["kicad-cli", "schematic"],
+    &["ngspice"],
+    &["ngspice", "schematic"],
+    &["ghdl"],
+    &["elmer"],
+    &["openems"],
+    &["elmer", "openems"],
+    &["kicad-cli", "schematic", "network"],
+];
+
+#[test]
+fn every_example_needs_what_a_test_has() {
+    for page in GUIDES
+        .iter()
+        .map(|page| page.to_string())
+        .chain(api_pages())
+    {
+        for (source, needs) in examples(&page) {
+            let needs: Vec<&str> = needs.iter().map(String::as_str).collect();
+            assert!(NEEDS.contains(&&*needs), "{page}: {needs:?}\n{source}");
+        }
+    }
 }
 
 /// The guides, and what is about schematics alone.
@@ -807,6 +865,35 @@ fn the_ngspice_examples_run() {
     let pages = || GUIDES.iter().copied().chain(CIRCUITS);
     run_examples(pages(), &["ngspice"]);
     run_examples(pages(), &["ngspice", "schematic"]);
+}
+
+/// The guides, and the page with the questions that take a field solver.
+fn pages_with_fields() -> impl Iterator<Item = &'static str> {
+    let own = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/user-guide/scripting-api/Board.md"
+    );
+    GUIDES.iter().copied().chain([own])
+}
+
+#[test]
+#[ignore = "needs ghdl"]
+fn the_ghdl_examples_run() {
+    run_examples(GUIDES.iter().copied(), &["ghdl"]);
+}
+
+#[test]
+#[ignore = "needs elmer"]
+fn the_elmer_examples_run() {
+    run_examples(pages_with_fields(), &["elmer"]);
+}
+
+/// Some minutes.
+#[test]
+#[ignore = "needs openems and elmer"]
+fn the_openems_examples_run() {
+    run_examples(pages_with_fields(), &["openems"]);
+    run_some_examples(pages_with_fields(), &["elmer", "openems"]);
 }
 
 #[test]

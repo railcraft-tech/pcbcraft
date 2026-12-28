@@ -17,9 +17,11 @@ use serde_json::Value;
 use base64::Engine as _;
 
 use super::output::{CommandOutput, Frontend};
+use super::programs::{self, Simulator, Switches};
 use super::tools;
 
-pub fn serve() -> Result<()> {
+pub fn serve(switches: Switches) -> Result<()> {
+    programs::turn_off(switches);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -51,6 +53,8 @@ impl ServerHandler for Server {
     ) -> Result<ListToolsResult, ErrorData> {
         let listed = tools()
             .iter()
+            // Whoever calls it anyway hears why it does not work.
+            .filter(|tool| tool.needs.is_none_or(Simulator::is_usable))
             .map(|tool| {
                 rmcp::model::Tool::new(
                     tool.name,

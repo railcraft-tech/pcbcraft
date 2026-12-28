@@ -16,7 +16,10 @@ impl Project {
         std::fs::create_dir_all(&dir).unwrap();
         for file in std::fs::read_dir(fixture).unwrap() {
             let file = file.unwrap();
-            std::fs::copy(file.path(), dir.join(file.file_name())).unwrap();
+            // Whoever tried something there left a cache beside the files.
+            if file.path().is_file() {
+                std::fs::copy(file.path(), dir.join(file.file_name())).unwrap();
+            }
         }
         Self(dir)
     }

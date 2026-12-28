@@ -160,4 +160,17 @@ Rails are objects with string `min` and `max`, both required, for example `"3.3V
 
 `pcbcraft script run FILE` (or `-e SOURCE`, or `-` for stdin) runs a Rhai script in which every command is a function with its MCP name and arguments. The MCP tools are `script_run` and `script_api`. Use a script when an answer needs a loop over parts, nets, or points, more than a few dependent calls, or a picture with marks drawn on the board. See the pcbcraft-scripting skill, and call `script_api` before writing one.
 
-To simulate a few parts, use the ready scripts above or `schematic().circuit([...])` in a script. `pcbcraft spice run` (MCP `spice_run`) takes a netlist that you write by hand. It is the last resort, for transistors, op-amps, and models that a script has no part for: read the [pcbcraft-spice](../pcbcraft-spice/SKILL.md) skill first.
+## Simulation
+
+Take a formula, a table of the knowledge files, or a test first. When they do not answer, choose by the question:
+
+| Question | Way | Program | Read first |
+|---|---|---|---|
+| How high does this voltage or current go, does it ring, is the filter damped, what does this transistor stage do? | A ready script above, then `schematic().circuit([...])` in a script | ngspice | [pcbcraft-spice](../pcbcraft-spice/SKILL.md) |
+| Has this line 50 Ω, or this pair 90 Ω, as it is routed? | `b.impedance` in a script | Elmer | [pcbcraft-fields](../pcbcraft-fields/SKILL.md) |
+| How much voltage is lost in the copper, and how warm does it get? | `b.current` | Elmer | the same |
+| How warm does the board get under this part, and do more vias help? | `b.heat` | Elmer | the same |
+| What does a gap in the plane or a via do to a fast signal? | The ready script `plane-gaps` finds gaps, and `b.fields` says what one costs | openEMS | the same |
+| Do these chips work together: addresses, bus direction, enables, swapped lines, resets? | `ghdl_run` with `part` | GHDL | [pcbcraft-ghdl](../pcbcraft-ghdl/SKILL.md) |
+
+A simulation does not see everything. Pass on what it says under `leftOut` or in its notes, compare variants instead of trusting one number, and give two digits. `spice_run`, `elmer_run`, and `openems_run` take an input that you write by hand. They know nothing of the board or the schematic, so they are the last resort. A program that is not installed, or that the server turned off, is named in the error: say so to the user, and estimate with the knowledge files.

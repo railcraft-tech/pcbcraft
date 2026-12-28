@@ -182,6 +182,85 @@ The geometry picture as an [`Image`](Image.md), with the keys of `geometry_dump`
 
 The connections that are still missing, as `board_unrouted` returns them. It needs `kicad-cli` and takes seconds the first time. The answer is kept in the `Board`. When the board was saved after the script opened it, the first call is an error, because KiCad would answer about another board.
 
+## Fields
+
+These four calculate what happens in the copper as the file has it, also in a proposal: `d.as_board()` of a [`Draft`](Draft.md) takes them too. Fill the zones, set the physical stackup, and save first. Every answer has `leftOut`, the list of what was assumed and what the calculation does not see. They count against the time limit of the script. See [fields.md](../fields.md) for the programs and for what the numbers are worth.
+
+A place is a part, `"J1"`, which means all of its pads on the net, or one pad, `"U2.3"`. Amounts are numbers in volts, amperes, watts, hertz, and ohms, or text with a unit, `"500mA"`.
+
+### .impedance(net, args)
+
+The impedance of the straight tracks of a net, or of a pair when you pass two nets. Needs the program Elmer.
+
+```rhai
+// needs: elmer
+let b = board();
+let pair = b.impedance(["USB_P", "USB_N"]);
+let line = b.impedance("RF", #{ sections: 12 });       // calculate up to 12 different cuts, 8 by default
+[pair.ohms, line.ohms]
+```
+
+| Key | Meaning |
+|---|---|
+| `ohms`, `minOhms`, `maxOhms` | The mean by length, and the ends |
+| `kind` | `single` or `differential` |
+| `lengthMm`, `psPerMm` | The length of the net's tracks, and the mean delay |
+| `sections` | Tracks with the same surroundings, the longest first: `ohms`, `lengthMm`, `layer`, `widthMm`, `gapMm` of a pair, `planes`, `nearestCopperMm`, `epsilonEff`, and `at`, one place |
+
+### .current(net, args)
+
+What a direct current does to the copper of a net. Needs the program Elmer.
+
+```rhai
+// needs: elmer
+let b = board();
+let own = b.current("+5V", #{ from: "J1", to: "U2.1", amps: "1.5A", heat: false });
+[own.milliohms, own.vias.mostAmps]
+```
+
+| Argument | Meaning |
+|---|---|
+| `from`, `to` | A place, or an array of places. `to` can be a map from a place to its current |
+| `amps` | The whole current, shared evenly by all of `to`. Not when `to` is a map |
+| `heat` | `false` leaves out how warm the copper gets, which is faster |
+| `ambient` | Temperature of the air in °C, 25 by default |
+| `air` | What each side gives to the air, in W/(m²·K), 10 by default |
+
+The answer has `drops` with `millivolts` for each sink, `milliohms` when there is one sink, `watts`, `densest` (`ampsPerMm2`, `at`, `layer`), `vias` (`count`, `mostAmps`, `at`), and with heat `riseK` and `hottest`.
+
+### .heat(parts, args)
+
+How warm the board gets under parts whose power you know, long after they are turned on. `parts` is a map from a place to its watts, and `args` takes `ambient` and `air` as above. Needs the program Elmer.
+
+```rhai
+// needs: elmer
+let own = board().heat(#{ "U2.2": 0.6, "U1": 0.1 }, #{ ambient: 40 });
+[own.hottest.celsius, own.parts.map(|p| [p.part, p.riseK])]
+```
+
+The answer has `riseK` and `hottest` of the whole board, and `parts`, each with `watts`, `celsius`, `riseK`, and `meanRiseK`, and `kelvinPerWatt` when there is one. These are temperatures of the board and not of the chip.
+
+### .fields(net, args)
+
+How much of a fast signal arrives at the other end of a net, and how much comes back. Needs the program openEMS, and from half a minute to some minutes.
+
+```rhai
+// needs: openems
+let own = board().fields("RF", #{ from: "U1", to: "J2", points: 5 });
+[own.worst.s21Db, own.matchedToHertz, own.delayPs]
+```
+
+| Argument | Meaning |
+|---|---|
+| `from`, `to` | A place each. The signal starts at `from` |
+| `hertz` | Up to which frequency, 5 GHz by default. A lower one takes longer |
+| `points` | How many frequencies, evenly spaced, 20 by default |
+| `ohms` | The resistance at both ends, 50 by default |
+| `solid` | `true` closes all gaps in the planes, to see what they cost |
+| `run` | `false` starts no program. The answer is `cells`, `steps`, `aboutSeconds`, `leftOut`, and `xml`, the input of openEMS |
+
+The answer has `points` (`hertz`, `s11Db`, `s21Db`), `worst`, `matchedToHertz`, `delayPs`, `lengthMm`, `planes`, and `cells`. When there is less time left than it takes, it is an error at once.
+
 ## Proposals
 
 ### .draft(items)

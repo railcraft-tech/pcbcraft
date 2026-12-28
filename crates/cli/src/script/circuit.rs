@@ -11,13 +11,14 @@ use pcbcraft_application::circuit::{
 use pcbcraft_application::schematic::Basis;
 use pcbcraft_domain::chart::Chart;
 use pcbcraft_render::chart_png;
-use pcbcraft_spice::Ngspice;
+use pcbcraft_simulators::Ngspice;
 use rhai::{Array, Dynamic, Map, FLOAT, INT};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::commands::output::{Artifact, MediaType};
+use crate::commands::programs;
 
 use super::api::Registrar;
 use super::board::{dynamic, thrown};
@@ -275,7 +276,7 @@ impl Circuit {
         ask: impl FnOnce(&Model, &Ngspice, &A, Duration) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
         let args = arguments(args.into())?;
-        let ngspice = Ngspice::from_env(self.session.scratch.to_path_buf());
+        let ngspice = programs::ngspice(&self.session.scratch)?;
         let answer = ask(&self.model, &ngspice, &args, self.session.clock.left())?;
         self.session.leaves_out(self.model.gaps());
         Ok(answer)

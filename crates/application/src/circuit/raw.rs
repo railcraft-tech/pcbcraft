@@ -2,11 +2,12 @@
 //! [`Circuit`](super::Circuit) cannot describe. Nothing here knows the schematic.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{bail, ensure, Result};
 use pcbcraft_domain::chart::{Chart, Line, Panel, Scale};
-use pcbcraft_domain::circuit::{with_peaks, RawNetlist, RawPlot, Summary};
+use pcbcraft_domain::circuit::{with_peaks, RawPlot, Summary};
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Map, Value};
 
@@ -18,19 +19,16 @@ const CHART_POINTS: usize = 3000;
 /// More points are a file, not an answer.
 const MOST_POINTS: usize = 5000;
 
-pub struct RawAnswer {
-    run: RawRun,
-    left_out: Vec<String>,
-}
+pub struct RawAnswer(RawRun);
 
-/// Checks the netlist, and runs it only when nothing in it starts a program or
-/// opens a file.
-pub fn run_raw(simulator: &dyn RawSimulator, text: &str, limit: Duration) -> Result<RawAnswer> {
-    let netlist = RawNetlist::read(text)?;
-    Ok(RawAnswer {
-        run: simulator.run_raw(&netlist, limit)?,
-        left_out: netlist.left_out().to_vec(),
-    })
+/// Runs the netlist as it is, in `dir`.
+pub fn run_raw(
+    simulator: &dyn RawSimulator,
+    text: &str,
+    dir: &Path,
+    limit: Duration,
+) -> Result<RawAnswer> {
+    Ok(RawAnswer(simulator.run_raw(text, dir, limit)?))
 }
 
 /// A signal of one analysis.
@@ -49,14 +47,11 @@ impl RawAnswer {
         let points = points.unwrap_or(0);
         ensure!(points <= MOST_POINTS, "points is at most {MOST_POINTS}");
         self.check(names)?;
-        let analyses = self.run.plots.iter();
+        let analyses = self.0.plots.iter();
         let mut answer = json!({
             "analyses": analyses.map(|plot| analysis(plot, names, points)).collect::<Vec<_>>(),
         });
-        for (key, lines) in [
-            ("messages", &self.run.messages),
-            ("leftOut", &self.left_out),
-        ] {
+        for (key, lines) in [("messages", &self.0.messages), ("printed", &self.0.printed)] {
             if !lines.is_empty() {
                 answer[key] = json!(lines);
             }
@@ -65,13 +60,13 @@ impl RawAnswer {
     }
 
     pub fn messages(&self) -> &[String] {
-        &self.run.messages
+        &self.0.messages
     }
 
     /// The curves of the only analysis that has some.
     pub fn chart(&self, names: &[String]) -> Result<Chart> {
         self.check(names)?;
-        let mut plots = self.run.plots.iter();
+        let mut plots = self.0.plots.iter();
         let mut plots = plots.by_ref().filter(|plot| plot.real[0].len() > 1);
         let (plot, other) = (plots.next(), plots.next());
         let Some(plot) = plot else {
@@ -89,12 +84,16 @@ impl RawAnswer {
 
     fn check(&self, names: &[String]) -> Result<()> {
         let known: BTreeSet<&str> = self
-            .run
+            .0
             .plots
             .iter()
             .flat_map(|plot| plot.names.iter().map(String::as_str))
             .collect();
         let known: Vec<&str> = known.into_iter().collect();
+        ensure!(
+            names.is_empty() || !known.is_empty(),
+            "there are no curves; put the analysis outside .control, and `run` inside it"
+        );
         for name in names {
             let wanted = normal(name);
             ensure!(
@@ -308,19 +307,13 @@ fn chart(plot: &RawPlot, names: &[String]) -> Result<Chart> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-
     use super::*;
 
-    struct Fixed {
-        run: RawRun,
-        runs: Cell<usize>,
-    }
+    struct Fixed(RawRun);
 
     impl RawSimulator for Fixed {
-        fn run_raw(&self, _: &RawNetlist, _: Duration) -> Result<RawRun> {
-            self.runs.set(self.runs.get() + 1);
-            Ok(self.run.clone())
+        fn run_raw(&self, _: &str, _: &Path, _: Duration) -> Result<RawRun> {
+            Ok(self.0.clone())
         }
     }
 
@@ -359,31 +352,17 @@ mod tests {
         plot
     }
 
-    fn simulator(plots: Vec<RawPlot>) -> Fixed {
-        let messages = vec!["Warning: x".into()];
-        Fixed {
-            run: RawRun { plots, messages },
-            runs: Cell::new(0),
-        }
-    }
-
-    const NETLIST: &str = "V1 out 0 1\n.print tran v(out)\n.tran 1u 1m";
-
     fn answer(plots: Vec<RawPlot>) -> RawAnswer {
-        run_raw(&simulator(plots), NETLIST, Duration::from_secs(1)).unwrap()
+        let simulator = Fixed(RawRun {
+            plots,
+            messages: vec!["Warning: x".into()],
+            printed: vec!["t50 = 1".into()],
+        });
+        run_raw(&simulator, ".op", Path::new("."), Duration::from_secs(1)).unwrap()
     }
 
     fn names(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| name.to_string()).collect()
-    }
-
-    #[test]
-    fn a_refused_netlist_is_never_run() {
-        let own = simulator(vec![over_time()]);
-        let bad = "V1 a 0 1\n.op\n.control\nshell ls\n.endc";
-        let err = run_raw(&own, bad, Duration::from_secs(1)).err().unwrap();
-        assert!(err.to_string().contains("nothing was run"), "{err}");
-        assert_eq!(own.runs.get(), 0);
     }
 
     #[test]
@@ -411,7 +390,7 @@ mod tests {
             json!({ "unit": "V", "value": 5.0 })
         );
         assert_eq!(all["messages"], json!(["Warning: x"]));
-        assert_eq!(all["leftOut"], json!([".print tran v(out)"]));
+        assert_eq!(all["printed"], json!(["t50 = 1"]));
     }
 
     #[test]

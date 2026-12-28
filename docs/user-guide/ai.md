@@ -13,9 +13,11 @@
 }
 ```
 
+Some tools need another program: `spice_run` ngspice, `ghdl_run` GHDL, `elmer_run` Elmer, and `openems_run` openEMS. The server lists them when the program is there. To turn one off, also for scripts, add its switch to `args`: `["mcp", "--no-openems"]`. The others are `--no-ngspice`, `--no-ghdl`, and `--no-elmer`. See [MCP](../MCP.md).
+
 ## Skills
 
-`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are eight: `pcbcraft`, `pcbcraft-scripting`, `pcbcraft-spice`, `pcbcraft-kicad`, `pcbcraft-schematic`, `pcb-automated-tests`, `lcsc`, and `emc`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `--global` writes them for every project: `~/.cursor/skills/pcbcraft` or `~/.claude/skills`. Both editors read skills from the home directory.
+`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are ten: `pcbcraft`, `pcbcraft-scripting`, `pcbcraft-spice`, `pcbcraft-fields`, `pcbcraft-ghdl`, `pcbcraft-kicad`, `pcbcraft-schematic`, `pcb-automated-tests`, `lcsc`, and `emc`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `--global` writes them for every project: `~/.cursor/skills/pcbcraft` or `~/.claude/skills`. Both editors read skills from the home directory.
 
 An existing copy of a bundled file is replaced, and copies in the layout of an older version are removed. Other skill directories are left in place. For Claude, `.claude/skills/pcbcraft/.installed-skills` lists the folders that pcbcraft wrote. If a skill of the same name is there that pcbcraft did not write, for example your own `emc`, the command writes nothing and names it. `--force` replaces its files.
 
@@ -66,6 +68,17 @@ Ask for a circuit: "add a USB-C input with ESD protection on a sheet of its own"
 Close the schematic editor of KiCad 10 for the last step, and open it again afterwards. That of KiCad 11 can stay open. *Tools > Update PCB from Schematic* brings the change to the board. Say "take that back" when you do not like it: the last saved change can be undone. See [KiCad](kicad.md#saving-a-schematic).
 
 Ask about a schematic as well: "what is connected to EN of U4?", or "which parts of the supply sheet are not fitted?".
+
+### Simulating
+
+Ask what happens before you build it. The model picks the program, and says what the calculation leaves out:
+
+- "How high does the voltage go when I plug in 24 V?" simulates a few parts of the schematic with ngspice.
+- "Is the USB pair 90 Ω as it is routed?", "How much voltage is lost between J1 and U2 at 3 A?", or "Would four more vias under U5 help?" calculate the copper of the board with Elmer.
+- "What does the gap in the ground plane do to CLK?" calculates the waves on the board with openEMS. This takes from half a minute to some minutes.
+- "Does the card answer at the right address?" tests the connections of the chips with GHDL. The model writes from the datasheets what each chip does.
+
+Compare variants rather than trust one number: "is it better with the vias?" has a safer answer than "how many degrees?". See [Fields on the board](fields.md), [Logic](ghdl.md), and [Netlists for ngspice](spice.md).
 
 ### Part substitute
 

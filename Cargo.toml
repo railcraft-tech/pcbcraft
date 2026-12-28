@@ -7,7 +7,7 @@ members = [
     "crates/kicad-api",
     "crates/suppliers",
     "crates/render",
-    "crates/spice",
+    "crates/simulators",
     "crates/cli",
 ]
 

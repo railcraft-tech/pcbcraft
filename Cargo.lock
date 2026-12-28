@@ -1508,7 +1508,7 @@ dependencies = [
  "pcbcraft-kicad",
  "pcbcraft-kicad-api",
  "pcbcraft-render",
- "pcbcraft-spice",
+ "pcbcraft-simulators",
  "pcbcraft-suppliers",
  "png",
  "rhai",
@@ -1588,7 +1588,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pcbcraft-spice"
+name = "pcbcraft-simulators"
 version = "0.1.0"
 dependencies = [
  "anyhow",

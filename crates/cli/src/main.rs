@@ -85,13 +85,28 @@ enum Command {
         #[command(subcommand)]
         kind: SpiceKind,
     },
+    /// Tests in VHDL of whether chips work together.
+    Ghdl {
+        #[command(subcommand)]
+        kind: GhdlKind,
+    },
+    /// Solver inputs for Elmer, written by hand.
+    Elmer {
+        #[command(subcommand)]
+        kind: ElmerKind,
+    },
+    /// Inputs for openEMS, written by hand.
+    Openems {
+        #[command(subcommand)]
+        kind: OpenemsKind,
+    },
     /// Editor skills bundled in this binary.
     Skills {
         #[command(subcommand)]
         kind: SkillsKind,
     },
     /// Serve the same commands over MCP on standard input and output.
-    Mcp,
+    Mcp(commands::programs::Switches),
 }
 
 #[derive(Subcommand)]
@@ -119,9 +134,30 @@ enum ScriptKind {
 
 #[derive(Subcommand)]
 enum SpiceKind {
-    /// Check a netlist and calculate it. One that can start a program or open
-    /// a file is refused. For parts of a schematic use a script.
+    /// Calculate a netlist as it is. ngspice also runs the commands in it. For
+    /// parts of a schematic use a script.
     Run(commands::spice::SpiceRunArgs),
+}
+
+#[derive(Subcommand)]
+enum GhdlKind {
+    /// Run a test on the connections of the schematic, or any other VHDL.
+    /// Without a source, show the connections.
+    Run(commands::ghdl::GhdlRunArgs),
+}
+
+#[derive(Subcommand)]
+enum ElmerKind {
+    /// Calculate a solver input as it is. For the copper of a board use a
+    /// script.
+    Run(commands::elmer::ElmerRunArgs),
+}
+
+#[derive(Subcommand)]
+enum OpenemsKind {
+    /// Calculate an input of openEMS as it is. For the tracks of a board use a
+    /// script.
+    Run(commands::openems::OpenemsRunArgs),
 }
 
 #[derive(Subcommand)]
@@ -392,10 +428,37 @@ fn run() -> Result<()> {
                 emit(commands::spice::run(&cwd, &args))
             }
         },
+        Command::Ghdl { kind } => match kind {
+            GhdlKind::Run(mut args) => {
+                if args.file.iter().any(|file| file.as_os_str() == "-") {
+                    args.file.retain(|file| file.as_os_str() != "-");
+                    args.vhdl = piped_stdin()?;
+                }
+                emit(commands::ghdl::run(&cwd, &args))
+            }
+        },
+        Command::Elmer { kind } => match kind {
+            ElmerKind::Run(mut args) => {
+                if args.file.as_deref() == Some(std::path::Path::new("-")) {
+                    args.file = None;
+                    args.sif = piped_stdin()?;
+                }
+                emit(commands::elmer::run(&cwd, &args))
+            }
+        },
+        Command::Openems { kind } => match kind {
+            OpenemsKind::Run(mut args) => {
+                if args.file.as_deref() == Some(std::path::Path::new("-")) {
+                    args.file = None;
+                    args.xml = piped_stdin()?;
+                }
+                emit(commands::openems::run(&cwd, &args))
+            }
+        },
         Command::Skills { kind } => match kind {
             SkillsKind::Install(args) => emit(commands::skills::install(&cwd, &args)),
         },
-        Command::Mcp => commands::mcp::serve(),
+        Command::Mcp(switches) => commands::mcp::serve(switches),
     }
 }
 

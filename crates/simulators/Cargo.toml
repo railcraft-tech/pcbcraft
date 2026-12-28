@@ -1,10 +1,10 @@
 [package]
-name = "pcbcraft-spice"
+name = "pcbcraft-simulators"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 version.workspace = true
-description = "Runs ngspice"
+description = "Runs ngspice, GHDL, Elmer, and openEMS"
 
 [dependencies]
 pcbcraft-application = { path = "../application" }

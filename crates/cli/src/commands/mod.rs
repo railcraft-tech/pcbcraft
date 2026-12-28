@@ -14,18 +14,23 @@ use self::args::{
 };
 use self::geometry::GeometryKind;
 use self::output::Outcome;
+use self::programs::Simulator;
 
 pub mod args;
 pub mod board;
 pub mod components;
+pub mod elmer;
 pub mod export;
 pub mod geometry;
+pub mod ghdl;
 pub mod kicad;
 pub mod marks;
 pub mod mcp;
 pub mod net;
+pub mod openems;
 pub mod output;
 pub mod parts;
+pub mod programs;
 pub mod schematic;
 pub mod script;
 pub mod skills;
@@ -38,6 +43,8 @@ pub struct Tool {
     pub input_schema: Value,
     /// Parses the arguments, `cwd` included, and runs the command. Nothing is delivered yet.
     pub run: fn(&Value) -> Outcome,
+    /// The program without which it can do nothing. MCP does not list it then.
+    pub needs: Option<Simulator>,
     /// Field names of the argument struct, for the schema congruence test.
     #[cfg(test)]
     fields: fn() -> &'static [&'static str],
@@ -52,6 +59,7 @@ macro_rules! tool {
         name: $name:literal,
         description: $description:expr,
         input_schema: $schema:expr,
+        $(needs: $needs:expr,)?
         run: |$cwd:ident, $args:ident: $ty:ty| $body:expr $(,)?
     ) => {
         Tool {
@@ -59,6 +67,7 @@ macro_rules! tool {
             description: $description,
             input_schema: $schema,
             run: |value| invoke(value, |$cwd: &Path, $args: $ty| $body),
+            needs: { None$(.or(Some($needs)))? },
             #[cfg(test)]
             fields: tests::field_names::<$ty>,
             #[cfg(test)]
@@ -664,7 +673,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "spice_run",
-            description: "The last resort for a simulation: run a netlist that you wrote yourself with ngspice. First try script_run with schematic().circuit(...) or circuit(), which takes the parts and values from the schematic and says what it leaves out (skill pcbcraft-spice, script_api with object Circuit). Use this only for what a Circuit has no part or question for: bipolar transistors, op-amps and other subcircuits, a manufacturer's .model, .dc, .op, .noise, .tf. It knows nothing of the schematic. The netlist is checked before the run: .control, shell, .include, .lib, A elements, and all else that can start a program or open a file is refused, and nothing runs. Every line counts, there is no title line. Returns each analysis with max, min, first, and last of each signal, and what ngspice complained about under messages.",
+            description: "The last resort for a simulation: run a netlist that you wrote yourself with ngspice. First try script_run with schematic().circuit(...) or circuit(), which takes the parts and values from the schematic and says what it leaves out (skill pcbcraft-spice, script_api with object Circuit). Use this only for what a Circuit has no part or question for: bipolar transistors, op-amps and other subcircuits, a manufacturer's .model, .lib, .dc, .op, .noise, .tf, .control. It knows nothing of the schematic. ngspice gets the netlist as it is. Every line counts, there is no title line. Files that it includes are relative to its file, or to cwd. Returns each analysis with max, min, first, and last of each signal, what ngspice complained about under messages, and what commands printed under printed.",
             input_schema: schema(
                 json!({
                     "file": {"type": "string", "description": "Netlist file, relative to cwd. Pass one of file and netlist."},
@@ -676,7 +685,62 @@ fn registry() -> Vec<Tool> {
                 }),
                 &[],
             ),
+            needs: Simulator::Ngspice,
             run: |cwd, args: spice::SpiceRunArgs| spice::run(cwd, &args),
+        },
+        tool! {
+            name: "ghdl_run",
+            description: "Check with GHDL whether chips work together: address decoding, bus direction, swapped lines, enables, resets, the order of supplies. ERC does not see these. pcbcraft writes the connections of the schematic as VHDL, you write what each part does, from its datasheet, and a test. First call it with part alone, for example [\"U1=ls245\"]: it returns the entity of each part, with a port p1, p2 for each pin, and the entity board, with a port for each net such as \\/D0\\. Then pass vhdl with an architecture for each part and an entity test that drives board, asserts, and ends with std.env.finish. It also reports nets that float at an input or are unknown. Without part it runs any VHDL (skill pcbcraft-ghdl). ok is true only when no assertion failed and the test came to its end; read leftOut for parts without a model.",
+            input_schema: schema(
+                json!({
+                    "file": {"type": "array", "items": {"type": "string"}, "description": "VHDL files, relative to cwd, in the order in which one needs the other."},
+                    "vhdl": {"type": "string", "description": "The VHDL itself, after the files. Without file and vhdl, part returns the connections and nothing runs."},
+                    "top": {"type": "string", "description": "The entity to run. Defaults to test."},
+                    "time": {"type": "string", "description": "When to stop, for example 2us. Without it a test that has not ended after 1ms fails."},
+                    "option": {"type": "array", "items": {"type": "string"}, "description": "More options for GHDL, for example [\"-gWIDTH=8\", \"--vcd=out.vcd\"]. --std=08 is the default."},
+                    "part": {"type": "array", "items": {"type": "string"}, "description": "Parts of the schematic and the entities that describe them, for example [\"U1=ls245\", \"U2=ls688\"]. Two parts can share one."},
+                    "high": {"type": "array", "items": {"type": "string"}, "description": "Supply nets that are on from the start, for example [\"VCC\"]. Ground is low by its name. A supply that is not named here is driven by the test or by the model of a regulator."},
+                    "wire": {"type": "array", "items": {"type": "string"}, "description": "Parts with two pins that are a wire here, such as a series resistor, for example [\"R5\"]."},
+                    "settle": {"type": "string", "description": "How long a net may float or be unknown before it is reported. Defaults to 50ns."},
+                    "input": {"type": "string", "description": "A .kicad_pro or .kicad_sch file. Defaults to the project in cwd."}
+                }),
+                &[],
+            ),
+            needs: Simulator::Ghdl,
+            run: |cwd, args: ghdl::GhdlRunArgs| ghdl::run(cwd, &args),
+        },
+        tool! {
+            name: "elmer_run",
+            description: "The last resort for a field: run a solver input file (.sif) that you wrote yourself with Elmer. First try script_run with b.impedance, b.current, or b.heat, which take the copper and the stackup from the board and say what they leave out (skill pcbcraft-fields, script_api with object Board). Use this only for what they do not answer: heat over time, a heatsink or a case, a magnetic field, a force. It knows nothing of the board. Pass sif, and grid for a mesh that ElmerGrid makes in the folder mesh. Returns the values that SaveScalars saved under scalars, the files, and what Elmer complained about under messages. It is an error when Elmer does not come to its end.",
+            input_schema: schema(
+                json!({
+                    "file": {"type": "string", "description": "A .sif file, relative to cwd. It runs in its own folder and leaves its results there. Pass one of file and sif."},
+                    "sif": {"type": "string", "description": "The solver input. Pass one of file and sif."},
+                    "grid": {"type": "string", "description": "The text of a .grd file for ElmerGrid. The solver input then has Mesh DB \".\" \"mesh\"."},
+                    "output": {"type": "string", "description": "Folder for the results of sif, relative to cwd. Without it only the answer stays."},
+                    "seconds": {"type": "integer", "description": "When to stop. Defaults to 120."}
+                }),
+                &[],
+            ),
+            needs: Simulator::Elmer,
+            run: |cwd, args: elmer::ElmerRunArgs| elmer::run(cwd, &args),
+        },
+        tool! {
+            name: "openems_run",
+            description: "The last resort for waves: run an input file that you wrote yourself with openEMS. First try script_run with b.fields, which takes the tracks, planes, and stackup from the board and says what it leaves out (skill pcbcraft-fields, script_api with object Board). b.fields with run: false returns its input as xml, which is a good start for your own. Use this only for what b.fields does not answer: an antenna, a shield, a connector, three ports. Returns the size of the grid, how the run ended, and the peak of each probe, with hertz also its size and phase at each frequency.",
+            input_schema: schema(
+                json!({
+                    "file": {"type": "string", "description": "An .xml file of openEMS, relative to cwd. It runs in its own folder and leaves its results there. Pass one of file and xml."},
+                    "xml": {"type": "string", "description": "The input. Pass one of file and xml."},
+                    "hertz": {"type": "array", "items": {"type": "number"}, "description": "Frequencies at which to calculate each probe, for example [1e9, 2.4e9]. S-parameters come from the voltage and the current of a port: (U - 50 I) / (U + 50 I)."},
+                    "option": {"type": "array", "items": {"type": "string"}, "description": "More options of openEMS, for example [\"--numThreads=6\"]."},
+                    "output": {"type": "string", "description": "Folder for the results of xml, relative to cwd. Without it only the answer stays."},
+                    "seconds": {"type": "integer", "description": "When to stop. Defaults to 120."}
+                }),
+                &[],
+            ),
+            needs: Simulator::OpenEms,
+            run: |cwd, args: openems::OpenemsRunArgs| openems::run(cwd, &args),
         },
         tool! {
             name: "skills_install",

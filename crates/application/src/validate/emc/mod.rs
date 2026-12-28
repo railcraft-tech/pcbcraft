@@ -15,7 +15,7 @@ mod harmonic_limits;
 mod inductor_leakage;
 mod io_filtering;
 mod model;
-mod nets;
+use pcbcraft_domain::net::roles as nets;
 mod return_path;
 mod stackup;
 mod switching_copper;

@@ -172,7 +172,19 @@ Returns data: the gaps, the centre distance, and the neighbours, because scripts
 
 ## spice_run
 
-Returns data: `analyses`, each with `analysis`, `over`, and `signals` by name, because scripts default to `format: "json"`. With `format: "png"` it returns an `Image`. A netlist that can start a program or open a file throws, with code 2. Take [`circuit`](Circuit.md) when it can describe what you need. See [spice.md](../spice.md).
+Returns data: `analyses`, each with `analysis`, `over`, and `signals` by name, because scripts default to `format: "json"`. With `format: "png"` it returns an `Image`. `messages` has what ngspice complained about, and `printed` what commands printed. Take [`circuit`](Circuit.md) when it can describe what you need. See [spice.md](../spice.md).
+
+## ghdl_run
+
+Returns data: `ok`, `ended`, `failures`, and `nets`, the nets that float or are unknown. A test that fails is returned with `ok` set to `false`; VHDL that GHDL refuses throws. With `part` and no source it returns `vhdl`, the text that a test is written against, and runs nothing. See [ghdl.md](../ghdl.md).
+
+## elmer_run
+
+Returns data: `scalars`, the values that the input saved, by file and name, `files`, and `messages`. It throws when Elmer does not come to its end. Take [`impedance`, `current`, or `heat`](Board.md) of a `Board` when they answer the question. See [fields.md](../fields.md).
+
+## openems_run
+
+Returns data: `cells`, `ended`, which says why the run stopped, and `probes` by name with `peak`, and with `hertz` also a `spectrum` of `magnitude` and `degrees`. It throws when openEMS does not come to its end. Take [`fields`](Board.md) of a `Board` when it answers the question. See [fields.md](../fields.md).
 
 ## script_list
 

@@ -1,0 +1,282 @@
+//! Starting a program, waiting for it, and stopping one that goes wild.
+
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, bail, Context, Result};
+
+/// Set by whoever no longer waits for the answer.
+pub type Cancel = Option<Arc<AtomicBool>>;
+
+/// More than this is a run that goes wild.
+const MOST_BYTES: u64 = 256 << 20;
+
+pub struct Program {
+    name: &'static str,
+    bin: PathBuf,
+    /// What to do when it is not there.
+    hint: String,
+    cancel: Cancel,
+}
+
+/// One start of a [`Program`].
+pub struct Start<'a> {
+    pub args: Vec<OsString>,
+    /// Variables that are set for it.
+    pub variables: &'a [(&'a str, &'a str)],
+    /// Where it runs.
+    pub dir: &'a Path,
+    /// Gets all that it prints.
+    pub log: &'a Path,
+    /// Files that must not grow without an end, besides the log.
+    pub results: &'a [&'a Path],
+    pub limit: Duration,
+    /// What to ask for instead when it takes too long or writes too much.
+    pub instead: &'static str,
+}
+
+impl Program {
+    /// The program that `variable` names, or else `usual` from the path.
+    pub fn from_env(name: &'static str, usual: &str, variable: &str, cancel: Cancel) -> Self {
+        let bin = std::env::var_os(variable).map_or_else(|| usual.into(), PathBuf::from);
+        Self {
+            name,
+            bin,
+            hint: format!("install {name}, or set the variable {variable} to the program"),
+            cancel,
+        }
+    }
+
+    /// Another program of the same package, in the same folder.
+    pub fn beside(&self, name: &'static str, usual: &str) -> Self {
+        Self {
+            name,
+            bin: self.bin.with_file_name(usual),
+            hint: self.hint.clone(),
+            cancel: self.cancel.clone(),
+        }
+    }
+
+    /// Whether there is such a file, on the path when it has no folder.
+    pub fn is_installed(&self) -> bool {
+        let is_file =
+            |path: &Path| path.is_file() || cfg!(windows) && path.with_extension("exe").is_file();
+        if self.bin.components().count() > 1 {
+            return is_file(&self.bin);
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut folders = std::env::split_paths(&path);
+        folders.any(|dir| is_file(&dir.join(&self.bin)))
+    }
+
+    /// Runs it to its end. The text is all that it printed.
+    pub fn run(&self, start: &Start) -> Result<(ExitStatus, String)> {
+        let log = File::create(start.log)
+            .with_context(|| format!("cannot write the log of {}", self.name))?;
+        let mut command = Command::new(&self.bin);
+        command.args(&start.args).current_dir(start.dir);
+        command.envs(start.variables.iter().copied());
+        command.stdin(Stdio::null());
+        command.stdout(log.try_clone()?).stderr(log);
+        let child = command.spawn().map_err(|err| {
+            let hint = match err.kind() {
+                ErrorKind::NotFound => format!("; {}", self.hint),
+                _ => String::new(),
+            };
+            anyhow!("cannot run {}: {err}{hint}", self.bin.display())
+        })?;
+        let status = self.wait(child, start)?;
+        let log = fs::read(start.log).unwrap_or_default();
+        Ok((status, String::from_utf8_lossy(&log).into_owned()))
+    }
+
+    fn wait(&self, mut child: Child, start: &Start) -> Result<ExitStatus> {
+        let started = Instant::now();
+        let mut pause = Duration::from_millis(1);
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
+            }
+            if let Some(reason) = self.enough(child.id(), started.elapsed(), start) {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("{} {reason}", self.name);
+            }
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_millis(20));
+        }
+    }
+
+    /// Why a run has to be stopped.
+    fn enough(&self, id: u32, elapsed: Duration, start: &Start) -> Option<String> {
+        let is_set = |flag: &Arc<AtomicBool>| flag.load(Ordering::Relaxed);
+        if self.cancel.as_ref().is_some_and(is_set) {
+            return Some("was cancelled".into());
+        }
+        if elapsed > start.limit {
+            let seconds = start.limit.as_secs_f64();
+            let instead = start.instead;
+            return Some(format!("did not finish within {seconds:.0} s; {instead}"));
+        }
+        let files = start.results.iter().chain([&start.log]);
+        let sizes = files.map(|path| fs::metadata(path).map_or(0, |file| file.len()));
+        if sizes.max().is_some_and(|size| size > MOST_BYTES) {
+            let most = MOST_BYTES >> 20;
+            let instead = start.instead;
+            return Some(format!("wrote more than {most} MiB; {instead}"));
+        }
+        let (own, all) = (
+            kibibytes(&format!("/proc/{id}/status"), "VmRSS:")?,
+            memory()?,
+        );
+        (own > all / 2).then(|| {
+            let own = own >> 20;
+            let instead = start.instead;
+            format!("took {own} GiB of memory, more than half of this computer; {instead}")
+        })
+    }
+}
+
+/// How much memory the computer has. Only Linux says it in a file.
+fn memory() -> Option<u64> {
+    use std::sync::OnceLock;
+    static ALL: OnceLock<Option<u64>> = OnceLock::new();
+    *ALL.get_or_init(|| kibibytes("/proc/meminfo", "MemTotal:"))
+}
+
+fn kibibytes(file: &str, key: &str) -> Option<u64> {
+    let text = fs::read_to_string(file).ok()?;
+    let line = text.lines().find_map(|line| line.strip_prefix(key))?;
+    line.trim().trim_end_matches("kB").trim().parse().ok()
+}
+
+/// A new folder for the files of one run. Two runs of one script must not find
+/// the files of each other.
+pub fn folder(scratch: &Path) -> Result<PathBuf> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let own = scratch.join(format!("run-{number}"));
+    fs::create_dir_all(&own).with_context(|| format!("make {}", own.display()))?;
+    Ok(own)
+}
+
+/// The end of what a program printed.
+pub fn tail(log: &str, count: usize) -> String {
+    let lines: Vec<&str> = log
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(count)..].join("; ")
+}
+
+/// Arguments of several types as one list.
+pub fn args<const N: usize>(all: [&OsStr; N]) -> Vec<OsString> {
+    all.into_iter().map(OsStr::to_os_string).collect()
+}
+
+/// Programs that play the real ones.
+#[cfg(all(test, unix))]
+pub mod tests {
+    use super::*;
+
+    pub struct Dir(PathBuf);
+
+    impl Dir {
+        pub fn new(name: &str) -> Self {
+            let name = format!("pcbcraft-program-{name}-{}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        pub fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A program that runs `script` whatever its arguments are.
+    pub fn plays(dir: &Dir, name: &'static str, script: &str) -> Program {
+        let bin = dir.0.join("program");
+        let source = dir.0.join("source");
+        fs::write(&source, format!("#!/bin/sh\n{script}\n")).unwrap();
+        // Another process writes the program, so that no thread of this one has
+        // it open for writing when it starts.
+        let copy = Command::new("/bin/sh")
+            .args(["-c", r#"cp "$1" "$2" && chmod 755 "$2""#, "sh"])
+            .args([&source, &bin])
+            .status();
+        assert!(copy.unwrap().success());
+        fs::remove_file(source).unwrap();
+        Program {
+            name,
+            bin,
+            hint: format!("install {name}"),
+            cancel: None,
+        }
+    }
+
+    fn start<'a>(dir: &'a Dir, log: &'a Path, limit: Duration) -> Start<'a> {
+        Start {
+            args: Vec::new(),
+            variables: &[],
+            dir: dir.path(),
+            log,
+            results: &[],
+            limit,
+            instead: "ask for less",
+        }
+    }
+
+    #[test]
+    fn a_run_that_takes_too_long_is_stopped() {
+        let dir = Dir::new("late");
+        let log = dir.path().join("log");
+        let program = plays(&dir, "x", "exec sleep 5");
+        let started = Instant::now();
+        let err = program.run(&start(&dir, &log, Duration::from_millis(200)));
+        let err = err.unwrap_err().to_string();
+        assert!(
+            err.contains("did not finish within 0 s; ask for less"),
+            "{err}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_run_that_nobody_waits_for_is_stopped() {
+        let dir = Dir::new("cancel");
+        let log = dir.path().join("log");
+        let mut program = plays(&dir, "x", "exec sleep 5");
+        program.cancel = Some(Arc::new(AtomicBool::new(true)));
+        let started = Instant::now();
+        let err = program.run(&start(&dir, &log, Duration::from_secs(60)));
+        assert_eq!(err.unwrap_err().to_string(), "x was cancelled");
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_missing_program_says_how_to_get_it() {
+        let dir = Dir::new("missing");
+        let log = dir.path().join("log");
+        let variable = "PCBCRAFT_TEST_NO_SUCH_VARIABLE";
+        let program = Program::from_env("Thing", "no-such-thing-here", variable, None);
+        assert!(!program.is_installed());
+        let err = program.run(&start(&dir, &log, Duration::from_secs(1)));
+        let err = err.unwrap_err().to_string();
+        assert!(err.contains("install Thing, or set the variable"), "{err}");
+        assert!(Program::from_env("sh", "sh", variable, None).is_installed());
+    }
+}

@@ -1,0 +1,61 @@
+use std::path::Path;
+use std::time::Duration;
+
+use pcbcraft_domain::field::openems::{Signal, Waves};
+use pcbcraft_domain::field::Diffusion;
+
+/// Where something flows from high to low: a current, heat, or the flux of an
+/// electric field.
+pub trait FieldSolver: Sync {
+    /// The height at each node of the bricks.
+    fn solve(&self, question: &Diffusion, limit: Duration) -> anyhow::Result<Vec<f64>>;
+}
+
+/// Waves along the copper of a board.
+pub trait WaveSolver {
+    /// The voltage and the current at each port.
+    fn run(&self, question: &Waves, limit: Duration) -> anyhow::Result<WaveRun>;
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct WaveRun {
+    pub signals: Vec<[Signal; 2]>,
+    /// The pulse has left the board. Otherwise the time was over before.
+    pub has_ended: bool,
+}
+
+/// Files for a program that somebody else wrote.
+#[derive(Debug, Clone, Default)]
+pub struct RawCase {
+    /// The input: a path, or the name of one of `files`.
+    pub main: String,
+    /// Name and text of files to write first.
+    pub files: Vec<(String, String)>,
+    /// More options of the program.
+    pub options: Vec<String>,
+}
+
+/// What a program printed and left behind.
+#[derive(Debug, Clone, Default)]
+pub struct RawFiles {
+    pub log: String,
+    /// It ended without an error, as far as the program says.
+    pub is_success: bool,
+    /// What it wrote, without its input.
+    pub files: Vec<RawFile>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RawFile {
+    /// Relative to the folder of the run.
+    pub name: String,
+    pub bytes: u64,
+    /// The start of a file that is text, or all of it when it is not too long.
+    pub text: Option<String>,
+}
+
+/// A program that takes its own input format.
+pub trait RawProgram {
+    /// Runs in `dir`, where it leaves its results.
+    fn run_case(&self, case: &RawCase, dir: &Path, limit: Duration) -> anyhow::Result<RawFiles>;
+}

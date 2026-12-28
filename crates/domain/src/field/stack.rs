@@ -1,0 +1,221 @@
+//! The layers of a board as heights.
+
+use thiserror::Error;
+
+use crate::geometry::{BoardFacts, BoardGeometry};
+
+/// The relative permittivity of air.
+pub const AIR: f64 = 1.0;
+/// Solder mask on flat copper.
+pub const MASK_MM: f64 = 0.02;
+const MASK_EPSILON: f64 = 3.5;
+/// FR4, when the stackup does not say.
+const FR4_EPSILON: f64 = 4.4;
+const OUTER_MM: f64 = 0.035;
+const INNER_MM: f64 = 0.0175;
+const BOARD_MM: f64 = 1.6;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CopperLayer {
+    pub name: String,
+    pub bottom: f64,
+    pub top: f64,
+}
+
+impl CopperLayer {
+    pub fn thickness(&self) -> f64 {
+        self.top - self.bottom
+    }
+}
+
+/// What is between two copper layers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Slab {
+    pub bottom: f64,
+    pub top: f64,
+    pub epsilon: f64,
+}
+
+/// Front to back, so that the first layer is the highest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stack {
+    pub copper: Vec<CopperLayer>,
+    pub slabs: Vec<Slab>,
+    /// What the board file does not say.
+    pub assumed: Vec<String>,
+    /// The file has no heights for a board of more than two layers.
+    pub is_guess: bool,
+}
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum StackError {
+    #[error("the board has no copper layers")]
+    NoCopper,
+    #[error("the board file has no stackup, so nothing says how far the layers are apart. Set it with board_setup and a fabrication profile, or in KiCad's Board Setup")]
+    NoStackup,
+}
+
+impl Stack {
+    pub fn of(board: &BoardGeometry, facts: &BoardFacts) -> Result<Self, StackError> {
+        let count = board.copper_layers.len();
+        if count == 0 {
+            return Err(StackError::NoCopper);
+        }
+        let mut assumed = Vec::new();
+        let outer = board.outer_copper_mm.unwrap_or_else(|| {
+            assumed.push(format!("outer copper of {OUTER_MM} mm"));
+            OUTER_MM
+        });
+        let inner = board.inner_copper_mm.unwrap_or(INNER_MM);
+        if count > 2 && board.inner_copper_mm.is_none() {
+            assumed.push(format!("inner copper of {INNER_MM} mm"));
+        }
+        let gaps = count - 1;
+        let is_known = facts.dielectrics.len() == gaps
+            && facts.dielectrics.iter().all(|own| own.thickness_mm > 0.0);
+        let copper_mm = 2.0 * outer + count.saturating_sub(2) as f64 * inner;
+        let slabs: Vec<(f64, f64)> = if is_known {
+            let unknown = facts.dielectrics.iter().any(|own| own.epsilon_r.is_none());
+            if unknown {
+                assumed.push(format!("insulation with a permittivity of {FR4_EPSILON}"));
+            }
+            let own = facts.dielectrics.iter();
+            own.map(|own| (own.thickness_mm, own.epsilon_r.unwrap_or(FR4_EPSILON)))
+                .collect()
+        } else {
+            assumed.push(format!(
+                "a board of {BOARD_MM} mm FR4 with a permittivity of {FR4_EPSILON}, because the file has no stackup"
+            ));
+            let each = (BOARD_MM - copper_mm) / gaps.max(1) as f64;
+            vec![(each, FR4_EPSILON); gaps]
+        };
+        let mut z = copper_mm + slabs.iter().map(|own| own.0).sum::<f64>();
+        let mut own = Self {
+            copper: Vec::new(),
+            slabs: Vec::new(),
+            assumed,
+            is_guess: !is_known && count > 2,
+        };
+        for (index, name) in board.copper_layers.iter().enumerate() {
+            let is_outer = index == 0 || index + 1 == count;
+            let bottom = z - if is_outer { outer } else { inner };
+            own.copper.push(CopperLayer {
+                name: name.clone(),
+                bottom,
+                top: z,
+            });
+            z = bottom;
+            if let Some((thickness, epsilon)) = slabs.get(index) {
+                own.slabs.push(Slab {
+                    bottom: z - thickness,
+                    top: z,
+                    epsilon: *epsilon,
+                });
+                z -= thickness;
+            }
+        }
+        Ok(own)
+    }
+
+    /// Fails for a stack that is only a guess where the heights decide.
+    pub fn known(self) -> Result<Self, StackError> {
+        match self.is_guess {
+            true => Err(StackError::NoStackup),
+            false => Ok(self),
+        }
+    }
+
+    pub fn layer(&self, name: &str) -> Option<usize> {
+        self.copper.iter().position(|own| own.name == name)
+    }
+
+    /// The height of the front of the board.
+    pub fn top(&self) -> f64 {
+        self.copper[0].top
+    }
+
+    /// What is beside the copper of an inner layer: resin of both neighbours.
+    pub fn beside(&self, layer: usize) -> f64 {
+        let above = layer.checked_sub(1).and_then(|own| self.slabs.get(own));
+        match (above, self.slabs.get(layer)) {
+            (Some(above), Some(below)) => (above.epsilon + below.epsilon) / 2.0,
+            _ => MASK_EPSILON,
+        }
+    }
+
+    /// The same insulation with copper that has no thickness.
+    pub fn flat(&self) -> Self {
+        let mut own = self.clone();
+        let mut z: f64 = self.slabs.iter().map(|slab| slab.top - slab.bottom).sum();
+        for (index, layer) in own.copper.iter_mut().enumerate() {
+            (layer.bottom, layer.top) = (z, z);
+            if let Some(slab) = own.slabs.get_mut(index) {
+                let thickness = slab.top - slab.bottom;
+                (slab.bottom, slab.top) = (z - thickness, z);
+                z -= thickness;
+            }
+        }
+        own
+    }
+
+    /// Of the solder mask.
+    pub fn mask(&self) -> f64 {
+        MASK_EPSILON
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Dielectric;
+
+    fn board(layers: &[&str]) -> BoardGeometry {
+        BoardGeometry {
+            copper_layers: layers.iter().map(|own| own.to_string()).collect(),
+            outer_copper_mm: Some(0.035),
+            inner_copper_mm: Some(0.015),
+            ..BoardGeometry::default()
+        }
+    }
+
+    fn insulation(thickness_mm: f64, epsilon_r: Option<f64>) -> Dielectric {
+        Dielectric {
+            thickness_mm,
+            epsilon_r,
+        }
+    }
+
+    #[test]
+    fn heights_add_up_from_the_back() {
+        let facts = BoardFacts {
+            dielectrics: vec![
+                insulation(0.1, Some(4.1)),
+                insulation(1.2, None),
+                insulation(0.1, Some(4.1)),
+            ],
+            ..BoardFacts::default()
+        };
+        let own = Stack::of(&board(&["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]), &facts).unwrap();
+        assert!((own.top() - 1.5).abs() < 1e-9, "{own:?}");
+        assert!(own.copper[3].bottom.abs() < 1e-9);
+        assert!((own.copper[1].thickness() - 0.015).abs() < 1e-9);
+        assert!((own.slabs[0].top - own.copper[0].bottom).abs() < 1e-9);
+        assert!((own.beside(1) - 4.25).abs() < 1e-9);
+        let flat = own.flat();
+        assert!((flat.top() - 1.4).abs() < 1e-9, "{flat:?}");
+        assert!(flat.copper[3].top.abs() < 1e-9);
+        assert_eq!(own.assumed.len(), 1, "{:?}", own.assumed);
+        assert!(own.known().is_ok());
+    }
+
+    #[test]
+    fn without_a_stackup_only_two_layers_are_known() {
+        let none = BoardFacts::default();
+        let two = Stack::of(&board(&["F.Cu", "B.Cu"]), &none).unwrap();
+        assert!((two.top() - 1.6).abs() < 1e-9);
+        assert!(two.known().is_ok());
+        let four = Stack::of(&board(&["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]), &none).unwrap();
+        assert_eq!(four.known().unwrap_err(), StackError::NoStackup);
+        assert_eq!(Stack::of(&board(&[]), &none), Err(StackError::NoCopper));
+    }
+}

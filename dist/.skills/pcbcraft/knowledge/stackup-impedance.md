@@ -149,7 +149,7 @@ On two layers the line works mainly against the ground beside it. That ground mu
 - `stackup` finds two neighbouring layers without a plane. It does not see which plane a fast net refers to.
 - `board_net_classes_add` stores width, pair width, and pair gap for each impedance. `board_rules` shows what holds for a net.
 - `clock-routing` uses the rise time only when `riseTimeNs` is set. Set it to the fastest edge.
-- Not measured: the impedance itself.
+- The impedance as it is routed: `b.impedance("RF")`, or `b.impedance(["USB_P", "USB_N"])` for a pair, in a script. It takes the stackup of the file and the copper around each piece of track, also for sizes that are not in the tables. What a gap in the plane costs is `b.fields`. See the [pcbcraft-fields](../../pcbcraft-fields/SKILL.md) skill. The fabricator's own calculator still has the last word before an order.
 
 ## Usual mistakes
 

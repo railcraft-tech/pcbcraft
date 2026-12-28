@@ -9,7 +9,7 @@ const QUALIFIERS: &[&str] = &[
 
 /// The net's own name, without the sheets it lies on: `/3V3 buck/BOOT` is
 /// `BOOT`, not a 3.3 V rail.
-pub(super) fn leaf(net: &str) -> &str {
+pub fn leaf(net: &str) -> &str {
     net.rsplit('/')
         .find(|part| !part.trim().is_empty())
         .unwrap_or(net)
@@ -34,7 +34,7 @@ fn word_tokens(net: &str) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn is_ground(net: &str) -> bool {
+pub fn is_ground(net: &str) -> bool {
     rail_tokens(net).iter().any(|token| is_ground_token(token))
 }
 
@@ -52,7 +52,7 @@ fn is_ground_token(token: &str) -> bool {
     }
 }
 
-pub(super) fn is_power(net: &str) -> bool {
+pub fn is_power(net: &str) -> bool {
     if is_ground(net) {
         return false;
     }
@@ -151,7 +151,7 @@ fn voltage_rest(token: &str) -> Option<&str> {
 }
 
 /// A token from `tokens`, alone or followed by a digit (`CLK`, `CLK2`).
-pub(super) fn net_has_token(net: &str, tokens: &[String]) -> bool {
+pub fn net_has_token(net: &str, tokens: &[String]) -> bool {
     let parts = word_tokens(net);
     tokens.iter().any(|token| {
         let token = token.to_ascii_uppercase();
@@ -169,7 +169,7 @@ fn matches_token(part: &str, token: &str) -> bool {
 /// Like [`net_has_token`] for converter switch nodes. `SW1`, `SW2` are push
 /// buttons by reference designator, so `SW` matches only as a whole token;
 /// nets that name a button never match.
-pub(super) fn is_switch_node(net: &str, tokens: &[String]) -> bool {
+pub fn is_switch_node(net: &str, tokens: &[String]) -> bool {
     let parts = word_tokens(net);
     // `VBAT_SW` is a rail behind a switch.
     if is_power(net) {
@@ -195,12 +195,12 @@ pub(super) fn is_switch_node(net: &str, tokens: &[String]) -> bool {
     })
 }
 
-pub(super) fn is_sensitive_net(net: &str) -> bool {
+pub fn is_sensitive_net(net: &str) -> bool {
     let name = leaf(net).to_ascii_uppercase();
     name.contains("ADC") || name.contains("SENSE") || name.contains("AIN") || name.contains("ISEN")
 }
 
-pub(super) fn is_outer(layer: &str) -> bool {
+pub fn is_outer(layer: &str) -> bool {
     layer == "F.Cu" || layer == "B.Cu"
 }
 
@@ -213,12 +213,12 @@ const DIFF_TOKENS: &[&str] = &[
 
 /// Whether the two nets are the halves of one differential pair, which are
 /// coupled on purpose.
-pub(super) fn are_pair(left: &str, right: &str) -> bool {
+pub fn are_pair(left: &str, right: &str) -> bool {
     pair_names(left).is_some_and(|(_, _, partner)| partner == right)
 }
 
 /// `(group, is_positive, partner)` for a differential-pair net name.
-pub(super) fn pair_names(name: &str) -> Option<(String, bool, String)> {
+pub fn pair_names(name: &str) -> Option<(String, bool, String)> {
     const PAIRS: &[(&str, &str)] = &[("_P", "_N"), ("_DP", "_DM"), ("_D+", "_D-")];
     for (positive, negative) in PAIRS {
         if let Some(prefix) = name.strip_suffix(positive) {
@@ -246,7 +246,10 @@ pub(super) fn pair_names(name: &str) -> Option<(String, bool, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::validate::emc::tokens;
+
+    fn tokens(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
 
     #[test]
     fn ground_names_are_recognised_by_token() {

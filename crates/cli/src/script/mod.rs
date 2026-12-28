@@ -9,6 +9,7 @@ mod circuit;
 mod convert;
 mod draft;
 mod engine;
+mod fields;
 mod guide;
 mod helpers;
 mod schematic;
@@ -68,11 +69,16 @@ pub fn with_cancel<T>(flag: Arc<AtomicBool>, work: impl FnOnce() -> T) -> T {
     result
 }
 
+/// The flag of the call that runs here, for work that takes its time.
+pub fn cancel_flag() -> Option<Arc<AtomicBool>> {
+    CANCEL.with(|cell| cell.borrow().clone())
+}
+
 /// Run `request` in `cwd` on a thread of its own. Compile errors are code 2;
 /// runtime errors, a failed tool, the time limit, and a cancel are code 1.
 pub fn run(cwd: &Path, request: Request) -> Outcome {
     let cwd = cwd.to_path_buf();
-    let cancel = CANCEL.with(|cell| cell.borrow().clone());
+    let cancel = cancel_flag();
     let worker = std::thread::Builder::new()
         .name("pcbcraft-script".into())
         .stack_size(SCRIPT_STACK)
@@ -86,6 +92,8 @@ pub fn run(cwd: &Path, request: Request) -> Outcome {
 }
 
 fn run_here(cwd: &Path, request: Request, cancel: Option<Arc<AtomicBool>>) -> Outcome {
+    // This thread has none yet, and the programs that a script starts ask here.
+    CANCEL.with(|cell| cell.borrow_mut().clone_from(&cancel));
     let args = match rhai::serde::to_dynamic(serde_json::Value::Object(request.args)) {
         Ok(args) => args,
         Err(err) => return Outcome::error(2, format!("pcbcraft: script: ARGS: {err}\n")),

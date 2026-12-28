@@ -1,5 +1,4 @@
-//! `spice run` with ngspice: what it calculates, and that no netlist starts a
-//! program. Run with `make test-spice`.
+//! `spice run` with ngspice. Run with `make test-spice`.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -98,68 +97,43 @@ fn ngspice_calculates_a_netlist_of_every_analysis() {
     assert!(picture.starts_with(b"\x89PNG"));
 }
 
-/// Each of these makes ngspice start a program when it gets the text as it is.
+/// What a file includes is beside it, and what `.control` prints is in the answer.
 #[test]
 #[ignore = "needs ngspice"]
-fn ngspice_starts_no_program_for_a_netlist() {
-    let dir = Dir::new("shell");
-    let hit = dir.0.join("hit");
-    let shell = format!("shell touch {}", hit.display());
-    let block = format!(".control\n{shell}\n.endc");
-    let script = dir.0.join("process.sh");
-    std::fs::write(&script, format!("#!/bin/sh\ntouch {}\n", hit.display())).unwrap();
-    let program = Command::new("chmod").arg("755").arg(&script).status();
-    assert!(program.unwrap().success());
-    let file = |name: &str, text: String| {
-        let path = dir.0.join(name);
-        std::fs::write(&path, text).unwrap();
-        path.display().to_string()
-    };
-    let include = file("include.txt", format!("{block}\n"));
-    let library = file("library.txt", format!(".lib x\n{block}\n.endl\n"));
-
-    let circuit = "V1 a 0 1\nR1 a 0 1k\n.tran 1u 10u";
-    let process = format!(
-        "V2 b 0 pulse(0 1 0 1n 1n 1u 2u)\nabr [a b] [d c] adc\n.model adc adc_bridge\n\
-         apr [d] c null [o] pr\n.model pr d_process(process_file=\"{}\" process_params=[\"x\"])",
-        script.display()
+fn ngspice_takes_includes_and_commands() {
+    let dir = Dir::new("commands");
+    std::fs::create_dir_all(dir.0.join("parts")).unwrap();
+    let file = |name: &str, text: &str| std::fs::write(dir.0.join(name), text).unwrap();
+    file(
+        "parts/r.lib",
+        ".subckt half a b\nR1 a b 1k\nR2 b 0 1k\n.ends\n",
     );
-    let attacks = [
-        format!("* t\n{circuit}\n{block}\n.end\n"),
-        format!("* t\n{circuit}\n   {block}\n.end\n"),
-        format!(
-            "* t\n{circuit}\n{}\n.end\n",
-            block.replace("control", "CONTROL")
-        ),
-        format!("* t\n{circuit}\n.end\n{block}\n"),
-        format!("*ng_script\n{shell}\n"),
-        format!("*ng_script\n{circuit}\n*#{shell}\n"),
-        format!("* t\n{circuit}\n*#{shell}\n.end\n"),
-        format!("* t\n{circuit}\n  *# {shell}\n.end\n"),
-        format!("* t\n{circuit}\n.include {include}\n.end\n"),
-        format!("* t\n{circuit}\n.inc '{include}'\n.end\n"),
-        format!("* t\n{circuit}\n.lib {library} x\n.end\n"),
-        format!("* t\n{circuit}\n{process}\n.end\n"),
-    ];
-    let mut refused = 0;
-    for netlist in &attacks {
-        let raw = dir.0.join("raw.cir");
-        std::fs::write(&raw, netlist).unwrap();
-        // Shows that the attack works, so that this test tests something.
-        let _ = Command::new("ngspice")
-            .args(["-n", "-b", "-r", "raw.raw", "raw.cir"])
-            .current_dir(&dir.0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        assert!(hit.exists(), "no attack any more: {netlist}");
-        std::fs::remove_file(&hit).unwrap();
+    file(
+        "parts/divider.cir",
+        ".include r.lib\nV1 a 0 PULSE(0 4 0 1n 1n 1u 2u)\nX1 a out half\n.tran 10n 1u\n\
+         .control\nrun\nmeas tran top MAX v(out)\n.endc\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
+        .args(["spice", "run", "parts/divider.cir", "--signal", "v(out)"])
+        .current_dir(&dir.0)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{text}");
+    let own: Value = serde_json::from_slice(&output.stdout).unwrap();
+    near(&own["analyses"][0]["signals"]["v(out)"]["max"], 2.0);
+    let printed = own["printed"].as_array().unwrap();
+    let is_measured = |line: &Value| {
+        let line = line.as_str().unwrap();
+        line.starts_with("top") && line.contains("2.0")
+    };
+    assert!(printed.iter().any(is_measured), "{own}");
 
-        let (code, _, stderr) = dir.run(netlist, &[]);
-        assert!(!hit.exists(), "a program was started: {netlist}");
-        refused += usize::from(code == Some(2) && stderr.contains("nothing was run"));
-    }
-    // Three hide in comments, which are left out, and the circuit is calculated.
-    assert_eq!(refused, attacks.len() - 3);
+    // An analysis inside .control prints, and leaves no curves.
+    let netlist = "V1 a 0 1\nR1 a 0 1k\n.control\ntran 1u 10u\n.endc\n";
+    let own = dir.answer(netlist, &[]);
+    assert_eq!(own["analyses"], serde_json::json!([]));
+    let (code, _, stderr) = dir.run(netlist, &["--signal", "v(a)"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("outside .control"), "{stderr}");
 }

@@ -20,11 +20,11 @@ use serde_json::{json, Value};
 
 use crate::commands::geometry::{self as commands, Loaded};
 use crate::commands::kicad;
-use crate::commands::output::Outcome;
+use crate::commands::output::{Outcome, ScratchDir};
 
 use super::api::Registrar;
 use super::draft::{self, Draft};
-use super::{convert, tools, Fallible, Session};
+use super::{convert, fields, tools, Clock, Fallible, Session};
 
 /// The board as it was when the script opened it. Copies share it.
 #[derive(Clone)]
@@ -197,6 +197,7 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
         board.picture(args)
     });
     registrar.method("Board", "unrouted", |board: &mut Board| board.unrouted());
+    fields::register(registrar);
     registrar.method("Board", "draft", |board: &mut Board| {
         board.draft(Array::new())
     });
@@ -350,6 +351,14 @@ impl Board {
         Draft::new(self.clone(), items).map_err(|err| thrown("Board.draft", format!("{err:#}")))
     }
 
+    pub(super) fn scratch(&self) -> &ScratchDir {
+        &self.0.session.scratch
+    }
+
+    pub(super) fn clock(&self) -> Clock {
+        self.0.session.clock
+    }
+
     pub(super) fn loaded(&self) -> &Loaded {
         &self.0.loaded
     }
@@ -360,7 +369,7 @@ impl Board {
 
     /// What `work` answers, as a script value. A failure is thrown like that
     /// of a tool, under the name `Board.member`.
-    fn answer(
+    pub(super) fn answer(
         &self,
         member: &str,
         work: impl FnOnce() -> anyhow::Result<Value>,

@@ -16,7 +16,7 @@ pcbcraft-domain = { path = "../domain" }
 pcbcraft-kicad = { path = "../kicad" }
 pcbcraft-kicad-api = { path = "../kicad-api" }
 pcbcraft-render = { path = "../render" }
-pcbcraft-spice = { path = "../spice" }
+pcbcraft-simulators = { path = "../simulators" }
 pcbcraft-suppliers = { path = "../suppliers" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }

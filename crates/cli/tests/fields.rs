@@ -1,0 +1,320 @@
+//! `b.impedance`, `b.current`, `b.heat`, and `b.fields` on boards whose answers
+//! are known, and the raw runs of Elmer and openEMS. Run with
+//! `make test-fields`.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use serde_json::Value;
+
+struct Board(PathBuf);
+
+impl Drop for Board {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const NETS: [&str; 5] = ["", "GND", "A", "D+", "D-"];
+
+fn net(name: &str) -> usize {
+    NETS.iter().position(|net| *net == name).unwrap()
+}
+
+fn track(name: &str, from: (f64, f64), to: (f64, f64), width: f64) -> String {
+    format!(
+        "(segment (start {} {}) (end {} {}) (width {width}) (layer \"F.Cu\") (net {}))\n",
+        from.0,
+        from.1,
+        to.0,
+        to.1,
+        net(name)
+    )
+}
+
+fn plane(layer: &str, from: (f64, f64), to: (f64, f64)) -> String {
+    let ((x, y), (right, down)) = (from, to);
+    let points = format!("(xy {x} {y}) (xy {right} {y}) (xy {right} {down}) (xy {x} {down})");
+    format!(
+        "(zone (net 1) (net_name \"GND\") (layer \"{layer}\") (connect_pads (clearance 0.2)) \
+         (polygon (pts {points})) (filled_polygon (layer \"{layer}\") (pts {points})))\n"
+    )
+}
+
+fn pad(reference: &str, at: (f64, f64), (width, height): (f64, f64), name: &str) -> String {
+    format!(
+        "(footprint \"Test:{reference}\" (layer \"F.Cu\") (at {} {})\n\
+         (property \"Reference\" \"{reference}\" (at 0 0 0) (layer \"F.SilkS\"))\n\
+         (pad \"1\" smd rect (at 0 0) (size {width} {height}) (layers \"F.Cu\" \"F.Mask\") (net {} \"{name}\")))\n",
+        at.0,
+        at.1,
+        net(name)
+    )
+}
+
+impl Board {
+    /// `copper` and `insulation` are the thicknesses from the front to the back.
+    fn new(
+        name: &str,
+        size: (f64, f64),
+        copper: &[f64],
+        insulation: &[(f64, f64)],
+        body: &str,
+    ) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("pcbcraft-fields-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let last = copper.len() - 1;
+        let layer = |index: usize| match index {
+            0 => "F.Cu".to_string(),
+            own if own == last => "B.Cu".into(),
+            own => format!("In{own}.Cu"),
+        };
+        let mut layers = String::new();
+        let mut stack = String::new();
+        for (index, thick) in copper.iter().enumerate() {
+            let number = if index == last { 31 } else { index };
+            layers += &format!("({number} \"{}\" signal) ", layer(index));
+            stack += &format!(
+                "(layer \"{}\" (type \"copper\") (thickness {thick}))\n",
+                layer(index)
+            );
+            if let Some((thick, epsilon)) = insulation.get(index) {
+                stack += &format!(
+                    "(layer \"dielectric {}\" (type \"core\") (thickness {thick}) (material \"FR4\") (epsilon_r {epsilon}) (loss_tangent 0.02))\n",
+                    index + 1
+                );
+            }
+        }
+        let nets = NETS.iter().enumerate();
+        let nets: String = nets
+            .map(|(number, name)| format!("(net {number} \"{name}\")\n"))
+            .collect();
+        let text = format!(
+            "(kicad_pcb (version 20240108) (generator \"pcbcraft-fixture\") (general (thickness 1.6))\n\
+             (layers {layers}(37 \"F.SilkS\" user) (39 \"F.Mask\" user) (44 \"Edge.Cuts\" user))\n\
+             (setup (stackup\n{stack}))\n{nets}{body}\
+             (gr_rect (start 0 0) (end {} {}) (stroke (width 0.1)) (layer \"Edge.Cuts\")))\n",
+            size.0, size.1
+        );
+        std::fs::write(dir.join("board.kicad_pcb"), text).unwrap();
+        let rules = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/two-resistors/board.kicad_pro"
+        );
+        std::fs::copy(rules, dir.join("board.kicad_pro")).unwrap();
+        Self(dir)
+    }
+
+    /// Four layers with 0.21 mm to the plane, where 0.35 mm has 50 ohms.
+    fn with_lines(name: &str, extra: &str) -> Self {
+        let body = [
+            pad("J1", (5.0, 5.0), (0.35, 0.35), "A"),
+            pad("J2", (15.0, 5.0), (0.35, 0.35), "A"),
+            track("A", (5.0, 5.0), (15.0, 5.0), 0.35),
+            track("D+", (3.0, 15.0), (17.0, 15.0), 0.24),
+            track("D-", (3.0, 15.39), (17.0, 15.39), 0.24),
+            plane("In2.Cu", (0.3, 0.3), (19.7, 19.7)),
+            extra.to_string(),
+        ];
+        Self::new(
+            name,
+            (20.0, 20.0),
+            &[0.035, 0.0152, 0.0152, 0.035],
+            &[(0.21, 4.4), (1.065, 4.6), (0.21, 4.4)],
+            &body.concat(),
+        )
+    }
+
+    fn output(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (
+            output.status.code(),
+            text(&output.stdout),
+            text(&output.stderr),
+        )
+    }
+
+    fn script(&self, text: &str) -> Value {
+        let (_, own, err) = self.output(&["script", "run", "-e", text]);
+        serde_json::from_str(&own).unwrap_or_else(|_| panic!("{text}: {err}"))
+    }
+}
+
+fn near(value: &Value, wanted: f64, share: f64) {
+    let own = value.as_f64().unwrap_or_else(|| panic!("no number"));
+    let error = (own - wanted).abs() / wanted.abs();
+    assert!(error < share, "{own} is not {wanted}");
+}
+
+#[test]
+#[ignore = "needs elmer"]
+fn elmer_finds_the_impedance_that_the_factory_gives() {
+    let own = Board::with_lines("impedance", &plane("In1.Cu", (0.3, 0.3), (19.7, 19.7)));
+    let answer = own.script(r#"let b = board(); [b.impedance("A"), b.impedance(["D+", "D-"])]"#);
+    near(&answer[0]["ohms"], 50.0, 0.03);
+    assert_eq!(answer[0]["kind"], "single");
+    near(&answer[1]["ohms"], 90.0, 0.03);
+}
+
+#[test]
+#[ignore = "needs elmer"]
+fn elmer_heats_a_track_by_its_own_resistance() {
+    let body = [
+        pad("J1", (0.5, 10.0), (1.0, 1.0), "A"),
+        pad("J2", (19.5, 10.0), (1.0, 1.0), "A"),
+        track("A", (0.5, 10.0), (19.5, 10.0), 1.0),
+    ];
+    let own = Board::new(
+        "current",
+        (20.0, 20.0),
+        &[0.035, 0.035],
+        &[(1.53, 4.5)],
+        &body.concat(),
+    );
+    let answer = own.script(
+        r#"let b = board();
+           let ask = #{ from: "J1", to: "J2", amps: 3, heat: false };
+           let cold = b.current("A", ask);
+           ask.heat = true;
+           [cold, b.current("A", ask)]"#,
+    );
+    // 19 mm of copper of 1 × 0.035 mm, and less where the pads are.
+    near(&answer[0]["milliohms"], 1.724e-2 * 19.0 / 0.035, 0.06);
+    let (cold, warm) = (&answer[0]["milliohms"], &answer[1]["milliohms"]);
+    let rise = answer[1]["riseK"].as_f64().unwrap();
+    // The hottest place is a little warmer than all of the track.
+    let growth = warm.as_f64().unwrap() / cold.as_f64().unwrap() - 1.0;
+    let ambient = 5.0 * 0.0039;
+    assert!((10.0..60.0).contains(&rise), "{answer}");
+    assert!(
+        (growth - ambient - rise * 0.0039).abs() < 0.03,
+        "{growth} {rise}"
+    );
+}
+
+#[test]
+#[ignore = "needs elmer"]
+fn elmer_spreads_heat_better_with_a_plane() {
+    let part = pad("U1", (20.0, 20.0), (10.0, 10.0), "GND");
+    let kelvin = |name: &str, extra: &str| {
+        let body = format!("{part}{extra}");
+        let own = Board::new(name, (40.0, 40.0), &[0.035, 0.035], &[(1.53, 4.5)], &body);
+        let answer = own.script("board().heat(#{ U1: 1 })");
+        assert_eq!(answer["parts"][0]["part"], "U1");
+        answer["parts"][0]["kelvinPerWatt"].as_f64().unwrap()
+    };
+    let (alone, with_plane) = std::thread::scope(|scope| {
+        let alone = scope.spawn(|| kelvin("alone", ""));
+        let with_plane = kelvin("plane", &plane("B.Cu", (0.0, 0.0), (40.0, 40.0)));
+        (alone.join().unwrap(), with_plane)
+    });
+    // A board of one temperature has 1 / (10 · 2 · 0.04²) = 31 K/W, and the way
+    // through the insulation under the pad has 1.53 / (0.3 · 100) = 51 K/W at most.
+    assert!((50.0..85.0).contains(&with_plane), "{with_plane}");
+    assert!(alone > with_plane * 1.3, "{alone} {with_plane}");
+}
+
+#[test]
+#[ignore = "needs openems"]
+fn openems_sees_a_slot_under_a_line() {
+    let slot = [
+        plane("In1.Cu", (0.3, 0.3), (9.5, 19.7)),
+        plane("In1.Cu", (10.5, 0.3), (19.7, 19.7)),
+        plane("In1.Cu", (9.0, 7.0), (11.0, 19.7)),
+    ];
+    let own = Board::with_lines("slot", &slot.concat());
+    let answer = own.script(
+        r#"let b = board();
+           let ask = #{ from: "J1.1", to: "J2.1", hertz: "5GHz", points: 5 };
+           let slot = b.fields("A", ask);
+           ask.solid = true;
+           [slot, b.fields("A", ask)]"#,
+    );
+    let last = |own: &Value, key: &str| own["points"][4][key].as_f64().unwrap();
+    let (slot, solid) = (&answer[0], &answer[1]);
+    assert!(last(solid, "s11Db") < -15.0, "{solid}");
+    assert!(last(slot, "s11Db") > last(solid, "s11Db") + 5.0, "{slot}");
+    assert!(last(solid, "s21Db") > -0.5, "{solid}");
+    // 10 mm with some 6.2 ps each.
+    near(&solid["delayPs"], 61.6, 0.04);
+    assert_eq!(solid["solid"], true);
+}
+
+/// The input that a script gives runs as it is, too.
+#[test]
+#[ignore = "needs openems"]
+fn openems_runs_an_input_by_hand() {
+    let own = Board::with_lines("raw", &plane("In1.Cu", (0.3, 0.3), (19.7, 19.7)));
+    let (_, xml, err) = own.output(&[
+        "script",
+        "run",
+        "-e",
+        r#"board().fields("A", #{ from: "J1.1", to: "J2.1", hertz: "5GHz", run: false }).xml"#,
+    ]);
+    assert!(xml.contains("<openEMS>"), "{err}");
+    std::fs::write(own.0.join("case.xml"), xml).unwrap();
+    let args = ["openems", "run", "case.xml", "--hertz", "1e9"];
+    let (code, answer, err) = own.output(&args);
+    assert_eq!(code, Some(0), "{err}");
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    assert!(answer["ended"].as_str().unwrap().contains("end-criteria"));
+    let probe = |name: &str| answer["probes"][name]["spectrum"][0]["magnitude"].as_f64();
+    // Half of the voltage of the source is on each end of a line that fits.
+    let (first, last) = (probe("ut1").unwrap(), probe("ut2").unwrap());
+    assert!((last / first - 1.0).abs() < 0.1, "{first} {last}");
+
+    let (code, _, err) = own.output(&["openems", "run", "-e", "<openEMS>"]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("openEMS did not come to its end"), "{err}");
+}
+
+#[test]
+#[ignore = "needs elmer"]
+fn elmer_runs_an_input_by_hand() {
+    let own = Board::new("hand", (10.0, 10.0), &[0.035, 0.035], &[(1.53, 4.5)], "");
+    // A square of 1 by 1 with 0 on the left and 10 on the right.
+    let grid = "***** ElmerGrid input file for structured grid generation *****\n\
+        Version = 210903\nCoordinate System = Cartesian 2D\nSubcell Divisions in 2D = 1 1\n\
+        Subcell Limits 1 = 0 1\nSubcell Limits 2 = 0 1\nMaterial Structure in 2D\n  1\nEnd\n\
+        Materials Interval = 1 1\nBoundary Definitions\n  1 -4 1 1\n  2 -2 1 1\nEnd\n\
+        Numbering = Horizontal\nElement Degree = 1\nElement Innernodes = False\nTriangles = False\n\
+        Element Divisions 1 = 10\nElement Divisions 2 = 10\n";
+    let sif = |procedure: &str| {
+        format!(
+            "Header\n Mesh DB \".\" \"mesh\"\nEnd\n\
+             Simulation\n Coordinate System = Cartesian 2D\n Simulation Type = Steady State\n Steady State Max Iterations = 1\nEnd\n\
+             Solver 1\n Equation = Heat Equation\n Variable = Temperature\n Procedure = \"{procedure}\" \"HeatSolver\"\n Linear System Solver = Direct\n Linear System Direct Method = Umfpack\nEnd\n\
+             Solver 2\n Exec Solver = After All\n Procedure = \"SaveData\" \"SaveScalars\"\n Filename = \"out.dat\"\n Variable 1 = Temperature\n Operator 1 = max\n Operator 2 = mean\nEnd\n\
+             Equation 1\n Active Solvers(1) = 1\nEnd\n\
+             Material 1\n Heat Conductivity = 1\n Density = 1\nEnd\n\
+             Body 1\n Equation = 1\n Material = 1\nEnd\n\
+             Boundary Condition 1\n Target Boundaries(1) = 1\n Temperature = 0\nEnd\n\
+             Boundary Condition 2\n Target Boundaries(1) = 2\n Temperature = 10\nEnd\n"
+        )
+    };
+    let (code, answer, err) =
+        own.output(&["elmer", "run", "-e", &sif("HeatSolve"), "--grid", grid]);
+    assert_eq!(code, Some(0), "{err}");
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    near(
+        &answer["scalars"]["out.dat"]["max: temperature"],
+        10.0,
+        1e-6,
+    );
+    near(
+        &answer["scalars"]["out.dat"]["mean: temperature"],
+        5.0,
+        1e-6,
+    );
+
+    // Elmer itself ends with 0 here.
+    let (code, _, err) = own.output(&["elmer", "run", "-e", &sif("NoSuch"), "--grid", grid]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("NoSuch"), "{err}");
+}

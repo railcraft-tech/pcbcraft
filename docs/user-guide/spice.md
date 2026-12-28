@@ -2,7 +2,7 @@
 
 `pcbcraft spice run FILE` calculates a netlist that you wrote by hand with [ngspice](https://ngspice.sourceforge.io). `-` reads standard input, and `-e` takes the netlist itself. The MCP tool is `spice_run`, with `file` or `netlist`.
 
-**It is the last resort.** A [`Circuit`](scripting-api/Circuit.md) in a [script](scripting.md) takes parts and values from the schematic and says what it leaves out, and the [test type](tests.md#types) `Simulation` holds it against limits. A netlist does none of this. Use it for what a `Circuit` has no part or question for: bipolar transistors, op-amps, a `.model` or `.subckt` of a manufacturer, `.dc`, `.op`, `.noise`, `.tf`.
+**It is the last resort.** A [`Circuit`](scripting-api/Circuit.md) in a [script](scripting.md) takes parts and values from the schematic and says what it leaves out, and the [test type](tests.md#types) `Simulation` holds it against limits. A netlist does none of this: pcbcraft knows nothing about what is in it. Use it for what a `Circuit` has no part or question for: bipolar transistors, op-amps, lines, transformers, a `.model` or `.subckt` of a manufacturer, `.dc`, `.op`, `.noise`, `.tf`, commands of ngspice.
 
 ```text
 * follower.cir: every line counts, a title is a comment
@@ -32,7 +32,7 @@ RE e 0 1k
 }
 ```
 
-It needs the program ngspice (`apt install ngspice`, `brew install ngspice`, `pacman -S ngspice`). The variable `NGSPICE` names another one than the one that is installed. A run is stopped after a minute or 256 MiB.
+It needs the program ngspice (`apt install ngspice`, `brew install ngspice`, `pacman -S ngspice`). The variable `NGSPICE` names another one than the one that is installed. A run is stopped after a minute or 256 MiB. `pcbcraft mcp --no-ngspice` starts a server that does not use it.
 
 | Flag | MCP | Meaning |
 |---|---|---|
@@ -40,6 +40,39 @@ It needs the program ngspice (`apt install ngspice`, `brew install ngspice`, `pa
 | `--points` | `points` | Adds about so many points of each curve, with every peak |
 | `--format` | `format` | `json`, or `png` for a chart of the one analysis in the netlist, with at most 8 lines |
 | `--output` | `output` | The file. JSON goes to stdout without it, a picture to `spice.png`. `inline` returns the picture over MCP |
+
+## What ngspice gets
+
+The netlist as it is. Nothing is checked, changed, or left out, so a netlist can do what ngspice can do, also start a program. **Read a netlist from somebody else before you run it.**
+
+- **The first line is part of the circuit.** ngspice itself takes the first line of a file as a title. pcbcraft puts one in front, so a title of your own has to be a comment with `*`. `.end` is not needed.
+- **`.include` and `.lib`** name files relative to the folder of the netlist file. A netlist from `-e`, `netlist`, or standard input counts from the project directory.
+- **Your own `.spiceinit` is not read**, so that a netlist gives the same result on each computer. Models in the dialect of another simulator have to be rewritten where ngspice does not know a word.
+
+Commands go between `.control` and `.endc`. The analysis stays outside, and `run` starts it:
+
+```text
+VIN in 0 PULSE(0 3.3 1u 1n 1n 1 2)
+R1 in out 1k
+C1 out 0 100p
+.options noinit
+.tran 10n 10u
+.control
+run
+meas tran rise TRIG v(out) VAL=0.33 RISE=1 TARG v(out) VAL=2.97 RISE=1
+.endc
+```
+
+The answer then has the curves, and what the commands printed:
+
+```json
+"printed": ["rise                =  2.19589e-07 targ=  1.23066e-06 trig=  1.01107e-06"]
+```
+
+- An analysis that is only inside `.control` prints and leaves no curves. The same happens after `quit`.
+- After `alter R1 = 2k` and another `run` the curves are those of the last run.
+- `.meas`, `.print`, and `.plot` as lines do nothing here. The numbers are in the answer, or take `meas` and `print` as commands.
+- `.options noinit` keeps the list of voltages at the start out of `printed`.
 
 ## The answer
 
@@ -51,7 +84,9 @@ It needs the program ngspice (`apt install ngspice`, `brew install ngspice`, `pa
 | `signals` | By name: `max`, `maxAt`, `min`, `minAt`, `first`, `last`, over time also `mean` and `rms`. A single point has `value` |
 | `points` | In a signal: `[time, value]`. Over frequency `[hertz, size, degrees]` |
 | `messages` | What ngspice complained about. It can complain and go on, so read them |
-| `leftOut` | Lines that ask for a printed report: `.print`, `.plot`, `.meas`, `.four`, `.probe`. The numbers are in the answer |
+| `printed` | What the commands of the netlist printed, line by line |
+
+When ngspice cannot calculate the circuit, the command ends with exit code 1 and its reason.
 
 In a script `spice_run` returns the same data, so a sweep is a loop:
 
@@ -70,16 +105,4 @@ for r in ["1k", "10k"] {
 gain
 ```
 
-## What is refused
-
-ngspice runs commands that it finds in a netlist, and they can start any program. So the netlist is checked first. It may hold only what is known to be harmless. When there is anything else in it, the command ends with exit code 2, names each line, and runs nothing.
-
-| Allowed | |
-|---|---|
-| Elements | All letters but `A` and `N` |
-| Analyses | `.op`, `.dc`, `.ac`, `.tran`, `.noise`, `.tf`, `.sens`, `.pz`, `.disto` |
-| Descriptions | `.model`, `.subckt`, `.ends`, `.macro`, `.eom`, `.param`, `.func`, `.global`, `.ic`, `.nodeset`, `.temp`, `.options`, `.save`, `.if` to `.endif`, `.end` |
-| Models | Resistors, capacitors, inductors, diodes, transistors, switches, and lines |
-| Options | Those that steer the calculation, such as `reltol`, `method`, `savecurrents` |
-
-These are refused, among others: `.control` with everything in it, `shell`, `.include` and `.lib`, lines after `.end`, code models (`A`), `file=`, and the signs `` ` ``, `"`, and `\`. Paste a model in place of including its file. Comments are taken out, because ngspice runs some of them too.
+The skill `pcbcraft-spice` has more circuits, each with its result and how to read it: a fast line with its resistor, a relay driver, an active filter, a phase margin, a transformer.

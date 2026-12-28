@@ -127,7 +127,8 @@ Screw terminals and wires need solder area and mechanical hold. For 10 A and mor
 - `switching-copper` warns when the switch node is used for cooling.
 - [cap-loops](../scripts/cap-loops.rhai) with the chip: size of the exposed pad and the number of vias in it.
 - `geometry_dump` as a picture shows necks in an area.
-- Not measured: temperature, current density.
+- `b.current("+5V", #{ from: "J1", to: #{ "U2": 3 } })` in a script: voltage drop, warming, the densest place, and the via that carries the most. `b.heat(#{ "U2": 0.6 })`: how warm the board gets under parts. Both assume still air. Use them when the tables leave no margin, or to compare two layouts. See the [pcbcraft-fields](../../pcbcraft-fields/SKILL.md) skill.
+- Not measured: the temperature of the chip itself, a case, and heat that lasts only for seconds.
 
 ## Usual mistakes
 

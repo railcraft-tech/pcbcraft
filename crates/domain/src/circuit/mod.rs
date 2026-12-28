@@ -4,14 +4,12 @@
 
 mod gaps;
 mod netlist;
-mod raw_netlist;
 mod rawfile;
 mod response;
 mod transient;
 mod value;
 
 pub use netlist::{Analysis, Netlist, Sweep};
-pub use raw_netlist::{RawNetlist, Refused};
 pub use rawfile::{RawError, RawPlot};
 pub use response::{Response, Sample};
 pub use transient::{with_peaks, Crossing, Signal, Summary, Transient};

@@ -11,7 +11,7 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 ## The board
 
 - [`board`](Board.md#board): open the project's board once. Start here for anything that asks the board more than one question.
-- [`Board`](Board.md): the open board: `parts`, `nets`, `part`, `pad`, `pads`, `shapes`, `rules`, `check`, `find_free`, `escape`, `nearest`, `is_occupied`, `distance`, `picture`, `unrouted`, `draft`.
+- [`Board`](Board.md): the open board: `parts`, `nets`, `part`, `pad`, `pads`, `shapes`, `rules`, `check`, `find_free`, `escape`, `nearest`, `is_occupied`, `distance`, `picture`, `unrouted`, `draft`. Fields on its copper, with Elmer and openEMS: `impedance`, `current`, `heat`, `fields`.
 - [`Draft`](Draft.md): proposed tracks, vias, moved parts, and removed tracks that are checked against the board and each other: `track`, `via`, `stitch`, `route`, `autoroute`, `move`, `unroute`, `undo`, `remove`, `items`, `summary`, `picture`, `verify`, `as_board`, `apply`. Whole blocks that stay or go together: `attempt`, `variants`, `reject`, `choose`, `attempts`, `report`.
 - [`Shape`](Shape.md): one pad, track, via, or pour from `b.shapes(...)`.
 
@@ -27,6 +27,8 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 - [`Circuit`](Circuit.md): a few parts with a source and a load, for ngspice: `resistor`, `capacitor`, `inductor`, `diode`, `mosfet`, `voltage`, `current`, `load`, `set`, `remove`, `parts`, `nets`, `gaps`, `netlist`, `transient`, `impedance`, `gain`.
 - [`Transient`](Transient.md): voltages and currents over time: `time`, `signal`, `at`, `crossings`, `energy`, `points`, `chart`.
 - [`chart`](chart.md): draw lines over each other: variants of a circuit, or an impedance over frequency.
+- [`impedance`, `current`, `heat`, `fields`](Board.md) of a `Board`: what happens in the copper of the board. See [Fields on the board](../fields.md).
+- [`ghdl_run`](tools.md#ghdl_run): whether chips work together. [`spice_run`](tools.md#spice_run), [`elmer_run`](tools.md#elmer_run), and [`openems_run`](tools.md#openems_run) take an input that you wrote by hand, for what nothing above answers.
 
 ## Types
 

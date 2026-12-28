@@ -9,7 +9,8 @@ use clap::ValueEnum;
 
 use self::args::{
     BoardProfile, OutputFormat, ALTERNATIVES_FORMATS, DISTANCE_FORMATS, DUMP_FORMATS,
-    NET_CLASS_FORMATS, NET_DUMP_FORMATS, SCRIPT_API_FORMATS, SCRIPT_LIST_FORMATS, TESTS_FORMATS,
+    NET_CLASS_FORMATS, NET_DUMP_FORMATS, SCRIPT_API_FORMATS, SCRIPT_LIST_FORMATS, SPICE_FORMATS,
+    TESTS_FORMATS,
 };
 use self::geometry::GeometryKind;
 use self::output::Outcome;
@@ -28,6 +29,7 @@ pub mod parts;
 pub mod schematic;
 pub mod script;
 pub mod skills;
+pub mod spice;
 pub mod tests_cmd;
 
 pub struct Tool {
@@ -659,6 +661,22 @@ fn registry() -> Vec<Tool> {
                 &[],
             ),
             run: |cwd, args: args::ScriptApiArgs| script::api(cwd, &args),
+        },
+        tool! {
+            name: "spice_run",
+            description: "The last resort for a simulation: run a netlist that you wrote yourself with ngspice. First try script_run with schematic().circuit(...) or circuit(), which takes the parts and values from the schematic and says what it leaves out (skill pcbcraft-spice, script_api with object Circuit). Use this only for what a Circuit has no part or question for: bipolar transistors, op-amps and other subcircuits, a manufacturer's .model, .dc, .op, .noise, .tf. It knows nothing of the schematic. The netlist is checked before the run: .control, shell, .include, .lib, A elements, and all else that can start a program or open a file is refused, and nothing runs. Every line counts, there is no title line. Returns each analysis with max, min, first, and last of each signal, and what ngspice complained about under messages.",
+            input_schema: schema(
+                json!({
+                    "file": {"type": "string", "description": "Netlist file, relative to cwd. Pass one of file and netlist."},
+                    "netlist": {"type": "string", "description": "The netlist, for example \"V1 in 0 AC 1\\nR1 in out 1k\\nC1 out 0 100n\\n.ac dec 20 10 1Meg\". M is milli, Meg is mega. Node 0 is ground. Pass one of file and netlist."},
+                    "signal": {"type": "array", "items": {"type": "string"}, "description": "Signals to return, for example [\"v(out)\", \"i(v1)\"]. Omit it for all but those inside subcircuits. The current of other parts needs .options savecurrents and is called i(@r1[i])."},
+                    "points": {"type": "integer", "description": "Add about this many points of each curve, with every peak: [time, value], and over frequency [hertz, size, degrees]. Omit it for the summary alone."},
+                    "format": format_property(SPICE_FORMATS, "json for the numbers, png for a chart of the one analysis in the netlist, with at most 8 lines. Defaults to json."),
+                    "output": {"type": "string", "description": "JSON defaults to the response. PNG defaults to spice.png. inline returns the picture as an image."}
+                }),
+                &[],
+            ),
+            run: |cwd, args: spice::SpiceRunArgs| spice::run(cwd, &args),
         },
         tool! {
             name: "skills_install",

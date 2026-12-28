@@ -3,6 +3,7 @@
 
 pub(crate) mod arguments;
 pub mod measure;
+mod raw;
 mod run;
 #[cfg(test)]
 mod tests;
@@ -10,6 +11,7 @@ mod tests;
 pub(crate) use run::short;
 
 pub use pcbcraft_domain::circuit::Transient;
+pub use raw::{run_raw, RawAnswer};
 pub use run::{SweepArgs, TransientArgs};
 
 use std::collections::BTreeSet;

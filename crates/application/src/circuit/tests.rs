@@ -24,6 +24,7 @@ impl Simulator {
                 names: names.iter().map(|name| name.to_string()).collect(),
                 real: columns(real),
                 imaginary: columns(imaginary),
+                ..RawPlot::default()
             }),
             asked: RefCell::default(),
         }

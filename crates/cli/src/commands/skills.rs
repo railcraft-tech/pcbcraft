@@ -252,6 +252,7 @@ mod tests {
             bundled.contains(&"pcbcraft-schematic/SKILL.md"),
             "{bundled:?}"
         );
+        assert!(bundled.contains(&"pcbcraft-spice/SKILL.md"), "{bundled:?}");
         for file in files() {
             let on_disk = fs::read(root.join(file.path)).unwrap();
             assert_eq!(on_disk, file.bytes, "{}", file.path);

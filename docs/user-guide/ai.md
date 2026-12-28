@@ -15,7 +15,7 @@
 
 ## Skills
 
-`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are seven: `pcbcraft`, `pcbcraft-scripting`, `pcbcraft-kicad`, `pcbcraft-schematic`, `pcb-automated-tests`, `lcsc`, and `emc`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `--global` writes them for every project: `~/.cursor/skills/pcbcraft` or `~/.claude/skills`. Both editors read skills from the home directory.
+`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are eight: `pcbcraft`, `pcbcraft-scripting`, `pcbcraft-spice`, `pcbcraft-kicad`, `pcbcraft-schematic`, `pcb-automated-tests`, `lcsc`, and `emc`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `--global` writes them for every project: `~/.cursor/skills/pcbcraft` or `~/.claude/skills`. Both editors read skills from the home directory.
 
 An existing copy of a bundled file is replaced, and copies in the layout of an older version are removed. Other skill directories are left in place. For Claude, `.claude/skills/pcbcraft/.installed-skills` lists the folders that pcbcraft wrote. If a skill of the same name is there that pcbcraft did not write, for example your own `emc`, the command writes nothing and names it. `--force` replaces its files.
 

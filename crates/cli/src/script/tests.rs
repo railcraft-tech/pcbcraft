@@ -655,6 +655,14 @@ const GUIDES: &[&str] = &[
         env!("CARGO_MANIFEST_DIR"),
         "/../../dist/.skills/pcbcraft-scripting/SKILL.md"
     ),
+    concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dist/.skills/pcbcraft-spice/SKILL.md"
+    ),
+    concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/user-guide/spice.md"
+    ),
 ];
 
 /// The ```rhai blocks of a page, with what their `// needs:` first line asks for.
@@ -796,9 +804,9 @@ const CIRCUITS: [&str; 3] = [
 #[test]
 #[ignore = "needs ngspice"]
 fn the_ngspice_examples_run() {
-    run_examples(CIRCUITS, &["ngspice"]);
-    let pages = GUIDES.iter().copied().chain(CIRCUITS);
-    run_examples(pages, &["ngspice", "schematic"]);
+    let pages = || GUIDES.iter().copied().chain(CIRCUITS);
+    run_examples(pages(), &["ngspice"]);
+    run_examples(pages(), &["ngspice", "schematic"]);
 }
 
 #[test]

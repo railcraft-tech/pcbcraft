@@ -159,3 +159,5 @@ Rails are objects with string `min` and `max`, both required, for example `"3.3V
 ## Scripts
 
 `pcbcraft script run FILE` (or `-e SOURCE`, or `-` for stdin) runs a Rhai script in which every command is a function with its MCP name and arguments. The MCP tools are `script_run` and `script_api`. Use a script when an answer needs a loop over parts, nets, or points, more than a few dependent calls, or a picture with marks drawn on the board. See the pcbcraft-scripting skill, and call `script_api` before writing one.
+
+To simulate a few parts, use the ready scripts above or `schematic().circuit([...])` in a script. `pcbcraft spice run` (MCP `spice_run`) takes a netlist that you write by hand. It is the last resort, for transistors, op-amps, and models that a script has no part for: read the [pcbcraft-spice](../pcbcraft-spice/SKILL.md) skill first.

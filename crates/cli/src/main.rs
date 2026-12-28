@@ -80,6 +80,11 @@ enum Command {
         #[command(subcommand)]
         kind: ScriptKind,
     },
+    /// Netlists for ngspice, written by hand.
+    Spice {
+        #[command(subcommand)]
+        kind: SpiceKind,
+    },
     /// Editor skills bundled in this binary.
     Skills {
         #[command(subcommand)]
@@ -110,6 +115,13 @@ enum ScriptKind {
     List(ScriptListArgs),
     /// Document the names a script can use.
     Api(ScriptApiArgs),
+}
+
+#[derive(Subcommand)]
+enum SpiceKind {
+    /// Check a netlist and calculate it. One that can start a program or open
+    /// a file is refused. For parts of a schematic use a script.
+    Run(commands::spice::SpiceRunArgs),
 }
 
 #[derive(Subcommand)]
@@ -370,6 +382,15 @@ fn run() -> Result<()> {
             }
             ScriptKind::List(args) => emit(commands::script::list(&cwd, &args)),
             ScriptKind::Api(args) => emit(commands::script::api(&cwd, &args)),
+        },
+        Command::Spice { kind } => match kind {
+            SpiceKind::Run(mut args) => {
+                if args.file.as_deref() == Some(std::path::Path::new("-")) {
+                    args.file = None;
+                    args.netlist = piped_stdin()?;
+                }
+                emit(commands::spice::run(&cwd, &args))
+            }
         },
         Command::Skills { kind } => match kind {
             SkillsKind::Install(args) => emit(commands::skills::install(&cwd, &args)),

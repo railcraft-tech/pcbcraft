@@ -266,6 +266,7 @@ lowest
 - When a limit has to hold after later changes too, write the same circuit as a test of the type `Simulation`.
 - When the first result surprises you, look at `c.parts`, and estimate the size with a formula.
 - `script_api` with `object: "Circuit"` has all parts and their arguments.
+- For a bipolar transistor, an op-amp, or a model of a manufacturer there is `spice_run`, which takes a netlist and knows nothing of the schematic. It comes last: see the [pcbcraft-spice](../pcbcraft-spice/SKILL.md) skill.
 
 ## Your own algorithm for finding alternatives
 

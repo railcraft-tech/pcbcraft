@@ -1,7 +1,8 @@
-//! The `CircuitSimulator` port with the program ngspice.
+//! The `CircuitSimulator` and `RawSimulator` ports with the program ngspice.
 //!
-//! A netlist can hold commands that ngspice runs, so this takes only what
-//! `domain::circuit::Netlist` wrote.
+//! A netlist can hold commands that ngspice runs, and they can start programs.
+//! So this takes only what `domain::circuit::Netlist` wrote, or a `RawNetlist`,
+//! which holds nothing but lines that were checked.
 
 #![forbid(unsafe_code)]
 
@@ -13,8 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use pcbcraft_application::ports::CircuitSimulator;
-use pcbcraft_domain::circuit::RawPlot;
+use pcbcraft_application::ports::{CircuitSimulator, RawRun, RawSimulator};
+use pcbcraft_domain::circuit::{RawNetlist, RawPlot};
 
 /// The longest a single run may take. Circuits of a few parts take milliseconds.
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -61,21 +62,45 @@ impl Ngspice {
     }
 }
 
-impl CircuitSimulator for Ngspice {
-    fn run(&self, netlist: &str, limit: Duration) -> Result<RawPlot> {
+impl Ngspice {
+    /// The result file and the log.
+    fn output(
+        &self,
+        netlist: &str,
+        limit: Duration,
+        explain: fn(&str) -> String,
+    ) -> Result<(Vec<u8>, String)> {
         let files = Files::new(&self.scratch);
         fs::write(&files.netlist, netlist).context("write the netlist")?;
         let child = self.start(&files)?;
         let status = wait(child, &files.result, limit.min(DEADLINE))?;
         let log = fs::read(&files.log).unwrap_or_default();
-        let log = String::from_utf8_lossy(&log);
+        let log = String::from_utf8_lossy(&log).into_owned();
         if !status.success() || is_undefined(&log) {
-            bail!("ngspice cannot calculate the circuit: {}", complaints(&log));
+            bail!("ngspice cannot calculate the circuit: {}", explain(&log));
         }
         let result = fs::read(&files.result);
         let result =
-            result.with_context(|| format!("ngspice gave no result: {}", complaints(&log)))?;
+            result.with_context(|| format!("ngspice gave no result: {}", explain(&log)))?;
+        Ok((result, log))
+    }
+}
+
+impl CircuitSimulator for Ngspice {
+    fn run(&self, netlist: &str, limit: Duration) -> Result<RawPlot> {
+        let (result, _) = self.output(netlist, limit, complaints)?;
         Ok(RawPlot::parse(&result)?)
+    }
+}
+
+impl RawSimulator for Ngspice {
+    fn run_raw(&self, netlist: &RawNetlist, limit: Duration) -> Result<RawRun> {
+        let (result, log) = self.output(netlist.text(), limit, from_first_complaint)?;
+        let plots = RawPlot::parse_all(&result);
+        Ok(RawRun {
+            plots: plots.with_context(|| from_first_complaint(&log))?,
+            messages: complaining(&log, &["warning"]),
+        })
     }
 }
 
@@ -138,29 +163,54 @@ fn is_undefined(log: &str) -> bool {
     log.contains("singular matrix") && log.contains("source stepping failed")
 }
 
+const SIGNS: [&str; 6] = [
+    "error",
+    "singular",
+    "failed",
+    "too small",
+    "aborted",
+    "can't",
+];
+
+const NO_REASON: &str = "it does not say why";
+
 /// The lines in which ngspice complains, each of them once.
 fn complaints(log: &str) -> String {
-    const MOST: usize = 6;
-    const SIGNS: [&str; 6] = [
-        "error",
-        "singular",
-        "failed",
-        "too small",
-        "aborted",
-        "can't",
-    ];
-    let mut lines: Vec<&str> = Vec::new();
-    for line in log.lines().map(str::trim) {
-        let lower = line.to_ascii_lowercase();
-        let is_complaint = SIGNS.iter().any(|sign| lower.contains(sign));
-        if is_complaint && !lines.contains(&line) && lines.len() < MOST {
-            lines.push(line);
-        }
-    }
+    let lines = complaining(log, &[]);
     if lines.is_empty() {
-        return "it does not say why".into();
+        return NO_REASON.into();
     }
     lines.join("; ")
+}
+
+/// The lines with one of the signs of a complaint, or one of `more`.
+fn complaining(log: &str, more: &[&str]) -> Vec<String> {
+    const MOST: usize = 6;
+    let mut lines: Vec<String> = Vec::new();
+    for line in log.lines().map(str::trim) {
+        let lower = line.to_ascii_lowercase();
+        let is_complaint = SIGNS.iter().chain(more).any(|sign| lower.contains(sign));
+        if is_complaint && !lines.iter().any(|own| own == line) && lines.len() < MOST {
+            lines.push(line.to_string());
+        }
+    }
+    lines
+}
+
+/// The log from the first complaint on. ngspice names the bad line of a netlist
+/// below the complaint, and whoever wrote it needs to see that.
+fn from_first_complaint(log: &str) -> String {
+    const MOST: usize = 12;
+    let lines = log.lines().map(str::trim).filter(|line| !line.is_empty());
+    let is_complaint = |line: &&str| {
+        let lower = line.to_ascii_lowercase();
+        lower.contains("warning") || SIGNS.iter().any(|sign| lower.contains(sign))
+    };
+    let lines: Vec<&str> = lines.skip_while(|line| !is_complaint(line)).collect();
+    if lines.is_empty() {
+        return NO_REASON.into();
+    }
+    lines[..lines.len().min(MOST)].join("\n")
 }
 
 #[cfg(all(test, unix))]
@@ -229,6 +279,23 @@ mod tests {
         let own = plays(&dir, "exit 0");
         let err = format!("{:#}", own.run("* x", LIMIT).unwrap_err());
         assert!(err.contains("gave no result"), "{err}");
+    }
+
+    #[test]
+    fn a_raw_run_gives_every_result_and_the_words_of_ngspice() {
+        let dir = dir("raw");
+        let netlist = RawNetlist::read("V1 a 0 1\n.op").unwrap();
+        let script =
+            format!("echo 'Warning: strange'; {ONE_POINT}; cat \"$4\" > x; cat x >> \"$4\"; rm x");
+        let run = plays(&dir, &script).run_raw(&netlist, LIMIT).unwrap();
+        assert_eq!(run.plots.len(), 2);
+        assert_eq!(run.messages, ["Warning: strange"]);
+        let own = plays(
+            &dir,
+            "echo hello; echo 'Error on line 2'; echo 'q1 a b'; exit 1",
+        );
+        let err = own.run_raw(&netlist, LIMIT).unwrap_err().to_string();
+        assert!(err.ends_with("circuit: Error on line 2\nq1 a b"), "{err}");
     }
 
     #[test]

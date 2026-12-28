@@ -32,6 +32,7 @@ pub const NET_CLASS_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputForm
 pub const NET_DUMP_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 pub const TESTS_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 pub const SCRIPT_LIST_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
+pub const SPICE_FORMATS: &[OutputFormat] = &[OutputFormat::Json, OutputFormat::Png];
 pub const SCRIPT_API_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 
 impl OutputFormat {
@@ -101,6 +102,10 @@ pub fn script_list_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputForma
 
 pub fn script_api_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
     OutputFormat::restricted(d, SCRIPT_API_FORMATS)
+}
+
+pub fn spice_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
+    OutputFormat::restricted(d, SPICE_FORMATS)
 }
 
 /// Fabrication profile of `board setup`. `show` prints the current rules.

@@ -170,6 +170,10 @@ Returns data: `free`, the places that fit, nearest first, each with `at` and `di
 
 Returns data: the gaps, the centre distance, and the neighbours, because scripts default to `format: "json"`. See [geometry.md](../geometry.md#geometry-get-distance-between).
 
+## spice_run
+
+Returns data: `analyses`, each with `analysis`, `over`, and `signals` by name, because scripts default to `format: "json"`. With `format: "png"` it returns an `Image`. A netlist that can start a program or open a file throws, with code 2. Take [`circuit`](Circuit.md) when it can describe what you need. See [spice.md](../spice.md).
+
 ## script_list
 
 Returns data: the scripts named in `pcbcraft.yaml`, each `#{ name, file, description }`, because scripts default to `format: "json"`. See [scripting.md](../scripting.md#named-scripts).

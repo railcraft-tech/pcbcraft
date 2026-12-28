@@ -271,6 +271,7 @@ mod tests {
                 names,
                 real,
                 imaginary: Vec::new(),
+                ..RawPlot::default()
             })
         }
     }

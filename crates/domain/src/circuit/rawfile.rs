@@ -17,8 +17,12 @@ pub enum RawError {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RawPlot {
+    /// `Transient Analysis`.
+    pub analysis: String,
     /// `time`, `v(n1)`, `i(vi2)`.
     pub names: Vec<String>,
+    /// `time`, `voltage`, `current`, for each name.
+    pub kinds: Vec<String>,
     /// One list for each name.
     pub real: Vec<Vec<f64>>,
     /// The same over frequency, and empty over time.
@@ -26,7 +30,32 @@ pub struct RawPlot {
 }
 
 impl RawPlot {
+    /// The first result in a file.
     pub fn parse(bytes: &[u8]) -> Result<Self, RawError> {
+        let (plot, _) = Self::first(bytes)?;
+        if plot.real.first().is_none_or(Vec::is_empty) {
+            return Err(RawError::Empty);
+        }
+        Ok(plot)
+    }
+
+    /// Every result in a file, one for each analysis. One without points, of an
+    /// analysis that failed, is left out.
+    pub fn parse_all(mut bytes: &[u8]) -> Result<Vec<Self>, RawError> {
+        let mut plots = Vec::new();
+        while !bytes.trim_ascii().is_empty() {
+            let (plot, rest) = Self::first(bytes)?;
+            plots.push(plot);
+            bytes = rest;
+        }
+        plots.retain(|plot| plot.real.first().is_some_and(|own| !own.is_empty()));
+        if plots.is_empty() {
+            return Err(RawError::Empty);
+        }
+        Ok(plots)
+    }
+
+    fn first(bytes: &[u8]) -> Result<(Self, &[u8]), RawError> {
         const MARK: &[u8] = b"\nBinary:";
         let mark = bytes.windows(MARK.len()).position(|own| own == MARK);
         let mark = mark.ok_or(RawError::Missing("Binary"))?;
@@ -46,31 +75,35 @@ impl RawPlot {
         let is_complex = field("Flags")?.contains("complex");
         let columns = count("No. Variables")?;
         let points = count("No. Points")?;
-        let mut names = header
+        let mut lines = header
             .lines()
             .skip_while(|line| !line.starts_with("Variables:"));
-        names.next().ok_or(RawError::Missing("Variables"))?;
-        let names: Vec<String> = names
-            .filter_map(|line| line.split_whitespace().nth(1))
-            .map(str::to_ascii_lowercase)
-            .collect();
+        lines.next().ok_or(RawError::Missing("Variables"))?;
+        let (names, kinds): (Vec<String>, Vec<String>) = lines
+            .filter_map(|line| {
+                let mut words = line.split_whitespace().skip(1);
+                let name = words.next()?.to_ascii_lowercase();
+                Some((name, words.next().unwrap_or_default().to_string()))
+            })
+            .unzip();
         if names.len() != columns {
             return Err(RawError::Missing("Variables"));
         }
-        if points == 0 || columns == 0 {
+        if columns == 0 {
             return Err(RawError::Empty);
         }
         let numbers = if is_complex { 2 } else { 1 };
         let row = columns * numbers * 8;
-        if row.checked_mul(points).is_none_or(|size| data.len() < size) {
-            return Err(RawError::Short);
-        }
+        let size = row.checked_mul(points).ok_or(RawError::Short)?;
+        let own = data.get(..size).ok_or(RawError::Short)?;
         let mut plot = Self {
+            analysis: field("Plotname").unwrap_or_default().to_string(),
             names,
+            kinds,
             real: vec![Vec::with_capacity(points); columns],
             imaginary: vec![Vec::new(); if is_complex { columns } else { 0 }],
         };
-        for row in data.chunks_exact(row).take(points) {
+        for row in own.chunks_exact(row) {
             for (index, bytes) in row.chunks_exact(8).enumerate() {
                 let value = f64::from_le_bytes(bytes.try_into().expect("eight bytes"));
                 if !value.is_finite() {
@@ -83,7 +116,7 @@ impl RawPlot {
                 }
             }
         }
-        Ok(plot)
+        Ok((plot, &data[size..]))
     }
 
     pub fn column(&self, name: &str) -> Option<usize> {
@@ -127,6 +160,20 @@ mod tests {
         ));
         let plot = plot.unwrap();
         assert_eq!((plot.real[1][0], plot.imaginary[1][0]), (3.0, 4.0));
+    }
+
+    #[test]
+    fn reads_one_result_after_another() {
+        let sweep = file("complex", 1, &["frequency", "v(a)"], &[1e3, 0.0, 3.0, 4.0]);
+        let failed = file("real", 0, &["time", "v(a)"], &[]);
+        let point = file("real", 1, &["v(a)"], &[5.0]);
+        let plots = RawPlot::parse_all(&[&*sweep, &*failed, &*point].concat()).unwrap();
+        let sizes: Vec<_> = plots.iter().map(|plot| plot.names.len()).collect();
+        assert_eq!(sizes, [2, 1]);
+        assert_eq!((&*plots[1].analysis, &*plots[1].kinds[0]), ("x", "voltage"));
+        assert_eq!(plots[1].real, [[5.0]]);
+        assert_eq!(RawPlot::parse_all(&failed), Err(RawError::Empty));
+        assert_eq!(RawPlot::parse_all(b""), Err(RawError::Empty));
     }
 
     #[test]

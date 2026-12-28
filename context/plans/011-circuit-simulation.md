@@ -17,9 +17,9 @@ So a whole board is out of reach, and a piece of 5 to 15 parts is not. Somebody 
 
 ## Decisions
 
-- **Scripts only, no MCP tool.** The work is iterative: change a value, look again. A finished check becomes a test of the type `Simulation`.
+- **Scripts first.** The work is iterative: change a value, look again. A finished check becomes a test of the type `Simulation`. Since [phase 5](#a-netlist-written-by-hand) there is one tool beside them, for what a script cannot describe.
 - **pcbcraft writes the netlist itself.** The nets and values come from the open schematic. Nothing that a person or a file wrote gets into the netlist: nets are `n1`, `n2`, parts `r1`, `c2`, and values are numbers. So there is nothing to smuggle a command in with.
-- **No text of a netlist from outside, and no models of manufacturers.** Many are encrypted or must not be passed on, and any of them may contain commands.
+- **No text of a netlist from outside, and no models of manufacturers, in a `Circuit`.** Many are encrypted or must not be passed on, and any of them may contain commands.
 - **pcbcraft measures, not ngspice.** ngspice returns the curves, and pcbcraft finds the peak, the crossing, and the energy. `.meas` hides its failures.
 - **An answer never comes without what it leaves out.** Each run notes once what the circuit does not know: capacitors without ESR or with the value as written, inductors without winding resistance, other parts on the same nets. This is the main danger of simulation: a number with four digits from a guess.
 - **ngspice is optional.** pcbcraft calls the program, `NGSPICE` overrides which. Without it only these functions fail, and say what to install.
@@ -75,12 +75,32 @@ A message of ngspice about `n3` is shown with the name of the net.
 | 4a. Pictures | `t.chart(signals)`, `chart(lines)`, and `picture=1` in the ready scripts | Done |
 | 4b. MOSFETs | `c.mosfet`: a switch that turns on slowly, a transistor against reverse polarity. The square law from the threshold and R<sub>DS(on)</sub>, a body diode, and two constant capacitances | Done |
 | 4c. A test type | `Simulation`, which fails when a voltage or a current leaves its limits | Done |
+| 5. A netlist written by hand | `spice_run`, the check in front of it, and the skill `pcbcraft-spice` | Done |
 
 Phase 4 was to wait until the ready scripts have helped with a real board. The user decided on 2026-12-28 to go on, so each part can be dropped without the others.
+
+## A netlist written by hand
+
+The user asked for an emergency exit on 2026-12-28: a raw mode for what a `Circuit` cannot describe, with a check that blocks the call when a shell is used in it.
+
+What starts a program in ngspice 47 with `-n -b`, each of them tried:
+
+- `shell` in a `.control` block, in any case, and also after `.end`
+- a first line `*ng_script`, which turns the file into commands
+- a comment that begins with `*#`, as in `*#shell ls`
+- an included file or library with any of these
+- the code model `d_process`
+
+- **A list of what is allowed, not of what is forbidden.** Nobody knows all the ways, and a new version can bring another one.
+- **ngspice gets a text that pcbcraft wrote from the lines that passed.** So comments do not reach it.
+- **Nothing is mended.** A line that is refused stops the call and is named, with what to do instead. Only lines that print a report are left out, and the answer lists them.
+- **The skill and the description of the tool put it last.** It knows nothing of the schematic and cannot say what it leaves out.
+- **The check is the only wall.** A sandbox around ngspice would be a second one. It differs on each system and is not there.
 
 ## Tests
 
 - **Without ngspice,** so in CI: values, netlists as text, the result file from bytes, measurements on curves that are known, circuits that cannot be calculated, and the adapter with a program that plays ngspice.
+- **Netlists that start a program,** with ngspice: each is given to ngspice as it is, which shows that it works, and then to `spice run`, which must not start it.
 - **With ngspice,** `make test-spice`: circuits with a known solution. The charge of an RC, the overshoot of an RLC, the peak impedance of a filter, the energy that a resistor takes while a capacitor charges, the hold time of a capacitor under constant power.
 
 ## Found on the way

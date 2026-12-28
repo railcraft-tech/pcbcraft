@@ -65,6 +65,38 @@ pub struct Crossing {
     pub is_rising: bool,
 }
 
+impl Summary {
+    /// Of a curve with a point or more. Between two of them it is a straight line.
+    pub fn of(points: &[(f64, f64)]) -> Self {
+        let (mut max, mut min) = (points[0], points[0]);
+        for point in points {
+            if point.1 > max.1 {
+                max = *point;
+            }
+            if point.1 < min.1 {
+                min = *point;
+            }
+        }
+        let over = |area: fn(f64, f64) -> f64| -> f64 {
+            let steps = points.windows(2);
+            steps
+                .map(|own| (own[1].0 - own[0].0) * area(own[0].1, own[1].1))
+                .sum()
+        };
+        let time = points[points.len() - 1].0 - points[0].0;
+        Self {
+            max: max.1,
+            max_at: max.0,
+            min: min.1,
+            min_at: min.0,
+            mean: over(|a, b| (a + b) / 2.0) / time,
+            rms: (over(|a, b| (a * a + a * b + b * b) / 3.0) / time).sqrt(),
+            first: points[0].1,
+            last: points[points.len() - 1].1,
+        }
+    }
+}
+
 impl Transient {
     /// `time` is what was asked for. A result that ends before it is none.
     pub fn new(circuit: Circuit, mut plot: RawPlot, time: f64) -> Fallible<Self> {
@@ -168,32 +200,7 @@ impl Transient {
 
     pub fn summary(&self, signal: &Signal, from: f64, to: f64) -> Fallible<Summary> {
         let piece = self.piece(&self.curve(signal)?, from, to)?;
-        let (mut max, mut min) = (piece[0], piece[0]);
-        for point in &piece {
-            if point.1 > max.1 {
-                max = *point;
-            }
-            if point.1 < min.1 {
-                min = *point;
-            }
-        }
-        let over = |area: fn(f64, f64) -> f64| -> f64 {
-            let steps = piece.windows(2);
-            steps
-                .map(|own| (own[1].0 - own[0].0) * area(own[0].1, own[1].1))
-                .sum()
-        };
-        let time = piece[piece.len() - 1].0 - piece[0].0;
-        Ok(Summary {
-            max: max.1,
-            max_at: max.0,
-            min: min.1,
-            min_at: min.0,
-            mean: over(|a, b| (a + b) / 2.0) / time,
-            rms: (over(|a, b| (a * a + a * b + b * b) / 3.0) / time).sqrt(),
-            first: piece[0].1,
-            last: piece[piece.len() - 1].1,
-        })
+        Ok(Summary::of(&piece))
     }
 
     pub fn at(&self, signal: &Signal, time: f64) -> Fallible<f64> {
@@ -247,30 +254,33 @@ impl Transient {
         count: usize,
     ) -> Fallible<Vec<(f64, f64)>> {
         let all = self.piece(&self.curve(signal)?, from, to)?;
-        if all.len() <= count {
-            return Ok(all);
-        }
-        let stretches = (count / 2).max(1);
-        let mut points = Vec::new();
-        for stretch in 0..stretches {
-            let part = &all[stretch * all.len() / stretches..(stretch + 1) * all.len() / stretches];
-            let highest = part.iter().max_by(|a, b| a.1.total_cmp(&b.1));
-            let lowest = part.iter().min_by(|a, b| a.1.total_cmp(&b.1));
-            let (Some(one), Some(other)) = (highest, lowest) else {
-                continue;
-            };
-            let (first, second) = if one.0 <= other.0 {
-                (one, other)
-            } else {
-                (other, one)
-            };
-            points.push(*first);
-            if second.0 > first.0 {
-                points.push(*second);
-            }
-        }
-        Ok(points)
+        let values: Vec<f64> = all.iter().map(|point| point.1).collect();
+        let kept = with_peaks(&values, count);
+        Ok(kept.into_iter().map(|index| all[index]).collect())
     }
+}
+
+/// The places of at most about `count` values. The highest and the lowest of
+/// each stretch are among them, so no peak gets lost.
+pub fn with_peaks(values: &[f64], count: usize) -> Vec<usize> {
+    if values.len() <= count {
+        return (0..values.len()).collect();
+    }
+    let stretches = (count / 2).max(1);
+    let mut kept = Vec::new();
+    for stretch in 0..stretches {
+        let part = stretch * values.len() / stretches..(stretch + 1) * values.len() / stretches;
+        let by_value = |a: &usize, b: &usize| values[*a].total_cmp(&values[*b]);
+        let highest = part.clone().max_by(by_value);
+        let (Some(one), Some(other)) = (highest, part.min_by(by_value)) else {
+            continue;
+        };
+        kept.push(one.min(other));
+        if one != other {
+            kept.push(one.max(other));
+        }
+    }
+    kept
 }
 
 #[cfg(test)]
@@ -295,7 +305,7 @@ mod tests {
                 vec![0.0, -5.0, 0.0, 5.0],
                 vec![0.0, 5.0, 0.0, -5.0],
             ],
-            imaginary: Vec::new(),
+            ..RawPlot::default()
         };
         Transient::new(own, plot, 3.0).unwrap()
     }
@@ -360,7 +370,7 @@ mod tests {
         let plot = RawPlot {
             names: ["time", "v(n1)", "i(vi1)"].map(String::from).into(),
             real: vec![vec![0.0, 1.0]; 3],
-            imaginary: Vec::new(),
+            ..RawPlot::default()
         };
         let err = Transient::new(own.clone(), plot.clone(), 2.0).unwrap_err();
         assert!(err.to_string().contains("stopped at"), "{err}");

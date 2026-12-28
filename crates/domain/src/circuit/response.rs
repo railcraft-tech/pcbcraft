@@ -75,6 +75,7 @@ mod tests {
             names: ["frequency", "v(n1)"].map(String::from).into(),
             real: vec![vec![10.0, 100.0], vec![3.0, 0.0]],
             imaginary: vec![vec![0.0, 0.0], vec![4.0, -1.0]],
+            ..RawPlot::default()
         };
         let response = Response::new(&own, &plot, "A", "GND").unwrap();
         let largest = response.largest().unwrap();

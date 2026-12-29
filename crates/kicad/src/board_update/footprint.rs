@@ -409,7 +409,12 @@ pub(super) fn with_texts_of(new: &str, old: &str, is_same: bool) -> Result<Strin
 }
 
 /// Hides or shows a field, when it is not so already.
-fn set_hidden(text: &str, field: Form, is_hidden: bool, edits: &mut Edits) -> Result<()> {
+pub(super) fn set_hidden(
+    text: &str,
+    field: Form,
+    is_hidden: bool,
+    edits: &mut Edits,
+) -> Result<()> {
     if hidden(&parse_sexp(field.text(text))?) == is_hidden {
         return Ok(());
     }

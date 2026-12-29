@@ -6,6 +6,7 @@ mod netlist;
 mod placed;
 #[cfg(test)]
 mod tests;
+mod texts;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ use crate::schematic_edit::write;
 use crate::scratch::ScratchDir;
 use footprint::{on_board, with_texts_of, InPlace, Placing};
 use placed::{pad_numbers, place_of, placed_board};
+use texts::with_texts_of_most;
 
 /// The file of each page by its name, `/power/`. A sheet names the files below it
 /// from its own folder, so what the netlist says of a file is not enough.
@@ -97,12 +99,12 @@ impl BoardUpdater for KiCad {
         let parts = board_sexp(text)?;
         let mut all = BTreeMap::new();
         for (id, own) in found {
-            let own = match own {
-                Ok(own) => FoundFootprint::Library(definition(own)?),
-                Err(why) => match copy_from(text, &parts, id)? {
-                    Some(own) => FoundFootprint::Board(definition(own)?),
-                    None => FoundFootprint::Missing(why),
-                },
+            let copies = copies_of(text, &parts, id)?;
+            let known = |own: &str| definition(with_texts_of_most(own, &copies)?);
+            let own = match (own, copies.first()) {
+                (Ok(own), _) => FoundFootprint::Library(known(&own)?),
+                (Err(_), Some(own)) => FoundFootprint::Board(known(&without_fields(own)?)?),
+                (Err(why), None) => FoundFootprint::Missing(why),
             };
             all.insert(id.to_string(), own);
         }
@@ -215,28 +217,21 @@ fn definition(text: String) -> Result<Definition> {
     Ok(Definition { text, pads })
 }
 
-/// A part of the board with this footprint, as it would be in a library.
-fn copy_from(text: &str, board: &crate::net::SExpr, id: &str) -> Result<Option<String>> {
-    let parts = children(board).iter();
-    let mut parts = parts.filter(|item| crate::net::head(item) == Some("footprint"));
-    let Some(part) = parts.find(|item| crate::net::atom_at(item, 1) == Some(id)) else {
-        return Ok(None);
-    };
-    let Some(form) = crate::sexp_util::item_id(part) else {
-        return Ok(None);
-    };
+/// The parts of the board with this footprint, as they would be in a library.
+fn copies_of(text: &str, board: &crate::net::SExpr, id: &str) -> Result<Vec<String>> {
+    let parts = children(board).iter().filter(|item| {
+        crate::net::head(item) == Some("footprint") && crate::net::atom_at(item, 1) == Some(id)
+    });
     let items = items_by_id(text)?;
-    let Some(form) = items.get(form) else {
-        return Ok(None);
-    };
+    let forms = parts.filter_map(|part| items.get(crate::sexp_util::item_id(part)?));
     let home = Placement {
         at: Point::new(0.0, 0.0),
         rotation: 0.0,
         back: false,
     };
     // One that only KiCad can turn is no source.
-    let moved = moved(text, form.text(text), home).ok();
-    moved.map(|own| without_fields(&own)).transpose()
+    let copies = forms.filter_map(|form| moved(text, form.text(text), home).ok());
+    Ok(copies.collect())
 }
 
 /// A footprint without what the symbol of its part says.

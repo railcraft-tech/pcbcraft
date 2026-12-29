@@ -423,6 +423,63 @@ fn a_text_that_nobody_sees_stays_so_with_another_footprint() {
     assert_eq!(seen(&unseen, &library), expected(false, true));
 }
 
+/// The part of [`BOARD`] once more, at another place and with other texts.
+fn another(reference: &str, at: &str, reference_at: &str, is_hidden: bool) -> String {
+    let start = BOARD.find("\t(footprint").unwrap();
+    let end = BOARD.find("\t(segment").unwrap();
+    let hide = if is_hidden { "\n\t\t\t(hide yes)" } else { "" };
+    BOARD[start..end]
+        .replace("(at 10 20 90)", at)
+        .replace("\"R1\"", &format!("\"{reference}\""))
+        .replace("\"/r1\"", &format!("\"/{}\"", reference.to_lowercase()))
+        .replace("\"p1", &format!("\"{reference}"))
+        .replace(
+            "(at 3 3 90)\n\t\t\t(layer \"B.SilkS\")",
+            &format!("{reference_at}\n\t\t\t(layer \"B.SilkS\"){hide}"),
+        )
+}
+
+#[test]
+fn a_new_part_has_its_texts_as_most_parts_with_its_footprint() {
+    let folder = ScratchDir::new("update-texts");
+    fs::create_dir(folder.join("own.pretty")).unwrap();
+    let library = LIBRARY.replace("\"R2\"", "\"R\"");
+    fs::write(folder.join("own.pretty/R.kicad_mod"), library).unwrap();
+    let table = r#"(fp_lib_table (lib (name "own")(type "KiCad")(uri "${KIPRJMOD}/own.pretty")))"#;
+    fs::write(folder.join("fp-lib-table"), table).unwrap();
+    // Where the reference of the new part is, and whether it is seen.
+    let new = |others: &[String]| {
+        let text = BOARD.replacen("\t(segment", &(others.concat() + "\t(segment"), 1);
+        let kicad = KiCad::from_env();
+        let board = folder.join("a.kicad_pcb");
+        let footprints = kicad.footprints(&board, &text, &["own:R"].into()).unwrap();
+        let parts = [wanted("R9", "own:R", ["A", ""])];
+        let placed = placed_board(&text).unwrap();
+        let update = compare(&parts, &placed, &Wishes::default());
+        let made = kicad.updated(&text, &parts, &placed, &update, &footprints);
+        let made = board_sexp(&made.unwrap().text).unwrap();
+        let part = children(&made)
+            .iter()
+            .rfind(|item| crate::net::head(item) == Some("footprint"));
+        let texts = children(part.unwrap()).iter();
+        let mut texts = texts.filter(|item| crate::net::atom_at(item, 1) == Some("Reference"));
+        let own = texts.next().unwrap();
+        assert_eq!(crate::net::atom_at(own, 2), Some("R9"));
+        let at = crate::sexp_util::child(own, "at").unwrap();
+        let place = [1, 2].map(|index| crate::net::atom_at(at, index).unwrap().to_string());
+        (place.join(" "), !hidden(own))
+    };
+    let is = |place: &str, is_seen| (place.to_string(), is_seen);
+    // On the front and not turned, `3 3` of the back is `3 -3`.
+    assert_eq!(new(&[]), is("3 -3", true));
+    let far = another("R2", "(at 30 20)", "(at 7 7 0)", true);
+    let near = another("R3", "(at 40 20 45)", "(at 3 2.999999 45)", true);
+    // Most hide it, and most have it at the same place, but not the same ones.
+    assert_eq!(new(&[far.clone(), near]), is("3 -3", false));
+    // One of two is not most.
+    assert_eq!(new(&[far]), is("0 -2", true));
+}
+
 #[test]
 fn an_empty_field_of_the_symbol_wins_over_the_library_and_the_old_part() {
     let field = |value: &str| {

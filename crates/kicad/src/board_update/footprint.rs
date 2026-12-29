@@ -37,11 +37,14 @@ const OWN: [&str; 14] = [
 /// The marks that follow the schematic. The others say what the footprint is.
 const MARKS: [&str; 3] = ["exclude_from_pos_files", "exclude_from_bom", "dnp"];
 
+/// The mark of a part that no symbol belongs to.
+pub(super) const BOARD_ONLY: &str = "board_only";
+
 /// How KiCad sorts the words of `attr`.
 const ATTRIBUTES: [&str; 8] = [
     "smd",
     "through_hole",
-    "board_only",
+    BOARD_ONLY,
     "exclude_from_pos_files",
     "exclude_from_bom",
     "allow_missing_courtyard",
@@ -56,6 +59,8 @@ pub(super) struct Placing<'a> {
     /// KiCad 11 writes a transformation in place of a position.
     pub is_transform: bool,
     pub is_locked: bool,
+    /// It keeps the mark that no symbol belongs to it.
+    pub is_board_only: bool,
 }
 
 /// A definition from a library as the part of the schematic, on the front and
@@ -125,9 +130,10 @@ pub(super) fn on_board(definition: &str, part: &WantedPart, placing: &Placing) -
         .map(|(name, value)| field(name, value, 0.0, false));
     let mut own: String = new.collect();
     own.push_str(&origin(part));
+    let mark = placing.is_board_only.then_some(BOARD_ONLY);
     match attributes {
-        Some(form) => set_marks(text, form, part, &mut edits),
-        None => own.push_str(&attributes_of(&[], part.marks)),
+        Some(form) => set_marks(text, form, mark, part, &mut edits),
+        None => own.push_str(&attributes_of(mark.as_slice(), part.marks)),
     }
     edits.insert(last.unwrap_or(layer).end, own);
     Ok(laid(&edits.made_in(text)))
@@ -142,13 +148,15 @@ fn laid(text: &str) -> String {
     }
 }
 
-/// Which symbol a part is from.
+/// Which symbol a part is from. One without a symbol says nothing.
 fn origin(part: &WantedPart) -> String {
     let mut text = String::new();
     if let Some(filters) = &part.filters {
         text.push_str(&format!("(property {FILTERS} {})", quoted(filters)));
     }
-    let path = part.paths.first().map_or("", String::as_str);
+    let Some(path) = part.paths.first() else {
+        return text;
+    };
     text.push_str(&format!(
         "(path {})(sheetname {})(sheetfile {})",
         quoted(path),
@@ -238,7 +246,7 @@ impl InPlace<'_> {
         }
         if marks {
             match form.child(text, "attr") {
-                Some(attributes) => set_marks(text, attributes, wanted, edits),
+                Some(attributes) => set_marks(text, attributes, None, wanted, edits),
                 None => new.push_str(&attributes_of(&[], wanted.marks)),
             }
         }
@@ -331,9 +339,12 @@ fn set_pad(text: &str, pad: Form, net: Option<&PadNet>, edits: &mut Edits) {
     edits.insert(end, words.collect::<String>());
 }
 
-fn set_marks(text: &str, form: Form, part: &WantedPart, edits: &mut Edits) {
+/// `more` is a word that the footprint gets besides its own ones.
+fn set_marks(text: &str, form: Form, more: Option<&str>, part: &WantedPart, edits: &mut Edits) {
     let words = form.text(text).trim_matches(['(', ')']);
-    let words: Vec<&str> = words.split_whitespace().skip(1).collect();
+    let words = words.split_whitespace().skip(1);
+    let mut words: Vec<&str> = words.filter(|word| Some(*word) != more).collect();
+    words.extend(more);
     let own = Marks {
         is_not_in_positions: words.contains(&"exclude_from_pos_files"),
         ..Marks::default()

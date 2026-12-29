@@ -362,6 +362,7 @@ impl Editor<'_> {
             at: [x, y],
             is_transform: self.is_transform,
             is_locked: old.is_locked,
+            is_board_only: old.is_board_only && wanted.placed_id.is_some(),
         };
         let wanted = &WantedPart {
             marks: wanted.marks_on(old.marks),
@@ -449,6 +450,7 @@ impl Editor<'_> {
             at,
             is_transform: self.is_transform,
             is_locked: false,
+            is_board_only: false,
         };
         on_board(self.definition(part)?, part, &placing)
             .with_context(|| format!("make the footprint of {}", part.reference))

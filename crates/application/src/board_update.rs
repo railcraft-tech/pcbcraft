@@ -6,8 +6,8 @@ use std::path::Path;
 
 use anyhow::{bail, ensure, Result};
 use pcbcraft_domain::board_update::{
-    compare, Aspect, BoardUpdate, Copper, Difference, PartUpdate, PlacedBoard, Problem, WantedPart,
-    Wishes,
+    compare, parts_without_symbol, Aspect, BoardUpdate, Copper, Difference, PartUpdate,
+    PlacedBoard, Problem, WantedPart, Wishes,
 };
 use pcbcraft_domain::validate::Violation;
 use serde_json::{json, Value};
@@ -235,8 +235,11 @@ impl Plan {
     fn of(desk: &Desk, wishes: &Wishes) -> Result<Self> {
         let text = desk.files.text(desk.board)?;
         let placed = desk.files.placed(&text)?;
-        let wanted = desk.files.wanted(desk.schematic)?;
-        let update = compare(&wanted, &placed, wishes);
+        let mut wanted = desk.files.wanted(desk.schematic)?;
+        let (own, problems) = parts_without_symbol(&wanted, &placed, wishes);
+        wanted.extend(own);
+        let mut update = compare(&wanted, &placed, wishes);
+        update.problems.extend(problems);
         let exchanged = update.parts.iter().filter(|part| part.is_exchanged);
         let new = update.add.iter().copied();
         let ids: BTreeSet<&str> = new
@@ -287,7 +290,20 @@ impl Plan {
                      use delete_extra"
                 )),
                 Problem::NotThere => found.push(format!(
-                    "{reference}: the board and the schematic have no such part to refresh"
+                    "{reference}: the board and the schematic have no such part to refresh. For \
+                     one that is only on the board use footprint"
+                )),
+                Problem::NotOnBoard => {
+                    found.push(format!("{reference}: the board has no such part"));
+                }
+                Problem::HasSymbol => found.push(format!(
+                    "{reference} has a symbol, so its footprint is changed in the schematic. The \
+                     board takes it from there"
+                )),
+                Problem::Several(ids) => found.push(format!(
+                    "{reference}: the board has several parts with this reference. Name the one \
+                     that is meant by its id: {}",
+                    ids.join(", ")
                 )),
             }
         }
@@ -316,11 +332,12 @@ impl Plan {
                     "the board has the part of the symbol {reference} more than once. Delete the \
                      ones that are too many, because only one of them follows the schematic"
                 )),
-                Problem::SameReference | Problem::NotThere => {}
+                _ => {}
             }
         }
         let without_pad = self.pins_without_pad().into_iter();
         notes.extend(without_pad.map(|part| part.note));
+        notes.extend(self.pads_without_net());
         for net in self.update.nets.iter().filter(|net| !net.others.is_empty()) {
             notes.push(format!(
                 "the pads of {} are on {} and {} now. Its copper goes to {}, so it has to be cut",
@@ -385,6 +402,29 @@ impl Plan {
             }
         }
         found
+    }
+
+    /// New pads of parts that no symbol gives a net.
+    fn pads_without_net(&self) -> impl Iterator<Item = String> + '_ {
+        let parts = self.wanted.iter().filter(|part| part.placed_id.is_some());
+        parts.filter_map(|part| {
+            let own = self.footprints.get(&part.footprint)?.definition()?;
+            let has_net =
+                |pad: &&String| part.pads.get(*pad).is_some_and(|own| !own.net.is_empty());
+            let pads: Vec<&str> = own
+                .pads
+                .iter()
+                .filter(|pad| !has_net(pad))
+                .map(String::as_str)
+                .collect();
+            (!pads.is_empty()).then(|| {
+                format!(
+                    "{}: pad {} has no net. Only a symbol in the schematic can give it one",
+                    part.reference,
+                    pads.join(", ")
+                )
+            })
+        })
     }
 
     fn json(&self, made: Option<&UpdatedBoard>) -> Value {
@@ -620,6 +660,7 @@ mod tests {
 
         fn placed(&self, text: &str) -> Result<PlacedBoard> {
             let part = |reference: &str| PlacedPart {
+                id: reference.into(),
                 path: Some(format!("/{reference}")),
                 reference: reference.into(),
                 footprint: "own:R".into(),
@@ -1031,6 +1072,29 @@ mod tests {
         assert_eq!(project.has(), "R1");
         (project.finds, project.finds_from) = (Some("missing_footprint"), "R2");
         assert!(problem(&project.update(|_| {}).unwrap()).contains("see parity"));
+    }
+
+    #[test]
+    fn a_part_that_is_only_on_the_board_gets_the_footprint_that_is_asked_for() {
+        let project = Project::new("R1 H1", &["R1"]);
+        let named = |name: &str| {
+            let footprints = [(name.to_string(), "own:Hole".to_string())].into();
+            project
+                .update(|it| it.wishes.footprints = footprints)
+                .unwrap()
+        };
+        let answer = named("H1");
+        assert_eq!(answer["saved"], true, "{answer}");
+        assert_eq!(answer["summary"]["footprints"], 1);
+        let change = json!({"what": "footprint", "from": "own:R", "to": "own:Hole"});
+        assert_eq!(
+            answer["change"],
+            json!([{"ref": "H1", "newFootprint": true, "changes": [change]}])
+        );
+        let note = "H1: pad 1 has no net. Only a symbol in the schematic can give it one";
+        assert_eq!(answer["notes"], json!([note]));
+        assert!(problem(&named("R1")).contains("changed in the schematic"));
+        assert!(problem(&named("H2")).contains("no such part"));
     }
 
     #[test]

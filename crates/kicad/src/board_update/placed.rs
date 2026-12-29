@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use anyhow::{ensure, Result};
 use pcbcraft_domain::board_update::{Copper, Marks, PadNet, PlacedBoard, PlacedPart};
 
+use super::footprint::BOARD_ONLY;
 use crate::board_text::board_sexp;
 use crate::closed_board::COPPER;
 use crate::geometry::holds;
@@ -68,7 +69,7 @@ fn placed_part(item: &SExpr) -> PlacedPart {
             Some("attr") => {
                 let words = (1..).map_while(|index| atom_at(own, index));
                 let words: Vec<&str> = words.collect();
-                part.is_board_only = words.contains(&"board_only");
+                part.is_board_only = words.contains(&BOARD_ONLY);
                 part.marks = Marks {
                     is_unfitted: words.contains(&"dnp"),
                     is_not_in_bom: words.contains(&"exclude_from_bom"),

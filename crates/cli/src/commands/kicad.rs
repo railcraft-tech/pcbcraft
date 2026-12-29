@@ -2,6 +2,7 @@
 //! running KiCad that has it open or in its file, and into the sheets of the
 //! schematic.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -176,6 +177,12 @@ pub struct UpdatePcbArgs {
     #[arg(long, value_delimiter = ',', value_name = "REF")]
     #[serde(default)]
     refresh: Vec<String>,
+    /// Another footprint for a part that is only on the board, such as a hole
+    /// without a symbol. The part is named by its reference or id. Can be given
+    /// more than once.
+    #[arg(long, value_name = "REF=LIBRARY:NAME")]
+    #[serde(default)]
+    footprint: Vec<String>,
     /// When KiCad's DRC finds new errors: leave the board as it was, or keep the
     /// update beside it until `resolve` [default: kicad.on_errors in
     /// pcbcraft.yaml, or take_back].
@@ -278,6 +285,19 @@ pub fn schematic_apply(cwd: &Path, args: &SchematicApplyArgs) -> Outcome {
     })())
 }
 
+/// The footprint for each part, from `H3=Library:Name`.
+fn footprints(pairs: &[String]) -> Result<BTreeMap<String, String>> {
+    let pairs = pairs.iter().map(|pair| {
+        let parts = pair.split_once('=');
+        let parts = parts.filter(|(part, id)| !part.is_empty() && id.contains(':'));
+        let (part, id) = parts.with_context(|| {
+            format!("'{pair}' is no part with a footprint, such as H3=Library:Name")
+        })?;
+        Ok((part.to_string(), id.to_string()))
+    });
+    pairs.collect()
+}
+
 /// `kicad update-pcb`: the board follows the schematic, in its file.
 pub fn update_pcb(cwd: &Path, args: &UpdatePcbArgs) -> Outcome {
     Outcome::from_result((|| {
@@ -300,6 +320,7 @@ pub fn update_pcb(cwd: &Path, args: &UpdatePcbArgs) -> Outcome {
                 delete_extra: args.delete_extra,
                 delete_copper: args.delete_copper,
                 refresh: args.refresh.iter().cloned().collect(),
+                footprints: footprints(&args.footprint)?,
             },
             apply: args.apply,
             on_errors: on_errors(cwd, args.on_errors)?,
@@ -458,4 +479,20 @@ where
 {
     PossibleValuesParser::new(names)
         .map(|name| serde_json::from_value(name.into()).expect("a listed name"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_footprint_is_given_as_part_and_name() {
+        let read = |pair: &str| footprints(&[pair.to_string()]);
+        let one = read("H3=Hole:M3").unwrap();
+        assert_eq!(one["H3"], "Hole:M3");
+        for wrong in ["H3", "H3=M3", "=Hole:M3"] {
+            let refused = read(wrong).unwrap_err().to_string();
+            assert!(refused.contains("H3=Library:Name"), "{refused}");
+        }
+    }
 }

@@ -1,6 +1,6 @@
 use std::fs;
 
-use pcbcraft_domain::board_update::{compare, Wishes};
+use pcbcraft_domain::board_update::{compare, parts_without_symbol, PlacedPart, Wishes};
 
 use super::*;
 use crate::geometry::hidden;
@@ -226,6 +226,42 @@ fn another_footprint_takes_the_place_of_the_old_one() {
         made.text
     );
     assert!(made.text.contains("(at -1.5 0 90)"), "{}", made.text);
+}
+
+#[test]
+fn a_hole_without_a_symbol_gets_another_footprint_in_its_place() {
+    let board = BOARD
+        .replacen(
+            "\t\t(path \"/r1\")\n\t\t(sheetname \"/\")\n\t\t(sheetfile \"a.kicad_sch\")\n",
+            "",
+            1,
+        )
+        .replacen("(attr smd)", "(attr board_only exclude_from_pos_files)", 1);
+    let placed = placed_board(&board).unwrap();
+    let wishes = Wishes {
+        footprints: [("R1".to_string(), "own:R2".to_string())].into(),
+        ..Wishes::default()
+    };
+    let (parts, problems) = parts_without_symbol(&[], &placed, &wishes);
+    assert!(problems.is_empty(), "{problems:?}");
+    let update = compare(&parts, &placed, &wishes);
+    let made = KiCad::from_env().updated(&board, &parts, &placed, &update, &library());
+    let made = made.unwrap().text;
+    let after = placed_board(&made).unwrap();
+    let (before, after) = (&placed.parts[0], &after.parts[0]);
+    assert_eq!(after.footprint, "own:R2");
+    let kept = |part: &PlacedPart| PlacedPart {
+        footprint: String::new(),
+        ..part.clone()
+    };
+    assert_eq!(kept(after), kept(before));
+    assert!(made.contains("(attr smd board_only exclude_from_pos_files)"));
+    let board = parse_board(&made).unwrap();
+    let own = &board.footprints[0];
+    assert!(
+        own.back && own.rotation == 90.0 && own.at == Point::new(10.0, 20.0),
+        "{own:?}"
+    );
 }
 
 /// Most libraries of KiCad have none, and so had what is made from them. Without

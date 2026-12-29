@@ -51,3 +51,15 @@ JLCPCB and PCBWay are built in. `custom` reads a JSON file with the same fields.
 The command writes `.kicad_pro`, `.kicad_dru`, and the solder-mask lines in the board's `(setup …)`. It is the only pcbcraft command that edits those files. After writing, it copies the three files and asks `kicad-cli pcb drc` to load the copy. Ordinary DRC violations are not a failure. If the board does not load, or KiCad ignores the project rules or the custom rules, the three files are restored from the command's own backup and the command exits with code 1. Reload the board in KiCad afterwards. An open KiCad will overwrite the files when it saves.
 
 A second run that finds the floors already in place changes nothing.
+
+## Rules that are too loose
+
+`pcbcraft export gerbers` compares the rules of the project with the fabricator, and names those that are lower:
+
+```text
+Board Setup allows less than any fabricator pcbcraft knows (jlcpcb, pcbway), so DRC can pass a board that they refuse: min_hole_to_hole 0.0 mm, needs 0.2 mm; min_hole_clearance 0.1 mm, needs 0.15 mm. `pcbcraft board setup jlcpcb` or `pcbcraft board setup pcbway` raises the rules, then run DRC again
+```
+
+The fabricator is the one whose rules `board setup` wrote. In a project where it never ran, pcbcraft does not guess one: a rule is named only when it is lower than that of every built-in profile. After `board setup custom` nothing is compared, because the numbers of that profile are in your file and not in the project.
+
+`min_clearance` counts only when a net class is that low too. A rule in `.kicad_dru` that you wrote yourself can cover what is named here; pcbcraft does not look at it.

@@ -10,6 +10,7 @@ use pcbcraft_domain::geometry::{
     board_window, parse_millimetres, render_frame, square_around, symbol_face, Face,
     KICAD_WHOLE_BOARD_MARGIN,
 };
+use pcbcraft_kicad::board_setup::{loose_rules, LooseRules};
 use pcbcraft_kicad::dxf::parse_outline;
 use pcbcraft_kicad::excellon;
 use pcbcraft_kicad::gerbers::zip_bytes;
@@ -204,7 +205,40 @@ fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let bytes = zip_bytes(&dir)?;
     let name = format!("{}-gerbers.zip", project.stem());
     let target = Target::of(cwd, args.output.as_deref(), &name);
-    Ok(Outcome::file(name, MediaType::Zip, bytes, target).about([saved]))
+    let file = Outcome::file(name, MediaType::Zip, bytes, target);
+    Ok(file.after(&rules_note(board)).about([saved]))
+}
+
+/// The last moment to hear that DRC was silent about what cannot be made.
+/// A board without a project has no rules to compare.
+fn rules_note(board: &Path) -> String {
+    if !board.with_extension("kicad_pro").is_file() {
+        return String::new();
+    }
+    match loose_rules(board) {
+        Ok(LooseRules { rules, .. }) if rules.is_empty() => String::new(),
+        Ok(loose) => loose_note(&loose),
+        Err(err) => {
+            format!("the rules of the project were not compared with a fabricator: {err:#}\n")
+        }
+    }
+}
+
+fn loose_note(loose: &LooseRules) -> String {
+    let rules: Vec<String> = loose
+        .rules
+        .iter()
+        .map(|rule| format!("{} {} mm, needs {} mm", rule.label, rule.from, rule.to))
+        .collect();
+    let whom = match loose.fabricators.as_slice() {
+        [one] => format!("than {one} makes"),
+        all => format!("than any fabricator pcbcraft knows ({})", all.join(", ")),
+    };
+    format!(
+        "Board Setup allows less {whom}, so DRC can pass a board that they refuse: {}. `pcbcraft board setup {}` raises the rules, then run DRC again\n",
+        rules.join("; "),
+        loose.fabricators.join("` or `pcbcraft board setup ")
+    )
 }
 
 fn drawing_result(cwd: &Path, args: &DrawingArgs) -> Result<Outcome> {

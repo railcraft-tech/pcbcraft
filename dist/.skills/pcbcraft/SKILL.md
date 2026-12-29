@@ -74,7 +74,7 @@ The command checks the written files with `kicad-cli`. If the board or the rules
 - `pcbcraft export bom <project.kicad_pro>` writes a JLCPCB BOM.
 - `pcbcraft export pos <project.kicad_pro>` writes the raw KiCad position CSV.
 - `pcbcraft export cpl <project.kicad_pro> --local corrections.yaml` writes the five-column JLCPCB CPL. A second run on an already corrected file mirrors the bottom again. Pass a fresh KiCad position file, not the previous CPL.
-- `pcbcraft export gerbers <project.kicad_pro> -o board.zip`
+- `pcbcraft export gerbers <project.kicad_pro> -o board.zip`. A note names rules of the project that are looser than the fabricator's: DRC was silent about those. Run `board setup` for the fabricator the user orders from, then DRC again, before the files go out.
 - `pcbcraft export drawing <project.kicad_pro>` puts front above back on one A4 page. `--side front` or `--side back` selects one face. `--full` asks for color.
 - `pcbcraft export 2d <project.kicad_pro>` writes a square PNG of the orthographic 3D view. `--side front` or `--side back` selects the face and defaults to `front`. `--symbol J1` frames that footprint and picks the face from its geometry. `--around-space` defaults to 5 mm.
 

@@ -5,6 +5,7 @@
 //! before the new files are kept.
 
 pub(crate) mod json_edit;
+mod loose;
 mod probe;
 mod profile;
 mod sexp_edit;
@@ -21,6 +22,7 @@ use crate::sexp_util::{child, layer_thickness};
 use json_edit::{
     end_of_value, find_value, object_fields, object_number_token, object_string, skip_ws,
 };
+pub use loose::{loose_rules, LooseRules};
 use probe::{probe, Backup, Edited};
 use profile::{edit_board, edit_project, edit_rules};
 use sexp_edit::{sexp_number, split_forms, Piece};

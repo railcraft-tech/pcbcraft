@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
-use super::json_edit::set_number;
+use super::json_edit::{bump, set_number};
 use super::profile::NPTH_PAD;
 use crate::scratch::scratch;
 
@@ -47,15 +47,24 @@ fn probe_with(edited: &Edited<'_>, kicad_bin: &Path, condition: &str) -> Result<
         "probe",
         &mut changes,
     )?;
+    bump(
+        &mut pro_text,
+        &["board", "design_settings", "rule_severities"],
+        "drill_out_of_range",
+        "error",
+        &mut changes,
+    )?;
     fs::write(&pro, pro_text)?;
 
     let mut dru_text = edited.dru.to_string();
     if !dru_text.ends_with('\n') {
         dru_text.push('\n');
     }
+    // KiCad stops after 199 violations of one kind, so the two rules must not
+    // be of one kind: the unconditional one uses that up on a real board.
     // KiCad 11 no longer takes the bare word `false`.
     dru_text.push_str(&format!(
-        "(rule \"{CANARY}\"\n  (constraint assertion \"1 == 0\")\n)\n\
+        "(rule \"{CANARY}\"\n  (constraint hole_size (min 900mm))\n)\n\
          (rule \"{CONDITION_CANARY}\"\n  (constraint assertion \"1 == 0\")\n  (condition \"{condition}\")\n)\n"
     ));
     fs::write(&dru, dru_text)?;
@@ -90,10 +99,10 @@ fn probe_with(edited: &Edited<'_>, kicad_bin: &Path, condition: &str) -> Result<
     let text = fs::read_to_string(&report).unwrap_or_default();
     let track_seen = text.contains("20,0000") || text.contains("20.0000");
     if !text.contains(CANARY) || !track_seen {
-        bail!("kicad-cli did not apply the project rules or the custom rules\n{stderr}{text}");
+        bail!("kicad-cli did not apply the project rules or the custom rules\n{stderr}");
     }
     if !text.contains(CONDITION_CANARY) {
-        bail!("kicad-cli loaded the custom rules but the condition {condition:?} matched no NPTH pad, so the profile's NPTH rules would never fire\n{stderr}{text}");
+        bail!("kicad-cli loaded the custom rules but the condition {condition:?} matched no NPTH pad, so the profile's NPTH rules would never fire\n{stderr}");
     }
     Ok(())
 }
@@ -212,6 +221,26 @@ mod tests {
         };
         let (dir, pro, board, dru) = project("ok");
         let texts = read_all(&pro, &board, &dru);
+        let result = probe(&edited(&texts), &kicad);
+        let _ = fs::remove_dir_all(&dir);
+        result.unwrap();
+    }
+
+    /// KiCad reports at most 199 violations of one kind.
+    #[test]
+    #[ignore = "runs the installed kicad-cli, about 15 s of CPU each"]
+    fn a_board_with_many_items_does_not_hide_the_condition() {
+        let Some(kicad) = installed_kicad() else {
+            return;
+        };
+        let (dir, pro, board, dru) = project("many");
+        let mut texts = read_all(&pro, &board, &dru);
+        for row in 0..300 {
+            let track = format!(
+                "\t(segment (start 0 {row}) (end 5 {row}) (width 0.5) (layer \"F.Cu\") (net 0))\n"
+            );
+            insert_before_close(&mut texts[1], &track).unwrap();
+        }
         let result = probe(&edited(&texts), &kicad);
         let _ = fs::remove_dir_all(&dir);
         result.unwrap();

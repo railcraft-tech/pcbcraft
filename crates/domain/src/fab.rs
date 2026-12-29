@@ -227,6 +227,11 @@ impl Limits {
     }
 }
 
+/// The fabricators whose limits pcbcraft knows.
+pub fn built_in() -> Vec<FabProfile> {
+    vec![jlcpcb(), pcbway()]
+}
+
 pub fn jlcpcb() -> FabProfile {
     profile(JLCPCB)
 }

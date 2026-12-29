@@ -1,6 +1,6 @@
 # JLCPCB
 
-What an order takes: the [BOM and the CPL](exporting.md#jlcpcb-order-files), the Gerbers, and a stock of every part. The test [`PartAvailability`](tests/PartAvailability.md) looks at the stock, also at [your own at JLCPCB](tests/PartAvailability.md#your-own-stock), and says which [spare part](parts.md#spare-parts) from the field `LCSC-Fallback` to order when one is gone.
+What an order takes: the [BOM and the CPL](exporting.md#jlcpcb-order-files), the Gerbers, and a stock of every part. The test [`PartAvailability`](tests/PartAvailability.md) looks at the stock, also at [your own at JLCPCB](tests/PartAvailability.md#your-own-stock), and says which [spare part](parts.md#spare-parts) from the field `LCSC-Fallback` to order when one is gone. The test [`CplRotation`](tests/CplRotation.md) holds every part against its pads, as JLCPCB places it, and says which one is turned the wrong way.
 
 ## DFM
 

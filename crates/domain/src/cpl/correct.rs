@@ -5,18 +5,24 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::{Context, Result};
 
 use super::db::{footprint_item, Database, Hit};
+use super::fit::Laid;
 use super::local::LocalDb;
 use super::placement::{
     angular_separation, format_mm, format_number, jlc_rotation, position_delta, DEG_EPSILON,
     MM_EPSILON,
 };
 use super::table::{cell, layer_text, parse_mm, parse_side, Cpl, InputRow, PosFile};
+use crate::footprint::Placed;
+use crate::geometry::Point;
 use crate::parts::lcsc_number;
 
+/// Where KiCad has a part, and where the factory is told to put it.
 #[derive(Debug)]
-pub struct Change {
+pub struct Placement {
     pub designator: String,
     pub package: String,
+    /// The number that is ordered, or nothing.
+    pub lcsc: String,
     pub bottom: bool,
     pub rotation_from: f64,
     pub rotation_to: f64,
@@ -24,16 +30,54 @@ pub struct Change {
     pub y_from: f64,
     pub x_to: f64,
     pub y_to: f64,
-    pub rotation_changed: bool,
-    pub position_changed: bool,
     pub rule: Option<Hit>,
 }
 
-impl std::fmt::Display for Change {
+impl Placement {
+    fn is_turned(&self) -> bool {
+        angular_separation(self.rotation_from, self.rotation_to) > DEG_EPSILON
+    }
+
+    fn is_moved(&self) -> bool {
+        (self.x_to - self.x_from).abs() > MM_EPSILON || (self.y_to - self.y_from).abs() > MM_EPSILON
+    }
+
+    fn is_changed(&self) -> bool {
+        self.is_turned() || self.is_moved()
+    }
+
+    /// How the part lies against its footprint, both seen from the side of the
+    /// board that they are on.
+    pub fn laid(&self) -> Laid {
+        let mirrored = jlc_rotation(self.rotation_from, None, self.bottom);
+        // The y of a position file points up.
+        let moved = Point::new(self.x_to - self.x_from, self.y_from - self.y_to);
+        Laid {
+            turn: (self.rotation_to - mirrored).rem_euclid(360.0),
+            shift: self.footprint().in_footprint(moved),
+        }
+    }
+
+    /// A way in the footprint as a way on the board.
+    pub(super) fn on_board(&self, way: Point) -> Point {
+        self.footprint().on_board(way)
+    }
+
+    /// How the footprint lies, as if it was at the origin of the board.
+    fn footprint(&self) -> Placed {
+        Placed {
+            turn: self.rotation_from,
+            on_back: self.bottom,
+            ..Placed::default()
+        }
+    }
+}
+
+impl std::fmt::Display for Placement {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let side = if self.bottom { "bottom" } else { "top" };
         write!(f, "{:<8} {:<7} {}", self.designator, side, self.package)?;
-        if self.rotation_changed {
+        if self.is_turned() {
             write!(
                 f,
                 "  angle {}° → {}°",
@@ -41,7 +85,7 @@ impl std::fmt::Display for Change {
                 format_number(self.rotation_to)
             )?;
         }
-        if self.position_changed {
+        if self.is_moved() {
             write!(
                 f,
                 "  position {},{} → {},{}",
@@ -80,28 +124,29 @@ fn rule_note(rule: &Hit) -> String {
     note
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Report {
-    pub changes: Vec<Change>,
+    /// Every part, as the position file has them.
+    pub placements: Vec<Placement>,
     pub warnings: Vec<String>,
-    pub parts: usize,
-    pub matched: usize,
     pub unmatched: BTreeMap<String, usize>,
 }
 
 impl Report {
+    /// The parts that go to another place or angle than KiCad has them.
+    pub fn changes(&self) -> impl Iterator<Item = &Placement> {
+        self.placements.iter().filter(|part| part.is_changed())
+    }
+
     pub fn counts(&self) -> String {
-        let mirror = self
-            .changes
-            .iter()
-            .filter(|change| change.rule.is_none())
-            .count();
-        let ruled = self.changes.len() - mirror;
-        let idle = self.matched.saturating_sub(ruled);
+        let changed = self.changes().count();
+        let mirror = self.changes().filter(|part| part.rule.is_none()).count();
+        let ruled = changed - mirror;
+        let matched = self.placements.iter().filter(|part| part.rule.is_some());
+        let idle = matched.count().saturating_sub(ruled);
         let mut text = format!(
-            "Changed parts: {} of {}. From a rule: {ruled}. Bottom mirror only: {mirror}.",
-            self.changes.len(),
-            self.parts
+            "Changed parts: {changed} of {}. From a rule: {ruled}. Bottom mirror only: {mirror}.",
+            self.placements.len()
         );
         if idle > 0 {
             text.push_str(&format!(" Rule with no geometry change: {idle}."));
@@ -120,7 +165,10 @@ impl std::fmt::Display for Report {
         for warning in &self.warnings {
             writeln!(f, "warning: {warning}")?;
         }
-        for change in &self.changes {
+        if self.placements.is_empty() {
+            return Ok(());
+        }
+        for change in self.changes() {
             writeln!(f, "{change}")?;
         }
         writeln!(f, "{}", self.counts())?;
@@ -154,13 +202,7 @@ pub fn correct(
     }
 
     let mut rows = Vec::with_capacity(pos.rows.len());
-    let mut report = Report {
-        changes: Vec::new(),
-        warnings: Vec::new(),
-        parts: 0,
-        matched: 0,
-        unmatched: BTreeMap::new(),
-    };
+    let mut report = Report::default();
 
     let mut used_local = vec![false; local.len()];
     for row in &pos.rows {
@@ -227,16 +269,13 @@ fn correct_row(
     let remote = db
         .lookup(&designator, &value, &package, &lcsc)
         .with_context(|| where_.clone())?;
-    let rule = if let Some(index) = local.lookup(&designator, &package) {
+    let rule = if let Some(index) = local.lookup(&designator, &package, &lcsc) {
         used_local[index] = true;
         Some(local.hit(index))
     } else {
         remote
     };
-    report.parts += 1;
-    if rule.is_some() {
-        report.matched += 1;
-    } else {
+    if rule.is_none() {
         let name = footprint_item(&package);
         let name = if name.is_empty() { "(no name)" } else { name };
         *report.unmatched.entry(name.to_string()).or_insert(0) += 1;
@@ -250,42 +289,35 @@ fn correct_row(
         }
         _ => (0.0, 0.0),
     };
-    let rotation_changed = angular_separation(rotation, new_rotation) > DEG_EPSILON;
-    let x_changed = dx.abs() > MM_EPSILON;
-    let y_changed = dy.abs() > MM_EPSILON;
-
-    let rotation_text = if rotation_changed {
+    let rotation_text = if angular_separation(rotation, new_rotation) > DEG_EPSILON {
         format_mm(new_rotation)
     } else {
         cell(row, cols.rotation).to_string()
     };
-    let x_text = if x_changed {
+    let x_text = if dx.abs() > MM_EPSILON {
         format_mm(x + dx)
     } else {
         cell(row, cols.x).to_string()
     };
-    let y_text = if y_changed {
+    let y_text = if dy.abs() > MM_EPSILON {
         format_mm(y + dy)
     } else {
         cell(row, cols.y).to_string()
     };
 
-    if rotation_changed || x_changed || y_changed {
-        report.changes.push(Change {
-            designator: designator.clone(),
-            package: package.clone(),
-            bottom,
-            rotation_from: rotation,
-            rotation_to: new_rotation,
-            x_from: x,
-            y_from: y,
-            x_to: x + dx,
-            y_to: y + dy,
-            rotation_changed,
-            position_changed: x_changed || y_changed,
-            rule,
-        });
-    }
+    report.placements.push(Placement {
+        designator: designator.clone(),
+        package: package.clone(),
+        lcsc,
+        bottom,
+        rotation_from: rotation,
+        rotation_to: new_rotation,
+        x_from: x,
+        y_from: y,
+        x_to: x + dx,
+        y_to: y + dy,
+        rule,
+    });
 
     let mut out = vec![
         designator,
@@ -344,14 +376,13 @@ C2,100nF,C_0402_1005Metric,3,4,0,top
 D1,X,SOT-23,5,6,270.000000,top
 "
         );
-        assert_eq!(report.parts, 4);
-        assert_eq!(report.changes.len(), 3);
-        assert!(report.changes.iter().any(|change| {
+        assert_eq!(report.placements.len(), 4);
+        assert_eq!(report.changes().count(), 3);
+        assert!(report.changes().any(|change| {
             change.designator == "Q1" && change.rule.as_ref().unwrap().key == "^SOT-23"
         }));
         assert!(report
-            .changes
-            .iter()
+            .changes()
             .any(|change| change.designator == "C1" && change.rule.is_none()));
         assert_eq!(report.unmatched.get("C_0402_1005Metric"), Some(&2));
     }
@@ -367,7 +398,7 @@ Q2,X,SOT-23,1,2,-90,bottom
         let (csv, report) = run(db, pos, None);
         assert!(csv.contains("Q1,X,SOT-23,1,2,-90,top"), "{csv}");
         assert!(csv.contains("Q2,X,SOT-23,1,2,-90,bottom"), "{csv}");
-        assert!(report.changes.is_empty(), "{report:?}");
+        assert!(report.changes().next().is_none(), "{report:?}");
     }
 
     #[test]
@@ -393,7 +424,7 @@ J2,HDR,PinHeader_2x05_P1.27mm_Vertical,10.000000,20.000000,90.000000,top
             ),
             "{csv}"
         );
-        assert_eq!(report.changes.len(), 2);
+        assert_eq!(report.changes().count(), 2);
     }
 
     #[test]
@@ -413,7 +444,14 @@ Q1,\"A, B\",SOT-23,1,2,45.000000,top
 "
         );
         assert_eq!(
-            report.changes[0].rule.as_ref().unwrap().field,
+            report
+                .changes()
+                .next()
+                .unwrap()
+                .rule
+                .as_ref()
+                .unwrap()
+                .field,
             MatchField::Lcsc
         );
     }
@@ -470,7 +508,14 @@ J2,BAT,Molex,10.000000,20.000000,90.000000,top
             .iter()
             .any(|warning| warning.contains("MISSING")));
         assert_eq!(
-            report.changes[0].rule.as_ref().unwrap().field,
+            report
+                .changes()
+                .next()
+                .unwrap()
+                .rule
+                .as_ref()
+                .unwrap()
+                .field,
             crate::cpl::db::MatchField::LocalRef
         );
     }

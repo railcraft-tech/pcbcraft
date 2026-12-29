@@ -264,6 +264,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 ## Parts from suppliers
 
 - `domain::easyeda` turns an EasyEDA drawing into a `LibraryFootprint`, and `kicad::footprint_lib` writes it. An EasyEDA canvas and a KiCad footprint have the same axes: x right, y down, angles counter-clockwise. Nothing is flipped on the way. Only the y of a 3D model points up.
+- `domain::cpl::fit` lays an EasyEDA drawing on a footprint as JLCPCB would, for the test `CplRotation`. It works in the frame of the footprint, where front and back are the same and only the correction of the CPL is left. The angles come from `export::correct_position`, the function of `export cpl`, and its files through the port `PlacementSource`.
 - `domain::parts::fallback` reads the symbol field `LCSC-Fallback`, the spare parts of a symbol, and the option `--use-fallback`. It is the only place that knows the form of either, and `lcsc_number` the only one that says what an LCSC number is. A spare part is never ordered without being asked for.
 - `domain::parts::lcsc_matches` decides whether a catalog part fits a query. `suppliers::lcsc` runs one search per accepted package and reads pages until enough parts fit.
 - `suppliers::http::read_body` reads every downloaded file. It unpacks gzip, which EasyEDA and LCSC send for some files whatever the request accepts.

@@ -67,15 +67,17 @@ impl EasyedaClient {
 
     fn body(&self, url: &str) -> Result<Option<Vec<u8>>> {
         let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
-        if refused.is_none() {
-            match (self.fetch)(url)? {
-                Answer::Body(body) => return Ok(Some(body)),
-                Answer::Missing => return Ok(None),
-                Answer::Refused(code) => *refused = Some(code),
+        if let Some(code) = *refused {
+            bail!("not asked, because EasyEDA refuses requests for now (HTTP {code})");
+        }
+        match (self.fetch)(url)? {
+            Answer::Body(body) => Ok(Some(body)),
+            Answer::Missing => Ok(None),
+            Answer::Refused(code) => {
+                *refused = Some(code);
+                bail!("EasyEDA refuses requests from this address for now (HTTP {code}). What came before is kept, so do the same again in five minutes, and it goes on from there")
             }
         }
-        let code = refused.unwrap_or_default();
-        bail!("EasyEDA refuses requests from this address for now (HTTP {code}). What came before is kept, so do the same again in a few minutes, and it goes on from there")
     }
 
     fn text(&self, url: &str, is_good: impl FnOnce(&str) -> bool) -> Result<Option<String>> {

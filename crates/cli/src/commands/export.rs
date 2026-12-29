@@ -205,10 +205,9 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
         None => None,
     };
     let compared = compared.unwrap_or_default();
-    let report = if args.quiet {
-        ""
-    } else {
-        produced.report.as_str()
+    let report = match args.quiet {
+        true => String::new(),
+        false => produced.report.to_string(),
     };
     if args.dry_run {
         let note = Outcome::note(format!("{report}Not writing (dry-run).\n"));
@@ -220,7 +219,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
         format!("{stem}-cpl.csv"),
         produced.csv,
     );
-    Ok(with_comparison(file.after(report), &compared).about(files))
+    Ok(with_comparison(file.after(&report), &compared).about(files))
 }
 
 fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {

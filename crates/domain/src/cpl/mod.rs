@@ -9,12 +9,14 @@
 
 mod correct;
 mod db;
+mod fit;
 mod local;
 mod placement;
 mod table;
 
-pub use correct::{correct, Report};
+pub use correct::{correct, Placement, Report};
 pub use db::{Database, Hit, MatchField, CORRECTIONS_URL};
+pub use fit::{fit, Correction, Fit, Laid, Reason};
 pub use local::LocalDb;
 pub use table::{parse_bom, Cpl, PosFile};
 

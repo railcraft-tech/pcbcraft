@@ -1100,6 +1100,8 @@ mod tests {
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &super::super::scheduler::tests::NoSimulator,
+            placements: &super::super::scheduler::tests::NoAssembly,
+            drawings: &super::super::scheduler::tests::NoAssembly,
         })
     }
 

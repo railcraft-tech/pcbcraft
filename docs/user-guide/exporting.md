@@ -52,10 +52,12 @@ pcbcraft export cpl board.kicad_pro --use-fallback SW1,SW2
 
 `x` and `y` are millimetres in the position-file axes: X to the right, Y up. They shift the part center and stay in those axes when the part turns. `rotation` is whole degrees, added after the bottom side is mirrored. Positive is counter-clockwise. An omitted field is zero.
 
-Give a `ref` or a `footprint`. A `ref` is an exact designator and wins. A footprint key matches that name, or that name followed by `-` or `_`: `SOT-23` matches `SOT-23-3`. `SOT-223` needs its own key.
+Give one of `lcsc`, `ref`, and `footprint`. An LCSC number wins over a `ref`, because the angle belongs to the drawing of that part: a [spare part](parts.md#spare-parts) for the same symbol can need another one. A `ref` is an exact designator and wins over a footprint. A footprint key matches that name, or that name followed by `-` or `_`: `SOT-23` matches `SOT-23-3`. `SOT-223` needs its own key.
 
 ```yaml
 transformations:
+  - lcsc: C15127
+    rotation: 180
   - ref: [Q1, Q2]
     rotation: -180
   - ref: J2
@@ -64,7 +66,7 @@ transformations:
     x: 1.24
 ```
 
-In the JLCPCB assembly preview, before the board goes into the cart, the 2D view can measure a distance. Put that distance, in millimetres, into `x` or `y`.
+The test [`CplRotation`](tests/CplRotation.md) finds the parts that need a rule, and says the rule. Then look at the JLCPCB assembly preview before the board goes into the cart. Its 2D view can measure a distance that is left: put it, in millimetres, into `x` or `y`.
 
 ## 2D view
 

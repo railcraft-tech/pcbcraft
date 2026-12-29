@@ -4,6 +4,8 @@
 //! down, angles counter-clockwise. Only the origin and the unit change. A 3D
 //! model is different: its y points up.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use thiserror::Error;
 
@@ -15,6 +17,9 @@ const MM_PER_UNIT: f64 = 0.254;
 const COURTYARD_MARGIN_MM: f64 = 0.25;
 /// `ComponentShapeLayer`: the outline of the body.
 const BODY_LAYER: i32 = 99;
+
+/// Such as `K`, by the number of the pad.
+pub type PinNames = BTreeMap<String, String>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryFootprint {
@@ -29,6 +34,8 @@ pub struct LibraryFootprint {
     pub polys: Vec<Poly>,
     pub texts: Vec<Label>,
     pub model: Option<ModelSpec>,
+    /// What the symbol calls the pins.
+    pub pin_names: PinNames,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,7 +54,7 @@ pub struct Pad {
 
 impl Pad {
     /// Corners of the smallest upright box around the pad.
-    fn bounds(&self) -> [(f64, f64); 2] {
+    pub fn bounds(&self) -> [(f64, f64); 2] {
         let (sin, cos) = self.rotation.to_radians().sin_cos();
         let (width, height) = self.size;
         let half = (
@@ -268,6 +275,7 @@ pub fn convert(lcsc: &str, result: &Value) -> Result<LibraryFootprint, EasyedaEr
         polys: Vec::new(),
         texts: Vec::new(),
         model: None,
+        pin_names: pin_names(result),
     };
 
     for shape in shapes {
@@ -328,6 +336,20 @@ pub fn convert(lcsc: &str, result: &Value) -> Result<LibraryFootprint, EasyedaEr
     footprint.through_hole = is_through_hole(&footprint.pads);
     footprint.polys.push(courtyard(&footprint));
     Ok(footprint)
+}
+
+/// From the symbol that belongs to the footprint. It has a pin as
+/// `P~…^^…^^…^^<name>^^<number>^^…`, and a text there as `1~x~y~turn~text~…`.
+fn pin_names(result: &Value) -> PinNames {
+    let symbol = decode_drawing(result.get("dataStr")).unwrap_or_default();
+    let shapes = symbol["shape"].as_array().into_iter().flatten();
+    let pins = shapes.filter_map(|shape| {
+        let mut parts = shape.as_str()?.strip_prefix("P~")?.split("^^").skip(3);
+        let mut text = || Some(parts.next()?.split('~').nth(4)?.trim().to_string());
+        let name = text()?;
+        Some((text()?, name))
+    });
+    pins.collect()
 }
 
 /// EasyEDA draws the body only. A courtyard also keeps other parts off the pads.

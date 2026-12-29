@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
-use pcbcraft_domain::cpl::{correct, parse_bom, Database, LocalDb, PosFile};
+use pcbcraft_domain::cpl::{correct, parse_bom, Database, LocalDb, PosFile, Report};
 
 pub struct CplOutput {
     pub csv: String,
-    pub report: String,
+    pub report: Report,
 }
 
 pub fn correct_position(
@@ -20,7 +20,7 @@ pub fn correct_position(
     if is_empty(pos_csv) {
         return Ok(CplOutput {
             csv: "Designator,Mid X,Mid Y,Layer,Rotation\n".into(),
-            report: String::new(),
+            report: Report::default(),
         });
     }
     let mut db = Database::parse(database_csv).context("correction database")?;
@@ -39,10 +39,7 @@ pub fn correct_position(
     let (cpl, mut report) = correct(&db, &local, &pos, &bom)?;
     report.warnings.extend(warnings);
     let csv = five_columns(&cpl.to_csv()?)?;
-    Ok(CplOutput {
-        csv,
-        report: report.to_string(),
-    })
+    Ok(CplOutput { csv, report })
 }
 
 fn is_empty(text: &str) -> bool {

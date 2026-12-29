@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use super::db::{footprint_item, Hit, MatchField};
 use super::strip_bom;
+use crate::parts::lcsc_number;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LocalDb {
@@ -26,6 +27,7 @@ struct LocalRule {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum LocalKind {
+    Lcsc,
     Ref,
     Footprint,
 }
@@ -60,13 +62,18 @@ impl LocalDb {
         self.rules.is_empty()
     }
 
-    /// A designator beats a footprint. Among footprints the longer prefix wins.
-    pub fn lookup(&self, designator: &str, package: &str) -> Option<usize> {
-        let designator = designator.trim();
-        if let Some(index) = self.rules.iter().position(|rule| {
-            rule.kind == LocalKind::Ref && rule.key.eq_ignore_ascii_case(designator)
-        }) {
-            return Some(index);
+    /// The number beats a designator, because the turn is that of its drawing: a
+    /// spare part of the same symbol can need another one. A designator beats a
+    /// footprint. Among footprints the longer prefix wins.
+    pub fn lookup(&self, designator: &str, package: &str, lcsc: &str) -> Option<usize> {
+        let exact = |kind: LocalKind, name: &str| {
+            let is_same = |rule: &LocalRule| rule.key.eq_ignore_ascii_case(name.trim());
+            let mut rules = self.rules.iter();
+            rules.position(|rule| rule.kind == kind && is_same(rule))
+        };
+        let index = exact(LocalKind::Lcsc, lcsc).or_else(|| exact(LocalKind::Ref, designator));
+        if index.is_some() {
+            return index;
         }
         let name = footprint_item(package);
         let mut best: Option<(usize, usize)> = None;
@@ -87,6 +94,7 @@ impl LocalDb {
         Hit {
             key: rule.key.clone(),
             field: match rule.kind {
+                LocalKind::Lcsc => MatchField::LocalLcsc,
                 LocalKind::Ref => MatchField::LocalRef,
                 LocalKind::Footprint => MatchField::LocalFootprint,
             },
@@ -98,11 +106,18 @@ impl LocalDb {
     }
 
     pub fn label(&self, index: usize) -> String {
-        let rule = &self.rules[index];
-        match rule.kind {
-            LocalKind::Ref => format!("ref {}", rule.key),
-            LocalKind::Footprint => format!("footprint {}", rule.key),
-        }
+        self.rules[index].label()
+    }
+}
+
+impl LocalRule {
+    fn label(&self) -> String {
+        let kind = match self.kind {
+            LocalKind::Lcsc => "lcsc",
+            LocalKind::Ref => "ref",
+            LocalKind::Footprint => "footprint",
+        };
+        format!("{kind} {}", self.key)
     }
 }
 
@@ -126,12 +141,8 @@ fn dedup(rules: Vec<LocalRule>) -> Result<Vec<LocalRule>> {
         {
             if earlier.rotation != rule.rotation || earlier.x != rule.x || earlier.y != rule.y {
                 bail!(
-                    "repeated rule {} {} disagrees with an earlier correction",
-                    match earlier.kind {
-                        LocalKind::Ref => "ref",
-                        LocalKind::Footprint => "footprint",
-                    },
-                    earlier.key
+                    "repeated rule {} disagrees with an earlier correction",
+                    earlier.label()
                 );
             }
             continue;
@@ -150,6 +161,8 @@ struct LocalFile {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawRule {
+    #[serde(default)]
+    lcsc: Option<OneOrMany>,
     #[serde(rename = "ref", default)]
     reference: Option<OneOrMany>,
     #[serde(default)]
@@ -171,14 +184,24 @@ enum OneOrMany {
 
 impl RawRule {
     fn into_rules(self) -> Result<Vec<LocalRule>> {
-        let references = names(self.reference)?;
-        let footprints = names(self.footprint)?;
-        let (kind, keys) = match (references.is_empty(), footprints.is_empty()) {
-            (false, true) => (LocalKind::Ref, references),
-            (true, false) => (LocalKind::Footprint, footprints),
-            (false, false) => bail!("give either ref or footprint, not both"),
-            (true, true) => bail!("rule has neither ref nor footprint"),
+        let mut given = Vec::new();
+        for (kind, value) in [
+            (LocalKind::Lcsc, self.lcsc),
+            (LocalKind::Ref, self.reference),
+            (LocalKind::Footprint, self.footprint),
+        ] {
+            given.extend(value.map(|value| (kind, value)));
+        }
+        let (kind, keys) = match given.pop() {
+            Some((kind, value)) if given.is_empty() => (kind, names(value)?),
+            Some(_) => bail!("give one of lcsc, ref, and footprint, not two"),
+            None => bail!("rule has no lcsc, ref, or footprint"),
         };
+        if kind == LocalKind::Lcsc {
+            if let Some(wrong) = keys.iter().find(|key| lcsc_number(key).is_none()) {
+                bail!("'{wrong}' is not an LCSC number, such as C15127");
+            }
+        }
         let specifies_rotation = self.rotation.is_some();
         let rotation = match self.rotation {
             Some(value) => whole_degrees(value)?,
@@ -202,10 +225,7 @@ impl RawRule {
     }
 }
 
-fn names(value: Option<OneOrMany>) -> Result<Vec<String>> {
-    let Some(value) = value else {
-        return Ok(Vec::new());
-    };
+fn names(value: OneOrMany) -> Result<Vec<String>> {
     let items = match value {
         OneOrMany::One(text) => vec![text],
         OneOrMany::Many(items) => {
@@ -263,19 +283,25 @@ transformations:
 ",
         )
         .unwrap();
-        assert_eq!(db.hit(db.lookup("U1", "SOT-23").unwrap()).rotation, 90);
-        assert_eq!(db.hit(db.lookup("Q1", "SOT-23").unwrap()).rotation, -90);
-        assert_eq!(db.hit(db.lookup("Q2", "SOT-23-3").unwrap()).rotation, -90);
-        assert_eq!(db.hit(db.lookup("U7", "SOT-23-5").unwrap()).rotation, 180);
-        assert!(db.lookup("U9", "SOT-223").is_none());
+        assert_eq!(db.hit(db.lookup("U1", "SOT-23", "").unwrap()).rotation, 90);
+        assert_eq!(db.hit(db.lookup("Q1", "SOT-23", "").unwrap()).rotation, -90);
+        assert_eq!(
+            db.hit(db.lookup("Q2", "SOT-23-3", "").unwrap()).rotation,
+            -90
+        );
+        assert_eq!(
+            db.hit(db.lookup("U7", "SOT-23-5", "").unwrap()).rotation,
+            180
+        );
+        assert!(db.lookup("U9", "SOT-223", "").is_none());
     }
 
     #[test]
     fn usb_prefix_stops_at_a_boundary() {
         let db = LocalDb::parse("transformations:\n  - footprint: USB\n    x: 1.26\n").unwrap();
-        assert!(db.lookup("J1", "USB_C_Receptacle_GCT").is_some());
-        assert!(db.lookup("D1", "SOT-23-6").is_none());
-        let hit = db.hit(db.lookup("J1", "Lib:USB_C_Receptacle").unwrap());
+        assert!(db.lookup("J1", "USB_C_Receptacle_GCT", "").is_some());
+        assert!(db.lookup("D1", "SOT-23-6", "").is_none());
+        let hit = db.hit(db.lookup("J1", "Lib:USB_C_Receptacle", "").unwrap());
         assert_eq!(hit.offset_x, 1.26);
         assert!(hit.board_offset);
     }
@@ -308,15 +334,41 @@ transformations:
 ",
         )
         .unwrap();
-        assert_eq!(db.hit(db.lookup("Q1", "SOT-23").unwrap()).rotation, -90);
-        assert_eq!(db.hit(db.lookup("Q2", "other").unwrap()).rotation, -90);
-        assert_eq!(db.hit(db.lookup("Q4", "other").unwrap()).rotation, -90);
+        assert_eq!(db.hit(db.lookup("Q1", "SOT-23", "").unwrap()).rotation, -90);
+        assert_eq!(db.hit(db.lookup("Q2", "other", "").unwrap()).rotation, -90);
+        assert_eq!(db.hit(db.lookup("Q4", "other", "").unwrap()).rotation, -90);
         assert_eq!(
-            db.hit(db.lookup("J1", "USB_C_Receptacle").unwrap())
+            db.hit(db.lookup("J1", "USB_C_Receptacle", "").unwrap())
                 .offset_x,
             1.26
         );
-        assert_eq!(db.hit(db.lookup("R1", "SOT-23-3").unwrap()).offset_x, 1.26);
+        assert_eq!(
+            db.hit(db.lookup("R1", "SOT-23-3", "").unwrap()).offset_x,
+            1.26
+        );
         assert_eq!(db.len(), 6);
+    }
+
+    #[test]
+    fn the_number_beats_the_reference_so_a_spare_part_has_a_turn_of_its_own() {
+        let db = LocalDb::parse(
+            "\
+transformations:
+  - ref: SW1
+    rotation: 180
+  - lcsc: [C2837531]
+    rotation: 90
+",
+        )
+        .unwrap();
+        let turn = |number: &str| db.hit(db.lookup("SW1", "SW", number).unwrap()).rotation;
+        assert_eq!(turn("C318884"), 180);
+        assert_eq!(turn("c2837531"), 90);
+        let wrong = |rule: &str| LocalDb::parse(&format!("transformations:\n  - {rule}\n"));
+        assert!(wrong("{lcsc: 15127, rotation: 90}").is_err());
+        let told = format!("{:#}", wrong("{lcsc: R1, rotation: 90}").unwrap_err());
+        assert!(told.contains("not an LCSC number"), "{told}");
+        let told = format!("{:#}", wrong("{lcsc: C1, ref: R1, x: 1}").unwrap_err());
+        assert!(told.contains("not two"), "{told}");
     }
 }

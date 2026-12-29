@@ -9,9 +9,9 @@ use pcbcraft_domain::names::unknown;
 use serde_json::Value;
 
 use crate::ports::{
-    BoardSource, BrokenFile, CircuitSimulator, Fabrication, FootprintLibrary, NetGraphSource,
-    PartCards, PartStock, SchematicSymbols, SuiteHeader, TestLine, TestPrinter, TestStatus,
-    UsedParts,
+    BoardSource, BrokenFile, CircuitSimulator, EasyedaCad, Fabrication, FootprintLibrary,
+    NetGraphSource, PartCards, PartStock, PlacementSource, SchematicSymbols, SuiteHeader, TestLine,
+    TestPrinter, TestStatus, UsedParts,
 };
 
 pub struct TestContext<'a> {
@@ -24,6 +24,8 @@ pub struct TestContext<'a> {
     pub footprints: &'a dyn FootprintLibrary,
     pub symbols: &'a dyn SchematicSymbols,
     pub simulator: &'a dyn CircuitSimulator,
+    pub placements: &'a dyn PlacementSource,
+    pub drawings: &'a dyn EasyedaCad,
 }
 
 #[derive(Debug, Clone)]
@@ -447,6 +449,28 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) struct NoAssembly;
+    impl PlacementSource for NoAssembly {
+        fn placement_files(
+            &self,
+            _: &Path,
+            _: Option<&Path>,
+        ) -> Result<crate::ports::PlacementFiles> {
+            anyhow::bail!("no CPL here")
+        }
+    }
+    impl EasyedaCad for NoAssembly {
+        fn component(&self, _: &str) -> Result<crate::ports::CadDocument> {
+            Ok(crate::ports::CadDocument::Missing)
+        }
+        fn step(&self, _: &str) -> Result<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn obj(&self, _: &str) -> Result<Option<String>> {
+            Ok(None)
+        }
+    }
+
     fn context<'a>(
         fab: &'a FakeFab,
         graph: &'a EmptyGraph,
@@ -464,6 +488,8 @@ pub(crate) mod tests {
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
+            placements: &NoAssembly,
+            drawings: &NoAssembly,
         }
     }
 
@@ -750,6 +776,8 @@ pub(crate) mod tests {
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
+            placements: &NoAssembly,
+            drawings: &NoAssembly,
         };
         let tests = vec![
             LoadedTest {
@@ -834,6 +862,8 @@ pub(crate) mod tests {
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
+            placements: &NoAssembly,
+            drawings: &NoAssembly,
         };
         let tests = vec![LoadedTest {
             name: "availability-test".into(),

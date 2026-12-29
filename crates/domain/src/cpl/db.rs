@@ -21,6 +21,7 @@ pub enum MatchField {
     Reference,
     Value,
     Footprint,
+    LocalLcsc,
     LocalRef,
     LocalFootprint,
 }
@@ -32,6 +33,7 @@ impl std::fmt::Display for MatchField {
             Self::Reference => "reference",
             Self::Value => "value",
             Self::Footprint => "footprint",
+            Self::LocalLcsc => "LCSC number, local file",
             Self::LocalRef => "reference, local file",
             Self::LocalFootprint => "footprint, local file",
         })

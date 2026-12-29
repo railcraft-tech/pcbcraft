@@ -1,6 +1,7 @@
 mod attributes;
 mod availability;
 mod baseline;
+mod cpl_rotation;
 mod drc;
 mod electrical;
 mod emc;

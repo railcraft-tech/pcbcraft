@@ -53,6 +53,13 @@ impl Placed {
         Point::new(turned.x + self.at.x, turned.y + self.at.y)
     }
 
+    /// A place on the board as a place in the footprint.
+    pub fn in_footprint(&self, on_board: Point) -> Point {
+        let from = Point::new(on_board.x - self.at.x, on_board.y - self.at.y);
+        let own = rotate_point(from, Point::new(0.0, 0.0), self.turn);
+        Point::new(own.x, if self.on_back { -own.y } else { own.y })
+    }
+
     /// The layer of the board that a layer of the footprint lies on.
     pub fn layer(&self, own: &str) -> String {
         if self.on_back {
@@ -141,7 +148,7 @@ impl Pad {
                 .flat_map(|part| part.points.iter().copied()),
         );
         let corners = corners.into_iter().map(turned);
-        around(corners.map(|at| Point::new(at.x + middle.x, at.y + middle.y)))
+        Window::around(corners.map(|at| Point::new(at.x + middle.x, at.y + middle.y)))
     }
 }
 
@@ -166,21 +173,6 @@ impl Drawing {
             "circle" => self.sizes.first().copied().unwrap_or(0.0),
             _ => 0.0,
         };
-        around(self.points.iter().copied()).grown(radius)
+        Window::around(self.points.iter().copied()).grown(radius)
     }
-}
-
-fn around(points: impl Iterator<Item = Point>) -> Window {
-    let nothing = Window {
-        x_min: f64::INFINITY,
-        x_max: f64::NEG_INFINITY,
-        y_min: f64::INFINITY,
-        y_max: f64::NEG_INFINITY,
-    };
-    points.fold(nothing, |window, at| Window {
-        x_min: window.x_min.min(at.x),
-        x_max: window.x_max.max(at.x),
-        y_min: window.y_min.min(at.y),
-        y_max: window.y_max.max(at.y),
-    })
 }

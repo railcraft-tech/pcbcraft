@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::scheduler::TestContext;
-use super::validator::{ready_jobs, spec_schema, Job, Line, ValidatorInterface};
+use super::validator::{ready_jobs, some, spec_schema, Job, Line, ValidatorInterface};
 use crate::ports::{Finding, InLibrary, TestStatus};
 
 pub struct FootprintSync;
@@ -178,16 +178,6 @@ impl Group<'_> {
     fn references(&self) -> Vec<String> {
         let parts = self.parts.iter();
         parts.map(|part| part.reference.clone()).collect()
-    }
-}
-
-fn some(texts: &[String], count: usize) -> String {
-    let more = texts.len().saturating_sub(count);
-    let texts = texts[..texts.len() - more].join(", ");
-    if more == 0 {
-        texts
-    } else {
-        format!("{texts} and {more} more")
     }
 }
 

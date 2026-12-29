@@ -17,7 +17,7 @@ use pcbcraft_suppliers::LiveStock;
 
 use super::args::{InitTypeArgs, OutputFormat, RunArgs, SingleRunArgs, TestsDir};
 use super::output::{place, wrote, Outcome, ScratchDir};
-use super::programs;
+use super::{programs, providers};
 use crate::junit::{self, Capture, Report};
 use crate::printer::{memory_label, ConsolePrinter};
 
@@ -200,7 +200,7 @@ fn load_single(cwd: &Path, args: &SingleRunArgs) -> Result<LoadedTest, Outcome> 
         Ok(spec) => spec,
         Err(message) => return Err(Outcome::error(2, message)),
     };
-    absolutize_project(cwd, &mut spec);
+    absolutize_paths(cwd, &mut spec);
     Ok(LoadedTest {
         name: args.type_name.clone(),
         type_name: args.type_name.clone(),
@@ -258,6 +258,7 @@ fn execute(
     let cards = ProjectCards;
     let scratch = ScratchDir::new("tests");
     let simulator = programs::circuit_simulator(&scratch);
+    let drawings = providers::easyeda();
     let ctx = TestContext {
         fabrication: &kicad,
         used_parts: &kicad,
@@ -268,6 +269,8 @@ fn execute(
         footprints: &kicad,
         symbols: &kicad,
         simulator: &*simulator,
+        placements: &kicad,
+        drawings: &drawings,
     };
     let totals = run_tests_skipping(
         tests,
@@ -582,19 +585,19 @@ fn discover_project(cwd: &Path) -> Result<Option<PathBuf>> {
 
 fn absolutize(json_path: &Path, spec: &mut serde_json::Value) {
     if let Some(parent) = json_path.parent() {
-        absolutize_project(parent, spec);
+        absolutize_paths(parent, spec);
     }
 }
 
-fn absolutize_project(base: &Path, spec: &mut serde_json::Value) {
-    let Some(project) = spec.get("project").and_then(|value| value.as_str()) else {
-        return;
-    };
-    let path = Path::new(project);
-    if path.is_absolute() {
-        return;
+/// The files that a spec can name.
+fn absolutize_paths(base: &Path, spec: &mut serde_json::Value) {
+    for key in ["project", "local"] {
+        // An absolute path stays as it is.
+        let path = spec[key].as_str().map(|path| base.join(path));
+        if let Some(path) = path {
+            spec[key] = path.display().to_string().into();
+        }
     }
-    spec["project"] = serde_json::Value::String(base.join(path).display().to_string());
 }
 
 pub fn keep_named(files: &mut Vec<(String, PathBuf)>, name: &str) -> String {
@@ -874,19 +877,20 @@ DRCValidator
     }
 
     #[test]
-    fn a_relative_project_is_joined_to_the_working_directory() {
+    fn relative_files_are_joined_to_the_working_directory() {
         let relative = SingleRunArgs {
-            type_name: "ERCValidator".into(),
-            spec: Some(json!({"project": "board.kicad_pro"})),
+            type_name: "CplRotation".into(),
+            spec: Some(json!({"project": "board.kicad_pro", "local": "own.yaml"})),
             stdin_json: None,
             baseline: None,
             save_baseline: None,
             format: OutputFormat::Human,
         };
         let loaded = super::load_single(Path::new("/boards/radio"), &relative).unwrap();
-        assert_eq!(loaded.name, "ERCValidator");
-        assert_eq!(loaded.type_name, "ERCValidator");
+        assert_eq!(loaded.name, "CplRotation");
+        assert_eq!(loaded.type_name, "CplRotation");
         assert_eq!(loaded.spec["project"], "/boards/radio/board.kicad_pro");
+        assert_eq!(loaded.spec["local"], "/boards/radio/own.yaml");
 
         let absolute = SingleRunArgs {
             type_name: "ERCValidator".into(),
@@ -897,7 +901,7 @@ DRCValidator
             format: OutputFormat::Human,
         };
         let loaded = super::load_single(Path::new("/boards/radio"), &absolute).unwrap();
-        assert_eq!(loaded.spec["project"], "/abs/board.kicad_pro");
+        assert_eq!(loaded.spec, json!({"project": "/abs/board.kicad_pro"}));
     }
 
     #[test]

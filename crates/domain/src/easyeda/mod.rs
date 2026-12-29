@@ -7,6 +7,6 @@ mod place;
 
 pub use convert::{
     convert, Arc, Circle, Drill, EasyedaError, Label, Layer, LibraryFootprint, ModelSpec, Pad,
-    PadKind, PadShape, Poly, Segment,
+    PadKind, PadShape, PinNames, Poly, Segment,
 };
 pub use place::{place_model, ModelPlacement};

@@ -86,7 +86,7 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 
 `pcbcraft tests init defaults` writes `erc-test.json`, `drc-test.json`, and `availability-test.json` when they are missing. The availability file sets `defaultMinimum` to 10. Omitting that field later means 100. One `.kicad_pro` in the current directory is written into `spec.project` as a path relative to the JSON file. Zero or several projects leave `project.kicad_pro` for you to set. It also writes `tests.groups` in `pcbcraft.yaml`, creating the file when it is missing and keeping `skipped` when it is already there. `supplier` lists `availability-test`. `quick` is created empty.
 
-`pcbcraft tests init type ResistorPower power` writes one skeleton. The type and a file name, without an extension, are both required. `tests init defaults` creates only the three files above. Any other type starts from `tests init type`. The new file is added to a group: `PartAvailability` goes to `supplier`, `Enumeration` and `NetNames` go to `schematics` and `quick`, `RoutingAngles`, `FootprintSync`, `PadMask`, and `ThermalVias` go to `quick` and `pcb`, and every other type except `ERCValidator` and `DRCValidator` goes to `quick`. ERC and DRC are not added to a group.
+`pcbcraft tests init type ResistorPower power` writes one skeleton. The type and a file name, without an extension, are both required. `tests init defaults` creates only the three files above. Any other type starts from `tests init type`. The new file is added to a group: `PartAvailability` and `CplRotation` go to `supplier`, `Enumeration` and `NetNames` go to `schematics` and `quick`, `RoutingAngles`, `FootprintSync`, `PadMask`, and `ThermalVias` go to `quick` and `pcb`, and every other type except `ERCValidator` and `DRCValidator` goes to `quick`. ERC and DRC are not added to a group.
 
 ## Types
 
@@ -101,6 +101,7 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 - [`Enumeration`](tests/Enumeration.md) — every placed symbol has a numbered reference. `R?`, `#PWR?`, and a prefix with no digit fail.
 - [`NetNames`](tests/NetNames.md) — every schematic net is a subtest. KiCad's automatic `Net-(…)` fails. An `unconnected-(…)` pin is left out.
 - [`PartAvailability`](tests/PartAvailability.md) — stock below `defaultMinimum` fails. `part` maps a catalog number to its own minimum, and `ownStock` names what you have at JLCPCB. A spare part that has enough makes it a warning.
+- [`CplRotation`](tests/CplRotation.md) — the pins of every part come to lie on their pads when JLCPCB places it as the CPL says. A wrong angle fails, with the rule that repairs it.
 - [`CatalogValue`](tests/CatalogValue.md) — schematic R, C, and L values against the LCSC card, inside the catalog tolerance.
 - [`ResistorPower`](tests/ResistorPower.md) — a resistor between two declared rails against its power rating. `powerHeadroom` defaults to 2.
 - [`VoltageRating`](tests/VoltageRating.md) — a capacitor, resistor, or inductor between two rails against its voltage rating. `voltageHeadroom` defaults to 2.

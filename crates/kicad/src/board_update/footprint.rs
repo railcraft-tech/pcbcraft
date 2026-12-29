@@ -5,10 +5,11 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::board_update::{Aspect, Difference, Marks, PadNet, WantedPart};
+use pcbcraft_domain::geometry::Point;
 use uuid::Uuid;
 
 use super::placed::FILTERS;
-use crate::draft::mm;
+use crate::draft::{board_points, mm};
 use crate::form::{Edits, Form};
 use crate::layout::{laid_out, quoted};
 use crate::net::{atom_at, parse_sexp};
@@ -91,6 +92,12 @@ pub(super) fn on_board(definition: &str, part: &WantedPart, placing: &Placing) -
                 last = Some(*child);
             }
             "attr" => attributes = Some(*child),
+            // In a library they are relative to it in every format.
+            "zone" | "point" if !placing.is_transform => {
+                let [x, y] = placing.at;
+                let on_board = |own: Point| Point::new(own.x + x, own.y + y);
+                board_points(text, *child, &on_board, &mut edits);
+            }
             _ => {}
         }
     }

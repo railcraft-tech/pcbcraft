@@ -258,7 +258,13 @@ pub(crate) fn move_footprint(
     Ok(())
 }
 
-fn board_points(text: &str, form: Form, motion: &impl Fn(Point) -> Point, edits: &mut Edits) {
+/// Every corner in a zone or a point at another place.
+pub(crate) fn board_points(
+    text: &str,
+    form: Form,
+    motion: &impl Fn(Point) -> Point,
+    edits: &mut Edits,
+) {
     for child in form.children(text) {
         let head = child.head(text);
         if !matches!(head, "xy" | "start" | "mid" | "end" | "at") {

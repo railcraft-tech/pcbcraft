@@ -227,6 +227,85 @@ fn another_footprint_takes_the_place_of_the_old_one() {
     assert!(made.text.contains("(at -1.5 0 90)"), "{}", made.text);
 }
 
+/// A board on which R1 gets a footprint with a keepout, in the place where it is,
+/// and R2 with the same one is new.
+fn with_keepouts(board: &str) -> UpdatedBoard {
+    const KEEPOUT: &str = r#"(zone (net "") (layers "F.Cu") (uuid "k1") (hatch edge 0.5)
+      (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
+      (polygon (pts (xy 1 -2) (xy 3 -2) (xy 3 1) (xy 1 1))))"#;
+    let own = LIBRARY.replacen("(group", &format!("{KEEPOUT} (group"), 1);
+    let own = FoundFootprint::Library(definition(own).unwrap());
+    let footprints = [("own:R2".to_string(), own)].into();
+    let mut new = wanted("R2", "own:R2", ["A", "GND"]);
+    new.paths = vec!["/r2".into()];
+    let parts = [wanted("R1", "own:R2", ["A", ""]), new];
+    let placed = placed_board(board).unwrap();
+    let update = compare(&parts, &placed, &Wishes::default());
+    let made = KiCad::from_env().updated(board, &parts, &placed, &update, &footprints);
+    made.unwrap()
+}
+
+/// In a library its corners count from the middle of the part. On a board of
+/// KiCad 10 they count from the corner of the sheet, and since KiCad 11 from
+/// the part.
+#[test]
+fn a_keepout_of_a_footprint_is_where_its_part_is() {
+    let newer = BOARD.replace("20260206", "20261031").replace(
+        "(at 10 20 90)",
+        "(transform (translate 10 20) (rotate 90) (scale 1 1))",
+    );
+    for board in [BOARD, &newer] {
+        let made = with_keepouts(board);
+        let geometry = parse_board(&made.text).unwrap();
+        let keepout = |reference: &str| {
+            let mut shapes = geometry.shapes.iter();
+            let own = shapes.find(|shape| {
+                shape.source == Source::Keepout && shape.reference.as_deref() == Some(reference)
+            });
+            let own = own.expect("the part has a keepout");
+            let window = outline_window(&own.occupied);
+            let sides = [window.x_min, window.x_max, window.y_min, window.y_max];
+            (
+                own.layer.clone(),
+                sides.map(|side| (side * 1e6).round() / 1e6),
+            )
+        };
+        // R1 is on the back and turned by 90 degrees.
+        assert_eq!(keepout("R1"), ("B.Cu".into(), [9.0, 12.0, 17.0, 19.0]));
+        let [x, y] = made.added_at[0];
+        let sides = [x + 1.0, x + 3.0, y - 2.0, y + 1.0];
+        assert_eq!(keepout("R2"), ("F.Cu".into(), sides));
+    }
+}
+
+#[test]
+#[ignore = "runs the installed kicad-cli"]
+fn the_installed_kicad_finds_a_track_in_the_keepout_of_an_updated_part() {
+    let layers = "(25 \"Edge.Cuts\" user)\n\t\t(29 \"B.CrtYd\" user)\n\t\t(31 \"F.CrtYd\" user)";
+    let track = r#"(segment (start 11 17.5) (end 11 18.5) (width 0.2) (layer "B.Cu") (net "A")
+        (uuid "aaaaaaaa-0000-4000-8000-000000000001"))"#;
+    let board = BOARD
+        .replacen(
+            "(2 \"B.Cu\" signal)",
+            &format!("(2 \"B.Cu\" signal)\n\t\t{layers}"),
+            1,
+        )
+        .replacen("\t(segment", &format!("\t{track}\n\t(segment"), 1);
+    let folder = ScratchDir::new("update-keepout");
+    let path = folder.join("a.kicad_pcb");
+    fs::write(&path, with_keepouts(&board).text).unwrap();
+    let found = KiCad::from_env().run_drc(&path, Zones::AsFilled, true);
+    let found = found.unwrap().into_iter();
+    let found: Vec<_> = found
+        .filter(|one| one.kind == "items_not_allowed")
+        .collect();
+    let [found] = &found[..] else {
+        panic!("{found:?}");
+    };
+    let id = found.items[0].uuid.as_deref();
+    assert_eq!(id, Some("aaaaaaaa-0000-4000-8000-000000000001"));
+}
+
 #[test]
 fn an_empty_field_of_the_symbol_wins_over_the_library_and_the_old_part() {
     let field = |value: &str| {

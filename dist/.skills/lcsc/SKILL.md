@@ -20,11 +20,11 @@ A catalog card has `supplier`, `part`, `mpn`, `manufacturer`, `package`, `catego
 
 ## Search
 
-`pcbcraft parts search --supplier jlcpcb --query "C14663"` searches the JLCPCB assembly catalog. `--supplier` is `jlcpcb`. The query is a keyword, an MPN, or an LCSC number. The command prints a JSON array. One hit is still an array.
+`pcbcraft parts search --supplier jlcpcb --query "C14663"` searches the JLCPCB assembly catalog. `--supplier` is `jlcpcb`. The query is a keyword, an MPN, or an LCSC number. A number alone gives that one part, in stock or not. The command prints a JSON array. One hit is still an array.
 
 `--limit` defaults to 10 and is from 1 to 50. In-stock parts are the default. `--include-out-of-stock` keeps empty stock. `--basic` keeps basic and preferred parts only.
 
-Product attributes are a JSON object on stdin, a JSON file argument, or repeated `-p key=value`. `package` and `manufacturer` filter those fields. Any other key is a catalog attribute in the catalog's own spelling, for example `Resistance=10kΩ` and `Tolerance=±1%`. `10kΩ` is the catalog string. `10k` and `10000` are different strings. A list, or a repeated key, is OR. Different keys are AND. The same spellings are the `name` and `value` fields from `components show`.
+Product attributes are a JSON file as the last argument, `-` there for JSON on stdin, or repeated `-p key=value`. `package` and `manufacturer` filter those fields. Any other key is a catalog attribute in the catalog's own spelling, for example `Resistance=10kΩ` and `Tolerance=±1%`. `10kΩ` is the catalog string. `10k` and `10000` are different strings. A list, or a repeated key, is OR. Different keys are AND. The same spellings are the `name` and `value` fields from `components show`.
 
 ```text
 pcbcraft parts search --supplier jlcpcb --query "0805 100R" --basic

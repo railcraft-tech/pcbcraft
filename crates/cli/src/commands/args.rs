@@ -127,10 +127,6 @@ pub enum BoardProfile {
     Show,
 }
 
-fn default_side() -> String {
-    "front".into()
-}
-
 fn default_width() -> u32 {
     1024
 }
@@ -225,10 +221,11 @@ pub struct TwoDArgs {
     #[arg(long)]
     #[serde(default)]
     pub symbol: Option<String>,
-    /// `front` or `back`. With --symbol, the footprint chooses the face.
-    #[arg(long, default_value = "front")]
-    #[serde(default = "default_side")]
-    pub side: String,
+    /// `front` or `back`. Defaults to the side of the footprint with --symbol,
+    /// and to `front` without it.
+    #[arg(long)]
+    #[serde(default)]
+    pub side: Option<String>,
     /// Extra space around the symbol. Defaults to 5mm. Requires --symbol.
     #[arg(long)]
     #[serde(default)]
@@ -266,7 +263,7 @@ impl Default for TwoDArgs {
             input: None,
             board: None,
             symbol: None,
-            side: default_side(),
+            side: None,
             around_space: None,
             width: default_width(),
             mark: Vec::new(),
@@ -398,10 +395,10 @@ pub struct SearchArgs {
     /// `jlcpcb` searches the JLCPCB assembly catalog.
     #[arg(long)]
     pub supplier: String,
-    /// Keyword sent to the catalog.
+    /// Keyword sent to the catalog, or the number of one part, such as C2040.
     #[arg(long)]
     pub query: String,
-    /// JSON file of product attributes. When omitted, a non-empty pipe is read instead.
+    /// JSON file of product attributes, or `-` for the standard input.
     #[arg(value_name = "ATTRIBUTES.json")]
     #[serde(default)]
     pub params: Option<PathBuf>,

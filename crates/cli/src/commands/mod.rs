@@ -404,8 +404,8 @@ fn registry() -> Vec<Tool> {
                 json!({
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."},
-                    "symbol": {"type": "string", "description": "Footprint reference to frame, for example J1. Its face is chosen from the footprint."},
-                    "side": {"type": "string", "enum": ["front", "back"], "description": "front or back. Defaults to front."},
+                    "symbol": {"type": "string", "description": "Footprint reference to frame, for example J1."},
+                    "side": {"type": "string", "enum": ["front", "back"], "description": "front or back. Defaults to the side of the footprint with symbol, and to front without it."},
                     "around_space": {"type": "string", "description": "Extra space around the symbol. Defaults to 5mm. Requires symbol."},
                     "width": {"type": "integer", "description": "Square image side in pixels. Defaults to 1024."},
                     "mark": marks_property(),
@@ -502,7 +502,7 @@ fn registry() -> Vec<Tool> {
             input_schema: schema(
                 json!({
                     "supplier": {"type": "string", "description": "jlcpcb"},
-                    "query": {"type": "string", "description": "Keyword, for example resistor or STM32F103C8T6."},
+                    "query": {"type": "string", "description": "Keyword, for example resistor or STM32F103C8T6, or the number of one part, such as C2040."},
                     "params": {"type": "string", "description": "JSON file of product attributes. Relative paths are resolved from cwd. The same object as attributes."},
                     "param": {
                         "type": "array",

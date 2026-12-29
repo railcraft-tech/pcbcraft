@@ -128,12 +128,27 @@ fn search_package(
 impl LcscCatalog {
     /// Keyword plus the caller's product attributes. Package words in the
     /// keyword are not turned into a package filter; that filter is `package`.
+    /// A keyword that is a number of the catalog gives that part, in stock or
+    /// not, and not those with a similar number.
     pub fn search_attributes(
         &self,
         keyword: &str,
         attributes: &ProductAttributes,
         limit: u32,
     ) -> Result<Vec<PartRecord>> {
+        self.search_attributes_with(keyword, attributes, limit, &mut |body| post_raw(body))
+    }
+
+    fn search_attributes_with(
+        &self,
+        keyword: &str,
+        attributes: &ProductAttributes,
+        limit: u32,
+        post: &mut Post,
+    ) -> Result<Vec<PartRecord>> {
+        if attributes.is_empty() && is_catalog_number(keyword) {
+            return fetch_with(&[keyword.trim().to_ascii_uppercase()], post);
+        }
         let body = request_body(
             keyword,
             self.in_stock,
@@ -141,8 +156,16 @@ impl LcscCatalog {
             limit,
             Some(attributes),
         );
-        post_search(&body)
+        Ok(parse_page(&post(&body)?)?.records)
     }
+}
+
+/// `C2040`, but not the package `C0402`: no number begins with a zero.
+fn is_catalog_number(keyword: &str) -> bool {
+    let digits = keyword.trim().strip_prefix(['C', 'c']).unwrap_or_default();
+    !digits.is_empty()
+        && !digits.starts_with('0')
+        && digits.bytes().all(|digit| digit.is_ascii_digit())
 }
 
 fn request_body(
@@ -203,10 +226,6 @@ struct Page {
 
 fn post_raw(body: &serde_json::Value) -> Result<serde_json::Value> {
     super::http::post_json(SEARCH, body).context("LCSC search")
-}
-
-fn post_search(body: &serde_json::Value) -> Result<Vec<PartRecord>> {
-    Ok(parse_page(&post_raw(body)?)?.records)
 }
 
 fn parse_page(payload: &serde_json::Value) -> Result<Page> {
@@ -709,6 +728,33 @@ mod tests {
         })
         .unwrap_err();
         assert!(err.to_string().contains("no part C2040"), "{err}");
+    }
+
+    #[test]
+    fn a_number_of_the_catalog_is_asked_for_by_its_number() {
+        let search = |keyword: &str, attributes: &ProductAttributes| {
+            let mut asked = Vec::new();
+            let found = LcscCatalog::default().search_attributes_with(
+                keyword,
+                attributes,
+                10,
+                &mut |body| {
+                    asked.push(body.clone());
+                    let rows = vec![row("C457830", "0805", 9), row("C45783", "1210", 0)];
+                    Ok(page(rows, 2))
+                },
+            );
+            let ids: Vec<String> = found.unwrap().into_iter().map(|own| own.part_id).collect();
+            (ids, asked[0].get("presaleType").is_some())
+        };
+        let nothing = ProductAttributes::default();
+        assert_eq!(search(" c45783", &nothing), (vec!["C45783".into()], false));
+        let both = vec!["C457830".to_string(), "C45783".to_string()];
+        for word in ["C0402", "C", "C45783 capacitor"] {
+            assert_eq!(search(word, &nothing), (both.clone(), true), "{word}");
+        }
+        let package = parse_product_attributes_text(r#"{"package": "1210"}"#).unwrap();
+        assert_eq!(search("C45783", &package), (both, true));
     }
 
     #[test]

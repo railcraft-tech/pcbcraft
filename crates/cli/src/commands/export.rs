@@ -299,8 +299,7 @@ fn two_d_result(cwd: &Path, args: &TwoDArgs) -> Result<Outcome> {
         grid: args.grid,
         highlight: args.highlight.clone(),
     };
-    let requested = Face::parse(&args.side)
-        .with_context(|| format!("--side must be front or back, not '{}'", args.side))?;
+    let requested = requested_face(args.side.as_deref())?;
     // Framing needs only outlines, not clearance rules, so a lone .kicad_pcb
     // renders and no geometry cache is written.
     let kicad = KiCad::from_env();
@@ -313,7 +312,8 @@ fn two_d_result(cwd: &Path, args: &TwoDArgs) -> Result<Outcome> {
                 None => 5.0,
             };
             let (bounds, shapes) = symbol_view(&geometry, symbol)?;
-            (square_around(bounds, margin), symbol_face(&shapes))
+            let own = symbol_face(&shapes);
+            (square_around(bounds, margin), requested.unwrap_or(own))
         }
         // KiCad writes an image a few percent smaller than requested and keeps
         // the centre, so a margin keeps the board edges in the picture.
@@ -322,18 +322,13 @@ fn two_d_result(cwd: &Path, args: &TwoDArgs) -> Result<Outcome> {
                 board_window,
                 KICAD_WHOLE_BOARD_MARGIN * board_window.longer_side(),
             ),
-            requested,
+            requested.unwrap_or(Face::Front),
         ),
     };
     // The camera is always aimed explicitly, so the pixel frame does not
     // depend on how KiCad fits a whole board by itself.
     let camera = render_frame(board_window, square);
-    let suffix = match (&args.symbol, face) {
-        (Some(symbol), _) => format!("{symbol}-2d.png"),
-        (None, Face::Back) => "back-2d.png".into(),
-        (None, Face::Front) => "2d.png".into(),
-    };
-    let name = format!("{}-{suffix}", project.stem());
+    let name = picture_name(&project.stem(), args.symbol.as_deref(), requested);
     let dir = ScratchDir::new("2d");
     let temp = dir.join("render.png");
     kicad.render_top(board, &temp, args.width, face.render_side(), camera)?;
@@ -354,6 +349,25 @@ fn two_d_result(cwd: &Path, args: &TwoDArgs) -> Result<Outcome> {
     Ok(Outcome::image(name, bytes, frame, target).about([saved]))
 }
 
+fn requested_face(side: Option<&str>) -> Result<Option<Face>> {
+    side.map(|side| {
+        Face::parse(side).with_context(|| format!("--side must be front or back, not '{side}'"))
+    })
+    .transpose()
+}
+
+/// A part seen from a side that was asked for has a name of its own, so both
+/// sides can lie beside each other.
+fn picture_name(project: &str, symbol: Option<&str>, requested: Option<Face>) -> String {
+    match (symbol, requested) {
+        (Some(symbol), Some(Face::Front)) => format!("{project}-{symbol}-front-2d.png"),
+        (Some(symbol), Some(Face::Back)) => format!("{project}-{symbol}-back-2d.png"),
+        (Some(symbol), None) => format!("{project}-{symbol}-2d.png"),
+        (None, Some(Face::Back)) => format!("{project}-back-2d.png"),
+        (None, _) => format!("{project}-2d.png"),
+    }
+}
+
 /// A CSV the command made, going to `output` or to `name` in `cwd`.
 fn csv_file(cwd: &Path, output: Option<&Path>, name: String, text: String) -> Outcome {
     let target = Target::of(cwd, output, &name);
@@ -364,16 +378,49 @@ fn csv_file(cwd: &Path, output: Option<&Path>, name: String, text: String) -> Ou
 mod tests {
     use std::path::Path;
 
-    use pcbcraft_domain::geometry::{board_window, Point};
+    use pcbcraft_domain::geometry::{board_window, Face, Point};
     use serde_json::json;
 
-    use super::two_d;
+    use super::{picture_name, requested_face, two_d};
     use crate::commands::args::TwoDArgs;
     use crate::commands::output::{Product, ScratchDir};
     use pcbcraft_application::ports::BoardSource;
     use pcbcraft_kicad::KiCad;
 
     const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/two-resistors");
+
+    #[test]
+    fn a_side_that_is_given_wins_and_names_the_picture() {
+        let back = requested_face(Some("back")).unwrap();
+        assert_eq!(back, Some(Face::Back));
+        assert_eq!(picture_name("pi", Some("J17"), back), "pi-J17-back-2d.png");
+        assert_eq!(picture_name("pi", Some("J17"), None), "pi-J17-2d.png");
+        assert_eq!(picture_name("pi", None, back), "pi-back-2d.png");
+        assert_eq!(picture_name("pi", None, None), "pi-2d.png");
+        let wrong = requested_face(Some("left")).unwrap_err();
+        assert!(wrong.to_string().contains("not 'left'"), "{wrong}");
+    }
+
+    /// Needs `kicad-cli`, as the test of the frame does.
+    #[test]
+    #[ignore = "needs kicad-cli"]
+    fn both_sides_of_the_board_can_be_seen_around_a_part() {
+        let dir = ScratchDir::new("render-side");
+        for file in ["board.kicad_pcb", "board.kicad_pro"] {
+            std::fs::copy(Path::new(FIXTURE).join(file), dir.join(file)).unwrap();
+        }
+        let picture = |view: serde_json::Value| {
+            let args: TwoDArgs = serde_json::from_value(view).unwrap();
+            let Product::File { artifact, .. } = two_d(&dir, &args).product else {
+                panic!("a file");
+            };
+            artifact.bytes
+        };
+        let view = |side| json!({"input": "board.kicad_pcb", "symbol": "R1", "side": side});
+        let own = picture(json!({"input": "board.kicad_pcb", "symbol": "R1"}));
+        assert!(own == picture(view("front")), "R1 is on the front");
+        assert!(own != picture(view("back")), "the other side was asked for");
+    }
 
     /// Bounding box of the pixels KiCad painted: the background is transparent.
     fn painted_box(png_bytes: &[u8]) -> (f64, f64, f64, f64) {
@@ -416,6 +463,7 @@ mod tests {
             json!({"input": "board.kicad_pcb", "width": 1024}),
             // R1 sits 10 mm from the left and top edges, so both edges are in view.
             json!({"input": "board.kicad_pcb", "symbol": "R1", "around_space": "14mm", "width": 400}),
+            json!({"input": "board.kicad_pcb", "symbol": "R1", "side": "back", "around_space": "14mm", "width": 400}),
         ];
         for view in views {
             let args: TwoDArgs = serde_json::from_value(view.clone()).unwrap();

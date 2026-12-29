@@ -58,18 +58,17 @@ fn alternatives_result(cwd: &Path, args: &AltArgs) -> Result<Outcome> {
     }
 }
 
-/// A non-empty pipe is the attribute document. An empty pipe leaves a file in place.
-pub fn read_piped_attributes(args: &mut SearchArgs, piped: Option<String>) -> Result<()> {
-    let Some(text) = piped else {
-        return Ok(());
-    };
-    if text.trim().is_empty() {
-        return Ok(());
+/// `-` in place of the file takes the attributes from the standard input.
+/// Without it nothing is read: a program that calls pcbcraft may keep that open
+/// and never write to it.
+pub fn read_piped_attributes(
+    args: &mut SearchArgs,
+    read: impl FnOnce() -> Result<Option<String>>,
+) -> Result<()> {
+    if args.params.as_deref() == Some(Path::new("-")) {
+        args.params = None;
+        args.stdin_json = Some(read()?.unwrap_or_default());
     }
-    if args.params.is_some() {
-        bail!("pass product attributes as a file or on stdin, not both");
-    }
-    args.stdin_json = Some(text);
     Ok(())
 }
 
@@ -88,7 +87,7 @@ fn search_result(cwd: &Path, args: &SearchArgs) -> Result<Outcome> {
         bail!("limit must be from 1 to 50");
     }
     let attributes = load_attributes(cwd, args)?;
-    if args.query.trim().is_empty() && attributes_empty(&attributes) {
+    if args.query.trim().is_empty() && attributes.is_empty() {
         bail!("pass a query or at least one attribute");
     }
     let catalog = LcscCatalog {
@@ -97,12 +96,6 @@ fn search_result(cwd: &Path, args: &SearchArgs) -> Result<Outcome> {
     };
     let found = catalog.search_attributes(&args.query, &attributes, args.limit as u32)?;
     Outcome::json(show_part::list_json(&found))
-}
-
-fn attributes_empty(attributes: &ProductAttributes) -> bool {
-    attributes.package.is_empty()
-        && attributes.manufacturer.is_empty()
-        && attributes.attributes.is_empty()
 }
 
 fn load_attributes(cwd: &Path, args: &SearchArgs) -> Result<ProductAttributes> {
@@ -417,16 +410,16 @@ mod tests {
             .to_string()
             .contains("not more than one"));
 
+        for params in [None, Some("params.json".into())] {
+            let mut unasked = args();
+            unasked.params = params.clone();
+            read_piped_attributes(&mut unasked, || panic!("it was read")).unwrap();
+            assert_eq!((unasked.params, unasked.stdin_json), (params, None));
+        }
         let mut piped = args();
-        piped.params = Some("params.json".into());
-        assert!(read_piped_attributes(&mut piped, Some("{}".into()))
-            .unwrap_err()
-            .to_string()
-            .contains("not both"));
-        let mut empty_pipe = args();
-        empty_pipe.params = Some("params.json".into());
-        read_piped_attributes(&mut empty_pipe, Some(" \n".into())).unwrap();
-        assert!(empty_pipe.stdin_json.is_none());
+        piped.params = Some("-".into());
+        read_piped_attributes(&mut piped, || Ok(Some("{}".into()))).unwrap();
+        assert_eq!((piped.params, piped.stdin_json), (None, Some("{}".into())));
 
         let mut inline = args();
         inline.attributes = Some(json!({"manufacturer": "Yageo"}));

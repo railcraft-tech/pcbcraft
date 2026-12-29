@@ -145,7 +145,10 @@ fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<Outcome> {
         args.junit_xml.as_deref(),
         (tests, broken),
         color,
-        &config.skipped,
+        Skipped {
+            entries: &config.skipped,
+            is_whole_run: args.name.is_none() && args.group.is_none(),
+        },
         (args.baseline.as_deref(), args.save_baseline.as_deref()),
         args.format,
     )
@@ -183,7 +186,10 @@ fn single_run_result(cwd: &Path, args: &SingleRunArgs, color: bool) -> Result<Ou
         None,
         (vec![test], Vec::new()),
         color,
-        &skipped,
+        Skipped {
+            entries: &skipped,
+            is_whole_run: false,
+        },
         (args.baseline.as_deref(), args.save_baseline.as_deref()),
         args.format,
     )
@@ -234,12 +240,19 @@ fn parse_spec_text(text: &str) -> Result<serde_json::Value, String> {
     }
 }
 
+/// The entries of `tests.skipped`, and whether the run has every test that they
+/// may be about.
+struct Skipped<'a> {
+    entries: &'a [String],
+    is_whole_run: bool,
+}
+
 fn execute(
     cwd: &Path,
     junit: Option<&Path>,
     (tests, broken): (Vec<LoadedTest>, Vec<BrokenFile>),
     color: bool,
-    skipped: &[String],
+    skipped: Skipped,
     (baseline, save): (Option<&Path>, Option<&Path>),
     format: OutputFormat,
 ) -> Result<Outcome> {
@@ -274,7 +287,7 @@ fn execute(
         broken,
         &ctx,
         &mut printer,
-        skipped,
+        skipped.entries,
         Some(&mut comparison),
     )?;
     if !totals.is_blocked() {
@@ -295,8 +308,10 @@ fn execute(
         blocked(stdout, format)
     } else {
         let mut stderr = String::new();
-        for entry in &totals.unmatched_skips {
-            stderr.push_str(&format!("skipped entry '{entry}' did not match a test\n"));
+        if skipped.is_whole_run && totals.broken.is_empty() {
+            for entry in &totals.unmatched_skips {
+                stderr.push_str(&format!("skipped entry '{entry}' did not match a test\n"));
+            }
         }
         let counts = comparison.counts();
         if let Some(counts) = counts {
@@ -750,6 +765,35 @@ DRCValidator
         };
         let list = super::list(&cwd, &list).deliver(Frontend::Cli).stdout;
         assert!(list.contains("old  cannot run: no key 'warn'"), "{list}");
+    }
+
+    #[test]
+    fn only_a_run_of_every_test_says_that_an_entry_skips_nothing() {
+        const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/two-resistors");
+        let cwd = scratch("unmatched-skip");
+        for file in ["board.kicad_pcb", "board.kicad_pro"] {
+            fs::copy(Path::new(FIXTURE).join(file), cwd.join(file)).unwrap();
+        }
+        let config = "tests:\n  skipped: [VoltageRating.C21]\n  groups: {quick: [angles]}\n";
+        fs::write(cwd.join("pcbcraft.yaml"), config).unwrap();
+        let write = |name: &str, text: &str| fs::write(cwd.join(name), text).unwrap();
+        write(
+            "angles.json",
+            r#"{"type": "RoutingAngles", "spec": {"project": "board.kicad_pro"}}"#,
+        );
+        let notes = |args: serde_json::Value| {
+            let args: RunArgs = serde_json::from_value(args).unwrap();
+            super::run(&cwd, &args, false).deliver(Frontend::Cli).stderr
+        };
+        let all = notes(json!({"directory": "."}));
+        assert!(all.contains("'VoltageRating.C21' did not match"), "{all}");
+        let one = notes(json!({"directory": ".", "name": "angles"}));
+        assert!(!one.contains("did not match"), "{one}");
+        let group = notes(json!({"directory": ".", "group": "quick"}));
+        assert!(!group.contains("did not match"), "{group}");
+        write("half.json", "{");
+        let broken = notes(json!({"directory": "."}));
+        assert!(!broken.contains("did not match"), "{broken}");
     }
 
     #[test]

@@ -17,6 +17,23 @@ pub(crate) fn item_id(expr: &SExpr) -> Option<&str> {
     child_atom(expr, "uuid").or_else(|| child_atom(expr, "tstamp"))
 }
 
+/// Whether KiCad gives such a thing in a footprint an id. Anything else says what
+/// the footprint is.
+pub(crate) fn gets_id(kind: &str) -> bool {
+    const OTHERS: [&str; 9] = [
+        "property",
+        "pad",
+        "zone",
+        "point",
+        "group",
+        "dimension",
+        "table",
+        "image",
+        "barcode",
+    ];
+    kind.starts_with("fp_") || OTHERS.contains(&kind)
+}
+
 /// `(locked yes)`, or the word `locked` in files before KiCad 8. The first
 /// word of a footprint is its name.
 pub(crate) fn is_locked(expr: &SExpr) -> bool {

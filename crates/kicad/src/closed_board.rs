@@ -260,7 +260,7 @@ pub(crate) fn replace(board: &Path, old: &str, new: &str) -> Result<PathBuf> {
 }
 
 /// The text of a board with every edit in it.
-fn changed(text: &str, edits: &[Edit]) -> Result<String> {
+pub(crate) fn changed(text: &str, edits: &[Edit]) -> Result<String> {
     let root = Form::first(text).context("the board file has no content")?;
     let items = items_by_id(text)?;
     let find = |id: &str| {

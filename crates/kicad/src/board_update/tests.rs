@@ -227,6 +227,84 @@ fn another_footprint_takes_the_place_of_the_old_one() {
     assert!(made.text.contains("(at -1.5 0 90)"), "{}", made.text);
 }
 
+/// Most libraries of KiCad have none, and so had what is made from them. Without
+/// an id KiCad's DRC cannot say which thing it means.
+#[test]
+fn a_part_gets_the_ids_that_its_library_does_not_have() {
+    let without: String = LIBRARY
+        .split(" (uuid \"l")
+        .enumerate()
+        .map(|(index, piece)| match index {
+            0 => piece.to_string(),
+            _ => piece.split_once(')').unwrap().1.to_string(),
+        })
+        .collect();
+    let without = without.replace("(group \"\" (members \"l7\" \"l8\"))", "");
+    let own = FoundFootprint::Library(definition(without).unwrap());
+    let footprints = [("own:R2".to_string(), own)].into();
+    let parts = [wanted("R1", "own:R2", ["A", ""])];
+    let placed = placed_board(BOARD).unwrap();
+    let update = compare(&parts, &placed, &Wishes::default());
+    let made = KiCad::from_env().updated(BOARD, &parts, &placed, &update, &footprints);
+    let made = board_sexp(&made.unwrap().text).unwrap();
+    let part = crate::sexp_util::child(&made, "footprint").unwrap();
+    let things = children(part).iter().filter(|item| {
+        let kind = crate::net::head(item).unwrap_or_default();
+        let is_filter = crate::net::atom_at(item, 1) == Some("ki_fp_filters");
+        kind == "pad" || kind == "fp_line" || (kind == "property" && !is_filter)
+    });
+    let ids: Vec<_> = things.map(crate::sexp_util::item_id).collect();
+    assert_eq!(ids.len(), 9);
+    let ids: BTreeSet<&str> = ids.into_iter().flatten().collect();
+    assert_eq!(ids.len(), 9, "{ids:?}");
+}
+
+/// Whether a part can be moved depends on what its footprint has, so many kinds
+/// of them are tried.
+#[test]
+#[ignore = "reads the footprints of the installed KiCad"]
+fn parts_from_the_libraries_of_the_installed_kicad_can_be_moved() {
+    use pcbcraft_application::ports::{Edit, Motion, SavedBoard};
+
+    let folders = fs::read_dir("/usr/share/kicad/footprints").expect("KiCad's footprints");
+    let files = folders.flat_map(|folder| fs::read_dir(folder.unwrap().path()).unwrap());
+    let mut files: Vec<PathBuf> = files.map(|file| file.unwrap().path()).collect();
+    files.sort();
+    let kicad = KiCad::from_env();
+    let (mut moved, mut wrong) = (0, Vec::new());
+    for file in files.iter().step_by(40) {
+        let own = definition(fs::read_to_string(file).unwrap()).unwrap();
+        let footprints = [("own:R2".to_string(), FoundFootprint::Library(own))].into();
+        let mut new = wanted("R2", "own:R2", ["A", "GND"]);
+        new.paths = vec!["/r2".into()];
+        let parts = [new];
+        let placed = placed_board(BOARD).unwrap();
+        let update = compare(&parts, &placed, &Wishes::default());
+        let made = kicad.updated(BOARD, &parts, &placed, &update, &footprints);
+        // Some have a pad of a shape that pcbcraft cannot measure.
+        let Ok(UpdatedBoard { text: made, .. }) = made else {
+            continue;
+        };
+        let id = placed_board(&made).unwrap().parts[1].id.clone();
+        for (rotation, flip) in [(90.0, false), (33.3, false), (-90.0, true), (0.0, true)] {
+            let edits = [Edit::Move(Motion {
+                id: id.clone(),
+                at: [30_000_000, 5_000_000],
+                rotation,
+                flip,
+            })];
+            let after = closed_board::changed(&made, &edits).unwrap();
+            let found = kicad.side_effects(&made, &after, &edits).unwrap();
+            if !found.is_empty() {
+                wrong.push(format!("{} {rotation} {flip}: {found:?}", file.display()));
+            }
+            moved += 1;
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(moved > 1000, "{moved}");
+}
+
 /// A board on which R1 gets a footprint with a keepout, in the place where it is,
 /// and R2 with the same one is new.
 fn with_keepouts(board: &str) -> UpdatedBoard {

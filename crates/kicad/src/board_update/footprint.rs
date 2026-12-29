@@ -13,6 +13,7 @@ use crate::draft::{board_points, mm};
 use crate::form::{Edits, Form};
 use crate::layout::{laid_out, quoted};
 use crate::net::{atom_at, parse_sexp};
+use crate::sexp_util::gets_id;
 
 /// What a part on a board has and one in a library does not, or has of its own.
 const OWN: [&str; 14] = [
@@ -403,7 +404,7 @@ pub(super) fn with_texts_of(new: &str, old: &str, is_same: bool) -> Result<Strin
 }
 
 /// Every id in a library is there in each part that is made from it, so a part
-/// gets its own. Groups name theirs too.
+/// gets its own. Groups name theirs too. Many libraries have none.
 fn with_new_ids(text: &str) -> String {
     let mut ids: HashMap<&str, String> = HashMap::new();
     for rest in text.split("(uuid \"").skip(1) {
@@ -413,5 +414,16 @@ fn with_new_ids(text: &str) -> String {
     }
     let words = text.split('"');
     let words = words.map(|word| ids.get(word).map_or(word, String::as_str));
-    words.collect::<Vec<_>>().join("\"")
+    let text = &words.collect::<Vec<_>>().join("\"");
+    let mut edits = Edits::default();
+    let things = Form::first(text).map_or_else(Vec::new, |root| root.children(text));
+    for thing in things {
+        let has_one = ["uuid", "tstamp"]
+            .iter()
+            .any(|name| thing.child(text, name).is_some());
+        if gets_id(thing.head(text)) && !has_one {
+            edits.insert(thing.end - 1, format!("(uuid \"{}\")", Uuid::new_v4()));
+        }
+    }
+    edits.made_in(text)
 }

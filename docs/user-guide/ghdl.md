@@ -18,7 +18,7 @@ pcbcraft ghdl run models.vhd test.vhd --part U1=ls138 --part U2=ls245 --high +3V
 
 Most ports of `board` are `inout`, because any pin on the net may drive it. VHDL takes only a signal for such a port, and refuses a constant such as `\/ADDR0\ => '1'` with `only 'in' ports may be associated with expression`. Make one signal for each level, **assign** it, and give it to as many ports as you like. With a start value alone nothing drives it, and the net has no level:
 
-```text
+```vhdl
 architecture bench of test is
   signal low, high: std_logic;
 begin

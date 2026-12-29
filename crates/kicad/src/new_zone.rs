@@ -101,7 +101,11 @@ mod tests {
             for (net, table) in [("\"GND\"", ""), ("7", "(net 7 \"GND\")")] {
                 let form = zone_form("z1", &zone, net);
                 let text = format!("(kicad_pcb (version 20240108) {layers} {table} {form})");
-                assert_eq!(parse_board(&text).unwrap().pours, [zone.clone()], "{text}");
+                assert_eq!(
+                    parse_board(&text).unwrap().pours,
+                    std::slice::from_ref(&zone),
+                    "{text}"
+                );
             }
         }
     }

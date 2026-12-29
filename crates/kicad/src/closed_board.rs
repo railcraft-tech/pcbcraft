@@ -670,7 +670,7 @@ mod tests {
         board.text = board.text.replacen("(fill\n\t\t\t(thermal_gap", filled, 1);
         assert!(board.text.contains(filled) && board.altered(&own).unwrap().is_empty());
         board.text = board.text.replacen("(priority 1)", "(priority 2)", 1);
-        assert_eq!(board.altered(&own).unwrap(), [id.clone()]);
+        assert_eq!(board.altered(&own).unwrap(), std::slice::from_ref(&id));
         board.change("back", &[Edit::Delete(id)]).unwrap();
         assert_eq!(board.text, BOARD);
     }

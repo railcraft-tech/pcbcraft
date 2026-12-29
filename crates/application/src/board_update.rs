@@ -121,14 +121,21 @@ fn save(desk: &Desk, plan: &Plan, made: &UpdatedBoard, answer: &mut Value) -> Re
         .filter(of_parity)
         .map(|own| violation_json(own, &nobody))
         .collect();
-    let wrong = after.iter().any(|own| SETTLED.contains(&own.kind.as_str()));
     answer["parity"] = json!(parity);
     let after = DraftFindings {
         violations: after,
         ..DraftFindings::default()
     };
     answer["drc"] = difference(&before, &after);
-    if wrong && answer["notes"] == json!([]) {
+    // What the board had before and still has is in `parity` and in the notes.
+    let new = answer["drc"]["appeared"].as_array();
+    let new = new
+        .into_iter()
+        .flatten()
+        .filter_map(|own| own["rule"].as_str());
+    let is_wrong = new.into_iter().any(|rule| SETTLED.contains(&rule));
+    let is_explained = plan.pins_without_pad().iter().any(|(_, is_new)| *is_new);
+    if is_wrong && !is_explained {
         answer["ok"] = json!(false);
         answer["problems"] = json!([
             "KiCad says that the board still does not follow the schematic, see parity. Nothing \
@@ -225,12 +232,31 @@ impl Plan {
                 ));
             }
         }
-        let added = self.update.add.iter().map(|index| (*index, None));
-        let changed = self.update.parts.iter();
-        let changed =
-            changed.map(|part| (part.wanted, (!part.is_exchanged).then_some(part.placed)));
-        for (index, placed) in added.chain(changed) {
-            let part = &self.wanted[index];
+        notes.extend(self.pins_without_pad().into_iter().map(|(note, _)| note));
+        for net in self.update.nets.iter().filter(|net| !net.others.is_empty()) {
+            notes.push(format!(
+                "the pads of {} are on {} and {} now. Its copper goes to {}, so it has to be cut",
+                net.from,
+                net.to,
+                net.others.join(", "),
+                net.to
+            ));
+        }
+        for net in &self.update.left {
+            notes.push(format!("{net} has copper and no pad any more"));
+        }
+        notes
+    }
+
+    /// Pins that no pad of their footprint belongs to, for each part, and whether
+    /// the update puts this footprint on the board.
+    fn pins_without_pad(&self) -> Vec<(String, bool)> {
+        let mut found = Vec::new();
+        let exchanged = self.update.parts.iter().filter(|part| part.is_exchanged);
+        let exchanged: BTreeSet<usize> = exchanged.map(|part| part.wanted).collect();
+        for (index, part) in self.wanted.iter().enumerate() {
+            let placed = self.update.pairs.get(&index).copied();
+            let placed = placed.filter(|_| !exchanged.contains(&index));
             let pads: BTreeSet<&str> = match placed {
                 Some(placed) => {
                     let pads = self.placed.parts[placed].pads.iter();
@@ -247,27 +273,16 @@ impl Plan {
             let pins = part.pads.keys().filter(|pin| !pads.contains(pin.as_str()));
             let pins: Vec<&str> = pins.map(String::as_str).collect();
             if !pins.is_empty() {
-                notes.push(format!(
+                let note = format!(
                     "{}: {} has no pad for pin {}",
                     part.reference,
                     part.footprint,
                     pins.join(", ")
-                ));
+                );
+                found.push((note, placed.is_none()));
             }
         }
-        for net in self.update.nets.iter().filter(|net| !net.others.is_empty()) {
-            notes.push(format!(
-                "the pads of {} are on {} and {} now. Its copper goes to {}, so it has to be cut",
-                net.from,
-                net.to,
-                net.others.join(", "),
-                net.to
-            ));
-        }
-        for net in &self.update.left {
-            notes.push(format!("{net} has copper and no pad any more"));
-        }
-        notes
+        found
     }
 
     fn json(&self, made: Option<&UpdatedBoard>) -> Value {
@@ -362,6 +377,8 @@ mod tests {
         is_only_on_board: bool,
         /// What KiCad finds in every board.
         finds: Option<&'static str>,
+        /// Only when the board has this part.
+        finds_from: &'static str,
         is_locked: bool,
         waits: bool,
     }
@@ -471,7 +488,8 @@ mod tests {
         }
 
         fn check(&self, _: &Path, _: &Path, text: &str) -> Result<(Vec<Violation>, String)> {
-            let found = self.finds.map(|kind| Violation {
+            let finds = self.finds.filter(|_| text.contains(self.finds_from));
+            let found = finds.map(|kind| Violation {
                 check: "drc".into(),
                 severity: Severity::Error,
                 kind: kind.into(),
@@ -591,10 +609,29 @@ mod tests {
             problem(&stale).contains("R1: the library of own:R"),
             "{stale}"
         );
-        let wrong = refused(|it| it.finds = Some("net_conflict")).unwrap();
+        let wrong = refused(|it| (it.finds, it.finds_from) = (Some("net_conflict"), "R2")).unwrap();
         assert!(problem(&wrong).contains("see parity"), "{wrong}");
         let again = refused(|it| it.wanted[0].paths[0] = "/new".into()).unwrap();
         assert!(problem(&again).contains("by_reference"), "{again}");
+    }
+
+    #[test]
+    fn what_the_board_had_before_does_not_stop_an_update() {
+        let mut project = Project::new("R1", &["R1", "R2"]);
+        project.wanted[0]
+            .pads
+            .insert("M1".into(), PadNet::default());
+        project.finds = Some("net_conflict");
+        project.finds_from = "R1";
+        let answer = project.update(|_| {}).unwrap();
+        assert_eq!(answer["saved"], true, "{answer}");
+        assert_eq!(answer["notes"], json!(["R1: own:R has no pad for pin M1"]));
+        assert_eq!(answer["parity"][0]["rule"], "net_conflict");
+        // The same from the update itself is a mistake.
+        let mut project = Project::new("R1", &["R1", "R2"]);
+        project.finds = Some("net_conflict");
+        project.finds_from = "R2";
+        assert!(problem(&project.update(|_| {}).unwrap()).contains("see parity"));
     }
 
     #[test]

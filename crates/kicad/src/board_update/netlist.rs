@@ -75,6 +75,7 @@ fn wanted_part(comp: &SExpr) -> Option<WantedPart> {
             is_not_in_bom: properties.contains_key("exclude_from_bom"),
             is_not_in_positions: properties.contains_key("exclude_from_pos_files"),
         },
+        says_positions: false,
         pads: BTreeMap::new(),
     })
 }

@@ -25,6 +25,9 @@ pub struct WantedPart {
     /// The units with the numbers of their pins.
     pub units: Vec<(String, Vec<String>)>,
     pub marks: Marks,
+    /// Whether its sheet can say that a part is not in the position files. One
+    /// from before KiCad 10 cannot.
+    pub says_positions: bool,
     /// By the number of the pad.
     pub pads: BTreeMap<String, PadNet>,
 }
@@ -35,6 +38,39 @@ pub struct PadNet {
     pub net: String,
     pub function: String,
     pub kind: String,
+}
+
+impl WantedPart {
+    /// The marks that it gets on the board, where it has `own`. What the sheet
+    /// cannot say stays.
+    pub fn marks_on(&self, own: Marks) -> Marks {
+        let is_kept = !self.says_positions && own.is_not_in_positions;
+        Marks {
+            is_not_in_positions: self.marks.is_not_in_positions || is_kept,
+            ..self.marks
+        }
+    }
+
+    /// What the pads with these numbers are connected to, in the order of the
+    /// footprint. Several pads of a pin that is marked as not connected stay
+    /// apart: KiCad gives the second one the same name with `_1` behind it.
+    pub fn nets_of<'a>(&self, numbers: impl Iterator<Item = &'a str>) -> Vec<Option<PadNet>> {
+        let mut taken = BTreeSet::new();
+        let nets = numbers.map(|number| {
+            let mut own = self.pads.get(number)?.clone();
+            if own.kind.contains("no_connect") {
+                let mut name = own.net.clone();
+                let mut count = 0;
+                while !taken.insert(name.clone()) {
+                    count += 1;
+                    name = format!("{}_{count}", own.net);
+                }
+                own.net = name;
+            }
+            Some(own)
+        });
+        nets.collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -84,6 +120,8 @@ pub struct Wishes {
 /// places in the lists of the two.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BoardUpdate {
+    /// Which placed part each wanted one is, for those that both have.
+    pub pairs: BTreeMap<usize, usize>,
     /// Wanted parts that the board does not have.
     pub add: Vec<usize>,
     pub parts: Vec<PartUpdate>,
@@ -167,7 +205,7 @@ impl BoardUpdate {
 pub fn compare(wanted: &[WantedPart], board: &PlacedBoard, wishes: &Wishes) -> BoardUpdate {
     let mut update = BoardUpdate::default();
     let pairs = pairs(wanted, &board.parts, wishes.by_reference);
-    let mut moves: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
+    let mut moves: Moves = BTreeMap::new();
     for (index, part) in wanted.iter().enumerate() {
         let Some(&place) = pairs.get(&index) else {
             if part.footprint.is_empty() {
@@ -179,13 +217,12 @@ pub fn compare(wanted: &[WantedPart], board: &PlacedBoard, wishes: &Wishes) -> B
             continue;
         };
         let placed = &board.parts[place];
-        for (number, old) in &placed.pads {
-            if let Some(new) = part.pads.get(number) {
-                let targets = moves.entry(&old.net).or_default();
-                *targets.entry(&new.net).or_default() += 1;
-            }
+        let pads = pad_moves(placed, part);
+        for own in pads.iter().filter(|own| own.has_pin) {
+            let targets = moves.entry(own.from).or_default();
+            *targets.entry(own.to.clone()).or_default() += 1;
         }
-        let differences = differences(placed, part);
+        let differences = differences(placed, part, &pads);
         let is_exchanged = wishes.refresh.contains(&part.reference)
             || differences.iter().any(|one| one.what == Aspect::Footprint);
         if is_exchanged || !differences.is_empty() {
@@ -221,6 +258,7 @@ pub fn compare(wanted: &[WantedPart], board: &PlacedBoard, wishes: &Wishes) -> B
         }
     }
     (update.nets, update.left) = net_moves(wanted, board, &moves);
+    update.pairs = pairs;
     update
 }
 
@@ -262,7 +300,47 @@ fn pairs(
     pairs
 }
 
-fn differences(placed: &PlacedPart, wanted: &WantedPart) -> Vec<Difference> {
+/// How many pads went from each net to each other one.
+type Moves<'a> = BTreeMap<&'a str, BTreeMap<String, usize>>;
+
+/// The net that a pad has, and the one that it should have.
+struct PadMove<'a> {
+    number: &'a str,
+    from: &'a str,
+    to: String,
+    /// Whether the symbol has a pin for it.
+    has_pin: bool,
+}
+
+fn pad_moves<'a>(placed: &'a PlacedPart, wanted: &WantedPart) -> Vec<PadMove<'a>> {
+    // A pad without a number has no pin to follow.
+    let pads = placed.pads.iter().filter(|(number, _)| !number.is_empty());
+    let new = wanted.nets_of(pads.clone().map(|(number, _)| number.as_str()));
+    let moves = pads.zip(new).map(|((number, old), new)| PadMove {
+        number,
+        from: &old.net,
+        has_pin: new.is_some(),
+        to: new.map_or_else(String::new, |new| new.net),
+    });
+    let mut moves: Vec<PadMove> = moves.collect();
+    let mut nets: BTreeMap<&str, [Vec<String>; 2]> = BTreeMap::new();
+    for own in &moves {
+        let [from, to] = nets.entry(own.number).or_default();
+        from.push(own.from.to_string());
+        to.push(own.to.clone());
+    }
+    // It does not matter which of the pads of a number has which net.
+    nets.values_mut().flatten().for_each(|nets| nets.sort());
+    for own in &mut moves {
+        let [from, to] = &nets[own.number];
+        if from == to {
+            own.to = own.from.to_string();
+        }
+    }
+    moves
+}
+
+fn differences(placed: &PlacedPart, wanted: &WantedPart, pads: &[PadMove]) -> Vec<Difference> {
     let mut found = Vec::new();
     let mut check = |what: Aspect, from: &str, to: &str| {
         if from != to {
@@ -290,36 +368,27 @@ fn differences(placed: &PlacedPart, wanted: &WantedPart) -> Vec<Difference> {
         check(Aspect::Field(name.clone()), own, value);
     }
     let word = |is: bool| if is { "yes" } else { "no" };
+    let new = wanted.marks_on(placed.marks);
     let marks = [
-        (
-            Aspect::Unfitted,
-            placed.marks.is_unfitted,
-            wanted.marks.is_unfitted,
-        ),
+        (Aspect::Unfitted, placed.marks.is_unfitted, new.is_unfitted),
         (
             Aspect::NotInBom,
             placed.marks.is_not_in_bom,
-            wanted.marks.is_not_in_bom,
+            new.is_not_in_bom,
         ),
         (
             Aspect::NotInPositions,
             placed.marks.is_not_in_positions,
-            wanted.marks.is_not_in_positions,
+            new.is_not_in_positions,
         ),
     ];
     for (what, from, to) in marks {
         check(what, word(from), word(to));
     }
     let mut seen = BTreeSet::new();
-    for (number, pad) in &placed.pads {
-        // A pad without a number has no pin to follow.
-        if number.is_empty() {
-            continue;
-        }
-        let new = wanted.pads.get(number);
-        let new = new.map_or("", |pad| pad.net.as_str());
-        if seen.insert((number, &pad.net)) {
-            check(Aspect::Pad(number.clone()), &pad.net, new);
+    for own in pads {
+        if seen.insert((own.number, own.from, &own.to)) {
+            check(Aspect::Pad(own.number.to_string()), own.from, &own.to);
         }
     }
     found
@@ -330,7 +399,7 @@ fn differences(placed: &PlacedPart, wanted: &WantedPart) -> Vec<Difference> {
 fn net_moves(
     wanted: &[WantedPart],
     board: &PlacedBoard,
-    moves: &BTreeMap<&str, BTreeMap<&str, usize>>,
+    moves: &Moves,
 ) -> (Vec<NetMove>, Vec<String>) {
     let pads = wanted.iter().flat_map(|part| part.pads.values());
     let known: BTreeSet<&str> = pads.map(|pad| pad.net.as_str()).collect();
@@ -348,8 +417,10 @@ fn net_moves(
         if targets.contains_key(net.as_str()) || (is_known && targets.len() > 1) {
             continue;
         }
-        let mut sorted: Vec<(&str, usize)> =
-            targets.iter().map(|(to, pads)| (*to, *pads)).collect();
+        let mut sorted: Vec<(&str, usize)> = targets
+            .iter()
+            .map(|(to, pads)| (to.as_str(), *pads))
+            .collect();
         sorted.sort_by_key(|(_, pads)| std::cmp::Reverse(*pads));
         let mut names = sorted.into_iter().map(|(to, _)| to.to_string());
         nets.extend(names.next().map(|to| NetMove {
@@ -464,7 +535,7 @@ mod tests {
         let board = board(vec![placed("R1", &nets)], &["A", "GND"]);
         let update = plain(&[wanted("R1", &nets)], &board);
         assert!(update.is_empty(), "{update:?}");
-        assert_eq!(update, BoardUpdate::default());
+        assert_eq!((update.extra.len(), update.left.len()), (0, 0));
     }
 
     #[test]
@@ -492,6 +563,44 @@ mod tests {
         let expected = expected.map(|(what, from, to)| (what, from.to_string(), to.to_string()));
         assert_eq!(differences, expected);
         assert!(!update.parts[0].is_exchanged);
+    }
+
+    #[test]
+    fn pads_of_a_pin_without_a_connection_stay_apart() {
+        let mut part = wanted("J1", &[("MP", "unconnected-(J1-MP)"), ("1", "GND")]);
+        let nets = |part: &WantedPart| -> Vec<String> {
+            let nets = part.nets_of(["MP", "1", "MP", "1", "MP", "9"].into_iter());
+            let name = |net: Option<PadNet>| net.map_or("-".into(), |net| net.net);
+            nets.into_iter().map(name).collect()
+        };
+        let alone = "unconnected-(J1-MP)";
+        // Without the cross on the sheet KiCad joins them.
+        assert_eq!(nets(&part), [alone, "GND", alone, "GND", alone, "-"]);
+        part.pads.get_mut("MP").unwrap().kind = "passive+no_connect".into();
+        let (second, third) = (format!("{alone}_1"), format!("{alone}_2"));
+        assert_eq!(nets(&part), [alone, "GND", &second, "GND", &third, "-"]);
+
+        // Which pad has which of the names does not matter.
+        let own = placed("J1", &[("MP", &second), ("1", "GND"), ("MP", alone)]);
+        let same = plain(std::slice::from_ref(&part), &board(vec![own], &[]));
+        assert!(same.is_empty(), "{same:?}");
+        let own = placed("J1", &[("MP", alone), ("1", "GND"), ("MP", alone)]);
+        let update = plain(&[part], &board(vec![own], &[]));
+        let change = &update.parts[0].differences;
+        assert_eq!((change.len(), &change[0].to), (1, &second), "{change:?}");
+    }
+
+    #[test]
+    fn a_mark_that_the_sheet_cannot_say_stays() {
+        let mut part = wanted("R1", &[]);
+        let mut own = placed("R1", &[]);
+        own.marks.is_not_in_positions = true;
+        let board = board(vec![own], &[]);
+        assert!(plain(std::slice::from_ref(&part), &board).is_empty());
+        part.says_positions = true;
+        let update = plain(&[part], &board);
+        let change = &update.parts[0].differences[0];
+        assert_eq!((&change.what, &*change.to), (&Aspect::NotInPositions, "no"));
     }
 
     #[test]

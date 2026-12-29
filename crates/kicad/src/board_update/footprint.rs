@@ -92,12 +92,11 @@ pub(super) fn on_board(definition: &str, part: &WantedPart, placing: &Placing) -
                 last = Some(*child);
             }
             "attr" => attributes = Some(*child),
-            "pad" => {
-                let number = pad_number(text, *child)?;
-                set_pad(text, *child, part.pads.get(&number), &mut edits);
-            }
             _ => {}
         }
+    }
+    for (pad, _, net) in pads_with_nets(text, &children, part)? {
+        set_pad(text, pad, net.as_ref(), &mut edits);
     }
     let layer = root.child(text, "layer");
     let layer = layer.context("the footprint has no layer")?;
@@ -119,7 +118,7 @@ pub(super) fn on_board(definition: &str, part: &WantedPart, placing: &Placing) -
     let mut own: String = new.collect();
     own.push_str(&origin(part));
     match attributes {
-        Some(form) => set_marks(text, form, part.marks, &mut edits),
+        Some(form) => set_marks(text, form, part, &mut edits),
         None => own.push_str(&attributes_of(&[], part.marks)),
     }
     edits.insert(last.unwrap_or(layer).end, own);
@@ -231,7 +230,7 @@ impl InPlace<'_> {
         }
         if marks {
             match form.child(text, "attr") {
-                Some(attributes) => set_marks(text, attributes, wanted.marks, edits),
+                Some(attributes) => set_marks(text, attributes, wanted, edits),
                 None => new.push_str(&attributes_of(&[], wanted.marks)),
             }
         }
@@ -239,10 +238,9 @@ impl InPlace<'_> {
             let mut pads = differences.iter();
             pads.any(|one| matches!(&one.what, Aspect::Pad(own) if own == number))
         };
-        for pad in children.iter().filter(|child| child.head(text) == "pad") {
-            let number = pad_number(text, *pad)?;
+        for (pad, number, net) in pads_with_nets(text, &children, wanted)? {
             if changed(&number) {
-                set_pad(text, *pad, wanted.pads.get(&number), edits);
+                set_pad(text, pad, net.as_ref(), edits);
             }
         }
         if !new.is_empty() {
@@ -279,9 +277,26 @@ fn set_property(text: &str, form: Form, value: &str, edits: &mut Edits) {
     }
 }
 
-fn pad_number(text: &str, pad: Form) -> Result<String> {
-    let item = parse_sexp(pad.text(text))?;
-    Ok(atom_at(&item, 1).unwrap_or_default().to_string())
+/// The pads of a footprint with their numbers and the nets that they get. A
+/// hole without copper has none.
+fn pads_with_nets(
+    text: &str,
+    children: &[Form],
+    part: &WantedPart,
+) -> Result<Vec<(Form, String, Option<PadNet>)>> {
+    let mut pads = Vec::new();
+    for pad in children.iter().filter(|child| child.head(text) == "pad") {
+        let item = parse_sexp(pad.text(text))?;
+        if atom_at(&item, 2) != Some("np_thru_hole") {
+            let number = atom_at(&item, 1).unwrap_or_default().to_string();
+            pads.push((*pad, number));
+        }
+    }
+    let nets = part.nets_of(pads.iter().map(|(_, number)| number.as_str()));
+    let pads = pads.into_iter().zip(nets);
+    Ok(pads
+        .map(|((pad, number), net)| (pad, number, net))
+        .collect())
 }
 
 /// The net of a pad, and what its pin is.
@@ -308,10 +323,14 @@ fn set_pad(text: &str, pad: Form, net: Option<&PadNet>, edits: &mut Edits) {
     edits.insert(end, words.collect::<String>());
 }
 
-fn set_marks(text: &str, form: Form, marks: Marks, edits: &mut Edits) {
+fn set_marks(text: &str, form: Form, part: &WantedPart, edits: &mut Edits) {
     let words = form.text(text).trim_matches(['(', ')']);
     let words: Vec<&str> = words.split_whitespace().skip(1).collect();
-    let new = attributes_of(&words, marks);
+    let own = Marks {
+        is_not_in_positions: words.contains(&"exclude_from_pos_files"),
+        ..Marks::default()
+    };
+    let new = attributes_of(&words, part.marks_on(own));
     if new.is_empty() {
         edits.remove(text, form);
     } else {

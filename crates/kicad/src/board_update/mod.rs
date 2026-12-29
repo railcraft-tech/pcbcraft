@@ -40,7 +40,17 @@ impl BoardUpdater for KiCad {
         let words = ["sch", "export", "netlist", "--output"].map(String::from);
         let files = [&output, schematic].map(|path| path.display().to_string());
         self.cli.run(&[&words[..], &files[..]].concat())?;
-        netlist::wanted_parts(&std::fs::read_to_string(&output)?)
+        let mut parts = netlist::wanted_parts(&std::fs::read_to_string(&output)?)?;
+        let folder = schematic.parent().unwrap_or(Path::new("."));
+        let mut sheets: BTreeMap<String, bool> = BTreeMap::new();
+        for part in &mut parts {
+            let says = sheets.entry(part.sheet_file.clone()).or_insert_with(|| {
+                let text = std::fs::read_to_string(folder.join(&part.sheet_file));
+                text.is_ok_and(|text| text.contains("(in_pos_files "))
+            });
+            part.says_positions = *says;
+        }
+        Ok(parts)
     }
 
     fn text(&self, board: &Path) -> Result<String> {
@@ -322,6 +332,10 @@ impl Editor<'_> {
             at: [x, y],
             is_transform: self.is_transform,
             is_locked: old.is_locked,
+        };
+        let wanted = &WantedPart {
+            marks: wanted.marks_on(old.marks),
+            ..wanted.clone()
         };
         let new = on_board(self.definition(wanted)?, wanted, &placing)?;
         let to = Placement {

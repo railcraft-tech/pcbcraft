@@ -19,7 +19,7 @@ use pcbcraft_domain::schematic::FlawKind;
 use pcbcraft_domain::validate::Violation;
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::{KiCad, KiCadCli};
-use pcbcraft_kicad_api::{KicadApi, LiveSchematic};
+use pcbcraft_kicad_client::{KicadApi, LiveSchematic};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;

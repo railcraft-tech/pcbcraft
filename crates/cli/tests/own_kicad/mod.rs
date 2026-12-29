@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use pcbcraft_application::ports::BoardEditor;
-use pcbcraft_kicad_api::KicadApi;
+use pcbcraft_kicad_client::KicadApi;
 
 /// How long KiCad may take until it has the file open.
 const PATIENCE: Duration = Duration::from_secs(60);

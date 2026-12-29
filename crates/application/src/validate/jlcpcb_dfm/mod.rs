@@ -25,7 +25,7 @@ use super::scheduler::TestContext;
 use super::validator::{spec_schema, worse, Job, Line, ValidatorInterface};
 use crate::ports::{Finding, TestStatus};
 
-use copper::{clearance_line, Copper, Hit};
+use copper::{clearance_line, Copper, EdgeBands, Hit};
 use holes::{holes, Owners};
 
 const SEARCH: f64 = 0.5;
@@ -371,22 +371,21 @@ fn report(board: &BoardGeometry, spec: &Spec) -> Result<Vec<Line>> {
 
     let outer_edge = copper::outer_edge(board);
     let castellated = holes::castellated(&holes, outer_edge);
-    let edge_band = if spec.v_cut {
-        Band::fail(
-            "copper to V-cut edge",
-            floors.copper_to_vcut_mm.unwrap_or(0.40),
-        )
-    } else {
-        Band::fail(
-            "copper to board edge",
-            floors.copper_to_edge_mm.unwrap_or(0.20),
-        )
-    };
+    let routed = Band::fail(
+        "copper to board edge",
+        floors.copper_to_edge_mm.unwrap_or(0.20),
+    );
+    let scored = Band::fail(
+        "copper to V-cut edge",
+        floors.copper_to_vcut_mm.unwrap_or(0.40),
+    );
     lines.push(copper::copper_edge_line(
         board,
-        outer_edge,
         &castellated.pads,
-        edge_band,
+        EdgeBands {
+            outline: if spec.v_cut { scored } else { routed },
+            cutout: routed,
+        },
     ));
     lines.push(holes::npth_diameter_line(
         &holes,

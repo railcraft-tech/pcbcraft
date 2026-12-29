@@ -137,30 +137,28 @@ fn owns_hole(hole: &Hole<'_>, shape: &Shape) -> bool {
             && contains(&shape.occupied, hole.center))
 }
 
-/// Narrowest copper ring around the hole over every layer of its pad. A pad
-/// that does not cover the whole hole has no ring: 0.
+/// Narrowest copper ring around the hole over every layer of its pad. Several
+/// pads of a part can have the same number, such as the vias in a thermal pad or
+/// the tabs of a shield. Each has its own hole, and another one of them counts
+/// only where it lies over this hole and makes the ring wider, as in KiCad.
 fn annular(owners: &Owners<'_>, hole: &Hole<'_>) -> Option<f64> {
-    owners
-        .copper(hole)
-        .into_iter()
-        .map(|shape| {
-            let reach = match &shape.occupied {
-                Outline::Circle { center, radius } => radius - distance(*center, hole.center),
-                outline if contains(outline, hole.center) => {
-                    boundary_gap(
-                        &Outline::Circle {
-                            center: hole.center,
-                            radius: 0.0,
-                        },
-                        outline,
-                    )
-                    .distance
-                }
-                _ => 0.0,
-            };
-            (reach - hole.drill / 2.0).max(0.0)
-        })
-        .reduce(f64::min)
+    let copper = owners.copper(hole);
+    let is_own = |shape: &Shape| hole.via || shape.pad_nth == hole.shape.pad_nth;
+    let own = copper.iter().filter(|shape| is_own(shape));
+    own.map(|own| {
+        let here = copper.iter().filter(|shape| shape.layer == own.layer);
+        here.map(|shape| ring(hole, shape)).fold(0.0, f64::max)
+    })
+    .reduce(f64::min)
+}
+
+/// The narrowest place between the rim of the hole and that of the copper. 0
+/// when the copper does not cover the whole hole.
+fn ring(hole: &Hole<'_>, copper: &Shape) -> f64 {
+    match contains(&copper.occupied, hole.center) {
+        true => boundary_gap(&hole.shape.occupied, &copper.occupied).distance,
+        false => 0.0,
+    }
 }
 
 pub(super) fn annular_line(holes: &[Hole<'_>], owners: &Owners<'_>, band: Band) -> Line {

@@ -374,6 +374,81 @@ fn a_hole_outside_its_circle_pad_has_no_ring() {
 }
 
 #[test]
+fn pads_with_the_same_number_have_a_ring_each() {
+    let numbered = |nth: u16, shapes: [Shape; 2]| {
+        shapes.map(|shape| Shape {
+            pad_nth: nth,
+            ..shape
+        })
+    };
+    let at = |x: f64| Point::new(x, 0.0);
+    let rings = |shapes: Vec<Shape>| line(&two_layer(shapes), &spec(), "annular-ring");
+    // Two tabs of a shield, 8 mm apart.
+    let tabs = |drill: f64| {
+        let first = numbered(0, tht("J1", at(0.0), 0.6, at(0.0), 0.6));
+        let other = numbered(1, tht("J1", at(8.0), 0.6, at(8.0), drill));
+        [first, other].concat()
+    };
+    let good = rings(tabs(0.6));
+    assert_eq!(good.status, TestStatus::Passed, "{good:?}");
+    let thin = rings(tabs(1.0));
+    assert_eq!(
+        thin.printed()[1..],
+        ["J1.1 0.100 mm annular at 8.00,0.00"],
+        "{thin:?}"
+    );
+    // A via of 0.4 mm in a thermal pad that has its number. On the back the pad
+    // is not there, so the via is alone.
+    let thermal = Shape {
+        pad: Some("1".into()),
+        ..pad("U1", "1", "SIG", at(0.0))
+    };
+    let via = numbered(1, tht("U1", at(0.0), 0.2, at(0.0), 0.2));
+    let front = rings([vec![thermal.clone()], via.to_vec()].concat());
+    // The pad is 0.4 mm high.
+    assert!(front.printed()[1].contains("0.100 mm"), "{front:?}");
+    let large = Shape {
+        occupied: rectangle(at(0.0), 4.0, 4.0),
+        ..thermal
+    };
+    let covered = rings([vec![large.clone()], via.to_vec()].concat());
+    assert_eq!(covered.status, TestStatus::Passed, "{covered:?}");
+    let mut both = [vec![large], via.to_vec()].concat();
+    both.push(Shape {
+        layer: "B.Cu".into(),
+        ..via[0].clone()
+    });
+    assert!(rings(both).printed()[1].contains("0.100 mm"));
+}
+
+#[test]
+fn the_ring_of_a_slot_is_measured_at_its_ends_too() {
+    let [copper, drill] = tht("J1", Point::new(0.0, 0.0), 1.0, Point::new(0.0, 0.0), 0.6);
+    let copper = Shape {
+        occupied: stadium(Point::new(-0.6, 0.0), Point::new(0.6, 0.0), 1.4),
+        ..copper
+    };
+    // 1.8 mm long: 0.4 mm of copper beside it, and 0.1 mm at an end.
+    let drill = Shape {
+        drill_length_mm: Some(1.8),
+        occupied: stadium(Point::new(-0.6, 0.0), Point::new(0.6, 0.0), 0.6),
+        ..drill
+    };
+    let longer = Shape {
+        drill_length_mm: Some(2.4),
+        occupied: stadium(Point::new(-0.9, 0.0), Point::new(0.9, 0.0), 0.6),
+        ..drill.clone()
+    };
+    let ring = |drill: Shape| {
+        let shapes = vec![copper.clone(), drill];
+        line(&two_layer(shapes), &spec(), "annular-ring")
+    };
+    assert_eq!(ring(drill).status, TestStatus::Passed);
+    let thin = ring(longer);
+    assert!(thin.printed()[1].contains("0.100 mm annular"), "{thin:?}");
+}
+
+#[test]
 fn a_via_hole_near_another_net_fails_in_one_pass() {
     let via_copper = shape(
         Source::Via,
@@ -434,6 +509,83 @@ fn a_v_cut_edge_needs_0_4_mm_of_copper_clearance() {
     let scored = line(&board, &v_cut, "copper-to-edge");
     assert_eq!(scored.status, TestStatus::Failed, "{scored:?}");
     assert!(scored.printed()[0].contains("V-cut"), "{scored:?}");
+}
+
+#[test]
+fn copper_keeps_away_from_a_cut_out_as_from_the_outline() {
+    let cutout = Shape {
+        inset: false,
+        ..edge(Point::new(10.0, 10.0), 4.0, 4.0)
+    };
+    // The cut-out begins at y = 8, and the track is 0.2 mm wide.
+    let beside = |gap: f64| {
+        let y = 8.0 - gap - 0.1;
+        track("F.Cu", "SIG", Point::new(6.0, y), Point::new(14.0, y))
+    };
+    let check = |copper: Shape, v_cut: bool| {
+        let outline = edge(Point::new(10.0, 10.0), 20.0, 20.0);
+        let board = two_layer(vec![outline, cutout.clone(), copper]);
+        line(&board, &Spec { v_cut, ..spec() }, "copper-to-edge")
+    };
+    assert_eq!(check(beside(0.25), false).status, TestStatus::Passed);
+    let near = check(beside(0.1), false);
+    assert_eq!(near.status, TestStatus::Failed, "{near:?}");
+    assert!(
+        near.printed()[1].starts_with("track 0.100 mm from a cut-out at"),
+        "{near:?}"
+    );
+    // The sides of the board are scored, and the cut-out is milled.
+    let milled = check(beside(0.25), true);
+    assert_eq!(milled.status, TestStatus::Passed, "{milled:?}");
+
+    let told = |copper: Shape| check(copper, false).printed()[1].clone();
+    let across = track("F.Cu", "SIG", Point::new(6.0, 9.0), Point::new(14.5, 9.0));
+    assert!(told(across).contains("cut-out"));
+    let inside = track("F.Cu", "SIG", Point::new(9.0, 9.0), Point::new(11.0, 9.0));
+    assert!(told(inside).contains("lies in a cut-out"));
+    let pour = |outline| shape(Source::Zone, "F.Cu", Some("GND"), outline);
+    let stale = pour(rectangle(Point::new(10.0, 10.0), 12.0, 12.0));
+    assert!(told(stale).contains("covers a cut-out"));
+}
+
+#[test]
+fn each_board_of_a_panel_has_its_own_outline() {
+    let board = |copper: Shape| {
+        two_layer(vec![
+            edge(Point::new(10.0, 10.0), 20.0, 20.0),
+            edge(Point::new(35.0, 10.0), 10.0, 10.0),
+            copper,
+        ])
+    };
+    let on_the_small_one = track(
+        "F.Cu",
+        "SIG",
+        Point::new(33.0, 10.0),
+        Point::new(36.0, 10.0),
+    );
+    let found = line(&board(on_the_small_one), &spec(), "copper-to-edge");
+    assert_eq!(found.status, TestStatus::Passed, "{found:?}");
+    let between = track(
+        "F.Cu",
+        "SIG",
+        Point::new(22.0, 10.0),
+        Point::new(28.0, 10.0),
+    );
+    let found = line(&board(between), &spec(), "copper-to-edge");
+    assert!(found.printed()[1].contains("crosses the board edge"));
+}
+
+#[test]
+fn a_keepout_at_the_edge_is_no_copper() {
+    let outline = edge(Point::new(10.0, 10.0), 20.0, 20.0);
+    let mut area = track("F.Cu", "SIG", Point::new(-1.0, 10.0), Point::new(5.0, 10.0));
+    let status = |own: &Shape| {
+        let board = two_layer(vec![outline.clone(), own.clone()]);
+        line(&board, &spec(), "copper-to-edge").status
+    };
+    assert_eq!(status(&area), TestStatus::Failed);
+    area.source = Source::Keepout;
+    assert_eq!(status(&area), TestStatus::Passed);
 }
 
 #[test]

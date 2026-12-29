@@ -232,56 +232,85 @@ pub(super) fn clearance_line(
     line_from_sites(name, sites)
 }
 
-/// Every copper shape against every closed board outline. Pads cut by the
-/// edge on purpose (castellations) are left to their own check.
+/// How near copper may come to the edges of a board.
+#[derive(Clone, Copy)]
+pub(super) struct EdgeBands {
+    pub outline: Band,
+    /// A cut-out is milled, also in a board whose sides are scored.
+    pub cutout: Band,
+}
+
+/// Every copper shape against the outline of the board and against each cut-out
+/// in it. Pads cut by the edge on purpose (castellations) are left to their own
+/// check.
 pub(super) fn copper_edge_line(
     board: &BoardGeometry,
-    outer: Option<&Shape>,
     castellated: &HashSet<(String, String)>,
-    band: Band,
+    bands: EdgeBands,
 ) -> Line {
-    let edges: Vec<&Shape> = board
+    let edges = board
         .shapes
         .iter()
-        .filter(|shape| shape.source == Source::Edge && shape.inset)
-        .collect();
+        .filter(|shape| shape.source == Source::Edge);
+    let (outlines, cutouts): (Vec<&Shape>, Vec<&Shape>) = edges.partition(|shape| shape.inset);
     let mut sites = Vec::new();
-    if let Some(outer) = outer {
-        for shape in &board.shapes {
-            if !shape.layer.ends_with(".Cu") || castellated_pad(shape, castellated) {
-                continue;
-            }
-            let point = interior(&shape.occupied);
-            if !contains(&outer.occupied, point) {
-                sites.extend(band.site(0.0, || {
-                    format!(
-                        "{} crosses the board edge at {:.2},{:.2}",
-                        shape_name(shape),
-                        point.x,
-                        point.y
-                    )
-                }));
-                continue;
-            }
-            for edge in &edges {
-                let gap = boundary_gap(&shape.occupied, &edge.occupied);
-                sites.extend(band.site(gap.distance, || {
-                    format!(
-                        "{} {:.3} mm from the edge at {:.2},{:.2}",
-                        shape_name(shape),
-                        gap.distance,
-                        gap.at.x,
-                        gap.at.y
-                    )
-                }));
-            }
-        }
-    }
-    if outer.is_none() {
+    if outlines.is_empty() {
         let missing = Band::fail("", CONTACT);
         sites.extend(missing.site(0.0, || {
             "Edge.Cuts has no closed outline, so nothing was measured to the board edge".into()
         }));
+        return line_from_sites("copper-to-edge", sites);
+    }
+    let cutouts: Vec<_> = cutouts
+        .into_iter()
+        .map(|cutout| (cutout, outline_window(&cutout.occupied)))
+        .collect();
+    for shape in &board.shapes {
+        let is_copper = shape.layer.ends_with(".Cu") && shape.source != Source::Keepout;
+        if !is_copper || castellated_pad(shape, castellated) {
+            continue;
+        }
+        let point = interior(&shape.occupied);
+        let holds = |edge: &Shape| contains(&edge.occupied, point);
+        // A pour that was filled before the cut-out was drawn.
+        let covers = |edge: &Shape| contains(&shape.occupied, interior(&edge.occupied));
+        let lost = if !outlines.iter().any(|outline| holds(outline)) {
+            Some((bands.outline, "crosses the board edge"))
+        } else if cutouts.iter().any(|(cutout, _)| covers(cutout)) {
+            Some((bands.cutout, "covers a cut-out"))
+        } else if cutouts.iter().any(|(cutout, _)| holds(cutout)) {
+            Some((bands.cutout, "lies in a cut-out"))
+        } else {
+            None
+        };
+        if let Some((band, how)) = lost {
+            sites.extend(band.site(0.0, || {
+                let name = shape_name(shape);
+                format!("{name} {how} at {:.2},{:.2}", point.x, point.y)
+            }));
+            continue;
+        }
+        let mut measure = |band: Band, edge: &Shape, what: &str| {
+            let gap = boundary_gap(&shape.occupied, &edge.occupied);
+            sites.extend(band.site(gap.distance, || {
+                format!(
+                    "{} {:.3} mm from {what} at {:.2},{:.2}",
+                    shape_name(shape),
+                    gap.distance,
+                    gap.at.x,
+                    gap.at.y
+                )
+            }));
+        };
+        for outline in &outlines {
+            measure(bands.outline, outline, "the edge");
+        }
+        let window = outline_window(&shape.occupied);
+        for (cutout, own) in &cutouts {
+            if window_gap(window, *own) <= SEARCH {
+                measure(bands.cutout, cutout, "a cut-out");
+            }
+        }
     }
     line_from_sites("copper-to-edge", sites)
 }

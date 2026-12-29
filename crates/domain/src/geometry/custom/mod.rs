@@ -11,7 +11,7 @@
 
 mod condition;
 
-pub use condition::{millimetres, parse_condition, Expr, Nowhere, Places, Side, Yard};
+pub use condition::{millimetres, parse_condition, AreaAsk, Expr, Nowhere, Places, Side, Yard};
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap};
@@ -64,6 +64,8 @@ pub enum Quantity {
     ViaDiameter,
     HoleSize,
     AnnularWidth,
+    /// How wide copper has to be where two things of a net meet.
+    ConnectionWidth,
 }
 
 /// Millimetres. What a rule leaves out comes from an earlier rule that fits.
@@ -331,7 +333,7 @@ impl<'a> Item<'a> {
     }
 
     /// The only layer it is on.
-    fn only_layer(&self) -> Option<&'a str> {
+    pub fn only_layer(&self) -> Option<&'a str> {
         let is_through = matches!(self.form, Some(PadForm::Through | PadForm::NonPlated));
         self.layer.filter(|_| !is_through)
     }
@@ -340,12 +342,9 @@ impl<'a> Item<'a> {
     fn is_under(&self, constraint: &str) -> bool {
         match constraint {
             "physical_clearance" | "physical_hole_clearance" | "creepage" => true,
-            "length"
-            | "skew"
-            | "diff_pair_gap"
-            | "diff_pair_uncoupled"
-            | "connection_width"
-            | "via_count" => matches!(self.kind, ItemKind::Track | ItemKind::Via),
+            "length" | "skew" | "diff_pair_gap" | "diff_pair_uncoupled" | "via_count" => {
+                matches!(self.kind, ItemKind::Track | ItemKind::Via)
+            }
             "track_angle" | "track_segment_length" => self.kind == ItemKind::Track,
             "zone_connection"
             | "thermal_relief_gap"
@@ -371,7 +370,7 @@ impl Limit {
 }
 
 impl Quantity {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Clearance,
         Self::HoleClearance,
         Self::HoleToHole,
@@ -380,6 +379,7 @@ impl Quantity {
         Self::ViaDiameter,
         Self::HoleSize,
         Self::AnnularWidth,
+        Self::ConnectionWidth,
     ];
 
     pub fn name(self) -> &'static str {
@@ -392,10 +392,11 @@ impl Quantity {
             Self::ViaDiameter => "via_diameter",
             Self::HoleSize => "hole_size",
             Self::AnnularWidth => "annular_width",
+            Self::ConnectionWidth => "connection_width",
         }
     }
 
-    /// Whether it is between two things.
+    /// Whether it is a distance between two things.
     fn is_gap(self) -> bool {
         matches!(
             self,
@@ -403,11 +404,16 @@ impl Quantity {
         )
     }
 
+    /// Whether it is about two things.
+    fn is_of_two(self) -> bool {
+        self.is_gap() || self == Self::ConnectionWidth
+    }
+
     /// Whether KiCad checks it layer by layer.
     fn has_layer(self) -> bool {
         matches!(
             self,
-            Self::Clearance | Self::HoleClearance | Self::TrackWidth
+            Self::Clearance | Self::HoleClearance | Self::TrackWidth | Self::ConnectionWidth
         )
     }
 
@@ -415,6 +421,7 @@ impl Quantity {
         match self {
             Self::TrackWidth => kind == ItemKind::Track,
             Self::ViaDiameter | Self::HoleSize | Self::AnnularWidth => kind == ItemKind::Via,
+            Self::ConnectionWidth => !matches!(kind, ItemKind::Graphic | ItemKind::Text),
             _ => true,
         }
     }
@@ -513,7 +520,7 @@ impl ClearanceRules {
     /// What is left of a condition for one thing.
     fn left_of(&self, rule: &CustomRule, item: &Item) -> Expr {
         let (is_pair, has_layer) = match &rule.limit {
-            Limit::Length(what, _) => (what.is_gap(), what.has_layer()),
+            Limit::Length(what, _) => (what.is_of_two(), what.has_layer()),
             Limit::Disallow(_) => (false, false),
             Limit::Other(_) => (true, true),
         };
@@ -563,7 +570,7 @@ impl ClearanceRules {
         }
         let unknown = || Some(format!("pcbcraft cannot tell {}", left.unknown()?));
         let unmeasured = || match &rule.limit {
-            Limit::Other(name) => Some(format!("pcbcraft does not check {name}")),
+            Limit::Other(name) => Some(format!("only KiCad's DRC checks {name}")),
             _ => None,
         };
         let why = rule.problem.clone().or_else(unmeasured).or_else(unknown)?;
@@ -572,6 +579,15 @@ impl ClearanceRules {
             constraint: rule.limit.name().to_string(),
             why,
         })
+    }
+
+    /// Whether anything says how wide copper has to be where two things meet.
+    pub fn has_least_connection(&self) -> bool {
+        let is_one = |rule: &CustomRule| {
+            matches!(rule.limit, Limit::Length(Quantity::ConnectionWidth, _))
+                && rule.problem.is_none()
+        };
+        self.min_connection > 0.0 || self.custom.rules.iter().any(is_one)
     }
 
     /// The largest gap that a custom rule asks for.
@@ -632,9 +648,10 @@ impl Demands {
         })
     }
 
-    /// The gap to something else. `here` is the layer on which both are, or
-    /// `None` when the layer does not count. Rules that cannot be told are
-    /// passed over; [`ClearanceRules::unread`] names them.
+    /// The gap to something else, or how wide the copper between the two has to
+    /// be. `here` is the layer on which both are, or `None` when the layer does
+    /// not count. Rules that cannot be told are passed over;
+    /// [`ClearanceRules::unread`] names them.
     pub fn gap(
         &self,
         what: Quantity,
@@ -690,13 +707,18 @@ impl Demands {
         (!clause.is_ignored).then(|| Arc::clone(&clause.rule))
     }
 
+    /// Whether a rule forbids the thing at some places and not at others.
+    pub fn has_local_bans(&self) -> bool {
+        self.clauses.iter().any(Clause::is_local_ban)
+    }
+
     /// Whether both keep the same gaps, wherever they are and whatever they
-    /// are measured against.
-    pub fn has_gaps_of(&self, other: &Self) -> bool {
+    /// are measured against, and are forbidden at the same places.
+    pub fn goes_as(&self, other: &Self) -> bool {
         fn gaps(demands: &Demands) -> impl Iterator<Item = (&ClauseLimit, bool, &Layers, &Expr)> {
             let clauses = demands.clauses.iter().filter(|clause| match clause.limit {
                 ClauseLimit::Length(what, _) => what.is_gap(),
-                ClauseLimit::Ban => false,
+                ClauseLimit::Ban => clause.is_local_ban(),
             });
             clauses.map(|own| (&own.limit, own.is_ignored, &own.layers, &own.when))
         }
@@ -749,6 +771,10 @@ fn no_classes(_: Option<&str>) -> Arc<[String]> {
 }
 
 impl Clause {
+    fn is_local_ban(&self) -> bool {
+        self.limit == ClauseLimit::Ban && self.when != Expr::Fixed(true)
+    }
+
     /// A rule whose severity is `ignore` asks for nothing.
     fn asks(&self, mm: f64) -> Asked {
         Asked {

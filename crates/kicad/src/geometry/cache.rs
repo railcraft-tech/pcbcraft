@@ -13,8 +13,7 @@ use pcbcraft_domain::geometry::{apply_clearance, BoardGeometry, ClearanceRules, 
 use sha2::{Digest, Sha256};
 
 use super::binary::{decode, encode};
-use super::{parse_board, read_clearance_rules};
-use crate::custom_rules::read_custom_rules;
+use super::{parse_board, read_all_rules};
 use crate::memo::{Memo, Stamp};
 
 /// The clearance rules of a `.kicad_pro` with the custom rules beside the
@@ -31,11 +30,8 @@ pub fn load_clearance_rules(pro: &Path, board: &Path) -> Result<Arc<ClearanceRul
         let read = |path: &Path| {
             fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
         };
-        let mut rules = read_clearance_rules(&read(pro)?)?;
-        if has_custom {
-            rules.custom.rules = read_custom_rules(&read(&custom)?);
-        }
-        Ok(rules)
+        let custom = has_custom.then(|| read(&custom)).transpose()?;
+        read_all_rules(&read(pro)?, custom.as_deref())
     })
 }
 
@@ -194,7 +190,7 @@ fn temp_beside(path: &Path) -> PathBuf {
 /// 4: pads resolve their net through the board's net table, so every cache
 /// written before that holds net numbers and the wrong netclass clearance.
 /// 5: rotated rectangles, multi-layer keepouts, drill offsets and other parser fixes.
-const CACHE_VERSION: u32 = 15;
+const CACHE_VERSION: u32 = 16;
 
 /// What the halos of a cached board follow from. The custom rules are not in
 /// them: they are asked for each pair of things.

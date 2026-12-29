@@ -532,6 +532,11 @@ impl Draft {
                 board.replace_shape(index, moved);
             }
         }
+        for (own, area) in board.areas.iter_mut().zip(&base.areas) {
+            if area.part.as_deref() == Some(reference) {
+                *own = area.moved(home, to, &base.copper_layers);
+            }
+        }
     }
 
     pub(super) fn part_shapes<'a>(&'a self, reference: &'a str) -> impl Iterator<Item = &'a Shape> {
@@ -1368,7 +1373,7 @@ pub(super) mod tests {
     use super::super::attempt::{AttemptOptions, Interrupted};
     use super::super::check::tests::{board, rules, shape};
     use super::*;
-    use pcbcraft_domain::geometry::{apply_clearance, rectangle, CopperItem};
+    use pcbcraft_domain::geometry::{apply_clearance, rectangle, CopperItem, NamedArea};
 
     pub(crate) fn at(x: f64, y: f64) -> Point {
         Point::new(x, y)
@@ -1571,6 +1576,33 @@ pub(super) mod tests {
         assert_eq!(**draft.board(), *start);
         // An id is never used again.
         assert_eq!(draft.add("GND", &via(5.0, -5.0), false).unwrap()["id"], 4);
+    }
+
+    /// Rules ask for it by name, wherever the part is.
+    #[test]
+    fn an_area_in_a_footprint_goes_with_its_part() {
+        let base = draft();
+        let mut board = BoardGeometry::clone(base.board());
+        let area = |x: f64, y: f64| {
+            let outline = rectangle(at(x, y), 1.0, 2.0);
+            NamedArea::new("quiet".into(), vec!["F.Cu".into()], outline)
+        };
+        board.areas = vec![
+            area(-5.0, 5.0).of_part(Some("R1".into())),
+            area(0.0, 0.0).of_part(None),
+        ];
+        let mut draft = Draft::new(Arc::new(board), Arc::clone(&base.rules));
+        let to = MoveTo {
+            back: Some(true),
+            ..MoveTo::at(at(-5.0, -5.0)).rotated(90.0)
+        };
+        draft.move_part("R1", to, true).unwrap();
+        let areas = &draft.board().areas;
+        let window = outline_window(&areas[0].outline);
+        assert!((window.width() - 2.0).abs() < 1e-9 && (window.height() - 1.0).abs() < 1e-9);
+        assert!(distance(window.center(), at(-5.0, -5.0)) < 1e-9);
+        assert_eq!(areas[0].layers, ["B.Cu"]);
+        assert_eq!(areas[1], area(0.0, 0.0));
     }
 
     #[test]

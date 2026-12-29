@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn a_net_is_told_its_layers_its_vias_and_what_else_can_hold() {
-        let area = least(Quantity::Clearance, 2.0, "A.intersectsArea('RF')");
+        let area = least(Quantity::Clearance, 2.0, "A.memberOfGroup('RF')");
         let custom = vec![
             no_tracks("planes", "A.Layer == 'In?.Cu'"),
             no_vias("one side", "A.NetName == 'USB_*'"),

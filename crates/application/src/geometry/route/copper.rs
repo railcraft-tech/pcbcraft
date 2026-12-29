@@ -676,7 +676,7 @@ impl Copper {
     /// by a neck. It can only be told when all of a connection is there.
     pub fn neck_since(&self, mark: u32) -> Option<(&Change, Measure)> {
         let (board, rules) = (self.board(), &self.draft.rules);
-        if rules.min_connection <= 0.0 {
+        if !rules.has_least_connection() {
             return None;
         }
         let new = self.draft.items.iter().filter(|item| item.id >= mark);

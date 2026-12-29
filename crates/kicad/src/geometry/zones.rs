@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use pcbcraft_domain::geometry::{
-    ClearanceClass, Forbids, IslandRule, PadLink, Pour, Shape, Source,
+    ClearanceClass, Forbids, IslandRule, NamedArea, PadLink, Pour, Shape, Source,
 };
 
 use super::{make_shape, net_of};
@@ -77,6 +77,17 @@ pub(super) fn zone_shapes(
         }
     }
     shapes
+}
+
+/// A zone or rule area that has a name.
+pub(super) fn named_area(expr: &SExpr, copper: &[String]) -> Option<NamedArea> {
+    let name = child_atom(expr, "name").filter(|name| !name.is_empty())?;
+    let outline = pts_outline(child(expr, "polygon")?)?;
+    Some(NamedArea::new(
+        name.to_string(),
+        zone_layers(expr, copper),
+        outline,
+    ))
 }
 
 /// `(layer …)`, or every entry of `(layers …)` with `*.Cu` and `F&B.Cu` expanded.

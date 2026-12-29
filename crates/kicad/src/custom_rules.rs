@@ -10,10 +10,9 @@ use pcbcraft_domain::geometry::{
 use crate::net::{atom_at, children, head, parse_sexp, SExpr};
 
 /// The constraints that KiCad has and pcbcraft does not measure.
-const NOT_MEASURED: [&str; 26] = [
+const NOT_MEASURED: [&str; 25] = [
     "assertion",
     "bridged_mask",
-    "connection_width",
     "courtyard_clearance",
     "creepage",
     "diff_pair_gap",

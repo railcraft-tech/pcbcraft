@@ -1,13 +1,13 @@
 //! What the custom rules of a board say about copper at the place where it
 //! is. The rules themselves are in `domain`. What is added here is which
-//! courtyards a thing reaches into.
+//! courtyards and areas a thing reaches into.
 
 use std::sync::{Arc, OnceLock};
 
 use pcbcraft_domain::geometry::{
-    filled_separation, is_drilled, outline_window, Asked, AskedLengths, BoardGeometry, Change,
-    ClearanceRules, Demands, Item, Nowhere, Outline, Places, Point, Quantity, Shape, Side, Source,
-    Yard,
+    is_drilled, outline_window, overlap, AreaAsk, Asked, AskedLengths, BoardGeometry, Change,
+    ClearanceRules, Demands, Item, NamedArea, Nowhere, Outline, Places, Point, Pour, Quantity,
+    Shape, Side, Source, Yard,
 };
 use serde_json::{json, Value};
 
@@ -19,6 +19,11 @@ pub(super) struct Custom<'a> {
     pub board: &'a BoardGeometry,
     pub rules: &'a ClearanceRules,
     demands: Arc<Demands>,
+    /// The only layer the thing is on.
+    layer: Option<&'a str>,
+    /// The thing itself when it is a pour: for an area its outline counts, not
+    /// a piece of it.
+    pour: Option<&'a Pour>,
     /// Looked up when a rule asks for the first time.
     yards: OnceLock<Vec<usize>>,
 }
@@ -32,11 +37,25 @@ struct Spot<'s, 'a> {
 
 impl<'a> Custom<'a> {
     pub(super) fn of(board: &'a BoardGeometry, rules: &'a ClearanceRules, item: &Item) -> Self {
+        let mut layers = board.copper_layers.iter().map(String::as_str);
         Self {
             board,
             rules,
             demands: rules.demands(item),
+            layer: (item.only_layer()).and_then(|own| layers.find(|layer| *layer == own)),
+            pour: None,
             yards: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn of_pour(
+        board: &'a BoardGeometry,
+        rules: &'a ClearanceRules,
+        (pour, layer): (&'a Pour, &'a str),
+    ) -> Self {
+        Self {
+            pour: Some(pour),
+            ..Self::of(board, rules, &Item::zone(pour.net.as_deref(), layer))
         }
     }
 
@@ -112,6 +131,38 @@ impl<'a> Custom<'a> {
         })
     }
 
+    /// Where a rule forbids the thing, though not everywhere, as far as that is
+    /// one courtyard or one area. More than that only [`Self::ban`] tells.
+    pub(super) fn closed(&self) -> Vec<ClosedPlace<'a>> {
+        if !self.demands.has_local_bans() {
+            return Vec::new();
+        }
+        let areas = self.board.areas.iter();
+        let areas = areas.filter(|area| area.is_on(self.layer)).map(Place::Area);
+        let places = self.yards().map(Place::Yard).chain(areas);
+        let is_banned = |place: Option<&Place>, is_whole| {
+            let only = OnlyIn { place, is_whole };
+            self.demands.ban(&only).is_some()
+        };
+        let is_outside = is_banned(None, true);
+        let differs = |place: &Place| is_banned(Some(place), true) != is_outside;
+        let closed = |place: Place<'a>| ClosedPlace {
+            is_outside,
+            at_edge: is_banned(Some(&place), false),
+            outline: match place {
+                Place::Yard(yard) => &yard.occupied,
+                Place::Area(area) => &area.outline,
+            },
+        };
+        let found: Vec<ClosedPlace> = places.filter(differs).map(closed).collect();
+        // With several places that are open there is no one outline around what
+        // is closed.
+        match is_outside && found.len() > 1 {
+            true => Vec::new(),
+            false => found,
+        }
+    }
+
     fn yards(&self) -> impl Iterator<Item = &'a Shape> + '_ {
         let shapes = &self.board.shapes;
         let is_yard = |&index: &usize| shapes[index].source == Source::Courtyard;
@@ -127,7 +178,74 @@ impl Places for Spot<'_, '_> {
             Side::B => &self.other?.occupied,
         };
         let mut yards = self.custom.yards().filter(|own| yard.is(own));
-        Some(yards.any(|own| filled_separation(outline, &own.occupied).distance <= 0.0))
+        Some(yards.any(|own| overlap(outline, &own.occupied)))
+    }
+
+    fn in_area(&self, side: Side, asked: &AreaAsk, here: Option<&str>) -> Option<bool> {
+        let (outline, layer) = match side {
+            Side::A => match self.custom.pour {
+                Some(pour) => (&pour.outline, self.custom.layer),
+                None => (self.piece, self.custom.layer),
+            },
+            Side::B => {
+                let other = self.other?;
+                (&other.occupied, Item::of(other).only_layer())
+            }
+        };
+        let is_itself = |area: &NamedArea| {
+            let own = self.custom.pour.filter(|_| side == Side::A);
+            own.is_some_and(|pour| pour.name == area.name && pour.outline == area.outline)
+        };
+        let areas = self.custom.board.areas.iter();
+        let mut areas = areas.filter(|area| {
+            asked.is(area) && area.is_on(layer) && area.is_on(here) && !is_itself(area)
+        });
+        Some(areas.any(|area| match asked.whole {
+            true => area.holds(outline),
+            false => area.is_reached_by(outline),
+        }))
+    }
+}
+
+/// An outline that a thing may not go into, or may not leave.
+pub(super) struct ClosedPlace<'a> {
+    pub outline: &'a Outline,
+    pub is_outside: bool,
+    /// Whether it is also closed to what lies across the outline.
+    at_edge: bool,
+}
+
+impl ClosedPlace<'_> {
+    /// How far the middle of a pen has to stay away from the outline.
+    pub fn reach(&self, radius: f64) -> f64 {
+        if self.at_edge {
+            radius
+        } else {
+            0.0
+        }
+    }
+}
+
+enum Place<'a> {
+    Yard(&'a Shape),
+    Area(&'a NamedArea),
+}
+
+/// A thing that is in one place and in no other.
+struct OnlyIn<'p, 'a> {
+    place: Option<&'p Place<'a>>,
+    /// Not only with a part of it.
+    is_whole: bool,
+}
+
+impl Places for OnlyIn<'_, '_> {
+    fn in_courtyard(&self, _: Side, asked: &Yard) -> Option<bool> {
+        Some(matches!(self.place, Some(Place::Yard(yard)) if asked.is(yard)))
+    }
+
+    fn in_area(&self, _: Side, asked: &AreaAsk, _: Option<&str>) -> Option<bool> {
+        let is_there = matches!(self.place, Some(Place::Area(area)) if asked.is(area));
+        Some(is_there && (self.is_whole || !asked.whole))
     }
 }
 
@@ -211,7 +329,7 @@ impl Draft {
 #[cfg(test)]
 pub(crate) mod tests {
     use pcbcraft_domain::geometry::{
-        parse_condition, rectangle, Bans, CustomRule, Layers, Lengths, Limit,
+        parse_condition, rectangle, Bans, CustomRule, Layers, Lengths, Limit, NamedArea,
     };
 
     use super::super::check::tests::{board, rules, shape};
@@ -368,11 +486,49 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_rule_about_an_area_holds_in_it_and_on_its_layers() {
+        let mut board = board();
+        let outline = rectangle(at(-3.0, 0.0), 2.0, 4.0);
+        let front = vec!["F.Cu".to_string()];
+        board.areas = vec![NamedArea::new("RF 1".into(), front, outline)];
+        let check = |rule: &CustomRule, candidate: &Candidate| {
+            let rules = with(rules(), vec![rule.clone()]);
+            check_json(&board, &rules, "GND", candidate).unwrap()
+        };
+        let line = |layer: &str, from: (f64, f64), to: (f64, f64)| Candidate::Track {
+            points: vec![at(from.0, from.1), at(to.0, to.1)],
+            layer: layer.into(),
+            width: None,
+        };
+        let closed = no_tracks("quiet", "A.intersectsArea('RF*')");
+        let inside = check(&closed, &line("F.Cu", (-6.0, 1.0), (-3.0, 1.0)));
+        assert_eq!(broken(&inside), [("disallow", Some("quiet"))]);
+        assert_eq!(inside["unreadRules"], Value::Null);
+        let beside = check(&closed, &line("F.Cu", (-6.0, 1.0), (-4.2, 1.0)));
+        assert_eq!(beside["ok"], true, "{beside}");
+        let below = check(&closed, &line("B.Cu", (-6.0, 1.0), (-3.0, 1.0)));
+        assert_eq!(below["ok"], true, "{below}");
+        // It has to stay in it with all of its width.
+        let caged = no_tracks("cage", "!A.enclosedByArea('RF 1')");
+        let within = check(&caged, &line("F.Cu", (-3.5, 1.0), (-2.5, 1.0)));
+        assert_eq!(within["ok"], true, "{within}");
+        let out = check(&caged, &line("F.Cu", (-3.95, 1.0), (-2.5, 1.0)));
+        assert_eq!(broken(&out), [("disallow", Some("cage"))]);
+        // SDA beside it goes through the area, so its gap is another one.
+        let both = "A.NetName == 'SDA' && B.intersectsArea('RF 1')";
+        let gap = least(Quantity::Clearance, 1.5, both);
+        let near = check(&gap, &line("F.Cu", (-3.5, 1.0), (-2.5, 1.0)));
+        assert_eq!(broken(&near), [("clearance", Some("clearance 1.5"))]);
+        let far = check(&gap, &line("F.Cu", (0.0, 1.0), (1.0, 1.0)));
+        assert_eq!(far["ok"], true, "{far}");
+    }
+
+    #[test]
     fn a_rule_that_cannot_be_read_is_named_with_the_answer() {
         let area = least(
             Quantity::Clearance,
             2.0,
-            "A.NetName == 'GND' && A.intersectsArea('RF')",
+            "A.NetName == 'GND' && A.memberOfGroup('RF')",
         );
         let answer = check(vec![area], &track(3.0, None));
         assert_eq!(answer["ok"], true);
@@ -380,7 +536,7 @@ pub(crate) mod tests {
         assert_eq!(unread["rule"], "clearance 2");
         assert_eq!(unread["constraint"], "clearance");
         let why = unread["why"].as_str().unwrap();
-        assert!(why.contains("intersectsArea('RF')"), "{why}");
+        assert!(why.contains("memberOfGroup('RF')"), "{why}");
     }
 
     #[test]
@@ -423,6 +579,14 @@ pub(crate) mod tests {
             (&below["ok"], &below["viaInPadHelps"]),
             (&json!(false), &json!(true))
         );
+        // The same when it is only closed around the pad.
+        let mut around = BoardGeometry::clone(draft.board());
+        let outline = rectangle(at(0.0, 0.0), 40.0, 40.0);
+        around.areas = vec![NamedArea::new("here".into(), vec!["F.Cu".into()], outline)];
+        let rules = with(rules(), vec![no_tracks("area", "A.intersectsArea('here')")]);
+        let options = EscapeOptions::default();
+        let here = escape_pad(&around, &rules, ("R2", "1"), &options).unwrap();
+        assert_eq!((&here["ok"], &here["layers"]), (&json!(false), &json!([])));
         let closed = escape(vec![front, no_vias("no vias", "")]);
         assert_eq!(closed["viaInPadHelps"], false, "{closed}");
         assert_eq!(

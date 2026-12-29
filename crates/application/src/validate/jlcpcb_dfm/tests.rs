@@ -98,6 +98,7 @@ fn board(layers: &[&str], shapes: Vec<Shape>) -> BoardGeometry {
     BoardGeometry {
         copper: Vec::new(),
         pours: Vec::new(),
+        areas: Vec::new(),
         windows: Default::default(),
         copper_layers: layers.iter().map(|layer| (*layer).to_string()).collect(),
         outer_copper_mm: Some(0.035),

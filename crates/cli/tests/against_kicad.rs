@@ -334,7 +334,45 @@ fn tries() -> Vec<Try> {
 #[test]
 #[ignore = "needs kicad-cli"]
 fn geometry_check_agrees_with_drc_on_new_copper() {
-    let project = Project::new("check");
+    agree_on_new_copper(&Project::new("check"));
+}
+
+/// Two areas without rules of their own, for the conditions of others: one on
+/// the front, one on all layers.
+const AREAS: &str = r#"
+	(zone (net 0) (net_name "") (layer "F.Cu") (uuid "eeeeeeee-0000-4000-8000-000000000001") (name "RF") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25) (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed)) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 100.5 86) (xy 119 86) (xy 119 97) (xy 112 97) (xy 112 91) (xy 100.5 91))))
+	(zone (net 0) (net_name "") (layers "*.Cu") (uuid "eeeeeeee-0000-4000-8000-000000000002") (name "ALL") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25) (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed)) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 119.5 82) (xy 138 82) (xy 138 104) (xy 116 104) (xy 116 98) (xy 119.5 98))))
+"#;
+
+const AREA_RULES: &str = r#"(version 1)
+(rule "far" (constraint clearance (min 0.9mm)) (condition "A.intersectsArea('RF')"))
+(rule "near" (constraint clearance (min 0.05mm)) (condition "A.enclosedByArea('ALL') && B.enclosedByArea('AL?')"))
+(rule "wide" (constraint track_width (min 0.3mm)) (condition "A.NetName == 'GND' && A.enclosedByArea('RF')"))
+(rule "out" (constraint disallow track via) (condition "A.NetName == 'SIG' && A.intersectsArea('ALL')"))
+(rule "in" (constraint disallow track) (condition "A.NetName == '*OUT' && !A.enclosedByArea('ALL')"))
+(rule "in too" (constraint disallow via) (condition "A.NetName == '*OUT' && !A.intersectsArea('ALL')"))
+(rule "holes" (constraint hole_clearance (min 0.8mm)) (condition "A.intersectsArea('ALL') && B.Type == 'Track'"))
+"#;
+
+#[test]
+#[ignore = "needs kicad-cli"]
+fn rules_about_areas_agree_with_drc_on_new_copper() {
+    let project = Project::new("areas");
+    let board = project.path("board.kicad_pcb");
+    let mut text = std::fs::read_to_string(&board).unwrap();
+    text.truncate(text.trim_end().len() - 1);
+    write(&board, &format!("{text}{AREAS})\n"));
+    write(&project.path("board.kicad_dru"), AREA_RULES);
+    let rules = agree_on_new_copper(&project);
+    let own = AREA_RULES.split('"').skip(1).step_by(4);
+    for rule in own {
+        assert!(rules.contains(rule), "nothing breaks {rule}: {rules:?}");
+    }
+}
+
+/// Put the same copper to pcbcraft and to KiCad. Gives the custom rules that
+/// were broken.
+fn agree_on_new_copper(project: &Project) -> BTreeSet<String> {
     let tries = tries();
     let answers: Vec<Value> = tries
         .iter()
@@ -405,6 +443,11 @@ fn geometry_check_agrees_with_drc_on_new_copper() {
     // Both answers have to come up, or the comparison proves nothing.
     assert!(allowed > 20 && allowed < tries.len() - 20, "{allowed}");
     assert!(unseen_by_kicad < tries.len() / 10, "{unseen_by_kicad}");
+    let broken = answers.iter().flat_map(|own| own["violations"].as_array());
+    let rules = broken
+        .flatten()
+        .filter_map(|own| own["customRule"].as_str());
+    rules.map(str::to_string).collect()
 }
 
 /// What a draft calls legal and joined is so for KiCad, and what it calls
@@ -500,6 +543,62 @@ fn a_draft_agrees_with_the_drc_of_its_copy() {
         std::fs::read(project.path("board.kicad_pcb")).unwrap(),
         board
     );
+}
+
+/// pcbcraft and KiCad find the same neck too narrow for a custom rule, and what
+/// pcbcraft leaves to KiCad's DRC comes back from there.
+#[test]
+#[ignore = "needs kicad-cli"]
+fn rules_about_necks_and_lengths_hold_for_a_draft() {
+    let project = Project::new("necks");
+    write(
+        &project.path("board.kicad_dru"),
+        r#"(version 1)
+        (rule "neck" (constraint connection_width (min 0.3mm)) (condition "A.NetName == '/right/OUT'"))
+        (rule "slim" (constraint connection_width (min 0.15mm)) (condition "A.NetName == 'GPIO1'"))
+        (rule "long" (constraint length (max 10mm)) (condition "A.NetName == '/left/OUT'"))"#,
+    );
+    let answer = project.json(&[
+        "script",
+        "run",
+        "-e",
+        r#"
+        let d = board().draft();
+        // The round end of the second track dips into the side of the first.
+        for own in [["/right/OUT", 103.0], ["GPIO1", 116.5]] {
+            let x = own[1];
+            d.track(#{ net: own[0], layer: "F.Cu", width: 0.5, points: [[x, 101.5], [x, 104.5]], force: true });
+            d.track(#{ net: own[0], layer: "F.Cu", width: 0.5, points: [[x + 0.48, 103.0], [x + 2.0, 103.0]], force: true });
+        }
+        d.track(#{ net: "/left/OUT", layer: "F.Cu", points: [[109.0, 101.0], [109.0, 104.5], [113.0, 104.5]] });
+        #{ own: d.summary(), kicad: d.verify() }
+        "#,
+    ]);
+    let nets = answer["own"]["nets"].as_array().unwrap().iter();
+    let broken = nets.flat_map(|net| net["violations"].as_array().unwrap());
+    let broken: BTreeSet<(u64, &str)> = broken
+        .map(|own| {
+            let rule = own["customRule"].as_str().unwrap_or_default();
+            (own["change"].as_u64().unwrap(), rule)
+        })
+        .collect();
+    assert_eq!(broken, BTreeSet::from([(1, "neck"), (2, "neck")]));
+    let unread = &answer["own"]["unreadRules"];
+    assert_eq!(unread.as_array().unwrap().len(), 1, "{unread}");
+    assert_eq!(unread[0]["rule"], "long");
+
+    let found = answer["kicad"]["appeared"].as_array().unwrap();
+    let necks = found.iter().filter(|own| own["rule"] == "connection_width");
+    let necks: Vec<BTreeSet<u64>> = necks
+        .map(|own| {
+            let items = own["items"].as_array().unwrap().iter();
+            items.filter_map(|item| item["change"].as_u64()).collect()
+        })
+        .collect();
+    assert_eq!(necks, [BTreeSet::from([1, 2])], "{found:?}");
+    let mut found = found.iter();
+    assert!(found.any(|own| own["rule"] == "length_out_of_range"));
+    assert_eq!(answer["kicad"]["ok"], false);
 }
 
 /// Where KiCad finds that the board and the schematic differ.

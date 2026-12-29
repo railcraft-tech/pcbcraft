@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::super::clearance::glob_match;
 use super::{Item, ItemKind, Layers};
-use crate::geometry::{PadForm, Shape, Source};
+use crate::geometry::{NamedArea, PadForm, Shape, Source};
 
 /// One of the two things that a rule is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +38,9 @@ pub enum Expr {
     /// Whether it reaches into the courtyard of a part. This depends on the
     /// place, so [`Places`] has the answer.
     InCourtyard(Side, Yard),
+    /// Whether it is in a zone or rule area with a name, which depends on the
+    /// place too.
+    InArea(Side, AreaAsk),
     /// `AB.isCoupledDiffPair()`
     Coupled,
     /// A piece that pcbcraft cannot tell, as it is written.
@@ -111,6 +114,43 @@ impl Yard {
     }
 }
 
+/// The zones and rule areas that a pattern names, and what it is to be in one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AreaAsk {
+    pub name: String,
+    /// It has to lie in the area as a whole, not only to reach into it.
+    pub whole: bool,
+    /// The function by its name in KiCad, which differ for zones.
+    function: &'static str,
+}
+
+impl AreaAsk {
+    const FUNCTIONS: [&'static str; 4] = [
+        "intersectsArea",
+        "intersectsKeepout",
+        "insideArea",
+        "enclosedByArea",
+    ];
+
+    /// `None` for another function, and for a name that is no name but `A`,
+    /// `B`, or the id of a zone.
+    fn parse(function: &str, name: &str) -> Option<Self> {
+        let mut known = Self::FUNCTIONS.into_iter();
+        let function = known.find(|own| own.eq_ignore_ascii_case(function))?;
+        let is_id = name.len() == 36 && name.matches('-').count() == 4;
+        (!matches!(name, "A" | "B") && !is_id).then(|| Self {
+            name: name.to_string(),
+            whole: function == "enclosedByArea",
+            function,
+        })
+    }
+
+    /// Whether an area is one of these.
+    pub fn is(&self, area: &NamedArea) -> bool {
+        matches(&self.name, &area.name)
+    }
+}
+
 /// The value of a property.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value<'a> {
@@ -139,9 +179,13 @@ impl Value<'_> {
 }
 
 /// Whether the thing that is placed, or the one it is measured against,
-/// reaches into a courtyard. `None` when that cannot be told.
+/// reaches into a courtyard or is in an area. `None` when that cannot be told.
 pub trait Places {
     fn in_courtyard(&self, side: Side, yard: &Yard) -> Option<bool>;
+
+    /// `here` is the layer on which the rule is checked, `None` when it is
+    /// checked on none.
+    fn in_area(&self, side: Side, area: &AreaAsk, here: Option<&str>) -> Option<bool>;
 }
 
 /// For questions about copper that has no place yet.
@@ -149,6 +193,10 @@ pub struct Nowhere;
 
 impl Places for Nowhere {
     fn in_courtyard(&self, _: Side, _: &Yard) -> Option<bool> {
+        None
+    }
+
+    fn in_area(&self, _: Side, _: &AreaAsk, _: Option<&str>) -> Option<bool> {
         None
     }
 }
@@ -412,6 +460,10 @@ impl Expr {
             }
             Self::Has(side, what) => sight.has(*side, what),
             Self::InCourtyard(side, yard) => sight.places.in_courtyard(*side, yard),
+            Self::InArea(side, area) => {
+                let here = sight.here.filter(|layer| !layer.is_empty());
+                sight.places.in_area(*side, area, here)
+            }
             // Only a rule about two things asks this, and then A is known first.
             Self::Coupled => None,
             Self::Unknown(_) => None,
@@ -431,6 +483,7 @@ impl Expr {
             Self::Compare(left, how, right) => Self::Compare(term(left), *how, term(right)),
             Self::Has(side, what) => Self::Has(side.other(), what.clone()),
             Self::InCourtyard(side, yard) => Self::InCourtyard(side.other(), yard.clone()),
+            Self::InArea(side, area) => Self::InArea(side.other(), area.clone()),
             Self::Fixed(_) | Self::Coupled | Self::Unknown(_) => self.clone(),
         }
     }
@@ -511,21 +564,24 @@ impl Expr {
             }
             Self::Not(own) => Self::Not(Box::new(own.without_b())),
             Self::Compare(left, _, right) if is_b(left) || is_b(right) => Self::Fixed(false),
-            Self::Has(Side::B, _) | Self::InCourtyard(Side::B, _) | Self::Coupled => {
-                Self::Fixed(false)
-            }
+            Self::Has(Side::B, _)
+            | Self::InCourtyard(Side::B, _)
+            | Self::InArea(Side::B, _)
+            | Self::Coupled => Self::Fixed(false),
             _ => self.clone(),
         }
     }
 
-    /// Whether it asks for the courtyard of a part.
-    pub fn asks_yard_of(&self, part: &str) -> bool {
+    /// Whether it can say something else about a part when that is moved: it
+    /// asks for its courtyard, or for an area.
+    pub fn follows(&self, part: &str) -> bool {
         match self {
             Self::And(one, other) | Self::Or(one, other) => {
-                one.asks_yard_of(part) || other.asks_yard_of(part)
+                one.follows(part) || other.follows(part)
             }
-            Self::Not(own) => own.asks_yard_of(part),
+            Self::Not(own) => own.follows(part),
             Self::InCourtyard(_, yard) => matches(&yard.part, part),
+            Self::InArea(..) => true,
             _ => false,
         }
     }
@@ -602,6 +658,9 @@ impl Expr {
                     Some(true) => "Back",
                 };
                 format!("{}.intersects{face}Courtyard('{}')", side(of), yard.part)
+            }
+            Self::InArea(of, area) => {
+                format!("{}.{}('{}')", side(of), area.function, area.name)
             }
             Self::Coupled => "AB.isCoupledDiffPair()".into(),
             Self::Unknown(text) => text.clone(),
@@ -946,6 +1005,9 @@ fn function(object: &str, side: Option<Side>, name: &str, given: &[String]) -> O
     let [given] = given else {
         return None;
     };
+    if let Some(area) = AreaAsk::parse(name, given) {
+        return Some(Expr::InArea(side, area));
+    }
     let own = given.clone();
     let yard = |back: Option<bool>| {
         // `A`, `B`, and classes of components do not name a part.

@@ -158,6 +158,7 @@ mod tests {
             footprints: vec![r10, FootprintName::named("R2", "R_0402")],
             copper: Vec::new(),
             pours: Vec::new(),
+            areas: Vec::new(),
             windows: Default::default(),
         };
         let summary = board_summary(&board);

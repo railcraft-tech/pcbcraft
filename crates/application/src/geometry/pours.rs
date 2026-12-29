@@ -10,8 +10,7 @@ use std::sync::Arc;
 use pcbcraft_domain::geometry::{
     contains, filled_separation, joined_copper, outline_area, outline_window, stadium,
     stadium_axis, window_gap, BoardGeometry, ClearanceClass, ClearanceRules, Each, Grid,
-    IslandRule, Islands, Item, Outline, PadForm, PadLink, Point, Pour, Quantity, Shape, Source,
-    Window,
+    IslandRule, Islands, Outline, PadForm, PadLink, Point, Pour, Quantity, Shape, Source, Window,
 };
 
 use serde_json::{json, Value};
@@ -323,14 +322,14 @@ fn grid_for(board: &BoardGeometry, pour: &Pour) -> Grid {
 
 fn obstacles<'a>(
     board: &'a BoardGeometry,
-    rules: &ClearanceRules,
+    rules: &'a ClearanceRules,
     pour: &'a Pour,
-    layer: &str,
+    layer: &'a str,
     before: &'a [Fill],
 ) -> Vec<Obstacle<'a>> {
     let pen = pour.min_width_mm / 2.0;
     let gap = pour.gap_mm.max(rules.for_net(pour.net.as_deref()));
-    let custom = Custom::of(board, rules, &Item::zone(pour.net.as_deref(), layer));
+    let custom = Custom::of_pour(board, rules, (pour, layer));
     let mut found = vec![Obstacle::border(&pour.outline, pen)];
     found.extend(pour.holes.iter().map(|hole| Obstacle::new(hole, pen)));
     for shape in &board.shapes {

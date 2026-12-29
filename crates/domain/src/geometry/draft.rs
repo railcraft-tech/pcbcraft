@@ -108,6 +108,7 @@ impl Change {
             footprints: Vec::new(),
             copper: Vec::new(),
             pours: Vec::new(),
+            areas: Vec::new(),
             windows: WindowCache::default(),
         };
         apply_clearance(&mut added, rules);
@@ -289,6 +290,7 @@ impl BoardGeometry {
             shapes: Vec::with_capacity(self.shapes.len()),
             copper: Vec::new(),
             pours: self.pours.clone(),
+            areas: self.areas.clone(),
             windows: WindowCache::default(),
             copper_layers: self.copper_layers.clone(),
             outer_copper_mm: self.outer_copper_mm,
@@ -434,6 +436,7 @@ mod tests {
             footprints: Vec::new(),
             copper: Vec::new(),
             pours: Vec::new(),
+            areas: Vec::new(),
             windows: Default::default(),
         };
         let rules = ClearanceRules {

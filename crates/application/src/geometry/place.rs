@@ -116,7 +116,8 @@ struct Body<'a> {
     reference: &'a str,
     middle: Point,
     /// Its courtyards, pads, and holes. Only the courtyards when a custom rule
-    /// asks for one of them, because on the draft they are somewhere else.
+    /// asks for one of them or for an area, because on the draft the part is
+    /// somewhere else.
     shapes: Vec<Shape>,
     /// What a rule may ask about at any of the places.
     among: Vec<usize>,
@@ -130,10 +131,10 @@ impl<'a> Body<'a> {
         let window = occupied_window(&shapes);
         let among = window.map(|window| close_to(there.board(), window.grown(radius), reach));
         let mut rules = there.rules().custom.rules.iter();
-        let by_yard = rules.any(|rule| rule.condition.asks_yard_of(reference));
+        let by_place = rules.any(|rule| rule.condition.follows(reference));
         let counts = |shape: &&&Shape| match shape.source {
             Source::Courtyard => true,
-            Source::Pad | Source::Hole => !by_yard,
+            Source::Pad | Source::Hole => !by_place,
             _ => false,
         };
         let mut shapes: Vec<Shape> = shapes.iter().filter(counts).copied().cloned().collect();

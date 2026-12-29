@@ -84,6 +84,7 @@ pub fn bare() -> BoardGeometry {
     BoardGeometry {
         copper: Vec::new(),
         pours: Vec::new(),
+        areas: Vec::new(),
         windows: Default::default(),
         copper_layers: vec!["F.Cu".into(), "B.Cu".into()],
         outer_copper_mm: Some(0.035),

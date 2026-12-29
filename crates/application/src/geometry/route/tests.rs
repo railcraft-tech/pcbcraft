@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
     apply_clearance, distance, filled_separation, rectangle, stadium, BoardGeometry, Change,
-    ClearanceClass, ClearanceRules, CopperItem, Curve, Hold, IslandRule, NetClass, Outline,
-    PadLink, PathOutline, Point, Pour, Relief, Shape, Source,
+    ClearanceClass, ClearanceRules, CopperItem, Curve, Hold, IslandRule, NamedArea, NetClass,
+    Outline, PadLink, PathOutline, Point, Pour, Relief, Shape, Source,
 };
 use serde_json::{json, Value};
 
@@ -20,6 +20,7 @@ use super::{Cuts, RouteEnd, RouteOptions, Wanted};
 pub(super) const NO_HURRY: &(dyn Fn() -> f64 + Sync) = &|| 1.0;
 
 /// A board to route on, 20 × 10 mm around the origin.
+#[derive(Clone)]
 pub(super) struct Table(BoardGeometry);
 
 impl Table {
@@ -102,6 +103,22 @@ impl Table {
 
     pub(super) fn locked(mut self) -> Self {
         self.0.copper.last_mut().unwrap().hold = Some(Hold::Locked);
+        self
+    }
+
+    /// An area with a name, for the conditions of custom rules.
+    pub(super) fn area(mut self, name: &str, layers: &[&str], outline: Outline) -> Self {
+        let layers = layers.iter().map(|layer| layer.to_string()).collect();
+        let area = NamedArea::new(name.into(), layers, outline);
+        self.0.areas.push(area);
+        self
+    }
+
+    /// The courtyard of a part on the front.
+    pub(super) fn yard(mut self, part: &str, outline: Outline) -> Self {
+        let mut yard = shape(Source::Courtyard, "F.CrtYd", None, outline);
+        yard.reference = Some(part.into());
+        self.0.shapes.push(yard);
         self
     }
 

@@ -4,7 +4,7 @@ use pcbcraft_domain::geometry::{
     Point, Relief, Shape, Source,
 };
 
-use super::{parse_board, parse_tracks, read_clearance_rules};
+use super::{parse_board, parse_tracks, read_all_rules, read_clearance_rules};
 
 const BOARD: &str = r#"
 (kicad_pcb
@@ -161,14 +161,26 @@ fn blocked(board: &BoardGeometry, x: f64, y: f64) -> bool {
 
 #[test]
 fn the_least_connection_width_counts_unless_the_project_ignores_it() {
-    let least = |severity: &str| {
-        let text = format!(
+    let project = |severity: &str| {
+        format!(
             r#"{{"board": {{"design_settings": {{"rules": {{"min_clearance": 0.1, "min_connection": 0.12}}, "rule_severities": {{"connection_width": "{severity}"}}}}}}}}"#
-        );
-        read_clearance_rules(&text).unwrap().min_connection
+        )
+    };
+    let least = |severity: &str| {
+        let rules = read_clearance_rules(&project(severity)).unwrap();
+        rules.min_connection
     };
     assert_eq!(least("warning"), 0.12);
     assert_eq!(least("ignore"), 0.0);
+    // Nor do the custom rules about it.
+    let custom = "(version 1)(rule neck (constraint connection_width (min 0.3)))(rule gap (constraint clearance (min 0.3)))";
+    let names = |severity: &str| -> Vec<String> {
+        let rules = read_all_rules(&project(severity), Some(custom)).unwrap();
+        let rules = rules.custom.rules.into_iter();
+        rules.map(|rule| rule.name).collect()
+    };
+    assert_eq!(names("error"), ["neck", "gap"]);
+    assert_eq!(names("ignore"), ["gap"]);
 }
 
 #[test]
@@ -1014,6 +1026,10 @@ fn a_zone_brings_its_rules_and_a_rule_area_what_it_forbids() {
         (zone (layer "F.Cu") (name "area")
             (keepout (tracks allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
             (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))
+        (footprint "Module" (layer "F.Cu") (at 5 5) (property "Reference" "U1")
+            (zone (layer "F.Cu") (name "under")
+                (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+                (polygon (pts (xy 4 4) (xy 6 4) (xy 6 6)))))
         )"#,
     )
     .unwrap();
@@ -1036,6 +1052,22 @@ fn a_zone_brings_its_rules_and_a_rule_area_what_it_forbids() {
         panic!("{area:?}");
     };
     assert!(forbids.vias && forbids.pours && !forbids.tracks && !forbids.pads);
+    let areas = board.areas.iter();
+    let areas: Vec<(&str, &[String])> = areas
+        .map(|own| (own.name.as_str(), own.layers.as_slice()))
+        .collect();
+    let front = ["F.Cu".to_string()];
+    let both = ["F.Cu".to_string(), "B.Cu".to_string()];
+    assert_eq!(board.areas[2].part.as_deref(), Some("U1"));
+    // Conditions ask for them by name, so one without a name is not here.
+    assert_eq!(
+        areas,
+        [
+            ("ground", &both[..]),
+            ("area", &front[..]),
+            ("under", &front[..])
+        ]
+    );
     // All of it survives the cache.
     let read = super::binary::decode(&super::binary::encode(&board)).unwrap();
     assert_eq!(read, board);

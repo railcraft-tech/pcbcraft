@@ -156,11 +156,13 @@ Found on the way:
 - **Teardrops lost their distance to the pours** when a board was saved without a window: they have no id, so the filled copy could not be matched with them. They now come from the filled copy as a whole.
 - **Custom rules** were compared with `kicad-cli` in about 215 cases. The value and the rule that wins are the same. Where the two differ, pcbcraft is stricter, or names the rule under `unreadRules`.
 
+Added afterwards, on the same day: conditions on areas (`intersectsArea`, `enclosedByArea`), the constraint `connection_width`, a router that goes around places closed by a rule, and tests with a window that start KiCad themselves. The rules about areas were compared with `kicad-cli` on 165 places.
+
 Left out:
 
 - `d.zone` on a board that is open in KiCad. It is refused with a message.
-- The rules `length`, `skew`, and `connection_width`, and conditions with `intersectsArea`. They are named, not followed.
-- The router does not plan around widths and bans that depend on a courtyard. The check at the end refuses such a route.
+- The rules `length` and `skew`. They are named, and KiCad's DRC checks them in `verify` and `apply`.
+- The router does not plan for widths that depend on a courtyard or an area. The check at the end refuses such a route.
 - `find_place` as a command. It is there in scripts only.
 
 The changes were reviewed by another model in three parts. What was justified is repaired, with a test for each: see [the review](../reviews/2026-12-29-005-schematic-and-headless-review.md).

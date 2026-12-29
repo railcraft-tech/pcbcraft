@@ -466,6 +466,22 @@ impl<'a> Net<'a> {
             Wall::around(&shape.occupied, reach)
         })
     }
+
+    /// The places where custom rules allow nothing with this pen.
+    fn closed(&self, pen: &Pen) -> impl Iterator<Item = Wall<'a>> + '_ {
+        let custom = match pen.layer.map(|layer| self.on(layer)) {
+            Some(own) => &own.custom,
+            None => &self.for_vias,
+        };
+        let copper = pen.copper;
+        custom.closed().into_iter().map(move |place| {
+            let reach = place.reach(copper);
+            match place.is_outside {
+                true => Wall::border(place.outline, reach),
+                false => Wall::around(place.outline, reach),
+            }
+        })
+    }
 }
 
 fn farther(one: Option<f64>, other: Option<f64>) -> Option<f64> {
@@ -696,9 +712,8 @@ impl<'a> Site<'a> {
             .iter()
             .map(|&index| &self.net.board.shapes[index]);
         let shapes = shapes.filter(|shape| wanted(shape));
-        shapes
-            .filter_map(|shape| self.net.wall(shape, pen))
-            .collect()
+        let shapes = shapes.filter_map(|shape| self.net.wall(shape, pen));
+        shapes.chain(self.net.closed(pen)).collect()
     }
 
     /// Copper of the net near the pad is worth getting to only when it can be

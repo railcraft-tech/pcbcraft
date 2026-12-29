@@ -29,7 +29,8 @@ const BEYOND_MM: f64 = 3.0;
 pub(super) struct Pen {
     pub width: f64,
     pub clearance: f64,
-    /// Which of [`Kit::askers`] says what gaps custom rules want.
+    /// Which of [`Kit::askers`] says what gaps custom rules want, and where
+    /// they allow nothing.
     pub asker: Option<usize>,
     /// The group of [`Spacing`] whose distances it keeps too.
     pub apart: Option<usize>,
@@ -52,14 +53,16 @@ pub(super) struct Drill {
 pub(super) struct Kit {
     pub pens: Vec<Pen>,
     pub drills: Vec<Drill>,
-    /// One net of all those that custom rules want the same gaps for.
+    /// One net of all those that custom rules want the same gaps for, and keep
+    /// out of the same places.
     pub askers: Vec<String>,
     pub spacing: Spacing,
     pub cuts: Cuts,
 }
 
 impl Kit {
-    /// The asker for a net, or none when no custom rule wants other gaps.
+    /// The asker for a net, or none when no custom rule wants other gaps or
+    /// closes some places.
     pub fn asker(&mut self, rules: &ClearanceRules, layers: &[String], net: &str) -> Option<usize> {
         let demands = |net: &str| -> Vec<Arc<Demands>> {
             let tracks = layers.iter().map(|layer| Item::track(net, layer, None));
@@ -67,7 +70,7 @@ impl Kit {
             items.map(|item| rules.demands(&item)).collect()
         };
         let own = demands(net);
-        if own.iter().all(|own| own.has_gaps_of(&Demands::default())) {
+        if own.iter().all(|own| own.goes_as(&Demands::default())) {
             return None;
         }
         let known = self.askers.iter().position(|other| {
@@ -75,7 +78,7 @@ impl Kit {
             other
                 .iter()
                 .zip(&own)
-                .all(|(other, own)| other.has_gaps_of(own))
+                .all(|(other, own)| other.goes_as(own))
         });
         Some(known.unwrap_or_else(|| {
             self.askers.push(net.to_string());
@@ -209,6 +212,19 @@ impl Away {
         } else {
             grid.near(outline, self.reach, each);
         }
+    }
+}
+
+/// Close the places where custom rules allow nothing with this radius. Nobody
+/// can make room there.
+fn close_places(grid: &Grid, custom: &Custom, radius: f64, walls: &mut Walls) {
+    for place in custom.closed() {
+        let away = Away {
+            reach: place.reach(radius),
+            inside: place.is_outside,
+            owner: None,
+        };
+        away.close(grid, place.outline, &mut |span| walls.close(span, None));
     }
 }
 
@@ -376,6 +392,9 @@ impl Field {
                     });
                 }
             }
+            if let Some(custom) = &custom {
+                close_places(&grid, custom, pen.width / 2.0, &mut walls);
+            }
             walls
         };
         let via = |drill: &Drill| {
@@ -387,6 +406,9 @@ impl Field {
                         walls.close(span, away.owner);
                     });
                 }
+            }
+            if let Some(custom) = &custom {
+                close_places(&grid, custom, drill.diameter / 2.0, &mut walls);
             }
             walls
         };

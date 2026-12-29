@@ -268,6 +268,7 @@ mod tests {
             ],
             copper: Vec::new(),
             pours: Vec::new(),
+            areas: Vec::new(),
             windows: Default::default(),
         }
     }

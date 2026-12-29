@@ -364,6 +364,7 @@ pub(crate) mod tests {
                     footprints: Vec::new(),
                     copper: Vec::new(),
                     pours: Vec::new(),
+                    areas: Vec::new(),
                     windows: Default::default(),
                 },
             ))

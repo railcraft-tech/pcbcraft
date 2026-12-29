@@ -967,6 +967,7 @@ mod tests {
         let mut board = BoardGeometry {
             copper: Vec::new(),
             pours: Vec::new(),
+            areas: Vec::new(),
             windows: Default::default(),
             copper_layers: vec![
                 "F.Cu".into(),

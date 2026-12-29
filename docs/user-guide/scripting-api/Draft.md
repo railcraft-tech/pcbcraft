@@ -49,7 +49,7 @@ A function gets a copy too, so return the draft from a function that changes it:
 | `violations` | What is in the way: `rule`, `gapMm`, `requiredMm`, `at`, and the object with its `net`, `ref`, and `pad`. `draft` is the number of a change of this draft that is in the way |
 | `cutsPours` | Pours of other nets it goes through. KiCad refills them around it |
 | `customRules` | The project has [custom rules](../geometry.md#custom-rules) in a `.kicad_dru` file. The check follows them, and a violation of one has its name in `customRule` |
-| `unreadRules` | Those about this change that pcbcraft cannot follow, and `why`. Only `verify` sees them. Missing when there are none |
+| `unreadRules` | Those about this change that pcbcraft cannot follow, such as a `length`, and `why`. Only `verify` and `apply` see them. Missing when there are none |
 
 What is locked in KiCad stays, also with `force`. `move`, `move_all`, and `unroute` take `locked: true`, which changes it all the same and leaves its lock on. Ask the user first: somebody locked it on purpose. The change then has `locked: true` in `items()`, so it stays visible to whoever looks at the draft. Without that consent the user can unlock it in KiCad: select it, right-click, Locking > Unlock, and save the board.
 
@@ -126,7 +126,7 @@ The answer has `ok`, how many pieces it `connected`, `lengthMm`, `vias`, `widths
 | `movable` | All of it is tracks and vias that `push: true` could move. When not, a part has to move, or the net needs another layer, a narrower track, or a smaller via |
 | `ends` | Where that way begins and ends |
 
-The route keeps to the [custom rules](../geometry.md#custom-rules) too: the layers and vias that they allow, their widths, and their clearances. When there are any, `forbidden` lists the layers and vias that they close to this net, and `unreadRules` the rules about it that pcbcraft cannot follow. Look there first when no way was found. A rule that forbids tracks or vias in the courtyard of a part, or sets their width there, is not planned around: a way that breaks it is turned down in the end.
+The route keeps to the [custom rules](../geometry.md#custom-rules) too: the layers and vias that they allow, their widths, and their clearances. When there are any, `forbidden` lists the layers and vias that they close to this net, and `unreadRules` the rules about it that pcbcraft cannot follow. Look there first when no way was found. It goes around a courtyard or an area in which a rule forbids tracks or vias, and stays in the one area outside of which a rule forbids them. Two things are not planned: a rule that allows a net in several areas only, and a width or a clearance that holds only for tracks in a courtyard or an area. A way that breaks such a rule is turned down in the end.
 
 When the time is over, the entries after the first may name only the pads.
 

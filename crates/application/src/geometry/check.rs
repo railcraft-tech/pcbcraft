@@ -699,8 +699,9 @@ impl<'a> Placed<'a> {
     }
 
     /// Where the copper is joined to other copper of its net by less than the
-    /// board allows. KiCad calls that the connection width. Two pieces of one
-    /// track are not looked at, and neither are pours, which are filled later.
+    /// board or a custom rule allows. KiCad calls that the connection width.
+    /// Two pieces of one track are not looked at, and neither are pours, which
+    /// are filled later.
     pub(super) fn necks(
         &self,
         board: &BoardGeometry,
@@ -708,10 +709,10 @@ impl<'a> Placed<'a> {
         rules: &ClearanceRules,
         owners: Owners,
     ) -> Vec<Measure> {
-        let least = rules.min_connection;
-        if least <= 0.0 || self.net.is_none() || self.part.is_some() {
+        if !rules.has_least_connection() || self.net.is_none() || self.part.is_some() {
             return Vec::new();
         }
+        let custom = Custom::of(board, rules, &self.item);
         let own: Vec<usize> = among
             .iter()
             .copied()
@@ -731,6 +732,9 @@ impl<'a> Placed<'a> {
                 .filter(|&&index| close(board, index, window, SLACK))
             {
                 let shape = &board.shapes[index];
+                let on = (shape, Some(shape.layer.as_str()));
+                let asked = custom.gap(Quantity::ConnectionWidth, piece, on);
+                let least = asked.as_ref().map_or(rules.min_connection, |own| own.mm);
                 let Some(neck) = contact(piece, &shape.occupied, least) else {
                     continue;
                 };
@@ -748,7 +752,7 @@ impl<'a> Placed<'a> {
                         required: least,
                         at: Some(neck.middle()),
                         other: Some(index),
-                        custom: None,
+                        custom: asked.map(|asked| asked.rule),
                     });
                 }
             }
@@ -939,6 +943,7 @@ pub(super) fn violations_json(
 pub(super) mod tests {
     use std::sync::Arc;
 
+    use super::super::custom::tests::{least, with};
     use super::super::draft::Draft;
     use super::*;
     use pcbcraft_domain::geometry::{apply_clearance, rectangle, Forbids, NetClass, PadForm};
@@ -1038,6 +1043,7 @@ pub(super) mod tests {
             footprints: Vec::new(),
             copper: Vec::new(),
             pours: Vec::new(),
+            areas: Vec::new(),
             windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());
@@ -1089,8 +1095,16 @@ pub(super) mod tests {
         assert_eq!(draft.add("GND", &bridge, false).unwrap()["ok"], true);
         assert_eq!(draft.summary(None).unwrap()["ok"], true);
         // A board without the rule does not ask for it.
-        let plain = check_json(&board(), &super::tests::rules(), "GND", &shallow);
-        assert_eq!(plain.unwrap()["ok"], true);
+        let check = |rules: ClearanceRules| check_json(&board(), &rules, "GND", &shallow).unwrap();
+        assert_eq!(check(super::tests::rules())["ok"], true);
+        // A custom rule asks for more or for less than the board.
+        let asks = |mm| least(Quantity::ConnectionWidth, mm, "A.NetName == 'GND'");
+        let more = check(with(super::tests::rules(), vec![asks(0.2)]));
+        assert_eq!(more["violations"][0]["customRule"], "connection_width 0.2");
+        assert_eq!(more["violations"][0]["requiredMm"], 0.2);
+        let mut less = with(super::tests::rules(), vec![asks(0.1)]);
+        less.min_connection = 0.15;
+        assert_eq!(check(less)["ok"], true);
     }
 
     #[test]

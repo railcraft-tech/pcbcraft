@@ -23,12 +23,13 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::geometry::{
-    BoardGeometry, ClearanceClass, ClearanceRules, CustomRules, FootprintName, Outline, Point,
-    Shape, Source, TrackLayout, FILLED_LENGTHS,
+    BoardGeometry, ClearanceClass, ClearanceRules, CustomRule, CustomRules, FootprintName, Outline,
+    Point, Quantity, Shape, Source, TrackLayout, FILLED_LENGTHS,
 };
 use serde_json::Value;
 
 use crate::board_text::board_sexp;
+use crate::custom_rules::read_custom_rules;
 use crate::net::{atom_at, children, head, SExpr};
 use crate::sexp_util::{
     at_pair, child, child_atom, child_number, descendant_number, is_locked, layer_thickness,
@@ -48,6 +49,7 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
     let mut footprints = Vec::new();
     let mut copper_items = Vec::new();
     let mut pours = Vec::new();
+    let mut areas = Vec::new();
     let mut edge_lines: Vec<EdgeSeg> = Vec::new();
     let holds = tracks::holds(&expr);
     for item in children(&expr).iter().skip(1) {
@@ -63,6 +65,11 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
                     &mut footprints,
                     &mut edge_lines,
                 )?;
+                let zones = children(item).iter();
+                let zones = zones.filter(|own| head(own) == Some("zone"));
+                let part = property(item, "Reference");
+                let named = zones.filter_map(|zone| zones::named_area(zone, &copper));
+                areas.extend(named.map(|area| area.of_part(part.clone())));
             }
             Some("segment") => shapes.extend(tracks::track_segment(item, &nets)?),
             Some("arc") => shapes.extend(tracks::track_arc(item, &nets)?),
@@ -70,6 +77,7 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
             Some("zone") => {
                 shapes.extend(zones::zone_shapes(item, &copper, &nets));
                 pours.extend(zones::pour(item, &copper, &nets));
+                areas.extend(zones::named_area(item, &copper));
             }
             Some(name) if name.starts_with("gr_") => {
                 graphic(item, Place::identity(), &mut shapes, &mut edge_lines, None)?;
@@ -91,6 +99,7 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
         footprints,
         copper: copper_items,
         pours,
+        areas,
         windows: Default::default(),
     })
 }
@@ -113,6 +122,26 @@ pub fn parse_tracks(text: &str) -> Result<TrackLayout> {
         }
     }
     Ok(TrackLayout { pieces, vias, pads })
+}
+
+/// The rules of a `.kicad_pro`, and of the `.kicad_dru` beside the board when
+/// there is one.
+pub fn read_all_rules(project: &str, custom: Option<&str>) -> Result<ClearanceRules> {
+    let mut rules = read_clearance_rules(project)?;
+    rules.custom.rules = custom.map(read_custom_rules).unwrap_or_default();
+    let value: Value = serde_json::from_str(project).context("project file")?;
+    if is_ignored(&value, "connection_width") {
+        // KiCad does not look then, whatever the custom rules say.
+        let is_other = |rule: &CustomRule| rule.limit.name() != Quantity::ConnectionWidth.name();
+        rules.custom.rules.retain(is_other);
+    }
+    Ok(rules)
+}
+
+/// Whether the project says that a broken rule does not matter.
+fn is_ignored(project: &Value, rule: &str) -> bool {
+    let severities = project.pointer("/board/design_settings/rule_severities");
+    severities.is_some_and(|own| own[rule] == "ignore")
 }
 
 pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
@@ -184,8 +213,7 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
             );
         }
     }
-    let severities = value.pointer("/board/design_settings/rule_severities");
-    let ignores = |rule: &str| severities.is_some_and(|own| own[rule] == "ignore");
+    let ignores = |rule: &str| is_ignored(&value, rule);
     Ok(ClearanceRules {
         min_clearance,
         min_bridges: match ignores("starved_thermal") {

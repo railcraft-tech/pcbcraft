@@ -238,7 +238,7 @@ fn a_rule_that_is_not_understood_is_named_for_those_it_may_be_about() {
     let mut broken = clearance(1.0, "A.NetName == 'VCC'");
     broken.problem = Some("the length 1 has no unit".into());
     let rules = rules(vec![
-        clearance(0.5, "A.NetName == 'SIG' && B.intersectsArea('RF')"),
+        clearance(0.5, "A.NetName == 'SIG' && B.memberOfGroup('RF')"),
         rule("apart", physical, "A.NetClass == 'X'"),
         clearance(0.3, "A.inDiffPair('*') && B.NetName == 'GND'"),
         rule("silk", Limit::Other("silk_clearance".into()), ""),
@@ -255,8 +255,8 @@ fn a_rule_that_is_not_understood_is_named_for_those_it_may_be_about() {
     assert_eq!(
         named("SIG"),
         [
-            "apart physical_clearance: pcbcraft does not check physical_clearance",
-            "gap 0.5 clearance: pcbcraft cannot tell B.intersectsArea('RF')",
+            "apart physical_clearance: only KiCad's DRC checks physical_clearance",
+            "gap 0.5 clearance: pcbcraft cannot tell B.memberOfGroup('RF')",
             // It may be measured against VCC.
             "gap 1 clearance: the length 1 has no unit",
             "no tracks disallow: pcbcraft cannot tell A.Layer == 'Top'",
@@ -265,7 +265,7 @@ fn a_rule_that_is_not_understood_is_named_for_those_it_may_be_about() {
     // It may be measured against SIG, or against a pair.
     let gnd = named("GND");
     assert!(gnd[1].contains("B.inDiffPair('*')"), "{gnd:?}");
-    assert!(gnd[2].contains("B.intersectsArea('RF')"), "{gnd:?}");
+    assert!(gnd[2].contains("B.memberOfGroup('RF')"), "{gnd:?}");
     // What cannot be told asks for nothing.
     let (sig, gnd) = (
         Item::track("SIG", "F.Cu", None),
@@ -288,12 +288,17 @@ fn the_nets_of_a_pair_are_partners() {
     assert_eq!(gap("GND", "USB_D-"), None);
 }
 
-/// Everything that is placed is in the courtyard of U4, and nothing else.
+/// Everything that is placed is in the courtyard of U4 and in the area RF on the
+/// front, and nothing else.
 struct InU4;
 
 impl Places for InU4 {
     fn in_courtyard(&self, side: Side, yard: &Yard) -> Option<bool> {
         Some(side == Side::A && yard.part == "U4")
+    }
+
+    fn in_area(&self, side: Side, area: &AreaAsk, here: Option<&str>) -> Option<bool> {
+        Some(side == Side::A && area.name == "RF" && here.is_none_or(|layer| layer == "F.Cu"))
     }
 }
 
@@ -313,12 +318,75 @@ fn a_courtyard_is_asked_for_at_the_place() {
 }
 
 #[test]
+fn an_area_is_asked_for_at_the_place_and_on_the_layer() {
+    for (function, whole) in [("intersectsArea", false), ("enclosedbyarea", true)] {
+        let near = format!("A.{function}('RF') && A.NetName != 'VCC'");
+        let rules = rules(vec![clearance(0.5, &near), no_tracks(&near)]);
+        let demands = |net| rules.demands(&Item::track(net, "F.Cu", None));
+        assert!(demands("SIG").ban(&InU4).is_some());
+        assert!(demands("SIG").ban(&Nowhere).is_none());
+        assert!(demands("SIG").has_local_bans() && !demands("VCC").has_local_bans());
+        assert!(!demands("SIG").goes_as(&demands("VCC")));
+        let gap = |layer| {
+            let demands = rules.demands(&Item::via("SIG"));
+            let other = Item::track("GND", layer, None);
+            demands.gap(Quantity::Clearance, &rules, (&other, Some(layer)), &InU4)
+        };
+        assert_eq!(gap("F.Cu").unwrap().mm, 0.5);
+        assert_eq!(gap("B.Cu"), None);
+        assert!(rules.unread([Item::via("SIG")]).is_empty());
+        let Expr::InArea(Side::B, area) = parse_condition(&format!("B.{function}('RF')")).unwrap()
+        else {
+            panic!("{function}")
+        };
+        assert_eq!(area.whole, whole);
+    }
+    // These name no area: the other thing, and a zone by its id.
+    for name in ["A", "8d3e8f1c-6a3f-4f0e-9c55-0b8d2c7e1f42"] {
+        let read = parse_condition(&format!("A.intersectsArea('{name}')")).unwrap();
+        assert!(read.unknown().is_some(), "{name}");
+    }
+    let shown = "!(A.enclosedByArea('RF*'))";
+    assert_eq!(parse_condition(shown).unwrap().shown(), shown);
+}
+
+#[test]
+fn a_connection_width_is_between_two_things_of_a_net() {
+    let least = |mm: f64, condition: &str| CustomRule {
+        limit: Limit::Length(
+            Quantity::ConnectionWidth,
+            Lengths {
+                least: Some(mm),
+                ..Lengths::default()
+            },
+        ),
+        ..clearance(0.0, condition)
+    };
+    let rules = rules(vec![least(0.5, "A.NetName == 'VCC' && B.Type == 'Pad'")]);
+    let asked = |net: &'static str, other: Item<'static>| {
+        let demands = rules.demands(&Item::track(net, "F.Cu", None));
+        let other = (&other, Some("F.Cu"));
+        let asked = demands.gap(Quantity::ConnectionWidth, &rules, other, &Nowhere);
+        asked.map(|asked| asked.mm)
+    };
+    let pad = Item {
+        kind: ItemKind::Pad,
+        ..Item::track("VCC", "F.Cu", None)
+    };
+    assert_eq!(asked("VCC", pad), Some(0.5));
+    assert_eq!(asked("VCC", Item::track("VCC", "F.Cu", None)), None);
+    assert!(rules.unread([Item::via("VCC")]).is_empty());
+    // It is no distance to other copper.
+    assert_eq!(rules.custom_reach(), 0.0);
+}
+
+#[test]
 fn nets_with_the_same_rules_share_their_gaps() {
     let rules = rules(vec![
         clearance(0.4, "A.NetName == 'RF' && B.Type != 'Zone'"),
         no_tracks("A.NetName == 'VCC'"),
     ]);
     let of = |net| rules.demands(&Item::track(net, "F.Cu", None));
-    assert!(of("GND").has_gaps_of(&of("VCC")));
-    assert!(!of("GND").has_gaps_of(&of("RF")));
+    assert!(of("GND").goes_as(&of("VCC")));
+    assert!(!of("GND").goes_as(&of("RF")));
 }

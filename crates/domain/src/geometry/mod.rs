@@ -1,6 +1,7 @@
 //! Board outlines in the coordinates of the `.kicad_pcb` file: millimetres, Y grows
 //! downward on screen, as in pcbnew.
 
+mod area;
 mod clearance;
 mod contact;
 mod corners;
@@ -13,13 +14,14 @@ pub mod maze;
 mod offset;
 mod pour;
 mod raster;
+pub use area::NamedArea;
 pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
 pub use contact::{contact, Contact};
 pub use corners::{track_paths, TrackAngle};
 pub use custom::{
-    is_drilled, millimetres, parse_condition, Asked, AskedLengths, Bans, CustomRule, CustomRules,
-    Demands, Expr, Item, ItemKind, Layers, Lengths, Limit, Listed, Nowhere, Places, Quantity, Side,
-    Unread, Yard, FILLED_LENGTHS,
+    is_drilled, millimetres, parse_condition, AreaAsk, Asked, AskedLengths, Bans, CustomRule,
+    CustomRules, Demands, Expr, Item, ItemKind, Layers, Lengths, Limit, Listed, Nowhere, Places,
+    Quantity, Side, Unread, Yard, FILLED_LENGTHS,
 };
 pub use draft::{footprint_motion, joined_copper, map_outline, opposite_layer, Change, Placement};
 pub use facts::{BoardFacts, Dielectric, EmptyZone};
@@ -45,7 +47,7 @@ pub use routing::{
     TrackPiece, ViaAt, JOIN_MM,
 };
 pub use separation::{
-    boundary_gap, boundary_segments, closest_on_segment, filled_separation, overlap_depth,
+    boundary_gap, boundary_segments, closest_on_segment, filled_separation, overlap, overlap_depth,
     segment_distance, Separation,
 };
 pub use snag::Snag;
@@ -298,6 +300,8 @@ pub struct BoardGeometry {
     pub copper: Vec<CopperItem>,
     /// The copper zones of the file.
     pub pours: Vec<Pour>,
+    /// The zones and rule areas with a name, those of parts too.
+    pub areas: Vec<NamedArea>,
     /// Filled on first use by [`BoardGeometry::shape_windows`]. Leave it at
     /// `Default::default()`; [`apply_clearance`] clears it.
     pub windows: WindowCache,
@@ -1786,6 +1790,7 @@ mod tests {
             }],
             copper: Vec::new(),
             pours: Vec::new(),
+            areas: Vec::new(),
             windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());
@@ -1830,6 +1835,7 @@ mod tests {
             }],
             copper: Vec::new(),
             pours: Vec::new(),
+            areas: Vec::new(),
             windows: Default::default(),
         };
         let unfilled = board.clone();
@@ -1898,6 +1904,7 @@ mod tests {
             }],
             copper: Vec::new(),
             pours: Vec::new(),
+            areas: Vec::new(),
             windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());

@@ -9,12 +9,12 @@ use std::collections::HashMap;
 
 use pcbcraft_domain::geometry::{
     BoardGeometry, ClearanceClass, CopperItem, Curve, FootprintName, Forbids, Hold, IslandRule,
-    Outline, PadForm, PadLink, PathOutline, Point, Pour, Relief, Shape, Snag, Source,
+    NamedArea, Outline, PadForm, PadLink, PathOutline, Point, Pour, Relief, Shape, Snag, Source,
 };
 
 const MAGIC: &[u8; 4] = b"PCBG";
 /// Bump when the layout below changes.
-const FORMAT: u8 = 9;
+const FORMAT: u8 = 10;
 
 const SOURCES: [Source; 9] = [
     Source::Track,
@@ -86,6 +86,14 @@ pub fn encode(board: &BoardGeometry) -> Vec<u8> {
     for pour in &board.pours {
         writer.pour(pour);
     }
+    writer.varint(board.areas.len() as u64);
+    for area in &board.areas {
+        writer.string(&area.name);
+        writer.opt_string(area.part.as_deref());
+        writer.varint(area.layers.len() as u64);
+        area.layers.iter().for_each(|layer| writer.string(layer));
+        writer.outline(&area.outline);
+    }
     writer.finish()
 }
 
@@ -127,6 +135,12 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
         })
     })?;
     let pours = reader.list(60, |reader| reader.pour())?;
+    let areas = reader.list(19, |reader| {
+        let name = reader.string()?;
+        let part = reader.opt_string()?;
+        let layers = reader.list(1, |reader| reader.string())?;
+        Some(NamedArea::new(name, layers, reader.outline()?).of_part(part))
+    })?;
     reader.done()?;
     Some(BoardGeometry {
         copper_layers,
@@ -136,6 +150,7 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
         footprints,
         copper,
         pours,
+        areas,
         windows: Default::default(),
     })
 }

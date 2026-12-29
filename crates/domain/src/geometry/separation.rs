@@ -44,6 +44,12 @@ pub fn filled_separation(a: &Outline, b: &Outline) -> Separation {
     }
 }
 
+/// Whether two filled outlines touch, cross, or hold each other. The distance of
+/// two that cross is not always exactly 0.
+pub fn overlap(a: &Outline, b: &Outline) -> bool {
+    filled_separation(a, b).distance < 1e-6
+}
+
 fn middle(outline: &Outline) -> Point {
     let window = super::outline_window(outline);
     Point::new(
@@ -580,7 +586,7 @@ fn dot(a: Point, b: Point) -> f64 {
     a.x * b.x + a.y * b.y
 }
 
-fn anchor(outline: &Outline) -> Point {
+pub(super) fn anchor(outline: &Outline) -> Point {
     match outline {
         Outline::Circle { center, .. } => *center,
         Outline::Path(path) => path.start,

@@ -179,13 +179,14 @@ impl ZoneEdges {
 
 fn hit(a: &Shape, b: &Shape, distance: f64, at: Point) -> Hit {
     let same_net = a.net.is_some() && a.net == b.net;
-    let smd = |shape: &Shape| shape.pad_form == Some(PadForm::Smd) && shape.source == Source::Pad;
+    let smd =
+        |shape: &Shape| shape.pad_form.is_some_and(PadForm::is_flat) && shape.source == Source::Pad;
     let trackish =
         |shape: &Shape| matches!(shape.source, Source::Track | Source::Via | Source::Zone);
     let drilled =
         |shape: &Shape| shape.source == Source::Via || shape.pad_form == Some(PadForm::Through);
     let expansion = |shape: &Shape| {
-        if shape.pad_form == Some(PadForm::Smd) {
+        if shape.pad_form.is_some_and(PadForm::is_flat) {
             shape.mask_expansion_mm
         } else {
             0.0

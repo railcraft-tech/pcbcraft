@@ -401,7 +401,7 @@ fn obstacles<'a>(
 fn link(pour: &Pour, shape: &Shape) -> PadLink {
     let own = shape.relief.and_then(|relief| relief.link);
     match (shape.source, own.unwrap_or(pour.pads)) {
-        (Source::Pad, PadLink::ThermalThrough) if shape.pad_form == Some(PadForm::Smd) => {
+        (Source::Pad, PadLink::ThermalThrough) if shape.pad_form.is_some_and(PadForm::is_flat) => {
             PadLink::Solid
         }
         (Source::Pad, PadLink::ThermalThrough) => PadLink::Thermal,

@@ -154,7 +154,8 @@ pub(super) fn pad_shapes(
 
 fn pad_form(kind: &str) -> Option<PadForm> {
     Some(match kind {
-        "smd" | "connect" => PadForm::Smd,
+        "smd" => PadForm::Smd,
+        "connect" => PadForm::Contact,
         "thru_hole" => PadForm::Through,
         "np_thru_hole" => PadForm::NonPlated,
         _ => return None,

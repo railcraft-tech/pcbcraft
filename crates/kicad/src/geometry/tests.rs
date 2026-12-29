@@ -1,7 +1,7 @@
 use pcbcraft_domain::geometry::{
     apply_clearance, contains, outline_window, parse_window, point_blocked, shape_meets_window,
-    BoardGeometry, ClearanceClass, ClearanceRules, Curve, Hold, IslandRule, Outline, PadLink,
-    Point, Relief, Shape, Source,
+    BoardGeometry, ClearanceClass, ClearanceRules, Curve, Hold, IslandRule, Outline, PadForm,
+    PadLink, Point, Relief, Shape, Source,
 };
 
 use super::{parse_board, parse_tracks, read_all_rules, read_clearance_rules};
@@ -947,6 +947,34 @@ fn the_line_around_a_custom_pad_is_copper() {
     for (found, wanted) in edges.iter().zip([5.005, 6.05, 8.6]) {
         assert!((found - wanted).abs() < 1e-9, "{edges:?}");
     }
+}
+
+#[test]
+fn a_pad_says_what_it_is_for() {
+    let pads = ["smd", "connect", "thru_hole", "np_thru_hole"].map(|kind| {
+        let drill = if kind.ends_with("hole") {
+            "(drill 1)"
+        } else {
+            ""
+        };
+        format!(r#"(pad "1" {kind} circle (at 0 0) (size 2 2) {drill} (layers "F.Cu"))"#)
+    });
+    let board = parse_board(&format!(
+        r#"(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+        (footprint "Lib:Probe" (layer "F.Cu") (at 5 5) {}))"#,
+        pads.concat()
+    ))
+    .unwrap();
+    let forms = of(&board, Source::Pad).into_iter().map(|pad| pad.pad_form);
+    let all = [
+        PadForm::Smd,
+        PadForm::Contact,
+        PadForm::Through,
+        PadForm::NonPlated,
+    ];
+    assert_eq!(forms.collect::<Vec<_>>(), all.map(Some));
+    let read = super::binary::decode(&super::binary::encode(&board)).unwrap();
+    assert_eq!(read, board);
 }
 
 #[test]

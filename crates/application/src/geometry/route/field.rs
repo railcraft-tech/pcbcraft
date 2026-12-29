@@ -329,10 +329,11 @@ impl Drill {
                 let from_hole = gap(Quantity::HoleClearance, here, rules.min_hole_clearance);
                 let own = own.max(nets.apart(self.apart, shape));
                 let reach = (own + half).max(from_hole + hole);
-                let soldered = shape.source == Source::Pad && shape.pad_form == Some(PadForm::Smd);
+                let flat =
+                    shape.source == Source::Pad && shape.pad_form.is_some_and(PadForm::is_flat);
                 [
                     Some(near(reach, owner)),
-                    (soldered && !self.in_pad).then(|| near(half, Some(NOBODY))),
+                    (flat && !self.in_pad).then(|| near(half, Some(NOBODY))),
                 ]
             }
             _ => [None, None],

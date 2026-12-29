@@ -34,6 +34,7 @@ These commands do not look for openings of the solder mask, such as a logo, unde
 | Layers | `(layer F.Cu)`, `(layer outer)`, `(layer inner)` |
 | Conditions | `NetName`, `NetClass`, `Layer`, `Type`, `Pad_Type`, `Pad_Number`, `Reference`, `Width`, and `Via_Type` of `A` and `B`, `hasNetclass`, `hasExactNetclass`, `memberOfFootprint`, `existsOnLayer`, `inDiffPair`, `isCoupledDiffPair`, `intersectsCourtyard` and its front and back forms, `intersectsArea` and `enclosedByArea` with the name of a zone or rule area, also with wildcards, joined with `&&`, `\|\|`, `!`, and brackets |
 
+- `Pad_Type` has KiCad's names. A pad of the type `connect` is an `'Edge connector'`, so a rule for `'SMD'` pads is not for it.
 - A violation of such a rule has its name in `customRule`. `disallow` has no gap. A size above a `max` is a rule of its own, such as `track-width-max`, with `atMostMm` instead of `requiredMm`.
 - `forbidden` says what a rule does not allow anywhere: `what`, a `track` with its `layers` or a `via`, and the `rule`. A `find-free` for a via that is forbidden has an empty `free`.
 - `unreadRules` names each rule about this net that pcbcraft cannot follow, with its `constraint` and `why`: a constraint that only KiCad's DRC checks, such as `length` or `skew`, a condition that it cannot tell, such as `memberOfGroup`, or a mistake in the rule. The answer does not cover those. They count all the same: [`d.verify()`](scripting-api/Draft.md#verify) and `kicad apply` ask KiCad's DRC, which knows every rule. Without `unreadRules`, there are none for this net.

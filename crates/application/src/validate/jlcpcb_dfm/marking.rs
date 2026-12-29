@@ -107,7 +107,7 @@ pub(super) fn pad_size_line(board: &BoardGeometry) -> Line {
     let sites = board
         .shapes
         .iter()
-        .filter(|shape| shape.pad_form == Some(PadForm::Smd) && shape.source == Source::Pad)
+        .filter(|shape| shape.pad_form.is_some_and(PadForm::is_flat) && shape.source == Source::Pad)
         .filter(|shape| seen.insert((shape.reference.as_deref(), shape.pad.as_deref())))
         .filter_map(|shape| {
             let window = outline_window(&shape.occupied);
@@ -125,7 +125,7 @@ pub(super) fn hole_in_pad_line(board: &BoardGeometry, holes: &[Hole<'_>]) -> Lin
     let pads: Vec<(&Shape, Window)> = board
         .shapes
         .iter()
-        .filter(|shape| shape.pad_form == Some(PadForm::Smd) && shape.source == Source::Pad)
+        .filter(|shape| shape.pad_form.is_some_and(PadForm::is_flat) && shape.source == Source::Pad)
         .map(|shape| (shape, outline_window(&shape.occupied)))
         .collect();
     let sites = holes

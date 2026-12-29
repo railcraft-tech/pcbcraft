@@ -327,7 +327,7 @@ impl<'a> Item<'a> {
         match self.kind {
             ItemKind::Track => bans.tracks,
             ItemKind::Via => bans.vias || bans.holes,
-            ItemKind::Pad => bans.pads || (bans.holes && self.form != Some(PadForm::Smd)),
+            ItemKind::Pad => bans.pads || (bans.holes && !self.form.is_some_and(PadForm::is_flat)),
             _ => false,
         }
     }

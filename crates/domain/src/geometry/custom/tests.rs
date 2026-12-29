@@ -381,6 +381,24 @@ fn a_connection_width_is_between_two_things_of_a_net() {
 }
 
 #[test]
+fn a_contact_is_no_smd_pad() {
+    let rules = rules(vec![clearance(0.1, "B.Pad_Type == 'SMD'")]);
+    let asked = |form| {
+        let pad = Item {
+            kind: ItemKind::Pad,
+            form: Some(form),
+            ..Item::track("VCC", "F.Cu", None)
+        };
+        let demands = rules.demands(&Item::track("GND", "F.Cu", None));
+        let asked = demands.gap(Quantity::Clearance, &rules, (&pad, Some("F.Cu")), &Nowhere);
+        asked.map(|asked| asked.mm)
+    };
+    assert_eq!(asked(PadForm::Smd), Some(0.1));
+    // KiCad calls it an edge connector.
+    assert_eq!(asked(PadForm::Contact), None);
+}
+
+#[test]
 fn nets_with_the_same_rules_share_their_gaps() {
     let rules = rules(vec![
         clearance(0.4, "A.NetName == 'RF' && B.Type != 'Zone'"),

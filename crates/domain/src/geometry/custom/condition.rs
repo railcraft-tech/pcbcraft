@@ -239,6 +239,7 @@ impl<'a> Sight<'a> {
             Property::Type => text(Some(item.kind.name())),
             Property::PadType if is_pad => match item.form {
                 Some(PadForm::Smd) => text(Some("SMD")),
+                Some(PadForm::Contact) => text(Some("Edge connector")),
                 Some(PadForm::Through) => text(Some("Through-hole")),
                 Some(PadForm::NonPlated) => text(Some("NPTH, mechanical")),
                 None => Value::Unknown,

@@ -14,7 +14,7 @@ use pcbcraft_domain::geometry::{
 
 const MAGIC: &[u8; 4] = b"PCBG";
 /// Bump when the layout below changes.
-const FORMAT: u8 = 10;
+const FORMAT: u8 = 11;
 
 const SOURCES: [Source; 9] = [
     Source::Track,
@@ -28,7 +28,12 @@ const SOURCES: [Source; 9] = [
     Source::Graphic,
 ];
 
-const PAD_FORMS: [PadForm; 3] = [PadForm::Smd, PadForm::Through, PadForm::NonPlated];
+const PAD_FORMS: [PadForm; 4] = [
+    PadForm::Smd,
+    PadForm::Contact,
+    PadForm::Through,
+    PadForm::NonPlated,
+];
 
 const PAD_LINKS: [PadLink; 4] = [
     PadLink::Solid,

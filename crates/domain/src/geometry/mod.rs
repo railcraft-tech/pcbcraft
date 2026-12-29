@@ -111,8 +111,19 @@ pub enum Outline {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PadForm {
     Smd,
+    /// On one layer too, but nothing is soldered to it: a contact for a card, a
+    /// plug, or a test pin. KiCad calls it an edge connector, and rules about
+    /// SMD pads are not about it.
+    Contact,
     Through,
     NonPlated,
+}
+
+impl PadForm {
+    /// Without a hole, so on one layer.
+    pub fn is_flat(self) -> bool {
+        matches!(self, Self::Smd | Self::Contact)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

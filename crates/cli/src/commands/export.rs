@@ -1,9 +1,10 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_application::export::{
-    correct_position, is_header_only, jlcpcb_bom, mechanical_page, ListComparison,
+    correct_position, is_header_only, jlcpcb_bom, mechanical_page, unused_corrections_note,
+    ListComparison,
 };
 use pcbcraft_application::geometry::{symbol_view, Guides};
 use pcbcraft_application::ports::{BoardSource, Fabrication, RotationDb};
@@ -17,6 +18,7 @@ use pcbcraft_kicad::board_setup::{loose_rules, LooseRules};
 use pcbcraft_kicad::dxf::parse_outline;
 use pcbcraft_kicad::excellon;
 use pcbcraft_kicad::gerbers::zip_bytes;
+use pcbcraft_kicad::placement_files::corrections_beside;
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::rotation_db::{read_overlay, CachedRotationDb};
 use pcbcraft_kicad::saved::SavedFile;
@@ -24,6 +26,7 @@ use pcbcraft_kicad::KiCad;
 use pcbcraft_render::{png_size, PdfRenderer};
 
 use super::args::{BomArgs, CplArgs, DrawingArgs, FileArgs, TwoDArgs};
+use super::load_config;
 use super::output::{place, MediaType, Outcome, ScratchDir, Target};
 
 pub fn bom(cwd: &Path, args: &BomArgs) -> Outcome {
@@ -130,96 +133,129 @@ fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
 }
 
 fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
-    let input = args.input.as_ref().map(|path| place(cwd, path));
-    let input_is_csv = input
-        .as_ref()
-        .is_some_and(|path| path.extension().and_then(|ext| ext.to_str()) == Some("csv"));
-    let choices = FallbackChoice::parse_all(&args.use_fallback)?;
-    let (pos_text, bom_text, stem, files) = if input_is_csv {
-        if !choices.is_empty() {
-            bail!("--use-fallback needs the project, whose symbols name the spare parts. With a position file, the file of --bom says what is ordered");
-        }
-        let path = input.as_ref().unwrap();
-        let bom = args
-            .bom
-            .as_ref()
-            .map(|path| fs::read_to_string(place(cwd, path)))
-            .transpose()?;
-        (
-            fs::read_to_string(path)?,
-            bom,
-            path.file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "positions".into()),
-            Vec::new(),
-        )
-    } else {
-        let project = resolve_in(
-            cwd,
-            args.input.as_deref(),
-            args.schematic.as_deref(),
-            args.board.as_deref(),
-        )?;
-        let schematic = project.schematic.as_ref().context("no schematic")?;
-        let board = project.board.as_ref().context("no board")?;
-        require_file(schematic, "schematic")?;
-        require_file(board, "board")?;
-        let files = vec![SavedFile::of(schematic), SavedFile::of(board)];
-        let dir = ScratchDir::new("cpl");
-        let kicad = KiCad::from_env();
-        let bom_path = dir.join("bom.csv");
-        let pos_path = dir.join("pos.csv");
-        kicad.export_bom(schematic, &bom_path)?;
-        kicad.export_pos(board, &pos_path)?;
-        let bom_raw = fs::read_to_string(&bom_path)?;
-        (
-            fs::read_to_string(&pos_path)?,
-            Some(jlcpcb_bom(&bom_raw, &choices)?.csv),
-            project.stem(),
-            files,
-        )
-    };
+    let lists = assembly_lists(cwd, args)?;
     let db = CachedRotationDb {
         cache_dir: args.cache_dir.as_ref().map(|path| place(cwd, path)),
         explicit: args.db.as_ref().map(|path| place(cwd, path)),
     };
     let database = db.load(args.update)?;
-    let local = args
-        .local
-        .as_ref()
-        .map(|path| fs::read_to_string(place(cwd, path)))
-        .transpose()?;
+    let own = own_corrections(cwd, args.local.as_deref())?;
     let mut extras = Vec::new();
     for path in &args.corrections {
         extras.push(read_overlay(&place(cwd, path))?);
     }
     let produced = correct_position(
-        &pos_text,
-        bom_text.as_deref(),
+        &lists.positions,
+        lists.bom.as_deref(),
         &database,
-        local.as_deref(),
+        own.as_ref().map(|(_, text)| text.as_str()),
         &extras,
     )?;
-    let compared = match &bom_text {
+    let compared = match &lists.bom {
         Some(bom) => ListComparison::of(bom, &produced.csv)?,
         None => None,
     };
     let compared = compared.unwrap_or_default();
-    let report = match args.quiet {
-        true => String::new(),
-        false => produced.report.to_string(),
+    let report = match (args.quiet, &own) {
+        (true, Some(_)) => String::new(),
+        (true, None) => unused_warning(&lists.origin),
+        (false, Some((file, _))) => {
+            let file = file.display();
+            format!("Corrections of the project: {file}\n{}", produced.report)
+        }
+        (false, None) => format!("{}{}", unused_warning(&lists.origin), produced.report),
     };
     if args.dry_run {
         let note = Outcome::note(format!("{report}Not writing (dry-run).\n"));
-        return Ok(with_comparison(note, &compared).about(files));
+        return Ok(with_comparison(note, &compared).about(lists.saved));
     }
-    let file = csv_file(
+    let name = format!("{}-cpl.csv", lists.stem);
+    let file = csv_file(cwd, args.output.as_deref(), name, produced.csv);
+    Ok(with_comparison(file.after(&report), &compared).about(lists.saved))
+}
+
+fn unused_warning(origin: &Path) -> String {
+    let file = corrections_beside(origin);
+    let note = file.map(|file| format!("warning: {}\n", unused_corrections_note(&file)));
+    note.unwrap_or_default()
+}
+
+/// What a CPL is made from.
+struct AssemblyLists {
+    positions: String,
+    bom: Option<String>,
+    /// The board, or the position file.
+    origin: PathBuf,
+    stem: String,
+    saved: Vec<SavedFile>,
+}
+
+fn assembly_lists(cwd: &Path, args: &CplArgs) -> Result<AssemblyLists> {
+    let choices = FallbackChoice::parse_all(&args.use_fallback)?;
+    let input = args.input.as_ref().map(|path| place(cwd, path));
+    let table = input.filter(|path| path.extension().is_some_and(|own| own == "csv"));
+    match table {
+        Some(_) if !choices.is_empty() => bail!("--use-fallback needs the project, whose symbols name the spare parts. With a position file, the file of --bom says what is ordered"),
+        Some(path) => lists_of_table(path, args.bom.as_ref().map(|bom| place(cwd, bom))),
+        None => lists_of_project(cwd, args, &choices),
+    }
+}
+
+fn lists_of_table(path: PathBuf, bom: Option<PathBuf>) -> Result<AssemblyLists> {
+    let stem = path.file_stem().map(|stem| stem.to_string_lossy());
+    Ok(AssemblyLists {
+        positions: fs::read_to_string(&path)?,
+        bom: bom.map(fs::read_to_string).transpose()?,
+        stem: stem.unwrap_or("positions".into()).into_owned(),
+        origin: path,
+        saved: Vec::new(),
+    })
+}
+
+fn lists_of_project(
+    cwd: &Path,
+    args: &CplArgs,
+    choices: &[FallbackChoice],
+) -> Result<AssemblyLists> {
+    let project = resolve_in(
         cwd,
-        args.output.as_deref(),
-        format!("{stem}-cpl.csv"),
-        produced.csv,
-    );
-    Ok(with_comparison(file.after(&report), &compared).about(files))
+        args.input.as_deref(),
+        args.schematic.as_deref(),
+        args.board.as_deref(),
+    )?;
+    let schematic = project.schematic.as_ref().context("no schematic")?;
+    let board = project.board.as_ref().context("no board")?;
+    require_file(schematic, "schematic")?;
+    require_file(board, "board")?;
+    let saved = vec![SavedFile::of(schematic), SavedFile::of(board)];
+    let dir = ScratchDir::new("cpl");
+    let kicad = KiCad::from_env();
+    let bom_path = dir.join("bom.csv");
+    let pos_path = dir.join("pos.csv");
+    kicad.export_bom(schematic, &bom_path)?;
+    kicad.export_pos(board, &pos_path)?;
+    let bom = fs::read_to_string(&bom_path)?;
+    Ok(AssemblyLists {
+        positions: fs::read_to_string(&pos_path)?,
+        bom: Some(jlcpcb_bom(&bom, choices)?.csv),
+        origin: board.clone(),
+        stem: project.stem(),
+        saved,
+    })
+}
+
+/// The corrections in the file `local`, or in the one that `pcbcraft.yaml` names.
+fn own_corrections(cwd: &Path, local: Option<&Path>) -> Result<Option<(PathBuf, String)>> {
+    let file = match local {
+        Some(path) => Some(path.to_path_buf()),
+        None => load_config(cwd)?.export.corrections,
+    };
+    let Some(file) = file else {
+        return Ok(None);
+    };
+    let text = fs::read_to_string(place(cwd, &file));
+    let text = text.with_context(|| format!("cannot read {}", file.display()))?;
+    Ok(Some((file, text)))
 }
 
 fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
@@ -442,6 +478,32 @@ mod tests {
         assert_eq!(bad.code, 1);
         assert!(bad.stderr.contains("without an LCSC number"), "{bad:?}");
         assert!(dir.join("pos-cpl.csv").is_file());
+    }
+
+    #[test]
+    fn corrections_that_nobody_named_are_not_passed_over_in_silence() {
+        let dir = ScratchDir::new("cpl-corrections");
+        std::fs::create_dir_all(dir.join("")).unwrap();
+        let turn = "transformations:\n  - ref: Q1\n    rotation: 45\n";
+        std::fs::write(dir.join("corrections.yaml"), turn).unwrap();
+        let angle = || {
+            let table = std::fs::read_to_string(dir.join("pos-cpl.csv")).unwrap();
+            table.trim().rsplit(',').next().unwrap().to_string()
+        };
+
+        let warned = exported_cpl(&dir, "C1");
+        assert_eq!(warned.code, 0);
+        assert!(
+            warned.stderr.contains("corrections.yaml is not used"),
+            "{warned:?}"
+        );
+        assert_eq!(angle(), "90.000000");
+
+        let named = "export:\n  corrections: corrections.yaml\n";
+        std::fs::write(dir.join("pcbcraft.yaml"), named).unwrap();
+        let turned = exported_cpl(&dir, "C1");
+        assert!(!turned.stderr.contains("not used"), "{turned:?}");
+        assert_eq!(angle(), "225.000000");
     }
 
     /// Bounding box of the pixels KiCad painted: the background is transparent.

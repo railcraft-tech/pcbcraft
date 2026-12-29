@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
+use pcbcraft_application::config::Config;
 use pcbcraft_application::ports::{BrokenFile, RunSummary, TestPrinter};
 use pcbcraft_application::validate::{
     known_types, order, relative_path, run_tests_skipping, schema_problems, write_one,
@@ -145,7 +146,7 @@ fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<Outcome> {
         args.junit_xml.as_deref(),
         (tests, broken),
         color,
-        &config.skipped,
+        &config,
         (args.baseline.as_deref(), args.save_baseline.as_deref()),
         args.format,
     )
@@ -172,8 +173,8 @@ fn single_run_result(cwd: &Path, args: &SingleRunArgs, color: bool) -> Result<Ou
         Ok(test) => test,
         Err(output) => return Ok(output),
     };
-    let skipped = match super::load_config(cwd) {
-        Ok(config) => config.skipped,
+    let config = match super::load_config(cwd) {
+        Ok(config) => config,
         Err(err) => {
             return Ok(Outcome::error(2, format!("pcbcraft: {err:#}\n")));
         }
@@ -183,7 +184,7 @@ fn single_run_result(cwd: &Path, args: &SingleRunArgs, color: bool) -> Result<Ou
         None,
         (vec![test], Vec::new()),
         color,
-        &skipped,
+        &config,
         (args.baseline.as_deref(), args.save_baseline.as_deref()),
         args.format,
     )
@@ -239,7 +240,7 @@ fn execute(
     junit: Option<&Path>,
     (tests, broken): (Vec<LoadedTest>, Vec<BrokenFile>),
     color: bool,
-    skipped: &[String],
+    config: &Config,
     (baseline, save): (Option<&Path>, Option<&Path>),
     format: OutputFormat,
 ) -> Result<Outcome> {
@@ -259,6 +260,8 @@ fn execute(
     let scratch = ScratchDir::new("tests");
     let simulator = programs::circuit_simulator(&scratch);
     let drawings = providers::easyeda();
+    let corrections = config.export.corrections.as_ref();
+    let corrections = corrections.map(|path| place(cwd, path));
     let ctx = TestContext {
         fabrication: &kicad,
         used_parts: &kicad,
@@ -270,6 +273,7 @@ fn execute(
         symbols: &kicad,
         simulator: &*simulator,
         placements: &kicad,
+        corrections: corrections.as_deref(),
         drawings: &drawings,
     };
     let totals = run_tests_skipping(
@@ -277,7 +281,7 @@ fn execute(
         broken,
         &ctx,
         &mut printer,
-        skipped,
+        &config.skipped,
         Some(&mut comparison),
     )?;
     if !totals.is_blocked() {

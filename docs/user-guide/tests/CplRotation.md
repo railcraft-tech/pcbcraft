@@ -12,13 +12,12 @@ JLCPCB takes the drawing that EasyEDA has for the LCSC number, puts it at the pl
 {
   "type": "CplRotation",
   "spec": {
-    "project": "../../board.kicad_pro",
-    "local": "../../corrections.yaml"
+    "project": "../../board.kicad_pro"
   }
 }
 ```
 
-`local` is the file with your [corrections](../exporting.md#correctionsyaml), relative to the JSON file, as `project` is. Leave it out when you have none. Name the same file here and in `export cpl --local`, or the test looks at other angles than those you order.
+Your own [corrections](../exporting.md#correctionsyaml) are read from the file that `pcbcraft.yaml` names, as in `export cpl`. `local` names another file, relative to the JSON file, as `project` is. Then give the same one to `export cpl --local`, or the test looks at other angles than those you order.
 
 ## What it says
 
@@ -31,6 +30,7 @@ JLCPCB takes the drawing that EasyEDA has for the LCSC number, puts it at the pl
 | warns: *pin 1 on pad 2* | The pins lie on the pads, but the two drawings number them in another way. Compare the numbers with the datasheet. For a header and for an array of resistors this is often no mistake |
 | warns: *marks one of the two pads* | Nothing says which end is which. Compare the polarity with the datasheet |
 | warns: *lie on no pad* | Probably another package |
+| `corrections` warns: *not used* | A `corrections.yaml` lies beside the project, and neither `pcbcraft.yaml` nor `local` names it |
 | warns: *no drawing* | EasyEDA has none for this number. Look at the part in the assembly preview of JLCPCB |
 | fails: *HTTP 403* | EasyEDA refuses an address that asks for many parts in a short time, after about 20. The other lines are complete, and the answers are [kept](../parts.md#download-a-footprint). Run the test again after five minutes, until nothing is left |
 

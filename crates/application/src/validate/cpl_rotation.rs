@@ -15,8 +15,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::scheduler::TestContext;
-use super::validator::{some, spec_schema, Job, Line, ValidatorInterface};
-use crate::export::{correct_position, jlcpcb_bom};
+use super::validator::{ready_jobs, some, spec_schema, Job, Line, ValidatorInterface};
+use crate::export::{correct_position, jlcpcb_bom, unused_corrections_note};
 use crate::ports::{CadDocument, EasyedaCad, Finding, PlacementFiles, Repair, TestStatus};
 
 pub struct CplRotation;
@@ -30,7 +30,8 @@ const NAMED_PINS: usize = 3;
 #[derive(Deserialize)]
 struct Spec {
     project: String,
-    /// The corrections of the project, as `export cpl --local` takes them.
+    /// The corrections of the project, as `export cpl --local` takes them. Without
+    /// it, those that `pcbcraft.yaml` names.
     local: Option<PathBuf>,
 }
 
@@ -62,30 +63,35 @@ impl ValidatorInterface for CplRotation {
         )
     }
 
-    fn run(&self, _: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
+    fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
         let spec: Spec = serde_json::from_value(spec.clone()).context("spec CplRotation")?;
         let project = Path::new(&spec.project);
-        let files = ctx
-            .placements
-            .placement_files(project, spec.local.as_deref())?;
+        let corrections = spec.local.as_deref().or(ctx.corrections);
+        let files = ctx.placements.placement_files(project, corrections)?;
+        let unused = files.unused_corrections.as_deref().map(unused_line);
         let board = ctx.boards.footprints(project)?;
         let graph = ctx.graph.load(project)?;
         let numbers = by_number(parts(&files, &board, &graph)?);
-        Ok(numbers
-            .into_iter()
-            .map(|(number, parts)| {
-                let board = Arc::clone(&board);
-                Job {
-                    label: number.clone(),
-                    subtest: true,
-                    run: Box::new(move |ctx| {
-                        let findings = findings(&number, &parts, &board, ctx.drawings);
-                        Ok(Line::from_findings(&number, findings, CAP))
-                    }),
-                }
-            })
-            .collect())
+        let numbers = numbers.into_iter().map(|(number, parts)| {
+            let board = Arc::clone(&board);
+            Job {
+                label: number.clone(),
+                subtest: true,
+                run: Box::new(move |ctx| {
+                    let findings = findings(&number, &parts, &board, ctx.drawings);
+                    Ok(Line::from_findings(&number, findings, CAP))
+                }),
+            }
+        });
+        let mut jobs = ready_jobs(file_name, unused.into_iter().collect());
+        jobs.extend(numbers);
+        Ok(jobs)
     }
+}
+
+fn unused_line(file: &Path) -> Line {
+    let finding = Finding::new(TestStatus::Warning, unused_corrections_note(file));
+    Line::from_findings("corrections", vec![finding], CAP)
 }
 
 /// The placed parts that have a number, and the same ones once more with each
@@ -427,6 +433,7 @@ mod tests {
             positions,
             corrections: "pattern,rotation\n^none,0\n".into(),
             own_corrections: own_corrections.map(String::from),
+            unused_corrections: None,
         };
         let board: Vec<Footprint> = parts.iter().map(|own| footprint(own.0)).collect();
         let numbers = by_number(super::parts(&files, &board, &graph).unwrap());

@@ -1,7 +1,7 @@
 //! KiCad's lists for the assembly, and the corrections of their angles.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use pcbcraft_application::ports::{Fabrication, PlacementFiles, PlacementSource, RotationDb};
@@ -18,6 +18,10 @@ impl PlacementSource for KiCad {
         own_corrections: Option<&Path>,
     ) -> Result<PlacementFiles> {
         let folder = project.parent().unwrap_or(Path::new("."));
+        let unused_corrections = match own_corrections {
+            Some(_) => None,
+            None => corrections_beside(project),
+        };
         let own_corrections = own_corrections.map(|path| {
             fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
         });
@@ -38,6 +42,13 @@ impl PlacementSource for KiCad {
             positions: fs::read_to_string(&positions)?,
             corrections: corrections.load(false)?,
             own_corrections,
+            unused_corrections,
         })
     }
+}
+
+/// The `corrections.yaml` in the folder of a project, or of another file.
+pub fn corrections_beside(file: &Path) -> Option<PathBuf> {
+    let beside = file.with_file_name("corrections.yaml");
+    beside.is_file().then_some(beside)
 }

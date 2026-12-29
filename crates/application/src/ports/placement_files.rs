@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What the CPL of a project is made from, each as the text of its file.
 pub struct PlacementFiles {
@@ -10,6 +10,8 @@ pub struct PlacementFiles {
     pub corrections: String,
     /// The corrections of the project.
     pub own_corrections: Option<String>,
+    /// A `corrections.yaml` beside the project that nobody named.
+    pub unused_corrections: Option<PathBuf>,
 }
 
 pub trait PlacementSource {

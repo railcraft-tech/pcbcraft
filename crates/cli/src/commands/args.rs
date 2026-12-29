@@ -194,6 +194,7 @@ pub struct CplArgs {
     /// best one of each, `SW1=C318884` a certain one.
     #[arg(long, value_delimiter = ',', value_name = "REF[=NUMBER]")]
     pub use_fallback: Vec<String>,
+    /// The project's corrections.yaml [default: export.corrections in pcbcraft.yaml].
     #[arg(long)]
     pub local: Option<PathBuf>,
     #[arg(long)]

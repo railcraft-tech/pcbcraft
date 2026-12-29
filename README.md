@@ -46,7 +46,7 @@ Here is an example list of commands accessible from the CLI.
 ```text
 pcbcraft export bom <project.kicad_pro>
 pcbcraft export pos <project.kicad_pro>
-pcbcraft export cpl <project.kicad_pro> --local corrections.yaml
+pcbcraft export cpl <project.kicad_pro>
 pcbcraft export gerbers <project.kicad_pro> -o board.zip
 pcbcraft export drawing <project.kicad_pro>
 pcbcraft export 2d <project.kicad_pro> --symbol J1 --around-space 2mm

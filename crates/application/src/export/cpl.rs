@@ -1,6 +1,7 @@
 //! Five-column JLCPCB CPL on top of the correction engine in `domain::cpl`.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::cpl::{correct, parse_bom, Database, LocalDb, PosFile, Report};
@@ -40,6 +41,15 @@ pub fn correct_position(
     report.warnings.extend(warnings);
     let csv = five_columns(&cpl.to_csv()?)?;
     Ok(CplOutput { csv, report })
+}
+
+/// What to say about a file of corrections that lies beside the project, when
+/// nobody named it.
+pub fn unused_corrections_note(file: &Path) -> String {
+    format!(
+        "{} is not used: name it in pcbcraft.yaml under `export` as `corrections`, or pass it as `local`",
+        file.display()
+    )
 }
 
 fn is_empty(text: &str) -> bool {

@@ -17,7 +17,7 @@ A note says when the rules in Board Setup allow less than the fabricator makes, 
 ```text
 pcbcraft export bom board.kicad_pro
 pcbcraft export pos board.kicad_pro
-pcbcraft export cpl board.kicad_pro --local corrections.yaml
+pcbcraft export cpl board.kicad_pro
 ```
 
 `bom` is the JLCPCB bill (`Designator`, `Comment`, `Footprint`, `LCSC Part #`). A comment that contains a comma is replaced with the footprint name. The LCSC number is read from the symbol field `LCSC`, `LCSC Part #`, `LCSC Part Number`, or `LCSC Part`, the first one that is filled. 
@@ -49,6 +49,15 @@ pcbcraft export cpl board.kicad_pro --use-fallback SW1,SW2
 `SW1` takes the first number of the field, and `SW1=C318884` a certain one. Parts that shared a row of the bill get rows of their own when only some of them change. A part without the field, or a number that is not in it, is an error. Give both commands the same list: the turn of a part belongs to its number, so a CPL made without the option can turn the spare part the wrong way.
 
 ### corrections.yaml
+
+This file has the turns and offsets that only your project needs. Name it in `pcbcraft.yaml`, and `export cpl` and the test [`CplRotation`](tests/CplRotation.md) both read it:
+
+```yaml
+export:
+  corrections: corrections.yaml
+```
+
+The path is relative to `pcbcraft.yaml`. `--local FILE` takes another file for one time. When nobody names a file and a `corrections.yaml` lies beside the project, a warning says that it is not used: a CPL without your corrections looks just as good, and is wrong.
 
 `x` and `y` are millimetres in the position-file axes: X to the right, Y up. They shift the part center and stay in those axes when the part turns. `rotation` is whole degrees, added after the bottom side is mirrored. Positive is counter-clockwise. An omitted field is zero.
 

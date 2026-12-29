@@ -372,7 +372,7 @@ fn registry() -> Vec<Tool> {
                     "output": {"type": "string", "description": "Output CSV, relative to cwd. Defaults to <project>-cpl.csv. - prints it, and inline returns it in the response."},
                     "bom": {"type": "string", "description": "A JLCPCB BOM CSV to read footprints from, when input is a position CSV. With a project the BOM is exported."},
                     "use_fallback": use_fallback,
-                    "local": {"type": "string", "description": "The project's corrections.yaml: transformations by ref or footprint, with x and y in millimetres and rotation in degrees. They are applied last and win. Its format is in the user guide, exporting.md."},
+                    "local": {"type": "string", "description": "The project's corrections.yaml: transformations by lcsc, ref, or footprint, with x and y in millimetres and rotation in degrees. They are applied last and win. Defaults to the file that pcbcraft.yaml names under export as corrections. Its format is in the user guide, exporting.md."},
                     "db": {"type": "string", "description": "A rotation database CSV to use instead of the downloaded JLCPCB one."},
                     "corrections": {"type": "array", "items": {"type": "string"}, "description": "More CSV files in the rotation database's format, laid over it in order."},
                     "update": {"type": "boolean", "description": "Download the rotation database again instead of using the cached copy."},

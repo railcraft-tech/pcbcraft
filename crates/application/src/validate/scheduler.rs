@@ -1,5 +1,6 @@
 //! First what is wrong with the test files, then the validators of the others.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -25,6 +26,8 @@ pub struct TestContext<'a> {
     pub symbols: &'a dyn SchematicSymbols,
     pub simulator: &'a dyn CircuitSimulator,
     pub placements: &'a dyn PlacementSource,
+    /// The corrections of the CPL for a test that names none.
+    pub corrections: Option<&'a Path>,
     pub drawings: &'a dyn EasyedaCad,
 }
 
@@ -373,7 +376,6 @@ pub(crate) mod tests {
     use pcbcraft_domain::parts::{PartRecord, Supplier};
     use pcbcraft_domain::validate::Violation;
     use std::cell::RefCell;
-    use std::path::Path;
     use std::rc::Rc;
 
     struct NoBoard;
@@ -489,6 +491,7 @@ pub(crate) mod tests {
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
             placements: &NoAssembly,
+            corrections: None,
             drawings: &NoAssembly,
         }
     }
@@ -777,6 +780,7 @@ pub(crate) mod tests {
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
             placements: &NoAssembly,
+            corrections: None,
             drawings: &NoAssembly,
         };
         let tests = vec![
@@ -863,6 +867,7 @@ pub(crate) mod tests {
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
             placements: &NoAssembly,
+            corrections: None,
             drawings: &NoAssembly,
         };
         let tests = vec![LoadedTest {

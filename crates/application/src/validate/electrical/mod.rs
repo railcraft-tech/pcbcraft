@@ -1101,6 +1101,7 @@ mod tests {
             symbols: &NO_SYMBOLS,
             simulator: &super::super::scheduler::tests::NoSimulator,
             placements: &super::super::scheduler::tests::NoAssembly,
+            corrections: None,
             drawings: &super::super::scheduler::tests::NoAssembly,
         })
     }

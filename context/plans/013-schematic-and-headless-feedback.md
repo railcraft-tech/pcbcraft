@@ -1,6 +1,6 @@
 # What a second revision of a schematic showed
 
-Status: in progress, started on 2026-12-28. See [Phases](#phases).
+Status: all phases are done since 2026-12-29. See [Phases](#phases), and [what came out](#what-came-out).
 
 An agent made a new revision of a board with six sheets from the command line, with KiCad 10.0.9, and wrote down where pcbcraft stopped it. New circuits went well: groups with frames, `d.report()`, pictures of groups, and an `apply` that checks the netlist. What was missing is about changing what is there already: other symbols for old parts, what is left over after a change, the title blocks, the boxes of sheets, and a board without a KiCad window. For these the agent wrote Python on the side.
 
@@ -138,7 +138,32 @@ The result is checked with `kicad-cli pcb drc --schematic-parity` on a copy. Wit
 | 10 | Routing: P3, P5, P7 | done, but for zones on a board that is open in KiCad |
 | 11 | Tests: P8, P10 to P14, A3, A4, A6 | done |
 | 12 | Fields and scripts: A1, A2, A5, P9 | done |
-| 13 | Guide, skills, `ARCHITECTURE.md` | |
+| 13 | Guide, skills, `ARCHITECTURE.md` | done |
+
+## What came out
+
+**Reports that were only partly true.** C2 and C3 did not happen here. P6 holds for the pads of a part: a place for a pad with a net already saw tracks. The place of a via had been in the guide as `at`; `to_json` for arrays was missing (P9). The net of A1 came to an end here, slowly, with the version of Elmer on this computer; the long sense branch of another net did not.
+
+**Fields.** A supply net with long sense branches takes 0.5 s, where Elmer gave up before. The estimate without Elmer is within 5 % for tracks and vias, and 0.6 to 1.45 times the exact value through pours. A line of 60 mm took about half an hour by the estimate of openEMS; `along: [0, 5]` takes 15 s.
+
+**Routing** on the dense board of the report, one run before and one after: places where copper of one net is narrower than the least connection 2 and 0, new loose ends 1 and 0, tracks below 0.15 mm 27 and 6. All 54 nets are connected in both.
+
+**KiCad's demo boards** followed their schematic after `update-pcb`, and `kicad-cli` found nothing more to change. Where a library is not installed the update is refused, with the reason.
+
+Found on the way:
+
+- **A new sheet without a paper size had a paper of 0 × 0,** so nothing on it got a label before the size was chosen.
+- **Teardrops lost their distance to the pours** when a board was saved without a window: they have no id, so the filled copy could not be matched with them. They now come from the filled copy as a whole.
+- **Custom rules** were compared with `kicad-cli` in about 215 cases. The value and the rule that wins are the same. Where the two differ, pcbcraft is stricter, or names the rule under `unreadRules`.
+
+Left out:
+
+- `d.zone` on a board that is open in KiCad. It is refused with a message.
+- The rules `length`, `skew`, and `connection_width`, and conditions with `intersectsArea`. They are named, not followed.
+- The router does not plan around widths and bans that depend on a courtyard. The check at the end refuses such a route.
+- `find_place` as a command. It is there in scripts only.
+
+The changes were reviewed by another model in three parts. What was justified is repaired, with a test for each: see [the review](../reviews/2026-12-29-005-schematic-and-headless-review.md).
 
 ## Tests
 

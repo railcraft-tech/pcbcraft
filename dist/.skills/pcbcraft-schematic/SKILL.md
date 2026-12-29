@@ -125,6 +125,14 @@ d.report()
 
 A rectangle with a title in it is a group, also when a person drew it. It grows, and its neighbours make room. What the draft does not mention stays as it is. `move`, `delete`, `disconnect`, and `set` change old parts in the same way.
 
+For a new revision:
+
+- **Another symbol for a part**: `d.set("U1", #{ symbol: "Library:Name", value: ... })`, and `d.refresh_symbol("U1")` when its symbol was corrected in the library. Never delete the part and place it again: it would lose its id, its fields, and its footprint on the board. Read `gonePins` and `newPins` in the answer.
+- **Leftovers**: `s.problems()` lists lines, labels, and supply symbols that no part is connected to as `orphan`. `d.sweep()` takes them away, and `d.clear("MCU")` takes loose texts and drawings. Say what goes before you apply it, because a label can wait for a part that comes later.
+- **Title blocks**: `d.sheet("/", #{ rev: "B", date: "2026-12-28", all_sheets: true })`.
+- **Not in the BOM or the position files**: `in_bom: false` and `in_pos: false` in `place` and `set`.
+- **Label or line** at some pins, when the usual choice is not good: `style: "label"` or `"line"` in `net` and `connect`.
+
 ## Save it once, at the end
 
 `d.apply(#{ name: "USB input" })` lets KiCad check a copy, its netlist and its ERC, and then saves all sheets, or none. It is the last step of a finished change, not a way to try something out. Asked for a proposal: show the pictures and stop. Asked to change the schematic: apply.

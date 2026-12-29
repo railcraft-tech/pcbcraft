@@ -436,7 +436,6 @@ fn describe_file(file: &SavedFile, now: SystemTime) -> String {
     let name = file.path.file_name().unwrap_or_default().to_string_lossy();
     let mut parts = Vec::new();
     if let Some(saved) = file.saved {
-        let local = chrono::DateTime::<chrono::Local>::from(saved);
         // A clock set back makes a save look later than now.
         let age = now.duration_since(saved).unwrap_or_default().as_secs();
         let age = match age {
@@ -445,10 +444,7 @@ fn describe_file(file: &SavedFile, now: SystemTime) -> String {
             3600..172_800 => format!("{} h", age / 3600),
             _ => format!("{} days", age / 86_400),
         };
-        parts.push(format!(
-            "saved {}, {age} ago",
-            local.format("%Y-%m-%d %H:%M:%S")
-        ));
+        parts.push(format!("saved {}, {age} ago", local_time(saved)));
     }
     if file.open {
         parts.push(format!(
@@ -460,6 +456,38 @@ fn describe_file(file: &SavedFile, now: SystemTime) -> String {
         return String::new();
     }
     format!("{name}: {}\n", parts.join("; "))
+}
+
+/// `2026-12-22 14:02:11` in the time zone of this computer. Asked from the C
+/// library: `chrono::Local` needs a framework of macOS, which the build on Linux
+/// does not have.
+#[cfg(unix)]
+fn local_time(time: SystemTime) -> String {
+    let since = time
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    let seconds = since.as_secs() as libc::time_t;
+    // Sound: `tm` holds integers and a pointer, for which zeros are values, and
+    // `localtime_r` writes only into what it is given.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&seconds, &mut tm) }.is_null() {
+        return "at an unknown time".into();
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    )
+}
+
+#[cfg(windows)]
+fn local_time(time: SystemTime) -> String {
+    let local = chrono::DateTime::<chrono::Local>::from(time);
+    local.format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
 impl Product {

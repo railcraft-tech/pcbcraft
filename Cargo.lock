@@ -1488,6 +1488,7 @@ dependencies = [
  "chrono",
  "clap",
  "csv",
+ "libc",
  "pcbcraft-application",
  "pcbcraft-domain",
  "pcbcraft-kicad",

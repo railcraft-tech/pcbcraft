@@ -2,6 +2,8 @@
 
 This file describes how pcbcraft is built today. Update it in the same change as any architectural change: a new crate, module, port, front end, or result type, a new rule about where code goes, or a change to how data flows between layers. Plans in `context/plans/` describe intended work. This file describes what exists.
 
+CI builds the binary for macOS on Linux with `cargo zigbuild`, without an SDK of Apple, so no crate may link a framework of macOS. `chrono` with its `clock` feature does, through CoreFoundation: only the build for Windows has it.
+
 ## Crates
 
 ```mermaid

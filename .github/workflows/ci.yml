@@ -37,22 +37,31 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked --lib --bins --tests
 
+  # The binary for macOS is cross compiled on Linux: Zig compiles the C code and
+  # links, and no SDK of Apple is needed as long as no crate links a framework.
   build:
     name: Build ${{ matrix.target }}
     needs: test
     runs-on: ${{ matrix.os }}
+    env:
+      # The oldest macOS the binary runs on. Zig alone would ask for 13.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            cargo: build
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-latest
+            cargo: build
+          - os: ubuntu-latest
             target: aarch64-apple-darwin
+            cargo: zigbuild
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+            cargo: build
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -62,11 +71,23 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - name: Install Zig
+        if: matrix.cargo == 'zigbuild'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.15.2
+
+      - name: Install cargo-zigbuild
+        if: matrix.cargo == 'zigbuild'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.25.1
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build -p pcbcraft --release --locked --target ${{ matrix.target }}
+        run: cargo ${{ matrix.cargo }} -p pcbcraft --release --locked --target ${{ matrix.target }}
 
       # A program of its own, with its own repository and licence. It goes beside
       # pcbcraft in the archive, in the version that kicad-client names. There is

@@ -2,7 +2,9 @@
 
 use std::io::Write;
 
-use pcbcraft_application::ports::{RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus};
+use pcbcraft_application::ports::{
+    BrokenFile, RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus,
+};
 
 pub struct ConsolePrinter<W> {
     out: W,
@@ -31,10 +33,12 @@ impl<W: Write> ConsolePrinter<W> {
 }
 
 impl<W: Write> TestPrinter for ConsolePrinter<W> {
-    fn schema_errors(&mut self, errors: &[String]) {
-        for error in errors {
-            let line = self.paint("31", error);
-            self.emit(&line);
+    fn broken_files(&mut self, files: &[BrokenFile]) {
+        for BrokenFile { file, problems } in files {
+            for problem in problems {
+                let line = self.paint("31", &format!("{file}: {problem}"));
+                self.emit(&line);
+            }
         }
     }
 
@@ -96,6 +100,7 @@ impl<W: Write> TestPrinter for ConsolePrinter<W> {
             assertions,
             skipped,
             warnings,
+            broken,
         } = summary;
         let (passed, skipped, warnings) = (*passed, *skipped, *warnings);
         self.emit(&format!(
@@ -108,6 +113,9 @@ impl<W: Write> TestPrinter for ConsolePrinter<W> {
         }
         if skipped > 0 {
             extras.push(format!("{skipped} skipped"));
+        }
+        if *broken > 0 {
+            extras.push(format!("{broken} files could not run"));
         }
         let footer = if extras.is_empty() {
             format!("({tests} tests, {assertions} assertions)")
@@ -177,6 +185,7 @@ mod tests {
             assertions: 1,
             skipped: 0,
             warnings: 0,
+            broken: 0,
         });
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains("ERCValidator (1)"));
@@ -208,6 +217,7 @@ mod tests {
             assertions: 2,
             skipped: 0,
             warnings: 0,
+            broken: 0,
         });
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains("✗ DRCValidator: drc-test"));
@@ -259,6 +269,7 @@ mod tests {
             assertions: 0,
             skipped: 1,
             warnings: 0,
+            broken: 0,
         });
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains("s VoltageRating.C21 (skipped)"));
@@ -288,6 +299,7 @@ mod tests {
             assertions: 1,
             skipped: 0,
             warnings: 1,
+            broken: 0,
         });
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains("! JLCPCBDFM.annular-ring"));

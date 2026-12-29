@@ -5,7 +5,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use pcbcraft_application::ports::{RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus};
+use pcbcraft_application::ports::{
+    BrokenFile, RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
@@ -53,51 +55,29 @@ impl Report {
         }
     }
 
-    pub fn schema(messages: Vec<String>) -> Self {
-        let count = messages.len();
-        Self {
-            elapsed: Duration::ZERO,
-            suites: Vec::new(),
-            errors: messages
-                .into_iter()
-                .enumerate()
-                .map(|(index, message)| ErrorCase {
-                    name: if count == 1 {
-                        "schema".into()
-                    } else {
-                        format!("schema {}", index + 1)
-                    },
-                    message,
-                })
-                .collect(),
-        }
-    }
-
     pub fn to_xml(&self) -> String {
-        if self.suites.is_empty() && !self.errors.is_empty() {
-            let cases = error_cases(&self.errors);
-            let (tests, failures, errors, skipped) = counts(&cases, true);
-            return wrap(
-                tests,
-                failures,
-                errors,
-                skipped,
-                Duration::ZERO,
-                &suite_xml("pcbcraft", &cases, true),
-            );
+        let broken = error_cases(&self.errors);
+        let suites = self.suites.iter();
+        let mut suites: Vec<(&str, &[Case], bool)> = suites
+            .map(|suite| (suite.name.as_str(), suite.cases.as_slice(), false))
+            .collect();
+        if !broken.is_empty() {
+            suites.push(("pcbcraft", &broken, true));
         }
         let mut body = String::new();
-        let mut tests = 0;
-        let mut failures = 0;
-        let mut skipped = 0;
-        for suite in &self.suites {
-            let (suite_tests, suite_failures, _, suite_skipped) = counts(&suite.cases, false);
-            tests += suite_tests;
-            failures += suite_failures;
-            skipped += suite_skipped;
-            body.push_str(&suite_xml(&suite.name, &suite.cases, false));
+        let mut total = (0, 0, 0, 0);
+        for (name, cases, errors) in suites {
+            let own = counts(cases, errors);
+            total = (
+                total.0 + own.0,
+                total.1 + own.1,
+                total.2 + own.2,
+                total.3 + own.3,
+            );
+            body.push_str(&suite_xml(name, cases, errors));
         }
-        wrap(tests, failures, 0, skipped, self.elapsed, &body)
+        let (tests, failures, errors, skipped) = total;
+        wrap(tests, failures, errors, skipped, self.elapsed, &body)
     }
 }
 
@@ -253,9 +233,13 @@ impl<P> Capture<P> {
 }
 
 impl<P: TestPrinter> TestPrinter for Capture<P> {
-    fn schema_errors(&mut self, errors: &[String]) {
-        self.report = Report::schema(errors.to_vec());
-        self.inner.schema_errors(errors);
+    fn broken_files(&mut self, files: &[BrokenFile]) {
+        let case = |own: &BrokenFile| ErrorCase {
+            name: own.file.clone(),
+            message: own.problems.join("\n"),
+        };
+        self.report.errors = files.iter().map(case).collect();
+        self.inner.broken_files(files);
     }
 
     fn suite(&mut self, header: &SuiteHeader) {
@@ -299,6 +283,7 @@ impl<P: TestPrinter> TestPrinter for Capture<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::printer::ConsolePrinter;
 
     #[test]
     fn a_failure_a_skip_and_a_warning_keep_their_elements() {
@@ -352,6 +337,26 @@ mod tests {
         assert!(xml.contains("D2.1 R8.1\nalso &lt;left&gt; &amp; right"));
         assert!(xml.contains("<skipped/>"));
         assert!(xml.contains("<system-out>close pads</system-out>"));
+    }
+
+    #[test]
+    fn a_broken_file_stands_beside_the_results_of_the_others() {
+        let mut capture = Capture::new(ConsolePrinter::new(Vec::new(), false));
+        capture.suite(&SuiteHeader {
+            name: "ERCValidator".into(),
+            count: 0,
+        });
+        capture.broken_files(&[BrokenFile {
+            file: "voltage".into(),
+            problems: vec!["no net 'VBAT'".into()],
+        }]);
+        let xml = capture.finish().0.to_xml();
+        assert!(
+            xml.contains("tests=\"1\" failures=\"0\" errors=\"1\""),
+            "{xml}"
+        );
+        assert!(xml.contains("<testsuite name=\"ERCValidator\""), "{xml}");
+        assert!(xml.contains("<testcase name=\"voltage\""), "{xml}");
     }
 
     #[test]

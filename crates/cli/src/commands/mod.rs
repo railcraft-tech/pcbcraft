@@ -356,7 +356,7 @@ fn registry() -> Vec<Tool> {
         tool! {
             name: "tests_run",
             description:
-                "Run the JSON tests. Exit code 1 is a failure and 2 is a schema or setup error.",
+                "Run the JSON tests. Exit code 1 is a failure and 2 is a setup error, or a test file that cannot run (broken); the others ran.",
             input_schema: schema(
                 json!({
                     "directory": {"type": "string", "description": "Directory of JSON files. Defaults to tests/pcbcraft."},

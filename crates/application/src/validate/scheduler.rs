@@ -1,14 +1,17 @@
-//! Schemas first, then the run list, then the validators.
+//! First what is wrong with the test files, then the validators of the others.
 
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use jsonschema::{Draft, Validator as JsonValidator};
+use jsonschema::error::ValidationErrorKind;
+use jsonschema::{Draft, ValidationError, Validator as JsonValidator};
+use pcbcraft_domain::names::unknown;
 use serde_json::Value;
 
 use crate::ports::{
-    BoardSource, CircuitSimulator, Fabrication, FootprintLibrary, NetGraphSource, PartCards,
-    PartStock, SchematicSymbols, SuiteHeader, TestLine, TestPrinter, TestStatus, UsedParts,
+    BoardSource, BrokenFile, CircuitSimulator, Fabrication, FootprintLibrary, NetGraphSource,
+    PartCards, PartStock, SchematicSymbols, SuiteHeader, TestLine, TestPrinter, TestStatus,
+    UsedParts,
 };
 
 pub struct TestContext<'a> {
@@ -30,66 +33,71 @@ pub struct LoadedTest {
     pub spec: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScheduleFailure {
-    pub errors: Vec<String>,
-}
-
 pub struct FinishedTest {
     pub line: TestLine,
     pub assertions: usize,
     pub failed: bool,
 }
 
-pub fn check_schemas(tests: &[LoadedTest]) -> Result<(), ScheduleFailure> {
-    let mut errors = Vec::new();
-    for test in tests {
-        let schema = match schema_for(&test.type_name) {
-            Some(schema) => schema,
-            None => {
-                errors.push(format!(
-                    "{}: unknown validator type '{}'",
-                    test.name, test.type_name
-                ));
-                continue;
-            }
-        };
-        let compiled = match JsonValidator::options()
-            .with_draft(Draft::Draft7)
-            .build(&schema)
-        {
-            Ok(compiled) => compiled,
-            Err(err) => {
-                errors.push(format!("{}: schema: {err}", test.name));
-                continue;
-            }
-        };
-        if let Err(error) = compiled.validate(&test.spec) {
-            errors.push(format!("{}: {error}", test.name));
+/// Why a test file does not fit its type. This needs nothing but the file.
+pub fn schema_problems(test: &LoadedTest) -> Vec<String> {
+    let Some(schema) = schema_for(&test.type_name) else {
+        return vec![unknown("test type", &test.type_name, known_types())];
+    };
+    let options = JsonValidator::options()
+        .with_draft(Draft::Draft7)
+        .build(&schema);
+    match options {
+        Ok(compiled) => {
+            let errors = compiled.iter_errors(&test.spec);
+            errors.flat_map(|own| described(&own, &schema)).collect()
         }
-    }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(ScheduleFailure { errors })
+        Err(err) => vec![format!("schema: {err}")],
     }
 }
 
-/// Names in the test files that the design does not have, with the closest
-/// ones. A rail with a typo would leave out every part on it.
-fn check_names(tests: &[LoadedTest], ctx: &TestContext<'_>) -> Result<(), ScheduleFailure> {
-    let errors = tests.iter().flat_map(|test| {
-        let validator = super::validator::find(&test.type_name);
-        let unknown = validator.map(|own| own.unknown_names(&test.spec, ctx));
-        let unknown = unknown.unwrap_or_default().into_iter();
-        unknown.map(|text| format!("{}: {text}", test.name))
-    });
-    let errors: Vec<String> = errors.collect();
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(ScheduleFailure { errors })
+/// The words of the schema library, but an unknown key comes with the closest
+/// ones that are known at its place.
+fn described(error: &ValidationError, schema: &Value) -> Vec<String> {
+    let place = match error.instance_path.as_str() {
+        "" => String::new(),
+        path => format!("{path}: "),
+    };
+    let ValidationErrorKind::AdditionalProperties { unexpected } = &error.kind else {
+        return vec![format!("{place}{error}")];
+    };
+    let rule = error.schema_path.as_str();
+    let owner = rule.rsplit_once('/').map_or("", |(owner, _)| owner);
+    let known = schema.pointer(&format!("{owner}/properties"));
+    let known = known.and_then(Value::as_object).into_iter().flatten();
+    let known: Vec<&str> = known.map(|(key, _)| key.as_str()).collect();
+    let keys = unexpected.iter();
+    keys.map(|key| format!("{place}{}", unknown("key", key, &known)))
+        .collect()
+}
+
+/// Those that can run, and the others with the reason. A name that the design
+/// does not have is one: a rail with a typo would leave out every part on it.
+fn checked(tests: Vec<LoadedTest>, ctx: &TestContext<'_>) -> (Vec<LoadedTest>, Vec<BrokenFile>) {
+    let mut usable = Vec::new();
+    let mut broken = Vec::new();
+    for test in tests {
+        let mut problems = schema_problems(&test);
+        if let (true, Some(validator)) =
+            (problems.is_empty(), super::validator::find(&test.type_name))
+        {
+            problems = validator.unknown_names(&test.spec, ctx);
+        }
+        if problems.is_empty() {
+            usable.push(test);
+        } else {
+            broken.push(BrokenFile {
+                file: test.name,
+                problems,
+            });
+        }
     }
+    (usable, broken)
 }
 
 pub fn order(mut tests: Vec<LoadedTest>) -> Vec<LoadedTest> {
@@ -130,25 +138,23 @@ pub fn run_tests(
     ctx: &TestContext<'_>,
     printer: &mut dyn TestPrinter,
 ) -> Result<RunTotals> {
-    run_tests_skipping(tests, ctx, printer, &[], None)
+    run_tests_skipping(tests, Vec::new(), ctx, printer, &[], None)
 }
 
+/// Runs every test that can run. `broken` are the files that could not even be
+/// read; the run adds those that do not fit their type or the design.
 pub fn run_tests_skipping(
     tests: Vec<LoadedTest>,
+    mut broken: Vec<BrokenFile>,
     ctx: &TestContext<'_>,
     printer: &mut dyn TestPrinter,
     skipped: &[String],
     mut comparison: Option<&mut super::baseline::Comparison>,
 ) -> Result<RunTotals> {
-    if let Err(failure) = check_schemas(&tests).and_then(|()| check_names(&tests, ctx)) {
-        printer.schema_errors(&failure.errors);
-        return Ok(RunTotals {
-            blocked: true,
-            ..RunTotals::default()
-        });
-    }
-    let tests = order(tests);
     let started = Instant::now();
+    let (tests, unfit) = checked(tests, ctx);
+    broken.extend(unfit);
+    let tests = order(tests);
     let mut totals = RunTotals::default();
     let mut skips = super::skip::Skips::new(skipped.iter().cloned());
     let mut index = 0;
@@ -209,8 +215,16 @@ pub fn run_tests_skipping(
         }
         index = end;
     }
+    if !broken.is_empty() {
+        if totals.tests > 0 {
+            printer.separator();
+        }
+        printer.broken_files(&broken);
+    } else {
+        totals.unmatched_skips = skips.unmatched();
+    }
+    totals.broken = broken;
     totals.elapsed = started.elapsed();
-    totals.unmatched_skips = skips.unmatched();
     Ok(totals)
 }
 
@@ -311,7 +325,7 @@ fn skipped_line(group: &str, file: &str, name: &str, subtest: bool) -> FinishedT
 
 #[derive(Debug, Clone)]
 pub struct RunTotals {
-    pub blocked: bool,
+    pub broken: Vec<BrokenFile>,
     pub tests: usize,
     pub failed: usize,
     pub warnings: usize,
@@ -321,10 +335,21 @@ pub struct RunTotals {
     pub elapsed: Duration,
 }
 
+impl RunTotals {
+    /// Every file is broken, so there is no result.
+    pub fn is_blocked(&self) -> bool {
+        self.tests == 0 && !self.broken.is_empty()
+    }
+
+    pub fn is_ok(&self) -> bool {
+        self.failed == 0 && self.broken.is_empty()
+    }
+}
+
 impl Default for RunTotals {
     fn default() -> Self {
         Self {
-            blocked: false,
+            broken: Vec::new(),
             tests: 0,
             failed: 0,
             warnings: 0,
@@ -499,14 +524,16 @@ pub(crate) mod tests {
         }
     }
 
+    #[derive(Default)]
     struct MemoryPrinter {
         groups: Vec<String>,
-        blocked: bool,
+        broken: Vec<String>,
     }
 
     impl TestPrinter for MemoryPrinter {
-        fn schema_errors(&mut self, _: &[String]) {
-            self.blocked = true;
+        fn broken_files(&mut self, files: &[BrokenFile]) {
+            let shown = |own: &BrokenFile| format!("{}: {}", own.file, own.problems.join("; "));
+            self.broken = files.iter().map(shown).collect();
         }
         fn suite(&mut self, header: &SuiteHeader) {
             self.groups.push(header.name.clone());
@@ -559,10 +586,7 @@ pub(crate) mod tests {
             type_name: "ERCValidator".into(),
             spec: serde_json::json!({}),
         }];
-        let mut printer = MemoryPrinter {
-            groups: Vec::new(),
-            blocked: false,
-        };
+        let mut printer = MemoryPrinter::default();
         let fab = FakeFab::quiet();
         let totals = run_tests(
             tests,
@@ -570,20 +594,24 @@ pub(crate) mod tests {
             &mut printer,
         )
         .unwrap();
-        assert!(totals.blocked);
-        assert!(printer.blocked);
+        assert!(totals.is_blocked());
+        assert_eq!(printer.broken.len(), 1);
         assert!(printer.groups.is_empty());
     }
 
-    #[test]
-    fn a_net_that_is_not_in_the_design_stops_the_run_before_any_test() {
-        let test = |name: &str, type_name: &str, spec| LoadedTest {
+    fn test(name: &str, type_name: &str, spec: Value) -> LoadedTest {
+        LoadedTest {
             name: name.into(),
             type_name: type_name.into(),
             spec,
-        };
+        }
+    }
+
+    #[test]
+    fn a_broken_file_is_named_and_the_others_run() {
         let rails = serde_json::json!({ "VBAT": { "min": "3V", "max": "4V" } });
-        let tests = [
+        let tests = vec![
+            test("drc", "DRCValidator", serde_json::json!({ "project": 3 })),
             test(
                 "erc",
                 "ERCValidator",
@@ -597,20 +625,38 @@ pub(crate) mod tests {
         ];
         let fab = FakeFab::quiet();
         let ctx = context(&fab, &EmptyGraph, &EmptyCards);
-        let errors = check_names(&tests, &ctx).unwrap_err().errors;
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(
-            errors[0].starts_with("voltage: rails: no net 'VBAT'"),
-            "{errors:?}"
+        let mut printer = MemoryPrinter::default();
+        let totals = run_tests(tests, &ctx, &mut printer).unwrap();
+        assert_eq!(*fab.log.borrow(), ["erc"]);
+        assert_eq!((totals.tests, totals.failed), (1, 0));
+        assert!(!totals.is_blocked() && !totals.is_ok());
+        assert_eq!(printer.broken.len(), 2, "{:?}", printer.broken);
+        assert_eq!(
+            printer.broken[0],
+            "drc: /project: 3 is not of type \"string\""
         );
+        assert!(
+            printer.broken[1].starts_with("voltage: rails: no net 'VBAT'"),
+            "{:?}",
+            printer.broken
+        );
+    }
 
-        let mut printer = MemoryPrinter {
-            groups: Vec::new(),
-            blocked: false,
-        };
-        let totals = run_tests(tests.to_vec(), &ctx, &mut printer).unwrap();
-        assert!(totals.blocked && printer.blocked);
-        assert!(fab.log.borrow().is_empty());
+    #[test]
+    fn an_unknown_key_comes_with_the_known_ones_of_its_place() {
+        let problems = |spec| schema_problems(&test("angles", "RoutingAngles", spec));
+        let close = problems(serde_json::json!({ "project": "a", "minErr": "30deg" }));
+        assert_eq!(close, ["no key 'minErr'; did you mean 'minError'?"]);
+        let inner = serde_json::json!({ "project": "a", "nets": { "GND": { "warn": "1deg" } } });
+        assert_eq!(
+            problems(inner),
+            ["/nets/GND: no key 'warn'; known: 'arcMinRadius', 'max', 'min', 'minError'"]
+        );
+        let kind = schema_problems(&test("x", "DRCValidater", serde_json::json!({})));
+        assert_eq!(
+            kind,
+            ["no test type 'DRCValidater'; did you mean 'DRCValidator'?"]
+        );
     }
 
     #[test]
@@ -627,10 +673,7 @@ pub(crate) mod tests {
                 spec: serde_json::json!({"project": "a.kicad_pro"}),
             },
         ];
-        let mut printer = MemoryPrinter {
-            groups: Vec::new(),
-            blocked: false,
-        };
+        let mut printer = MemoryPrinter::default();
         let fab = FakeFab::quiet();
         run_tests(
             tests,
@@ -646,7 +689,7 @@ pub(crate) mod tests {
     }
 
     impl TestPrinter for TracePrinter {
-        fn schema_errors(&mut self, _: &[String]) {}
+        fn broken_files(&mut self, _: &[BrokenFile]) {}
         fn suite(&mut self, header: &SuiteHeader) {
             self.log
                 .borrow_mut()
@@ -768,7 +811,7 @@ pub(crate) mod tests {
     }
 
     impl TestPrinter for SkipPrinter {
-        fn schema_errors(&mut self, _: &[String]) {}
+        fn broken_files(&mut self, _: &[BrokenFile]) {}
         fn suite(&mut self, _: &SuiteHeader) {}
         fn test_line(&mut self, line: &TestLine) {
             if line.status == TestStatus::Skipped {
@@ -805,6 +848,7 @@ pub(crate) mod tests {
         };
         let totals = run_tests_skipping(
             tests,
+            Vec::new(),
             &ctx,
             &mut printer,
             &["PartAvailability.C21".into(), "Divider.R9".into()],

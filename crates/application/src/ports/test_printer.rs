@@ -37,8 +37,15 @@ pub struct TestLine {
     pub findings: Vec<Finding>,
 }
 
+/// A test file that cannot run as it is written, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BrokenFile {
+    pub file: String,
+    pub problems: Vec<String>,
+}
+
 pub trait TestPrinter {
-    fn schema_errors(&mut self, errors: &[String]);
+    fn broken_files(&mut self, files: &[BrokenFile]);
     fn suite(&mut self, header: &SuiteHeader);
     fn test_line(&mut self, line: &TestLine);
     fn separator(&mut self);
@@ -55,4 +62,6 @@ pub struct RunSummary {
     pub assertions: usize,
     pub skipped: usize,
     pub warnings: usize,
+    /// Test files that could not run.
+    pub broken: usize,
 }

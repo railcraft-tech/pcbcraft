@@ -3,10 +3,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_application::ports::{RunSummary, TestPrinter};
+use pcbcraft_application::ports::{BrokenFile, RunSummary, TestPrinter};
 use pcbcraft_application::validate::{
-    known_types, order, relative_path, run_tests_skipping, write_one, write_scaffold, Baseline,
-    Comparison, LoadedTest, RunReport, TestContext,
+    known_types, order, relative_path, run_tests_skipping, schema_problems, write_one,
+    write_scaffold, Baseline, Comparison, LoadedTest, RunReport, TestContext,
 };
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::validate::TestFile;
@@ -124,7 +124,7 @@ fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<Outcome> {
         ));
     }
     let mut tests = Vec::new();
-    let mut parse_errors = Vec::new();
+    let mut broken = Vec::new();
     for (name, path) in files {
         let text = fs::read_to_string(&path)?;
         match serde_json::from_str::<TestFile>(&text) {
@@ -137,28 +137,25 @@ fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<Outcome> {
                     spec,
                 });
             }
-            Err(err) => parse_errors.push(format!("{name}: {err}")),
+            Err(err) => broken.push(unreadable(name, &err)),
         }
-    }
-    if !parse_errors.is_empty() {
-        let mut stdout = Vec::new();
-        ConsolePrinter::new(&mut stdout, color).schema_errors(&parse_errors);
-        return Ok(attach_junit(
-            cwd,
-            args.junit_xml.as_deref(),
-            &Report::schema(parse_errors),
-            blocked(utf8(stdout), args.format),
-        ));
     }
     execute(
         cwd,
         args.junit_xml.as_deref(),
-        tests,
+        (tests, broken),
         color,
         &config.skipped,
         (args.baseline.as_deref(), args.save_baseline.as_deref()),
         args.format,
     )
+}
+
+fn unreadable(file: String, err: &serde_json::Error) -> BrokenFile {
+    BrokenFile {
+        file,
+        problems: vec![err.to_string()],
+    }
 }
 
 fn noted(cwd: &Path, args: &RunArgs, output: Outcome) -> Outcome {
@@ -184,7 +181,7 @@ fn single_run_result(cwd: &Path, args: &SingleRunArgs, color: bool) -> Result<Ou
     execute(
         cwd,
         None,
-        vec![test],
+        (vec![test], Vec::new()),
         color,
         &skipped,
         (args.baseline.as_deref(), args.save_baseline.as_deref()),
@@ -240,7 +237,7 @@ fn parse_spec_text(text: &str) -> Result<serde_json::Value, String> {
 fn execute(
     cwd: &Path,
     junit: Option<&Path>,
-    tests: Vec<LoadedTest>,
+    (tests, broken): (Vec<LoadedTest>, Vec<BrokenFile>),
     color: bool,
     skipped: &[String],
     (baseline, save): (Option<&Path>, Option<&Path>),
@@ -272,21 +269,29 @@ fn execute(
         symbols: &kicad,
         simulator: &*simulator,
     };
-    let totals = run_tests_skipping(tests, &ctx, &mut printer, skipped, Some(&mut comparison))?;
-    if !totals.blocked {
+    let totals = run_tests_skipping(
+        tests,
+        broken,
+        &ctx,
+        &mut printer,
+        skipped,
+        Some(&mut comparison),
+    )?;
+    if !totals.is_blocked() {
         printer.summary(&RunSummary {
             elapsed: totals.elapsed,
             memory: memory_label(),
-            passed: totals.failed == 0,
+            passed: totals.is_ok(),
             tests: totals.tests,
             assertions: totals.assertions,
             skipped: totals.skipped,
             warnings: totals.warnings,
+            broken: totals.broken.len(),
         });
     }
     let (report, lines) = printer.finish();
     let mut stdout = utf8(stdout);
-    let output = if totals.blocked {
+    let output = if totals.is_blocked() {
         blocked(stdout, format)
     } else {
         let mut stderr = String::new();
@@ -300,7 +305,9 @@ fn execute(
                 counts.new, counts.known, counts.gone
             ));
         }
-        if let Some(path) = save {
+        if let (Some(_), false) = (save, totals.broken.is_empty()) {
+            stderr.push_str("the baseline was not saved, because not every test file ran\n");
+        } else if let Some(path) = save {
             let path = place(cwd, path);
             // Types that did not run keep what an earlier baseline says of them.
             let previous = match path.is_file() {
@@ -314,12 +321,23 @@ fn execute(
             fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?;
             stderr.push_str(&wrote(&path));
         }
-        let code = if totals.failed == 0 { 0 } else { 1 };
+        // Correcting a file comes first: until then nobody knows what it finds.
+        let code = match (totals.broken.is_empty(), totals.failed) {
+            (false, _) => 2,
+            (true, 0) => 0,
+            (true, _) => 1,
+        };
         if format == OutputFormat::Json {
             if totals.failed > 0 {
                 stderr.push_str(&format!(
                     "{} of {} tests failed\n",
                     totals.failed, totals.tests
+                ));
+            }
+            if !totals.broken.is_empty() {
+                stderr.push_str(&format!(
+                    "{} test files could not run, see broken\n",
+                    totals.broken.len()
                 ));
             }
             let data = RunReport::new(lines, &totals, counts);
@@ -335,7 +353,7 @@ fn execute(
     Ok(attach_junit(cwd, junit, &report, output).about(files))
 }
 
-/// A run that did not start. Its errors are no test data, so with `json` they
+/// A run in which no file could run. Its errors are no test data, so with `json` they
 /// go where every other error goes.
 fn blocked(errors: String, format: OutputFormat) -> Outcome {
     match format {
@@ -391,16 +409,25 @@ fn list_result(cwd: &Path, args: &TestsDir) -> Result<Outcome> {
         for (name, path) in files {
             let text = fs::read_to_string(&path)?;
             match serde_json::from_str::<TestFile>(&text) {
-                Ok(file) => loaded.push(LoadedTest {
-                    name,
-                    type_name: file.type_name,
-                    spec: file.spec,
-                }),
-                Err(err) => broken.push((name, err.to_string())),
+                Ok(file) => {
+                    let test = LoadedTest {
+                        name,
+                        type_name: file.type_name,
+                        spec: file.spec,
+                    };
+                    let problems = schema_problems(&test);
+                    if problems.is_empty() {
+                        loaded.push(test);
+                    } else {
+                        let file = test.name;
+                        broken.push(BrokenFile { file, problems });
+                    }
+                }
+                Err(err) => broken.push(unreadable(name, &err)),
             }
         }
     }
-    broken.sort_by(|left, right| left.0.cmp(&right.0));
+    broken.sort_by(|left, right| left.file.cmp(&right.file));
     Ok(Outcome::text(format_test_list(
         &order(loaded),
         &broken,
@@ -616,11 +643,7 @@ fn utf8(bytes: Vec<u8>) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-pub fn format_test_list(
-    tests: &[LoadedTest],
-    broken: &[(String, String)],
-    types: &[&str],
-) -> String {
+pub fn format_test_list(tests: &[LoadedTest], broken: &[BrokenFile], types: &[&str]) -> String {
     let mut out = String::new();
     if tests.is_empty() && broken.is_empty() {
         out.push_str("(no tests)\n");
@@ -628,8 +651,8 @@ pub fn format_test_list(
     for test in tests {
         out.push_str(&format!("{}  {}\n", test.name, test.type_name));
     }
-    for (name, err) in broken {
-        out.push_str(&format!("{name}  invalid JSON: {err}\n"));
+    for BrokenFile { file, problems } in broken {
+        out.push_str(&format!("{file}  cannot run: {}\n", problems.join("; ")));
     }
     out.push('\n');
     out.push_str("Types\n");
@@ -676,6 +699,57 @@ ERCValidator
 DRCValidator
 "
         );
+    }
+
+    #[test]
+    fn a_broken_file_does_not_hide_the_results_of_the_others() {
+        const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/two-resistors");
+        let cwd = scratch("broken-test-file");
+        for file in ["board.kicad_pcb", "board.kicad_pro"] {
+            fs::copy(Path::new(FIXTURE).join(file), cwd.join(file)).unwrap();
+        }
+        let write = |name: &str, spec| {
+            let file = json!({"type": "RoutingAngles", "spec": spec});
+            fs::write(cwd.join(name), file.to_string()).unwrap();
+        };
+        write("good.json", json!({"project": "board.kicad_pro"}));
+        write("old.json", json!({"project": "board.kicad_pro", "warn": 1}));
+        fs::write(cwd.join("half.json"), "{").unwrap();
+        let run = |format| {
+            let args = json!({"directory": ".", "format": format, "save_baseline": "known"});
+            let args: RunArgs = serde_json::from_value(args).unwrap();
+            super::run(&cwd, &args, false).deliver(Frontend::Cli)
+        };
+        let output = run("json");
+        assert_eq!(output.code, 2, "{}", output.stderr);
+        let data: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+        assert_eq!(data["ok"], false);
+        assert_eq!(data["tests"][0]["file"], "good", "{data}");
+        let broken: Vec<&str> = data["broken"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|own| own["file"].as_str())
+            .collect();
+        assert_eq!(broken, ["half", "old"]);
+        assert!(output.stderr.contains("baseline was not saved"));
+        let text = run("human");
+        assert_eq!(text.code, 2);
+        assert!(
+            text.stdout.contains("old: no key 'warn'"),
+            "{}",
+            text.stdout
+        );
+        assert!(text.stdout.contains("2 files could not run"));
+
+        fs::remove_file(cwd.join("good.json")).unwrap();
+        let nothing = run("json");
+        assert_eq!((nothing.code, nothing.stdout.as_str()), (2, ""));
+        let list = TestsDir {
+            directory: Some(".".into()),
+        };
+        let list = super::list(&cwd, &list).deliver(Frontend::Cli).stdout;
+        assert!(list.contains("old  cannot run: no key 'warn'"), "{list}");
     }
 
     #[test]

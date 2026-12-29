@@ -5,15 +5,18 @@ use serde::Serialize;
 
 use super::baseline::{BaselineCounts, BARE};
 use super::scheduler::{stable_label, RunTotals};
-use crate::ports::{Finding, TestLine, TestStatus};
+use crate::ports::{BrokenFile, Finding, TestLine, TestStatus};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RunReport {
-    /// No test failed. Warnings do not fail a run.
+    /// No test failed, and every file ran. Warnings do not fail a run.
     pub ok: bool,
     pub summary: Summary,
     pub tests: Vec<TestResult>,
     pub findings: Vec<FoundIn>,
+    /// Test files that could not run.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub broken: Vec<BrokenFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline: Option<BaselineCounts>,
 }
@@ -78,7 +81,7 @@ impl FindingSeverity {
 impl RunReport {
     pub fn new(lines: Vec<TestLine>, totals: &RunTotals, baseline: Option<BaselineCounts>) -> Self {
         let mut report = Self {
-            ok: totals.failed == 0,
+            ok: totals.is_ok(),
             summary: Summary {
                 tests: totals.tests,
                 failed: totals.failed,
@@ -87,6 +90,7 @@ impl RunReport {
             },
             tests: Vec::new(),
             findings: Vec::new(),
+            broken: totals.broken.clone(),
             baseline,
         };
         for line in lines {

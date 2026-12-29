@@ -54,5 +54,5 @@ pub use schematic_symbols::{SchematicSymbol, SchematicSymbols};
 pub use sheet_store::{ChangeState, SheetChange, SheetFile, SheetStore};
 pub use supply::{PartStock, UsedPart, UsedParts};
 pub use symbol_library::{SymbolEntry, SymbolLibrary};
-pub use test_printer::{RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus};
+pub use test_printer::{BrokenFile, RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus};
 pub use waiting_changes::{Moved, NewZone, WaitingChange, WaitingChanges};

@@ -28,7 +28,7 @@ pub use init::{relative_path, write_one, write_scaffold};
 pub use jlcpcb_dfm::{evaluate, JLCPCBDFM};
 pub use report::RunReport;
 pub use scheduler::{
-    known_types, order, run_tests, run_tests_skipping, LoadedTest, RunTotals, ScheduleFailure,
+    known_types, order, run_tests, run_tests_skipping, schema_problems, LoadedTest, RunTotals,
     TestContext,
 };
 pub use validator::{find as find_validator, ValidatorInterface};

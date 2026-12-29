@@ -120,7 +120,7 @@ Parts, connections, groups, and sub-sheets go into the schematic in the same way
 }
 ```
 
-`DRCValidator` uses the same `spec`. Paths are relative to the JSON file. Exit code 2 means that the schema blocked the run, or that a test file names a net that the design does not have. The message has the closest names. Exit code 1 means a test failed.
+`DRCValidator` uses the same `spec`. Paths are relative to the JSON file. Exit code 2 means that a test file could not run, because of an unknown key or a net that the design does not have. The others ran. The message has the closest names. Exit code 1 means a test failed.
 
 `pcbcraft tests single-run ERCValidator` reads the spec object from stdin and does not write a file. `project` is relative to the current directory. The MCP tool is `tests_single_run`. Pass the object as `spec`. There is no stdin on the tool.
 

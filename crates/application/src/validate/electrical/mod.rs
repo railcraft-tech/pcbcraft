@@ -1620,7 +1620,7 @@ mod tests {
 
     #[test]
     fn each_schema_accepts_its_example_and_rejects_a_foreign_field() {
-        use super::super::scheduler::{check_schemas, LoadedTest};
+        use super::super::scheduler::{schema_problems, LoadedTest};
         let samples = [
             ("CatalogValue", json!({"project": "a.kicad_pro"})),
             (
@@ -1640,19 +1640,19 @@ mod tests {
             ("SeriesPassives", json!({"project": "a.kicad_pro"})),
         ];
         for (type_name, spec) in samples {
-            let tests = vec![LoadedTest {
+            let test = LoadedTest {
                 name: "t".into(),
                 type_name: type_name.into(),
                 spec,
-            }];
-            check_schemas(&tests).unwrap_or_else(|err| panic!("{type_name}: {err:?}"));
+            };
+            assert_eq!(schema_problems(&test), [""; 0], "{type_name}");
         }
-        let rejected = vec![LoadedTest {
+        let rejected = LoadedTest {
             name: "t".into(),
             type_name: "CatalogValue".into(),
             spec: json!({"project": "a.kicad_pro", "rails": {}}),
-        }];
-        assert!(check_schemas(&rejected).is_err());
+        };
+        assert_eq!(schema_problems(&rejected).len(), 1);
     }
 
     #[test]

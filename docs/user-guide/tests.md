@@ -1,10 +1,23 @@
 # Tests
 
-`pcbcraft tests run` runs every JSON file under `tests/pcbcraft/`. `pcbcraft tests run checks` uses another directory. `pcbcraft tests run --name erc-test` runs one file: the path inside that directory, without `.json`. A nested file `electrical/power.json` is named `electrical/power`. `pcbcraft tests run --group quick` runs the files named in that group. Exit code 1 is a failed check. Exit code 2 is a schema or setup error, or a net name in a test file that the design does not have; no test runs then. `--junit-xml report.xml` writes that same run as JUnit XML. The console output stays. A relative path is from the current directory.
+`pcbcraft tests run` runs every JSON file under `tests/pcbcraft/`. `pcbcraft tests run checks` uses another directory. `pcbcraft tests run --name erc-test` runs one file: the path inside that directory, without `.json`. A nested file `electrical/power.json` is named `electrical/power`. `pcbcraft tests run --group quick` runs the files named in that group. Exit code 1 is a failed check. Exit code 2 is a setup error, or a [test file that cannot run](#a-file-that-cannot-run). `--junit-xml report.xml` writes that same run as JUnit XML. The console output stays. A relative path is from the current directory.
 
 ![A passing test run](images/tests.png)
 
 `pcbcraft tests list` prints the files, then the types this program can run.
+
+## A file that cannot run
+
+Some files cannot run as they are written: broken JSON, an unknown type or key, or a net that the design does not have, for example under its old name. The others run all the same, and these come at the end, with the closest names that exist:
+
+```text
+angles: no key 'minErr'; did you mean 'minError'?
+voltage: rails: no net '/VBAT'; did you mean '/VBATT'?
+Time: 12259 ms, Memory: 88.42MB
+FAILURES! (162 tests, 162 assertions, 2 files could not run)
+```
+
+The exit code is 2 then, also when a check of another file failed, because nobody knows what the broken files would find. No baseline is saved. `pcbcraft tests list` finds everything but the nets without running a test.
 
 ## One run
 
@@ -50,7 +63,7 @@ EOF
 }
 ```
 
-`ok` is false when a test failed; warnings do not change it. `tests` has one entry per printed line. Its `status` is `passed`, `failed`, `warning`, or `skipped`, and `notes` holds what the test says besides its findings, such as what it could not check. The terminal shows the notes under the line, also when it passes. `subtest` is the name `tests.skipped` takes; a line about the whole file has none. `file` is the test file, or the type for a single run.
+`ok` is false when a test failed or a file could not run; warnings do not change it. `broken` lists those files, each with its `problems`, and is missing when there are none. `tests` has one entry per printed line. Its `status` is `passed`, `failed`, `warning`, or `skipped`, and `notes` holds what the test says besides its findings, such as what it could not check. The terminal shows the notes under the line, also when it passes. `subtest` is the name `tests.skipped` takes; a line about the whole file has none. `file` is the test file, or the type for a single run.
 
 Every finding has `test`, `file`, `severity` (`error` or `warning`), and `message`. The rest is there when the test knows it:
 

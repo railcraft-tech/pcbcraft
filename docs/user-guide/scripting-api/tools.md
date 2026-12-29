@@ -97,7 +97,7 @@ Returns an [`Image`](Image.md) of the orthographic 3D view, framed in board mill
 
 Returns data, because scripts default to `format: "json"`: `ok`, `summary`, `tests`, and `findings`, every one of them with its `test`, `subtest`, `severity`, and `message`, and where known `net`, `ref`, `at`, `value`, `limit`, `unit`, and `repair`. See [The findings as data](../tests.md#the-findings-as-data).
 
-A failed test does not throw: `ok` is `false`. A schema or setup error throws a `ToolError` with code 2. With `format: "human"` it returns the text report, and a failed test throws a `ToolError` with code 1 whose `output` is that report.
+A failed test does not throw: `ok` is `false`. Neither does a [test file that cannot run](../tests.md#a-file-that-cannot-run), as long as others ran: `broken` names it. A setup error throws a `ToolError` with code 2, and so does a run in which no file could run. With `format: "human"` it returns the text report, and a failed test throws a `ToolError` with code 1 whose `output` is that report.
 
 ```rhai
 let run = tests_single_run(#{ type_name: "EMCValidator", spec: #{ project: "board.kicad_pro" } });

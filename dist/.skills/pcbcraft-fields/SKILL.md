@@ -52,7 +52,7 @@ A calculation takes seconds to minutes, and its answer has to change something. 
 ## Work like this
 
 1. **Estimate first**, on one line. Example: 9 mm of 0.5 mm track are 18 squares, 9 mΩ. A result that is three times off means a wrong pad, a wrong unit, or a wrong picture of the way the current takes.
-2. **Ask the cheap question first.** `b.impedance` and `b.current` with `heat: false` take a second or two on a small board. `b.fields` with `run: false` says how long it would take. A script has 300 s unless `timeout` says otherwise.
+2. **Ask the cheap question first.** `b.current` with `estimate: true` answers at once and needs no program. `b.impedance` and `b.current` with `heat: false` take a second or two on a small board. `b.fields` with `run: false` says how long it would take, and `along: [0, 5]` takes only the first 5 mm of a long line. A script has 300 s unless `timeout` says otherwise.
 3. **Compare variants in a draft**, not on the board. `d.as_board()` is a board with the proposed copper, and all four methods take it:
 
 ```rhai
@@ -86,6 +86,7 @@ These programs are good at physics and know nothing of your parts. Compared with
 |---|---|---|
 | `b.impedance` | 1 to 2 % | ±10 % of a board from the factory: width, thickness, εr |
 | `b.current`: drop | 1 to 2 %. Also behind a large pour, where `leftOut` says how wide the cells of the grid are | Copper thickness: ordered 35 µm may be 28 to 40 |
+| `b.current` with `estimate: true` | Some per cent for tracks and vias. Through pours 0.6 to 1.5 times the field, because necks and thermal spokes are too small for it | The same |
 | `b.current`: warming | Some per cent | Air, case, neighbours: easily 30 % |
 | `b.heat` | Some per cent | The power, and the same |
 | `b.fields`: S21, `delayPs`, `lineOhms` | 0.1 dB, 3 %, 4 %. More for wide lines and thick boards, where the ends count | The parts at the ends |

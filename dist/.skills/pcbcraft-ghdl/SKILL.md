@@ -111,6 +111,8 @@ begin
 end;
 ```
 
+**A net that keeps one level** needs a signal too, because an `inout` port takes no constant: `signal low, high: std_logic;`, then `low <= '0'; high <= '1';` beside the port map, and `\/ADDR0\ => high, \/ADDR1\ => low`. One signal can go to many ports. The assignment is a must: a start value alone (`signal high: std_logic := '1';`) drives nothing, and the net gets `'X'`.
+
 ```json
 { "part": ["U1=ls138", "U2=ls245"], "high": ["+3V3"], "file": ["models.vhd", "test.vhd"] }
 ```
@@ -197,6 +199,7 @@ Go by time: the first problem causes most of the others. `nets` already shows on
 | `ended` is `unsettled` | A loop without a delay, often a latch from two gates | `after 5 ns` in each model |
 | `GHDL refuses the source: no declaration for "\/A7\"` | **Often a finding:** the net is on none of these parts | The names in the answer of step 1 |
 | `entity "ls245" was not analysed` | `part` does not name this model | The names, or a model too many in the file |
+| `only 'in' ports may be associated with expression` | A constant in the port map of `board` | A signal with this level, assigned in the test. See step 3 |
 | `port "p1" can't be assigned` | A model writes a pin that the symbol calls an input | The pin number, then the type in the symbol |
 
 `ok: true` means: no assertion failed, no net was bad, and the test came to its own end. It holds for the parts that you named and the cases that you tried. **Tell the user which parts are in `leftOut`** and which cases the test covers.
@@ -262,6 +265,7 @@ found
 
 - **The model is copied from the schematic.** Then both have the same mistake. Take pins and function from the datasheet.
 - A signal that the test assigns has no start value. It begins with `'U'` and drives that onto the board.
+- A signal of the test has a start value and is never assigned. Then nothing drives it, and the net has no level.
 - The test drives `'1'` onto an open-drain line, or leaves its own driver on while a chip answers. Give it `'Z'` first, and wait.
 - Nothing drives the data bus while the transceiver is on, so the far side is unknown. On the board it would float too.
 - `severity note` or `warning` for a condition that must hold. Only `error` and `failure` make the test fail.

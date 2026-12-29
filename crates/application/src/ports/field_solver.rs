@@ -13,8 +13,15 @@ pub trait FieldSolver: Sync {
 
 /// Waves along the copper of a board.
 pub trait WaveSolver {
-    /// The voltage and the current at each port.
-    fn run(&self, question: &Waves, limit: Duration) -> anyhow::Result<WaveRun>;
+    /// The voltage and the current at each port. While it runs, `is_enough` gets
+    /// what there is of them about once a second. When it says yes, the run ends
+    /// there.
+    fn run(
+        &self,
+        question: &Waves,
+        limit: Duration,
+        is_enough: &mut dyn FnMut(&[[Signal; 2]]) -> bool,
+    ) -> anyhow::Result<WaveRun>;
 }
 
 #[derive(Debug, Clone, Default)]

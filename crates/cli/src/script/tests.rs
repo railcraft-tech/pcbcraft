@@ -493,6 +493,32 @@ fn helpers_read_csv_values_and_outlines() {
 }
 
 #[test]
+fn arrays_and_maps_become_json_with_all_that_is_in_them() {
+    let dir = board();
+    let items = emitted(script(
+        &dir,
+        r#"
+        let pad = board().shapes(#{ source: "pad", ref: "R1", layer: "F.Cu" })[0];
+        #{
+            array: [1, 2.5, "a\"b", (), true, [#{ x: 1 }]].to_json(),
+            map: #{ b: [1, 2], a: #{ c: () } }.to_json(),
+            again: parse_json([1, #{ x: 2 }].to_json())[1].x,
+            pads: parse_json([pad].to_json())[0].layer,
+            inside: parse_json(#{ pad: pad }.to_json()).pad.layer,
+            empty: [[].to_json(), #{}.to_json()],
+        }
+        "#,
+    ));
+    let value = data(&items[0]);
+    assert_eq!(value["array"], r#"[1,2.5,"a\"b",null,true,[{"x":1}]]"#);
+    assert_eq!(value["map"], r#"{"a":{"c":null},"b":[1,2]}"#);
+    assert_eq!(value["again"], 2);
+    assert_eq!(value["pads"], "F.Cu");
+    assert_eq!(value["inside"], "F.Cu");
+    assert_eq!(value["empty"], json!(["[]", "{}"]));
+}
+
+#[test]
 fn printed_lines_come_first_and_emitted_files_get_unique_names() {
     let dir = board();
     let outcome = script(

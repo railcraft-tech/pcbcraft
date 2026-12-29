@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
 use pcbcraft_domain::circuit::Unit;
-use pcbcraft_domain::field::openems::{decibels, line_between, magnitude, Phasor, Waves};
-use pcbcraft_domain::field::{Flow, Scene, WaveOptions};
+use pcbcraft_domain::field::openems::{decibels, line_between, magnitude, Phasor, Signal, Waves};
+use pcbcraft_domain::field::{Flow, Part, Scene, WaveOptions, Wires};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -26,6 +26,10 @@ const MOST_CELLS: usize = 20_000_000;
 pub struct FieldsArgs {
     from: String,
     to: String,
+    /// Only the part between two places, in millimetres along the line from
+    /// `from`.
+    #[serde(default)]
+    along: Option<[f64; 2]>,
     /// Up to which frequency.
     #[serde(default)]
     hertz: Option<Amount>,
@@ -57,6 +61,8 @@ pub struct FieldsWork {
     is_solid: bool,
     is_coarse: bool,
     ends: [String; 2],
+    /// Where the line is cut, and how long all of it is.
+    part: Option<([f64; 2], f64)>,
 }
 
 impl FieldsWork {
@@ -90,17 +96,28 @@ impl FieldsWork {
             40_000,
         )
         .map_err(|err| because_of_zones(err, &gaps))?;
-        let scene = Scene::new(plate.board, &stack, net, [&from, &to], options);
+        let part = args.along.map(|along| {
+            let part = Wires::new(plate.board, &stack, net).part(&from, &to, along);
+            part.with_context(|| {
+                format!("the tracks of {net} do not say the way from {} to {}, so there is no part of it: leave along out", from.name, to.name)
+            })
+        });
+        let part: Option<Part> = part.transpose()?.transpose()?;
+        let (board, from, to) = match &part {
+            Some(own) => (&own.board, &own.ends[0], &own.ends[1]),
+            None => (plate.board, &from, &to),
+        };
+        let scene = Scene::new(board, &stack, net, [from, to], options);
         let mut scene = scene.map_err(|err| because_of_zones(err, &gaps))?;
         // Half of the time is for whatever else the script does.
         let is_coarse = seconds(&scene.waves) > left.as_secs_f64() / 2.0;
         if is_coarse {
             options.cells_across = CELLS_ACROSS[1];
-            scene = Scene::new(plate.board, &stack, net, [&from, &to], options)?;
+            scene = Scene::new(board, &stack, net, [from, to], options)?;
         }
         ensure!(
             scene.is_whole,
-            "the grid is too coarse for {net}: it cuts its copper, or joins it with a plane. Give the script more time, or take two pads that are closer together"
+            "the grid is too coarse for {net}: it cuts its copper, or joins it with a plane. Give the script more time, or take a part of the line with along"
         );
         Ok(Self {
             net: net.into(),
@@ -109,7 +126,8 @@ impl FieldsWork {
             points,
             is_solid: args.solid,
             is_coarse,
-            ends: [args.from.clone(), args.to.clone()],
+            ends: [from.name.clone(), to.name.clone()],
+            part: part.as_ref().map(|own| (own.along, own.whole)),
         })
     }
 
@@ -119,12 +137,21 @@ impl FieldsWork {
 
     /// What it would take, for whoever does not want to wait for it.
     pub fn plan(&self) -> Value {
-        json!({
+        let mut own = json!({
             "cells": self.scene.waves.cells(),
             "steps": short(self.scene.waves.steps()),
             "aboutSeconds": short(seconds(&self.scene.waves)),
             "leftOut": self.left_out(true),
-        })
+        });
+        self.add_part(&mut own);
+        own
+    }
+
+    fn add_part(&self, answer: &mut Value) {
+        if let Some((along, whole)) = self.part {
+            answer["along"] = json!(along.map(short));
+            answer["wholeMm"] = json!(short(whole));
+        }
     }
 
     fn check(&self, left: Duration) -> Result<()> {
@@ -132,7 +159,7 @@ impl FieldsWork {
         let left = left.as_secs_f64();
         if cells > MOST_CELLS || seconds > left {
             bail!(
-                "this takes a grid of {cells} cells and about {seconds:.0} s, and there are {left:.0} s left. Give the script more time, or take two pads that are closer together. Tracks at an angle take small cells everywhere, and a hertz below 2.5 GHz takes longer, because its pulse does"
+                "this takes a grid of {cells} cells and about {seconds:.0} s, and there are {left:.0} s left. Give the script more time, or take a part of the line with along. Tracks at an angle take small cells everywhere, and a hertz below 2.5 GHz takes longer, because its pulse does"
             );
         }
         Ok(())
@@ -160,7 +187,7 @@ impl FieldsWork {
             .min_by(|a, b| magnitude(a.2).total_cmp(&magnitude(b.2)));
         let worst = worst.expect("there is a point");
         // At a low frequency the way is short for a wave.
-        let low = waves.hertz / 40.0;
+        let low = waves.low_hertz();
         let early = waves.scattering(&run.signals, low);
         let line = line_between(early[0], early[1], waves.ohms, low);
         let planes =
@@ -189,6 +216,7 @@ impl FieldsWork {
         if self.is_solid {
             own["solid"] = json!(true);
         }
+        self.add_part(&mut own);
         own
     }
 
@@ -202,6 +230,12 @@ impl FieldsWork {
             "all parts: {} is open at every pad but the two ends, which have resistors of {} ohms",
             self.net, self.scene.waves.ohms
         ));
+        if let Some((along, whole)) = self.part {
+            own.push(format!(
+                "the rest of the line: only {} to {} mm of its {} mm are here, and where it is cut a resistor of {} ohms stands for what goes on there",
+                short(along[0]), short(along[1]), short(whole), self.scene.waves.ohms
+            ));
+        }
         for (end, away) in self.ends.iter().zip(self.scene.away) {
             if away > 0.0 {
                 own.push(format!(
@@ -238,13 +272,50 @@ fn seconds(waves: &Waves) -> f64 {
     waves.cells() as f64 * waves.steps() / SPEED
 }
 
-/// How much of a signal arrives, and how much comes back.
+/// When to say how far a run is: soon, and then less and less often.
+struct Progress<'a> {
+    waves: &'a Waves,
+    next: f64,
+}
+
+impl Progress<'_> {
+    /// What to say after so many seconds, if it is time.
+    fn after(&mut self, spent: f64, signals: &[[Signal; 2]]) -> Option<String> {
+        const LONGEST_PAUSE: f64 = 60.0;
+        if spent < self.next {
+            return None;
+        }
+        let reached = signals[0][0].times.last().copied()?;
+        self.next = spent + spent.min(LONGEST_PAUSE);
+        let usual = self.waves.steps() * self.waves.step_seconds();
+        let most = usual * Waves::PATIENCE;
+        let more = |until: f64| short((until / reached - 1.0).max(0.0) * spent).round();
+        let nanoseconds = |own: f64| short(own * 1e9);
+        let start = format!("openEMS: {} ns", nanoseconds(reached));
+        Some(match reached < usual * 0.95 {
+            true => format!(
+                "{start} of about {} ns after {spent:.0} s, so about {} s more",
+                nanoseconds(usual),
+                more(usual)
+            ),
+            false => format!(
+                "{start} after {spent:.0} s. The board still rings, and the run ends when that changes nothing more, or at {} ns in about {} s",
+                nanoseconds(most),
+                more(most)
+            ),
+        })
+    }
+}
+
+/// How much of a signal arrives, and how much comes back. `say` gets how far the
+/// solver is.
 pub fn fields(
     solver: &dyn WaveSolver,
     plate: Plate,
     net: &str,
     args: &FieldsArgs,
     left: Left,
+    say: &dyn Fn(&str),
 ) -> Result<Value> {
     let work = FieldsWork::new(plate, net, args, left())?;
     if !args.run {
@@ -253,6 +324,54 @@ pub fn fields(
         return Ok(own);
     }
     work.check(left())?;
-    let run = solver.run(&work.scene.waves, left())?;
+    let waves = &work.scene.waves;
+    let mut progress = Progress { waves, next: 5.0 };
+    let start = left();
+    let run = solver.run(waves, start, &mut |signals| {
+        let spent = start.saturating_sub(left()).as_secs_f64();
+        if let Some(text) = progress.after(spent, signals) {
+            say(&text);
+        }
+        waves.has_settled(signals)
+    })?;
     Ok(work.answer(plate, &run))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_comes_less_and_less_often_and_says_how_long_it_takes() {
+        let waves = Waves {
+            lines: [0, 1, 2].map(|_| vec![0.0, 0.1, 0.2]),
+            hertz: 5e9,
+            travel_seconds: 1e-10,
+            ..Waves::default()
+        };
+        // A pulse of 1.146 ns and three times to and fro.
+        let signals = |until: f64| {
+            let own = Signal {
+                times: vec![0.0, until],
+                values: vec![0.0, 0.0],
+            };
+            [[own.clone(), own]]
+        };
+        let mut progress = Progress {
+            waves: &waves,
+            next: 5.0,
+        };
+        assert_eq!(progress.after(4.0, &signals(1e-10)), None);
+        assert_eq!(
+            progress.after(5.0, &signals(5e-10)).unwrap(),
+            "openEMS: 0.5 ns of about 1.746 ns after 5 s, so about 12 s more"
+        );
+        assert_eq!(progress.after(9.0, &signals(9e-10)), None);
+        let late = progress.after(20.0, &signals(2e-9)).unwrap();
+        assert!(late.starts_with("openEMS: 2 ns after 20 s. The board still rings"));
+        assert!(late.ends_with("or at 10.48 ns in about 85 s"), "{late}");
+        assert_eq!(progress.after(39.0, &signals(4e-9)), None);
+        assert!(progress.after(100.0, &signals(9e-9)).is_some());
+        assert_eq!(progress.after(159.0, &signals(9.5e-9)), None);
+    }
 }

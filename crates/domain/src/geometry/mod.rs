@@ -800,6 +800,39 @@ pub fn middle_line(outline: &Outline) -> Option<(Point, Point)> {
     }
 }
 
+/// The middle line of a track, straight or an arc, as points from end to end. An
+/// arc stays within 0.01 mm of the lines between them.
+pub fn centre_line(outline: &Outline) -> Option<Vec<Point>> {
+    const FLAT_MM: f64 = 0.01;
+    if let Some((from, to)) = middle_line(outline) {
+        return Some(vec![from, to]);
+    }
+    let Outline::Path(path) = outline else {
+        return None;
+    };
+    // One side, an end, the other side backwards, and the other end.
+    let [Curve::Arc { to: a, mid: one }, Curve::Arc { to: b, .. }, Curve::Arc { to: c, mid: other }, Curve::Arc { .. }] =
+        path.segments[..]
+    else {
+        return None;
+    };
+    let middle = |a: Point, b: Point| scale(add(a, b), 0.5);
+    let (from, over, to) = (middle(path.start, c), middle(one, other), middle(a, b));
+    let (center, radius) = circle_through(from, over, to)?;
+    let sweep = signed_sweep(from, over, to, center);
+    let step = 2.0 * (1.0 - FLAT_MM / radius.max(2.0 * FLAT_MM)).acos();
+    let count = (sweep.abs() / step).ceil().clamp(2.0, 256.0) as usize;
+    let start = angle_of(sub(from, center));
+    let at = |index: usize| {
+        let angle = start + sweep * index as f64 / count as f64;
+        Point::new(
+            center.x + radius * angle.cos(),
+            center.y + radius * angle.sin(),
+        )
+    };
+    Some((0..=count).map(at).collect())
+}
+
 /// The middle line and the radius of an outline that [`stadium`] made.
 pub fn stadium_axis(path: &PathOutline) -> Option<(Point, Point, f64)> {
     let [Curve::Line { to: a }, Curve::Arc { to: b, mid: tip }, Curve::Line { to: c }, Curve::Arc { to: d, mid: tail }] =

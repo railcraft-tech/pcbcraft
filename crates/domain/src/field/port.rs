@@ -63,6 +63,10 @@ impl Port {
             net,
             side,
         };
+        if end.at.is_some() {
+            let found = walk.from(end);
+            return found.ok_or_else(|| WaveError::NoPlane(end.name.clone()));
+        }
         let on_pads = end.shapes.iter().filter_map(|index| {
             let shape = &board.shapes[*index];
             Some((stack.layer(&shape.layer)?, outline_window(&shape.occupied)))
@@ -81,7 +85,7 @@ impl Port {
             }
         }
         let found = found.map(|(_, own)| own);
-        let found = found.or_else(|| walk.from(&end.shapes));
+        let found = found.or_else(|| walk.from(end));
         found.ok_or_else(|| WaveError::NoPlane(end.name.clone()))
     }
 }
@@ -154,7 +158,8 @@ impl Walk<'_> {
     }
 
     /// The nearest place on a track, along the copper of the net.
-    fn from(&self, pads: &[usize]) -> Option<Port> {
+    fn from(&self, end: &Terminal) -> Option<Port> {
+        let pads = &end.shapes;
         let start = outline_window(&self.board.shapes[pads[0]].occupied);
         let near = start.grown(REACH_MM);
         let own = self.board.shapes.iter().enumerate();
@@ -174,7 +179,9 @@ impl Walk<'_> {
             .iter()
             .map(|shape| Stop {
                 shape: *shape,
-                at: outline_window(&self.board.shapes[*shape].occupied).center(),
+                at: end.at.unwrap_or_else(|| {
+                    outline_window(&self.board.shapes[*shape].occupied).center()
+                }),
                 far: 0.0,
             })
             .collect();
@@ -311,6 +318,7 @@ mod tests {
             name: "J1.1".into(),
             shapes: vec![0, 1],
             amps: 0.0,
+            at: None,
         };
         Port::new(&board, &stack, "A", &end, 0.2)
     }

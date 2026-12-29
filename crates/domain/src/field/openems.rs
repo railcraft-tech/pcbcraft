@@ -14,6 +14,9 @@ const VACUUM: f64 = 8.854_187_812_8e-12;
 /// What FR4 turns into heat.
 pub const LOSS_TANGENT: f64 = 0.02;
 
+/// A change of S11 and S21 that nobody needs: 0.04 dB of a signal that arrives.
+const SETTLED: f64 = 0.005;
+
 /// Cells at each side that take up the waves that leave. Above and below, a
 /// simpler edge will do. At the sides it would keep the charge of the planes.
 pub const ABSORBING: usize = 8;
@@ -81,8 +84,64 @@ impl Waves {
     /// How many steps it takes about: the pulse, and a few times to and fro. A
     /// scene that rings, as with a slot in a plane, takes some times as many.
     pub fn steps(&self) -> f64 {
-        let pulse = 18.0 / (PI * self.hertz);
-        (pulse + 6.0 * self.travel_seconds) / self.step_seconds()
+        (self.pulse_seconds() + 6.0 * self.travel_seconds) / self.step_seconds()
+    }
+
+    fn pulse_seconds(&self) -> f64 {
+        18.0 / (PI * self.hertz)
+    }
+
+    /// How many of [`Waves::steps`] openEMS makes at most.
+    pub const PATIENCE: f64 = 6.0;
+
+    /// Whether what is still to come changes no answer. openEMS itself waits
+    /// until the energy is gone, and with it a charge on the planes that no port
+    /// sees, which can take five times as long. Here the answer with all of the
+    /// signals is compared with the ones without their last part, their last two,
+    /// and their last three. A part is long enough for a wave to go to the other
+    /// end and back. What is left of the ringing follows from how fast it fades.
+    pub fn has_settled(&self, signals: &[[Signal; 2]]) -> bool {
+        let part = (2.0 * self.travel_seconds).max(self.pulse_seconds() / 4.0);
+        let ends = signals
+            .iter()
+            .flatten()
+            .map(|own| own.times.last().copied());
+        let end = ends
+            .map(|own| own.unwrap_or(0.0))
+            .fold(f64::INFINITY, f64::min);
+        if !end.is_finite() || end < self.pulse_seconds() + 2.0 * part {
+            return false;
+        }
+        let own = [3.0, 2.0, 1.0, 0.0].map(|parts| {
+            let until = |own: &Signal| own.faded(end - parts * part, part / 2.0);
+            let own = signals.iter().map(|both| both.each_ref().map(until));
+            self.answers(&own.collect::<Vec<_>>())
+        });
+        let [first, second, third] = [0, 1, 2].map(|at| apart(&own[at], &own[at + 1]));
+        // A cut where the ringing goes through 0 changes little by chance, so
+        // one small change is not enough. Nothing in the insulation rings longer
+        // than its loss allows. What fades more slowly is noise.
+        let slowest = (-part * PI * self.hertz * LOSS_TANGENT / 2.0).exp();
+        let faded = |now: f64, before: f64| now / before.max(1e-12);
+        let fades = faded(third, second).max(faded(second, first)).min(slowest);
+        let left = (fades / (1.0 - fades)).max(1.0);
+        second.max(third) * left < SETTLED
+    }
+
+    /// S11 and S21 over the band, and at the low frequency that the delay is
+    /// taken at. A small error there is a large one of the delay.
+    fn answers(&self, signals: &[[Signal; 2]]) -> Vec<Phasor> {
+        const POINTS: u32 = 20;
+        let band = (1..=POINTS).map(|point| self.hertz * f64::from(point) / f64::from(POINTS));
+        let mut own: Vec<Phasor> = band.flat_map(|at| self.scattering(signals, at)).collect();
+        let low = self.scattering(signals, self.low_hertz()).into_iter();
+        own.extend(low.map(|(a, b)| (a * 10.0, b * 10.0)));
+        own
+    }
+
+    /// Where the way between the ports is short for a wave.
+    pub fn low_hertz(&self) -> f64 {
+        self.hertz / 40.0
     }
 
     /// The names of the files with the voltage and the current of a port.
@@ -96,7 +155,7 @@ impl Waves {
         // Resonances take longer than a pulse, but not forever. openEMS looks at
         // the energy every few seconds, so at 1e-4 a busy computer stopped while
         // the signals still changed the result. At 1e-5 all runs agree.
-        let most = (self.steps() * 6.0).ceil();
+        let most = (self.steps() * Self::PATIENCE).ceil();
         let mut add = |text: String| own.push_str(&text);
         add(format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<openEMS>\n<FDTD NumberOfTimesteps=\"{most}\" endCriteria=\"1e-5\" f_max=\"{}\">\n<Excitation Type=\"0\" f0=\"{half}\" fc=\"{half}\"/>\n<BoundaryCond xmin=\"PML_{ABSORBING}\" xmax=\"PML_{ABSORBING}\" ymin=\"PML_{ABSORBING}\" ymax=\"PML_{ABSORBING}\" zmin=\"2\" zmax=\"2\"/>\n</FDTD>\n<ContinuousStructure CoordSystem=\"0\">\n<RectilinearGrid DeltaUnit=\"0.001\" CoordSystem=\"0\">\n",
@@ -236,6 +295,22 @@ pub fn line_between(back: Phasor, through: Phasor, ohms: f64, hertz: f64) -> Opt
     })
 }
 
+/// The largest difference between two answers.
+fn apart(a: &[Phasor], b: &[Phasor]) -> f64 {
+    let each = a
+        .iter()
+        .zip(b)
+        .map(|(a, b)| magnitude((a.0 - b.0, a.1 - b.1)));
+    // Not a number is no answer yet.
+    each.fold(0.0, |most: f64, own| {
+        if own.is_nan() {
+            f64::INFINITY
+        } else {
+            most.max(own)
+        }
+    })
+}
+
 fn ends(lines: &[f64]) -> (f64, f64) {
     (lines[0], lines[lines.len() - 1])
 }
@@ -305,6 +380,24 @@ impl Signal {
             return Err(SignalError("it is empty".into()));
         }
         Ok(own)
+    }
+
+    /// What was measured up to a time, going down to 0 before it. A charge that
+    /// stays would otherwise end in a step, which looks like ringing.
+    fn faded(&self, end: f64, seconds: f64) -> Self {
+        let count = self.times.partition_point(|own| *own <= end);
+        let fade = |time: f64| {
+            let share = ((time - end) / seconds + 1.0).max(0.0);
+            0.5 + 0.5 * (PI * share).cos()
+        };
+        let both = self.times.iter().zip(&self.values);
+        Self {
+            times: self.times[..count].to_vec(),
+            values: both
+                .take(count)
+                .map(|(time, own)| own * fade(*time))
+                .collect(),
+        }
     }
 
     /// Its part at one frequency.
@@ -404,6 +497,55 @@ mod tests {
         // A tenth of a nanosecond is 36 degrees at 1 GHz.
         let degrees = back[1].1.atan2(back[1].0).to_degrees();
         assert!((degrees + 36.0).abs() < 0.01, "{degrees}");
+    }
+
+    /// A pulse of 1.1 ns that arrives with half of its height. What rings at 2.3
+    /// GHz after it fades to a third in `fades` seconds, and a small voltage
+    /// stays.
+    fn ringing(size: f64, fades: f64, until: f64) -> Vec<[Signal; 2]> {
+        let count = (until / 2.5e-11) as u32;
+        let times: Vec<f64> = (0..count).map(|step| f64::from(step) * 2.5e-11).collect();
+        let signal = |delay: f64, height: f64, rings: f64, stays: f64| Signal {
+            values: times
+                .iter()
+                .map(|time| {
+                    let own = (time - 0.55e-9 - delay) / 1e-10;
+                    let after = (time - 0.55e-9 - delay).max(0.0);
+                    let turn = (2.0 * PI * 2.3e9 * after).sin();
+                    height * (-own * own).exp() + rings * turn * (-after / fades).exp() + stays
+                })
+                .collect(),
+            times: times.clone(),
+        };
+        vec![
+            [signal(0.0, 1.0, 0.0, 1e-6), signal(0.0, 0.02, 0.0, 2e-8)],
+            [
+                signal(1e-11, 0.5, size, 1e-6),
+                signal(1e-11, -0.01, -size / 50.0, 2e-8),
+            ],
+        ]
+    }
+
+    #[test]
+    fn an_answer_has_settled_when_no_ringing_is_left_that_changes_it() {
+        let own = waves();
+        let settled = |size: f64, fades: f64| {
+            let mut times = (1..160).map(|step| f64::from(step) * 0.25e-9);
+            times.find(|until| own.has_settled(&ringing(size, fades, *until)))
+        };
+        // Without ringing right after the pulse and two parts more.
+        let clean = settled(0.0, 1e-9).unwrap();
+        assert!((1.6e-9..2.2e-9).contains(&clean), "{clean}");
+        // With it only when it is gone, however slowly it fades.
+        for fades in [0.5e-9, 1e-9, 3e-9] {
+            let end = settled(0.1, fades).unwrap();
+            assert!(end > clean, "{fades}: {end}");
+            let answer = |until| own.answers(&ringing(0.1, fades, until));
+            let error = apart(&answer(end), &answer(80e-9));
+            assert!(error < 2.0 * SETTLED, "{fades}: {error} at {end}");
+        }
+        assert!(!own.has_settled(&ringing(0.0, 1e-9, 0.5e-9)));
+        assert!(!own.has_settled(&[[Signal::default(), Signal::default()]]));
     }
 
     /// S11 and S21 of an even line between two resistors of 50 ohms. `leak` is

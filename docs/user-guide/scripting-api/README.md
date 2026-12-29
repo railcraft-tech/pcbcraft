@@ -49,6 +49,7 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 
 - [`read_text`, `read_blob`, `write_text`](files.md): files relative to the project directory.
 - [`parse_csv`, `to_csv`](data.md): CSV text to rows of maps and back.
+- [`to_json`](data.md#to_json): an array or a map as JSON text.
 - [`bounds`, `centre`](geometry.md): the window and centre of an Outline.
 - [`parse_value`](electrical.md): a value such as `4k7`, `100nF`, or `5ms` in SI units.
 

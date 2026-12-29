@@ -11,7 +11,7 @@ Scripts are [Rhai](https://rhai.rs/book/). The engine starts empty (`Engine::new
 | `BasicMathPackage` | `sqrt`, `sin`, `abs`, `round`, `parse_int`, `parse_float`, and the rest of the math functions |
 | `BasicArrayPackage` | array methods: `map`, `filter`, `reduce`, `sort`, `len`, `push`, and the rest |
 | `BasicBlobPackage` | `Blob`, a byte array |
-| `BasicMapPackage` | map methods: `keys`, `values`, `contains`, `to_json`, and the rest |
+| `BasicMapPackage` | map methods: `keys`, `values`, `contains`, and the rest |
 | `MoreStringPackage` | string methods: `split`, `trim`, `contains`, `replace`, `sub_string`, and the rest |
 
 `BasicTimePackage` is off, so a script cannot read the time of day. [`elapsed()`](run.md#elapsed) and [`time_left()`](run.md#time_left) say how long the run has taken and what is left of its limit. `BitFieldPackage` is off too.
@@ -58,7 +58,7 @@ None of them can be the name of a variable or a function either. The same goes f
 
 ## JSON
 
-`parse_json(text)` turns JSON into a map. `map.to_json()` turns a map back into JSON. Both are Rhai's own.
+`parse_json(text)` turns JSON into a map or an array. [`to_json`](data.md#to_json) turns an array or a map back into JSON.
 
 ## What is turned off
 

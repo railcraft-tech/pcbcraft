@@ -166,6 +166,7 @@ impl Plate<'_> {
             name: name.into(),
             shapes,
             amps,
+            at: None,
         })
     }
 

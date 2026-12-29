@@ -2,7 +2,17 @@
 
 [Scripting API](README.md)
 
-JSON is Rhai's own: `parse_json(text)` and `map.to_json()`. See [language.md](language.md#json).
+`parse_json(text)` reads JSON. It is Rhai's own, see [language.md](language.md#json).
+
+## to_json
+
+`to_json(value)`, or `value.to_json()`, writes an array or a map as JSON text. What is inside can be of any depth: a [`Shape`](Shape.md) becomes its map, a [`Draft`](Draft.md) the list of its changes, and `()` becomes `null`.
+
+```rhai
+let pads = board().shapes(#{ source: "pad", net: "SIG" });
+write_text("pads.json", pads.to_json());
+print(#{ net: "SIG", places: pads.map(|pad| pad.at) }.to_json());
+```
 
 ## parse_csv
 

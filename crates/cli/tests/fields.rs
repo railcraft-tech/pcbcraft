@@ -198,6 +198,41 @@ fn elmer_heats_a_track_by_its_own_resistance() {
     );
 }
 
+/// On a board with such a branch the iterations of Elmer did not converge.
+#[test]
+#[ignore = "needs elmer"]
+fn elmer_and_the_estimate_agree_on_a_net_with_a_long_branch() {
+    let body = [
+        pad("J1", (1.0, 2.0), (1.0, 1.0), "A"),
+        pad("J2", (20.0, 2.0), (1.0, 1.0), "A"),
+        pad("R1", (70.0, 18.0), (0.6, 0.6), "A"),
+        track("A", (1.0, 2.0), (20.0, 2.0), 1.0),
+        track("A", (10.0, 2.0), (10.0, 18.0), 0.2),
+        track("A", (10.0, 18.0), (70.0, 18.0), 0.2),
+    ];
+    let own = Board::new(
+        "branch",
+        (72.0, 20.0),
+        &[0.035, 0.035],
+        &[(1.53, 4.5)],
+        &body.concat(),
+    );
+    let answer = own.script(
+        r#"let b = board();
+           let ask = #{ from: "J1", to: #{ J2: 2, R1: 0.01 }, heat: false };
+           let field = b.current("A", ask);
+           ask.estimate = true;
+           [field, b.current("A", ask)]"#,
+    );
+    let (field, estimate) = (&answer[0], &answer[1]);
+    assert_eq!(field.get("estimate"), None, "{field}");
+    assert_eq!(estimate["estimate"], true);
+    for (sink, share) in [(0, 0.05), (1, 0.03)] {
+        let volts = |own: &Value| own["drops"][sink]["millivolts"].as_f64().unwrap();
+        near(&estimate["drops"][sink]["millivolts"], volts(field), share);
+    }
+}
+
 #[test]
 #[ignore = "needs elmer"]
 fn elmer_spreads_heat_better_with_a_plane() {
@@ -244,6 +279,23 @@ fn openems_sees_a_slot_under_a_line() {
     // 10 mm with some 6.2 ps each.
     near(&solid["delayPs"], 61.6, 0.04);
     assert_eq!(solid["solid"], true);
+}
+
+#[test]
+#[ignore = "needs openems"]
+fn openems_takes_a_part_of_a_line() {
+    let own = Board::with_lines("part", &plane("In1.Cu", (0.3, 0.3), (19.7, 19.7)));
+    let answer = own
+        .script(r#"board().fields("A", #{ from: "J1.1", to: "J2.1", along: [2, 8], points: 5 })"#);
+    assert_eq!(answer["along"], serde_json::json!([2.0, 8.0]));
+    near(&answer["wholeMm"], 10.0, 1e-3);
+    near(&answer["lengthMm"], 6.0, 1e-3);
+    assert_eq!(answer["to"], "8.00 mm from J1.1");
+    // 6 mm with some 6.2 ps each, and nothing that sends much back.
+    near(&answer["delayPs"], 37.0, 0.06);
+    near(&answer["lineOhms"], 50.0, 0.06);
+    let last = answer["points"][4]["s11Db"].as_f64().unwrap();
+    assert!(last < -15.0, "{answer}");
 }
 
 /// The input that a script gives runs as it is, too.

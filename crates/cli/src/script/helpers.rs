@@ -62,6 +62,11 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
         to_csv(&rows, Some(&columns))
     });
 
+    // Rhai has one for maps only, which writes the name of a type for each value
+    // that is no plain data.
+    registrar.function("to_json", |value: Map| json_of(&value.into()));
+    registrar.function("to_json", |value: Array| json_of(&value.into()));
+
     registrar.function("bounds", |outline: Map| -> Fallible<Map> {
         let window = outline_window(&outline_of(outline)?);
         let mut map = Map::new();
@@ -95,6 +100,10 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
             }
         }
     });
+}
+
+fn json_of(value: &Dynamic) -> Fallible<String> {
+    Ok(convert::to_json(value).map_err(fail)?.to_string())
 }
 
 fn outline_of(outline: Map) -> Fallible<pcbcraft_domain::geometry::Outline> {

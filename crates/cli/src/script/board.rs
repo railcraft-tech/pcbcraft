@@ -355,6 +355,11 @@ impl Board {
         &self.0.session.scratch
     }
 
+    /// How far a long calculation is.
+    pub(super) fn progress(&self, text: &str) {
+        self.0.session.progress(text);
+    }
+
     pub(super) fn clock(&self) -> Clock {
         self.0.session.clock
     }

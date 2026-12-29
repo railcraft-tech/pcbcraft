@@ -657,6 +657,7 @@ mod tests {
             name: format!("U{shape}.1"),
             shapes: vec![shape],
             amps: 0.0,
+            at: None,
         })
     }
 
@@ -729,6 +730,32 @@ mod tests {
             err.to_string().contains("no plane under or over U0.1"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_part_of_a_line_has_a_port_where_it_is_cut() {
+        let (own, stack) = parts(0.5);
+        let [from, to] = ends();
+        let wires = super::super::Wires::new(&own, &stack, "A");
+        let part = wires.part(&from, &to, [0.0, 6.0]).unwrap().unwrap();
+        let options = WaveOptions {
+            hertz: 5e9,
+            ohms: 50.0,
+            is_solid: false,
+            cells_across: 2,
+        };
+        let [first, last] = &part.ends;
+        let less = Scene::new(&part.board, &stack, "A", [first, last], options).unwrap();
+        let all = scene(0.5, false);
+        assert!(less.is_whole && less.has_way_back && less.away == [0.0, 0.0]);
+        assert!((less.length_mm - 6.0).abs() < 1e-6, "{}", less.length_mm);
+        assert!(less.waves.cells() * 4 < all.waves.cells() * 3);
+        let x = less.waves.ports[1].block[0];
+        assert!(((x.0 + x.1) / 2.0 - 6.0).abs() < 0.15, "{x:?}");
+        // Nothing of the net goes on behind the port.
+        let top = less.waves.metal.iter().filter(|own| own[2] == (0.21, 0.21));
+        let most = top.map(|own| own[0].1).fold(0.0, f64::max);
+        assert!(most < 6.3, "{most}");
     }
 
     #[test]

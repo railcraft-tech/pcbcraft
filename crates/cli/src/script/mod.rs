@@ -265,6 +265,15 @@ impl Session {
         }
     }
 
+    /// How far a long calculation is, for a person who waits at a terminal. The
+    /// notes come only after the run, which is too late for it. An MCP client
+    /// gets one answer and no lines before it.
+    fn progress(&self, text: &str) {
+        if self.frontend == Frontend::Cli {
+            eprintln!("{text}");
+        }
+    }
+
     /// Text for stderr. A missing final newline is added.
     fn note(&self, text: &str) {
         if text.is_empty() {

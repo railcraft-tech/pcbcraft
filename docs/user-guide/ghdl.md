@@ -16,6 +16,17 @@ pcbcraft ghdl run --part U1=ls138 --part U2=ls245
 pcbcraft ghdl run models.vhd test.vhd --part U1=ls138 --part U2=ls245 --high +3V3
 ```
 
+Most ports of `board` are `inout`, because any pin on the net may drive it. VHDL takes only a signal for such a port, and refuses a constant such as `\/ADDR0\ => '1'` with `only 'in' ports may be associated with expression`. Make one signal for each level, **assign** it, and give it to as many ports as you like. With a start value alone nothing drives it, and the net has no level:
+
+```text
+architecture bench of test is
+  signal low, high: std_logic;
+begin
+  low <= '0';
+  high <= '1';
+  chips: entity work.board port map (\/ADDR0\ => high, \/ADDR1\ => low, \/ADDR2\ => low);
+```
+
 The skill `pcbcraft-ghdl` has models of common logic chips, a complete example, and what each answer usually means. [ai.md](ai.md) says how to install the skills.
 
 Without `--part` it runs any VHDL, which knows nothing of the schematic. `-` reads standard input, and `-e` takes the text itself:

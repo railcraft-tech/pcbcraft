@@ -24,6 +24,8 @@ Fill the zones, set the physical stackup in the board setup, and save the board 
 
 - No answer has parts in it. For the driver, the receiver, or a filter see [`Circuit`](scripting-api/Circuit.md).
 - `b.heat` and `b.current` give the end state, after some minutes.
+- `b.current` with `estimate: true` takes resistors in place of the field. It needs no program, answers at once, and is right within some per cent for tracks and vias. Through pours it is only a rough number. When Elmer fails, you get this estimate too, marked with `estimate: true`.
+- `b.fields` with `along: [0, 5]` takes only the first 5 mm of a long line, which can take seconds where the whole line takes half an hour.
 - None of them says whether a board passes an EMC test.
 
 ## The programs

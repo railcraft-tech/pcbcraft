@@ -441,6 +441,13 @@ pub static EXPOSED: &[Exposed] = &[
         members: Members::None,
     },
     Exposed {
+        name: "to_json",
+        kind: Kind::Function,
+        summary: "JSON text from an array or a map.",
+        page: page!("data.md"),
+        members: Members::None,
+    },
+    Exposed {
         name: "bounds",
         kind: Kind::Function,
         summary: "The bounding window of an Outline.",

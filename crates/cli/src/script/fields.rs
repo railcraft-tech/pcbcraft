@@ -4,9 +4,10 @@
 use std::time::Duration;
 
 use pcbcraft_application::field::{self, Plate};
-use pcbcraft_application::ports::BoardSource;
+use pcbcraft_application::ports::{BoardSource, FieldSolver};
 use pcbcraft_domain::geometry::BoardFacts;
 use pcbcraft_kicad::KiCad;
+use pcbcraft_simulators::Elmer;
 use rhai::{Array, Dynamic, Map};
 use serde_json::Value;
 
@@ -43,9 +44,14 @@ pub fn register(registrar: &mut Registrar) {
         "current",
         |board: &mut Board, net: &str, args: Map| {
             board.field("current", |plate, board, left| {
-                let args = board.read(args.into())?;
-                let elmer = programs::elmer(board.scratch())?;
-                field::current(&elmer, plate, net, &args, left)
+                let args: field::CurrentArgs = board.read(args.into())?;
+                // The estimate of a server without Elmer is still one.
+                let elmer = match args.is_estimate() {
+                    true => None,
+                    false => Some(elmer_or_hint(board)?),
+                };
+                let solver = elmer.as_ref().map(|own| own as &dyn FieldSolver);
+                field::current(solver, plate, net, &args, left)
             })
         },
     );
@@ -64,10 +70,24 @@ pub fn register(registrar: &mut Registrar) {
             board.field("fields", |plate, board, left| {
                 let args = board.read(args.into())?;
                 let openems = programs::openems(board.scratch())?;
-                field::fields(&openems, plate, net, &args, left)
+                field::fields(&openems, plate, net, &args, left, &|text| {
+                    board.progress(text)
+                })
             })
         },
     );
+}
+
+/// Elmer for `current`, which can also do without it when somebody says so. It
+/// does not by itself, because an estimate is not what was asked for.
+fn elmer_or_hint(board: &Board) -> anyhow::Result<Elmer> {
+    const HINT: &str = "With `estimate: true` the drop is estimated without it";
+    let elmer = programs::elmer(board.scratch()).map_err(|err| anyhow::anyhow!("{err}. {HINT}"))?;
+    anyhow::ensure!(
+        elmer.is_installed(),
+        "Elmer is not installed: install it, or set the variable ELMERSOLVER to the program ElmerSolver. {HINT}"
+    );
+    Ok(elmer)
 }
 
 impl Board {

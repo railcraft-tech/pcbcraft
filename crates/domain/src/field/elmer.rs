@@ -72,13 +72,16 @@ pub fn input(question: &Diffusion) -> Input {
             ("mesh.nodes", places),
             ("mesh.elements", elements),
             ("mesh.boundary", boundary),
-            (CASE, case(question)),
+            (CASE, case(question, nodes.len())),
         ],
     }
 }
 
-fn case(question: &Diffusion) -> String {
-    let mut own = String::from(CASE_HEAD);
+fn case(question: &Diffusion, nodes: usize) -> String {
+    let mut own = match is_thin(question, nodes) {
+        true => CASE_HEAD.replace(ITERATIVE, DIRECT),
+        false => CASE_HEAD.into(),
+    };
     // Bodies that no brick has are an error for Elmer.
     let mut used = vec![false; question.bodies.len()];
     for body in &question.bricks.body {
@@ -133,6 +136,21 @@ fn case(question: &Diffusion) -> String {
     }
     own
 }
+
+/// Whether most of the bricks have nothing over and under them, as in the copper
+/// of one net: then they share few of their corners. Large pads that go through
+/// the board do not change that. A cross-section, one brick deep, is not meant.
+fn is_thin(question: &Diffusion, nodes: usize) -> bool {
+    let bricks = &question.bricks;
+    !bricks.counts().contains(&1) && nodes * 2 > bricks.filled().count() * 3
+}
+
+const ITERATIVE: &str = " Linear System Solver = Iterative\n";
+/// Copper that is long and thin takes the iterative solver some steps for each
+/// brick along it, and a net with a branch of 60 mm did not come to an end. This
+/// one always does, and is the faster one there. For a thick body it is the
+/// slower one by far.
+const DIRECT: &str = " Linear System Solver = Direct\n Linear System Direct Method = Umfpack\n";
 
 const CASE_HEAD: &str = r#"Header
  Mesh DB "." "."
@@ -254,6 +272,30 @@ mod tests {
             "{case}"
         );
         assert!(!case.contains(" Temperature = 1e0"), "{case}");
+    }
+
+    #[test]
+    fn thin_copper_gets_the_direct_solver_and_a_thick_board_does_not() {
+        let lines = |count: usize| (0..=count).map(|own| own as f64).collect::<Vec<_>>();
+        // A sheet with a block of 9 by 9 that goes up through all levels.
+        let solver = |[x, y, levels]: [usize; 3], is_full: bool| {
+            let mut own = question();
+            own.bricks = Bricks::new(lines(x), lines(y), lines(levels));
+            for brick in 0..own.bricks.body.len() {
+                let [column, row, level] = own.bricks.place(brick);
+                let is_block = column < 9 && row < 9;
+                own.bricks.body[brick] = u16::from(is_full || level == 0 || is_block);
+            }
+            let case = input(&own).files.pop().unwrap().1;
+            let own = case
+                .lines()
+                .find(|line| line.contains("Linear System Solver"));
+            own.unwrap().rsplit(' ').next().unwrap().to_string()
+        };
+        assert_eq!(solver([30, 30, 7], false), "Direct");
+        assert_eq!(solver([30, 30, 7], true), "Iterative");
+        // A cross-section.
+        assert_eq!(solver([30, 1, 30], true), "Iterative");
     }
 
     #[test]

@@ -22,6 +22,8 @@ pub struct Terminal {
     pub shapes: Vec<usize>,
     /// What goes out here. The first terminal gives all of it.
     pub amps: f64,
+    /// Where a track is cut, when this is no pad but the end of the cut track.
+    pub at: Option<Point>,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -458,6 +460,7 @@ mod tests {
             name: format!("pad {shapes:?}"),
             shapes: shapes.to_vec(),
             amps,
+            at: None,
         }
     }
 

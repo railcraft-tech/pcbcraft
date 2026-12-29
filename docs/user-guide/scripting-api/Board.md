@@ -238,7 +238,7 @@ let line = b.impedance("RF", #{ sections: 12 });       // calculate up to 12 dif
 
 ### .current(net, args)
 
-What a direct current does to the copper of a net. Needs the program Elmer.
+What a direct current does to the copper of a net. Needs the program Elmer, except with `estimate: true`.
 
 ```rhai
 // needs: elmer
@@ -252,10 +252,21 @@ let own = b.current("+5V", #{ from: "J1", to: "U2.1", amps: "1.5A", heat: false 
 | `from`, `to` | A place, or an array of places. `to` can be a map from a place to its current |
 | `amps` | The whole current, shared evenly by all of `to`. Not when `to` is a map |
 | `heat` | `false` leaves out how warm the copper gets, which is faster |
+| `estimate` | `true` starts no program and answers at once: a network of resistors in place of the field. For tracks and vias it is right within some per cent. Through pours it can be wrong by half, because it does not see all necks and thermal spokes. It says nothing about heat |
 | `ambient` | Temperature of the air in °C, 25 by default |
 | `air` | What each side gives to the air, in W/(m²·K), 10 by default |
 
-The answer has `drops` with `millivolts` for each sink, `milliohms` when there is one sink, `watts`, `densest` (`ampsPerMm2` as the mean over about the width of the narrowest track, `at`, `layer`), `vias` (`count`, `mostAmps`, `at`), and with heat `riseK` and `hottest`.
+The answer has `drops` with `millivolts` for each sink, `milliohms` when there is one sink, `watts`, `densest` (`ampsPerMm2` as the mean over about the width of the narrowest track, `at`, `layer`), `vias` (`count`, `mostAmps`, `at`), and with heat `riseK` and `hottest`. Branches of the net that carry no current are left out before the calculation.
+
+When Elmer fails at the copper, the answer is the estimate. It then has `estimate: true`, and `leftOut` says what Elmer said, and which track to look at first. When Elmer fails only at the heat, the drops are exact, `riseK` is missing, and `leftOut` says why.
+
+```rhai
+let b = board();
+let net = b.shapes(#{ source: "track" })[0].net;
+let ends = b.pads(net).map(|p| `${p.ref}.${p.pad}`);
+let quick = b.current(net, #{ from: ends[0], to: ends[1], amps: 0.5, estimate: true });
+[quick.milliohms, quick.estimate]
+```
 
 ### .heat(parts, args)
 
@@ -282,6 +293,7 @@ let own = board().fields("RF", #{ from: "U1", to: "J2", points: 5 });
 | Argument | Meaning |
 |---|---|
 | `from`, `to` | A place each. The signal starts at `from` |
+| `along` | `[0, 5]` takes only the part of the line between these places, in millimetres along it from the middle of `from`. The whole line by default |
 | `hertz` | Up to which frequency, 5 GHz by default. A lower one takes longer |
 | `points` | How many frequencies, evenly spaced, 20 by default |
 | `ohms` | The resistance at both ends, 50 by default |
@@ -289,6 +301,10 @@ let own = board().fields("RF", #{ from: "U1", to: "J2", points: 5 });
 | `run` | `false` starts no program. The answer is `cells`, `steps`, `aboutSeconds`, `leftOut`, and `xml`, the input of openEMS |
 
 The answer has `points` (`hertz`, `s11Db`, `s21Db`), `worst`, `matchedToHertz`, `delayPs`, `lineOhms`, `lengthMm`, `planes`, and `cells`. `delayPs` and `lineOhms` are those of an even line that would do the same as all that is between the ends, so a gap in the plane raises both; they are `()` when nothing there behaves like a line. When there is less time left than it takes, it is an error at once.
+
+With `along` the line is cut across its track, and the port of a cut end is there, against the plane under it. A cut moves by up to 2 mm to a place where the track is the only way between the ends; the answer has the places in `along`, and the length of the whole line in `wholeMm`. Branches of the part stay on it, and all other nets are as they are. To look at the other end of the line, swap `from` and `to`.
+
+The run ends when nothing that still rings changes S11 or S21 by more than 0.005. On the command line, stderr says every now and then how far it is and about how long it still takes.
 
 ## Proposals
 

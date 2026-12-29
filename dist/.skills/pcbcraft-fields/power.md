@@ -36,6 +36,7 @@ let there = b.current("+3V3", ask);
 | `watts` | Lost in this copper |
 | `vias` | How many there are, and the current of the busiest |
 | `densest` | Where the current is closest together, in A/mm², as the mean over about the width of the narrowest track |
+| `estimate` | `true`: these are resistors and not the field, because you asked for it or because Elmer failed. `leftOut` says what it said and which track to look at. Say so when you pass the numbers on |
 | `riseK`, `hottest` | Warming above the air by this current alone, and where. The drop holds for the warm copper. Not with `heat: false` |
 
 | Option | |
@@ -44,6 +45,7 @@ let there = b.current("+3V3", ask);
 | `ambient` | Temperature of the air, 25 °C by default |
 | `air` | What each side gives to the air, 10 W/(m²·K) by default. See below |
 | `heat` | `false` for the drop alone, some times faster |
+| `estimate` | `true` for resistors in place of the field: at once, without Elmer, no heat. Within some per cent for tracks and vias. Through pours only a rough number, wrong by up to half. For a first look, or for many variants |
 
 **Judge it:**
 

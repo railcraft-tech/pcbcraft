@@ -77,6 +77,15 @@ impl Program {
 
     /// Runs it to its end. The text is all that it printed.
     pub fn run(&self, start: &Start) -> Result<(ExitStatus, String)> {
+        self.run_watched(start, &mut || ())
+    }
+
+    /// The same, and calls `look` many times a second while it runs.
+    pub fn run_watched(
+        &self,
+        start: &Start,
+        look: &mut dyn FnMut(),
+    ) -> Result<(ExitStatus, String)> {
         let log = File::create(start.log)
             .with_context(|| format!("cannot write the log of {}", self.name))?;
         let mut command = Command::new(&self.bin);
@@ -91,7 +100,7 @@ impl Program {
             };
             anyhow!("cannot run {}: {err}{hint}", self.bin.display())
         })?;
-        let status = self.wait(child, start)?;
+        let status = self.wait(child, start, look)?;
         let log = fs::read(start.log).unwrap_or_default();
         let log = String::from_utf8_lossy(&log).into_owned();
         if let Some(signal) = signal_of(status) {
@@ -105,7 +114,7 @@ impl Program {
         Ok((status, log))
     }
 
-    fn wait(&self, mut child: Child, start: &Start) -> Result<ExitStatus> {
+    fn wait(&self, mut child: Child, start: &Start, look: &mut dyn FnMut()) -> Result<ExitStatus> {
         let started = Instant::now();
         let mut pause = Duration::from_millis(1);
         loop {
@@ -116,6 +125,7 @@ impl Program {
                 stop(&mut child);
                 bail!("{} {reason}", self.name);
             }
+            look();
             std::thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_millis(20));
         }

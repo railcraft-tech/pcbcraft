@@ -137,7 +137,7 @@ The result is checked with `kicad-cli pcb drc --schematic-parity` on a copy. Wit
 | 9 | Rules and free places: P4, P6 | done |
 | 10 | Routing: P3, P5, P7 | |
 | 11 | Tests: P8, P10 to P14, A3, A4, A6 | done |
-| 12 | Fields and scripts: A1, A2, A5, P9 | |
+| 12 | Fields and scripts: A1, A2, A5, P9 | done |
 | 13 | Guide, skills, `ARCHITECTURE.md` | |
 
 ## Tests

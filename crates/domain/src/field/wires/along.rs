@@ -1,0 +1,329 @@
+//! A part of a line: the copper between two cuts across it.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+
+use thiserror::Error;
+
+use super::super::Terminal;
+use super::{BoardGeometry, Form, Point, Way, Wires, TOUCH_MM};
+
+/// How far a cut may move to a place where the line is only a track.
+const REACH_MM: f64 = 2.0;
+
+#[derive(Debug, Error, Clone, PartialEq)]
+pub enum AlongError {
+    #[error("along is [a, b] in millimetres from {0}, with a from 0 and b above it")]
+    NoPart(String),
+    #[error("along begins at {from} mm, and the line ends after {whole:.2} mm")]
+    Behind { from: f64, whole: f64 },
+    #[error("at {mm} mm from {name} the line cannot be cut: within {REACH_MM} mm there is no track that is the only way between its ends. Take another place")]
+    NoCut { mm: f64, name: String },
+}
+
+/// A board on which the net has only this part of a line, with all that hangs on
+/// it, and all other nets as they are.
+#[derive(Debug, Clone)]
+pub struct Part {
+    pub board: BoardGeometry,
+    pub ends: [Terminal; 2],
+    /// Where the cuts are, from the middle of the first pad. The ends of the line
+    /// are not cut.
+    pub along: [f64; 2],
+    /// The length of the line.
+    pub whole: f64,
+}
+
+/// A step on the way: the wire, whether against its direction, and how far from
+/// the start it begins.
+struct Step {
+    wire: usize,
+    is_back: bool,
+    start: f64,
+}
+
+/// A track that ends here.
+#[derive(Clone, Copy)]
+struct Cut {
+    wire: usize,
+    piece: usize,
+    /// Along the track.
+    mm: f64,
+    /// The part of the track after it stays, or else the one before it.
+    keeps_after: bool,
+    /// From the start of the line.
+    from_start: f64,
+}
+
+impl Wires<'_> {
+    /// The copper between two places on the way from one terminal to another.
+    /// `None` when no copper joins them.
+    pub fn part(
+        &self,
+        from: &Terminal,
+        to: &Terminal,
+        [a, b]: [f64; 2],
+    ) -> Option<Result<Part, AlongError>> {
+        let (steps, whole) = self.way(from, to)?;
+        Some(self.cut_out(from, to, [a, b], &steps, whole))
+    }
+
+    /// The shortest way from the middle of a pad to one of another terminal.
+    fn way(&self, from: &Terminal, to: &Terminal) -> Option<(Vec<Step>, f64)> {
+        let mut near: Vec<Vec<(usize, usize, f64)>> = vec![Vec::new(); self.nodes];
+        for (index, wire) in self.wires.iter().enumerate() {
+            let mm = length(&wire.way);
+            near[wire.ends[0]].push((wire.ends[1], index, mm));
+            near[wire.ends[1]].push((wire.ends[0], index, mm));
+        }
+        let goals: BTreeSet<usize> = self.pads(&to.shapes).iter().map(|own| own.0).collect();
+        let mut far = vec![f64::INFINITY; self.nodes];
+        let mut before = vec![usize::MAX; self.nodes];
+        // Micrometres, because a heap needs an order.
+        let mut open = BinaryHeap::new();
+        for (node, _) in self.pads(&from.shapes) {
+            far[node] = 0.0;
+            open.push(Reverse((0_u64, node)));
+        }
+        let mut end = None;
+        while let Some(Reverse((_, node))) = open.pop() {
+            if goals.contains(&node) {
+                end = Some(node);
+                break;
+            }
+            for (other, wire, mm) in &near[node] {
+                let next = far[node] + mm;
+                if next + 1e-6 < far[*other] {
+                    far[*other] = next;
+                    before[*other] = *wire;
+                    open.push(Reverse(((next * 1e6) as u64, *other)));
+                }
+            }
+        }
+        let end = end?;
+        let mut steps = Vec::new();
+        let mut node = end;
+        while before[node] != usize::MAX {
+            let wire = before[node];
+            let [first, second] = self.wires[wire].ends;
+            let is_back = node == first;
+            node = if is_back { second } else { first };
+            steps.push(Step {
+                wire,
+                is_back,
+                start: far[node],
+            });
+        }
+        steps.reverse();
+        Some((steps, far[end]))
+    }
+
+    fn cut_out(
+        &self,
+        from: &Terminal,
+        to: &Terminal,
+        [a, b]: [f64; 2],
+        steps: &[Step],
+        whole: f64,
+    ) -> Result<Part, AlongError> {
+        if !(a >= 0.0 && b > a && b.is_finite()) {
+            return Err(AlongError::NoPart(from.name.clone()));
+        }
+        if a >= whole {
+            return Err(AlongError::Behind { from: a, whole });
+        }
+        let no_cut = |mm: f64| AlongError::NoCut {
+            mm,
+            name: from.name.clone(),
+        };
+        let first = match a > 0.0 {
+            true => Some(self.cut(steps, a, true).ok_or_else(|| no_cut(a))?),
+            false => None,
+        };
+        let last = match b < whole {
+            true => Some(self.cut(steps, b, false).ok_or_else(|| no_cut(b))?),
+            false => None,
+        };
+        let along = [
+            first.map_or(0.0, |own| own.from_start),
+            last.map_or(whole, |own| own.from_start),
+        ];
+        if along[1] - along[0] < TOUCH_MM {
+            return Err(no_cut(a));
+        }
+        let cuts: Vec<Cut> = [first, last].into_iter().flatten().collect();
+        let start = match first {
+            Some(cut) => self.beside(&cut),
+            None => self.wires[steps[0].wire].ends[usize::from(steps[0].is_back)],
+        };
+        // Two cuts in one wire have no node between them.
+        let is_one = matches!((first, last), (Some(a), Some(b)) if a.wire == b.wire);
+        let kept = match is_one {
+            true => BTreeSet::new(),
+            false => self.reached(start, &cuts),
+        };
+        let (board, places) = self.with_only(&kept, &cuts);
+        let end = |cut: Option<Cut>, pads: &Terminal| match cut {
+            Some(cut) => Terminal {
+                name: format!("{:.2} mm from {}", cut.from_start, from.name),
+                shapes: vec![places[&self.pieces[cut.piece].index]],
+                amps: 0.0,
+                at: Some(self.place(&cut)),
+            },
+            None => Terminal {
+                shapes: pads
+                    .shapes
+                    .iter()
+                    .filter_map(|own| places.get(own).copied())
+                    .collect(),
+                ..pads.clone()
+            },
+        };
+        let ends = [end(first, from), end(last, to)];
+        Ok(Part {
+            board,
+            ends,
+            along,
+            whole,
+        })
+    }
+
+    /// The nearest place, from `mm` into the part that stays, where a cut takes
+    /// the line apart.
+    fn cut(&self, steps: &[Step], mm: f64, keeps_rest: bool) -> Option<Cut> {
+        let order: Vec<&Step> = match keeps_rest {
+            true => steps.iter().collect(),
+            false => steps.iter().rev().collect(),
+        };
+        for step in order {
+            let end = step.start + length(&self.wires[step.wire].way);
+            let Way::Track { piece, from, to } = self.wires[step.wire].way else {
+                continue;
+            };
+            let at = mm.clamp(step.start, end);
+            let is_behind = if keeps_rest {
+                end <= mm
+            } else {
+                step.start >= mm
+            };
+            if is_behind || end - step.start < TOUCH_MM {
+                continue;
+            }
+            if (at - mm).abs() > REACH_MM {
+                return None;
+            }
+            let along = at - step.start;
+            let cut = Cut {
+                wire: step.wire,
+                piece,
+                mm: if step.is_back {
+                    to - along
+                } else {
+                    from + along
+                },
+                keeps_after: keeps_rest != step.is_back,
+                from_start: at,
+            };
+            let own = self.beside(&cut);
+            let [a, b] = self.wires[cut.wire].ends;
+            let other = if own == a { b } else { a };
+            if !self.reached(own, &[cut]).contains(&other) {
+                return Some(cut);
+            }
+        }
+        None
+    }
+
+    fn place(&self, cut: &Cut) -> Point {
+        match &self.pieces[cut.piece].form {
+            Form::Track { line, .. } => line.at(cut.mm),
+            _ => unreachable!("only tracks are cut"),
+        }
+    }
+
+    /// The node of the cut wire on the side that stays.
+    fn beside(&self, cut: &Cut) -> usize {
+        self.wires[cut.wire].ends[usize::from(cut.keeps_after)]
+    }
+
+    /// All nodes that hang together with one, without the wires that are cut.
+    fn reached(&self, start: usize, cuts: &[Cut]) -> BTreeSet<usize> {
+        let mut near: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (index, wire) in self.wires.iter().enumerate() {
+            if cuts.iter().all(|cut| cut.wire != index) {
+                near.entry(wire.ends[0]).or_default().push(wire.ends[1]);
+                near.entry(wire.ends[1]).or_default().push(wire.ends[0]);
+            }
+        }
+        let mut own = BTreeSet::from([start]);
+        let mut open = vec![start];
+        while let Some(node) = open.pop() {
+            for other in near.get(&node).into_iter().flatten() {
+                if own.insert(*other) {
+                    open.push(*other);
+                }
+            }
+        }
+        own
+    }
+
+    /// The board without the copper of the net that is behind a cut, and where
+    /// its shapes are now.
+    fn with_only(
+        &self,
+        kept: &BTreeSet<usize>,
+        cuts: &[Cut],
+    ) -> (BoardGeometry, BTreeMap<usize, usize>) {
+        let pieces: BTreeMap<usize, usize> = self
+            .pieces
+            .iter()
+            .enumerate()
+            .map(|(piece, own)| (own.index, piece))
+            .collect();
+        let mut board = BoardGeometry {
+            copper: Vec::new(),
+            pours: Vec::new(),
+            shapes: Vec::new(),
+            windows: Default::default(),
+            footprints: self.board.footprints.clone(),
+            copper_layers: self.board.copper_layers.clone(),
+            ..*self.board
+        };
+        let mut places = BTreeMap::new();
+        for (index, shape) in self.board.shapes.iter().enumerate() {
+            let Some(piece) = pieces.get(&index).copied() else {
+                board.shapes.push(shape.clone());
+                continue;
+            };
+            let own = &self.pieces[piece];
+            let mut sides = cuts.iter().filter(|cut| cut.piece == piece).peekable();
+            if sides.peek().is_some() {
+                let Form::Track { line, .. } = &own.form else {
+                    continue;
+                };
+                let (mut from, mut to) = (0.0, line.length());
+                for cut in sides {
+                    match cut.keeps_after {
+                        true => from = cut.mm,
+                        false => to = cut.mm,
+                    }
+                }
+                places.insert(index, board.shapes.len());
+                board.shapes.extend(self.track_of(own, from, to));
+            } else if own.marks.iter().any(|mark| kept.contains(&mark.node)) {
+                places.insert(index, board.shapes.len());
+                board.shapes.push(shape.clone());
+            }
+        }
+        (board, places)
+    }
+}
+
+/// How far a wire goes across the board.
+fn length(way: &Way) -> f64 {
+    match way {
+        Way::Track { from, to, .. } => to - from,
+        Way::Inside { mm, .. } => *mm,
+        Way::Wall { .. } => 0.0,
+    }
+}

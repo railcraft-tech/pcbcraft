@@ -390,7 +390,8 @@ All keys can be left out:
 |---|---|
 | `name` | What the change is called, made from the steps without it |
 | `on_errors` | What happens when KiCad finds new errors: `"take_back"` drops the change, `"keep"` leaves it in a copy of the project, which can be opened in KiCad. The default is `kicad.on_errors` in `pcbcraft.yaml`, otherwise `"take_back"` |
-| `force` | Take a draft that is hard to read |
+| `accept` | Rules for reading that the draft may break, by the `rule` in `violations`: `["near"]` for a label on a sheet that is as dense already. All other rules still hold, and `violations` still lists what was accepted. Something in `noRoom` cannot be accepted |
+| `force` | Take a draft however hard it is to read, also with something in `noRoom` |
 | `dry_run` | Let KiCad check the draft, and save nothing |
 
 It returns `ok`, `confirmed`, `saved`, `takenBack`, `kept`, `problem`, `sheets`, `violations`, `noRoom`, `check`, which is the answer of `verify`, `copy`, and `note`. [Saving a schematic](../kicad.md#saving-a-schematic) says what each one means. The schematic editor of KiCad 10 has to be closed, because its next save would write over the change. That of KiCad 11 can stay open and shows the change at once. If something is in the way, `apply` throws an error and nothing has changed. The same page says how to end a change that was kept, and how to take a saved one back.

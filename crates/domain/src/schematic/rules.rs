@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use super::drawn::{drawn, Drawn, Look, Owner};
 use super::nets::{clusters, Item};
 use super::place::{units, Area, Spot, GRID};
@@ -29,7 +31,8 @@ pub struct Flaw {
     pub needed: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FlawKind {
     /// Drawn over each other.
     Overlap,

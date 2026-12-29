@@ -15,6 +15,7 @@ use pcbcraft_application::live::{self, Decision, Desk, OnErrors, Proposal};
 use pcbcraft_application::ports::SchematicEditor;
 use pcbcraft_application::schematic;
 use pcbcraft_domain::board_update::Wishes;
+use pcbcraft_domain::schematic::FlawKind;
 use pcbcraft_domain::validate::Violation;
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::{KiCad, KiCadCli};
@@ -32,6 +33,8 @@ use super::schematic::open as open_schematic;
 pub const ON_ERRORS: [&str; 2] = ["take_back", "keep"];
 /// The values of `decision`, by the names [`Decision`] has in JSON.
 pub const DECISIONS: [&str; 2] = ["save", "take_back"];
+/// The values of `accept`, by the names [`FlawKind`] has in JSON.
+pub const READING_RULES: [&str; 5] = ["overlap", "cross", "crossroads", "near", "outside"];
 /// The values of `document`, by the names [`Document`] has in JSON.
 pub const DOCUMENTS: [&str; 2] = ["board", "schematic"];
 
@@ -101,8 +104,13 @@ pub struct SchematicApplyArgs {
     #[arg(long, value_parser = named::<OnErrors>(&ON_ERRORS))]
     #[serde(default)]
     on_errors: Option<OnErrors>,
-    /// Save a draft that is hard to read, with texts or parts too near to each
-    /// other.
+    /// Rules for reading that the draft may break, as `rule` in violations
+    /// names them. All others still hold.
+    #[arg(long, value_delimiter = ',', value_name = "RULE",
+          value_parser = named::<FlawKind>(&READING_RULES))]
+    #[serde(default)]
+    accept: Vec<FlawKind>,
+    /// Save a draft however hard it is to read, also when something has no room.
     #[arg(long)]
     #[serde(default)]
     force: bool,
@@ -197,6 +205,18 @@ pub(crate) struct ApplyOptions {
     dry_run: bool,
 }
 
+/// How a draft of the schematic goes into its files: the keys of the map that
+/// `apply` of a schematic draft takes.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct SchematicApplyOptions {
+    name: Option<String>,
+    on_errors: Option<OnErrors>,
+    accept: Vec<FlawKind>,
+    force: bool,
+    dry_run: bool,
+}
+
 /// `kicad status`: which KiCad runs, what it has open, and whether the board
 /// and the schematic are ready for changes.
 pub fn status(cwd: &Path, args: &StatusArgs) -> Outcome {
@@ -240,9 +260,10 @@ pub fn schematic_apply(cwd: &Path, args: &SchematicApplyArgs) -> Outcome {
     Outcome::from_result((|| {
         let opened = open_schematic(cwd, args.input.as_deref())?;
         let mut draft = schematic::Draft::of(opened.basis, &args.changes.0)?;
-        let options = ApplyOptions {
+        let options = SchematicApplyOptions {
             name: args.name.clone(),
             on_errors: args.on_errors,
+            accept: args.accept.clone(),
             force: args.force,
             dry_run: args.dry_run,
         };
@@ -310,11 +331,12 @@ pub(crate) fn apply_schematic_draft(
     cwd: &Path,
     main: &Path,
     draft: &mut schematic::Draft,
-    options: &ApplyOptions,
+    options: &SchematicApplyOptions,
 ) -> Result<Value> {
     let proposal = schematic::Proposal {
         name: options.name.as_deref(),
-        on_errors: on_errors(cwd, options)?,
+        on_errors: on_errors(cwd, options.on_errors)?,
+        accept: &options.accept,
         force: options.force,
         dry_run: options.dry_run,
     };
@@ -354,8 +376,8 @@ fn kicad_of(live: Option<&LiveSchematic>) -> KiCad {
 }
 
 /// What the caller chose, or what is usual for the project.
-fn on_errors(cwd: &Path, options: &ApplyOptions) -> Result<OnErrors> {
-    match options.on_errors {
+fn on_errors(cwd: &Path, chosen: Option<OnErrors>) -> Result<OnErrors> {
+    match chosen {
         Some(on_errors) => Ok(on_errors),
         None => Ok(load_config(cwd)?.kicad.on_errors),
     }
@@ -373,7 +395,7 @@ pub(crate) fn apply_draft(
     let proposal = Proposal {
         draft,
         name: options.name.as_deref(),
-        on_errors: on_errors(cwd, options)?,
+        on_errors: on_errors(cwd, options.on_errors)?,
         force: options.force,
         dry_run: options.dry_run,
         known,

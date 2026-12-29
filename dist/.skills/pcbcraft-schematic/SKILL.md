@@ -106,7 +106,7 @@ The code finds what overlaps, crosses, and does not fit. It cannot see whether t
 | Open pins, nets without a source | Connect them, `no_connect`, or `source` |
 | A footprint that does not fit its part or is in no library, parts without one | `s.find_footprint(words)`, then `d.set("U1", #{ footprint: ... })`. Later it would show up only when the board is updated |
 
-Do not use `force` to get past an overlap.
+Do not use `force` to get past an overlap. When a new label cannot have more room than its neighbours have, `d.apply(#{ accept: ["near"] })` takes that one kind of violation and keeps the other rules. Say so to the user.
 
 ## Change what is there
 

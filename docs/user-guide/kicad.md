@@ -183,7 +183,7 @@ The board editor can stay open in both.
 What it does, in this order:
 
 1. Stops when something in KiCad is in the way: an open editor of KiCad 10, or one of KiCad 11 with unsaved edits, with a dialog open, or while something is being drawn or moved. It also stops when an earlier change still waits.
-2. Stops when the sheets would be hard to read: something overlaps, crosses, or has no room. `--force` goes on.
+2. Stops when the sheets would be hard to read: something overlaps, crosses, or has no room. `--accept near` takes what is too near to something else and keeps all other rules, for a sheet that is as dense already; the names are those of `rule` in `violations`, and `problem` says which ones to write. `--force` turns all of them off.
 3. Writes the sheets into a copy of the project, and lets KiCad read it. The netlist has to connect every pin as the draft says, and the ERC may not find an error that was not there before.
 4. Saves the sheets of the project, all of them or none. An open KiCad 11 reads them again. If it does not, the files are put back as well.
 

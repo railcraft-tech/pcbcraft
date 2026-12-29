@@ -59,15 +59,8 @@ pub(super) fn pins_json(symbol: &Symbol, unit: u32) -> Value {
 
 /// A flaw of a sheet.
 pub(super) fn flaw_json(sheet: &Sheet, path: &str, flaw: &Flaw) -> Value {
-    let rule = match flaw.kind {
-        FlawKind::Overlap => "overlap",
-        FlawKind::Cross => "cross",
-        FlawKind::Crossroads => "crossroads",
-        FlawKind::Near => "near",
-        FlawKind::Outside => "outside",
-    };
     let mut value = json!({
-        "rule": rule,
+        "rule": flaw.kind,
         "what": sheet.name_of(flaw.owner, path),
         "at": spot_json(flaw.at),
     });

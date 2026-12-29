@@ -142,7 +142,7 @@ fn violations(findings: &Findings) -> impl Iterator<Item = &Violation> {
 
 /// Whether the drawing of a draft has all that it should, and nothing in it is
 /// too near to something else.
-pub(super) fn is_readable(summary: &Value) -> bool {
+fn is_readable(summary: &Value) -> bool {
     ["violations", "noRoom"].map(|key| &summary[key]) == [&json!([]); 2]
 }
 

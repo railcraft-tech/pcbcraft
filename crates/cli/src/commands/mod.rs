@@ -172,7 +172,8 @@ fn registry() -> Vec<Tool> {
                     "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All steps of the draft, exactly as its items() returns them, each with its kind: sheet, group, place, move, set, delete, clear, sweep, connect, net, power, source, disconnect, no_connect, or text, and the arguments that the method of that name takes. Places are in steps of 1.27 mm."},
                     "name": {"type": "string", "description": "What the change is called, for example \"USB input\". Made from the steps when left out."},
                     "on_errors": {"type": "string", "enum": kicad::ON_ERRORS, "description": "When KiCad finds new errors or other connections than the draft: take_back drops the change, keep leaves it in a copy that can be opened in KiCad. Defaults to kicad.on_errors in pcbcraft.yaml, otherwise take_back."},
-                    "force": {"type": "boolean", "description": "Save a draft that is hard to read, with texts or parts too near to each other. Only when the user accepted that."},
+                    "accept": {"type": "array", "items": {"type": "string", "enum": kicad::READING_RULES}, "description": "Rules for reading that the draft may break, as rule in violations names them, for example [\"near\"] on a sheet that is as dense already. All others still hold."},
+                    "force": {"type": "boolean", "description": "Save a draft however hard it is to read. Only when the user accepted that; accept is enough for one kind of violation."},
                     "dry_run": {"type": "boolean", "description": "Let KiCad check a copy, and save nothing."},
                     "input": {"type": "string", "description": "A .kicad_pro or .kicad_sch file. Defaults to the project in cwd."}
                 }),

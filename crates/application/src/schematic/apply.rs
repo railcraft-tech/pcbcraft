@@ -1,13 +1,13 @@
 //! Puts a finished draft into the sheets of the project. KiCad checks it on a
 //! copy first, so the project gets a change that is confirmed, or none.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{bail, ensure, Context, Result};
-use pcbcraft_domain::schematic::{Schematic, Sheet};
+use pcbcraft_domain::schematic::{FlawKind, Schematic, Sheet};
 use serde_json::{json, Value};
 
-use super::verify::is_readable;
 use super::Draft;
 use crate::live::{listed, Decision, OnErrors};
 use crate::ports::{
@@ -30,7 +30,9 @@ pub struct Proposal<'a> {
     /// What the change is called. Made from the steps when it is left out.
     pub name: Option<&'a str>,
     pub on_errors: OnErrors,
-    /// Take a draft that is hard to read.
+    /// Take a draft that breaks these rules for reading, and only these.
+    pub accept: &'a [FlawKind],
+    /// Take a draft however hard it is to read.
     pub force: bool,
     /// Let KiCad check it, and save nothing.
     pub dry_run: bool,
@@ -62,11 +64,8 @@ pub fn apply(desk: &Desk, draft: &mut Draft, proposal: &Proposal) -> Result<Valu
         "violations": summary["violations"],
         "noRoom": summary["noRoom"],
     });
-    if !is_readable(&summary) && !proposal.force {
-        answer["problem"] = json!(
-            "The sheets would be hard to read, see violations and noRoom, so KiCad was not \
-             asked. Change the draft."
-        );
+    if let Some(problem) = hard_to_read(&summary, proposal) {
+        answer["problem"] = json!(problem);
         return Ok(answer);
     }
     answer["check"] = draft.verify(desk.files, desk.main)?;
@@ -111,6 +110,34 @@ pub fn apply(desk: &Desk, draft: &mut Draft, proposal: &Proposal) -> Result<Valu
         answer["note"] = json!(desk.after_saving());
     }
     Ok(answer)
+}
+
+/// Why a draft is too hard to read to be saved, and what to do about it.
+fn hard_to_read(summary: &Value, proposal: &Proposal) -> Option<String> {
+    let accepted = proposal.accept.iter().map(|rule| json!(rule));
+    let accepted: Vec<Value> = accepted.collect();
+    let flaws = summary["violations"].as_array().into_iter().flatten();
+    let rules = flaws.map(|flaw| &flaw["rule"]);
+    let mut rules: Vec<&Value> = rules.filter(|rule| !accepted.contains(rule)).collect();
+    let has_room = summary["noRoom"] == json!([]);
+    if proposal.force || (rules.is_empty() && has_room) {
+        return None;
+    }
+    let problem = "The sheets would be hard to read, see violations and noRoom, so KiCad was not \
+                   asked. Change the draft.";
+    if !has_room {
+        return Some(problem.to_string());
+    }
+    // What was accepted already has to be said again.
+    rules.extend(&accepted);
+    let names: BTreeSet<&str> = rules.into_iter().filter_map(Value::as_str).collect();
+    let names: Vec<&str> = names.into_iter().collect();
+    Some(format!(
+        "{problem} When it has to stay as it is, for example on a sheet that is as dense already, \
+         pass accept: {} (--accept {}). All other rules still hold then.",
+        json!(names),
+        names.join(",")
+    ))
 }
 
 /// End a change that waits: save it, or forget it. The change that was saved

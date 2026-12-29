@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Result};
+use pcbcraft_domain::schematic::FlawKind;
 use serde_json::{json, Value};
 
 use super::tests::{at, draft, finding, step, supply_sheet, text_of, try_step, Kicad};
@@ -427,7 +428,7 @@ fn an_open_editor_goes_along_with_the_files() {
 }
 
 #[test]
-fn a_draft_that_is_hard_to_read_is_only_saved_with_force() {
+fn a_draft_that_is_hard_to_read_is_only_saved_when_that_is_accepted() {
     let mut draft = draft();
     for (part, y) in [("R1", 40), ("R2", 45)] {
         let own = json!({"kind": "place", "ref": part, "symbol": "Device:R", "at": [40, y], "force": true});
@@ -443,6 +444,24 @@ fn a_draft_that_is_hard_to_read_is_only_saved_with_force() {
     assert_eq!(flags(&answer), Vec::<&str>::new());
     assert_eq!(answer["violations"][0]["rule"], "near");
     assert_eq!(*kicad.copies.lock().unwrap(), 0);
+    let problem = answer["problem"].as_str().unwrap();
+    assert!(problem.contains(r#"accept: ["near"]"#), "{problem}");
+    let other = Proposal {
+        accept: &[FlawKind::Overlap],
+        ..keep()
+    };
+    let answer = apply(&desk, &mut draft, &other).unwrap();
+    assert_eq!(flags(&answer), Vec::<&str>::new());
+    let problem = answer["problem"].as_str().unwrap();
+    assert!(problem.contains("--accept near,overlap"), "{problem}");
+    let near = Proposal {
+        accept: &[FlawKind::Near],
+        dry_run: true,
+        ..keep()
+    };
+    let answer = apply(&desk, &mut draft, &near).unwrap();
+    assert_eq!(flags(&answer), ["ok", "confirmed"]);
+    assert_eq!(answer["violations"][0]["rule"], "near", "it is still said");
     let forced = Proposal {
         force: true,
         name: Some("two resistors"),

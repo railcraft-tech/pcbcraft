@@ -13,8 +13,8 @@ const FINER: f64 = 8.0;
 
 /// Takes cells, a row of them at a time.
 pub type Each<'a> = &'a mut dyn FnMut(Range<usize>);
-/// Names the cells of any grid that are not free.
-pub type Closed<'a> = &'a dyn Fn(&Grid, Each<'_>);
+/// Names some of the cells of any grid.
+pub type Cells<'a> = &'a dyn Fn(&Grid, Each<'_>);
 
 /// Areas in which every point is free, by the cells of a grid.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,7 +30,7 @@ impl Islands {
     /// `close` names the cells of any grid that are not free. It is asked
     /// again for small places on a finer grid, where the first one cannot
     /// tell whether there is a way through.
-    pub fn find(grid: Grid, close: Closed<'_>) -> Self {
+    pub fn find(grid: Grid, close: Cells<'_>) -> Self {
         let mut of = labels(&grid, close);
         let mut joined = Joined::new(of.iter().copied().max().unwrap_or(0) as usize + 1);
         for (cell, one, other) in meetings(&grid, &of) {
@@ -70,11 +70,16 @@ impl Islands {
 
     /// The cells on the border of any area.
     pub fn border(&self) -> impl Iterator<Item = usize> + '_ {
+        self.border_in(self.grid.window())
+    }
+
+    /// Those of them in a window.
+    pub fn border_in(&self, window: Window) -> impl Iterator<Item = usize> + '_ {
         let on_border = |cell: &usize| {
             let mut beside = beside(&self.grid, *cell);
             self.of[*cell] != 0 && beside.any(|other| self.of[other] == 0)
         };
-        (0..self.of.len()).filter(on_border)
+        self.grid.cells_in(window).filter(on_border)
     }
 
     /// The areas with everything closer to them than `reach`, in square
@@ -101,7 +106,7 @@ impl Islands {
 }
 
 /// The free cells in groups that share a side.
-fn labels(grid: &Grid, close: Closed<'_>) -> Vec<u32> {
+fn labels(grid: &Grid, close: Cells<'_>) -> Vec<u32> {
     const FREE: u32 = u32::MAX;
     let mut of = vec![FREE; grid.len()];
     close(grid, &mut |span| of[span].fill(0));
@@ -165,7 +170,7 @@ fn meetings(grid: &Grid, of: &[u32]) -> Vec<(usize, u32, u32)> {
 }
 
 /// Whether there is a way between two areas around a cell, on a finer grid.
-fn meets(grid: &Grid, of: &[u32], close: Closed<'_>, cell: usize, one: u32, other: u32) -> bool {
+fn meets(grid: &Grid, of: &[u32], close: Cells<'_>, cell: usize, one: u32, other: u32) -> bool {
     let middle = grid.point(cell);
     let reach = (APART + 2) as f64 * grid.step;
     let window = Window {
@@ -197,14 +202,15 @@ fn meets(grid: &Grid, of: &[u32], close: Closed<'_>, cell: usize, one: u32, othe
     of_one.iter().any(|part| of_other.contains(part))
 }
 
-struct Joined(Vec<u32>);
+/// Which of several areas are one.
+pub(super) struct Joined(Vec<u32>);
 
 impl Joined {
-    fn new(count: usize) -> Self {
+    pub(super) fn new(count: usize) -> Self {
         Self((0..count as u32).collect())
     }
 
-    fn root(&mut self, mut at: u32) -> u32 {
+    pub(super) fn root(&mut self, mut at: u32) -> u32 {
         while self.0[at as usize] != at {
             let above = self.0[self.0[at as usize] as usize];
             self.0[at as usize] = above;
@@ -213,7 +219,7 @@ impl Joined {
         at
     }
 
-    fn join(&mut self, one: u32, other: u32) {
+    pub(super) fn join(&mut self, one: u32, other: u32) {
         let (one, other) = (self.root(one), self.root(other));
         self.0[one as usize] = other;
     }

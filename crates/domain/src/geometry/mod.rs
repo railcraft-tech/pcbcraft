@@ -12,13 +12,14 @@ mod facts;
 mod frame;
 mod islands;
 pub mod maze;
+mod necks;
 mod offset;
 mod own_rules;
 mod pour;
 mod raster;
 pub use area::NamedArea;
 pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
-pub use contact::{contact, is_joined, Contact};
+pub use contact::{contact, crossings, is_joined, Contact};
 pub use corners::{bend_degrees, cut_ways, track_paths, TrackAngle};
 pub use custom::{
     is_drilled, millimetres, parse_condition, AreaAsk, Asked, AskedLengths, Bans, CustomRule,
@@ -27,7 +28,8 @@ pub use custom::{
 };
 pub use draft::{footprint_motion, joined_copper, map_outline, opposite_layer, Change, Placement};
 pub use facts::{BoardFacts, Dielectric, EmptyZone};
-pub use islands::{Closed, Each, Islands};
+pub use islands::{Cells, Each, Islands};
+pub use necks::{distances, necks, Neck};
 use offset::offset_path;
 pub use offset::outline_area;
 pub use own_rules::{Minimum, OwnRule, OwnRules};

@@ -376,7 +376,7 @@ for own in d.summary().ownRules { print(`${own.rule}: ${own.mm} mm, not ${own.pr
 d.as_board().rules("SIG").minimums.hole_clearance               // 0.3
 ```
 
-- The minimums are those of `b.rules(net).minimums` with `min_` before the name: `min_clearance`, `min_track_width`, `min_via_diameter`, `min_via_drill`, `min_annular_width`, `min_hole_clearance`, `min_hole_to_hole`, and `min_edge_clearance`.
+- The minimums are those of `b.rules(net).minimums` with `min_` before the name: `min_clearance`, `min_track_width`, `min_via_diameter`, `min_via_drill`, `min_annular_width`, `min_hole_clearance`, `min_hole_to_hole`, `min_edge_clearance`, and `min_connection`, the least width where copper of one net meets.
 - `classes` sets `clearance`, `track_width`, `via_diameter`, and `via_drill` of net classes that the project has.
 - All of the draft goes by them: its checks, the router, `d.as_board()`, and the copy that KiCad checks for `d.verify()`. A [custom rule](../geometry.md#custom-rules) still wins over them, as it does in KiCad.
 - Without any change on the draft, `verify()` lists every place where the board as it is breaks them.

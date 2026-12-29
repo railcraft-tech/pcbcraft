@@ -757,6 +757,10 @@ mod tests {
             unreachable!()
         }
 
+        fn geometry(&self, _: &str) -> Result<pcbcraft_domain::geometry::BoardGeometry> {
+            unreachable!()
+        }
+
         fn drc(&self, _: &Path, _: &str, _: bool) -> Result<Vec<Violation>> {
             unreachable!()
         }

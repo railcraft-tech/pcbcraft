@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use super::draft::{point_json, Draft, DraftItem};
 use super::dump::round_mm;
+use super::narrow;
 use super::pours::{pieces_json, saved_pieces};
 use crate::ports::{DraftChecker, DraftFindings};
 
@@ -97,12 +98,13 @@ fn changed_nets(items: &[&DraftItem], after: &DraftFindings) -> Vec<Value> {
 }
 
 /// What the DRC says after a change and did not say before. `ok` when there is
-/// no new error and no connection was lost.
+/// no new error and no connection was lost. With the board that was checked, a
+/// narrow connection has its place too.
 pub(crate) fn difference(before: &[Violation], after: &DraftFindings) -> Value {
     let DraftFindings {
         violations: after,
         changes,
-        ..
+        loaded,
     } = after;
     let listed = |all: &[Violation]| -> Vec<Value> {
         all.iter().map(|one| violation_json(one, changes)).collect()
@@ -133,6 +135,13 @@ pub(crate) fn difference(before: &[Violation], after: &DraftFindings) -> Value {
         let (open, open_now) = unmatched(open, open_now, by_uuid);
         unrouted["appeared"] = json!(listed(&unmatched(open, open_now, by_place).1));
     }
+    let mut appeared = listed(&new);
+    for (entry, one) in appeared.iter_mut().zip(&new) {
+        let place = loaded.as_ref().filter(|_| narrow::is_too_narrow(one));
+        if let Some(at) = place.and_then(|board| narrow::place_of(board, one)) {
+            entry["at"] = point_json(at);
+        }
+    }
     let errors = new
         .iter()
         .filter(|violation| violation.severity == Severity::Error)
@@ -140,7 +149,7 @@ pub(crate) fn difference(before: &[Violation], after: &DraftFindings) -> Value {
     json!({
         "ok": errors == 0 && !lost,
         "errors": errors,
-        "appeared": listed(&new),
+        "appeared": appeared,
         "gone": listed(&gone),
         "unrouted": unrouted,
         "total": total(before, after),

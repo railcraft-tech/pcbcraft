@@ -230,7 +230,7 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
         },
         min_connection: match ignores("connection_width") {
             true => 0.0,
-            false => number("min_connection", 0.0),
+            false => least(Minimum::Connection, 0.0),
         },
         no_plated_hole_in_yard: severity(&value, "pth_inside_courtyard") == Some("error"),
         no_plain_hole_in_yard: severity(&value, "npth_inside_courtyard") == Some("error"),

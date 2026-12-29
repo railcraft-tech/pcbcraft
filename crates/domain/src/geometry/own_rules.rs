@@ -16,10 +16,11 @@ pub enum Minimum {
     HoleClearance,
     HoleToHole,
     EdgeClearance,
+    Connection,
 }
 
 impl Minimum {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Clearance,
         Self::TrackWidth,
         Self::ViaDiameter,
@@ -28,6 +29,7 @@ impl Minimum {
         Self::HoleClearance,
         Self::HoleToHole,
         Self::EdgeClearance,
+        Self::Connection,
     ];
 
     /// With `min_` before it, because a net class has lengths of the same names.
@@ -41,6 +43,7 @@ impl Minimum {
             Self::HoleClearance => "min_hole_clearance",
             Self::HoleToHole => "min_hole_to_hole",
             Self::EdgeClearance => "min_edge_clearance",
+            Self::Connection => "min_connection",
         }
     }
 
@@ -59,6 +62,7 @@ impl Minimum {
             Self::HoleClearance => rules.min_hole_clearance,
             Self::HoleToHole => rules.min_hole_to_hole,
             Self::EdgeClearance => rules.min_copper_edge_clearance,
+            Self::Connection => rules.min_connection,
         }
     }
 
@@ -72,6 +76,7 @@ impl Minimum {
             Self::HoleClearance => &mut rules.min_hole_clearance,
             Self::HoleToHole => &mut rules.min_hole_to_hole,
             Self::EdgeClearance => &mut rules.min_copper_edge_clearance,
+            Self::Connection => &mut rules.min_connection,
         } = mm;
     }
 }

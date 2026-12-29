@@ -31,6 +31,7 @@ pub(crate) fn key_of(minimum: Minimum) -> &'static str {
         Minimum::HoleClearance => "min_hole_clearance",
         Minimum::HoleToHole => "min_hole_to_hole",
         Minimum::EdgeClearance => "min_copper_edge_clearance",
+        Minimum::Connection => "min_connection",
     }
 }
 

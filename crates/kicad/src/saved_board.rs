@@ -6,13 +6,14 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use pcbcraft_application::ports::{Edit, Motion, OpenBoard, SavedBoard, SavedState};
-use pcbcraft_domain::geometry::{rotate_point, OwnRules, Point};
+use pcbcraft_domain::geometry::{rotate_point, BoardGeometry, OwnRules, Point};
 use pcbcraft_domain::validate::Violation;
 
 use crate::board_text::{board_sexp, moved};
 use crate::closed_board::ClosedBoard;
 use crate::draft::uuids_within;
 use crate::fabrication::{KiCad, Zones};
+use crate::geometry::parse_board;
 use crate::net::{atom_at, children, head, parse_sexp, SExpr};
 use crate::own_rules::project_with;
 use crate::saved::SavedFile;
@@ -80,6 +81,10 @@ impl SavedBoard for KiCad {
 
     fn ids_within(&self, text: &str, id: &str) -> Result<Vec<String>> {
         Ok(uuids_within(text, id))
+    }
+
+    fn geometry(&self, text: &str) -> Result<BoardGeometry> {
+        parse_board(text).context("read a board that KiCad had open")
     }
 
     fn drc(&self, board: &Path, text: &str, refill: bool) -> Result<Vec<Violation>> {

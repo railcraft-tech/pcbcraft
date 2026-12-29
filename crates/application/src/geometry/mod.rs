@@ -14,6 +14,7 @@ mod dump;
 mod escape;
 mod free;
 mod guides;
+mod narrow;
 mod nearest;
 mod occupied;
 mod own_rules;
@@ -47,6 +48,7 @@ pub use dump::{
 pub use escape::{escape_pad, escape_part, EscapeOptions};
 pub use free::{free_json, Fit, FreeOptions};
 pub use guides::{grid, Guides};
+pub(crate) use narrow::is_too_narrow;
 pub use nearest::{nearest_json, NearestOptions};
 pub use occupied::{occupied_json, OccupiedOptions};
 pub(crate) use own_rules::read_own_rules;

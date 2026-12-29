@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::{described, listed, Desk, OnErrors};
-use crate::geometry::{difference, Draft, UNLOCK};
+use crate::geometry::{difference, is_too_narrow, Draft, UNLOCK};
 use crate::ports::{
     Copper, DraftFindings, Edit, Form, Motion, Moved, NewZone, Part, WaitingChange,
 };
@@ -263,10 +263,14 @@ fn confirm(
         );
         (before, after)
     });
+    let after = after?;
+    // Only what is too narrow has to be looked for on the board.
+    let filled = change.checked.as_ref();
+    let filled = filled.filter(|_| after.iter().any(is_too_narrow));
     let after = DraftFindings {
-        violations: after?,
+        violations: after,
         changes,
-        loaded: None,
+        loaded: filled.map(|text| files.geometry(text)).transpose()?,
     };
     // Filling them can write them in another way.
     desk.see_zones(change)?;

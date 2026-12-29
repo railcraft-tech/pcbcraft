@@ -69,7 +69,7 @@ So give the pads and the points to pass, not every bend. The first and the last 
 
 `snap: true` leads the first and the last point to the middle of the pad of the net that they are in. The pieces there move aside with them, so a line from a grid of your own keeps its angles.
 
-A new piece that meets copper of its own net only at the rim breaks the rule `connection-width`, when the board sets a least connection width (Board Setup > Constraints) and does not ignore that check: KiCad's DRC reports such a neck too. End the track in the middle of the pad or via, or put a track from middle to middle. Pours are not looked at, only `verify` knows necks in them.
+A new piece that meets copper of its own net only at the rim breaks the rule `connection-width`, when the board sets a least connection width (Board Setup > Constraints) and does not ignore that check: KiCad's DRC reports such a neck too. End the track in the middle of the pad or via, or put a track from middle to middle. Pours are not looked at here: [`refill()`](#refill) finds the narrow places in them.
 
 ### .via(args)
 
@@ -509,9 +509,12 @@ filled.nets.filter(|net| net.cutOff.len() > 0)
 | Key | Meaning |
 |---|---|
 | `pours` | One entry for each `net` and `layer`: the number of `islands`, `areaMm2`, and `largest`, the share of the largest island from 0 to 1. `before` has the same three for the board without the draft |
+| `necks` | Where a pour, or what joins it to a track, via, or pad of its net, is narrower than the board or a custom rule for that pour allows: `net`, `layer`, `at`, `width`, `limit`, and `before`, which is `true` when the board without the draft has the place too. Empty when the board sets no least connection width (Board Setup > Constraints) or ignores that check |
 | `nets` | Every net with a pour: whether its pads are `joined` by tracks, vias, and pours, in how many `groups` they are, `cutOff`, the pads that are no longer connected to most of those they are connected to on the board, such as `"U3.41"`, and `starved`, the pads that lost thermal bridges and have too few now |
 
 It is an estimate by the settings of the zones: priority, clearance, least width, thermal relief, and which islands are removed. The areas of large pours are within about 1 % of KiCad's. Those of a few square millimetres come out up to 6 % smaller. It keeps the clearances that `.kicad_dru` asks between a pour and other copper. Those between two pours, and hatched fills, are not in it, `verify` knows them.
+
+`necks` are the places that KiCad's DRC reports as `connection_width`, "Connection too narrow", with a corner of the zone as the only hint. The width is within about 0.02 mm, so a place that is nearly wide enough can be missing, or be there although KiCad lets it pass. To see what comes near the limit, ask with a larger one: `b.draft(#{ rules: #{ min_connection: 0.2 } }).refill().necks`. Looking for them takes a second or two on a large board that has such a rule. Without a rule it takes no time.
 
 ### .picture(args)
 
@@ -533,7 +536,7 @@ Let KiCad check the draft. It runs the DRC on a temporary copy of the board with
 | `stuck` | Moved parts that `apply` will refuse on a board that is open in KiCad, because its API cannot move them: `change`, `ref`, and `why` |
 | `errors` | The number of new findings that are errors |
 | `pours` | The pours as KiCad filled them, with the keys of [`refill()`](#refill) |
-| `appeared`, `gone` | Findings that only one of the two has: `rule`, `severity`, `message`, and the objects, with `change`, the number of the change |
+| `appeared`, `gone` | Findings that only one of the two has: `rule`, `severity`, `message`, and the objects, with `change`, the number of the change. A new `connection_width` has `at`, the narrow place. KiCad does not say where it is, so pcbcraft looks for two corners of the copper that are as far apart as the message says. Of several places with the same width it can name another one |
 | `unrouted`, `total` | Missing connections and all findings, `before` and `after`. When more connections are missing, `unrouted.appeared` lists the new ones. `total.rules` says how many findings there are of each rule after the change |
 | `ownRules` | As in `summary()`, when the draft has [rules of its own](Board.md#draftitems). KiCad then checks the draft by them, and the board without it by those of the project. So `appeared` also has the places where old copper breaks them, without a `change`, and `ok` means that there is no new error by them on the whole board |
 

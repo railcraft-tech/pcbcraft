@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pcbcraft_domain::geometry::{
     contains, filled_separation, joined_copper, outline_area, outline_window, stadium,
@@ -17,6 +17,9 @@ use serde_json::{json, Value};
 
 use super::custom::{beside_hole, Custom};
 use super::draft::{pads_of, Draft, PadId};
+
+mod necks;
+use necks::PourNeck;
 
 /// The least and the most between two points of the grid.
 const STEPS: [f64; 2] = [0.02, 0.05];
@@ -55,6 +58,7 @@ pub(super) struct Fills {
     pub nets: BTreeMap<String, Vec<Group>>,
     /// Pads of each net that has some with too few bridges to its pours.
     pub starved: BTreeMap<String, Pads>,
+    necks: OnceLock<Vec<PourNeck>>,
 }
 
 pub(super) type Pads = BTreeSet<PadId>;
@@ -98,15 +102,25 @@ struct Obstacle<'a> {
     window: Window,
     /// From it to the middle of the pen.
     reach: f64,
-    /// A bridge may cross it.
-    crossed: bool,
+    stops: Stops,
+}
+
+/// What ends at an obstacle.
+#[derive(Clone, Copy, PartialEq)]
+enum Stops {
+    Everything,
+    /// The gap around a pad, which has bridges across it.
+    AllButBridges,
+    /// The outline of a pour of the same net that goes first. The copper goes
+    /// up to it.
+    Pour,
 }
 
 enum What<'a> {
     Outline(&'a Outline),
     /// The pour is inside of it.
     Border(&'a Outline),
-    Fill(&'a Fill, Vec<Point>),
+    Fill(&'a Fill),
 }
 
 impl<'a> Obstacle<'a> {
@@ -115,7 +129,7 @@ impl<'a> Obstacle<'a> {
             what: What::Outline(outline),
             window: outline_window(outline),
             reach,
-            crossed: false,
+            stops: Stops::Everything,
         }
     }
 
@@ -137,18 +151,17 @@ impl<'a> Obstacle<'a> {
         }
         match &self.what {
             What::Outline(outline) => grid.near(outline, self.reach, each),
-            What::Fill(fill, border) => {
+            What::Fill(fill) => {
                 for cell in 0..grid.len() {
                     let at = fill.islands.grid.cell(grid.point(cell));
                     if at.is_some_and(|at| fill.keeps(at)) {
                         each(cell..cell + 1);
                     }
                 }
-                let around = window.grown(self.reach);
-                for at in border {
-                    if around.contains_x(at.x) && around.contains_y(at.y) {
-                        grid.around_line(*at, *at, self.reach, each);
-                    }
+                let border = fill.islands.border_in(window.grown(self.reach));
+                for cell in border.filter(|cell| fill.keeps(*cell)) {
+                    let at = fill.islands.grid.point(cell);
+                    grid.around_line(at, at, self.reach, each);
                 }
             }
             What::Border(_) => unreachable!(),
@@ -194,6 +207,7 @@ pub(super) fn refill(board: &BoardGeometry, rules: &ClearanceRules) -> Fills {
         fills,
         nets,
         starved,
+        necks: OnceLock::new(),
     }
 }
 
@@ -360,7 +374,7 @@ fn obstacles<'a>(
                 PadLink::Thermal => {
                     let around = Obstacle::new(&shape.occupied, thermal_gap(pour, shape) + pen);
                     found.push(Obstacle {
-                        crossed: true,
+                        stops: Stops::AllButBridges,
                         ..around
                     });
                     None
@@ -378,19 +392,16 @@ fn obstacles<'a>(
             // An outline with holes is left out: the two count twice there.
             if other.holes.is_empty() {
                 found.push(Obstacle {
-                    crossed: true,
+                    stops: Stops::Pour,
                     ..Obstacle::new(&other.outline, 0.0)
                 });
             }
         } else {
-            let grid = &fill.islands.grid;
-            let border = fill.islands.border().filter(|cell| fill.keeps(*cell));
-            let border = border.map(|cell| grid.point(cell)).collect();
             found.push(Obstacle {
-                what: What::Fill(fill, border),
-                window: grid.window(),
+                what: What::Fill(fill),
+                window: fill.islands.grid.window(),
                 reach: gap.max(other.gap_mm) + pen + other.min_width_mm / 2.0,
-                crossed: false,
+                stops: Stops::Everything,
             });
         }
     }
@@ -455,7 +466,7 @@ fn cut_bridges(
         let reach = thermal_gap(pour, pad) + pen;
         let window = outline_window(&pad.occupied).grown(reach + wide);
         let near = obstacles.iter().filter_map(|other| match other.what {
-            What::Outline(outline) if !other.crossed => {
+            What::Outline(outline) if other.stops == Stops::Everything => {
                 (window_gap(window, other.window) < other.reach).then_some((outline, other.reach))
             }
             _ => None,
@@ -854,6 +865,7 @@ impl Draft {
             "unit": "mm",
             "pours": self.pours_json(),
             "nets": nets.collect::<Vec<_>>(),
+            "necks": self.necks_json(),
         })
     }
 
@@ -1015,7 +1027,7 @@ pub(super) mod tests {
 
     /// The board of 20 x 20 with a pour of GND on its back, and two pads of
     /// GND left and right in it.
-    fn board() -> BoardGeometry {
+    pub(super) fn board() -> BoardGeometry {
         let mut board = empty();
         board.shapes.retain(|shape| shape.source == Source::Edge);
         let pads = [pad("R1", "GND", -7.0, 0.0), pad("R2", "GND", 7.0, 0.0)];
@@ -1032,7 +1044,7 @@ pub(super) mod tests {
         Draft::new(Arc::new(board), Arc::new(rules()))
     }
 
-    fn track(draft: &mut Draft, net: &str, points: &[(f64, f64)]) {
+    pub(super) fn track(draft: &mut Draft, net: &str, points: &[(f64, f64)]) {
         let track = Candidate::Track {
             points: points.iter().map(|&(x, y)| at(x, y)).collect(),
             layer: "B.Cu".into(),

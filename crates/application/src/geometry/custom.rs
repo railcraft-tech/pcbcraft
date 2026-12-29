@@ -108,6 +108,14 @@ impl<'a> Custom<'a> {
         asked.map_or(usual, |asked| asked.mm.max(0.0))
     }
 
+    /// [`Self::gap`] between one piece of a pour and another.
+    pub(super) fn gap_inside(&self, what: Quantity) -> Option<Asked> {
+        let (pour, layer) = (self.pour?, self.layer?);
+        let other = (&Item::zone(pour.net.as_deref(), layer), Some(layer));
+        let places = self.at(&pour.outline, None);
+        self.demands.gap(what, self.rules, other, &places)
+    }
+
     pub(super) fn lengths(&self, what: Quantity, piece: &Outline) -> AskedLengths {
         self.demands.range(what, &self.at(piece, None))
     }

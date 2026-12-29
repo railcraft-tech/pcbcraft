@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use pcbcraft_domain::geometry::BoardGeometry;
 use pcbcraft_domain::validate::Violation;
 
 use super::{Edit, OpenBoard};
@@ -43,6 +44,9 @@ pub trait SavedBoard: Sync {
 
     /// The id of an item in the text of a board, and those of everything in it.
     fn ids_within(&self, text: &str, id: &str) -> anyhow::Result<Vec<String>>;
+
+    /// The shapes in the text of a board.
+    fn geometry(&self, text: &str) -> anyhow::Result<BoardGeometry>;
 
     /// KiCad's DRC on the text of a board, under the rules in the files beside
     /// `board`. `refill` fills the zones first.

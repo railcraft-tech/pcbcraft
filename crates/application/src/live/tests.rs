@@ -370,6 +370,10 @@ impl SavedBoard for World {
         Ok(vec![id.into(), format!("pad of {id}")])
     }
 
+    fn geometry(&self, _: &str) -> Result<pcbcraft_domain::geometry::BoardGeometry> {
+        unreachable!("no finding is about a narrow connection")
+    }
+
     fn drc(&self, _: &Path, text: &str, _: bool) -> Result<Vec<Violation>> {
         let mut state = self.state();
         if state.fault == Fault::EditedDuringDrc && !state.open.copper.is_empty() {

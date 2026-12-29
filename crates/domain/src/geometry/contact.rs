@@ -166,7 +166,7 @@ fn is_on(side: &Side, at: Point) -> bool {
 }
 
 /// The points where the lines around two outlines cross.
-fn crossings(one: &Outline, other: &Outline) -> Vec<Point> {
+pub fn crossings(one: &Outline, other: &Outline) -> Vec<Point> {
     let others = sides(other);
     let mut found = Vec::new();
     for (side, window) in sides(one) {

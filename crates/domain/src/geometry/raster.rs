@@ -243,7 +243,7 @@ impl Grid {
         self.rows_between(window.y_min, window.y_max)
     }
 
-    fn cells_in(&self, window: Window) -> impl Iterator<Item = usize> + '_ {
+    pub(super) fn cells_in(&self, window: Window) -> impl Iterator<Item = usize> + '_ {
         let rows = self.rows_between(window.y_min, window.y_max);
         rows.flat_map(move |row| self.span(row, window.x_min, window.x_max))
     }

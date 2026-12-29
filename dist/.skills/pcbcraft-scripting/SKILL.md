@@ -56,6 +56,7 @@ For anything that asks the board more than one question, start with `let b = boa
 | Whether new copper fits | `b.check(#{ net: "GND", via: [20, 20] })`, `b.check(#{ net: "SIG", layer: "F.Cu", track: [[20, 20], [22, 20]] })` |
 | A free place for a via near a point | `b.find_free(#{ near: [20, 20], net: "GND" })` |
 | A place for a part of the board, with its pads | `b.find_place("R1", #{ near: [20, 20], rotation: [0, 90] })`, on a draft `d.find_place(...)` |
+| Better places for many parts at once | `d.arrange(#{ parts: ["C1", "R4"], within: 3 })` on a draft, see below |
 | Whether a pad can be left at all, and what closes it | `b.escape("U1", 5)`, `b.escape("U1")` for all pads |
 | The nearest copper of a net | `b.nearest("GND", [20, 20])[0].at` |
 | What is at a point | `b.is_occupied([20, 20], #{ layer: "F.Cu" })` |
@@ -182,6 +183,7 @@ d.picture()
 - Before you route a dense part, and whenever a route is refused again and again, ask `b.escape("U1")`. A closed pad has no way out for any route: `blocked` names the narrowest place, how much is missing, and what to move there. After the move ask `d.as_board().escape("U1")` again.
 - A signal that changes its layer wants a GND via beside its own: `d.stitch(#{ net: "GND", near: [20, 20] })` puts one at the nearest legal place and connects it.
 - Parts that change places: `d.move_all([#{ ref: "C6", at: [...] }, #{ ref: "C7", at: [...] }])`. Only the end is checked.
+- Many small parts that should lie better: `d.arrange(#{ parts, wishes: [#{ ref: "C6.1", near: "U1.23", within: 2 }], side, within })` shortens the connections of the named parts, keeps every rule, and is one step for `undo`. Take the tracks of these parts away first. Name a wish for each decoupling capacitor and crystal, because it knows lengths only, and leave out regulators and what the user placed on purpose. Look at `wishes`, `outside`, and `terms` of the answer. Use it for parts without a good place, not to make a finished placement easier to route: it does not know where vias need room.
 - To go on with a draft in the next script, save it with `write_text("route.json", #{ items: d.items() }.to_json())` and start from `b.draft(parse_json(read_text("route.json")).items)`.
 - A long search looks at `time_left()`, the seconds until the time limit, and stops with what it has.
 - `let other = d;` copies a draft. A function gets a copy as well, so return the draft from it.
@@ -194,9 +196,9 @@ d.picture()
 
 The board is parsed once and shared by every call until the file changes, so many small questions in one script are cheap.
 
-- **Cheap, fine in a loop of hundreds:** every `Board` and `Draft` method except `picture`, `unrouted`, `route`, `autoroute`, `verify`, and `apply`, and the geometry tools of the same names. `d.summary()` and `d.refill()` fill the pours, which takes a tenth of a second, or a second or two on a large board with many pours, so call them when a route is done.
+- **Cheap, fine in a loop of hundreds:** every `Board` and `Draft` method except `picture`, `unrouted`, `route`, `autoroute`, `arrange`, `verify`, and `apply`, and the geometry tools of the same names. `d.summary()` and `d.refill()` fill the pours, which takes a tenth of a second, or a second or two on a large board with many pours, so call them when a route is done.
 - **Half a second or more, call once and keep the result:** `geometry_dump` of a whole layer, and any picture. Go through shapes with `b.shapes(...)` instead of a dump.
-- **From a tenth of a second to a few seconds for each net:** `d.route`. `d.autoroute` takes the time it is given.
+- **From a tenth of a second to a few seconds for each net:** `d.route`. `d.autoroute` takes the time it is given. `d.arrange` needs a second for a few parts, and up to a minute for a hundred.
 - **Seconds, never in a loop:** whatever runs KiCad: `export_2d` and the other exports, `b.unrouted()`, `d.verify()`, `d.apply()`, and ERC or DRC tests.
 - **Pictures:** use `b.picture(...)`. `geometry_dump` with `format: "png"` draws a larger file and is several times slower. To show variants, render the base once and copy it: `let b = base; b.polyline(...); emit(b);`.
 

@@ -31,9 +31,18 @@ struct FindPlaceArgs {
 /// `90` or `[0, 90]`.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Rotations {
+pub(super) enum Rotations {
     One(f64),
     Any(Vec<f64>),
+}
+
+impl Rotations {
+    pub fn all(&self) -> Vec<f64> {
+        match self {
+            Self::One(own) => vec![*own],
+            Self::Any(own) => own.clone(),
+        }
+    }
 }
 
 fn radius() -> f64 {
@@ -96,11 +105,11 @@ fn find((board, model): (&Board, &Model), reference: &str, args: Map) -> anyhow:
             step: args.step,
             count: args.count,
         },
-        rotations: match args.rotation {
-            None => Vec::new(),
-            Some(Rotations::One(own)) => vec![own],
-            Some(Rotations::Any(own)) => own,
-        },
+        rotations: args
+            .rotation
+            .as_ref()
+            .map(Rotations::all)
+            .unwrap_or_default(),
         back: args.side.map(Face::is_back),
     };
     let mut value = model.find_place(reference, &options)?;

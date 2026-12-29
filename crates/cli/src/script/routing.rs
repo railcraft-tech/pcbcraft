@@ -114,7 +114,7 @@ impl RouteArgs {
 }
 
 /// `"R1.1"` or `[x, y]`.
-fn route_end(end: &Value) -> anyhow::Result<RouteEnd> {
+pub(super) fn route_end(end: &Value) -> anyhow::Result<RouteEnd> {
     let Some(text) = end.as_str() else {
         return Ok(RouteEnd::At(point_from_json(end)?));
     };

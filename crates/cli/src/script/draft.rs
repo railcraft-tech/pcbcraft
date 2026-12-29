@@ -450,8 +450,12 @@ impl Draft {
         &self.model
     }
 
+    pub(super) fn model_mut(&mut self) -> &mut Model {
+        &mut self.model
+    }
+
     /// Run `work`, which may change the draft, and return what it answers.
-    fn change(
+    pub(super) fn change(
         &mut self,
         member: &str,
         work: impl FnOnce(&mut Self) -> anyhow::Result<Value>,

@@ -1692,6 +1692,35 @@ fn a_place_for_a_part_is_one_that_a_move_takes() {
 }
 
 #[test]
+fn many_parts_get_better_places_in_one_step() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        let answer = d.arrange(#{
+            parts: ["R1", #{ ref: "R3", rotation: [0, 90], within: 4 }],
+            wishes: [
+                #{ ref: "R3.1", near: [29, 28], within: 0.5 },
+                #{ ref: "R1", near: [0, 0], within: 1 },
+            ],
+            within: 2,
+        });
+        emit([[answer.ok, answer.added, answer.outside], [true, true, []]]);
+        emit([answer.wishes.map(|wish| [wish.ref, wish.pad, wish.ok]), [["R3", "1", true], ["R1", (), false]]]);
+        emit([answer.parts.map(|part| part.ref), ["R1", "R3"]]);
+        let moves = answer.parts.map(|part| #{ ref: part.ref, at: part.at, rotation: part.rotation });
+        emit([b.draft().move_all(moves).ok, true]);
+        emit([answer.wishes[1].distanceMm < answer.wishes[1].beforeMm, true]);
+        d.undo();
+        emit([d.items(), []]);
+        "#,
+        6,
+    );
+}
+
+#[test]
 fn the_nearest_copper_and_a_via_beside_a_point() {
     let dir = board();
     assert_pairs(
@@ -2004,6 +2033,19 @@ fn a_draft_member_fails_like_a_tool() {
             "R1: give at, rotation, or side",
         ),
         (r#"d.move_all([])"#, "at least one part"),
+        (r#"d.arrange(#{ parts: [] })"#, "at least one part"),
+        (
+            r#"d.arrange(#{ parts: ["R1", "R1"] })"#,
+            "R1 is in the list twice",
+        ),
+        (
+            r#"d.arrange(#{ parts: ["R1"], wishes: [#{ ref: "R3", near: "R1.1", within: 1 }] })"#,
+            "no part among those that may move 'R3'",
+        ),
+        (
+            r#"d.arrange(#{ parts: [#{ ref: "R1", near: [1, 1] }] })"#,
+            "parts: unknown field `near`",
+        ),
         (
             r#"board().draft([#{ kind: "via", net: "sig", at: [1, 1] }])"#,
             "Board.draft: change 1: no net 'sig'",

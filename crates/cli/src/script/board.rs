@@ -24,7 +24,7 @@ use crate::commands::output::{Outcome, ScratchDir};
 
 use super::api::Registrar;
 use super::draft::{self, Draft};
-use super::{convert, fields, place, tools, Clock, Fallible, Session};
+use super::{arrange, convert, fields, place, tools, Clock, Fallible, Session};
 
 /// The board as it was when the script opened it. Copies share it.
 #[derive(Clone)]
@@ -127,6 +127,7 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
         })
     });
     place::register(registrar);
+    arrange::register(registrar);
     registrar.method("Board", "escape", |board: &mut Board, reference: &str| {
         board.escape(reference, None, Map::new())
     });
@@ -681,6 +682,25 @@ fn outline(name: &str, outline: &domain::Outline) -> Fallible<Dynamic> {
     }
 }
 
+/// A window map as the text that the tools read, or that text itself.
+pub(super) fn window_text(value: &Value) -> anyhow::Result<String> {
+    if let Some(text) = value.as_str() {
+        return Ok(text.into());
+    }
+    let side = |key: &str| {
+        value[key]
+            .as_f64()
+            .ok_or_else(|| anyhow::anyhow!("a window map has xMin, xMax, yMin, and yMax"))
+    };
+    Ok(format!(
+        "{}-{}x{}-{}",
+        side("xMin")?,
+        side("xMax")?,
+        side("yMin")?,
+        side("yMax")?
+    ))
+}
+
 /// Write the values a script has at hand the way the tools read them: a point
 /// as `X,Y`, a window map and a size as their text, a number as a distance,
 /// and one name or mark as a list of one under the keys in `lists`. A value of another kind is
@@ -713,18 +733,7 @@ fn as_tool_arguments(
         *value = json!(value.to_string());
     }
     if let Some(value @ Value::Object(_)) = object.get_mut("window") {
-        let side = |key: &str| {
-            value[key]
-                .as_f64()
-                .ok_or_else(|| anyhow::anyhow!("a window map has xMin, xMax, yMin, and yMax"))
-        };
-        *value = json!(format!(
-            "{}-{}x{}-{}",
-            side("xMin")?,
-            side("xMax")?,
-            side("yMin")?,
-            side("yMax")?
-        ));
+        *value = json!(window_text(value)?);
     }
     for key in lists {
         if let Some(value @ (Value::String(_) | Value::Object(_))) = object.get_mut(*key) {

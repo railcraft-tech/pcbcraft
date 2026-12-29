@@ -453,14 +453,24 @@ impl Draft {
         }))
     }
 
-    /// Where a part is to go, with what is attached to it now.
-    fn placing(&self, reference: &str, to: MoveTo) -> Result<Placing, GeometryError> {
+    /// The part, when it is not locked or that does not matter.
+    pub(super) fn may_move(
+        &self,
+        reference: &str,
+        locks: Locks,
+    ) -> Result<&FootprintName, GeometryError> {
         let part = self.footprint(reference)?;
-        if part.locked && to.locks == Locks::Keep {
+        if part.locked && locks == Locks::Keep {
             return Err(GeometryError::Unknown(format!(
                 "{reference} is locked. {UNLOCK}"
             )));
         }
+        Ok(part)
+    }
+
+    /// Where a part is to go, with what is attached to it now.
+    fn placing(&self, reference: &str, to: MoveTo) -> Result<Placing, GeometryError> {
+        let part = self.may_move(reference, to.locks)?;
         let from = part.placement();
         let to = Placement {
             at: to.at.unwrap_or(from.at),
@@ -723,19 +733,12 @@ impl Draft {
                 {
                     continue;
                 }
-                let gap = filled_separation(&yard.occupied, &other.occupied);
-                if gap.distance > TOUCH {
-                    continue;
-                }
-                // KiCad compares the middle of the drawn lines, and parts may
-                // touch there. The outlines here include half of each line.
-                let lines = (yard.width.unwrap_or(0.0) + other.width.unwrap_or(0.0)) / 2.0;
-                if overlap_depth(&yard.occupied, &other.occupied) > lines + YARD_TOUCH {
+                if let Some(at) = yards_overlap(yard, &yard.occupied, other) {
                     found.push(Measure {
                         rule: "courtyard-overlap",
                         gap: 0.0,
                         required: 0.0,
-                        at: Some(gap.at),
+                        at: Some(at),
                         other: Some(index),
                         custom: None,
                     });
@@ -1299,6 +1302,22 @@ impl Draft {
             .filter(|(_, measures)| !measures.is_empty())
             .collect()
     }
+}
+
+/// How far two courtyards may be in each other. KiCad compares the middle of
+/// the drawn lines, and parts may touch there. The outlines here include half
+/// of each line.
+pub(super) fn yard_overlap(one: &Shape, other: &Shape) -> f64 {
+    (one.width.unwrap_or(0.0) + other.width.unwrap_or(0.0)) / 2.0 + YARD_TOUCH
+}
+
+/// Where a courtyard that lies at an outline overlaps another one, when it
+/// does.
+pub(super) fn yards_overlap(yard: &Shape, there: &Outline, other: &Shape) -> Option<Point> {
+    let gap = filled_separation(there, &other.occupied);
+    let is_apart = gap.distance > TOUCH;
+    let overlaps = !is_apart && overlap_depth(there, &other.occupied) > yard_overlap(yard, other);
+    overlaps.then_some(gap.at)
 }
 
 /// The pads of a net that copper connects, group by group, the largest first.

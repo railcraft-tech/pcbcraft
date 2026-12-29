@@ -299,6 +299,49 @@ let answer = d.move_all([
 
 Each entry has `ref` and the keys of `move`. The moves of `items()` can be given as they are. `#{ force: true }` as the second argument keeps them although they break a rule. The answer has `ok`, `added`, and `violations`, where `ownRef` is the moved part that is in the way, and `parts` with `ref`, `at`, `rotation`, `side`, `id`, `cutsPours`, `looseTracks`, and `stuck` for each. `undo()` takes back all of them.
 
+### .arrange(args)
+
+Better places for several parts together. It moves and turns the named parts, makes them change places, and keeps what shortens their connections and meets your wishes. All other parts stay. The result passes the check of `move_all`, and one `undo()` takes it back.
+
+```rhai
+let d = board().draft();
+let answer = d.arrange(#{
+    parts: ["R1", #{ ref: "R3", within: 3, rotation: [0, 90] }],
+    wishes: [#{ ref: "R3.1", near: "R1.1", within: 4 }],
+    time: 10,
+});
+#{ ok: answer.ok, terms: answer.terms, unmet: answer.wishes.filter(|wish| !wish.ok) }
+```
+
+| Argument | Meaning |
+|---|---|
+| `parts` | References, or maps with `ref` and any of the next five keys. Beside `parts` these keys count for all parts that do not say it themselves |
+| `side` | `"same"` (without it), `"any"`, `"front"`, or `"back"` |
+| `rotation` | One or several angles in degrees. Without it the four right angles from the one that the part has |
+| `within` | How far its position may be from where it is now |
+| `window` | Where its position may be: `#{ xMin, xMax, yMin, yMax }`. Without it, on the board |
+| `locked` | `true` moves a locked part too |
+| `wishes` | `#{ ref, near, within }`: pad `"C12.1"` is at most `within` mm from pad `"U1.23"` or from `[x, y]`, between the middles. With `"C12"` alone it is the pad on the net of the other one, or the position of the part |
+| `weights` | What a millimetre of a net costs, by name or pattern: `#{ "USB_*": 3, "LED?": 0.3 }`. Others cost 1. A net with a pour over half of the board costs nothing, because it is connected everywhere |
+| `step` | Positions are multiples of it, 0.05 mm without it |
+| `time` | Seconds, 60 at most without it. A few parts take one or two |
+| `force` | Keep the result although a part breaks a rule |
+
+The answer has the keys of `move_all`, and:
+
+- `terms`, each with `beforeMm` and `afterMm`: `connections`, the estimated length of the counted nets, half of the way around the pads of each; `wishes`, how much is missing of them in all; `moved`, how far the parts went.
+- `wishes`, one entry for each, with `ok`, `beforeMm`, and `distanceMm`. One that is not met is no violation.
+- `outside`, the parts that found no legal place on their side, at their angles, or in their window, and stayed where they were.
+- `uncounted`, the nets that cost nothing, `tried`, the number of moves, and `outOfTime`.
+
+A part whose new place breaks a rule goes back. One that broke a rule before and stays is in `violations`, so `ok` is `false` although nothing got worse.
+
+Tracks do not move along: they are in the way of other nets, and those that lose their pad are in `looseTracks`. For a new placement take the tracks of the parts away first (`d.unroute(#{ part: "R1" })`), and route after it. It knows lengths, not circuits: name wishes for decoupling capacitors, crystals, and feedback dividers, and leave out what has to stay in a certain order, such as a switching regulator.
+
+Use it for parts that have no good place yet, or that had to make room. It does not make a finished placement easier to route, because it does not know where vias and tracks need room. On a dense board of 186 parts, with all tracks taken away, `autoroute` left about as many connections open after it as with the placement by hand. Of 33 capacitors there, 21 were within 2 mm of their pin. It brought that to 32 with a wish for each, and to 19 without wishes.
+
+The same draft gives the same result, unless the time runs out.
+
 ### .unroute(what)
 
 Take tracks and vias of the board away, to route a connection anew or to make room for another one. The rest of the draft no longer sees them.

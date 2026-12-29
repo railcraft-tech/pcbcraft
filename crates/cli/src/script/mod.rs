@@ -4,6 +4,7 @@
 //! is documented in `docs/user-guide/scripting-api/`.
 
 mod api;
+mod arrange;
 mod board;
 mod circuit;
 mod compare;

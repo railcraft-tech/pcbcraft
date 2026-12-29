@@ -1,6 +1,7 @@
 //! Windowed geometry reports. The board parser stays in the KiCad adapter.
 
 mod areas;
+mod arrange;
 mod attempt;
 mod attempt_marks;
 mod check;
@@ -27,6 +28,7 @@ mod unrouted;
 mod verify;
 
 pub use areas::{pad_link, ZoneOptions};
+pub use arrange::{ArrangeOptions, Movable, NearWish, Sides};
 pub use attempt::{Attempt, AttemptOptions, Interrupted, Refusal, Stop};
 pub use check::{check_json, parse_point, Candidate};
 pub use distance::{

@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
-    boundary_gap, contact, contains, filled_separation, outline_window, stadium, window_gap,
-    BoardGeometry, Change, ClearanceClass, ClearanceRules, GeometryError, Item, Outline, Point,
-    Quantity, Shape, Source, Window,
+    boundary_gap, contact, contains, filled_separation, map_outline, outline_window, stadium,
+    window_gap, BoardGeometry, Change, ClearanceClass, ClearanceRules, GeometryError, Item,
+    Outline, Point, Quantity, Shape, Source, Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
@@ -428,6 +428,42 @@ impl<'a> Placed<'a> {
             is_own: shape.own_clearance_mm.is_some(),
             classes: Vec::new(),
         })
+    }
+
+    /// The gap that the rules want between this and a shape, wherever the two
+    /// are, as if they were on the same layer. `None` when none is about them.
+    pub(super) fn wanted(
+        &self,
+        board: &BoardGeometry,
+        rules: &ClearanceRules,
+        index: usize,
+    ) -> Option<f64> {
+        let layer = Some(board.shapes[index].layer.as_str());
+        let layer = layer.filter(|layer| layer.ends_with(".Cu"));
+        let layer = self.layer.map(|own| layer.unwrap_or(own));
+        let there = Placed {
+            item: Item { layer, ..self.item },
+            part: None,
+            layer,
+            ..self.clone()
+        };
+        let mut measures = Vec::new();
+        there.against(&Custom::of(board, rules, &there.item), index, &mut measures);
+        let wanted = measures.iter().map(|measure| measure.required);
+        wanted.reduce(f64::max)
+    }
+
+    /// The same thing of a part so far away from where it is.
+    pub(super) fn shifted(&self, by: Point) -> Self {
+        let shift = |outline: &Outline| {
+            map_outline(outline, |point| Point::new(point.x + by.x, point.y + by.y))
+        };
+        Self {
+            copper: self.copper.iter().map(shift).collect(),
+            drill: self.drill.as_ref().map(shift),
+            classes: Vec::new(),
+            ..*self
+        }
     }
 
     /// The same via somewhere else, without resolving its net again.

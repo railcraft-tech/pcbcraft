@@ -1283,7 +1283,8 @@ impl Draft {
         }))
     }
 
-    pub(super) fn base(&self) -> &BoardGeometry {
+    /// The board without the draft.
+    pub fn base(&self) -> &BoardGeometry {
         &self.base
     }
 

@@ -666,12 +666,13 @@ impl Draft {
 
     fn picture(&self, mut args: Map) -> Fallible<Dynamic> {
         let mut draw = || {
-            let attempts = match args.remove("attempts") {
-                None => false,
+            let mut asks = |name: &str| match args.remove(name) {
+                None => Ok(false),
                 Some(value) => value
                     .as_bool()
-                    .map_err(|_| anyhow::anyhow!("attempts is true or false"))?,
+                    .map_err(|_| anyhow::anyhow!("{name} is true or false")),
             };
+            let (attempts, before) = (asks("attempts")?, asks("before")?);
             if let Some(around) = args.remove("around") {
                 anyhow::ensure!(
                     !args.contains_key("window"),
@@ -694,7 +695,9 @@ impl Draft {
                     draft: &self.model,
                     attempts,
                     via_places: None,
+                    by_net: false,
                 }),
+                before,
             )
         };
         draw().map_err(|err| thrown("Draft.picture", format!("{err:#}")))

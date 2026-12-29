@@ -38,6 +38,9 @@ pub struct DraftPicture<'a> {
     pub attempts: bool,
     /// Colour the pads by how many places for a via they have.
     pub via_places: Option<&'a ViaPlaces>,
+    /// The picture has a colour for each net. Then only what is broken is
+    /// marked, and the board is not faded.
+    pub by_net: bool,
 }
 
 impl DraftPicture<'_> {
@@ -49,7 +52,10 @@ impl DraftPicture<'_> {
                 marks.insert(0, fade(frame));
             }
         }
-        let mut own = self.draft.marks(frame, layers);
+        let mut own = match self.by_net {
+            true => self.draft.marks_of_broken(frame, layers),
+            false => self.draft.marks(frame, layers),
+        };
         // The board is faded first, and the proposal lies over the attempts.
         let rest = own.split_off(own.len().min(1));
         own.append(&mut marks);
@@ -136,6 +142,13 @@ impl Draft {
         self.broken_marks(frame, &shown, &mut marks);
         let removed = self.removed_words();
         legend(frame, copper, &lengths, drilled, removed, &mut marks);
+        marks
+    }
+
+    fn marks_of_broken(&self, frame: &PixelFrame, layers: Option<&[String]>) -> Vec<Mark> {
+        let shown = |layer: &str| layers.is_none_or(|layers| layers.iter().any(|own| own == layer));
+        let mut marks = Vec::new();
+        self.broken_marks(frame, &shown, &mut marks);
         marks
     }
 

@@ -249,6 +249,15 @@ The distance between two footprints and what is around them, as `geometry_get_di
 
 The geometry picture as an [`Image`](Image.md), with the keys of `geometry_dump`: `b.picture(#{ window: b.part("U1").window, layer: "F.Cu", labels: true })`. It is drawn at the size a reply has, up to 2048 px, or `width` pixels wide. For a larger file use `geometry_dump(#{ format: "png" })`. `via_places` colours the pads by [how many places for a via](#via_placesargs) they have.
 
+`color: "net"` gives each net a colour in place of each layer, which shows where a pour or a wide track of a net goes. The twelve nets with most copper in the picture have a colour of their own and are named below it. The others have paler ones, which repeat. Clearances are left out. It is best with one layer at a time, so `layers` draws a picture of each on one sheet:
+
+```rhai
+let b = board();
+b.picture(#{ layers: ["F.Cu", "B.Cu"], color: "net" })
+```
+
+The other keys hold for each picture of a sheet, and `width` is that of the whole sheet. A net has the same colour on all of them. A sheet has no positions in millimetres, so draw with `mark` in the arguments and not on the result.
+
 ### .unrouted()
 
 The connections that are still missing, as `board_unrouted` returns them. It needs `kicad-cli` and takes seconds the first time. The answer is kept in the `Board`. When the board was saved after the script opened it, the first call is an error, because KiCad would answer about another board.

@@ -18,7 +18,9 @@ use serde_json::{json, Value};
 use super::custom::{beside_hole, Custom};
 use super::draft::{pads_of, Draft, PadId};
 
+mod drawn;
 mod necks;
+mod poured;
 use necks::PourNeck;
 
 /// The least and the most between two points of the grid.

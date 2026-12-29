@@ -1500,6 +1500,16 @@ fn a_board_member_fails_like_a_tool() {
             "ask for pad, track, via, or zone",
         ),
         (r#"b.picture(#{ format: "json" })"#, "always a PNG"),
+        (
+            r#"b.picture(#{ layer: "F.Cu", layers: ["B.Cu"] })"#,
+            "or layers for one of each",
+        ),
+        (
+            r#"b.picture(#{ layers: ["F.CU"] })"#,
+            "did you mean 'F.Cu'?",
+        ),
+        (r#"b.picture(#{ before: true })"#, "unknown field `before`"),
+        (r#"b.picture(#{ color: "part" })"#, "unknown variant `part`"),
         (r#"board("nothing.kicad_pcb")"#, "nothing.kicad_pcb"),
     ] {
         let items = emitted(script(
@@ -2070,6 +2080,31 @@ fn a_draft_is_drawn_where_it_changes_the_board() {
         other => panic!("{other:?}"),
     };
     assert_ne!(png(&items[2]), png(&items[3]), "the proposal is marked");
+}
+
+#[test]
+fn a_sheet_has_a_picture_of_each_layer_before_and_after() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: [[19.175, 20], [19.175, 17]] });
+        let window = #{ xMin: 17, xMax: 22, yMin: 16, yMax: 21 };
+        let both = #{ window: window, layers: ["F.Cu", "B.Cu"], width: 800 };
+        let one = d.picture(#{ window: window, layer: "F.Cu", width: 390 });
+        let sheet = d.picture(both);
+        // Two square pictures and a title above them.
+        emit([[sheet.width > 780, sheet.height > one.height, sheet.height < 2 * one.height], [true, true, true]]);
+        let change = d.picture(both + #{ before: true });
+        emit([change.height > 2 * one.height, true]);
+        // The legend is below, and the positions are those of the board.
+        let nets = b.picture(#{ window: window, layer: "F.Cu", color: "net", width: 390 });
+        emit([[nets.height > one.height, nets.to_mm([0, 0]) == one.to_mm([0, 0])], [true, true]]);
+        "#,
+        3,
+    );
 }
 
 #[test]

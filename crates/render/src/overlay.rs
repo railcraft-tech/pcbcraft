@@ -97,6 +97,29 @@ pub fn pixel_frame(width: u32, height: u32) -> PixelFrame {
     }
 }
 
+/// Pictures at their `places` on a white sheet, in pixels.
+pub fn sheet_png(
+    pictures: &[Vec<u8>],
+    places: &[(u32, u32)],
+    (width, height): (u32, u32),
+) -> Result<Vec<u8>> {
+    let mut sheet =
+        Pixmap::new(width, height).ok_or_else(|| anyhow!("cannot allocate {width}x{height}"))?;
+    sheet.fill(tiny_skia::Color::WHITE);
+    for (picture, &(x, y)) in pictures.iter().zip(places) {
+        let picture = decode(picture)?;
+        sheet.draw_pixmap(
+            x as i32,
+            y as i32,
+            picture.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+    }
+    encode(&sheet)
+}
+
 fn decode(png: &[u8]) -> Result<Pixmap> {
     Pixmap::decode_png(png).map_err(|err| anyhow!("not a PNG: {err}"))
 }

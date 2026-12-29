@@ -506,6 +506,7 @@ mod tests {
                 draft: &draft,
                 attempts: false,
                 via_places: Some(&places),
+                by_net: false,
             };
             picture.marks(&frame, Some(&[layer.to_string()]))
         };

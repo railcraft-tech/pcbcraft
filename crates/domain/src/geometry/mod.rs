@@ -15,6 +15,7 @@ pub mod maze;
 mod necks;
 mod offset;
 mod own_rules;
+mod patches;
 mod pour;
 mod raster;
 pub use area::NamedArea;

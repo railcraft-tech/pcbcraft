@@ -108,6 +108,15 @@ pub fn spice_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::
     OutputFormat::restricted(d, SPICE_FORMATS)
 }
 
+/// What a picture of the board has a colour for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PictureColor {
+    #[default]
+    Layer,
+    Net,
+}
+
 /// Fabrication profile of `board setup`. `show` prints the current rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -8,10 +8,9 @@ use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Subcommand};
 use pcbcraft_application::board::rules::{self, NetRules};
 use pcbcraft_application::geometry::{
-    board_summary, check_json, distance_between, distance_json, dump_json, dump_view, find_symbol,
-    free_json, occupied_json, parse_point, render_distance, unrouted_json, verify, Candidate,
-    DistanceOptions, DistanceReport, Draft, DraftPicture, DumpOptions, Fit, FreeOptions, Guides,
-    OccupiedOptions,
+    board_summary, check_json, distance_between, distance_json, dump_json, find_symbol, free_json,
+    occupied_json, parse_point, render_distance, unrouted_json, verify, Candidate, DistanceOptions,
+    DistanceReport, Draft, DumpOptions, Fit, FreeOptions, Guides, OccupiedOptions,
 };
 use pcbcraft_application::ports::{DraftFindings, NetClassStore};
 use pcbcraft_domain::geometry::{
@@ -23,14 +22,15 @@ use pcbcraft_kicad::geometry::{load_board_items, load_cached, load_clearance_rul
 use pcbcraft_kicad::net_classes::KicadNetClasses;
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::saved::{open_in_kicad, SavedFile};
-use pcbcraft_render::{geometry_png, MAX_SIDE, PICTURE_MARGIN_MM};
+use pcbcraft_render::MAX_SIDE;
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::args::{
-    distance_format, dump_format, human, json, net_class_format, OutputFormat, DISTANCE_FORMATS,
-    DUMP_FORMATS, NET_CLASS_FORMATS,
+    distance_format, dump_format, human, json, net_class_format, OutputFormat, PictureColor,
+    DISTANCE_FORMATS, DUMP_FORMATS, NET_CLASS_FORMATS,
 };
+use super::board_picture::{Picture, Shown};
 use super::marks;
 use super::output::{place, MediaType, Outcome, Target, EMITTED_IMAGE_SIDE};
 
@@ -109,6 +109,11 @@ pub struct DumpArgs {
     #[arg(long, value_name = "PX")]
     #[serde(default)]
     width: Option<u32>,
+    /// What the copper has a colour for. With `net` clearances are left out,
+    /// and the nets with most copper are named. Needs `--format png`.
+    #[arg(long, value_enum, default_value_t)]
+    #[serde(default)]
+    pub(crate) color: PictureColor,
     /// Comma-separated nets drawn in blue over the faded picture. Needs `--format png`.
     #[arg(long, value_delimiter = ',')]
     #[serde(default)]
@@ -442,7 +447,7 @@ fn execute(cwd: &Path, kind: GeometryKind) -> Result<Outcome> {
         GeometryKind::Dump(mut args) => {
             let (window, input) = dump_target(cwd, args.window.take(), args.input.take())?;
             let loaded = Loaded::open(cwd, input.as_deref(), args.board.as_deref())?;
-            Ok(dump(cwd, &loaded, window, args, None)?.about([loaded.saved]))
+            Ok(dump(cwd, &loaded, window, args, Shown::default())?.about([loaded.saved]))
         }
         GeometryKind::IsOccupied(args) => {
             let loaded = Loaded::open(cwd, args.input.as_deref(), args.board.as_deref())?;
@@ -594,7 +599,7 @@ pub(crate) fn dump(
     loaded: &Loaded,
     window: Option<Window>,
     args: DumpArgs,
-    draft: Option<DraftPicture>,
+    shown: Shown,
 ) -> Result<Outcome> {
     let png = args.format == OutputFormat::Png;
     if !args.mark.is_empty() && !png {
@@ -613,6 +618,10 @@ pub(crate) fn dump(
     if !(highlight.is_empty() && guides.is_empty()) && !png {
         bail!("labels, grid, and highlight need format png");
     }
+    ensure!(
+        png || args.color == PictureColor::Layer,
+        "color needs format png"
+    );
     if let Some(width) = args.width {
         ensure!(png, "width needs format png");
         ensure!(
@@ -627,43 +636,27 @@ pub(crate) fn dump(
         layers: args.layer,
         nets: args.net,
     };
-    let board = &loaded.board;
     let target = dump_file_target(cwd, args.format, args.output.as_deref());
     if png {
-        // The picture shows a margin around the window, so shapes that reach
-        // only the margin are drawn too. Otherwise a zone shows the cut-out
-        // of a via that was left out as an empty hole.
-        let picture = window.map(|window| window.grown(PICTURE_MARGIN_MM));
-        let view = dump_view(board, picture, &options)?;
         let target = target.expect("png is always a file");
-        // What goes into a reply is shrunk to this size anyway, and a
-        // smaller picture is drawn several times faster.
-        let max_side = match target {
-            Target::Inline => EMITTED_IMAGE_SIDE,
-            _ => MAX_SIDE,
-        };
-        let window = window.unwrap_or(view.window);
-        let max_side = args.width.map_or(max_side, |width| {
-            let shown = window.grown(PICTURE_MARGIN_MM);
-            let side = f64::from(width) * (shown.longer_side() / shown.width()).max(1.0);
-            (side.round() as u32).min(max_side)
-        });
-        let (bytes, frame) = geometry_png(
-            &view.shapes,
+        let picture = Picture {
             window,
-            options.detailed,
-            options.precision,
-            max_side,
-        )?;
-        let layers = options.layers.as_deref();
-        let mut all = highlight.marks(board, &frame, layers)?;
-        all.extend(draft.iter().flat_map(|draft| draft.marks(&frame, layers)));
-        all.extend(guides.marks(board, &frame, layers)?);
-        all.extend(marks);
-        let bytes = marks::paint(bytes, &frame, &all)?;
-        return Ok(Outcome::image(PNG_NAME, bytes, frame, target));
+            options,
+            highlight,
+            guides,
+            marks,
+            by_net: args.color == PictureColor::Net,
+            // What goes into a reply is shrunk to this size anyway, and a
+            // smaller picture is drawn several times faster.
+            max_side: match target {
+                Target::Inline => EMITTED_IMAGE_SIDE,
+                _ => MAX_SIDE,
+            },
+            width: args.width,
+        };
+        return picture.draw(&loaded.board, shown, target);
     }
-    let value = dump_json(board, window, &options)?;
+    let value = dump_json(&loaded.board, window, &options)?;
     match target {
         Some(target) => {
             let text = serde_json::to_string_pretty(&value)?;
@@ -680,7 +673,7 @@ pub(crate) fn dump(
 
 /// Narrower pictures show nothing.
 const MIN_WIDTH: u32 = 64;
-const PNG_NAME: &str = "pcb-geometry.png";
+pub(super) const PNG_NAME: &str = "pcb-geometry.png";
 const JSON_NAME: &str = "pcb-geometry.json";
 
 /// The file a dump goes to. `None` prints the JSON on stdout.

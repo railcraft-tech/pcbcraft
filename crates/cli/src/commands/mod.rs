@@ -18,6 +18,7 @@ use self::programs::Simulator;
 
 pub mod args;
 pub mod board;
+pub(crate) mod board_picture;
 pub mod components;
 pub mod elmer;
 pub mod export;
@@ -565,6 +566,7 @@ fn registry() -> Vec<Tool> {
                     "labels": {"type": "boolean", "description": "Name every part on the picture. Needs format png."},
                     "grid": {"type": "number", "description": "Draw a grid with this many millimetres between lines, numbered along the top and left edge. Use it to read positions off the picture. Needs format png."},
                     "width": {"type": "integer", "description": "Width of the picture in pixels. Omit it for one as large as is useful. Needs format png."},
+                    "color": {"type": "string", "enum": ["layer", "net"], "description": "What the copper of the picture has a colour for. net names the nets with most copper and leaves clearances out: best with one layer. Defaults to layer. Needs format png."},
                     "highlight": {"type": "array", "items": {"type": "string"}, "description": "Nets drawn in blue over the faded picture, for example [\"/USB_P\"]. Needs format png."},
                     "output": {"type": "string", "description": "JSON defaults to stdout. PNG defaults to pcb-geometry.png. inline returns the file in the response: a PNG as an image."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."},

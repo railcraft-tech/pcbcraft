@@ -532,6 +532,14 @@ An [`Image`](Image.md) of the proposal: the board faded, new copper in a strong 
 
 `via_places: true` colours the pads by how many places for a via they have, as [`b.picture`](Board.md#via_placesargs) does.
 
+`layers: [...]` and `color: "net"` are those of [`b.picture`](Board.md#pictureargs): a picture for each layer on one sheet, and a colour for each net. `before: true` adds the same pictures without the draft. With `color: "net"` the copper of the draft looks like all other copper, and the pours of both are filled as `refill()` estimates them, so that you see what the draft does to them:
+
+```rhai
+let d = board().draft();
+d.track(#{ net: "SIG", layer: "B.Cu", width: 0.25, points: [[19.175, 18], [23.175, 18]] });
+d.picture(#{ layers: ["F.Cu", "B.Cu"], color: "net", before: true })
+```
+
 `attempts: true` adds the attempts that are not on the draft: those that fit as thin lines, each in its own colour with its name, and those that do not as dashed lines, red where they were blocked. It draws the 24 best and names 8.
 
 ### .verify()

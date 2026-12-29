@@ -11,6 +11,7 @@ use anyhow::{bail, Result};
 use pcbcraft_domain::geometry::{
     sample_outline, Outline, PixelFrame, Point, Shape, Source, Window,
 };
+use pcbcraft_domain::overlay::Rgba;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 
 /// Longest side of a saved picture in pixels.
@@ -28,26 +29,40 @@ const ZONE_OPACITY: f32 = 0.6;
 /// `--detailed` samples closer than this to the previous dot are skipped.
 const DOT_SPACING_PX: f32 = 4.0;
 const DOT_RADIUS_PX: f32 = 1.2;
+/// Around the copper of a layer whose shapes have colours of their own.
+const MANY_COLORS_RIM: (u8, u8, u8) = (60, 60, 60);
+
+/// The colour of a shape instead of that of its layer.
+pub type ShapeColor<'a> = &'a dyn Fn(&Shape) -> Option<Rgba>;
 
 /// Draws `shapes` over `window` plus [`PICTURE_MARGIN_MM`] on each side, and
 /// returns the PNG with the frame that maps board millimetres to its pixels.
 /// Callers should select shapes against `window.grown(PICTURE_MARGIN_MM)`, or
-/// a large zone shows its cut-outs for items that were left out.
+/// a large zone shows its cut-outs for items that were left out. With `colors`
+/// clearances are left out, because nothing would say whose they are.
 pub fn geometry_png(
     shapes: &[&Shape],
     window: Window,
     detailed: bool,
     precision: f64,
     max_side: u32,
+    colors: Option<ShapeColor>,
 ) -> Result<(Vec<u8>, PixelFrame)> {
     if detailed && !(precision > 0.0 && precision.is_finite()) {
         bail!("detailed precision must be a positive number of millimetres");
     }
     let frame = frame(window, max_side);
-    Ok((draw(shapes, &frame, detailed, precision)?, frame))
+    let dots = detailed.then_some(precision);
+    Ok((draw(shapes, &frame, dots, colors)?, frame))
 }
 
-fn draw(shapes: &[&Shape], frame: &PixelFrame, detailed: bool, precision: f64) -> Result<Vec<u8>> {
+/// `dots` is how far samples of the outlines are from each other.
+fn draw(
+    shapes: &[&Shape],
+    frame: &PixelFrame,
+    dots: Option<f64>,
+    colors: Option<ShapeColor>,
+) -> Result<Vec<u8>> {
     let mut pixmap = new_pixmap(frame)?;
     pixmap.fill(Color::WHITE);
     let mut scratch = new_pixmap(frame)?;
@@ -63,7 +78,7 @@ fn draw(shapes: &[&Shape], frame: &PixelFrame, detailed: bool, precision: f64) -
         let rgb = layer_color(layer);
         let halos: Vec<&Outline> = members
             .iter()
-            .filter(|shape| shape.blocks)
+            .filter(|shape| shape.blocks && colors.is_none())
             .map(|shape| &shape.clearance)
             .collect();
         if !halos.is_empty() {
@@ -87,10 +102,13 @@ fn draw(shapes: &[&Shape], frame: &PixelFrame, detailed: bool, precision: f64) -
                 continue;
             }
             scratch.fill(Color::TRANSPARENT);
+            let color = |shape| colors.and_then(|own| own(shape));
+            let color = |shape| color(shape).map_or(rgb, |own| (own.0, own.1, own.2));
             for shape in part {
-                fill_outline(&mut scratch, frame, &shape.occupied, rgb);
+                fill_outline(&mut scratch, frame, &shape.occupied, color(shape));
             }
-            outline_edges(&mut scratch, darker(rgb));
+            let rim = colors.map_or(darker(rgb), |_| MANY_COLORS_RIM);
+            outline_edges(&mut scratch, rim);
             composite(&mut pixmap, &scratch, opacity);
         }
     }
@@ -105,7 +123,7 @@ fn draw(shapes: &[&Shape], frame: &PixelFrame, detailed: bool, precision: f64) -
         stroke_outline(&mut pixmap, frame, shape);
     }
 
-    if detailed {
+    if let Some(precision) = dots {
         let mut dots = PathBuilder::new();
         for shape in shapes {
             push_samples(
@@ -297,7 +315,7 @@ fn composite(target: &mut Pixmap, layer: &Pixmap, opacity: f32) {
     target.draw_pixmap(0, 0, layer.as_ref(), &paint, Transform::identity(), None);
 }
 
-/// Darkens the rim of the painted area of a one-colour layer.
+/// Darkens the rim of the painted area of a layer.
 ///
 /// A pixel is on the rim as far as it is more covered than its least covered
 /// neighbour, so the line follows anti-aliased curves and straight edges alike,
@@ -590,7 +608,7 @@ mod tests {
             y_min: 0.0,
             y_max: 10.0,
         };
-        let bytes = draw(&shapes, &test_frame(window), false, 0.01).unwrap();
+        let bytes = draw(&shapes, &test_frame(window), None, None).unwrap();
         let (width, height, pixels) = decode(&bytes);
         assert!(width > 10 && height > 10);
         let real = frame(window, MAX_SIDE);
@@ -608,7 +626,7 @@ mod tests {
     fn corners_get_no_dots_and_the_rim_is_a_darker_line() {
         let pad = rect("F.Cu", Source::Pad);
         let window = window(-1.0, 11.0);
-        let bytes = draw(&[&pad], &test_frame(window), false, 0.01).unwrap();
+        let bytes = draw(&[&pad], &test_frame(window), None, None).unwrap();
         let (width, _, pixels) = decode(&bytes);
         let frame = test_frame(window);
         let middle = pixel_at(&pixels, width, &frame, Point::new(5.0, 5.0));
@@ -628,7 +646,7 @@ mod tests {
         let first = square("F.Cu", Source::Track, 0.0, 6.0);
         let second = square("F.Cu", Source::Track, 4.0, 10.0);
         let window = window(-1.0, 11.0);
-        let bytes = draw(&[&first, &second], &test_frame(window), false, 0.01).unwrap();
+        let bytes = draw(&[&first, &second], &test_frame(window), None, None).unwrap();
         let (width, _, pixels) = decode(&bytes);
         let frame = test_frame(window);
         let single = pixel_at(&pixels, width, &frame, Point::new(2.0, 2.0));
@@ -650,7 +668,7 @@ mod tests {
         let front = rect("F.Cu", Source::Track);
         let plane = rect("In2.Cu", Source::Zone);
         let window = window(-1.0, 11.0);
-        let bytes = draw(&[&front, &plane], &test_frame(window), false, 0.01).unwrap();
+        let bytes = draw(&[&front, &plane], &test_frame(window), None, None).unwrap();
         let (width, _, pixels) = decode(&bytes);
         let frame = test_frame(window);
         let [red, green, blue, _] = pixel_at(&pixels, width, &frame, Point::new(5.0, 5.0));
@@ -669,7 +687,7 @@ mod tests {
         };
         drill.clearance = drill.occupied.clone();
         let window = window(-0.5, 0.5);
-        let (bytes, frame) = geometry_png(&[&drill], window, false, 0.01, MAX_SIDE).unwrap();
+        let (bytes, frame) = geometry_png(&[&drill], window, false, 0.01, MAX_SIDE, None).unwrap();
         let (width, _, pixels) = decode(&bytes);
         assert_eq!(frame, super::frame(window, MAX_SIDE));
         assert_eq!(
@@ -688,10 +706,10 @@ mod tests {
         let window = window(5.0, 15.0);
         let picture = test_frame(window);
         let corner = Point::new(10.0, 10.0);
-        let plain = draw(&[&graphic], &test_frame(window), false, 0.01).unwrap();
+        let plain = draw(&[&graphic], &test_frame(window), None, None).unwrap();
         let (width, _, pixels) = decode(&plain);
         assert!(pixel_at(&pixels, width, &picture, corner)[0] > 60);
-        let detailed = draw(&[&graphic], &test_frame(window), true, 0.01).unwrap();
+        let detailed = draw(&[&graphic], &test_frame(window), Some(0.01), None).unwrap();
         let (width, _, pixels) = decode(&detailed);
         assert!(pixel_at(&pixels, width, &picture, corner)[0] < 60);
         // A fine step on a 2 mm circle would otherwise be a solid band of dots.

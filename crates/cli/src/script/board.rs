@@ -18,6 +18,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::commands::board_picture::Shown;
 use crate::commands::geometry::{self as commands, Loaded};
 use crate::commands::kicad;
 use crate::commands::output::{Outcome, ScratchDir};
@@ -595,22 +596,29 @@ impl Board {
     /// The PNG of `geometry dump`. It is drawn at the size a reply has,
     /// unless `output` asks for a file.
     fn picture(&self, args: Map) -> Fallible<Dynamic> {
-        self.draw(args, None)
+        self.draw(args, None, false)
             .map_err(|err| thrown("Board.picture", format!("{err:#}")))
     }
 
     /// The picture, with `draft` on it. Its changes set the window when the
-    /// arguments do not.
+    /// arguments do not. `before` adds the board without it.
     pub(super) fn draw(
         &self,
         mut args: Map,
         draft: Option<DraftPicture>,
+        before: bool,
     ) -> anyhow::Result<Dynamic> {
         let session = &self.0.session;
         if args.contains_key("format") {
             anyhow::bail!("a picture is always a PNG; leave out format");
         }
         let asked = args.remove("via_places");
+        let layers = args.remove("layers");
+        anyhow::ensure!(
+            layers.is_none() || !args.contains_key("layer"),
+            "give layer for one picture, or layers for one of each"
+        );
+        let layers: Option<Names> = layers.map(|layers| self.read(layers)).transpose()?;
         args.insert("format".into(), "png".into());
         args.entry("output".into()).or_insert("inline".into());
         let mut args: commands::DumpArgs =
@@ -632,11 +640,17 @@ impl Board {
                 draft: model,
                 attempts: draft.is_some_and(|shown| shown.attempts),
                 via_places: Some(places),
+                by_net: false,
             }),
             None => draft,
         };
+        let shown = Shown {
+            draft,
+            layers: layers.map_or_else(Vec::new, Names::all),
+            before,
+        };
         let Outcome { product, .. } =
-            commands::dump(session.cwd(), &self.0.loaded, window, args, draft)?;
+            commands::dump(session.cwd(), &self.0.loaded, window, args, shown)?;
         convert::into_script(session, product).map_err(anyhow::Error::msg)
     }
 

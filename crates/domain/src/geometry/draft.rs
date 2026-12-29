@@ -132,13 +132,7 @@ impl Change {
 }
 
 impl Shape {
-    pub(super) fn copper(
-        source: Source,
-        layer: &str,
-        net: &str,
-        width: f64,
-        outline: Outline,
-    ) -> Self {
+    pub fn copper(source: Source, layer: &str, net: &str, width: f64, outline: Outline) -> Self {
         Self {
             source,
             layer: layer.into(),

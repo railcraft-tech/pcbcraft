@@ -63,6 +63,7 @@ For anything that asks the board more than one question, start with `let b = boa
 | What is at a point | `b.is_occupied([20, 20], #{ layer: "F.Cu" })` |
 | Distance between parts | `b.distance("C1", "U1")` |
 | A picture to draw on | `b.picture(#{ window: b.part("U1").window, layer: "F.Cu" })` |
+| How the pours and wide tracks of each net run, layer by layer, before and after a draft | `d.picture(#{ layers: ["F.Cu", "B.Cu"], color: "net", before: true })` |
 | Missing connections (runs KiCad, seconds) | `b.unrouted()` |
 
 - `b.shapes` returns `Shape` values with `.net`, `.ref`, `.pad`, `.layer`, `.at`, `.window`, `.width`, and `.occupied`. It returns only what matches, without the board outline that a dump adds. Emit `shapes` directly and they become maps, but a pour's outline is long: return the few fields you need.

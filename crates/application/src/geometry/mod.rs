@@ -16,12 +16,14 @@ mod free;
 mod guides;
 mod narrow;
 mod nearest;
+mod net_colors;
 mod occupied;
 mod own_rules;
 mod place;
 mod pours;
 mod route;
 mod shapes;
+mod sheet;
 mod stitch;
 mod stuck;
 mod summary;
@@ -50,6 +52,7 @@ pub use free::{free_json, Fit, FreeOptions};
 pub use guides::{grid, Guides};
 pub(crate) use narrow::is_too_narrow;
 pub use nearest::{nearest_json, NearestOptions};
+pub use net_colors::NetColors;
 pub use occupied::{occupied_json, OccupiedOptions};
 pub(crate) use own_rules::read_own_rules;
 pub use own_rules::KIND as OWN_RULES;
@@ -59,6 +62,7 @@ pub use shapes::{
     centre_json, find_pad, net_pads, outline_map, select_shapes, shape_map, window_json,
     ShapeFilter,
 };
+pub use sheet::Sheet;
 pub use stitch::{StitchOptions, StitchTo};
 pub use summary::board_summary;
 pub use unroute::Selection;

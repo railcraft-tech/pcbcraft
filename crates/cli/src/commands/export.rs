@@ -2,7 +2,9 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_application::export::{correct_position, jlcpcb_bom, mechanical_page};
+use pcbcraft_application::export::{
+    correct_position, is_header_only, jlcpcb_bom, mechanical_page, ListComparison,
+};
 use pcbcraft_application::geometry::{symbol_view, Guides};
 use pcbcraft_application::ports::{BoardSource, Fabrication, RotationDb};
 use pcbcraft_domain::drawing::Side;
@@ -10,7 +12,7 @@ use pcbcraft_domain::geometry::{
     board_window, parse_millimetres, render_frame, square_around, symbol_face, Face,
     KICAD_WHOLE_BOARD_MARGIN,
 };
-use pcbcraft_domain::parts::FallbackChoice;
+use pcbcraft_domain::parts::{FallbackChoice, LCSC_FIELDS};
 use pcbcraft_kicad::board_setup::{loose_rules, LooseRules};
 use pcbcraft_kicad::dxf::parse_outline;
 use pcbcraft_kicad::excellon;
@@ -58,28 +60,50 @@ fn bom_result(cwd: &Path, args: &BomArgs) -> Result<Outcome> {
     let choices = FallbackChoice::parse_all(&args.use_fallback)?;
     let schematic = project.schematic.as_ref().context("no schematic")?;
     require_file(schematic, "schematic")?;
-    let saved = SavedFile::of(schematic);
+    let mut files = vec![SavedFile::of(schematic)];
     let dir = ScratchDir::new("bom");
     let temp = dir.join("bom.csv");
-    KiCad::from_env().export_bom(schematic, &temp)?;
+    let kicad = KiCad::from_env();
+    kicad.export_bom(schematic, &temp)?;
     let bom = jlcpcb_bom(&fs::read_to_string(&temp)?, &choices)?;
-    let note = if bom.without_number.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "{} parts have no LCSC number (field {}): {}\n",
-            bom.without_number.len(),
-            pcbcraft_domain::parts::LCSC_FIELDS.join(", "),
-            bom.without_number.join(" ")
-        )
-    };
+    let mut compared = None;
+    if let Some(board) = project.board.as_ref().filter(|board| board.is_file()) {
+        files.push(SavedFile::of(board));
+        let temp = dir.join("pos.csv");
+        kicad.export_pos(board, &temp)?;
+        let positions = fs::read_to_string(&temp)?;
+        if !is_header_only(&positions) {
+            compared = ListComparison::of(&bom.csv, &positions)?;
+        }
+    }
     let file = csv_file(
         cwd,
         args.output.as_deref(),
         format!("{}-bom.csv", project.stem()),
         bom.csv,
     );
-    Ok(file.after(&note).about([saved]))
+    let file = match compared {
+        Some(compared) => with_comparison(file, &compared),
+        // Nothing is placed yet, so there is no CPL that could differ.
+        None if bom.without_number.is_empty() => file,
+        None => file.after(&format!(
+            "{} parts have no LCSC number (field {}): {}\n",
+            bom.without_number.len(),
+            LCSC_FIELDS.join(", "),
+            bom.without_number.join(" ")
+        )),
+    };
+    Ok(file.about(files))
+}
+
+/// The files are made in any case, so that one can look at them, but an order
+/// whose lists do not match fails.
+fn with_comparison(outcome: Outcome, compared: &ListComparison) -> Outcome {
+    let code = i32::from(!compared.is_match());
+    Outcome {
+        code,
+        ..outcome.after(&compared.to_string())
+    }
 }
 
 fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
@@ -176,6 +200,11 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
         local.as_deref(),
         &extras,
     )?;
+    let compared = match &bom_text {
+        Some(bom) => ListComparison::of(bom, &produced.csv)?,
+        None => None,
+    };
+    let compared = compared.unwrap_or_default();
     let report = if args.quiet {
         ""
     } else {
@@ -183,7 +212,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
     };
     if args.dry_run {
         let note = Outcome::note(format!("{report}Not writing (dry-run).\n"));
-        return Ok(note.about(files));
+        return Ok(with_comparison(note, &compared).about(files));
     }
     let file = csv_file(
         cwd,
@@ -191,7 +220,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
         format!("{stem}-cpl.csv"),
         produced.csv,
     );
-    Ok(file.after(report).about(files))
+    Ok(with_comparison(file.after(report), &compared).about(files))
 }
 
 fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
@@ -373,13 +402,48 @@ mod tests {
     use pcbcraft_domain::geometry::{board_window, Point};
     use serde_json::json;
 
-    use super::two_d;
-    use crate::commands::args::TwoDArgs;
-    use crate::commands::output::{Product, ScratchDir};
+    use super::{cpl, two_d};
+    use crate::commands::args::{CplArgs, TwoDArgs};
+    use crate::commands::output::{Frontend, Product, ScratchDir};
     use pcbcraft_application::ports::BoardSource;
     use pcbcraft_kicad::KiCad;
 
     const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/two-resistors");
+
+    /// A CPL of one part on the back, whose BOM has `number` for it.
+    fn exported_cpl(dir: &ScratchDir, number: &str) -> crate::commands::output::CommandOutput {
+        std::fs::create_dir_all(dir.join("")).unwrap();
+        for (name, text) in [
+            (
+                "pos.csv",
+                "Ref,Val,Package,PosX,PosY,Rot,Side\nQ1,X,SOT-23,1,2,0,bottom\n",
+            ),
+            (
+                "bom.csv",
+                &format!("Designator,Comment,LCSC Part #\nQ1,X,{number}\n"),
+            ),
+            ("db.csv", "pattern,rotation\n^SOT-23,-90\n"),
+        ] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let args: CplArgs = serde_json::from_value(
+            json!({"input": "pos.csv", "bom": "bom.csv", "db": "db.csv", "quiet": true}),
+        )
+        .unwrap();
+        cpl(&dir.join(""), &args).deliver(Frontend::Cli)
+    }
+
+    #[test]
+    fn a_cpl_that_does_not_match_the_bom_is_written_and_fails() {
+        let dir = ScratchDir::new("cpl-lists");
+        let good = exported_cpl(&dir, "C1");
+        assert_eq!(good.code, 0, "{}", good.stderr);
+        std::fs::remove_file(dir.join("pos-cpl.csv")).unwrap();
+        let bad = exported_cpl(&dir, "");
+        assert_eq!(bad.code, 1);
+        assert!(bad.stderr.contains("without an LCSC number"), "{bad:?}");
+        assert!(dir.join("pos-cpl.csv").is_file());
+    }
 
     /// Bounding box of the pixels KiCad painted: the background is transparent.
     fn painted_box(png_bytes: &[u8]) -> (f64, f64, f64, f64) {

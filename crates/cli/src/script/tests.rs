@@ -1090,6 +1090,31 @@ fn a_failed_test_run_is_an_answer_with_its_findings() {
 }
 
 #[test]
+fn an_export_whose_lists_do_not_match_still_gives_its_file() {
+    let dir = board();
+    for (name, text) in [
+        (
+            "pos.csv",
+            "Ref,Val,Package,PosX,PosY,Rot,Side\nQ1,X,SOT-23,1,2,0,top\n",
+        ),
+        ("bom.csv", "Designator,LCSC Part #\nR1,C1\n"),
+        ("db.csv", "pattern,rotation\n^SOT-23,-90\n"),
+    ] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let outcome = script(
+        &dir,
+        r#"parse_csv(export_cpl(#{ input: "pos.csv", bom: "bom.csv", db: "db.csv" }))"#,
+    );
+    assert!(
+        outcome.notes.contains("placed, but not in the BOM: Q1"),
+        "{}",
+        outcome.notes
+    );
+    assert_eq!(data(&emitted(outcome)[0])[0]["Designator"], "Q1");
+}
+
+#[test]
 fn a_test_run_that_cannot_start_throws() {
     let dir = board();
     let items = emitted(script(

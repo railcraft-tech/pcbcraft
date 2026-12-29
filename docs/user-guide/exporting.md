@@ -20,11 +20,22 @@ pcbcraft export pos board.kicad_pro
 pcbcraft export cpl board.kicad_pro --local corrections.yaml
 ```
 
-`bom` is the JLCPCB bill (`Designator`, `Comment`, `Footprint`, `LCSC Part #`). A comment that contains a comma is replaced with the footprint name. The LCSC number is read from the symbol field `LCSC`, `LCSC Part #`, `LCSC Part Number`, or `LCSC Part`, the first one that is filled. Parts with none are named in a note.
-
-`pos` is the raw KiCad position file, measured from the drill/place origin when the board plots its gerbers from there, so the two line up. A part that is in only one of the BOM and the CPL is a warning. `cpl` is the five-column file JLCPCB wants (`Designator`, `Mid X`, `Mid Y`, `Layer`, `Rotation`). It applies the rotation database, then `corrections.yaml`, which wins. Pass the project, or a fresh position file. A second run on an already corrected CPL mirrors the bottom again. `--dry-run` prints the moves and writes nothing.
+`bom` is the JLCPCB bill (`Designator`, `Comment`, `Footprint`, `LCSC Part #`). A comment that contains a comma is replaced with the footprint name. The LCSC number is read from the symbol field `LCSC`, `LCSC Part #`, `LCSC Part Number`, or `LCSC Part`, the first one that is filled. 
+`pos` is the raw KiCad position file, measured from the drill/place origin when the board plots its gerbers from there, so the two line up. `cpl` is the five-column file JLCPCB wants (`Designator`, `Mid X`, `Mid Y`, `Layer`, `Rotation`). It applies the rotation database, then `corrections.yaml`, which wins. Pass the project, or a fresh position file. A second run on an already corrected CPL mirrors the bottom again. `--dry-run` prints the moves and writes nothing.
 
 Defaults: `board-bom.csv`, `board-pos.csv`, `board-cpl.csv`.
+
+### When the two lists do not match
+
+JLCPCB buys from the BOM and places from the CPL. Both exports compare the two, and fail (exit code 1) when they do not match. The files are written all the same, so that you can look at them:
+
+| Message | What to do |
+|---|---|
+| Placed, but without an LCSC number | Write the number into the field `LCSC`, or take the part out of the position files, such as a pad for a wire |
+| Placed, but not in the BOM | Take the part out of the position files, or put it into the BOM |
+| Ordered, but not placed | You would pay for a part that nobody solders. Take it out of the BOM, or put it into the position files |
+
+*Exclude from bill of materials* and *Exclude from position files* are in the properties of a symbol and of a footprint. A part without a number that is not placed either is soldered by hand, so it is only named. Fiducials (`FID1`, `FP1`) are left out.
 
 ### Order a spare part
 

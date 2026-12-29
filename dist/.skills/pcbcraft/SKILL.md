@@ -75,6 +75,7 @@ The command checks the written files with `kicad-cli`. If the board or the rules
 ## Export
 
 - `pcbcraft export bom <project.kicad_pro>` writes a JLCPCB BOM. A symbol names its spare parts in the field `LCSC-Fallback` (numbers separated by commas, the best one first). `--use-fallback SW1,SW2` orders them, `SW1=C318884` a certain one. Give `export cpl` the same option. The `lcsc` skill says how to choose spare parts.
+- `export bom` and `export cpl` compare the two lists and exit with 1 when they do not match: a placed part without an LCSC number or outside the BOM, or an ordered part that is not placed. The files are written. Do not pass them on before that is repaired in the schematic: a number in `LCSC`, or *Exclude from position files* or *from bill of materials*.
 - `pcbcraft export pos <project.kicad_pro>` writes the raw KiCad position CSV.
 - `pcbcraft export cpl <project.kicad_pro> --local corrections.yaml` writes the five-column JLCPCB CPL. A second run on an already corrected file mirrors the bottom again. Pass a fresh KiCad position file, not the previous CPL.
 - `pcbcraft export gerbers <project.kicad_pro> -o board.zip`. A note names rules of the project that are looser than the fabricator's: DRC was silent about those. Run `board setup` for the fabricator the user orders from, then DRC again, before the files go out.

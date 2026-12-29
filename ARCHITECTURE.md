@@ -66,6 +66,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 - Commands that exist to change the project write their files themselves and return `Text`, except `stackup apply`, which returns `Data`. These are `board setup`, `board net-classes add|remove`, `tests init`, `components sync`, `parts download-*`, `skills install`, and the JUnit file of `tests run`. `kicad apply` changes the board in the running KiCad, `kicad schematic-apply` the files of the sheets, `kicad update-pcb` the file of the board, and `kicad resolve` ends a change of either. They return `Data`.
 - `output: "inline"` gives `Target::Inline`: MCP returns the file in the response (a PNG as an image, CSV or JSON as text), and the CLI writes it under its name.
 - `ScratchDir` is a temporary directory for `kicad-cli` output. It is removed when the command returns.
+- `export bom` and `export cpl` hold the BOM and the CPL against each other (`application::export::ListComparison`). When they do not match, the outcome has its file and the exit code 1. A script gets the file, and the reason in its log.
 - Exit codes: 0 means success, 1 means a failure (for example a failed test or a command error), and 2 means a schema or setup error.
 - A relative path is resolved from the current directory. Over MCP it is resolved from the `cwd` argument, which is required and must be absolute. The server never changes its own directory.
 

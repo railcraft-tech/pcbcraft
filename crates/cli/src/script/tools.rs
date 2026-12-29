@@ -61,10 +61,16 @@ fn call(
     convert::into_script(session, outcome.product).map_err(fail)
 }
 
-/// Whether a failed tool answers with data that says `ok: false`, as a failed
-/// test run does. A script reads the findings from it, so it is not an error.
+/// Whether a failed tool has an answer all the same: data that says `ok: false`,
+/// as a failed test run does, or a file, as an export whose lists do not match.
+/// A script reads the findings from the data and the reason from the log, so it
+/// is not an error.
 fn reports_failure(outcome: &Outcome) -> bool {
-    matches!(&outcome.product, Product::Data { value, .. } if value["ok"] == false)
+    match &outcome.product {
+        Product::Data { value, .. } => value["ok"] == false,
+        Product::File { .. } => true,
+        _ => false,
+    }
 }
 
 /// Scripts get data by default: the first of `json` and `yaml` the tool

@@ -17,7 +17,7 @@ mod raster;
 pub use area::NamedArea;
 pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
 pub use contact::{contact, Contact};
-pub use corners::{track_paths, TrackAngle};
+pub use corners::{bend_degrees, cut_ways, track_paths, TrackAngle};
 pub use custom::{
     is_drilled, millimetres, parse_condition, AreaAsk, Asked, AskedLengths, Bans, CustomRule,
     CustomRules, Demands, Expr, Item, ItemKind, Layers, Lengths, Limit, Listed, Nowhere, Places,

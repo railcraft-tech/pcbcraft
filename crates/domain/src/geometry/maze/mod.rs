@@ -2,6 +2,7 @@
 //! prices. What closes a cell, and for whom, is up to the caller.
 
 mod line;
+mod queue;
 mod search;
 mod walls;
 

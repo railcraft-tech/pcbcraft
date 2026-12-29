@@ -4,18 +4,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use pcbcraft_domain::geometry::maze::CELL;
+use pcbcraft_domain::geometry::maze::{tighten, CELL};
 use pcbcraft_domain::geometry::{
     distance, filled_separation, outline_window, segment_distance, stadium_axis, BoardGeometry,
-    Change, CopperItem, Grid, Islands, Outline, Point, Shape, Source, Window,
+    Change, CopperItem, Grid, Outline, Point, Shape, Source, Window,
 };
 
-use super::super::check::{close, near, place, reach, Candidate, Measure};
+use super::super::check::{close, near, place, reach, Candidate, Measure, Placed};
 use super::super::draft::{length, Draft, PadId};
 use super::super::pours::{connected, starved, Fill, Fills, Group, Pads};
 use super::cuts::Poured;
-use super::field::{Drill, Field, Kit, Nets};
+use super::field::{Drill, Field, Kit, Nets, Pen};
 use super::router::nearest;
+use super::wishes::Priced;
 
 /// Copper this close touches.
 const TOUCH: f64 = 1e-6;
@@ -92,6 +93,7 @@ pub(super) struct Scene {
     pub movable: Movable,
     /// Pours that are not to be cut.
     pub poured: Poured,
+    pub priced: Priced,
     /// The largest distance any rule asks for.
     pub reach: f64,
     /// Layers past those for tracks, where only pours are.
@@ -219,6 +221,7 @@ impl Scene {
         let skip = |index: usize| moves[index];
         Self {
             poured: Poured::of(draft, &nets, &grid, layers, &kit.cuts),
+            priced: Priced::of(&kit.costs, &grid, layers),
             field: Field::of(board, (&draft.rules, &nets), grid, layers, &kit, &skip),
             reach: reach(board, &draft.rules).max(kit.spacing.most()),
             kit,
@@ -253,6 +256,18 @@ impl Scene {
                 )
             })
         })
+    }
+
+    /// How much a line of a net goes where tracks are better not: what each
+    /// place there costs more than a free one.
+    fn dear(&self, net: &str, layer: usize, line: &[Point]) -> u32 {
+        let owner = self.nets.number(Some(net));
+        let cells = self.places(line).filter_map(|at| self.grid().cell(at));
+        let more = cells.map(|cell| {
+            let is_open = self.field.dear[layer].is_open(cell, owner);
+            self.priced.at(layer, cell) - CELL + if is_open { 0 } else { CELL }
+        });
+        more.sum()
     }
 
     /// What a length costs to go.
@@ -370,16 +385,16 @@ impl Copper {
         groups
     }
 
-    /// The islands of pours that some groups have, with their layers.
-    pub fn islands_of(&self, groups: &[Group]) -> Vec<(usize, &Islands, BTreeSet<u32>)> {
+    /// The islands of pours that a group has: the layer, the place of the pour
+    /// among the fills, and which of its islands.
+    pub fn islands_of(&self, group: &Group) -> Vec<(usize, usize, BTreeSet<u32>)> {
         let mut found = Vec::new();
         for (index, fill) in self.fills().enumerate() {
-            let own = groups.iter().flat_map(|group| &group.islands);
-            let own = own.filter(|island| island.0 == index);
+            let own = group.islands.iter().filter(|island| island.0 == index);
             let own: BTreeSet<u32> = own.map(|island| island.1).collect();
             let layer = self.scene.layers().find(|layer| layer.1 == fill.layer);
             if let Some((layer, _)) = layer.filter(|_| !own.is_empty()) {
-                found.push((layer, &fill.islands, own));
+                found.push((layer, index, own));
             }
         }
         found
@@ -593,31 +608,9 @@ impl Copper {
             Piece::Base(_) => TOUCH,
             Piece::Item(_) => width / 2.0,
         };
-        // Where the others meet it: the piece of the line, and how far on it.
-        let shapes = along.iter().flat_map(|own| match own {
-            Ok(piece) => self.shapes_of(*piece),
-            Err(index) => vec![self.board().shapes[*index].clone()],
-        });
-        let meets = shapes
-            .filter(|shape| shape.layer == *layer)
-            .flat_map(|shape| {
-                let middle = outline_window(&shape.occupied).center();
-                let (from, to, _) = axis(&shape).unwrap_or((middle, middle, 0.0));
-                let lines = points.windows(2).enumerate();
-                let near = lines.map(move |(line, pair)| {
-                    let (_, at) = segment_distance(pair[0], pair[1], from, to);
-                    (line, nearest(at, (pair[0], pair[1])))
-                });
-                let near = near.filter(|(_, on)| {
-                    let end = Outline::Circle {
-                        center: *on,
-                        radius: reach,
-                    };
-                    filled_separation(&end, &shape.occupied).distance <= TOUCH
-                });
-                near.collect::<Vec<_>>()
-            });
-        let last = meets
+        let along = along.iter();
+        let last = along.flat_map(|thing| self.meets(thing, layer, &points, reach));
+        let last = last
             .map(|(line, on)| (line, distance(points[line], on), on))
             .max_by(|one, other| (one.0, one.1).partial_cmp(&(other.0, other.1)).unwrap())?;
         let left: f64 = length(&points);
@@ -629,6 +622,150 @@ impl Copper {
             layer: layer.clone(),
             width,
             points,
+        })
+    }
+
+    /// Where a thing meets a line with these corners, closer than `reach`: the
+    /// piece of the line, and the point of it.
+    fn meets(
+        &self,
+        thing: &Result<Piece, usize>,
+        layer: &str,
+        points: &[Point],
+        reach: f64,
+    ) -> Vec<(usize, Point)> {
+        let shapes = match thing {
+            Ok(piece) => self.shapes_of(*piece),
+            Err(index) => vec![self.board().shapes[*index].clone()],
+        };
+        let shapes = shapes.iter().filter(|shape| shape.layer == layer);
+        let meets = shapes.flat_map(|shape| {
+            let middle = outline_window(&shape.occupied).center();
+            let (from, to, _) = axis(shape).unwrap_or((middle, middle, 0.0));
+            let lines = points.windows(2).enumerate();
+            let near = lines.map(move |(line, pair)| {
+                let (_, at) = segment_distance(pair[0], pair[1], from, to);
+                (line, nearest(at, (pair[0], pair[1])))
+            });
+            near.filter(move |(_, on)| {
+                let end = Outline::Circle {
+                    center: *on,
+                    radius: reach,
+                };
+                filled_separation(&end, &shape.occupied).distance <= TOUCH
+            })
+        });
+        meets.collect()
+    }
+
+    /// Whether a line on a layer keeps every rule, and what this run wants
+    /// besides. `around` is what is near it.
+    pub fn takes(
+        &self,
+        net: &str,
+        (points, layer): (&[Point], &str),
+        pen: Pen,
+        around: &[usize],
+    ) -> bool {
+        let track = Placed::track(net, (points, layer, pen.width), pen.clearance);
+        track.fits(self.board(), around, &self.draft.rules, self.scene.reach)
+            && !self.is_crowded(net, (points, layer), pen.width)
+            && self.forbidden_cut(net, layer, points).is_none()
+    }
+
+    /// Whether a line comes closer to other nets than this run wants.
+    fn is_crowded(&self, net: &str, (points, layer): (&[Point], &str), width: f64) -> bool {
+        if self.scene.kit.spacing.group(net).is_none() {
+            return false;
+        }
+        let track = Change::Track {
+            net: net.into(),
+            layer: layer.into(),
+            width,
+            points: points.to_vec(),
+        };
+        let around = self.around(points, width);
+        !self.crowded(&track, &around).is_empty()
+    }
+
+    /// The same track with fewer bends and shorter where there is room. It
+    /// still goes through each point where something of its net meets it. None
+    /// when it stays as it is.
+    pub fn straightened(&self, id: u32) -> Option<Change> {
+        let item = self.draft.items.iter().find(|item| item.id == id)?;
+        let Change::Track {
+            net,
+            layer,
+            width,
+            points,
+        } = &item.change
+        else {
+            return None;
+        };
+        if points.len() < 3 {
+            return None;
+        }
+        let scene = &self.scene;
+        let on = scene.field.layers.iter().position(|own| own == layer)?;
+        let pens = scene.tools[net].pens.iter();
+        let mut pens = pens.map(|pen| scene.kit.pens[*pen]);
+        let pen = pens.find(|pen| pen.width == *width)?;
+        let own: Vec<usize> = self.indexes_of(id).collect();
+        let shapes = own
+            .iter()
+            .map(|&index| &self.board().shapes[index].occupied);
+        let touching = shapes.flat_map(|shape| self.touched_by(shape, Some(layer), net));
+        let things: BTreeSet<usize> = touching.filter(|index| !own.contains(index)).collect();
+        // What an end of the track touches stays joined in any case. Of the
+        // others one point of the track is enough.
+        let ends = [points.first(), points.last()].into_iter().flatten();
+        let ends: Vec<usize> = ends
+            .flat_map(|at| self.touching(*at, Some(layer), net))
+            .collect();
+        let things = things.into_iter().filter(|thing| !ends.contains(thing));
+        let meets = things.filter_map(|index| {
+            let meets = self
+                .meets(&Err(index), layer, points, width / 2.0)
+                .into_iter();
+            let thing = &self.board().shapes[index].occupied;
+            let away = |at: Point| {
+                let dot = Outline::Circle {
+                    center: at,
+                    radius: 0.0,
+                };
+                filled_separation(&dot, thing).distance
+            };
+            meets.min_by(|one, other| away(one.1).total_cmp(&away(other.1)))
+        });
+        let mut meets: Vec<(usize, Point)> = meets.collect();
+        // The last first, so that the places of the others stay.
+        meets.sort_by_key(|own| std::cmp::Reverse(own.0));
+        let mut bent = points.clone();
+        for (line, at) in &meets {
+            bent.insert(line + 1, *at);
+        }
+        bent.dedup_by(|one, other| distance(*one, *other) < TOUCH);
+        let around = self.around(points, *width);
+        let is_on = |line: &[Point], at: Point| {
+            let mut pieces = line.windows(2);
+            pieces.any(|pair| distance(nearest(at, (pair[0], pair[1])), at) < TOUCH)
+        };
+        let dear = |line: &[Point]| {
+            let elsewhere = self.cuts(net, on, line).0 + self.astray(net, on, line);
+            scene.dear(net, on, line) + elsewhere as u32 * CELL
+        };
+        let straight = tighten(bent, scene.kit.costs.bends()[0], &mut |new, old| {
+            let mut met = meets.iter().map(|own| own.1);
+            met.all(|at| !is_on(old, at) || is_on(new, at))
+                && dear(new) <= dear(old)
+                && self.takes(net, (new, layer), pen, &around)
+        });
+        let shorter = length(&straight) + TOUCH < length(points) || straight.len() < points.len();
+        shorter.then(|| Change::Track {
+            net: net.clone(),
+            layer: layer.clone(),
+            width: *width,
+            points: straight,
         })
     }
 

@@ -11,7 +11,7 @@ use pcbcraft_domain::names::unknown;
 
 use super::super::check::{near, Measure};
 use super::copper::{window, Copper};
-use super::router::NECK_MM;
+use super::find::NECK_MM;
 
 /// Smaller shortfalls are rounding.
 const SLACK: f64 = 1e-6;
@@ -93,7 +93,10 @@ impl Spacing {
 
 /// The patterns are those of net classes, over the whole name with its sheet
 /// path, which is easy to forget.
-fn no_net<'a>(pattern: &str, nets: impl Iterator<Item = &'a String> + Clone) -> GeometryError {
+pub(super) fn no_net<'a>(
+    pattern: &str,
+    nets: impl Iterator<Item = &'a String> + Clone,
+) -> GeometryError {
     let wider = [
         format!("*{pattern}"),
         format!("{pattern}*"),

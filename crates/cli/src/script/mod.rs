@@ -14,6 +14,7 @@ mod fields;
 mod guide;
 mod helpers;
 mod place;
+mod routing;
 mod schematic;
 mod schematic_draft;
 mod tools;

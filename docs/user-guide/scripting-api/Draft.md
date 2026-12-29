@@ -55,7 +55,7 @@ What is locked in KiCad stays, also with `force`. `move`, `move_all`, and `unrou
 
 ### .track(args)
 
-Add a track: `#{ net, layer, points, width, angle, force }`, with two or more points `[x, y]`. Without `width` it takes the one of the net class. The answer is that of `geometry_check`, so it also has `connects`, the copper of the net that it touches.
+Add a track: `#{ net, layer, points, width, angle, snap, force }`, with two or more points `[x, y]`. Without `width` it takes the one of the net class. The answer is that of `geometry_check`, so it also has `connects`, the copper of the net that it touches.
 
 Between the points the track runs as KiCad routes it. `angle` is the mode:
 
@@ -66,6 +66,8 @@ Between the points the track runs as KiCad routes it. `angle` is the mode:
 | `"free"` | Straight from point to point, exactly as given |
 
 So give the pads and the points to pass, not every bend. The first and the last point always stay, and so does a corner on a pad, via, or track of the net. Of the possible bends the smoothest legal one is taken. When none is legal, `violations` is about the smoothest. `candidate.points` in the answer and `points` in `items()` are the track as it really runs. `b.check` does not add bends: it checks the points it gets.
+
+`snap: true` leads the first and the last point to the middle of the pad of the net that they are in. The pieces there move aside with them, so a line from a grid of your own keeps its angles.
 
 A new piece that meets copper of its own net only at the rim breaks the rule `connection-width`, when the board sets a least connection width (Board Setup > Constraints) and does not ignore that check: KiCad's DRC reports such a neck too. End the track in the middle of the pad or via, or put a track from middle to middle. Pours are not looked at, only `verify` knows necks in them.
 
@@ -113,6 +115,8 @@ let answer = d.route("SIG");
 | `push`, `keep` | `push: true` moves tracks and vias of other nets out of the way and connects those nets again. `keep` is a list of nets that stay |
 | `spacing` | Distances in mm that this run keeps from certain nets, more than the rules ask for: see [below](#distances-of-one-run) |
 | `avoid_pours` | `true`: never through a filled area of another net. Or the names of the nets whose pours stay whole. `false`: a cut costs nothing. Without it, see [below](#pours-of-other-nets) |
+| `cost` | What a bend, a via, a layer, or a place costs: see [below](#what-a-way-costs) |
+| `bundles`, `pitch` | Nets that run side by side: see [below](#nets-side-by-side) |
 | `time` | Seconds at most, 60 without it |
 
 The answer has `ok`, how many pieces it `connected`, `lengthMm`, `vias`, `widthsMm`, the `ids` of the changes, and `outOfTime`. All of it is one step for `undo`. What it could connect stays also when the rest finds no way, but in an attempt it is all or nothing.
@@ -151,6 +155,35 @@ let answer = d.route(#{ net: "SIG", spacing: #{ "GND": 0.4 }, avoid_pours: true 
 answer.ok
 ```
 
+#### What a way costs
+
+The router takes the way that costs least. `cost` changes the prices of this run:
+
+| Key | Meaning |
+|---|---|
+| `bend` | A bend of 45 degrees costs as much as so many mm of track: 0.1 without it. One of 90 degrees costs a little more than two of them |
+| `via` | The same for a via: 1.5 without it |
+| `layers` | How many times dearer a track is on some layers, 1 to 100. To prefer one layer, make the others dearer |
+| `avoid` | A list of places that a way goes around unless that is longer by a factor: `#{ at: [x, y], radius, factor }`. Unlike a keepout, it cuts no pad off |
+
+Fewer bends and vias look calmer and take more room. On a dense board more nets stay open with high prices.
+
+```rhai
+let d = board().draft();
+d.unroute("SIG");
+let choke = #{ at: [20, 25], radius: 2, factor: 4 };
+let answer = d.route(#{ net: "SIG", cost: #{ bend: 0.8, via: 3, layers: #{ "B.Cu": 1.5 }, avoid: [choke] } });
+answer.vias
+```
+
+#### Nets side by side
+
+`bundles: [["SDA", "SCL", "INT"], ["*CC1", "*CC2"]]` lets the nets of each list run beside each other, as somebody would draw a bus, instead of each on its own shortest way. The names can be patterns, as for `spacing`. `pitch` is the distance between the middles of two tracks, in mm: one number, or one for some layers, `pitch: #{ "In3.Cu": 0.4, "F.Cu": 0.5 }`. Without it, or where it is too small, they are as close as the rules allow. It is met to within one step of the grid, which is 0.025 to 0.2 mm.
+
+A net of a bundle pays about twice as much where it runs beside none of the others, so it leaves them where it has to, such as at its pads. This is about looks and order. It is no pair: nobody looks at the length, and the nets couple more, so keep fast ones out of it.
+
+`d.route` with `bundles` brings the net to tracks of the others that are there already. `d.autoroute` brings all of them together, which works best when none of them has tracks yet.
+
 With `push`, the answer also has:
 
 - `moved`, the nets that got other tracks. They are connected as before, with the width and the via that most of their copper had.
@@ -162,7 +195,9 @@ A router knows distances, not circuits. Route by hand, or in a set order with `l
 
 ### .autoroute(args)
 
-Connect many nets: `#{ nets, keep, layers, vias, via_in_pad, push, spacing, avoid_pours, time }`. Without `nets` it takes all that are open. It moves tracks of other nets unless `push` is `false`. The sizes are those of the net classes. [`spacing`](#distances-of-one-run) and [`avoid_pours`](#pours-of-other-nets) are those of `route`.
+Connect many nets: `#{ nets, keep, layers, vias, via_in_pad, push, spacing, avoid_pours, cost, bundles, pitch, time }`. Without `nets` it takes all that are open. It moves tracks of other nets unless `push` is `false`. The sizes are those of the net classes. [`spacing`](#distances-of-one-run), [`avoid_pours`](#pours-of-other-nets), [`cost`](#what-a-way-costs), and [`bundles`](#nets-side-by-side) are those of `route`.
+
+First each net has its turn. When much is missing after that, the router plans all nets together: each takes its best way, also through others, and places that several want get dearer until they agree. Then it lays that plan and connects what is left. The better of both results stays.
 
 ```rhai
 let d = board().draft();
@@ -173,10 +208,23 @@ let answer = d.autoroute(#{ keep: ["VCC"], time: 20 });
 ```
 
 - The answer has `connected`, the names of the nets that are whole, `open`, one entry with `net`, `connected`, `missing`, and maybe `forbidden` and `unreadRules` for each of the others, and `moved`, `dropped`, `lengthMm`, `vias`, `ids`, and `outOfTime` as above.
+- `crowded`, when nets stay open after such a plan, names the places that several nets still want: `at`, `layer` or `vias: true`, and `nets`, the worst first. There something has to move, or a net needs another layer.
 - A net that was whole before is whole after it, also when a new track cuts its pour or the thermal bridges of a pad. A connection for which that cannot be done is not made. For that a net in `keep` may get a track more, but none of its own is moved. With `push: false` nobody looks after the pours of others.
 - It takes 300 seconds at most, or `time`. On a board that is nearly full it uses all of it, because it goes on trying other orders. The script needs a time limit that is longer (`--timeout`, or `timeout` of `script_run`).
 - When the time was over, `missing` names only pads. `d.route(net)` on the result says what is in the way.
 - The same draft gives the same result, unless the time runs out.
+
+### .fix_corners(args)
+
+Cut off sharp corners of tracks, those of the board and those of the draft: `#{ nets, angle }`. `angle` is the largest bend that stays, 45 degrees without it. Without `nets` it looks at all of them. It takes what the test type [`RoutingAngles`](../tests.md#types) reports: bends in the open, not those on a pad, a via, or a pour of the net, nor those where more than two tracks meet. Locked tracks, groups, arcs, and corners between tracks of two widths stay.
+
+```rhai
+let d = board().draft();
+let answer = d.fix_corners(#{ nets: ["SIG"] });
+#{ fixed: answer.fixed.len(), left: answer.left.map(|corner| corner.at) }
+```
+
+`fixed` lists the corners with `net`, `layer`, `at`, `degrees`, and the `id` of the new track that is there instead. `left` has those without room for a cut of 0.25 mm, with `violations` that say what is in the way. One track with corners replaces the two that met. `undo` takes back all of it, but does not bring back tracks of the draft that were replaced.
 
 ### .keepout(args)
 

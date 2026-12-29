@@ -4,6 +4,7 @@ mod areas;
 mod attempt;
 mod attempt_marks;
 mod check;
+mod corners;
 mod custom;
 mod distance;
 mod draft;
@@ -45,7 +46,7 @@ pub use guides::{grid, Guides};
 pub use nearest::{nearest_json, NearestOptions};
 pub use occupied::{occupied_json, OccupiedOptions};
 pub use place::PlaceOptions;
-pub use route::{Cuts, RouteEnd, RouteOptions};
+pub use route::{Avoid, Costs, Cuts, Pitch, RouteEnd, RouteOptions};
 pub use shapes::{
     centre_json, find_pad, net_pads, outline_map, select_shapes, shape_map, window_json,
     ShapeFilter,

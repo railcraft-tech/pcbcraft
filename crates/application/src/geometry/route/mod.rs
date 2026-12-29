@@ -7,11 +7,15 @@ mod copper;
 mod cuts;
 mod engine;
 mod field;
+mod find;
 mod lay;
+mod plan;
 mod router;
+mod site;
 mod sizes;
 mod spacing;
 mod traffic;
+mod wishes;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -23,13 +27,17 @@ use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
 
 pub use self::cuts::Cuts;
+pub use self::wishes::{Avoid, Costs, Pitch};
 
 use self::copper::{Copper, Movable, Scene, Tools};
 use self::engine::{Engine, Left, Wanted};
 use self::field::{grids, Kit};
 use self::lay::Broken;
+use self::plan::Crowded;
 use self::router::Router;
+use self::site::Site;
 use self::spacing::Spacing;
+use self::wishes::Bundles;
 use super::check::violations_json;
 use super::custom::{forbidden, name_unread};
 use super::draft::{length, pads_of, point_json, Draft};
@@ -69,6 +77,10 @@ pub struct RouteOptions {
     /// besides, and are enough beside the pads of a net.
     pub spacing: Vec<(String, f64)>,
     pub cuts: Cuts,
+    pub costs: Costs,
+    /// Nets that run side by side, bundle by bundle, as names or patterns.
+    pub bundles: Vec<Vec<String>>,
+    pub pitch: Pitch,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -111,7 +123,7 @@ impl Draft {
         let before = (self.clone(), pieces(self));
         let first = self.next;
         let but_for_why = || ((left() - WHY) / (1.0 - WHY)).max(0.0);
-        let in_time = self.connect_all(vec![wanted.clone()], options, &but_for_why)?;
+        let (in_time, _) = self.connect_all(vec![wanted.clone()], options, &but_for_why)?;
         let now = pieces(self);
         let mut answer = self.finished(before.0, first, now > 1);
         let mut told = false;
@@ -154,7 +166,7 @@ impl Draft {
         let wanted: Vec<Wanted> = wanted
             .map(|net| Wanted::all_of(net, &self.groups(net)))
             .collect();
-        let in_time = self.connect_all(wanted.clone(), options, left)?;
+        let (in_time, crowded) = self.connect_all(wanted.clone(), options, left)?;
         let now = pieces(self);
         let open = |net: &str| now[net] > 1;
         let mut answer = self.finished(before.0, first, nets.iter().any(|net| open(net)));
@@ -177,6 +189,9 @@ impl Draft {
         }
         let done = nets.iter().filter(|net| !open(net));
         answer["ok"] = json!(missing.is_empty());
+        if !missing.is_empty() && !crowded.is_empty() {
+            answer["crowded"] = crowded.iter().map(Crowded::json).collect();
+        }
         answer["connected"] = done.map(String::as_str).collect();
         answer["open"] = json!(missing);
         answer["outOfTime"] = json!(!in_time);
@@ -204,13 +219,14 @@ impl Draft {
         open.cloned().collect()
     }
 
-    /// Whether there was time for it all.
+    /// Whether there was time for it all, and the places that too many nets
+    /// want.
     fn connect_all(
         &mut self,
         wanted: Vec<Wanted>,
         options: &RouteOptions,
         left: Left,
-    ) -> Result<bool, GeometryError> {
+    ) -> Result<(bool, Vec<Crowded>), GeometryError> {
         let first = self.next;
         let job = self.job(wanted, options)?;
         // What pours connect now has to stay connected.
@@ -230,7 +246,9 @@ impl Draft {
         if let [(_, until), _] = &mut rounds[..] {
             *until = FINE;
         }
-        let mut in_time = true;
+        let (mut in_time, mut crowded) = (true, Vec::new());
+        // On the finer grid only a few are left, and a plan takes long there.
+        let mut plans = true;
         for (grid, until) in rounds {
             let mut open = job.wanted.clone();
             open.retain(|own| own.open(self, self.groups(&own.net)).is_some());
@@ -239,12 +257,14 @@ impl Draft {
                 break;
             }
             let engine = Engine::new(self.copper(&job, grid), &open, &poured);
-            (*self, in_time) = engine.run(&open, until, left);
+            let done = engine.run(&open, std::mem::take(&mut plans), until, left);
+            (*self, in_time) = (done.draft, done.in_time);
+            crowded.extend(done.crowded);
         }
         if options.push {
             self.tidy(first);
         }
-        Ok(in_time)
+        Ok((in_time, crowded))
     }
 
     fn copper(&self, job: &Job, grid: Grid) -> Copper {
@@ -261,7 +281,10 @@ impl Draft {
         for net in options.keep.iter().chain(spared) {
             self.base().known_net(net)?;
         }
+        options.costs.check(self.board())?;
+        let layers = self.track_layers(&options.layers)?;
         let mut kit = Kit {
+            costs: options.costs.clone(),
             spacing: Spacing::of(self.board(), &options.spacing)?,
             cuts: options.cuts.clone(),
             ..Kit::default()
@@ -282,8 +305,14 @@ impl Draft {
             stay.extend(nets.filter(|net| !tools.contains_key(*net)).cloned());
             movable = Movable::all_but(stay, self);
         }
+        let least = |net: &str| {
+            let pen = tools.get(net).and_then(|own| own.pens.first());
+            pen.map_or(0.0, |pen| kit.pens[*pen].width + kit.pens[*pen].clearance)
+        };
+        let bundled = (&options.bundles[..], &options.pitch);
+        kit.bundles = Bundles::of(self.board(), bundled, &layers, least)?;
         Ok(Job {
-            layers: self.track_layers(&options.layers)?,
+            layers,
             wanted,
             kit,
             tools,
@@ -460,7 +489,8 @@ impl Draft {
             if !why() {
                 break;
             }
-            let router = router.get_or_insert_with(|| Router::new(self.copper(&job, grid)));
+            let router =
+                router.get_or_insert_with(|| Router::new(Site::new(self.copper(&job, grid))));
             let mut groups = groups.clone();
             groups.swap(0, index);
             let Some((way, broken)) = router.in_the_way(&own.net, &groups) else {
@@ -468,7 +498,7 @@ impl Draft {
             };
             let measures = router.worst(&broken);
             let movable = |other: Option<usize>| {
-                other.is_some_and(|index| router.copper.piece_of(index).is_some())
+                other.is_some_and(|index| router.site.copper.piece_of(index).is_some())
             };
             // Without anything in the way nothing is there to be moved.
             let movable =
@@ -477,7 +507,7 @@ impl Draft {
             let owners = self.owners(None);
             let violations = violations_json(self.board(), measures, owners);
             answer["violations"] = json!(violations);
-            let scene = &router.copper.scene;
+            let scene = &router.site.copper.scene;
             let ends = [way.steps.first(), way.steps.last()].into_iter().flatten();
             let ends = ends.map(|(layer, cell)| {
                 let layer = scene.layers().nth(*layer).map(|layer| layer.1);
@@ -534,4 +564,6 @@ impl Draft {
 #[cfg(test)]
 mod rule_tests;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
+#[cfg(test)]
+mod wish_tests;

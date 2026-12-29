@@ -3,10 +3,8 @@
 //! cell remembers one way to it, so of two equal ones the one with a bend too
 //! many can win. [`tighten`](super::tighten) takes such bends out.
 
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
-
 use super::super::{Grid, Window};
+use super::queue::Queue;
 use super::Way;
 
 /// What a step to the next cell costs where nothing makes it dearer. All
@@ -28,6 +26,8 @@ const DIRECTIONS: [(isize, isize); 8] = [
 /// How a cell was reached, when not in one of the directions.
 const BY_VIA: u8 = 8;
 const AT_START: u8 = 9;
+/// Marks a node in the queue that comes for the second time, as an end.
+const END: u32 = 1 << 31;
 /// After this many cells it asks whether to go on.
 const BREATH: u32 = 4096;
 
@@ -38,6 +38,8 @@ pub trait Ground {
     fn enter(&self, layer: usize, cell: usize) -> Option<u32>;
     /// The price of a via there. `None` when there can be none.
     fn via(&self, cell: usize) -> Option<u32>;
+    /// What the cheapest via costs.
+    fn least_via(&self) -> u32;
 }
 
 /// Ends that are too many to name each of them, such as a plane: somewhere in a
@@ -60,28 +62,36 @@ pub struct Search {
     layers: usize,
     /// The search each entry of the lists below belongs to.
     round: u32,
-    seen: Vec<u32>,
-    cost: Vec<u32>,
-    came: Vec<u8>,
-    /// The layer on the other side of a via.
-    from: Vec<u8>,
+    nodes: Vec<Node>,
     is_end: Vec<u32>,
     end_cost: Vec<u32>,
+    open: Queue,
+}
+
+/// The cheapest way known to a cell of a layer.
+#[derive(Debug, Clone, Copy, Default)]
+struct Node {
+    round: u32,
+    cost: u32,
+    came: u8,
+    /// The layer on the other side of a via.
+    from: u8,
 }
 
 impl Search {
+    /// The memory it takes for each cell of each layer.
+    pub const BYTES: usize = size_of::<Node>() + 2 * size_of::<u32>();
+
     pub fn new(grid: Grid, layers: usize) -> Self {
         let nodes = grid.len() * layers;
         Self {
             grid,
             layers,
             round: 0,
-            seen: vec![0; nodes],
-            cost: vec![0; nodes],
-            came: vec![0; nodes],
-            from: vec![0; nodes],
+            nodes: vec![Node::default(); nodes],
             is_end: vec![0; nodes],
             end_cost: vec![0; nodes],
+            open: Queue::new(),
         }
     }
 
@@ -116,21 +126,22 @@ impl Search {
         let goal = goal?;
         // By what the whole way costs at least. An end comes a second time,
         // with what it costs to end there.
-        let mut open: BinaryHeap<(Reverse<u32>, bool, usize)> = BinaryHeap::new();
+        self.open.clear();
         for (layer, cell, cost) in starts {
             let node = layer * cells + cell;
             if self.reach(node, cost, AT_START, 0) {
                 let least = cost + goal.away(&self.grid, cell);
-                open.push((Reverse(least), false, node));
+                self.open.push(least, node as u32);
             }
         }
         let mut count = 0;
-        while let Some((Reverse(least), ends, node)) = open.pop() {
+        while let Some((least, node)) = self.open.pop() {
+            let (ends, node) = (node & END != 0, (node & !END) as usize);
             if ends {
                 return Some(self.way_to(node, least));
             }
             let (layer, cell) = (node / cells, node % cells);
-            let cost = self.cost[node];
+            let Node { cost, came, .. } = self.nodes[node];
             if least > cost + goal.away(&self.grid, cell) {
                 // A cheaper way there came up since.
                 continue;
@@ -140,11 +151,11 @@ impl Search {
                 return None;
             }
             if self.is_end[node] == self.round {
-                open.push((Reverse(cost + self.end_cost[node]), true, node));
+                self.open
+                    .push(cost + self.end_cost[node], node as u32 | END);
             } else if areas.as_ref().is_some_and(|own| (own.is_end)(layer, cell)) {
-                open.push((Reverse(cost), true, node));
+                self.open.push(cost, node as u32 | END);
             }
-            let came = self.came[node];
             let (column, row) = (cell % self.grid.columns, cell / self.grid.columns);
             for (direction, (right, down)) in DIRECTIONS.iter().enumerate() {
                 let bend = match came {
@@ -164,17 +175,24 @@ impl Search {
                     continue;
                 }
                 let next = row * self.grid.columns + column;
+                let node = layer * cells + next;
+                let length = if right * down == 0 { CELL } else { DIAGONAL };
+                // To ask for the price takes the most time.
+                if self.knows(node, cost + length + bend) {
+                    continue;
+                }
                 let Some(price) = ground.enter(layer, next) else {
                     continue;
                 };
-                let length = if right * down == 0 { CELL } else { DIAGONAL };
                 let cost = cost + length * price / CELL + bend;
-                if self.reach(layer * cells + next, cost, direction as u8, 0) {
+                if self.reach(node, cost, direction as u8, 0) {
                     let least = cost + goal.away(&self.grid, next);
-                    open.push((Reverse(least), false, layer * cells + next));
+                    self.open.push(least, node as u32);
                 }
             }
-            if came == BY_VIA || self.layers == 1 {
+            let others = (0..self.layers).filter(|other| *other != layer);
+            let mut others = others.map(|other| other * cells + cell);
+            if came == BY_VIA || others.all(|there| self.knows(there, cost + ground.least_via())) {
                 continue;
             }
             let Some(price) = ground.via(cell) else {
@@ -186,7 +204,7 @@ impl Search {
                 let there = other * cells + cell;
                 if self.reach(there, cost + price, BY_VIA, layer as u8) {
                     let least = cost + price + goal.away(&self.grid, cell);
-                    open.push((Reverse(least), false, there));
+                    self.open.push(least, there as u32);
                 }
             }
         }
@@ -194,24 +212,35 @@ impl Search {
     }
 
     /// Note a way to a node, when it is cheaper than the one known.
+    #[inline]
     fn reach(&mut self, node: usize, cost: u32, came: u8, from: u8) -> bool {
-        if self.seen[node] == self.round && self.cost[node] <= cost {
+        if self.knows(node, cost) {
             return false;
         }
-        self.seen[node] = self.round;
-        self.cost[node] = cost;
-        self.came[node] = came;
-        self.from[node] = from;
+        self.nodes[node] = Node {
+            round: self.round,
+            cost,
+            came,
+            from,
+        };
         true
+    }
+
+    /// Whether a way to a node is known that costs no more.
+    #[inline]
+    fn knows(&self, node: usize, cost: u32) -> bool {
+        let known = &self.nodes[node];
+        known.round == self.round && known.cost <= cost
     }
 
     fn way_to(&self, mut node: usize, cost: u32) -> Way {
         let cells = self.grid.len();
         let mut steps = vec![(node / cells, node % cells)];
         loop {
-            node = match self.came[node] {
+            let Node { came, from, .. } = self.nodes[node];
+            node = match came {
                 AT_START => break,
-                BY_VIA => self.from[node] as usize * cells + node % cells,
+                BY_VIA => from as usize * cells + node % cells,
                 direction => {
                     let (right, down) = DIRECTIONS[direction as usize];
                     let back = right + down * self.grid.columns as isize;
@@ -261,6 +290,7 @@ impl Goal {
         self.take(grid, bottom * grid.columns + right);
     }
 
+    #[inline]
     fn away(&self, grid: &Grid, cell: usize) -> u32 {
         let beyond = |at: usize, [low, high]: [usize; 2]| {
             (low.saturating_sub(at)).max(at.saturating_sub(high)) as u32
@@ -294,6 +324,10 @@ mod tests {
                 .iter()
                 .all(|layer| layer[cell] == b'o')
                 .then_some(500)
+        }
+
+        fn least_via(&self) -> u32 {
+            500
         }
     }
 

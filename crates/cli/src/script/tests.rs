@@ -1803,11 +1803,41 @@ fn a_run_of_the_router_has_wishes_of_its_own() {
         let d = board().draft();
         d.unroute("SIG");
         let size = #{ net: "SIG", width: 0.25, diameter: 0.6, drill: 0.3 };
-        for wish in [#{ spacing: #{ "SI*": 0.3 } }, #{ avoid_pours: true }, #{ avoid_pours: false }] {
+        let place = #{ at: [20, 20], radius: 0.5, factor: 3 };
+        let wishes = [
+            #{ spacing: #{ "SI*": 0.3 } }, #{ avoid_pours: true }, #{ avoid_pours: false },
+            #{ cost: #{ bend: 0.5, via: 3, layers: #{ "B.Cu": 2 }, avoid: [place] } },
+        ];
+        for wish in wishes {
             let answer = d.route(size + wish);
             emit([[answer.ok, answer.connected], [true, 2]]);
             d.undo();
         }
+        "#,
+        4,
+    );
+}
+
+#[test]
+fn a_draft_leads_ends_to_pads_and_cuts_corners_off() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let d = board().draft();
+        d.unroute("SIG");
+        // From beside the middle of a pad, with a right angle.
+        let pad = d.as_board().pads("SIG")[0];
+        let x = pad.at[0];
+        let y = pad.at[1];
+        let line = [[x + 0.05, y + 0.05], [x + 0.05, y - 2], [x + 3, y - 2]];
+        let track = #{ net: "SIG", layer: "F.Cu", width: 0.25, points: line, angle: "free" };
+        d.track(track + #{ force: true, snap: true });
+        emit([d.items()[1].points[0], pad.at]);
+        let answer = d.fix_corners(#{ nets: ["SIG"] });
+        emit([[answer.ok, answer.fixed.len(), answer.fixed[0].degrees], [true, 1, 90.0]]);
+        d.undo();
+        emit([d.fix_corners(#{ angle: 120 }).fixed, []]);
         "#,
         3,
     );
@@ -1920,8 +1950,9 @@ fn a_draft_member_fails_like_a_tool() {
         ),
         (
             r#"d.autoroute(#{ nets: ["SIG"], width: 0.2 })"#,
-            "unknown field `width`",
+            "autoroute takes nets, and the sizes of their net classes",
         ),
+        (r#"d.route(#{ nets: ["SIG"] })"#, "route takes one net"),
         (r#"d.autoroute(#{ keep: ["sig"] })"#, "did you mean 'SIG'?"),
         (
             r#"d.autoroute(#{ avoid_pours: "sig" })"#,
@@ -1930,6 +1961,22 @@ fn a_draft_member_fails_like_a_tool() {
         (
             r#"d.autoroute(#{ spacing: #{ "USB_*": 0.5 } })"#,
             "no net that matches 'USB_*'",
+        ),
+        (
+            r#"d.route(#{ net: "SIG", width: 0.2, vias: false, bundles: [["SIG", "USB_*"]] })"#,
+            "no net that matches 'USB_*'",
+        ),
+        (
+            r#"d.route(#{ net: "SIG", width: 0.2, vias: false, bundles: [["SIG"]], pitch: 0.4 })"#,
+            "needs two nets",
+        ),
+        (
+            r#"d.route(#{ net: "SIG", width: 0.2, cost: #{ layers: #{ "F.Cu": 0.5 } } })"#,
+            "make the others dearer",
+        ),
+        (
+            r#"d.route(#{ net: "SIG", width: 0.2, cost: #{ bends: 2 } })"#,
+            "unknown field `bends`",
         ),
         (
             r#"d.keepout(#{ points: [[1, 1], [2, 1], [2, 2]] })"#,

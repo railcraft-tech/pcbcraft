@@ -15,16 +15,17 @@ use super::super::pours::tests::pour;
 use super::copper::{Copper, Piece, Use};
 use super::field::grids;
 use super::router::Router;
+use super::site::Site;
 use super::{Cuts, RouteEnd, RouteOptions, Wanted};
 
 pub(super) const NO_HURRY: &(dyn Fn() -> f64 + Sync) = &|| 1.0;
 
 /// A board to route on, 20 × 10 mm around the origin.
 #[derive(Clone)]
-pub(super) struct Table(BoardGeometry);
+pub(in super::super) struct Table(BoardGeometry);
 
 impl Table {
-    pub(super) fn new(layers: &[&str]) -> Self {
+    pub(in super::super) fn new(layers: &[&str]) -> Self {
         Self(BoardGeometry {
             copper_layers: layers.iter().map(|layer| layer.to_string()).collect(),
             shapes: vec![shape(
@@ -38,7 +39,7 @@ impl Table {
     }
 
     /// A pad on the front, 0.6 mm square. Each is a part of its own.
-    pub(super) fn pad(mut self, part: &str, net: &str, x: f64, y: f64) -> Self {
+    pub(in super::super) fn pad(mut self, part: &str, net: &str, x: f64, y: f64) -> Self {
         let mut pad = shape(
             Source::Pad,
             "F.Cu",
@@ -51,7 +52,7 @@ impl Table {
         self
     }
 
-    pub(super) fn track(
+    pub(in super::super) fn track(
         mut self,
         net: &str,
         layer: &str,
@@ -132,11 +133,11 @@ impl Table {
         self
     }
 
-    fn draft(self) -> Draft {
+    pub(super) fn draft(self) -> Draft {
         self.with(rules())
     }
 
-    pub(super) fn with(mut self, rules: ClearanceRules) -> Draft {
+    pub(in super::super) fn with(mut self, rules: ClearanceRules) -> Draft {
         apply_clearance(&mut self.0, &rules);
         Draft::new(Arc::new(self.0), Arc::new(rules))
     }
@@ -1181,7 +1182,7 @@ fn router(table: Table, options: &RouteOptions) -> Router {
     };
     let job = draft.job(vec![wanted], options).unwrap();
     let grid = grids(draft.board(), &job.kit.pens).remove(0);
-    Router::new(draft.copper(&job, grid))
+    Router::new(Site::new(draft.copper(&job, grid)))
 }
 
 #[test]
@@ -1192,7 +1193,7 @@ fn an_old_track_is_led_to_the_middle_of_a_via_beside_its_end() {
         .track("SDA", "F.Cu", (-5.0, 0.0), (0.02, 0.03));
     let mut router = router(table, &RouteOptions::default());
     let laid = |router: &Router| -> Vec<Vec<Point>> {
-        let items = router.copper.draft.items();
+        let items = router.site.copper.draft.items();
         let lines = items.iter().filter_map(|item| match &item.change {
             Change::Track { points, .. } => Some(points.clone()),
             _ => None,
@@ -1225,9 +1226,9 @@ fn a_pour_is_cut_by_a_line_that_only_ends_in_it() {
     // The pour begins at -1, and the grid has a point there.
     let cut = |x: f64| {
         let line = [at(-5.0, 0.0), at(x, 0.0)];
-        router.copper.forbidden_cut("SDA", "F.Cu", &line)
+        router.site.copper.forbidden_cut("SDA", "F.Cu", &line)
     };
-    let step = router.copper.scene.grid().step;
+    let step = router.site.copper.scene.grid().step;
     let first = (0..200)
         .map(|index| -1.5 + 0.01 * f64::from(index))
         .find(|x| cut(*x).is_some());
@@ -1235,4 +1236,52 @@ fn a_pour_is_cut_by_a_line_that_only_ends_in_it() {
     // As soon as its end is in, and not one point of the grid later.
     assert!(first < -1.0 + step, "{first}");
     assert_eq!(cut(first).unwrap().rule, "pour");
+}
+
+#[test]
+fn a_track_loses_its_needless_bends_and_still_meets_what_joins_it() {
+    // It goes around nothing, and another track of the net ends on it.
+    let bent = |table: Table, joined: bool| {
+        let mut draft = table.draft();
+        let mut track = |points: &[(f64, f64)]| {
+            let points = points.iter().map(|&(x, y)| at(x, y)).collect();
+            let track = Change::Track {
+                net: "SDA".into(),
+                layer: "F.Cu".into(),
+                width: 0.25,
+                points,
+            };
+            draft.put(track)
+        };
+        track(&[
+            (-5.0, 0.0),
+            (-3.0, 0.0),
+            (-2.0, 1.0),
+            (2.0, 1.0),
+            (3.0, 0.0),
+            (5.0, 0.0),
+        ]);
+        if joined {
+            track(&[(0.0, 1.0), (0.0, 3.0)]);
+        }
+        let id = draft.items()[0].id;
+        let wanted = Wanted::all_of("SDA", &draft.groups("SDA"));
+        let job = draft.job(vec![wanted], &RouteOptions::default()).unwrap();
+        let grid = grids(draft.board(), &job.kit.pens).remove(0);
+        match draft.copper(&job, grid).straightened(id) {
+            Some(Change::Track { points, .. }) => Some(points),
+            _ => None,
+        }
+    };
+    let table = || {
+        let ends = Table::new(&["F.Cu"]).pad("R1", "SDA", -5.0, 0.0);
+        ends.pad("R2", "SDA", 5.0, 0.0)
+    };
+    assert_eq!(bent(table(), false).unwrap(), [at(-5.0, 0.0), at(5.0, 0.0)]);
+    let met = table().pad("R3", "SDA", 0.0, 3.0);
+    let around = [at(-5.0, 0.0), at(-4.0, 1.0), at(4.0, 1.0), at(5.0, 0.0)];
+    assert_eq!(bent(met, true).unwrap(), around);
+    // Nor does it go through what it went around.
+    let blocked = table().track("GND", "F.Cu", (-1.6, 0.0), (1.6, 0.0));
+    assert_eq!(bent(blocked, false).unwrap(), around);
 }

@@ -1,14 +1,13 @@
 //! The `Draft` type in scripts: proposed copper and moved parts over a board.
 //! A draft never writes to a KiCad file. `apply` hands it to KiCad.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Context;
 pub use pcbcraft_application::geometry::Draft as Model;
 use pcbcraft_application::geometry::{
-    point_from_json, AttemptOptions, Candidate, DraftPicture, Face, Interrupted, MoveTo, RouteEnd,
-    RouteOptions, Selection, StitchOptions, Stop,
+    point_from_json, AttemptOptions, Candidate, DraftPicture, Face, Interrupted, MoveTo, Selection,
+    StitchOptions, Stop,
 };
 use pcbcraft_application::live::draft_of;
 use pcbcraft_domain::geometry::{GeometryError, Locks, TrackAngle};
@@ -19,7 +18,8 @@ use serde_json::Value;
 
 use super::api::Registrar;
 use super::board::{dynamic, thrown, Board, Names};
-use super::draft_areas::{cuts, AvoidPours, KeepoutArgs, ZoneArgs};
+use super::draft_areas::{KeepoutArgs, ZoneArgs};
+use super::routing::RouteArgs;
 use super::Fallible;
 
 /// Assigning a draft to another variable copies it, like any script value.
@@ -40,7 +40,19 @@ struct TrackArgs {
     width: Option<f64>,
     angle: Option<Value>,
     #[serde(default)]
+    snap: bool,
+    #[serde(default)]
     force: bool,
+}
+
+/// Corners to cut off.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CornerArgs {
+    #[serde(default)]
+    nets: Vec<String>,
+    /// The largest bend that stays, in degrees.
+    angle: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -52,67 +64,6 @@ struct ViaArgs {
     drill: Option<f64>,
     #[serde(default)]
     force: bool,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RouteArgs {
-    #[serde(default)]
-    net: String,
-    from: Option<Value>,
-    to: Option<Value>,
-    #[serde(default)]
-    layers: Vec<String>,
-    width: Option<f64>,
-    neck: Option<f64>,
-    diameter: Option<f64>,
-    drill: Option<f64>,
-    vias: Option<bool>,
-    #[serde(default)]
-    via_in_pad: bool,
-    #[serde(default)]
-    push: bool,
-    #[serde(default)]
-    keep: Vec<String>,
-    #[serde(default)]
-    spacing: BTreeMap<String, f64>,
-    avoid_pours: Option<AvoidPours>,
-    time: Option<f64>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AutorouteArgs {
-    #[serde(default)]
-    nets: Vec<String>,
-    #[serde(default)]
-    layers: Vec<String>,
-    vias: Option<bool>,
-    #[serde(default)]
-    via_in_pad: bool,
-    push: Option<bool>,
-    #[serde(default)]
-    keep: Vec<String>,
-    #[serde(default)]
-    spacing: BTreeMap<String, f64>,
-    avoid_pours: Option<AvoidPours>,
-    time: Option<f64>,
-}
-
-/// Seconds that connecting one net or several may take when the script does
-/// not say.
-const ROUTE_TIME: f64 = 60.0;
-const AUTOROUTE_TIME: f64 = 300.0;
-
-/// `"R1.1"` or `[x, y]`.
-fn route_end(end: &Value) -> anyhow::Result<RouteEnd> {
-    let Some(text) = end.as_str() else {
-        return Ok(RouteEnd::At(point_from_json(end)?));
-    };
-    let (part, pad) = text
-        .rsplit_once('.')
-        .with_context(|| format!("'{text}' is not a pad; write it like \"R1.1\""))?;
-    Ok(RouteEnd::Pad(part.into(), pad.into()))
 }
 
 #[derive(Deserialize)]
@@ -207,7 +158,10 @@ pub fn register(registrar: &mut Registrar) {
         draft.change("track", |draft| {
             let args: TrackArgs = draft.board.args(args, &[])?;
             let points = args.points.iter().map(point_from_json);
-            let points = points.collect::<Result<Vec<_>, _>>()?;
+            let mut points = points.collect::<Result<Vec<_>, _>>()?;
+            if args.snap {
+                points = draft.model.led_to_pads(&args.net, &args.layer, &points);
+            }
             let angle = track_angle(args.angle.as_ref())?;
             let track = (&points[..], args.layer.as_str(), args.width);
             Ok(draft.model.add_track(&args.net, track, angle, args.force)?)
@@ -270,12 +224,7 @@ pub fn register(registrar: &mut Registrar) {
         |draft: &mut Draft, moves: Array, args: Map| draft.move_all(moves, args),
     );
     registrar.method("Draft", "route", |draft: &mut Draft, net: &str| {
-        draft.route(|_| {
-            Ok(RouteArgs {
-                net: net.into(),
-                ..RouteArgs::default()
-            })
-        })
+        draft.route(|_| Ok(RouteArgs::of(net)))
     });
     registrar.method("Draft", "route", |draft: &mut Draft, args: Map| {
         draft.route(|board| board.args(args, &["layers", "keep"]))
@@ -285,6 +234,13 @@ pub fn register(registrar: &mut Registrar) {
     });
     registrar.method("Draft", "autoroute", |draft: &mut Draft, args: Map| {
         draft.autoroute(args)
+    });
+    registrar.method("Draft", "fix_corners", |draft: &mut Draft, args: Map| {
+        draft.change("fix_corners", |draft| {
+            let args: CornerArgs = draft.board.args(args, &["nets"])?;
+            let most = args.angle.unwrap_or(45.0);
+            Ok(draft.model.fix_corners(&args.nets, most)?)
+        })
     });
     registrar.method("Draft", "unroute", |draft: &mut Draft, net: &str| {
         draft.unroute(|_| {
@@ -518,44 +474,18 @@ impl Draft {
         args: impl FnOnce(&Board) -> anyhow::Result<RouteArgs>,
     ) -> Fallible<Dynamic> {
         self.change("route", |draft| {
-            let args = args(&draft.board)?;
-            anyhow::ensure!(!args.net.is_empty(), "net is missing");
-            let end = |end: &Option<Value>| end.as_ref().map(route_end).transpose();
-            let options = RouteOptions {
-                from: end(&args.from)?,
-                to: end(&args.to)?,
-                layers: args.layers,
-                width: args.width,
-                neck: args.neck,
-                diameter: args.diameter,
-                drill: args.drill,
-                no_vias: args.vias == Some(false),
-                via_in_pad: args.via_in_pad,
-                push: args.push,
-                keep: args.keep,
-                spacing: args.spacing.into_iter().collect(),
-                cuts: cuts(args.avoid_pours),
-            };
-            let left = draft.board.time_for(args.time.unwrap_or(ROUTE_TIME));
-            Ok(draft.model.route(&args.net, &options, &left)?)
+            let order = args(&draft.board)?.for_one()?;
+            let left = draft.board.time_for(order.time);
+            Ok(draft.model.route(&order.what, &order.options, &left)?)
         })
     }
 
     fn autoroute(&mut self, args: Map) -> Fallible<Dynamic> {
         self.change("autoroute", |draft| {
-            let args: AutorouteArgs = draft.board.args(args, &["nets", "layers", "keep"])?;
-            let options = RouteOptions {
-                layers: args.layers,
-                no_vias: args.vias == Some(false),
-                via_in_pad: args.via_in_pad,
-                push: args.push.unwrap_or(true),
-                keep: args.keep,
-                spacing: args.spacing.into_iter().collect(),
-                cuts: cuts(args.avoid_pours),
-                ..RouteOptions::default()
-            };
-            let left = draft.board.time_for(args.time.unwrap_or(AUTOROUTE_TIME));
-            Ok(draft.model.autoroute(&args.nets, &options, &left)?)
+            let args: RouteArgs = draft.board.args(args, &["nets", "layers", "keep"])?;
+            let order = args.for_many()?;
+            let left = draft.board.time_for(order.time);
+            Ok(draft.model.autoroute(&order.what, &order.options, &left)?)
         })
     }
 

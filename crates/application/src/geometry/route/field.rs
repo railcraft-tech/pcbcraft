@@ -16,6 +16,7 @@ use super::super::custom::{beside_hole, Custom};
 use super::super::pours::bridge_ends;
 use super::cuts::Cuts;
 use super::spacing::Spacing;
+use super::wishes::{Bundles, Costs};
 
 /// Millimetres between two points of the grid, the finest first.
 const STEPS: [f64; 4] = [0.025, 0.05, 0.1, 0.2];
@@ -58,6 +59,8 @@ pub(super) struct Kit {
     pub askers: Vec<String>,
     pub spacing: Spacing,
     pub cuts: Cuts,
+    pub costs: Costs,
+    pub bundles: Bundles,
 }
 
 impl Kit {

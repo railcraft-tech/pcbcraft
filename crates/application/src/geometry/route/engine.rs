@@ -4,6 +4,9 @@
 //! Several connections are tried at the same time, each from the same state,
 //! and those that go together are kept in the order they were asked for. So
 //! the result does not depend on which thread is faster.
+//!
+//! When much is missing after all nets had their turn, all of them are planned
+//! together from the start ([`Planner`]), and the better of both results stays.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -12,7 +15,10 @@ use pcbcraft_domain::geometry::{contains, distance, outline_window, Change, Poin
 use super::super::draft::Draft;
 use super::super::pours::{Group, Pads};
 use super::copper::{plane, Copper, Piece, Scene, Use};
+use super::find::Finder;
+use super::plan::{Crowded, Plan, Planned, Planner};
 use super::router::{Outcome, Router};
+use super::site::Site;
 use super::traffic::Place;
 use super::RouteEnd;
 
@@ -21,7 +27,14 @@ const FIRST_BUDGET: usize = 8;
 const LAST_BUDGET: usize = 80;
 /// How many are tried at the same time, and the memory they may take.
 const TRIES: usize = 6;
-const BYTES: usize = 1_500_000_000;
+pub(super) const BYTES: usize = 1_500_000_000;
+
+/// All nets are planned together when more than one connection of so many is
+/// missing. The plan gets this share of the time that is left then.
+const FEW: usize = 20;
+const PLAN: f64 = 0.5;
+/// What cuts a pour for good is looked for in so many parts at a time.
+const PARTS: usize = 4;
 
 /// After so many new connections the pours are filled anew, to see what the
 /// tracks cut out of them: at first, and at most when they stay whole.
@@ -59,6 +72,8 @@ pub(super) struct Engine {
     /// the ones that were made together some cut a pour for good.
     careful: usize,
     together: usize,
+    /// How many connections are tried at the same time, each by a router.
+    tries: usize,
     routers: Vec<Router>,
     /// What the routers do not know yet.
     counted: Vec<(Vec<Shape>, bool)>,
@@ -67,7 +82,17 @@ pub(super) struct Engine {
     walled: BTreeSet<(String, Pads)>,
     /// What was connected at the start of the nets that have pours.
     poured: BTreeMap<String, Vec<Pads>>,
-    start: Copper,
+    start: State,
+    crowded: Vec<Crowded>,
+}
+
+/// What came of a run.
+pub(super) struct Done {
+    pub draft: Draft,
+    /// Whether there was time for it all.
+    pub in_time: bool,
+    /// Where a plan of all nets together had to leave conflicts.
+    pub crowded: Vec<Crowded>,
 }
 
 #[derive(Clone)]
@@ -175,45 +200,52 @@ impl Engine {
             .map(|own| held[&own.net].len().max(2) - 1)
             .sum();
         let tries = tries.min(TRIES).min(BYTES / bytes(scene)).max(1);
-        let mut routers = vec![Router::new(copper.clone())];
-        while routers.len() < tries {
-            routers.push(routers[0].twin());
-        }
-        let start = copper.clone();
-        let now = State { copper, held };
+        let start = State { copper, held };
         Self {
-            whole: now.clone(),
-            now,
+            whole: start.clone(),
+            now: start.clone(),
             since: Vec::new(),
             made: Vec::new(),
             careful: 0,
             together: TOGETHER,
-            routers,
+            tries,
+            routers: routers(tries, &start.copper),
             counted: Vec::new(),
             notes: Vec::new(),
             walled: BTreeSet::new(),
             poured: poured.clone(),
             start,
+            crowded: Vec::new(),
         }
     }
 
     /// Connect what can be connected until only this share of the time is
-    /// left. The result, and whether there was time for it all.
-    pub fn run(mut self, wanted: &[Wanted], until: f64, left: Left) -> (Draft, bool) {
+    /// left. `plans` says whether all nets may be planned together.
+    pub fn run(mut self, wanted: &[Wanted], plans: bool, until: f64, left: Left) -> Done {
         let mend = if self.poured.is_empty() { 0.0 } else { MEND };
-        let in_time = self.run_all(wanted, &|| left() > until + mend);
-        self.keep_whole(&|| left() > until);
-        self.prune();
-        (self.now.copper.draft, in_time)
+        let in_time = self.run_all(wanted, plans, until + mend, left);
+        self.finish(&|| left() > until);
+        Done {
+            draft: self.now.copper.draft,
+            in_time,
+            crowded: self.crowded,
+        }
     }
 
     /// Whether there was time for it all.
-    fn run_all(&mut self, wanted: &[Wanted], in_time: InTime) -> bool {
-        // Short ones first: they have the least ways to go.
-        let mut open: Vec<(f64, &Wanted)> =
-            wanted.iter().map(|own| (self.shortest(own), own)).collect();
-        open.sort_by(|one, other| one.0.total_cmp(&other.0));
-        let mut open: Vec<Wanted> = open.into_iter().map(|own| own.1.clone()).collect();
+    fn run_all(&mut self, wanted: &[Wanted], plans: bool, until: f64, left: Left) -> bool {
+        let in_time: InTime = &|| left() > until;
+        let count = self.missing(wanted);
+        let mut plans = plans && wanted.len() > 1;
+        // The share that is left when a plan has to be ready.
+        let planned = || until + (left() - until) * (1.0 - PLAN);
+        if plans && !self.start.copper.scene.kit.bundles.is_empty() {
+            // Only a plan brings nets together.
+            let share = planned();
+            self.run_planned(wanted, &|| left() > share, in_time);
+            plans = false;
+        }
+        let mut open = self.in_order(wanted);
         let mut budget = FIRST_BUDGET;
         while !open.is_empty() {
             let mut stays = Vec::new();
@@ -221,6 +253,12 @@ impl Engine {
                 return false;
             };
             open = stays;
+            if std::mem::take(&mut plans) && self.missing(wanted) * FEW > count {
+                let share = planned();
+                self.run_planned(wanted, &|| left() > share, in_time);
+                open = self.in_order(wanted);
+                continue;
+            }
             if !progress {
                 if budget >= LAST_BUDGET {
                     break;
@@ -229,6 +267,116 @@ impl Engine {
             }
         }
         true
+    }
+
+    /// The nets that are to be connected, short ones first: they have the
+    /// least ways to go.
+    fn in_order(&self, wanted: &[Wanted]) -> Vec<Wanted> {
+        let open = wanted.iter().filter(|own| self.open(own).is_some());
+        let mut open: Vec<(f64, &Wanted)> = open.map(|own| (self.shortest(own), own)).collect();
+        open.sort_by(|one, other| one.0.total_cmp(&other.0));
+        open.into_iter().map(|own| own.1.clone()).collect()
+    }
+
+    fn open(&self, own: &Wanted) -> Option<Vec<Group>> {
+        let copper = &self.now.copper;
+        own.open(&copper.draft, copper.groups(&own.net))
+    }
+
+    /// How many connections are still to be made.
+    fn missing(&self, wanted: &[Wanted]) -> usize {
+        let open = wanted.iter().filter_map(|own| self.open(own));
+        open.map(|groups| groups.len() - 1).sum()
+    }
+
+    /// Connect all nets once more from the start, this time planned together.
+    /// That stays only when it leaves less open.
+    fn run_planned(&mut self, wanted: &[Wanted], plans: InTime, in_time: InTime) {
+        let (before, missing) = (self.now.clone(), self.missing(wanted));
+        // Their memory is for the plan.
+        self.routers.clear();
+        self.now = self.start.clone();
+        let open = wanted.iter();
+        let open = open.filter_map(|own| Some((own.net.clone(), self.open(own)?)));
+        let open: Vec<(String, Vec<Group>)> = open.collect();
+        let Plan { ways, crowded } = Planner::new(self.now.copper.clone(), &open).run(plans);
+        self.crowded = crowded;
+        self.go_on_from(self.start.clone());
+        self.in_parts(&ways, in_time, &|own, (net, way)| own.take(net, way));
+        // The routers learn it all from the copper there is now.
+        self.go_on_from(self.now.clone());
+        let open = self.in_order(wanted);
+        self.pass(open, &mut Vec::new(), FIRST_BUDGET, in_time);
+        if self.missing(wanted) >= missing {
+            self.go_on_from(before);
+        }
+    }
+
+    /// Forget what was done since a state.
+    fn go_on_from(&mut self, state: State) {
+        self.routers.clear();
+        self.routers = routers(self.tries, &state.copper);
+        self.counted.clear();
+        self.notes.clear();
+        self.since.clear();
+        self.made.clear();
+        self.whole = state.clone();
+        self.now = state;
+    }
+
+    /// Do something with each of these. When that cuts a pour for good, with
+    /// fewer of them at a time, down to the one that does.
+    fn in_parts<T>(&mut self, all: &[T], in_time: InTime, each: &dyn Fn(&mut Self, &T)) {
+        for own in all {
+            each(self, own);
+        }
+        let made = self.made.len();
+        if !self.keep_whole(in_time).is_empty() && made > 1 {
+            for some in all.chunks(all.len().div_ceil(PARTS)) {
+                self.in_parts(some, in_time, each);
+            }
+        }
+    }
+
+    /// Lay a way of the plan, when it keeps every rule.
+    fn take(&mut self, net: &str, own: &Planned) {
+        let router = &mut self.routers[0];
+        router.back_to(&self.now.copper, &std::mem::take(&mut self.counted), &[]);
+        let groups = router.site.copper.groups(net);
+        let copper = groups.iter().flat_map(|group| group.shapes.iter().copied());
+        let ends = router.ends_of(net, &own.way, &copper.collect::<Vec<_>>());
+        let mark = router.site.copper.draft.next;
+        if router.lay(net, &own.way, &own.legs, ends).is_err() {
+            return;
+        }
+        let new = router.site.copper.draft.items.iter();
+        let new = new.filter(|item| item.id >= mark);
+        let new: Vec<Change> = new.map(|item| item.change.clone()).collect();
+        if self.settle(Some(net), &[], &new) {
+            self.made.push((net.to_string(), groups[0].pads.clone()));
+        }
+    }
+
+    /// Put the copper in order when nothing is connected any more.
+    fn finish(&mut self, in_time: InTime) {
+        self.keep_whole(in_time);
+        self.prune();
+        self.whole = self.now.clone();
+        self.since.clear();
+        let new = self.now.copper.draft.items.iter();
+        let new = new.filter(|item| item.id >= self.start.copper.draft.next);
+        let new: Vec<u32> = new.map(|item| item.id).collect();
+        self.in_parts(&new, in_time, &|own, id| {
+            let straight = in_time()
+                .then(|| own.now.copper.straightened(*id))
+                .flatten();
+            let Some(straight) = straight else {
+                return;
+            };
+            if own.settle(None, &[Piece::Item(*id)], &[straight]) {
+                own.made.push((String::new(), Pads::new()));
+            }
+        });
     }
 
     /// Fill the pours anew, and see which nets are cut now.
@@ -315,7 +463,7 @@ impl Engine {
 
     /// Take away what leads nowhere since tracks and vias were moved.
     fn prune(&mut self) {
-        let first = self.start.draft.next;
+        let first = self.start.copper.draft.next;
         let mut nets: BTreeSet<String> = BTreeSet::new();
         for item in self
             .now
@@ -330,7 +478,7 @@ impl Engine {
                     nets.insert(net.clone());
                 }
                 Change::Unroute { ids } => {
-                    let own = self.start.draft.nets_of(ids).into_iter();
+                    let own = self.start.copper.draft.nets_of(ids).into_iter();
                     nets.extend(own.map(str::to_string));
                 }
                 Change::Move { .. } | Change::Keepout { .. } | Change::Zone(_) => {}
@@ -345,7 +493,7 @@ impl Engine {
     /// One piece of a net that leads nowhere, or the tail of one, but for those
     /// that turned out to be needed. Whether there was any.
     fn prune_one(&mut self, net: &str, stays: &mut BTreeSet<Piece>) -> bool {
-        let first = self.start.draft.next;
+        let first = self.start.copper.draft.next;
         let copper = &self.now.copper;
         let shapes = copper.board().shapes.iter().enumerate();
         let own = shapes.filter(|(_, shape)| shape.net.as_deref() == Some(net));
@@ -356,8 +504,8 @@ impl Engine {
             let is_new = matches!(piece, Piece::Item(id) if id >= first);
             let shorter = match copper.use_of(piece, net) {
                 Use::Full => continue,
-                Use::None if is_new || !self.start.leads_nowhere(piece, net) => None,
-                Use::UpTo(along) if is_new || self.start.use_of(piece, net) == Use::Full => {
+                Use::None if is_new || !self.start.copper.leads_nowhere(piece, net) => None,
+                Use::UpTo(along) if is_new || self.start.copper.use_of(piece, net) == Use::Full => {
                     let shorter = copper.without_tail(piece, &along, net);
                     match shorter.filter(|own| copper.broken_by(own).is_empty()) {
                         None => continue,
@@ -466,7 +614,7 @@ impl Engine {
                 Outcome::Connected if self.careful > 0 && self.made.len() >= self.together => {}
                 // When it does not go with the ones before, it is tried again.
                 Outcome::Connected => {
-                    if self.settle(&own.net, &found) {
+                    if self.settle(Some(&own.net), &found.gone, &found.new) {
                         self.made.push((own.net, pads));
                         as_seen = false;
                     } else if as_seen {
@@ -561,24 +709,25 @@ impl Engine {
         })
     }
 
-    /// Take over a connection when it goes with what was settled since it was
-    /// looked for.
-    fn settle(&mut self, net: &str, found: &Found) -> bool {
-        if !found.gone.iter().all(|piece| self.now.copper.has(*piece)) {
+    /// Take over what goes and what comes instead, when it goes with what was
+    /// settled since it was looked for. It has to connect more of a net when
+    /// one is named, and nothing less of any.
+    fn settle(&mut self, connects: Option<&str>, gone: &[Piece], new: &[Change]) -> bool {
+        if !gone.iter().all(|piece| self.now.copper.has(*piece)) {
             return false;
         }
         let before = self.now.copper.draft.clone();
         let mark = before.next;
         let mut counted = Vec::new();
-        let mut nets = BTreeSet::from([net.to_string()]);
-        for piece in &found.gone {
+        let mut nets: BTreeSet<String> = connects.map(str::to_string).into_iter().collect();
+        for piece in gone {
             let shapes = self.now.copper.shapes_of(*piece);
             nets.extend(shapes.first().and_then(|shape| shape.net.clone()));
             self.now.copper.take(*piece, &mut []);
             counted.push((shapes, false));
         }
         let mut fits = true;
-        for change in &found.new {
+        for change in new {
             fits = fits && self.now.copper.broken_by(change).is_empty();
             let first = self.now.copper.board().shapes.len();
             self.now.copper.draft.put(change.clone());
@@ -590,8 +739,7 @@ impl Engine {
             let groups = self.now.copper.groups(&own);
             let before = &self.now.held[&own];
             fits = fits && parts(&groups, before).is_none();
-            // One connection more than there was.
-            fits = fits && (own != net || groups.len() < before.len());
+            fits = fits && (connects != Some(&own) || groups.len() < before.len());
             held.push((own, pads_of(&groups)));
         }
         if fits {
@@ -605,11 +753,16 @@ impl Engine {
     }
 }
 
+fn routers(count: usize, copper: &Copper) -> Vec<Router> {
+    let site = Site::new(copper.clone());
+    (0..count).map(|_| Router::new(site.clone())).collect()
+}
+
 /// The memory a router takes.
 fn bytes(scene: &Scene) -> usize {
     let layers = scene.field.layers.len();
     let sizes = layers * scene.kit.pens.len() + scene.kit.drills.len();
-    scene.grid().len() * (4 * sizes + 2 * layers + 18 * scene.layers().count())
+    scene.grid().len() * (4 * sizes + 2 * layers) + Finder::bytes(scene)
 }
 
 /// Make one connection, and make those again that it breaks.
@@ -620,11 +773,11 @@ fn connect(
     mut budget: usize,
     in_time: InTime,
 ) -> Found {
-    let mark = router.copper.draft.next;
+    let mark = router.site.copper.draft.next;
     let mut pushed = BTreeSet::new();
     let mut outcome = router.connect(&own.net, own.groups.clone(), &mut pushed, in_time);
     if outcome == Outcome::Connected {
-        let own_held = pads_of(&router.copper.groups(&own.net));
+        let own_held = pads_of(&router.site.copper.groups(&own.net));
         let mut open: VecDeque<String> = pushed.into_iter().collect();
         while let Some(net) = open.pop_front() {
             let held = if net == own.net {
@@ -632,7 +785,7 @@ fn connect(
             } else {
                 &held[&net]
             };
-            let Some(groups) = parts(&router.copper.groups(&net), held) else {
+            let Some(groups) = parts(&router.site.copper.groups(&net), held) else {
                 continue;
             };
             if budget == 0 {
@@ -660,7 +813,7 @@ fn connect(
             }
         }
     }
-    let new = router.copper.draft.items.iter();
+    let new = router.site.copper.draft.items.iter();
     let new = new.filter(|item| item.id >= mark && !matches!(item.change, Change::Unroute { .. }));
     let old = |piece: &Piece| !matches!(piece, Piece::Item(id) if *id >= mark);
     Found {

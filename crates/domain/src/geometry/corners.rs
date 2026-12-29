@@ -75,6 +75,43 @@ pub fn track_paths(
     cut_paths
 }
 
+/// The bend at the middle one of three points, in degrees: none is 0, back to
+/// where it came from is 180. `None` when two of them are the same.
+pub fn bend_degrees(before: Point, at: Point, after: Point) -> Option<f64> {
+    turn(before, at, after).map(|cosine| cosine.clamp(-1.0, 1.0).acos().to_degrees())
+}
+
+/// The ways around a corner with bends of 45 degrees when its arms have the
+/// angles for that, and with smaller bends than now in any case. The first one
+/// cuts off most. All of them end where the arms do.
+pub fn cut_ways(before: Point, at: Point, after: Point) -> Vec<Vec<Point>> {
+    let Some(cosine) = turn(before, at, after) else {
+        return Vec::new();
+    };
+    let shorter = distance(before, at).min(distance(at, after));
+    let on = |end: Point, mm: f64| {
+        let part = mm / distance(at, end);
+        Point::new(at.x + (end.x - at.x) * part, at.y + (end.y - at.y) * part)
+    };
+    let ways = CUTS.iter().filter_map(|cut| {
+        let cut = cut.min(shorter / 2.0);
+        if cosine > -1e-3 {
+            return Some(vec![before, on(before, cut), on(after, cut), after]);
+        }
+        // Back in a sharp angle: a piece across, at a right angle to one arm,
+        // and then that corner is cut too.
+        let across = cut / -cosine;
+        if across > distance(at, after) || cosine < -0.99 {
+            return None;
+        }
+        let path = [before, on(before, cut), on(after, across), after];
+        Some(cut_corners(&path, cut / 3.0, &|_| false))
+    });
+    let mut ways: Vec<Vec<Point>> = ways.collect();
+    ways.dedup();
+    ways
+}
+
 /// The two places to bend between `from` and `to`: straight first, then the
 /// other way round. `None` when the line needs no bend.
 fn bend(from: Point, to: Point, angle: TrackAngle) -> Option<[Point; 2]> {
@@ -155,6 +192,41 @@ mod tests {
             let (dx, dy) = ((leg[1].x - leg[0].x).abs(), (leg[1].y - leg[0].y).abs());
             dx < 1e-9 || dy < 1e-9 || (dx - dy).abs() < 1e-9
         })
+    }
+
+    #[test]
+    fn a_corner_is_cut_with_smaller_bends() {
+        let bends = |way: &[Point]| -> Vec<f64> {
+            let bends = way.windows(3);
+            bends
+                .filter_map(|at| bend_degrees(at[0], at[1], at[2]))
+                .collect()
+        };
+        let right = points(&[(0.0, 0.0), (5.0, 0.0), (5.0, 5.0)]);
+        let back = points(&[(0.0, 0.0), (5.0, 0.0), (1.0, 4.0)]);
+        for (corner, sharp) in [(right, 90.0), (back, 135.0)] {
+            let now = bend_degrees(corner[0], corner[1], corner[2]).unwrap();
+            assert!((now - sharp).abs() < 1e-6, "{now}");
+            let ways = cut_ways(corner[0], corner[1], corner[2]);
+            assert_eq!(ways.len(), 3);
+            for way in &ways {
+                assert_eq!((way[0], way[way.len() - 1]), (corner[0], corner[2]));
+                assert!(octilinear(way), "{way:?}");
+                assert!(bends(way).iter().all(|bend| *bend < 45.01), "{way:?}");
+            }
+        }
+        // Arms at other angles: two bends of half as much.
+        let ways = cut_ways(
+            Point::new(-3.0, 0.0),
+            Point::new(0.0, 0.0),
+            Point::new(2.0, 3.0),
+        );
+        assert!(bends(&ways[0])
+            .iter()
+            .all(|bend| (bend - 28.15).abs() < 0.01));
+        // There is no way around a track that comes back on itself.
+        let at = Point::new(5.0, 0.0);
+        assert!(cut_ways(Point::new(0.0, 0.0), at, Point::new(1.0, 0.0)).is_empty());
     }
 
     #[test]

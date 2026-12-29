@@ -1,13 +1,10 @@
-//! What scripts say about areas of a draft: keepouts, new zones, and how far
-//! and around which pours the router goes.
+//! What scripts say about areas of a draft: keepouts and new zones.
 
-use pcbcraft_application::geometry::{pad_link, point_from_json, Cuts, ZoneOptions};
+use pcbcraft_application::geometry::{pad_link, point_from_json, ZoneOptions};
 use pcbcraft_application::live::STAYS;
 use pcbcraft_domain::geometry::Point;
 use serde::Deserialize;
 use serde_json::Value;
-
-use super::board::Names;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,22 +55,4 @@ impl ZoneArgs {
 fn corners(points: &[Value]) -> anyhow::Result<Vec<Point>> {
     let points = points.iter().map(point_from_json);
     Ok(points.collect::<Result<_, _>>()?)
-}
-
-/// `true` for the pours of all other nets, or the nets whose pours stay whole.
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub(super) enum AvoidPours {
-    All(bool),
-    Of(Names),
-}
-
-/// Without a word the router cuts a pour only when the way around it is long.
-pub(super) fn cuts(avoid: Option<AvoidPours>) -> Cuts {
-    match avoid {
-        None => Cuts::Rarely,
-        Some(AvoidPours::All(false)) => Cuts::Freely,
-        Some(AvoidPours::All(true)) => Cuts::Never(Vec::new()),
-        Some(AvoidPours::Of(nets)) => Cuts::Never(nets.all()),
-    }
 }

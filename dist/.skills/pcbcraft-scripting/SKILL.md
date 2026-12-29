@@ -105,13 +105,15 @@ The order on a board with many open nets:
 1. Route by hand, with attempts as below, what needs a certain way: switching nodes and their loops, feedback and sense lines, pairs, clocks, antennas, and high currents. A router knows distances and rules, not circuits.
 2. `d.autoroute(#{ keep: [...] })` with those nets in `keep`, for the rest. Give it time: 60 to 300 s on a dense board, with a script time limit above that. Save `d.items()` with `write_text` and go on in the next script.
 3. For each net in `open`: `d.route(net)` says what is in the way. `movable: true` means that `push: true` can make room. `movable: false` means that a pad or a part blocks it: move that part, use another layer or a smaller via, or allow `via_in_pad` when the user agrees to pay for filled vias. More time does not help there.
-4. A few nets that stay open on a full board are a problem of the placement. Say so, and propose which parts to move, instead of running it again.
+4. A few nets that stay open on a full board are a problem of the placement. `crowded` in the answer names the places that several nets want. Say so, and propose which parts to move there, instead of running it again.
 5. Look at the picture and at `lengthMm` and `vias` of what it did, and route again by hand what looks wrong. Then `d.verify()`.
 
 What the router should know beyond the rules of the board, for this run only (also for `d.route`):
 
 - `spacing: #{ "*USB_*": 0.65 }` keeps other nets that far, in mm, from nets with such a name: around a pair of a given impedance, a crystal, or an antenna line. The pattern has to match the whole name, with its sheet.
 - `avoid_pours: true` never goes through a filled area of another net, `avoid_pours: ["VCC"]` spares those of these nets. Without it the router cuts a supply pour on an inner layer only when the way around it is long, and ground on the outer layers freely. Name the nets on a board with ground over the outer layers, or little can be connected.
+- `bundles: [["SDA", "SCL", "INT"]]` lets these nets run side by side, `pitch: 0.4` so far apart. Use it for buses when the user cares how the board looks, and start with none of those nets routed. Not for pairs with an impedance.
+- `cost: #{ bend: 0.8, via: 3, layers: #{ "F.Cu": 1.5 }, avoid: [#{ at, radius, factor: 4 }] }` changes what the router pays: fewer bends or vias, another layer first, a way around a choke. On a dense board high prices leave more nets open.
 - `d.keepout(#{ points, layers, temporary: true })` closes an area for tracks, vias, and parts of this draft: a place for a part that comes later, or a channel for a pair. It is never written to the board. `d.remove(id)` opens it again.
 
 A distance or a pour in the way of a net is in `missing` as the rule `spacing` or `pour`. Then ask for less, or route that net without the wish.
@@ -176,7 +178,7 @@ d.picture()
 - In an attempt use the draft it is given, `t`, never `d`. Do not collect functions from a loop in a map for `d.variants`: they would all see the last value. Call `d.attempt` in the loop.
 - `d.zone(#{ net, layer, points })` adds a copper zone, for example for a supply on an inner layer. `d.summary().zones` says how it is filled. `d.apply()` writes it only when no KiCad has the board open.
 - To let the user pick, show the picture with `attempts: true` and the report, and put their choice on the draft with `d.choose("name")`.
-- Outside of attempts `d.track`, `d.via`, and `d.move` return `ok` and `violations`, and keep only what is legal. `d.move("C6", #{ side: "back" })` turns a part over. `d.undo()` and `d.remove(id)` take pieces back. `d.as_board().find_free(#{ near, net })` finds a place for a via that the draft leaves free.
+- Outside of attempts `d.track`, `d.via`, and `d.move` return `ok` and `violations`, and keep only what is legal. `d.move("C6", #{ side: "back" })` turns a part over. `d.undo()` and `d.remove(id)` take pieces back. `d.fix_corners(#{ nets })` cuts off sharp corners, and `snap: true` in `d.track` leads the ends to the middle of their pads. `d.as_board().find_free(#{ near, net })` finds a place for a via that the draft leaves free.
 - Before you route a dense part, and whenever a route is refused again and again, ask `b.escape("U1")`. A closed pad has no way out for any route: `blocked` names the narrowest place, how much is missing, and what to move there. After the move ask `d.as_board().escape("U1")` again.
 - A signal that changes its layer wants a GND via beside its own: `d.stitch(#{ net: "GND", near: [20, 20] })` puts one at the nearest legal place and connects it.
 - Parts that change places: `d.move_all([#{ ref: "C6", at: [...] }, #{ ref: "C7", at: [...] }])`. Only the end is checked.

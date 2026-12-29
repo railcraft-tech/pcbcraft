@@ -35,6 +35,7 @@ impl Walls {
         self.0[cells].fill(owner);
     }
 
+    #[inline]
     pub fn is_open(&self, cell: usize, owner: u32) -> bool {
         self.0[cell] == Self::FREE || self.0[cell] == owner
     }

@@ -1,0 +1,170 @@
+# What two dense boards showed about routing
+
+Status: in work since 2026-12-29. See [Phases](#phases) for what is done.
+
+Two agents wrote down where they had to leave pcbcraft:
+
+- **L:** the second round on `longfred-v1b`, 6 layers, 214 parts, 160 nets. It drew 52 nets with a router of its own, because the user did not like how the result of `autoroute` looked.
+- **D:** a sound decoder of 30 × 16 mm with 6 layers, 183 parts on both sides, and 122 nets. It wrote a router and a program that places parts.
+
+One rule holds as before: **pcbcraft does not depend on Python.**
+
+## Reports
+
+Each point is checked against the code before anything is changed.
+
+### The router
+
+| # | Report | Found | Decision |
+|---|---|---|---|
+| D-1 | `autoroute` leaves 41 nets open after 219 s where a router with negotiated conflicts leaves 11 to 12 | True. On the finished board with all tracks taken away, `autoroute` leaves 15 nets open after a minute | All nets are planned together before the first one is laid: [the plan](#all-nets-together) |
+| L-X1 | Nets of a bus do not run side by side | True, there was no notion of it | `bundles` and `pitch`, also for each layer: [side by side](#side-by-side) |
+| L-X2 | No weights for bends, vias, layers, and places | True | `cost: #{ bend, via, layers, avoid }`. Nothing is cheaper than usual, because the search counts on the least price: to prefer a layer, the others get dearer |
+| L-Y3 | Vias of ground beside pads have to be placed before the signals, or there is no room left | True for nets that are routed one after another | The plan has the ground pads in it from the start, so nothing has to be reserved |
+| L-Y4 | The end of a track that comes from a grid misses the middle of the pad | Only for tracks that a script draws. The router ends in the middle, and `d.track` with the middle of the pad as the last point makes a small bend | `snap: true` in `d.track`: the last piece moves aside with its end, with the function that the router uses (`maze::through`) |
+| L-Y5 | To repair one corner takes `unroute` and new tracks by hand | True | `d.fix_corners(#{ nets, angle })` for what `RoutingAngles` reports |
+| L-X3 | Export for another router (Specctra DSN and SES) | Not a gap, `b.shapes` has it all | **No.** Two more formats, and what comes back is checked by nobody, only to use another router |
+| D | Tracks of some nets as wide as the rules allow | True, `d.route` takes one width | **Not now.** A width for each net is what net classes are for. Wider where there is room is a step after routing, with its own questions (which current, which pours), and nobody lost a board over it |
+
+### Questions about a board and a draft
+
+| # | Report | Decision |
+|---|---|---|
+| D-2 | Which pads have no place for a via? | A question over the whole board, with a picture |
+| D-4 | Try another rule without changing the project | `b.draft(#{ rules: … })`, also for `verify` |
+| D-3 | Place many parts at once with a goal and limits | To be tried. It stays only when the results are good |
+| D-5 | Change equivalent pins with each other | **Not now.** Which pins are equivalent is known to the firmware, and the change goes through schematic, board, and code. It needs a decision of its own |
+| D-8 | Compare two boards | An example script, because a script opens several boards already |
+| L-X4 | Where is a pour too narrow? KiCad names a corner of the zone | `necks` with the place, in `d.refill()`, `verify`, and `apply` |
+| L-X5 | A picture of several layers with a colour for each net | Options of `picture` |
+| L-Y2 | `stitch` puts the via into an island that the pad is not connected to | `from` a pad |
+| — | A keepout area in a footprint stays where it was when the part moves in a draft | To be checked, and repaired |
+
+### Command line, schematic, and tests
+
+| # | Report | Decision |
+|---|---|---|
+| D-B1 | `--refresh` leaves the description of the library, and `parity` complains | The fields of the symbol win, empty ones too |
+| D-B2 | Only `force` accepts one tight label, and it switches all checks off | `accept: ["near"]` of `schematic-apply`. Shorts and lost connections cannot be accepted |
+| D-B3 | `--arg save=1` is a number, and `== "1"` is silently false | The types stay. A note in the answer names the comparison. It is no error, because `x == "1" \|\| x == 1` is a fair way to write it |
+| D-B4 | Pictures of a script land in the project | `.pcbcraft/output/` when no place is given |
+| D-6 | The answer of `update-pcb` is hundreds of lines | A summary, and the descriptive fields by themselves |
+| D-7 | Copper of a net that is gone | `delete_copper` of `update-pcb`, never without being asked |
+| D-9 | Nobody says that the rules are looser than those of the manufacturer | One line where the files for the manufacturer are made |
+| L-Y1 | An unknown key in a test file | The nearest known one is named, and `tests list` finds it before a run |
+| L-Y6 | `update-pcb --apply` saved a board with 14 new errors | The same rule as for `d.apply()`, and the same code: new errors take it back, unless `on_errors` is `keep` |
+| L-Y10 | One bad test file stops all tests | The others run |
+| L-X6 | Which pads does the solder mask cover? | `PadMask` finds it already. The guide says so where the files for the manufacturer are described |
+| L-Y7 | Nearest legal place for a via | With D-2 |
+| L-Y8 | `report()` has another form for each kind of draft | Not so: it is text for both, and `summary()` is the map |
+| L-Y9 | Closures lose variables | Explained in the guide and in the error since 22 December |
+| L-Y11 | `components sync` for one part | It fetches only what is missing. That was not in the guide, and now is |
+| L-Z1 | Is a copied footprint still like the original? | `pcbcraft footprint compare`, with the comparison of `FootprintSync` |
+
+## Design of the router
+
+### What was considered
+
+The user named three ways: extend the router, write a second one behind the same interface, or wrap one in another.
+
+| Way | Verdict |
+|---|---|
+| Change the router we have | No. It makes one connection after the other, and each is a transaction that leaves all that was connected before connected. `d.route`, `push`, and the promise "what was whole is whole after it" rest on that. A router that allows conflicts for a while cannot promise it |
+| A second router beside it that the caller chooses | No. Both would need the same closed cells, prices, sizes, custom rules, laying, and checks, and the caller would have to know which one is better today. The one with conflicts also ends with some left over, which the other one is good at |
+| One wrapped in the other | In a way, yes. See below |
+
+### All nets together
+
+A run has these stages over the same `Scene`:
+
+1. `Engine`, the router we had, gives every net its turn. On an easy board that is all.
+2. When more than one connection of twenty is missing then, `Planner` (`route/plan.rs`) looks for the ways of **all** nets on the grid, with nothing laid. Each net takes the best way for itself, also through a place that another one has taken. Such a place gets dearer from round to round, until all but one go elsewhere. This is the idea of PathFinder (McMurchie and Ebeling, 1995), which routers for FPGAs use. No net is first, so none takes the only way of another.
+3. `Engine` starts once more from the beginning and lays the plan as it lays everything: way by way, with the exact check, with the pours looked after. What the plan has no legal way for, it connects as before, by pushing.
+4. The better of both results stays, by the connections that are missing, and the engine goes on with it until nothing more comes of it or the time is over.
+5. At the very end tracks are straightened.
+
+So the plan only proposes, as the grid always did, and the rules stay written in one place. `d.route` for one net has no first stage and is not touched.
+
+Decisions on the way:
+
+- **The old way first, and the better result stays.** At first the plan came before everything. On the board with 6 layers and 160 nets a round takes 2 to 8 seconds, while the engine alone connects all of it in 50 seconds, so the plan only cost time. And on a board that has no solution at all, the plan came out worse than the engine. In this order no board gets worse than before, and an easy one never pays for a plan.
+- **Only on the first of two grids.** The finer grid is for the few connections that are left.
+- **Tracks are straightened at the end, not when they are laid.** A way of the plan that is straightened at once goes where another way of the plan wants to be. Now everything is laid as the grid has it, and at the end each track loses the bends that nothing needs, but still goes through the points where others of its net meet it. This is one place for all tracks (`Copper::straightened`), also for those of the engine and of `d.route`.
+- **What cuts a pour for good is looked for in parts.** One such track among 400 took the whole plan back. `Engine::in_parts` tries a quarter at a time, down to the one that does it. Straightening uses the same.
+- **What both need is one thing.** The search for one net (`Finder`, `route/find.rs`) was a part of `Router`. The state of a board while it is routed, copper and what nets want, is `Site` (`route/site.rs`). What a contested place costs is a `Toll`: high from the start for the router that pushes, rising from nearly nothing for the plan.
+- **One state for all threads.** Each thread of `Engine` has its own copy, because each tries a transaction. The plan only reads while it searches, so its threads share one. That saved some hundred megabytes, and with them most of the time.
+- **Batches of a fixed size.** All nets of a batch start from the same state, and what they found is taken over in a fixed order. So the result does not depend on the number of threads.
+- **Batches do not look at conflicts.** Two nets of one batch that are in conflict may both give way. Batches that keep them apart were written and measured on both boards, and the curves were the same, so that code is gone. Only nets of one bundle are never in the same batch.
+- **Only what is in conflict goes again,** with the ways that begin or end at it. Ground had 121 connections, and one bad place made all of them anew.
+- **Vias get cheaper with time.** On a dense board a cheap via (0.45 mm of track instead of 1.5) solved more conflicts than any other setting, and on an easy board it only makes holes. So the price falls only when conflicts remain after some rounds.
+- **The search itself is faster for both.** It asks for the price of a cell only when the cell could still be reached more cheaply, and for that of a via only when a via at the least price would help. A queue for growing whole numbers replaced the heap.
+
+### Side by side
+
+The report used a price of 0.45 beside a net of the bundle and 0.75 beside any other. Here no cell may cost less than a free one, or the search is no longer sure to find the best way. So it is the other way round: a net of a bundle pays 2.2 times as much where it runs beside none of the others.
+
+- **What "beside" is:** the first line of the grid that is not closer than `pitch` to the middle of a track of another net of the bundle (`Lanes` in `route/wishes.rs`). Without `pitch`, or with one that the rules do not allow, it is as close as the rules allow.
+- **Only a plan brings nets together,** because each has to see where the others went, several times. So with `bundles` the plan comes first, and its first eight rounds look for the nets of a bundle anew, one after the other.
+- **A via or a bend costs a net of a bundle more by the same factor.** Otherwise the first of them, which has nobody to run beside, would take more vias than usual.
+- **A way starts in the middle of the pad.** To start beside it has to cost more than to go there, and in a bundle, or on a layer that `cost` makes dear, going there costs more than usual. The first bundles ended at the rim of the pads because of that. `Seen::usual` is now the price that both use.
+- **The second price, beside nets that are not in the bundle, is left out.** A list with more nets, or a pattern, does the same.
+
+### Places that too many nets want
+
+When nets stay open after a plan, the answer of `autoroute` has `crowded`: the places where the last round still had conflicts, with layer and nets, the worst first. The plan knows this anyway, and it is what somebody who places parts needs. A list of open nets does not say it.
+
+### Corners and ends
+
+`d.fix_corners` and `snap` are in `geometry/corners.rs`, not in the router: they repair tracks that are there, and need only `check`. The bends themselves (`cut_ways`, `bend_degrees`) are domain. What `fix_corners` repairs is what the test `RoutingAngles` reports.
+
+### One struct for the arguments
+
+`d.route` and `d.autoroute` take the same dozen of wishes. They now share `RouteArgs` in `script/routing.rs`, and a key that only the other one has is refused with a sentence that says where it belongs. Serde's `flatten` would do it too, but then an unknown key no longer gets the list of known ones, which is what an agent needs.
+
+## Measurements
+
+Copies of the real boards, all tracks taken away. The computer had other work all the time (30 to 40 processes wanted its 16 cores), so times are rough.
+
+- **B**, the finished decoder with net classes set to the sizes that it really uses (0.1 mm tracks, 0.3/0.2 mm vias), so there is a solution.
+- **D**, the same decoder with another placement and larger sizes.
+- **C**, `longfred-v1b`, 6 layers.
+
+Nets open, and in brackets connections missing:
+
+| Board | Time | Before | Now |
+|---|---|---|---|
+| B | 190 to 230 s | 11 (18) | 8 (9), another run 6 (8) |
+| D | 190 s | 30 (41) | 30 (32) |
+
+In the run on B 41 connections were missing after each net had its turn, 16 after the plan, and 9 at the end. On D it was 66, 47, and 32.
+
+Ways of B that are in conflict or missing in the plan, after so many rounds:
+
+| Setting | 1 | 21 | 41 | 61 | 81 |
+|---|---|---|---|---|---|
+| Whole nets go again (nets, not ways) | 114 | 71 | | | |
+| Only connections in conflict | 114 | 67 | 60 | 61 | 50 |
+| The price of a conflict rises up to 30 cells, not 12 | 114 | 67 | 49 | 41 | 35 |
+| Solved conflicts are not solved again | 114 | 62 | 44 | 34 | 32 |
+| A via costs 0.45 mm | 113 | 71 | 30 | 18 | 22 |
+
+The router from the report is about as good: 45 to 55 nets in conflict after 40 to 50 rounds, 11 to 12 after four minutes. It ends there, and here the engine connects what is left by pushing.
+
+**Bundles** on C, the 22 nets of the buttons and the joystick, taken away and routed again with `pitch: 0.4`:
+
+| | Length | Vias | Other nets moved |
+|---|---|---|---|
+| On the board | 94.7 mm | 4 | |
+| Each for itself | 98.5 mm | 6 | 2 |
+| `bundles` | 89.0 mm | 2 | 0 |
+
+## Phases
+
+| Phase | Content | State |
+|---|---|---|
+| 1. Plan of all nets | `Finder`, `Site`, `Planner`, laying a plan, straightening | Done |
+| 2. Wishes | `cost`, `bundles`, `pitch`, `crowded`, `snap`, `fix_corners` | Done |
+| 3. Questions about boards and drafts | the second table | In work |
+| 4. Command line, schematic, tests | the third table | Done, to be merged |
+| 5. Placement | D-3 | In work |
+| 6. Docs, skills, architecture, all tests, trials on both boards | | |

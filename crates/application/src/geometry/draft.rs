@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use pcbcraft_domain::geometry::{
-    distance, filled_separation, footprint_motion, joined_copper, map_outline, occupied_window,
-    opposite_layer, outline_window, overlap_depth, track_paths, BoardGeometry, Change,
-    ClearanceRules, FootprintName, GeometryError, Locks, Outline, Placement, Point, Pour, Shape,
-    Source, TrackAngle, Window,
+    distance, filled_separation, footprint_motion, is_joined, joined_copper, map_outline,
+    occupied_window, opposite_layer, outline_window, overlap_depth, track_paths, BoardGeometry,
+    Change, ClearanceRules, FootprintName, GeometryError, Locks, Outline, Placement, Point, Pour,
+    Shape, Source, TrackAngle, Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde::Deserialize;
@@ -578,7 +578,7 @@ impl Draft {
                 pad.source == Source::Pad
                     && pad.net == shape.net
                     && pad.layer == shape.layer
-                    && filled_separation(&shape.occupied, &pad.occupied).distance <= TOUCH
+                    && is_joined(&shape.occupied, &pad.occupied)
             });
             if !held {
                 let mut entry = self.owners(None).described(&self.board, index);
@@ -1033,7 +1033,7 @@ impl Draft {
                     matches!(other.source, Source::Track | Source::Pad)
                         && other.layer == own.layer
                         && other.net.as_deref() == Some(net)
-                        && filled_separation(&own.occupied, &other.occupied).distance <= TOUCH
+                        && is_joined(&own.occupied, &other.occupied)
                 })
             })
     }

@@ -317,10 +317,10 @@ impl BoardGeometry {
     }
 }
 
-/// Copper closer than this is joined.
+/// Copper farther from each other than this is not joined.
 const TOUCH: f64 = 1e-6;
 
-/// The copper of `net` as groups of shapes that touch, as indexes into
+/// The copper of `net` as groups of shapes that are joined, as indexes into
 /// `board.shapes`. A via and a through pad join their layers. With `pours`
 /// the filled areas of the board file join too; they are as KiCad last filled
 /// them, so new copper has not changed them yet.
@@ -363,7 +363,7 @@ pub fn joined_copper(board: &BoardGeometry, net: &str, pours: bool) -> Vec<Vec<u
                     continue;
                 }
                 let joined = if a.layer == b.layer {
-                    filled_separation(&a.occupied, &b.occupied).distance <= TOUCH
+                    is_joined(&a.occupied, &b.occupied)
                 } else {
                     same_barrel(a, b)
                 };

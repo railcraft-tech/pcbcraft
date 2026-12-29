@@ -7,6 +7,8 @@ const TOUCH: f64 = 1e-6;
 /// How fine the outlines are taken apart to see how far they reach, in
 /// millimetres.
 const FINE: f64 = 0.02;
+/// Copper that reaches less than this into other copper only touches it.
+const GRIP: f64 = 1e-4;
 
 /// Where two pieces of copper are joined.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,6 +31,28 @@ impl Contact {
     pub fn middle(&self) -> Point {
         scale(add(self.ends[0], self.ends[1]), 0.5)
     }
+}
+
+/// Whether two pieces of copper of one net are connected. Where a via or a track
+/// only touches the side of the other one there is nothing to conduct, and KiCad
+/// does not count that either.
+pub fn is_joined(one: &Outline, other: &Outline) -> bool {
+    let within = |one, other, reach| filled_separation(one, other).distance <= reach;
+    match (slimmer(one), slimmer(other)) {
+        (Some(slim), _) => within(&slim, other, GRIP),
+        (None, Some(slim)) => within(one, &slim, GRIP),
+        (None, None) => within(one, other, TOUCH),
+    }
+}
+
+/// A via or a track without its edge. That is twice `GRIP`, because one that is
+/// just inside other copper may be measured as up to `GRIP` away.
+fn slimmer(outline: &Outline) -> Option<Outline> {
+    let (from, to, radius) = match outline {
+        Outline::Circle { center, radius } => (*center, *center, *radius),
+        Outline::Path(path) => stadium_axis(path)?,
+    };
+    (radius > 2.0 * GRIP).then(|| stadium(from, to, 2.0 * radius - 4.0 * GRIP))
 }
 
 /// The connection of two outlines that overlap or touch, when it is narrower
@@ -223,6 +247,29 @@ mod tests {
             Some(0.0)
         );
         assert_eq!(width(&track((-1.0, 0.3), (1.0, 0.3)), &via(0.0, 0.0)), None);
+    }
+
+    #[test]
+    fn what_only_touches_the_side_is_not_joined() {
+        let pad = rectangle(at(0.0, 0.0), 1.0, 1.0);
+        for (x, joined) in [(0.75, true), (0.799, true), (0.8, false), (0.81, false)] {
+            assert_eq!(is_joined(&via(x, 0.0), &pad), joined, "via at {x}");
+            assert_eq!(is_joined(&pad, &via(x, 0.0)), joined, "pad and via at {x}");
+        }
+        assert!(is_joined(&via(0.0, 0.0), &pad), "one lies in the other");
+        assert!(is_joined(&via(0.0, 0.0), &via(0.0, 0.0)));
+        for cut in [1e-4, 1.5e-4, 2e-4, 2.5e-4, 3e-4] {
+            let inner = stadium(at(0.0, 0.0), at(0.0, 0.0), 0.6 - 2.0 * cut);
+            assert!(is_joined(&via(0.0, 0.0), &inner), "{cut} smaller");
+            assert!(is_joined(&inner, &via(0.0, 0.0)), "{cut} smaller");
+        }
+        // The end of a track, and its side.
+        let ends = |x| track((x, 0.0), (3.0, 0.0));
+        assert!(is_joined(&ends(0.59), &pad));
+        assert!(!is_joined(&ends(0.6), &pad));
+        assert!(!is_joined(&track((-2.0, 0.6), (2.0, 0.6)), &pad));
+        // Two pads are measured as they are.
+        assert!(is_joined(&pad, &rectangle(at(1.0, 0.0), 1.0, 1.0)));
     }
 
     #[test]

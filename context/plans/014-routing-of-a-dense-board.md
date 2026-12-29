@@ -133,8 +133,8 @@ Nets open, and in brackets connections missing:
 
 | Board | Time | Before | Now |
 |---|---|---|---|
-| C | 60 s | 30 (36) | 1 (3), done after 34 s |
-| B | 60 s | 17 (25) | 15 (18) |
+| C | 60 s | 30 (36) | 1 (3), done after 34 to 44 s |
+| B | 60 s | 17 (25) | 11 (14), before the repairs [below](#what-kicads-drc-said-about-the-routed-boards) 15 (18) |
 | B | 190 to 230 s, a busy computer | 11 (18) | 8 (9), another run 6 (8) |
 | D | 60 s | 36 (50) | 42 (51) |
 | D | 190 s, a busy computer | 30 (41) | 30 (32) |
@@ -165,7 +165,7 @@ The router from the report is about as good: 45 to 55 nets in conflict after 40 
 
 ## What KiCad's DRC said about the routed boards
 
-Each routed copy went through `d.verify()`. Four things came up that the own checks of the draft had not seen. None of them is from the plan: the old router did the same.
+Each routed copy went through `d.verify()`. Five things came up that the own checks of the draft had not seen. None of them is from the plan: the old router did the same.
 
 | KiCad | Cause | Decision |
 |---|---|---|
@@ -174,7 +174,9 @@ Each routed copy went through `d.verify()`. Four things came up that the own che
 | `clearance` at J14 of C | Pads of the type `connect` were read as SMD, and a custom rule for SMD pads allowed less | `PadForm::Contact`. KiCad's name for it is "Edge connector", and no rule for SMD pads fits. Everything that is about solder or the side of a pad asks `is_flat`, which is true for both |
 | `unconnected_items` at U1.75 of C | A via touched the side of a pad, a track over both made the place wide enough, and later that track was pushed away | Who takes copper away looks at what was joined beside it: `joined_beside` before, `necks_of` after. In `push_away` such a piece goes too, in `settle` and `prune` the change is not made |
 
-After that C has 1 net open with 3 connections missing, and KiCad names the same three. One `track_dangling` stays: a piece of 0.6 mm between two islands of a pour, where KiCad's fill ends a little earlier than ours. `d.verify()` shows it, and nothing is lost.
+| `unconnected_items` at C311.2 and C313.2 of B | A via exactly at the side of a pad, 0 mm apart, counted as connected. This board has no `connection_width`, so nobody asked for necks | `is_joined` in the domain: copper is connected when it reaches into the other, not when it only touches it. `joined_copper`, the router, and the lists of a draft ask this one function |
+
+After that KiCad misses the same connections as the router: 14 in 11 nets on B, 3 in 1 net on C, both after 60 s. One `track_dangling` stays: a piece of 0.6 mm between two islands of a pour, where KiCad's fill ends a little earlier than ours. `d.verify()` shows it, and nothing is lost.
 
 ## Phases
 

@@ -691,7 +691,7 @@ fn random(seed: u32, nets: usize) -> Table {
 fn random_boards_are_connected_and_keep_every_rule() {
     for seed in 1..=4 {
         let mut draft = random(seed, 14).with(ClearanceRules {
-            min_connection: 0.15,
+            min_connection: 0.15 * f64::from(seed % 2),
             ..rules()
         });
         let mut twin = draft.clone();

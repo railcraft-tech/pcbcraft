@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use pcbcraft_domain::geometry::maze::{tighten, CELL};
 use pcbcraft_domain::geometry::{
-    distance, filled_separation, outline_window, segment_distance, stadium_axis, BoardGeometry,
-    Change, CopperItem, Grid, Outline, Point, Shape, Source, Window,
+    distance, filled_separation, is_joined, outline_window, segment_distance, stadium_axis,
+    BoardGeometry, Change, CopperItem, Grid, Outline, Point, Shape, Source, Window,
 };
 
 use super::super::check::{close, near, place, reach, Candidate, Measure, Placed};
@@ -187,8 +187,7 @@ impl Movable {
                 .flatten();
             if own.any(|&track| {
                 close(board, track, window, TOUCH)
-                    && filled_separation(&via.occupied, &board.shapes[track].occupied).distance
-                        <= TOUCH
+                    && is_joined(&via.occupied, &board.shapes[track].occupied)
             }) {
                 held.insert(piece);
             }
@@ -499,7 +498,7 @@ impl Copper {
             matches!(shape.source, Source::Track | Source::Via | Source::Pad)
                 && shape.net.as_deref() == Some(net)
                 && layer.is_none_or(|layer| shape.layer == layer)
-                && filled_separation(outline, &shape.occupied).distance <= TOUCH
+                && is_joined(outline, &shape.occupied)
         });
         found
     }

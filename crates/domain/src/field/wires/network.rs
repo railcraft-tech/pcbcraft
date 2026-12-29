@@ -26,7 +26,8 @@ impl Network {
     pub fn new(nodes: usize, resistors: impl IntoIterator<Item = ([usize; 2], f64)>) -> Self {
         let mut near = vec![BTreeMap::new(); nodes];
         for ([a, b], siemens) in resistors {
-            if a != b {
+            // A track without a width joins nothing.
+            if a != b && siemens > 0.0 {
                 *near[a].entry(b).or_default() += siemens;
                 *near[b].entry(a).or_default() += siemens;
             }
@@ -243,5 +244,8 @@ mod tests {
         assert!((volts[3] - volts[1]).abs() < 1e-12);
         let none = Network::new(6, resistors).volts(0, &[(4, 1.0)]);
         assert_eq!(none, None);
+        // A track without a width joins nothing.
+        let thin = Network::new(3, [([0, 1], 0.0), ([1, 2], 1.0)]);
+        assert_eq!(thin.volts(0, &[(2, 1.0)]), None);
     }
 }

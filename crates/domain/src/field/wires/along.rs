@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::ops::Range;
 
 use thiserror::Error;
 
@@ -44,7 +45,7 @@ struct Step {
 
 /// A track that ends here.
 #[derive(Clone, Copy)]
-struct Cut {
+pub(super) struct Cut {
     wire: usize,
     piece: usize,
     /// Along the track.
@@ -166,7 +167,15 @@ impl Wires<'_> {
         let end = |cut: Option<Cut>, pads: &Terminal| match cut {
             Some(cut) => Terminal {
                 name: format!("{:.2} mm from {}", cut.from_start, from.name),
-                shapes: vec![places[&self.pieces[cut.piece].index]],
+                // An arc is several shapes, one after the other.
+                shapes: {
+                    let own = &places[&self.pieces[cut.piece].index];
+                    vec![if cut.keeps_after {
+                        own.start
+                    } else {
+                        own.end - 1
+                    }]
+                },
                 amps: 0.0,
                 at: Some(self.place(&cut)),
             },
@@ -174,7 +183,8 @@ impl Wires<'_> {
                 shapes: pads
                     .shapes
                     .iter()
-                    .filter_map(|own| places.get(own).copied())
+                    .filter_map(|own| places.get(own).cloned())
+                    .flatten()
                     .collect(),
                 ..pads.clone()
             },
@@ -247,10 +257,10 @@ impl Wires<'_> {
     }
 
     /// All nodes that hang together with one, without the wires that are cut.
-    fn reached(&self, start: usize, cuts: &[Cut]) -> BTreeSet<usize> {
+    pub(super) fn reached(&self, start: usize, cuts: &[Cut]) -> BTreeSet<usize> {
         let mut near: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (index, wire) in self.wires.iter().enumerate() {
-            if cuts.iter().all(|cut| cut.wire != index) {
+            if wire.siemens > 0.0 && cuts.iter().all(|cut| cut.wire != index) {
                 near.entry(wire.ends[0]).or_default().push(wire.ends[1]);
                 near.entry(wire.ends[1]).or_default().push(wire.ends[0]);
             }
@@ -273,7 +283,7 @@ impl Wires<'_> {
         &self,
         kept: &BTreeSet<usize>,
         cuts: &[Cut],
-    ) -> (BoardGeometry, BTreeMap<usize, usize>) {
+    ) -> (BoardGeometry, BTreeMap<usize, Range<usize>>) {
         let pieces: BTreeMap<usize, usize> = self
             .pieces
             .iter()
@@ -308,10 +318,11 @@ impl Wires<'_> {
                         false => to = cut.mm,
                     }
                 }
-                places.insert(index, board.shapes.len());
+                let first = board.shapes.len();
                 board.shapes.extend(self.track_of(own, from, to));
+                places.insert(index, first..board.shapes.len());
             } else if own.marks.iter().any(|mark| kept.contains(&mark.node)) {
-                places.insert(index, board.shapes.len());
+                places.insert(index, board.shapes.len()..board.shapes.len() + 1);
                 board.shapes.push(shape.clone());
             }
         }

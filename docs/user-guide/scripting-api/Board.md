@@ -249,7 +249,7 @@ let own = b.current("+5V", #{ from: "J1", to: "U2.1", amps: "1.5A", heat: false 
 
 | Argument | Meaning |
 |---|---|
-| `from`, `to` | A place, or an array of places. `to` can be a map from a place to its current |
+| `from`, `to` | A place, or an array of places. `to` can be a map from a place to its current. No pad can be in both |
 | `amps` | The whole current, shared evenly by all of `to`. Not when `to` is a map |
 | `heat` | `false` leaves out how warm the copper gets, which is faster |
 | `estimate` | `true` starts no program and answers at once: a network of resistors in place of the field. For tracks and vias it is right within some per cent. Through pours it can be wrong by half, because it does not see all necks and thermal spokes. It says nothing about heat |

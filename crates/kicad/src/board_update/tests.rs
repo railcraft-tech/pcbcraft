@@ -279,3 +279,36 @@ fn a_board_with_numbered_nets_is_not_changed() {
     let refused = placed_board(&old).unwrap_err().to_string();
     assert!(refused.contains("KiCad 9"), "{refused}");
 }
+
+/// A sheet names the files below it from its own folder.
+#[test]
+fn the_file_of_a_page_is_found_in_the_folder_of_its_sheet() {
+    let folder = ScratchDir::new("update-pages");
+    fs::create_dir(folder.join("sub")).unwrap();
+    let sheet = |id: &str, inner: &str| {
+        format!("(kicad_sch (version 20260101) (generator \"eeschema\") (uuid \"{id}\") (lib_symbols) {inner})")
+    };
+    let entry = |name: &str, file: &str| {
+        format!(
+            r#"(sheet (at 10 10) (size 10 10) (uuid "box-{name}")
+              (property "Sheetname" "{name}" (at 10 9 0)) (property "Sheetfile" "{file}" (at 10 21 0)))"#
+        )
+    };
+    for (file, text) in [
+        ("a.kicad_sch", sheet("a", &entry("B", "sub/b.kicad_sch"))),
+        ("sub/b.kicad_sch", sheet("b", &entry("C", "c.kicad_sch"))),
+        ("sub/c.kicad_sch", sheet("c", "")),
+    ] {
+        fs::write(folder.join(file), text).unwrap();
+    }
+    let files = files_by_page(&folder.join("a.kicad_sch")).unwrap();
+    let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (&**a, &**b)).collect();
+    assert_eq!(
+        files,
+        [
+            ("/", "a.kicad_sch"),
+            ("/B/", "sub/b.kicad_sch"),
+            ("/B/C/", "sub/c.kicad_sch"),
+        ]
+    );
+}

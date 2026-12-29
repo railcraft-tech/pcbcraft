@@ -46,10 +46,16 @@ impl<'a> Wires<'a> {
         let node = |own: usize| if sources.contains(&own) { ground } else { own };
         let wires = self.wires.iter();
         let wires = wires.map(|own| (own.ends.map(node), own.siemens));
+        // Of several pads with one number some can be without copper.
+        let joined: BTreeSet<usize> = sources
+            .iter()
+            .flat_map(|own| self.reached(*own, &[]))
+            .collect();
         let sinks: Vec<Vec<(usize, f64)>> = to
             .iter()
             .map(|sink| {
-                let pads = self.pads(&sink.shapes);
+                let mut pads = self.pads(&sink.shapes);
+                pads.retain(|(pad, _)| joined.contains(pad));
                 let whole: f64 = pads.iter().map(|(_, area)| area).sum();
                 let own = pads.into_iter();
                 own.map(|(pad, area)| (node(pad), area / whole)).collect()

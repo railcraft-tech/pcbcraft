@@ -17,6 +17,8 @@ pub struct Footprint {
     pub place: Placed,
     pub is_in_bom: bool,
     pub is_in_position_file: bool,
+    /// Its type says that it is soldered: SMD or through-hole, and not another.
+    pub is_soldered: bool,
     /// Some of its pads join two nets on purpose.
     pub ties_nets: bool,
     pub pads: Vec<Pad>,

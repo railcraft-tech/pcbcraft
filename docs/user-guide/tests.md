@@ -50,7 +50,7 @@ EOF
 }
 ```
 
-`ok` is false when a test failed; warnings do not change it. `tests` has one entry per printed line. Its `status` is `passed`, `failed`, `warning`, or `skipped`, and `notes` holds what the test says besides its findings. `subtest` is the name `tests.skipped` takes; a line about the whole file has none. `file` is the test file, or the type for a single run.
+`ok` is false when a test failed; warnings do not change it. `tests` has one entry per printed line. Its `status` is `passed`, `failed`, `warning`, or `skipped`, and `notes` holds what the test says besides its findings, such as what it could not check. The terminal shows the notes under the line, also when it passes. `subtest` is the name `tests.skipped` takes; a line about the whole file has none. `file` is the test file, or the type for a single run.
 
 Every finding has `test`, `file`, `severity` (`error` or `warning`), and `message`. The rest is there when the test knows it:
 

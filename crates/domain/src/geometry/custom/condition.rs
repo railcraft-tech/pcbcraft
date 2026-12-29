@@ -360,7 +360,7 @@ fn compare(left: &Value, how: Comparison, right: &Value, by_rule: bool) -> Optio
         (Value::Classes(classes), Value::Text(text))
         | (Value::Text(text), Value::Classes(classes)) => {
             let whole = classes.join(",");
-            classes.iter().any(|class| class == text)
+            classes.iter().any(|class| same(class, text))
                 || match by_rule {
                     true => like(&whole, text),
                     false => same(&whole, text),

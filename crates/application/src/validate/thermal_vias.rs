@@ -10,6 +10,7 @@ use pcbcraft_domain::geometry::{
     PadForm, Point, Shape, Source, Window,
 };
 use pcbcraft_domain::names::{natural, unknown};
+use pcbcraft_domain::net::roles::is_ground;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -115,6 +116,7 @@ fn check(board: &BoardGeometry, facts: &BoardFacts, spec: &Spec) -> Line {
         .collect();
     let mut findings = unknown_parts(board, &spec.ignore);
     let mut counts = Vec::new();
+    let mut nowhere = Vec::new();
     for pad in heat_pads(board, spec) {
         let net = pad.net.as_deref().unwrap_or_default();
         // The other layers with copper that can take the heat.
@@ -128,18 +130,50 @@ fn check(board: &BoardGeometry, facts: &BoardFacts, spec: &Spec) -> Line {
             .flat_map(|zone| zone.layers.iter().map(String::as_str))
             .filter(|layer| *layer != pad.layer)
             .collect();
+        let name = format!(
+            "{} pad {}",
+            pad.reference.as_deref().unwrap_or_default(),
+            pad.pad.as_deref().unwrap_or_default()
+        );
         if pours.is_empty() && empty.is_empty() {
+            if board.copper_layers.len() < 2 {
+                continue;
+            }
+            let area = outline_area(&pad.occupied);
+            let text =
+                format!("{name} ({area:.1} mm² on {net}): {net} has no pour on another layer");
+            // The copper of a switching node is small on purpose. For a ground pad
+            // somebody forgot it, or did not draw it yet.
+            if is_ground(net) && spec.fail_vias.max(spec.warn_vias) > 0 {
+                findings.push(placed(pad, TestStatus::Warning, text + " to take its heat"));
+            } else {
+                nowhere.push(text);
+            }
             continue;
         }
         let own = outline_window(&pad.occupied);
+        let is_in_a_pour = |copper: &Shape| {
+            pours.iter().any(|(zone, window)| {
+                zone.layer == copper.layer
+                    && window_gap(*window, outline_window(&copper.occupied)) <= 0.0
+                    && touch(zone, copper)
+            })
+        };
+        // The pads of the same net that the pour reaches with spokes, so not each
+        // of the vias in them: a footprint with vias has one on the back.
+        let backs: Vec<&Shape> = pads_of(board, pad.net.as_deref())
+            .filter(|back| {
+                back.layer != pad.layer && window_gap(own, outline_window(&back.occupied)) <= 0.0
+            })
+            .filter(|back| is_in_a_pour(back))
+            .collect();
         let reaches_a_pour = |barrel: &Barrel| {
             barrel.rings.iter().any(|ring| {
                 empty.contains(ring.layer.as_str())
-                    || pours.iter().any(|(zone, window)| {
-                        zone.layer == ring.layer
-                            && window_gap(*window, barrel.window) <= 0.0
-                            && touch(zone, ring)
-                    })
+                    || is_in_a_pour(ring)
+                    || backs
+                        .iter()
+                        .any(|back| back.layer == ring.layer && touch(back, ring))
             })
         };
         let useful = barrels.iter().filter(|barrel| {
@@ -149,21 +183,20 @@ fn check(board: &BoardGeometry, facts: &BoardFacts, spec: &Spec) -> Line {
                 && reaches_a_pour(barrel)
         });
         let count = useful.count();
-        let name = format!(
-            "{} pad {}",
-            pad.reference.as_deref().unwrap_or_default(),
-            pad.pad.as_deref().unwrap_or_default()
-        );
         counts.push(format!("{name}: {count}"));
         findings.extend(finding(pad, &name, count, spec));
     }
     let mut line = Line::from_findings("", findings, CAP);
     line.subtest = false;
-    line.notes.push(if counts.is_empty() {
-        "no chip has a large pad on a net with a pour on another layer".into()
-    } else {
-        format!("vias to a pour on another layer: {}", counts.join(", "))
-    });
+    if !counts.is_empty() {
+        let counts = counts.join(", ");
+        line.notes
+            .push(format!("vias to a pour on another layer: {counts}"));
+    }
+    line.notes.extend(nowhere);
+    if line.notes.is_empty() && line.details.is_empty() {
+        line.notes.push("no chip has a large pad under it".into());
+    }
     line
 }
 
@@ -186,13 +219,16 @@ fn finding(pad: &Shape, name: &str, count: usize, spec: &Spec) -> Option<Finding
         outline_area(&pad.occupied),
         spec.warn_vias.max(limit)
     );
-    let finding = Finding::new(status, text)
+    Some(placed(pad, status, text).measured(count as f64, limit as f64, "vias"))
+}
+
+fn placed(pad: &Shape, status: TestStatus, text: String) -> Finding {
+    Finding::new(status, text)
         .part(pad.reference.as_deref().unwrap_or_default())
         .pad(pad.pad.as_deref())
-        .net(net)
+        .net(pad.net.as_deref().unwrap_or_default())
         .on(&pad.layer)
-        .at(outline_window(&pad.occupied).center());
-    Some(finding.measured(count as f64, limit as f64, "vias"))
+        .at(outline_window(&pad.occupied).center())
 }
 
 /// The large pads that lie in the middle of the pins of their part.
@@ -261,6 +297,11 @@ fn barrels(board: &BoardGeometry) -> Vec<Barrel<'_>> {
         barrel.rings.push(shape);
     }
     found.into_values().collect()
+}
+
+fn pads_of<'a>(board: &'a BoardGeometry, net: Option<&'a str>) -> impl Iterator<Item = &'a Shape> {
+    let pads = board.shapes.iter().filter(|s| s.source == Source::Pad);
+    pads.filter(move |pad| pad.net.as_deref() == net)
 }
 
 fn touch(a: &Shape, b: &Shape) -> bool {
@@ -406,13 +447,45 @@ mod tests {
     }
 
     #[test]
+    fn a_ground_pad_warns_before_the_plane_is_drawn() {
+        let mut board = with_vias(chip("GND"), 4);
+        board.shapes.retain(|shape| shape.source != Source::Zone);
+        let line = checked(&board, json!({}));
+        assert_eq!(line.status, TestStatus::Warning);
+        assert_eq!(
+            line.texts(),
+            ["U1 pad 5 (9.0 mm² on GND): GND has no pour on another layer to take its heat"]
+        );
+        let off = checked(&board, json!({ "failVias": 0, "warnVias": 0 }));
+        assert_eq!(off.status, TestStatus::Passed);
+    }
+
+    /// KiCad's footprints with vias have a pad on the back too. The pour ends
+    /// around it, and only its spokes reach it.
+    #[test]
+    fn a_pour_that_reaches_the_pad_on_the_back_reaches_its_vias() {
+        let mut board = with_vias(chip("GND"), 4);
+        for shape in &mut board.shapes {
+            if shape.source == Source::Zone {
+                shape.occupied = rectangle(Point::new(MIDDLE.x + 5.0, MIDDLE.y), 7.1, 0.5);
+            }
+        }
+        let status = |board: &BoardGeometry| checked(board, json!({})).status;
+        assert_eq!(status(&board), TestStatus::Failed);
+        let mut back = numbered_pad("U1", "5", "GND", MIDDLE, &["B.Cu"]);
+        back[0].occupied = rectangle(MIDDLE, 3.0, 3.0);
+        back[0].pad_form = Some(PadForm::Smd);
+        board.shapes.extend(back);
+        assert_eq!(status(&board), TestStatus::Passed);
+    }
+
+    #[test]
     fn what_is_no_heat_pad_is_let_be() {
-        // No pour takes its heat.
         let switch = checked(&chip("SW"), json!({}));
         assert_eq!(switch.status, TestStatus::Passed);
         assert_eq!(
             switch.notes,
-            ["no chip has a large pad on a net with a pour on another layer"]
+            ["U1 pad 5 (9.0 mm² on SW): SW has no pour on another layer"]
         );
         // A net that is no ground, with a pour of its own.
         let mut supply = chip("+3V3");

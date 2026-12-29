@@ -108,6 +108,13 @@ pub fn current(
             .extend(plate.terminal(Some(net), &name, 0.0)?.shapes);
     }
     ensure!(!from.shapes.is_empty(), "from names no pad");
+    let is_source = |sink: &&Terminal| sink.shapes.iter().any(|own| from.shapes.contains(own));
+    if let Some(sink) = to.iter().find(is_source) {
+        bail!(
+            "to has {}, and from has the same pad. A current goes from one pad to another",
+            sink.name
+        );
+    }
     let mut gaps = plate.gaps(&stack, &[net]);
     let ask = Ask {
         plate,
@@ -452,6 +459,18 @@ mod tests {
         assert!((9.2..10.0).contains(&milliohms), "{own}");
         assert!(own.get("riseK").is_none(), "{own}");
         assert!(left_out(&own).contains("this is an estimate"), "{own}");
+    }
+
+    #[test]
+    fn a_current_to_the_pad_that_it_comes_from_is_refused() {
+        for from in [json!("J1"), json!(["J2", "J1.1"])] {
+            let args = json!({ "from": from, "to": "J1", "amps": 1, "estimate": true });
+            let err = ask(None, args).unwrap_err().to_string();
+            assert!(
+                err.starts_with("to has J1, and from has the same pad"),
+                "{err}"
+            );
+        }
     }
 
     #[test]

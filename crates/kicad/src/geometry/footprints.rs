@@ -66,6 +66,9 @@ impl Reader {
             place: self.place,
             is_in_bom: !attributes.contains(&"exclude_from_bom"),
             is_in_position_file: !attributes.contains(&"exclude_from_pos_files"),
+            is_soldered: attributes
+                .iter()
+                .any(|own| ["smd", "through_hole"].contains(own)),
             ties_nets: child(expr, "net_tie_pad_groups").is_some(),
             pads: of("pad").map(|item| self.pad(item)).collect(),
             drawings: items

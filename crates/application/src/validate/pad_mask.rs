@@ -79,16 +79,20 @@ fn lines(board: &[Footprint], ignore: &BTreeSet<String>) -> Vec<Line> {
                 |pad: &&Pad| ignore.contains(&format!("{}.{}", part.reference, pad.number));
             pads.filter(|pad| !is_ignored(pad)).collect()
         };
-        if !is_covered_on_purpose(part) {
+        // An antenna, or a part soldered by hand whose openings are forgotten. With
+        // one pad it is a via that somebody drew as a footprint.
+        let first = part.pads.first().map(|pad| &pad.number);
+        let is_alone = part.pads.iter().all(|pad| Some(&pad.number) == first);
+        let status = match is_covered(part) {
+            false => Some(TestStatus::Failed),
+            true if part.is_soldered && !is_alone => Some(TestStatus::Warning),
+            true => None,
+        };
+        if let Some(status) = status {
             let closed = without(&|pad| is_open(part, pad));
-            mask.extend(finding(
-                part,
-                &closed,
-                TestStatus::Failed,
-                "solder mask opening",
-            ));
+            mask.extend(finding(part, &closed, status, "solder mask opening"));
         }
-        if part.is_in_position_file || part.is_in_bom {
+        if part.is_in_position_file && !is_for_contact(part) {
             let dry = without(&|pad| !needs_paste(pad) || has_paste(part, pad));
             paste.extend(finding(part, &dry, TestStatus::Warning, "solder paste"));
         }
@@ -105,21 +109,26 @@ fn is_judged(pad: &Pad) -> bool {
     pad.kind != PadKind::Hole && pad.has_copper() && !pad.number.is_empty()
 }
 
-/// Copper that is no part and has no opening at all, such as an antenna on the
-/// board. A test point is for a probe, so it is not meant.
-fn is_covered_on_purpose(part: &Footprint) -> bool {
-    let is_for_contact = |pad: &Pad| {
+/// A test point, a mark for the machine, or a jumper of solder: open, but
+/// without paste.
+fn is_for_contact(part: &Footprint) -> bool {
+    let is_so = |pad: &Pad| {
         let usage = pad.usage.as_deref().unwrap_or_default();
         usage.starts_with("fiducial") || usage == "testpoint"
     };
     let letters = part
         .reference
         .trim_end_matches(|c: char| c.is_ascii_digit());
+    matches!(letters, "TP" | "FID" | "JP") || part.pads.iter().any(is_so)
+}
+
+/// Copper that nobody buys or places and that has no opening at all, such as an
+/// antenna on the board.
+fn is_covered(part: &Footprint) -> bool {
     let has_an_opening = |side: &str| opening(part, side, |_| true, |_| true);
     !part.is_in_bom
         && !part.is_in_position_file
-        && !matches!(letters, "TP" | "FID" | "JP")
-        && !part.pads.iter().any(is_for_contact)
+        && !is_for_contact(part)
         && !has_an_opening("F.Mask")
         && !has_an_opening("B.Mask")
 }
@@ -375,10 +384,45 @@ mod tests {
         assert_passes(no_part("TP1", &["F.Cu", "F.Mask"]));
         assert_passes(no_part("AE1", &["F.Cu"]));
         assert_eq!(said(no_part("TP2", &["F.Cu"])).0.len(), 1);
+        // Test points and jumpers of solder are open and have no paste.
+        for name in ["TP3", "JP1", "FID1"] {
+            assert_passes(part(
+                name,
+                vec![pad("1", PadKind::Smd, &["F.Cu", "F.Mask"])],
+            ));
+        }
         assert_passes(Footprint {
             ties_nets: true,
             ..part("NT1", vec![pad("1", PadKind::Smd, &["F.Cu"])])
         });
+    }
+
+    #[test]
+    fn a_covered_part_that_is_soldered_by_hand_warns() {
+        let by_hand = |layers: &[&str]| Footprint {
+            is_in_bom: false,
+            is_in_position_file: false,
+            is_soldered: true,
+            ..part(
+                "C38",
+                vec![
+                    pad("1", PadKind::Smd, layers),
+                    at(5.0, pad("2", PadKind::Smd, layers)),
+                ],
+            )
+        };
+        let line = lines(&[by_hand(&["F.Cu", "F.Paste"])], &BTreeSet::new()).remove(0);
+        assert_eq!(line.status, TestStatus::Warning);
+        assert_eq!(
+            line.texts(),
+            ["C38 pads 1, 2 have no solder mask opening (own:Part)"]
+        );
+        // Nobody prints paste for it.
+        assert_passes(by_hand(&["F.Cu", "F.Mask"]));
+        // A via that is drawn as a part.
+        let mut via = by_hand(&["*.Cu"]);
+        via.pads.pop();
+        assert_passes(via);
     }
 
     #[test]

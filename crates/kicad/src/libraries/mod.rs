@@ -54,6 +54,8 @@ struct Library {
     name: String,
     /// A file, or a folder with a file for each symbol or footprint.
     path: PathBuf,
+    /// The table says that it is a part of the project, so it has to be there.
+    is_of_project: bool,
 }
 
 impl Libraries {
@@ -181,6 +183,7 @@ impl Places<'_> {
                 Some("KiCad") => libraries.push(Library {
                     name: name.to_string(),
                     path,
+                    is_of_project: uri.contains("${KIPRJMOD}"),
                 }),
                 // Libraries of older versions and of other programs.
                 _ => {}

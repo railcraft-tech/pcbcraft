@@ -141,7 +141,16 @@ fn fit_of(own: &Pad, wanted: &Pad) -> Vec<String> {
         }
         texts.push(format!("is at {} instead of {}", place(is), place(should)));
     }
-    let (size, is_upright) = lying(own, wanted);
+    let Lying {
+        is_across,
+        is_upright,
+    } = lying(own, wanted);
+    // Width and height the way they lie in the other pad.
+    let turned = |(width, height): (f64, f64)| match is_across {
+        true => (height, width),
+        false => (width, height),
+    };
+    let size = turned(own.size);
     let same_size = is_same(size.0, wanted.size.0) && is_same(size.1, wanted.size.1);
     if !same_size {
         let of = |(width, height): (f64, f64)| format!("{width:.2} x {height:.2} mm");
@@ -161,17 +170,22 @@ fn fit_of(own: &Pad, wanted: &Pad) -> Vec<String> {
     {
         texts.push("has another shape".into());
     }
-    let drill = |pad: &Pad| match pad.drill {
+    let own_drill = own.drill.map(turned);
+    let hole = |drill: Option<(f64, f64)>| match drill {
         None => "no hole".to_string(),
         Some((width, height)) if is_same(width, height) => format!("a {width:.2} mm hole"),
         Some((width, height)) => format!("a {width:.2} x {height:.2} mm hole"),
     };
-    let same_drill = match (own.drill, wanted.drill) {
+    let same_drill = match (own_drill, wanted.drill) {
         (Some(own), Some(wanted)) => is_same(own.0, wanted.0) && is_same(own.1, wanted.1),
         (own, wanted) => own.is_some() == wanted.is_some(),
     };
     if !same_drill {
-        texts.push(format!("has {} instead of {}", drill(own), drill(wanted)));
+        texts.push(format!(
+            "has {} instead of {}",
+            hole(own_drill),
+            hole(wanted.drill)
+        ));
     }
     let faces = |pad: &Pad| ["F.Cu", "B.Cu"].map(|layer| pad.is_on(layer));
     if faces(own) != faces(wanted) {
@@ -180,31 +194,43 @@ fn fit_of(own: &Pad, wanted: &Pad) -> Vec<String> {
     texts
 }
 
-/// The size of a pad, with width and height the way they lie in the other one,
-/// and whether it is turned as the other. A quarter turn and a swapped size are
-/// the same rectangle.
-fn lying(own: &Pad, wanted: &Pad) -> ((f64, f64), bool) {
-    let same = own.size;
-    let swapped = (own.size.1, own.size.0);
+/// How a pad lies beside the other one.
+struct Lying {
+    /// A quarter turn away, so its width is the height of the other.
+    is_across: bool,
+    /// It can be the same shape. A quarter turn and a swapped size are the same
+    /// rectangle.
+    is_upright: bool,
+}
+
+fn lying(own: &Pad, wanted: &Pad) -> Lying {
+    let straight = |is_upright: bool| Lying {
+        is_across: false,
+        is_upright,
+    };
     let more = own.turn - wanted.turn;
     let is_turn = |by: f64, period: f64| {
         let left = (more - by).rem_euclid(period);
         left.min(period - left) <= SAME_DEGREES
     };
-    let is_round = |pad: &Pad| pad.shape == "circle" && is_same(pad.offset.x, 0.0);
+    let is_round = |pad: &Pad| {
+        let has_slot = pad.drill.is_some_and(|(a, b)| !is_same(a, b));
+        pad.shape == "circle" && is_same(pad.offset.x, 0.0) && !has_slot
+    };
     if is_round(own) && is_round(wanted) {
-        return (same, true);
+        return straight(true);
     }
     if ["custom", "trapezoid"].contains(&wanted.shape.as_str()) {
-        return (same, is_turn(0.0, 360.0));
+        return straight(is_turn(0.0, 360.0));
     }
     if is_turn(0.0, 180.0) {
-        return (same, true);
+        return straight(true);
     }
-    (
-        if is_turn(90.0, 180.0) { swapped } else { same },
-        is_turn(90.0, 180.0),
-    )
+    let is_across = is_turn(90.0, 180.0);
+    Lying {
+        is_across,
+        is_upright: is_across,
+    }
 }
 
 /// The rounding of the corners, the mask, and the paste.
@@ -422,6 +448,41 @@ mod tests {
         );
         assert_eq!(other.whole, None);
         assert_eq!(other.first_pad.unwrap().0, "1");
+    }
+
+    /// Of a pad that is written with a quarter turn and the other way round.
+    #[test]
+    fn a_slot_lies_as_its_pad_does() {
+        let mut library = joystick();
+        library.pads[0].size = (1.6, 2.0);
+        library.pads[0].drill = Some((0.8, 1.2));
+        let with = |shape: &str, drill| {
+            let mut library = library.clone();
+            library.pads[0].shape = shape.into();
+            let mut board = library.clone();
+            board.pads[0].turn = 90.0;
+            board.pads[0].size = (2.0, 1.6);
+            board.pads[0].drill = Some(drill);
+            differences(&board, &library).pads
+        };
+        assert!(with("oval", (1.2, 0.8)).is_empty());
+        assert_eq!(
+            with("oval", (0.8, 1.2)),
+            ["pad 1 has a 1.20 x 0.80 mm hole instead of a 0.80 x 1.20 mm hole"]
+        );
+        // A round pad has no direction, but its slot has one.
+        library.pads[0].size = (2.0, 2.0);
+        let round = |turn, drill| {
+            let mut library = library.clone();
+            library.pads[0].shape = "circle".into();
+            let mut board = library.clone();
+            board.pads[0].turn = turn;
+            board.pads[0].drill = Some(drill);
+            differences(&board, &library).pads.len()
+        };
+        assert_eq!(round(90.0, (1.2, 0.8)), 0);
+        assert_eq!(round(90.0, (0.8, 1.2)), 1);
+        assert_eq!(round(0.0, (0.8, 1.2)), 0);
     }
 
     #[test]

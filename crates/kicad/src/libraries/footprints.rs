@@ -73,8 +73,15 @@ impl Libraries {
 
     fn drawn(&self, id: &str) -> Result<InLibrary> {
         // The table of KiCad can be there without the libraries it came with.
-        if !matches!(self.find(id)?, (Some(library), _) if library.path.is_dir()) {
-            return Ok(InLibrary::NotInstalled);
+        match self.find(id)? {
+            (Some(library), _) if library.path.is_dir() => {}
+            (Some(library), _) if library.is_of_project => {
+                let folder = library.path.display();
+                let why =
+                    format!("the project has no folder {folder}, where its library should be");
+                return Ok(InLibrary::Missing(why));
+            }
+            _ => return Ok(InLibrary::NotInstalled),
         }
         let (file, text) = match self.footprint_text(id) {
             Ok(Some(found)) => found,
@@ -240,9 +247,13 @@ mod tests {
                 panic!("not drawn");
             };
             assert_eq!(relay.pads.len(), 5);
-            for id in ["gone:X", "Resistor_SMD:R_0603"] {
-                assert_eq!(own.drawn(id).unwrap(), InLibrary::NotInstalled);
-            }
+            let other = own.drawn("Resistor_SMD:R_0603").unwrap();
+            assert_eq!(other, InLibrary::NotInstalled);
+            // One of the project is not something to install.
+            let InLibrary::Missing(why) = own.drawn("gone:X").unwrap() else {
+                panic!("not missing");
+            };
+            assert!(why.starts_with("the project has no folder ") && why.contains("gone.pretty"));
             let missing = "no footprint 'SOT-23-6'; did you mean 'SOT-23-5'?";
             assert_eq!(
                 own.drawn("SOT:SOT-23-6").unwrap(),

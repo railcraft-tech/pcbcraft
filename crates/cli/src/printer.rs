@@ -73,6 +73,12 @@ impl<W: Write> TestPrinter for ConsolePrinter<W> {
                 let line = self.paint(code, detail);
                 self.emit(&format!("  {line}"));
             }
+        } else {
+            // What a line that passes did not look at must not stay unsaid.
+            for note in &line.notes {
+                let line = self.paint("90", note);
+                self.emit(&format!("  {line}"));
+            }
         }
     }
 
@@ -207,6 +213,27 @@ mod tests {
         assert!(text.contains("✗ DRCValidator: drc-test"));
         assert!(text.contains("error: clearance"));
         assert!(text.contains("FAILURES! (1 tests, 2 assertions)"));
+    }
+
+    #[test]
+    fn a_line_that_passes_says_what_it_did_not_look_at() {
+        let mut buffer = Vec::new();
+        ConsolePrinter::new(&mut buffer, false).test_line(&TestLine {
+            group: "FootprintSync".into(),
+            file: "t".into(),
+            name: "pads".into(),
+            subtest: true,
+            status: TestStatus::Passed,
+            duration: Duration::ZERO,
+            details: vec!["2 parts are not compared".into(), "a finding".into()],
+            notes: vec!["2 parts are not compared".into()],
+            findings: Vec::new(),
+        });
+        let text = String::from_utf8(buffer).unwrap();
+        assert_eq!(
+            text,
+            "✓ FootprintSync.pads (0.00s)\n  2 parts are not compared\n"
+        );
     }
 
     #[test]

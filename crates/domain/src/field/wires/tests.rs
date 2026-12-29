@@ -245,6 +245,50 @@ fn an_arc_is_as_long_as_it_is() {
     let wanted = SQUARE_OHMS * half / 0.5 * 1e3;
     let found = milliohms(&own);
     assert!((found / wanted - 1.0).abs() < 0.04, "{found} {wanted}");
+    // A cut on it is at the end of the piece that stays, from either side.
+    for (along, end) in [([0.0, 10.0], 1), ([10.0, 99.0], 0)] {
+        let own = part(&own, along).unwrap();
+        let at = own.ends[end].at.unwrap();
+        let shape = &own.board.shapes[own.ends[end].shapes[0]];
+        let points = centre_line(&shape.occupied).unwrap();
+        let nearest = points.iter().map(|own| away(*own, at));
+        let nearest = nearest.fold(f64::INFINITY, f64::min);
+        assert!(nearest < 1e-6, "{along:?}: {nearest} from {at:?}");
+    }
+}
+
+/// Two pads with one number, and a track that leads to one of them.
+#[test]
+fn a_pad_without_copper_takes_no_share() {
+    let mut shapes = vec![
+        pad("F.Cu", 0.0, 0.0),
+        pad("F.Cu", 20.0, 0.0),
+        track("F.Cu", (0.0, 0.0), (20.0, 0.0), 1.0),
+    ];
+    let alone = milliohms(&board(&LAYERS, shapes.clone()));
+    shapes.push(pad("F.Cu", 20.0, 8.0));
+    let own = board(&LAYERS, shapes);
+    let stack = Stack::of(&own, &BoardFacts::default()).unwrap();
+    let wires = Wires::new(&own, &stack, "A");
+    let mut to = terminal("J1", 1, 2.0);
+    to.shapes.push(3);
+    let carried = wires.carried(&terminal("J2", 0, 0.0), std::slice::from_ref(&to));
+    let answer = carried.unwrap().answer(&[to]);
+    assert!((answer.volts[0] / 2.0 * 1e3 - alone).abs() < 1e-9);
+}
+
+#[test]
+fn a_track_without_a_width_joins_nothing() {
+    let shapes = vec![
+        pad("F.Cu", 0.0, 0.0),
+        pad("F.Cu", 5.0, 0.0),
+        track("F.Cu", (0.0, 0.0), (5.0, 0.0), 0.0),
+    ];
+    let own = board(&LAYERS, shapes);
+    let stack = Stack::of(&own, &BoardFacts::default()).unwrap();
+    let wires = Wires::new(&own, &stack, "A");
+    let to = [terminal("J2", 1, 1.0)];
+    assert!(wires.carried(&terminal("J1", 0, 0.0), &to).is_none());
 }
 
 #[test]

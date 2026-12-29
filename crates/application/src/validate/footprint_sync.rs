@@ -79,13 +79,16 @@ fn lines(board: &[Footprint], library: &BTreeMap<&str, InLibrary>, spec: &Spec) 
     parts.sort_by_cached_key(|part| natural(&part.reference));
     let mut groups: Vec<Group> = Vec::new();
     let mut not_installed: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut missing: Vec<(&str, Vec<&Footprint>)> = Vec::new();
     let mut pads = unknown_parts(board, spec);
     for part in parts {
         match library.get(part.id.as_str()) {
             Some(InLibrary::Drawn(drawn)) => add(&mut groups, part, differences(part, drawn)),
             Some(InLibrary::Missing(message)) => {
-                let text = format!("{} ({}): {message}", part.reference, part.id);
-                pads.push(Finding::new(TestStatus::Warning, text).part(&part.reference));
+                match missing.iter_mut().find(|(own, _)| own == message) {
+                    Some((_, parts)) => parts.push(part),
+                    None => missing.push((message, vec![part])),
+                }
             }
             Some(InLibrary::NotInstalled) | None => {
                 let library = part.id.split(':').next().unwrap_or_default();
@@ -93,6 +96,7 @@ fn lines(board: &[Footprint], library: &BTreeMap<&str, InLibrary>, spec: &Spec) 
             }
         }
     }
+    pads.extend(missing.iter().map(|(why, parts)| not_there(why, parts)));
     let others = groups.iter().filter(|group| !group.found.is_empty());
     pads.extend(others.clone().filter_map(Group::pads));
     let looks = others.filter_map(Group::looks).collect();
@@ -185,6 +189,18 @@ fn some(texts: &[String], count: usize) -> String {
     } else {
         format!("{texts} and {more} more")
     }
+}
+
+/// The parts that have no footprint in a library for the same reason: the
+/// footprint is gone, or the whole library.
+fn not_there(why: &str, parts: &[&Footprint]) -> Finding {
+    let first = parts[0];
+    let references: Vec<String> = parts.iter().map(|part| part.reference.clone()).collect();
+    let is_one = parts.iter().all(|part| part.id == first.id);
+    let library = first.id.split(':').next().unwrap_or_default();
+    let of = if is_one { &first.id } else { library };
+    let text = format!("{} ({of}): {why}", some(&references, NAMED_PARTS));
+    Finding::new(TestStatus::Warning, text).part(&first.reference)
 }
 
 /// Said once: it is no mistake of the board.
@@ -360,6 +376,28 @@ mod tests {
                 "ignore: no footprint 'J66'; did you mean 'J6'?",
                 "J7 (own:Gone): no footprint 'Gone'; known: 'Joystick'",
             ]
+        );
+    }
+
+    #[test]
+    fn a_library_that_the_project_lacks_is_one_warning_for_all_its_parts() {
+        let ids = ["own:R", "own:R", "own:C"];
+        let board: Vec<Footprint> = ids
+            .iter()
+            .zip(["R1", "R2", "C1"])
+            .map(|(id, reference)| Footprint {
+                id: id.to_string(),
+                ..footprint(reference)
+            })
+            .collect();
+        let why = || InLibrary::Missing("the project has no folder own.pretty".into());
+        let library = ids.into_iter().map(|id| (id, why())).collect();
+        let spec = serde_json::from_value(json!({ "project": "a.kicad_pro" })).unwrap();
+        let lines = lines(&board, &library, &spec);
+        assert_eq!(lines[0].status, TestStatus::Warning);
+        assert_eq!(
+            lines[0].texts(),
+            ["C1, R1, R2 (own): the project has no folder own.pretty"]
         );
     }
 }

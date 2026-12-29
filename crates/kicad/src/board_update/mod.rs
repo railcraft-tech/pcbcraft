@@ -33,6 +33,15 @@ use crate::scratch::ScratchDir;
 use footprint::{on_board, with_texts_of, InPlace, Placing};
 use placed::{pad_numbers, place_of, placed_board};
 
+/// The file of each page by its name, `/power/`. A sheet names the files below it
+/// from its own folder, so what the netlist says of a file is not enough.
+fn files_by_page(schematic: &Path) -> Result<BTreeMap<String, String>> {
+    let own = read(schematic)?;
+    let pages = own.pages.iter();
+    let files = pages.map(|page| (page.name.clone(), own.sheets[page.sheet].file.clone()));
+    Ok(files.collect())
+}
+
 impl BoardUpdater for KiCad {
     fn wanted(&self, schematic: &Path) -> Result<Vec<WantedPart>> {
         let folder = ScratchDir::new("netlist");
@@ -42,10 +51,13 @@ impl BoardUpdater for KiCad {
         self.cli.run(&[&words[..], &files[..]].concat())?;
         let mut parts = netlist::wanted_parts(&std::fs::read_to_string(&output)?)?;
         let folder = schematic.parent().unwrap_or(Path::new("."));
-        let mut sheets: BTreeMap<String, bool> = BTreeMap::new();
+        let files = files_by_page(schematic)?;
+        let mut sheets: BTreeMap<PathBuf, bool> = BTreeMap::new();
         for part in &mut parts {
-            let says = sheets.entry(part.sheet_file.clone()).or_insert_with(|| {
-                let text = std::fs::read_to_string(folder.join(&part.sheet_file));
+            let file = files.get(&part.sheet).unwrap_or(&part.sheet_file);
+            let file = folder.join(file);
+            let says = sheets.entry(file).or_insert_with_key(|file| {
+                let text = std::fs::read_to_string(file);
                 text.is_ok_and(|text| text.contains("(in_pos_files "))
             });
             part.says_positions = *says;

@@ -42,7 +42,7 @@ Run `pcbcraft components sync` before a test that reads catalog values. `pcbcraf
 
 ## Datasheet
 
-`pcbcraft parts download-datasheet --supplier lcsc C55266 --output-dir=datasheets/C55266` reads the LCSC product page and writes into that directory. The directory is used as given. `--supplier` is `lcsc`. The part argument is an LCSC number (`C` plus digits). Search by MPN first, then pass the `part` field from the hit.
+`pcbcraft parts download-datasheet --supplier lcsc C55266 --output-dir=datasheets/C55266` reads the LCSC product page and writes into that directory. The directory is used as given. `--supplier` is `lcsc`. The part argument is an LCSC number (`C` plus digits). Search by MPN first, then pass the `part` field from the hit. When LCSC has no page for it, the datasheet of JLCPCB is taken.
 
 ```text
 datasheets/C55266/
@@ -54,7 +54,7 @@ datasheets/C55266/
 
 `datasheet.md` starts with the LCSC number, manufacturer, source URL, SHA-256, and page count. Figures from the PDF are PNG files in `images/`, and the markdown links them as `images/…`. Product photos, RoHS files, and the EasyEDA symbol and footprint drawings go in `extra/`; one that cannot be fetched is a warning. A second run replaces `datasheet.pdf`, `datasheet.md`, `images/`, and `extra/`, and leaves every other file in the directory alone.
 
-The first run creates `~/.pcbcraft/venv/download-datasheet` and installs `pymupdf==2.1`. Later runs reuse it. A scanned datasheet with no text layer still saves its figures and prints a warning.
+The first run creates `~/.pcbcraft/venv/download-datasheet` and installs `pymupdf==2.1`. Later runs reuse it. A warning says when the PDF has only pictures: read `datasheet.pdf` then, because `datasheet.md` has no more than its heading.
 
 Call the command once per LCSC number. Set `--output-dir` to that number's directory, for example `datasheets/C55266`. The MCP tool is `parts_download_datasheet`.
 

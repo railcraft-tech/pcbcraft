@@ -11,7 +11,7 @@ use pcbcraft_domain::parts::{
     ProductAttributes,
 };
 use pcbcraft_kicad::EasyedaLibrary;
-use pcbcraft_suppliers::{LcscCatalog, LcscDatasheets, PcbwayCatalog};
+use pcbcraft_suppliers::{JlcpcbDatasheets, LcscCatalog, LcscDatasheets, PcbwayCatalog};
 
 use super::args::{AltArgs, DatasheetArgs, DownloadArgs, OutputFormat, SearchArgs};
 use super::output::{place, Outcome};
@@ -195,7 +195,7 @@ fn download_datasheet_result(cwd: &Path, args: &DatasheetArgs) -> Result<Outcome
     let report = save_datasheet(
         &args.part,
         &dir,
-        &LcscDatasheets,
+        &[&LcscDatasheets, &JlcpcbDatasheets],
         &LcscDatasheets,
         &crate::pdf2md::Pymupdf,
     )?;

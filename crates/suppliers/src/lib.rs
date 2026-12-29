@@ -11,6 +11,6 @@ mod unique;
 
 pub use easyeda::EasyedaClient;
 pub use jlcpcb::Jlcpcb;
-pub use lcsc::{LcscCatalog, LcscDatasheets};
+pub use lcsc::{JlcpcbDatasheets, LcscCatalog, LcscDatasheets};
 pub use pcbway::PcbwayCatalog;
 pub use stock::LiveStock;

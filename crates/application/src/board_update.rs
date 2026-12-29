@@ -6,12 +6,13 @@ use std::path::Path;
 
 use anyhow::{bail, ensure, Result};
 use pcbcraft_domain::board_update::{
-    compare, Aspect, BoardUpdate, Copper, Difference, PlacedBoard, Problem, WantedPart, Wishes,
+    compare, Aspect, BoardUpdate, Copper, Difference, PartUpdate, PlacedBoard, Problem, WantedPart,
+    Wishes,
 };
 use pcbcraft_domain::validate::Violation;
 use serde_json::{json, Value};
 
-use crate::geometry::{difference, violation_json};
+use crate::geometry::{difference, foreign_on_pads, violation_json};
 use crate::live::{self, OnErrors};
 use crate::ports::{
     BoardUpdater, DraftFindings, FoundFootprint, SavedBoard, UpdatedBoard, WaitingChange,
@@ -103,8 +104,11 @@ pub fn update(desk: &Desk, request: &Request) -> Result<Value> {
     for outcome in ["saved", "takenBack", "kept"] {
         answer[outcome] = json!(false);
     }
-    if let Some(made) = made.filter(|_| request.apply && !plan.update.is_empty()) {
-        save(desk, &plan, &made, request.on_errors, &mut answer)?;
+    if let Some(made) = made {
+        answer["leftOnPads"] = plan.left_on_pads(desk.saved, &made.text)?;
+        if request.apply && !plan.update.is_empty() {
+            save(desk, &plan, &made, request.on_errors, &mut answer)?;
+        }
     }
     Ok(answer)
 }
@@ -160,6 +164,8 @@ fn save(
         ..DraftFindings::default()
     };
     answer["drc"] = difference(&before, &after);
+    // A track that ends on nothing else has the net of the pad now.
+    answer["leftOnPads"] = plan.left_on_pads(desk.saved, &filled)?;
     // What the board had before and still has is in `parity` and in the notes.
     let new = answer["drc"]["appeared"].as_array().into_iter().flatten();
     let without_pad = plan.pins_without_pad();
@@ -445,8 +451,26 @@ impl Plan {
             "extra": extra.collect::<Vec<_>>(),
             "nets": nets.collect::<Vec<_>>(),
             "oldNets": old_nets.collect::<Vec<_>>(),
+            "leftOnPads": [],
             "notes": self.notes(),
         })
+    }
+
+    /// Tracks and vias on the pads that changed, still of the net from before.
+    fn left_on_pads(&self, saved: &dyn SavedBoard, text: &str) -> Result<Value> {
+        let has_other_pads = |part: &&PartUpdate| {
+            let mut differences = part.differences.iter();
+            part.is_exchanged || differences.any(|one| matches!(one.what, Aspect::Pad(_)))
+        };
+        let parts = self.update.parts.iter().filter(has_other_pads);
+        let parts = parts.map(|part| self.wanted[part.wanted].reference.as_str());
+        let parts: BTreeSet<&str> = parts.collect();
+        if parts.is_empty() {
+            return Ok(json!([]));
+        }
+        let board = saved.geometry(text)?;
+        let left = parts.iter().flat_map(|part| foreign_on_pads(&board, part));
+        Ok(left.collect())
     }
 
     fn copper_of(&self, net: &str) -> Option<usize> {
@@ -515,6 +539,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use pcbcraft_domain::board_update::{PadNet, PlacedPart};
+    use pcbcraft_domain::geometry::BoardGeometry;
     use pcbcraft_domain::validate::{Severity, ViolationItem};
 
     use super::*;
@@ -529,6 +554,7 @@ mod tests {
         missing: Option<&'static str>,
         is_only_on_board: bool,
         copper: BTreeMap<String, Copper>,
+        geometry: BoardGeometry,
         /// What KiCad finds in every board.
         finds: Option<&'static str>,
         /// About this part, and only when the board has it.
@@ -757,8 +783,8 @@ mod tests {
             unreachable!()
         }
 
-        fn geometry(&self, _: &str) -> Result<pcbcraft_domain::geometry::BoardGeometry> {
-            unreachable!()
+        fn geometry(&self, _: &str) -> Result<BoardGeometry> {
+            Ok(self.geometry.clone())
         }
 
         fn drc(&self, _: &Path, _: &str, _: bool) -> Result<Vec<Violation>> {
@@ -866,6 +892,35 @@ mod tests {
         let answer = project.update(|it| it.wishes.delete_copper = true).unwrap();
         assert_eq!(answer["upToDate"], true, "{answer}");
         assert!(note(&answer).contains("2 of its tracks"), "{answer}");
+    }
+
+    #[test]
+    fn tracks_of_the_old_net_on_a_pad_are_named() {
+        let mut project = Project::new("R1 R2", &["R1", "R2"]);
+        project.geometry = (**crate::geometry::samples::draft().board()).clone();
+        for shape in &mut project.geometry.shapes {
+            if shape.pad.is_some() {
+                shape.net = Some("NEW".into());
+            }
+        }
+        let new = PadNet {
+            net: "NEW".into(),
+            ..PadNet::default()
+        };
+        project.wanted[0].pads.insert("1".into(), new);
+        for apply in [false, true] {
+            let answer = project.update(|it| it.apply = apply).unwrap();
+            let left = json!([{
+                "pad": "R1.2", "net": "NEW", "nets": ["SDA"], "tracks": 1, "vias": 0,
+                "lengthMm": 2.0, "ids": ["stub"],
+            }]);
+            assert_eq!(answer["leftOnPads"], left, "{answer}");
+        }
+        // Nothing changed at the pads.
+        let mut project = Project::new("R1", &["R1"]);
+        project.wanted[0].value = "10k".into();
+        let answer = project.update(|it| it.apply = false).unwrap();
+        assert_eq!(answer["leftOnPads"], json!([]));
     }
 
     #[test]

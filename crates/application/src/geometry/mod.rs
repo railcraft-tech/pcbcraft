@@ -65,6 +65,7 @@ pub use shapes::{
 pub use sheet::Sheet;
 pub use stitch::{StitchOptions, StitchTo};
 pub use summary::board_summary;
+pub(crate) use unroute::foreign_on_pads;
 pub use unroute::Selection;
 pub use unrouted::{unrouted_json, BoardItem};
 pub use verify::verify;

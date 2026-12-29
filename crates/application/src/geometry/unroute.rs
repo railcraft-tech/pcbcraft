@@ -203,6 +203,32 @@ impl Draft {
     }
 }
 
+/// The copper of other nets on each pad of a part, up to the next pad or branch.
+/// Its ids are what [`Selection::ids`] takes.
+pub(crate) fn foreign_on_pads(board: &BoardGeometry, reference: &str) -> Vec<Value> {
+    let mut pads: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    for (index, pad) in board.shapes.iter().enumerate() {
+        let is_own = pad.source == Source::Pad && pad.reference.as_deref() == Some(reference);
+        if is_own && board.foreign_copper(index).next().is_some() {
+            pads.insert(pad.pad.as_deref().unwrap_or_default(), pad.net.as_deref());
+        }
+    }
+    let on_pad = |(number, net): (&str, Option<&str>)| {
+        let pick = Pick::Pad { reference, number };
+        let picked = board.pick(pick, &BTreeSet::new(), Locks::Keep).ok()?;
+        let all = picked.items.union(&picked.stays);
+        let items = all.filter(|&&item| board.copper_net(item) != net).copied();
+        let items: BTreeSet<usize> = items.collect();
+        let mut entry = copper_json(board, &items);
+        entry["pad"] = json!(format!("{reference}.{number}"));
+        entry["net"] = json!(net);
+        let ids = items.iter().map(|&item| board.copper[item].id.as_str());
+        entry["ids"] = ids.collect();
+        Some(entry)
+    };
+    pads.into_iter().filter_map(on_pad).collect()
+}
+
 /// How much copper of the board file these items are.
 pub(super) fn copper_json(board: &BoardGeometry, items: &BTreeSet<usize>) -> Value {
     let vias = items.iter().filter(|&&item| board.is_via(item)).count();
@@ -285,13 +311,19 @@ mod tests {
             shapes.find(|shape| shape.source == Source::Pad && shape.net.as_deref() == Some("SDA"));
         let pad = pad.unwrap();
         pad.net = Some("GND".into());
-        let [part, number] = [&pad.reference, &pad.pad].map(|name| name.as_deref().unwrap());
+        let [part, number] = [&pad.reference, &pad.pad].map(|name| name.clone().unwrap());
         let name = format!("{part}.{number}");
         let selection: Selection = serde_json::from_value(json!({ "pad": name })).unwrap();
         let pick = selection.pick().unwrap();
         let answer = draft.unroute(pick, Locks::Keep).unwrap();
         assert_eq!(answer["tracks"], 1, "{answer}");
         assert_eq!(answer["otherNets"], json!(["SDA"]));
+        let expected = json!({
+            "pad": name, "net": "GND", "nets": ["SDA"], "tracks": 1, "vias": 0,
+            "lengthMm": answer["lengthMm"], "ids": draft.items_json()[0]["ids"],
+        });
+        assert_eq!(foreign_on_pads(&draft.base, &part), [expected]);
+        assert!(foreign_on_pads(&draft.base, "R2").is_empty());
         let other = draft.unroute(Pick::Net("SDA"), Locks::Keep).unwrap();
         assert_eq!(other["otherNets"], json!([]));
     }

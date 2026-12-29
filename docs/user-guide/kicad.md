@@ -260,7 +260,7 @@ The fields of the symbol win over those of the footprint, also when they are emp
 
 With `--apply` KiCad checks a copy of the project first, the board against the schematic too, and fills the zones. The board is written when its DRC finds no new errors, and the one from before is in `backup`. Missing connections do not count, because new parts have no tracks yet.
 
-New errors end an update [like a draft](#when-the-drc-gets-worse): `take_back` leaves the board as it was, and `keep` lets the update wait until `kicad resolve`. Some errors can only be mended on the updated board, for example when a new footprint has a pad on an old track. Then update with `--on-errors keep`, save it with `kicad resolve save`, and draw the tracks anew with a draft.
+New errors end an update [like a draft](#when-the-drc-gets-worse): `take_back` leaves the board as it was, and `keep` lets the update wait until `kicad resolve`. Some errors can only be mended on the updated board, for example when a new footprint has a pad on an old track. Then update with `--on-errors keep`, save it with `kicad resolve save`, take away what `leftOnPads` names, and draw the tracks anew with a draft.
 
 The answer:
 
@@ -275,6 +275,7 @@ The answer:
 | `extra` | Parts that the schematic does not have: `ref`, `value`, `footprint`, `locked`, and `deleted` |
 | `nets` | Nets whose copper gets a new name: `from`, `to`, and `copper`, the number of tracks, vias, and zones |
 | `oldNets` | Nets with copper that no pad has any more: `net`, `copper`, and `deleted` |
+| `leftOnPads` | Tracks and vias that are still on a pad which got another net or footprint: `pad` (`R79.1`), its `net`, the `nets` of that copper, `tracks`, `vias`, `lengthMm`, and `ids`, up to the next pad or branch. [`d.unroute`](scripting-api/Draft.md#unroutewhat) takes the `ids`, or the `pad`. After `--apply` it is what KiCad left so: a track that meets no pad of its old net gets that of the pad |
 | `notes` | What somebody has to look at, such as a pin that has no pad or a symbol that names no footprint |
 | `problems` | Why nothing was changed. Empty when `ok` |
 | `saved`, `takenBack`, `kept` | How an update with `--apply` ended. At most one is true |

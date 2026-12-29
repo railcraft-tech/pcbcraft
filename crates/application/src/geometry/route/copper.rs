@@ -512,8 +512,8 @@ impl Copper {
         things.filter(|own| *own != Ok(but)).collect()
     }
 
-    /// Whether nothing is lost without a piece: it is a via that connects
-    /// fewer than two things, or a track with a free end where nothing but the
+    /// Whether nothing is lost without a piece: it is a via that leads from no
+    /// layer to another, or a track with a free end where nothing but the
     /// things at its other end is connected to it.
     pub fn leads_nowhere(&self, piece: Piece, net: &str) -> bool {
         self.use_of(piece, net) == Use::None
@@ -527,11 +527,10 @@ impl Copper {
             (things, self.in_pour(*at, layer, net))
         };
         let [from, to] = &ends[..] else {
-            let (things, poured) = ends.first().map(at).unwrap_or_default();
-            return if things.len() + usize::from(poured) < 2 {
-                Use::None
-            } else {
-                Use::Full
+            let mut vias = ends.iter();
+            return match vias.any(|via| self.joins_layers(via.0, piece, net)) {
+                true => Use::Full,
+                false => Use::None,
             };
         };
         let (from, to) = (at(from), at(to));
@@ -573,6 +572,20 @@ impl Copper {
         } else {
             Use::UpTo(along)
         }
+    }
+
+    /// Whether a via leads from one thing to another one on another layer. The
+    /// pours of two layers are two things.
+    fn joins_layers(&self, at: Point, via: Piece, net: &str) -> bool {
+        let (mut things, mut pours, mut layers) = (Things::new(), 0, 0);
+        for (_, layer) in self.scene.layers() {
+            let own = self.things(self.touching(at, Some(layer), net), via);
+            let poured = self.in_pour(at, Some(layer), net);
+            layers += usize::from(poured || !own.is_empty());
+            pours += usize::from(poured);
+            things.extend(own);
+        }
+        layers > 1 && things.len() + pours > 1
     }
 
     /// A track without its tail: it ends where the last of these things meets
@@ -760,6 +773,7 @@ impl Copper {
                 && dear(new) <= dear(old)
                 && self.takes(net, (new, layer), pen, &around)
         });
+        let straight = self.without_crumbs(net, layer, straight, (*width, &own));
         let shorter = length(&straight) + TOUCH < length(points) || straight.len() < points.len();
         shorter.then(|| Change::Track {
             net: net.clone(),
@@ -767,6 +781,40 @@ impl Copper {
             width: *width,
             points: straight,
         })
+    }
+
+    /// A line without a last or a first piece that is so short that the round
+    /// end before it covers the same place. KiCad finds nothing at the end of
+    /// such a piece, because all that is there belongs to its other end. In a
+    /// pad or via it leads to the middle and stays.
+    fn without_crumbs(
+        &self,
+        net: &str,
+        layer: &str,
+        mut line: Vec<Point>,
+        (width, own): (f64, &[usize]),
+    ) -> Vec<Point> {
+        let there = |at: Point| {
+            let mut there = self.touching(at, Some(layer), net);
+            there.retain(|index| !own.contains(index));
+            there
+        };
+        for _ in 0..2 {
+            line.reverse();
+            let [.., before, end] = line[..] else {
+                continue;
+            };
+            let (ends, stays) = (there(end), there(before));
+            let is_track = |index: &usize| {
+                let shape = &self.board().shapes[*index];
+                shape.source == Source::Track && stays.contains(index)
+            };
+            let is_crumb = line.len() > 2 && distance(before, end) < width / 2.0;
+            if is_crumb && !self.in_pour(end, Some(layer), net) && ends.iter().all(is_track) {
+                line.pop();
+            }
+        }
+        line
     }
 
     /// Whether a pour of the net is at a point.

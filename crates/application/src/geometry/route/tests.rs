@@ -1084,6 +1084,56 @@ fn only_the_end_that_is_not_used_is_a_tail() {
 }
 
 #[test]
+fn a_via_that_joins_two_tracks_of_one_layer_is_of_no_use() {
+    let via = |table: Table| {
+        let mut draft = table.draft();
+        let via = Candidate::Via {
+            at: at(0.0, 0.0),
+            diameter: None,
+            drill: None,
+        };
+        draft.add("SDA", &via, false).unwrap();
+        let job = draft.job(Vec::new(), &push()).unwrap();
+        let grid = grids(draft.board(), &job.kit.pens).remove(0);
+        let own = Piece::Item(draft.items()[0].id);
+        draft.copper(&job, grid).leads_nowhere(own, "SDA")
+    };
+    let bare = || Table::new(&["F.Cu", "B.Cu"]).pad("R1", "SDA", -3.0, 0.0);
+    let table = || bare().track("SDA", "F.Cu", (-3.0, 0.0), (0.0, 0.0));
+    assert!(via(table().track("SDA", "F.Cu", (0.0, 0.0), (0.0, 3.0))));
+    assert!(!via(table().track("SDA", "B.Cu", (0.0, 0.0), (0.0, 3.0))));
+    assert!(!via(table().pour("SDA", "B.Cu")));
+    // It holds two pours together.
+    assert!(!via(bare().pour("SDA", "F.Cu").pour("SDA", "B.Cu")));
+}
+
+#[test]
+fn a_track_has_no_crumb_at_its_end() {
+    let end = |table: Table, last: f64| {
+        let mut draft = table.draft();
+        let id = draft.put(Change::Track {
+            net: "SDA".into(),
+            layer: "F.Cu".into(),
+            width: 0.25,
+            points: vec![at(-1.0, 0.0), at(0.0, -1.0), at(0.0, last)],
+        });
+        let wanted = Wanted::all_of("SDA", &draft.groups("SDA"));
+        let job = draft.job(vec![wanted], &push()).unwrap();
+        let grid = grids(draft.board(), &job.kit.pens).remove(0);
+        match draft.copper(&job, grid).straightened(id) {
+            Some(Change::Track { points, .. }) => points[points.len() - 1].y,
+            _ => last,
+        }
+    };
+    let table = || Table::new(&["F.Cu"]).pad("R1", "SDA", -1.0, 0.0);
+    let other = || table().track("SDA", "F.Cu", (0.0, -1.0), (4.0, -1.0));
+    assert_eq!(end(other(), -1.005), -1.0);
+    // Long enough to be a piece of its own, and one to the middle of a pad.
+    assert_eq!(end(other(), -1.5), -1.5);
+    assert_eq!(end(table().pad("R2", "SDA", 0.0, -1.005), -1.005), -1.005);
+}
+
+#[test]
 fn a_track_of_the_board_loses_the_end_that_is_not_used_any_more() {
     // SCL goes through a lane of GND and has to go around SDA later. Then it
     // leaves its old track before the lane, which R3 still needs up to there.

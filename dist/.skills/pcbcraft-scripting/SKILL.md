@@ -21,7 +21,7 @@ One `script_run` call replaces a chain of tool calls. The script runs in `cwd`, 
 
 Before writing a script, call `script_api` once to see every name a script can use. Call `script_api` with `object` set to a name for its page, for example `Image`, `tools`, or a tool name such as `export_2d`. Nothing outside that list exists.
 
-On the command line these are `pcbcraft script run FILE --output-dir DIR`, which writes pictures and files into DIR, and `pcbcraft script api NAME`.
+On the command line these are `pcbcraft script run FILE --output-dir DIR`, which writes pictures and files into DIR (without it emitted ones go into `.pcbcraft/output`), and `pcbcraft script api NAME`.
 
 ## Without a script
 

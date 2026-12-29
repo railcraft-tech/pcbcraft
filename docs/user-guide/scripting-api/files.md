@@ -4,7 +4,7 @@
 
 A path is relative to the project directory and must stay inside it: an absolute path or `..` is an error. The same holds for `.save(path)` of an [`Artifact`](Artifact.md#save) or an [`Image`](Image.md#savepath), `read_image`, and `import`. Tool arguments are not limited this way; they take the paths their MCP tool takes.
 
-With `--output-dir` (`output_dir`), what a script writes goes into that directory: `write_text` and `.save(path)` count from there. `read_text`, `read_blob`, and `read_image` look there first, then in the project directory. So a script leaves nothing beside the board, and the next one with the same `--output-dir` finds what it wrote.
+With `--output-dir` (`output_dir`), what a script writes goes into that directory: `write_text` and `.save(path)` count from there. `read_text`, `read_blob`, and `read_image` look there first, then in the project directory. So a script leaves nothing beside the board, and the next one with the same `--output-dir` finds what it wrote. Files that a script only [emits](run.md#emit) never go beside the board.
 
 ## read_text
 

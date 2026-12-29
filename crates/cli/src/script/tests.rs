@@ -440,6 +440,36 @@ fn a_reserved_word_says_how_to_write_it() {
 }
 
 #[test]
+fn only_what_a_script_names_itself_lies_beside_the_board() {
+    let dir = board();
+    let run_into = |output_dir: Option<&str>| {
+        let request = Request {
+            source: r#"write_text("own.txt", "1"); artifact("emitted.txt", "2")"#.into(),
+            imports: dir.to_path_buf(),
+            args: serde_json::Map::new(),
+            limits: Limits::default(),
+            output_dir: output_dir.map(|name| dir.join(name)),
+            frontend: Frontend::Cli,
+        };
+        let output = run(&dir, request).deliver(Frontend::Cli);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        output.stderr
+    };
+    let said = run_into(None);
+    let own = dir.join(".pcbcraft/output");
+    assert!(said.contains(&own.join("emitted.txt").display().to_string()));
+    assert!(own.join("emitted.txt").is_file() && dir.join("own.txt").is_file());
+    assert!(!dir.join("emitted.txt").exists());
+    // Git leaves the folder out, itself included.
+    let ignored = std::fs::read_to_string(own.join(".gitignore")).unwrap();
+    assert_eq!(ignored, "*\n");
+    run_into(Some("pictures"));
+    for name in ["own.txt", "emitted.txt"] {
+        assert!(dir.join("pictures").join(name).is_file(), "{name}");
+    }
+}
+
+#[test]
 fn a_number_beside_a_text_that_looks_the_same_is_noted() {
     let dir = board();
     let run_with = |source: &str, args: serde_json::Value| {

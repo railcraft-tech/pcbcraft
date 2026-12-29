@@ -137,7 +137,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 - `convert.rs` is the only conversion between Rust and Rhai values. Products become Rhai values: `Data` becomes maps, `File` becomes an `Artifact` or, for a PNG, an `Image`. An `Artifact` or `Image` passed as a tool argument is written to the run's scratch directory and replaced by its path.
 - `values.rs` holds the `Artifact` and `Image` types. `helpers.rs` holds `cwd`, `emit`, file, CSV, outline, and value functions.
 - `scripts:` in `pcbcraft.yaml` names project scripts (`application::config::NamedScript`). `script run --name` and MCP `script_run` with `name` run one, and `script list` / `script_list` lists them. `commands::load_config` is the one reader of `pcbcraft.yaml` in the CLI.
-- A run returns `Product::Many`: the printed text, then what it emitted. An emitted file has `Target::Inline`. `Outcome::deliver(Frontend)` writes it under its name on the CLI. On MCP it becomes an image or text content block (`CommandOutput.images`), shrunk to 2048 px and capped at 8 MiB in total.
+- A run returns `Product::Many`: the printed text, then what it emitted. On the CLI an emitted file has `Target::Given`, a path in `output_dir` or, when nobody named one, in `.pcbcraft/output`, which has a `.gitignore` of its own: what a script did not name itself never lies beside the board. On MCP it has `Target::Inline` and becomes an image or text content block (`CommandOutput.images`), shrunk to 2048 px and capped at 8 MiB in total.
 
 ## Drawing on pictures
 

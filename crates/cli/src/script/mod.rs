@@ -354,11 +354,14 @@ impl Session {
         Ok(())
     }
 
-    /// Where an emitted file goes. With `output_dir` it is written there too:
-    /// by delivery on the CLI, and here on MCP, which still returns it.
+    /// Where an emitted file goes. The CLI writes it into `output_dir`, or into a
+    /// folder of its own when nobody said where. MCP returns it, and writes it too
+    /// when there is an `output_dir`.
     fn emitted_target(&self, artifact: &Artifact) -> Result<Target, String> {
-        let Some(dir) = &self.output_dir else {
-            return Ok(Target::Inline);
+        let dir = match (&self.output_dir, self.frontend) {
+            (Some(dir), _) => dir.clone(),
+            (None, Frontend::Cli) => self.own_folder()?,
+            (None, Frontend::Mcp) => return Ok(Target::Inline),
         };
         let path = dir.join(&artifact.name);
         if self.frontend == Frontend::Cli {
@@ -367,6 +370,16 @@ impl Session {
         write_file(artifact, &Target::Given(path.clone())).map_err(|err| format!("{err:#}"))?;
         self.note(&wrote(&path));
         Ok(Target::Inline)
+    }
+
+    /// The folder for files that nobody asked to have in the project. Git does not
+    /// see it, also when the project does not ignore `.pcbcraft`.
+    fn own_folder(&self) -> Result<PathBuf, String> {
+        let dir = self.cwd.join(".pcbcraft/output");
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(dir.join(".gitignore"), "*\n"))
+            .map_err(|err| format!("cannot write into {}: {err}", dir.display()))?;
+        Ok(dir)
     }
 
     /// `name`, or `name-2.ext` and so on when an earlier file took it.

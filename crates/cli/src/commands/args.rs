@@ -593,8 +593,8 @@ pub struct ScriptRunArgs {
     #[arg(long)]
     pub timeout: Option<u64>,
     /// Write emitted files here, and what write_text and save write. Without it
-    /// the CLI writes them into the current directory and MCP returns emitted
-    /// files only inline.
+    /// the CLI writes emitted files into .pcbcraft/output, and MCP only returns
+    /// them. write_text and save then write into the project directory.
     #[arg(long)]
     pub output_dir: Option<PathBuf>,
 }

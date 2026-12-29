@@ -42,8 +42,8 @@ best
 
 - A string comes back as text, with its line breaks as they are. Inside a map or an array it is part of the JSON.
 - A map, an array, a number, or a boolean comes back as JSON.
-- An `Artifact` or an `Image` comes back as a file. Over MCP, a PNG is an image content block the agent sees, and CSV or JSON is text. The CLI writes each file under its name in the current directory. With `output_dir` (`--output-dir`), the CLI writes them there instead, and MCP writes them there and still returns them. Two files with the same name become `name.png` and `name-2.png`.
-- What a script writes with [`write_text`](files.md#write_text) or `.save(path)` goes into `output_dir` too.
+- An `Artifact` or an `Image` comes back as a file. Over MCP, a PNG is an image content block the agent sees, and CSV or JSON is text. The CLI writes each file under its name into `.pcbcraft/output`, a folder that Git does not see, and says where. With `output_dir` (`--output-dir`), the CLI writes them there instead, and MCP writes them there and still returns them. Two files with the same name become `name.png` and `name-2.png`.
+- What a script writes with [`write_text`](files.md#write_text) or `.save(path)` goes into `output_dir` too. Without one it goes into the project directory, because the script named the file itself.
 - An array holding files emits each item: `emit([front, back])`.
 
 ```rhai

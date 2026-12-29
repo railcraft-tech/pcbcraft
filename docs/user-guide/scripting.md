@@ -25,7 +25,7 @@ The full reference is [Scripting API](scripting-api/README.md). In short:
 - An artifact passed where a tool expects a path is written to a temporary file for it: `export_cpl(#{ input: export_pos(), bom: export_bom() })`.
 - Tools with a `format` return data (maps and arrays) unless the call asks for `format: "human"`.
 - A failing tool throws a [`ToolError`](scripting-api/ToolError.md), which `try` / `catch` can handle.
-- `emit(value)` and the script's last expression are what the run returns: text, JSON, files, or images.
+- `emit(value)` and the script's last expression are what the run returns: text, JSON, files, or images. On the command line files go into `--output-dir`, or into `.pcbcraft/output` without it.
 - A script sees nothing else: no time of day, no `eval`, no network or process access, and files only through the tools and `read_text`/`write_text`. It runs for at most 300 seconds unless `--timeout` says otherwise.
 
 ## Named scripts

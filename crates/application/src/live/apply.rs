@@ -114,7 +114,10 @@ pub fn apply(desk: &mut Desk, proposal: &Proposal) -> Result<Value> {
         }
     };
     answer["confirmed"] = json!(problem.is_none());
-    end(desk, &change, problem, proposal.on_errors, &mut answer);
+    let (outcome, problem) = end(desk, &change, problem, proposal.on_errors);
+    answer[outcome] = json!(true);
+    answer["ok"] = json!(outcome == "saved");
+    answer["problem"] = json!(problem);
     if answer["saved"] == true {
         if let Some(backup) = desk.open.backup() {
             answer["backup"] = json!(backup.display().to_string());
@@ -124,15 +127,15 @@ pub fn apply(desk: &mut Desk, proposal: &Proposal) -> Result<Value> {
 }
 
 /// Save a confirmed change, and take back or keep one that has a problem.
-fn end(
+/// Returns `saved`, `takenBack`, or `kept`, and what there is to say about it.
+pub(crate) fn end(
     desk: &mut Desk,
     change: &WaitingChange,
     problem: Option<String>,
     on_errors: OnErrors,
-    answer: &mut Value,
-) {
+) -> (&'static str, Option<String>) {
     let resolve = "kicad_resolve saves the change or takes it back";
-    let (outcome, problem) = match (problem, on_errors) {
+    match (problem, on_errors) {
         (None, _) => {
             let checked = change.checked.as_deref().unwrap_or_default();
             match desk.save(checked) {
@@ -159,10 +162,7 @@ fn end(
             ),
         },
         (Some(problem), OnErrors::Keep) => ("kept", Some(format!("{problem} {resolve}."))),
-    };
-    answer[outcome] = json!(true);
-    answer["ok"] = json!(outcome == "saved");
-    answer["problem"] = json!(problem);
+    }
 }
 
 /// Make the change in KiCad, and see that KiCad made this and nothing else.

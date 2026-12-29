@@ -17,6 +17,15 @@ pub trait SavedBoard: Sync {
     /// not saved waits beside it for the next call.
     fn open(&self, board: &Path) -> anyhow::Result<Box<dyn OpenBoard>>;
 
+    /// Like [`SavedBoard::open`], with another text that is not saved. An error
+    /// when the file is not `old` any more.
+    fn open_with(
+        &self,
+        board: &Path,
+        old: &str,
+        text: String,
+    ) -> anyhow::Result<Box<dyn OpenBoard>>;
+
     /// How the file differs from the text of the board that is open.
     fn compare(&self, board: &Path, open: &str) -> anyhow::Result<SavedState>;
 

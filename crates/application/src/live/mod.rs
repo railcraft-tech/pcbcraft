@@ -17,6 +17,7 @@ use crate::ports::{
     Copper, Edit, Form, OpenBoard, SavedBoard, SavedState, WaitingChange, WaitingChanges,
 };
 
+pub(crate) use apply::end;
 pub use apply::{apply, Proposal};
 pub use changes::{draft_of, STAYS};
 pub use resolve::{resolve, Decision};
@@ -86,6 +87,9 @@ impl Desk<'_> {
 
     /// What of a change is not on the board as `apply` left it.
     fn missing(&mut self, change: &WaitingChange) -> Result<Vec<String>> {
+        if let (true, Some(text)) = (change.is_of_file(), &change.checked) {
+            return self.differs(text);
+        }
         let copper = self.changed(&change.copper)?;
         let mut missing: Vec<String> = copper.into_iter().map(described).collect();
         let gone = self.open.altered(&change.removed)?;
@@ -136,6 +140,10 @@ impl Desk<'_> {
 
     /// Do the opposite of a change, and forget it.
     fn take_back(&mut self, change: &WaitingChange) -> Result<()> {
+        if change.is_of_file() {
+            self.open.undo()?;
+            return self.waiting.clear(self.board);
+        }
         let copper = change.copper.iter().map(|one| &one.id);
         let added = copper.chain(change.zones.iter().map(|zone| &zone.id));
         let added = added.map(|id| Edit::Delete(id.clone()));

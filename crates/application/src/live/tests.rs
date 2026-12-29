@@ -333,6 +333,10 @@ impl SavedBoard for World {
         Ok(Box::new(self.clone()))
     }
 
+    fn open_with(&self, _: &Path, _: &str, _: String) -> Result<Box<dyn OpenBoard>> {
+        unreachable!("only an update of the whole board needs it")
+    }
+
     fn compare(&self, _: &Path, open: &str) -> Result<SavedState> {
         let (file, format) = {
             let state = self.state();

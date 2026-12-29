@@ -80,11 +80,11 @@ A change of the circuit starts there. After it is saved, the board has to follow
 2. When nobody has the board open, `apply: true` writes it. The new parts wait in rows below the board. When KiCad has it open, the user does it with *Tools > Update PCB from Schematic* and saves, or closes the board so that you can.
 3. Place and route the new parts with a draft.
 
-A footprint that was corrected in its library reaches the board with `refresh: ["J6"]`. Place, side, and angle stay, but look at the tracks at its pads: `drc` in the answer says which ones do not fit any more.
+A footprint that was corrected in its library reaches the board with `refresh: ["J6"]`. Place, side, and angle stay, but the tracks at its pads may not fit any more. Then the DRC has new errors, the update is taken back, and `drc` says where. Only new tracks on the updated board mend that. Tell the user which errors these are, and when they agree, update with `on_errors: "keep"`, end that with `kicad_resolve` and `save`, and draw the tracks at once with a draft.
 
 ## When KiCad finds errors
 
-`on_errors` decides, for each apply on this board:
+`on_errors` decides, for each apply on this board and each `kicad_update_pcb` with `apply`:
 
 - `take_back`, the default: when you go on by yourself with a better draft.
 - `keep`: when the user wants to look at the result in KiCad, or when the error is known and accepted on this board.

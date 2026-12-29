@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pcbcraft_domain::board_update::{BoardUpdate, PlacedBoard, WantedPart};
 use pcbcraft_domain::validate::Violation;
@@ -43,10 +43,6 @@ pub trait BoardUpdater: Sync {
         board: &Path,
         text: &str,
     ) -> anyhow::Result<(Vec<Violation>, String)>;
-
-    /// Writes the board, if its file still has the text `old`. Returns where
-    /// the old one is kept.
-    fn replace(&self, board: &Path, old: &str, new: &str) -> anyhow::Result<PathBuf>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

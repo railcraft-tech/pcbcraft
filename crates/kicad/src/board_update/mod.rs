@@ -151,10 +151,6 @@ impl BoardUpdater for KiCad {
         let filled = std::fs::read_to_string(&trial)?;
         Ok((found, filled_as_in(text, &filled)?))
     }
-
-    fn replace(&self, board: &Path, old: &str, new: &str) -> Result<PathBuf> {
-        closed_board::replace(board, old, new)
-    }
 }
 
 impl KiCad {

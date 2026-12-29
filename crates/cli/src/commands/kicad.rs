@@ -176,6 +176,12 @@ pub struct UpdatePcbArgs {
     #[arg(long, value_delimiter = ',', value_name = "REF")]
     #[serde(default)]
     refresh: Vec<String>,
+    /// When KiCad's DRC finds new errors: leave the board as it was, or keep the
+    /// update beside it until `resolve` [default: kicad.on_errors in
+    /// pcbcraft.yaml, or take_back].
+    #[arg(long, value_parser = named::<OnErrors>(&ON_ERRORS))]
+    #[serde(default)]
+    on_errors: Option<OnErrors>,
     /// The .kicad_pcb file, when it is not next to the project file.
     #[arg(long)]
     #[serde(default)]
@@ -296,6 +302,7 @@ pub fn update_pcb(cwd: &Path, args: &UpdatePcbArgs) -> Outcome {
                 refresh: args.refresh.iter().cloned().collect(),
             },
             apply: args.apply,
+            on_errors: on_errors(cwd, args.on_errors)?,
         };
         Outcome::json(board_update::update(&desk, &request)?)
     })())

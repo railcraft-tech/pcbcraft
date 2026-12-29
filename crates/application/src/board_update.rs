@@ -12,10 +12,14 @@ use pcbcraft_domain::validate::Violation;
 use serde_json::{json, Value};
 
 use crate::geometry::{difference, violation_json};
+use crate::live::{self, OnErrors};
 use crate::ports::{
-    BoardUpdater, DraftFindings, FoundFootprint, SavedBoard, UpdatedBoard, WaitingChanges,
+    BoardUpdater, DraftFindings, FoundFootprint, SavedBoard, UpdatedBoard, WaitingChange,
+    WaitingChanges,
 };
 
+/// The name of a change that waits.
+const CALLED: &str = "Update PCB from Schematic";
 /// How KiCad calls what does not follow the schematic.
 const PARITY: [&str; 6] = [
     "missing_footprint",
@@ -45,6 +49,8 @@ pub struct Request {
     pub wishes: Wishes,
     /// Write the board. Otherwise only say what would change.
     pub apply: bool,
+    /// What becomes of an update that breaks rules of the DRC.
+    pub on_errors: OnErrors,
 }
 
 /// What both have, and what is to be done about it.
@@ -94,9 +100,11 @@ pub fn update(desk: &Desk, request: &Request) -> Result<Value> {
     answer["board"] = json!(desk.board.display().to_string());
     answer["schematic"] = json!(desk.schematic.display().to_string());
     answer["problems"] = json!(problems);
-    answer["saved"] = json!(false);
+    for outcome in ["saved", "takenBack", "kept"] {
+        answer[outcome] = json!(false);
+    }
     if let Some(made) = made.filter(|_| request.apply && !plan.update.is_empty()) {
-        save(desk, &plan, &made, &mut answer)?;
+        save(desk, &plan, &made, request.on_errors, &mut answer)?;
     }
     Ok(answer)
 }
@@ -120,8 +128,15 @@ fn ready(desk: &Desk) -> Result<()> {
     Ok(())
 }
 
-/// Let KiCad look at the new board, and write it unless something went wrong.
-fn save(desk: &Desk, plan: &Plan, made: &UpdatedBoard, answer: &mut Value) -> Result<()> {
+/// Let KiCad look at the new board, and write it when it is no worse. Otherwise
+/// it ends like a draft, as `on_errors` says.
+fn save(
+    desk: &Desk,
+    plan: &Plan,
+    made: &UpdatedBoard,
+    on_errors: OnErrors,
+    answer: &mut Value,
+) -> Result<()> {
     let check = |text: &str| desk.files.check(desk.schematic, desk.board, text);
     // Two runs of several seconds each.
     let (before, after) = std::thread::scope(|scope| {
@@ -164,10 +179,50 @@ fn save(desk: &Desk, plan: &Plan, made: &UpdatedBoard, answer: &mut Value) -> Re
         ]);
         return Ok(());
     }
-    let backup = desk.files.replace(desk.board, &plan.text, &filled)?;
-    answer["saved"] = json!(true);
-    answer["backup"] = json!(backup.display().to_string());
+    let problem = new_errors(&answer["drc"]).map(|problem| match on_errors {
+        OnErrors::TakeBack => format!(
+            "{problem} To mend them on the board afterwards, for example with new tracks, \
+             update it with on_errors keep, and save that with kicad_resolve."
+        ),
+        OnErrors::Keep => problem,
+    });
+    let change = WaitingChange::of_file(CALLED, &filled);
+    desk.waiting.store(desk.board, &change)?;
+    let opened = desk.saved.open_with(desk.board, &plan.text, filled);
+    if opened.is_err() {
+        desk.waiting.clear(desk.board)?;
+    }
+    let mut opened = opened?;
+    let mut live = live::Desk {
+        board: desk.board,
+        open: &mut *opened,
+        files: desk.saved,
+        waiting: desk.waiting,
+    };
+    let (outcome, problem) = live::end(&mut live, &change, problem, on_errors);
+    answer[outcome] = json!(true);
+    answer["ok"] = json!(outcome == "saved");
+    answer["problems"] = json!(problem.as_slice());
+    let backup = opened.backup().map(|backup| backup.display().to_string());
+    answer["backup"] = json!(backup);
     Ok(())
+}
+
+/// Errors of the DRC that the board did not have. A missing connection is none,
+/// because every new part brings some, and what KiCad says about the schematic
+/// was looked at before.
+fn new_errors(drc: &Value) -> Option<String> {
+    let new = drc["appeared"].as_array().into_iter().flatten();
+    let is_error = |own: &&Value| {
+        let of_parity = PARITY.iter().any(|rule| own["rule"] == *rule);
+        own["severity"] == "error" && !of_parity
+    };
+    match new.filter(is_error).count() {
+        0 => None,
+        count => Some(format!(
+            "KiCad's DRC finds new errors on the updated board ({count}), see drc."
+        )),
+    }
 }
 
 impl Plan {
@@ -457,19 +512,19 @@ fn name_of(aspect: &Aspect) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use pcbcraft_domain::board_update::{PadNet, PlacedPart};
     use pcbcraft_domain::validate::{Severity, ViolationItem};
 
     use super::*;
-    use crate::ports::{Definition, Edit, OpenBoard, SavedState, WaitingChange};
+    use crate::ports::{Copper as Track, Definition, Edit, OpenBoard, Original, Part, SavedState};
 
     /// A board file is a list of references, `R1 R2`. A part keeps its symbol
     /// when its reference is there.
     #[derive(Default)]
     struct Project {
-        file: Mutex<String>,
+        file: Arc<Mutex<String>>,
         wanted: Vec<WantedPart>,
         missing: Option<&'static str>,
         is_only_on_board: bool,
@@ -479,7 +534,14 @@ mod tests {
         /// About this part, and only when the board has it.
         finds_from: &'static str,
         is_locked: bool,
-        waits: bool,
+        waiting: Mutex<Option<WaitingChange>>,
+    }
+
+    /// The file with a text that is not saved.
+    struct Opened {
+        file: Arc<Mutex<String>>,
+        text: String,
+        is_saved: bool,
     }
 
     fn part(reference: &str) -> WantedPart {
@@ -494,7 +556,7 @@ mod tests {
     impl Project {
         fn new(board: &str, wanted: &[&str]) -> Self {
             Self {
-                file: Mutex::new(board.into()),
+                file: Arc::new(Mutex::new(board.into())),
                 wanted: wanted.iter().map(|reference| part(reference)).collect(),
                 ..Self::default()
             }
@@ -602,12 +664,58 @@ mod tests {
             });
             Ok((found.into_iter().collect(), text.to_string()))
         }
+    }
 
-        fn replace(&self, _: &Path, old: &str, new: &str) -> Result<PathBuf> {
-            let mut file = self.file.lock().unwrap();
-            assert_eq!(*file, old);
-            *file = new.into();
-            Ok("/before".into())
+    impl OpenBoard for Opened {
+        fn backup(&self) -> Option<PathBuf> {
+            self.is_saved.then(|| "/before".into())
+        }
+
+        fn text(&mut self) -> Result<String> {
+            Ok(self.text.clone())
+        }
+
+        fn undo(&mut self) -> Result<()> {
+            self.text = self.file.lock().unwrap().clone();
+            Ok(())
+        }
+
+        fn save(&mut self) -> Result<()> {
+            self.file.lock().unwrap().clone_from(&self.text);
+            self.is_saved = true;
+            Ok(())
+        }
+
+        fn cli(&mut self) -> Option<PathBuf> {
+            unreachable!()
+        }
+
+        fn nets(&mut self) -> Result<Vec<String>> {
+            unreachable!()
+        }
+
+        fn copper(&mut self) -> Result<Vec<Track>> {
+            unreachable!()
+        }
+
+        fn parts(&mut self) -> Result<Vec<Part>> {
+            unreachable!()
+        }
+
+        fn originals(&mut self, _: &[String]) -> Result<Vec<Original>> {
+            unreachable!()
+        }
+
+        fn altered(&mut self, _: &[Original]) -> Result<Vec<String>> {
+            unreachable!()
+        }
+
+        fn change(&mut self, _: &str, _: &[Edit]) -> Result<()> {
+            unreachable!()
+        }
+
+        fn refill_zones(&mut self) -> Result<()> {
+            unreachable!()
         }
     }
 
@@ -620,12 +728,25 @@ mod tests {
             unreachable!()
         }
 
-        fn compare(&self, _: &Path, _: &str) -> Result<SavedState> {
-            unreachable!()
+        fn open_with(&self, _: &Path, old: &str, text: String) -> Result<Box<dyn OpenBoard>> {
+            assert_eq!(self.has(), old);
+            Ok(Box::new(Opened {
+                file: Arc::clone(&self.file),
+                text,
+                is_saved: false,
+            }))
         }
 
-        fn differences(&self, _: &str, _: &str) -> Result<Vec<String>> {
-            unreachable!()
+        fn compare(&self, _: &Path, open: &str) -> Result<SavedState> {
+            let differences = self.differences(&self.has(), open)?;
+            Ok(match differences.is_empty() {
+                true => SavedState::Same,
+                false => SavedState::Unsaved(differences),
+            })
+        }
+
+        fn differences(&self, one: &str, other: &str) -> Result<Vec<String>> {
+            Ok((one != other).then(|| other.into()).into_iter().collect())
         }
 
         fn side_effects(&self, _: &str, _: &str, _: &[Edit]) -> Result<Vec<String>> {
@@ -643,22 +764,17 @@ mod tests {
 
     impl WaitingChanges for Project {
         fn load(&self, _: &Path) -> Result<Option<WaitingChange>> {
-            Ok(self.waits.then(|| WaitingChange {
-                name: "GND".into(),
-                copper: Vec::new(),
-                removed: Vec::new(),
-                moved: Vec::new(),
-                zones: Vec::new(),
-                checked: None,
-            }))
+            Ok(self.waiting.lock().unwrap().clone())
         }
 
-        fn store(&self, _: &Path, _: &WaitingChange) -> Result<()> {
-            unreachable!()
+        fn store(&self, _: &Path, change: &WaitingChange) -> Result<()> {
+            *self.waiting.lock().unwrap() = Some(change.clone());
+            Ok(())
         }
 
         fn clear(&self, _: &Path) -> Result<()> {
-            unreachable!()
+            *self.waiting.lock().unwrap() = None;
+            Ok(())
         }
     }
 
@@ -759,7 +875,10 @@ mod tests {
         };
         let locked = refused(|it| it.is_locked = true).unwrap_err().to_string();
         assert!(locked.contains("Tools > Update PCB"), "{locked}");
-        let waits = refused(|it| it.waits = true).unwrap_err().to_string();
+        let waits = |it: &mut Project| {
+            it.waiting = Mutex::new(Some(WaitingChange::of_file("GND", "R1")));
+        };
+        let waits = refused(waits).unwrap_err().to_string();
         assert!(waits.contains("'GND' waits"), "{waits}");
         let missing = refused(|it| it.missing = Some("it is gone")).unwrap();
         assert_eq!(problem(&missing), "R2, R1: it is gone");
@@ -772,6 +891,57 @@ mod tests {
         assert!(problem(&wrong).contains("see parity"), "{wrong}");
         let again = refused(|it| it.wanted[0].paths[0] = "/new".into()).unwrap();
         assert!(problem(&again).contains("by_reference"), "{again}");
+    }
+
+    #[test]
+    fn an_update_with_new_errors_ends_like_a_draft() {
+        let mut project = Project::new("R1", &["R1", "R2"]);
+        (project.finds, project.finds_from) = (Some("clearance"), "R2");
+        let answer = project.update(|_| {}).unwrap();
+        assert!(problem(&answer).contains("new errors on the updated board (1)"));
+        assert!(problem(&answer).contains("on_errors keep"), "{answer}");
+        assert_eq!(answer["takenBack"], true, "{answer}");
+        assert_eq!(project.has(), "R1");
+        assert_eq!(project.load(Path::new("")).unwrap(), None);
+
+        let answer = project.update(|it| it.on_errors = OnErrors::Keep).unwrap();
+        assert!(problem(&answer).contains("kicad_resolve"), "{answer}");
+        assert_eq!(answer["kept"], true, "{answer}");
+        assert_eq!(project.has(), "R1");
+        let change = project.load(Path::new("")).unwrap().unwrap();
+        assert_eq!(change.checked.as_deref(), Some("R1 R2"));
+    }
+
+    #[test]
+    fn a_kept_update_is_saved_or_forgotten_by_resolve() {
+        let resolved = |decision| {
+            let mut project = Project::new("R1", &["R1", "R2"]);
+            (project.finds, project.finds_from) = (Some("clearance"), "R2");
+            project.update(|it| it.on_errors = OnErrors::Keep).unwrap();
+            let board = Path::new("/a.kicad_pcb");
+            let mut open = project.open_with(board, "R1", "R1 R2".into()).unwrap();
+            let mut desk = live::Desk {
+                board,
+                open: &mut *open,
+                files: &project,
+                waiting: &project,
+            };
+            let answer = live::resolve(&mut desk, decision, false).unwrap();
+            assert_eq!(answer["ok"], true, "{answer}");
+            assert_eq!(project.load(board).unwrap(), None);
+            project.has()
+        };
+        assert_eq!(resolved(live::Decision::Save), "R1 R2");
+        assert_eq!(resolved(live::Decision::TakeBack), "R1");
+    }
+
+    #[test]
+    fn a_missing_connection_of_a_new_part_does_not_stop_an_update() {
+        let mut project = Project::new("R1", &["R1", "R2"]);
+        (project.finds, project.finds_from) = (Some("unconnected_items"), "R2");
+        let answer = project.update(|_| {}).unwrap();
+        assert_eq!(answer["saved"], true, "{answer}");
+        assert_eq!(answer["drc"]["unrouted"]["after"], 1, "{answer}");
     }
 
     #[test]

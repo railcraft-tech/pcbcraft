@@ -28,6 +28,27 @@ pub struct WaitingChange {
     pub checked: Option<String>,
 }
 
+impl WaitingChange {
+    /// A file with another text, of which the single changes are not known.
+    pub fn of_file(name: &str, text: &str) -> Self {
+        Self {
+            name: name.into(),
+            copper: Vec::new(),
+            removed: Vec::new(),
+            moved: Vec::new(),
+            zones: Vec::new(),
+            checked: Some(text.into()),
+        }
+    }
+
+    pub fn is_of_file(&self) -> bool {
+        self.copper.is_empty()
+            && self.removed.is_empty()
+            && self.moved.is_empty()
+            && self.zones.is_empty()
+    }
+}
+
 /// A zone that a change added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewZone {

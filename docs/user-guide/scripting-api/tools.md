@@ -47,7 +47,7 @@ Returns data: `ok`, `schematic`, `name`, `confirmed`, `saved`, `takenBack`, `kep
 
 ## kicad_update_pcb
 
-Returns data: `ok`, `upToDate`, `summary`, `add`, `change`, `fields`, `extra`, `nets`, `oldNets`, `notes`, `problems`, `saved`, `backup`, `parity`, and `drc`. Without `apply: true` it only says what the board needs to follow the schematic. `refresh: ["J6"]` takes a footprint from the library anew, and `delete_copper: true` takes away the copper of nets that no pad has any more. See [kicad.md](../kicad.md#update-the-board-from-the-schematic).
+Returns data: `ok`, `upToDate`, `summary`, `add`, `change`, `fields`, `extra`, `nets`, `oldNets`, `notes`, `problems`, `saved`, `takenBack`, `kept`, `backup`, `parity`, and `drc`. Without `apply: true` it only says what the board needs to follow the schematic. `refresh: ["J6"]` takes a footprint from the library anew, and `delete_copper: true` takes away the copper of nets that no pad has any more. `on_errors` decides about an update with new errors in the DRC, as in `kicad_apply`. See [kicad.md](../kicad.md#update-the-board-from-the-schematic).
 
 ## kicad_resolve
 

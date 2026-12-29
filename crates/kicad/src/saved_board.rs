@@ -27,6 +27,10 @@ impl SavedBoard for KiCad {
         Ok(Box::new(ClosedBoard::open(self, board)?))
     }
 
+    fn open_with(&self, board: &Path, old: &str, text: String) -> Result<Box<dyn OpenBoard>> {
+        Ok(Box::new(ClosedBoard::open_with(self, board, old, text)?))
+    }
+
     fn compare(&self, board: &Path, open: &str) -> Result<SavedState> {
         let saved = std::fs::read_to_string(board).map_err(anyhow::Error::from);
         let saved = saved.and_then(|text| tree_of(&text));

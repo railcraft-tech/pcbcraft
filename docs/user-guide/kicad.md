@@ -140,7 +140,7 @@ Somebody locked it on purpose, so `force` does not go over a lock. `locked: true
 
 ### When the DRC gets worse
 
-`--on-errors` decides, for each `apply`:
+`--on-errors` decides, for each `apply` and each `update-pcb --apply`:
 
 - `take_back`, the default, removes the change again. The board in KiCad is as before, and the file was never touched.
 - `keep` leaves the change in the editor without saving it, for someone who wants to look at the problem in KiCad.
@@ -156,7 +156,7 @@ A draft that connects copper of two nets is never saved by itself, also when `--
 
 ### A change that was kept
 
-`pcbcraft kicad status` names a change that waits, and `apply` refuses the next one until it is ended:
+`pcbcraft kicad status` names a change that waits, and `apply` and `update-pcb --apply` refuse the next one until it is ended:
 
 - `pcbcraft kicad resolve save` saves the board with it. It refuses when something else was edited in KiCad since, because it would save those edits as well. Save in KiCad then, or add `--edits`.
 - `pcbcraft kicad resolve take_back` removes the change, and leaves other edits alone.
@@ -232,6 +232,7 @@ In a script and over MCP it is `kicad_update_pcb`, with the same options: `kicad
 | `--refresh REF,REF` | Take the footprint of these parts from the library anew, for example after it was corrected there |
 | `--by-reference` | A part whose symbol is gone belongs to the new symbol with the same reference. For a part that was deleted in the schematic and drawn again |
 | `--delete-extra` | Delete the parts that the schematic does not have. Locked ones stay, and those that are marked as not in the schematic. When the board has a part of the schematic more than once, all of them stay, and a note names it |
+| `--on-errors` | `take_back` or `keep`: [what happens](#when-the-drc-gets-worse) when the DRC finds new errors |
 | `--delete-copper` | Delete the tracks, vias, and zones of nets that no pad has any more, for example after a part was deleted. Locked ones stay, and those in a group or a tuning pattern |
 
 A part of the board belongs to the symbol that KiCad noted in it, so a new reference is a change and not a new part. What follows the schematic: reference, value, fields, footprint, the sheet, the marks *do not populate*, *exclude from BOM* and *exclude from position files*, and the net of every pad. A sheet that was last saved before KiCad 10 cannot say *exclude from position files*, so that mark stays as the board has it.
@@ -243,13 +244,15 @@ The fields of the symbol win over those of the footprint, also when they are emp
 - Tracks, vias, and zones of a net that only got a new name go along. When its pads went to several nets, `notes` says that the copper has to be cut.
 - Footprints come from the libraries that KiCad knows for the project. When a library is not installed, a part of the board with the same footprint is the source, and `from` says `board`.
 
-With `--apply` KiCad checks a copy of the project first, the board against the schematic too, and fills the zones. The board is not refused when the DRC gets worse, because new parts have no tracks yet: `drc` says what is new. The board from before is in `backup`.
+With `--apply` KiCad checks a copy of the project first, the board against the schematic too, and fills the zones. The board is written when its DRC finds no new errors, and the one from before is in `backup`. Missing connections do not count, because new parts have no tracks yet.
+
+New errors end an update [like a draft](#when-the-drc-gets-worse): `take_back` leaves the board as it was, and `keep` lets the update wait until `kicad resolve`. Some errors can only be mended on the updated board, for example when a new footprint has a pad on an old track. Then update with `--on-errors keep`, save it with `kicad resolve save`, and draw the tracks anew with a draft.
 
 The answer:
 
 | Key | Meaning |
 |---|---|
-| `ok` | Nothing is in the way |
+| `ok` | Nothing is in the way, and an update with `--apply` was saved |
 | `upToDate` | The board follows the schematic already |
 | `summary` | How many changes there are of each kind: parts `added`, `deleted`, and `extra` (not in the schematic, and they stay), parts with another or a new footprint (`footprints`), `values`, `pads` that go to another net, `nets` whose copper goes along, and `fields` |
 | `add` | New parts: `ref`, `value`, `footprint`, `sheet`, `from` (`library` or `board`), and `at` |
@@ -259,8 +262,9 @@ The answer:
 | `nets` | Nets whose copper gets a new name: `from`, `to`, and `copper`, the number of tracks, vias, and zones |
 | `oldNets` | Nets with copper that no pad has any more: `net`, `copper`, and `deleted` |
 | `notes` | What somebody has to look at, such as a pin that has no pad or a symbol that names no footprint |
-| `problems` | Why nothing can be changed. Empty when `ok` |
-| `saved`, `backup` | Whether the board was written, and where the one from before is |
+| `problems` | Why nothing was changed. Empty when `ok` |
+| `saved`, `takenBack`, `kept` | How an update with `--apply` ended. At most one is true |
+| `backup` | Where the board from before is, when the new one was saved |
 | `parity`, `drc` | With `--apply`: where KiCad still sees a difference to the schematic, and what is new in the DRC |
 
 The format of the board has to be that of the installed `kicad-cli`, as for [every change of the file](#a-board-that-is-not-open).

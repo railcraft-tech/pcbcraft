@@ -34,7 +34,7 @@ pub(crate) struct ClosedBoard {
     file: String,
     /// The board with what is not saved.
     text: String,
-    /// The text before the last step.
+    /// The text before the last step, or the file when that was an earlier call.
     before: Option<String>,
     backup: Option<PathBuf>,
 }
@@ -67,11 +67,18 @@ impl ClosedBoard {
         Ok(Self {
             kicad: kicad.clone(),
             board: board.to_path_buf(),
+            before: unsaved.is_some().then(|| file.clone()),
             text: unsaved.map_or_else(|| file.clone(), |own| own.text),
             file,
-            before: None,
             backup: None,
         })
+    }
+
+    pub fn open_with(kicad: &KiCad, board: &Path, old: &str, text: String) -> Result<Self> {
+        let mut opened = Self::open(kicad, board)?;
+        ensure!(opened.file == old, "{}", changed_since(board));
+        opened.set(text)?;
+        Ok(opened)
     }
 
     fn set(&mut self, text: String) -> Result<()> {
@@ -213,18 +220,20 @@ impl OpenBoard for ClosedBoard {
     }
 }
 
+fn changed_since(board: &Path) -> String {
+    let shown = board.display();
+    format!("{shown} was changed in the meantime. Make the change again on the new file")
+}
+
 /// Writes a board that is as it was read and that no KiCad has open. The one
 /// from before stays beside it, because a file has no undo.
-pub(crate) fn replace(board: &Path, old: &str, new: &str) -> Result<PathBuf> {
+fn replace(board: &Path, old: &str, new: &str) -> Result<PathBuf> {
     let shown = board.display();
     ensure!(
         !SavedFile::of(board).open,
         "KiCad has opened {shown} in the meantime. Close the board there"
     );
-    ensure!(
-        read(board)? == old,
-        "{shown} was changed in the meantime. Make the change again on the new file"
-    );
+    ensure!(read(board)? == old, "{}", changed_since(board));
     let backup = beside(board, "before.kicad_pcb");
     record::replace(&backup, old).with_context(|| format!("write {}", backup.display()))?;
     record::replace(board, new).with_context(|| format!("write {shown}"))?;

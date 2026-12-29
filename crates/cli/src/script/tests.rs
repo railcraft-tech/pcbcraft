@@ -1743,8 +1743,11 @@ fn the_nearest_copper_and_a_via_beside_a_point() {
         emit([d.items().len(), 1]);
         let none = d.stitch(#{ net: "SIG", near: [35, 15] } + size);
         emit([[none.ok, none.added, none.why], [false, false, "nothing of the net to connect it to within 2 mm"]]);
+        // R1.2 is on F.Cu, and the via reaches the pour on B.Cu.
+        let pad = d.stitch(#{ from: "R1.2" } + size);
+        emit([[pad.ok, pad.net, "joins" in pad, "joins" in gnd], [true, "GND", true, false]]);
         "#,
-        7,
+        8,
     );
 }
 
@@ -2086,6 +2089,12 @@ fn a_draft_member_fails_like_a_tool() {
             "unknown field `track`",
         ),
         (r#"d.via(#{ net: "SIG", at: [1] })"#, "a point is [x, y]"),
+        (r#"d.stitch(#{ net: "GND" })"#, "or a pad with `from`"),
+        (
+            r#"d.stitch(#{ net: "GND", from: "R1.2" })"#,
+            "the net is that of the pad",
+        ),
+        (r#"d.stitch(#{ from: "R1.9" })"#, "no pad on R1 '9'"),
         (r#"d.move("R9", #{ at: [1, 1] })"#, "no footprint 'R9'"),
         (r#"d.move("R1", #{})"#, "give at, rotation, or side"),
         (r#"d.move("R1", #{ side: "top" })"#, "unknown variant `top`"),

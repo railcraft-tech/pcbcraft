@@ -77,7 +77,7 @@ Add a via through the whole board: `#{ net, at, diameter, drill, force }`. Witho
 
 ### .stitch(args)
 
-Add a via at the nearest legal place to a point, for example a GND via beside a via of a signal that changes its layer: `#{ net, near, radius, diameter, drill, width, via_in_pad }`. It is at most `radius` away, 2 mm by default.
+Add a via at the nearest legal place to a point, for example a GND via beside a via of a signal that changes its layer: `#{ net, near, radius, diameter, drill, width, via_in_pad }`. It is at most `radius` away, 2 mm by default. With `from: "C19.2"` in place of `net` the via is for that pad.
 
 The via goes where it is connected: on copper of its net, pours as they were last filled, or with a track of `width` to copper within `radius`. `undo()` takes back both. Copper on one layer is enough, although KiCad then warns (`via_dangling`). Its hole stays out of the pads of the net, unless `via_in_pad` is `true`.
 
@@ -90,6 +90,16 @@ if gnd.ok { print(`${gnd.distanceMm} mm away, with a track: ${gnd.track != ()}`)
 ```
 
 The answer is that of `via` with `distanceMm` and `track`, the answer about its track or `()`. When nothing was added, `why` says whether there is no legal place or nothing to connect the via to.
+
+A via of the net near a pad can come to lie in a piece of the pour that the pad is not connected to, and the pad stays in `cutOff`. `from` connects that pad for certain:
+
+```rhai
+let d = board().draft();
+let via = d.stitch(#{ from: "R1.2", diameter: 0.6, drill: 0.3, width: 0.25 });
+#{ ok: via.ok, joins: via.joins }
+```
+
+The via then goes into copper that the pad is connected with, the pours as they would be filled now, or gets a track to that copper. When the pad is not connected with the largest part of its net, a place where the via reaches that part comes first, also when it is farther away. `joins` is how many pads the via connects with the pad, 0 when it reaches nothing new. `near` moves the search to another point, for example to one side of the pad. Without it the search begins in the middle of the pad.
 
 ### .route(net)
 

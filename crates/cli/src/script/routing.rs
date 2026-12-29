@@ -118,10 +118,16 @@ pub(super) fn route_end(end: &Value) -> anyhow::Result<RouteEnd> {
     let Some(text) = end.as_str() else {
         return Ok(RouteEnd::At(point_from_json(end)?));
     };
+    let (part, pad) = pad_named(text)?;
+    Ok(RouteEnd::Pad(part, pad))
+}
+
+/// The part and the number of a pad such as `"R1.1"`.
+pub(super) fn pad_named(text: &str) -> anyhow::Result<(String, String)> {
     let (part, pad) = text
         .rsplit_once('.')
         .with_context(|| format!("'{text}' is not a pad; write it like \"R1.1\""))?;
-    Ok(RouteEnd::Pad(part.into(), pad.into()))
+    Ok((part.into(), pad.into()))
 }
 
 /// `true` for the pours of all other nets, or the nets whose pours stay whole.

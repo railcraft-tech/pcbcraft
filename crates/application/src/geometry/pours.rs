@@ -1013,7 +1013,7 @@ pub(super) mod tests {
         }
     }
 
-    fn pad(reference: &str, net: &str, x: f64, y: f64) -> Shape {
+    pub(crate) fn pad(reference: &str, net: &str, x: f64, y: f64) -> Shape {
         let mut pad = shape(
             Source::Pad,
             "B.Cu",
@@ -1027,7 +1027,7 @@ pub(super) mod tests {
 
     /// The board of 20 x 20 with a pour of GND on its back, and two pads of
     /// GND left and right in it.
-    pub(super) fn board() -> BoardGeometry {
+    pub(crate) fn board() -> BoardGeometry {
         let mut board = empty();
         board.shapes.retain(|shape| shape.source == Source::Edge);
         let pads = [pad("R1", "GND", -7.0, 0.0), pad("R2", "GND", 7.0, 0.0)];

@@ -59,7 +59,7 @@ pub use shapes::{
     centre_json, find_pad, net_pads, outline_map, select_shapes, shape_map, window_json,
     ShapeFilter,
 };
-pub use stitch::StitchOptions;
+pub use stitch::{StitchOptions, StitchTo};
 pub use summary::board_summary;
 pub use unroute::Selection;
 pub use unrouted::{unrouted_json, BoardItem};

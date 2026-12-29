@@ -7,7 +7,7 @@ use anyhow::Context;
 pub use pcbcraft_application::geometry::Draft as Model;
 use pcbcraft_application::geometry::{
     point_from_json, AttemptOptions, Candidate, DraftPicture, Face, Interrupted, MoveTo, Selection,
-    StitchOptions, Stop, OWN_RULES,
+    StitchOptions, StitchTo, Stop, OWN_RULES,
 };
 use pcbcraft_application::live::draft_of;
 use pcbcraft_domain::geometry::{GeometryError, Locks, TrackAngle};
@@ -19,7 +19,7 @@ use serde_json::Value;
 use super::api::Registrar;
 use super::board::{dynamic, thrown, Board, Names};
 use super::draft_areas::{KeepoutArgs, ZoneArgs};
-use super::routing::RouteArgs;
+use super::routing::{pad_named, RouteArgs};
 use super::Fallible;
 
 /// Assigning a draft to another variable copies it, like any script value.
@@ -91,14 +91,34 @@ struct ViaArgs {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StitchArgs {
-    net: String,
-    near: Value,
+    net: Option<String>,
+    near: Option<Value>,
+    /// The pad to connect, in place of the net.
+    from: Option<String>,
     radius: Option<f64>,
     diameter: Option<f64>,
     drill: Option<f64>,
     width: Option<f64>,
     #[serde(default)]
     via_in_pad: bool,
+}
+
+impl StitchArgs {
+    fn to(&self) -> anyhow::Result<StitchTo> {
+        let near = self.near.as_ref().map(point_from_json).transpose()?;
+        match (&self.from, &self.net, near) {
+            (Some(pad), None, near) => {
+                let (part, pad) = pad_named(pad)?;
+                Ok(StitchTo::Pad { part, pad, near })
+            }
+            (None, Some(net), Some(near)) => Ok(StitchTo::Net {
+                net: net.clone(),
+                near,
+            }),
+            (Some(_), Some(_), _) => anyhow::bail!("the net is that of the pad in `from`"),
+            _ => anyhow::bail!("name a `net` and a point `near`, or a pad with `from`"),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -215,16 +235,14 @@ pub fn register(registrar: &mut Registrar) {
     registrar.method("Draft", "stitch", |draft: &mut Draft, args: Map| {
         draft.change("stitch", |draft| {
             let args: StitchArgs = draft.board.read(args.into())?;
-            let usual = StitchOptions::near(point_from_json(&args.near)?);
             let options = StitchOptions {
-                radius: args.radius.unwrap_or(usual.radius),
+                radius: args.radius.unwrap_or(StitchOptions::default().radius),
                 diameter: args.diameter,
                 drill: args.drill,
                 width: args.width,
                 via_in_pad: args.via_in_pad,
-                ..usual
             };
-            Ok(draft.model.stitch(&args.net, &options)?)
+            Ok(draft.model.stitch(&args.to()?, &options)?)
         })
     });
     registrar.method(

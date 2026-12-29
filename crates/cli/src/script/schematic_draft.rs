@@ -42,6 +42,31 @@ pub fn register(registrar: &mut Registrar) {
             },
         );
     }
+    registrar.method(
+        TYPE,
+        "refresh_symbol",
+        |draft: &mut SchematicDraft, name: &str| draft.refresh_symbol(name, Map::new()),
+    );
+    registrar.method(
+        TYPE,
+        "refresh_symbol",
+        |draft: &mut SchematicDraft, name: &str, args: Map| draft.refresh_symbol(name, args),
+    );
+    for kind in ["clear", "sweep"] {
+        registrar.method(
+            TYPE,
+            kind,
+            move |draft: &mut SchematicDraft, sheet: &str| {
+                draft.step(kind, &[("sheet", sheet.into())], Map::new())
+            },
+        );
+    }
+    registrar.method(TYPE, "sweep", |draft: &mut SchematicDraft| {
+        draft.step("sweep", &[], Map::new())
+    });
+    registrar.method(TYPE, "clear", |draft: &mut SchematicDraft, args: Map| {
+        draft.step("clear", &[], args)
+    });
     // Those that need nothing else.
     for (kind, key) in [("sheet", "name"), ("group", "name"), ("delete", "ref")] {
         registrar.method(TYPE, kind, move |draft: &mut SchematicDraft, name: &str| {
@@ -189,6 +214,12 @@ impl SchematicDraft {
         };
         let answer = add().map_err(|err| wrong(kind, format!("{err:#}")))?;
         dynamic(&format!("SchematicDraft.{kind}"), answer)
+    }
+
+    /// A `set` with nothing else in it.
+    fn refresh_symbol(&mut self, name: &str, args: Map) -> Fallible<Dynamic> {
+        let named = [("ref", name.into()), ("refresh", true.into())];
+        self.step("set", &named, args)
     }
 
     /// What it is as data: its steps.

@@ -354,7 +354,7 @@ Let KiCad check the draft. It runs the DRC on a temporary copy of the board with
 | `ok` | No new error, no more missing connections than before, `keepsRules`, and nothing in `netChanged` and `stuck` |
 | `keepsRules` | The `ok` of `summary()`. KiCad can say nothing about a track laid across another net: loading the board gives the track that net |
 | `netChanged` | New tracks and vias that KiCad has on another net than the draft: `change`, `kind`, `at`, `net`, and `became`. They touch copper of that other net |
-| `stuck` | Moved parts that `apply` will refuse, because KiCad's API cannot move them: `change`, `ref`, and `why` |
+| `stuck` | Moved parts that `apply` will refuse on a board that is open in KiCad, because its API cannot move them: `change`, `ref`, and `why` |
 | `errors` | The number of new findings that are errors |
 | `pours` | The pours as KiCad filled them, with the keys of [`refill()`](#refill) |
 | `appeared`, `gone` | Findings that only one of the two has: `rule`, `severity`, `message`, and the objects, with `change`, the number of the change |
@@ -368,7 +368,7 @@ The board with the draft on it as a [`Board`](Board.md), to ask it anything a `B
 
 ### .apply(args)
 
-Move the draft into the board that is open in KiCad, let KiCad confirm it, and save the board. This is the last step of a change. KiCad gets everything as one undo step, fills the zones, and its DRC is compared with the one before. When it is no worse, KiCad saves the board.
+Move the draft into the board, let KiCad confirm it, and save the board. This is the last step of a change. When no KiCad has the board open, the change goes into its file, with the same checks: see [A board that is not open](../kicad.md#a-board-that-is-not-open). Otherwise KiCad gets everything as one undo step, fills the zones, and its DRC is compared with the one before. When it is no worse, KiCad saves the board.
 
 ```rhai
 let d = board().draft();
@@ -382,10 +382,10 @@ All keys of the argument can be left out:
 | Key | Meaning |
 |---|---|
 | `name` | The name of the undo step in KiCad. Without it, it is made from the changes, for example `SIG: 3 tracks, 1 via, 2 removed` |
-| `on_errors` | What happens when KiCad's DRC gets worse: `"take_back"` removes the change again, `"keep"` leaves it in the editor without saving. The default is `kicad.on_errors` in `pcbcraft.yaml`, otherwise `"take_back"` |
+| `on_errors` | What happens when KiCad's DRC gets worse: `"take_back"` removes the change again, `"keep"` leaves it in the editor, or beside the file, without saving. The default is `kicad.on_errors` in `pcbcraft.yaml`, otherwise `"take_back"` |
 | `force` | Send a draft that breaks rules and let KiCad's DRC decide |
 | `dry_run` | Check everything up to KiCad's nets, and change nothing |
 
-It returns `ok`, `applied`, `confirmed`, `saved`, `takenBack`, `kept`, `problem`, `items`, `violations`, `opens`, and `drc`, which has `errors`, `appeared`, `gone`, `unrouted`, `netChanged`, and `total`. [Moving a draft into KiCad](../kicad.md#moving-a-draft-into-kicad) says what each one means. The board has to be open in KiCad without unsaved edits, and KiCad's API has to be on: see [KiCad](../kicad.md). When the board is not ready, `apply` throws an error and nothing has changed.
+It returns `ok`, `applied`, `confirmed`, `saved`, `takenBack`, `kept`, `savesTo` (`"KiCad"` or `"file"`), `problem`, `items`, `violations`, `opens`, and `drc`, which has `errors`, `appeared`, `gone`, `unrouted`, `netChanged`, and `total`. [Moving a draft into KiCad](../kicad.md#moving-a-draft-into-kicad) says what each one means. A board that is open in KiCad may not have unsaved edits there, and KiCad's API has to be on: see [KiCad](../kicad.md). When the board is not ready, `apply` throws an error and nothing has changed.
 
 `apply` runs the same DRC as `verify`, on the board as KiCad has it. Run `verify` first when the answer decides whether to apply at all, or when the user should see a checked proposal. In one script the DRC of the board without the draft then runs only once.

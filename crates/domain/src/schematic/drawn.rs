@@ -73,7 +73,7 @@ pub fn drawn(sheet: &Sheet, path: &str) -> Vec<Drawn> {
         let look = match &note.kind {
             NoteKind::Text { text, .. } => Look::Text(text.clone()),
             NoteKind::Frame => Look::Frame,
-            NoteKind::Shape => Look::Outline,
+            NoteKind::Shape | NoteKind::RuleArea => Look::Outline,
             NoteKind::Picture => Look::Body,
         };
         found.push(Drawn {
@@ -164,6 +164,7 @@ impl Sheet {
                 }
                 NoteKind::Frame => "a frame".to_string(),
                 NoteKind::Shape => "a drawing".to_string(),
+                NoteKind::RuleArea => "a rule area".to_string(),
                 NoteKind::Picture => "a picture or table".to_string(),
             },
         }

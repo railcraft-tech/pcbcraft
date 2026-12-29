@@ -24,6 +24,7 @@ pub(crate) fn lib_symbol(expr: &SExpr, id: &str) -> LibSymbol {
         joins_same_numbers: flag(expr, "duplicate_pin_numbers_are_jumpers") == Some(true),
         is_not_in_bom: flag(expr, "in_bom") == Some(false),
         is_not_on_board: flag(expr, "on_board") == Some(false),
+        is_not_in_pos: flag(expr, "in_pos_files") == Some(false),
         jumpers: child(expr, "jumper_pin_groups").map_or(Vec::new(), |groups| {
             let groups = children(groups).iter().skip(1);
             groups
@@ -98,33 +99,23 @@ fn pin(expr: &SExpr, portion: Portion) -> Option<LibPin> {
         portion,
         name_size: size(named("name")),
         number_size: size(named("number")),
+        others: others(expr),
+        usual: None,
     })
 }
 
-/// The other uses that a pin of a definition can be set to: its number, the
-/// name of the use, and what the pin is then.
-pub(super) fn alternates(expr: &SExpr) -> Vec<(String, String, PinKind)> {
-    let mut found = Vec::new();
-    for unit in children(expr)
-        .iter()
-        .filter(|item| head(item) == Some("symbol"))
-    {
-        for pin in children(unit)
-            .iter()
-            .filter(|item| head(item) == Some("pin"))
-        {
-            let number = child_atom(pin, "number").unwrap_or_default();
-            for item in children(pin) {
-                if head(item) == Some("alternate") {
-                    if let (Some(name), Some(kind)) = (atom_at(item, 1), atom_at(item, 2)) {
-                        let kind = PinKind::parse(kind).unwrap_or(PinKind::Unspecified);
-                        found.push((number.to_string(), name.to_string(), kind));
-                    }
-                }
-            }
-        }
-    }
-    found
+/// The other uses that a pin can be set to: their names, and what it is then.
+fn others(pin: &SExpr) -> Vec<(String, PinKind)> {
+    let items = children(pin).iter();
+    let items = items.filter(|item| head(item) == Some("alternate"));
+    let others = items.filter_map(|item| {
+        let kind = PinKind::parse(atom_at(item, 2)?);
+        Some((
+            atom_at(item, 1)?.to_string(),
+            kind.unwrap_or(PinKind::Unspecified),
+        ))
+    });
+    others.collect()
 }
 
 /// `(property "Name" "Value" …)`. Libraries have y up, sheets have it down.

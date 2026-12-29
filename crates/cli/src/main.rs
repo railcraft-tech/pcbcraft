@@ -70,7 +70,7 @@ enum Command {
         #[command(subcommand)]
         kind: commands::geometry::GeometryKind,
     },
-    /// The board that is open in a running KiCad.
+    /// Changes of the board and the schematic, in a running KiCad or in the files.
     Kicad {
         #[command(subcommand)]
         kind: KicadKind,
@@ -118,6 +118,9 @@ enum KicadKind {
     Apply(commands::kicad::ApplyArgs),
     /// Let KiCad check a finished draft of the schematic, and save its sheets.
     SchematicApply(commands::kicad::SchematicApplyArgs),
+    /// Bring the board in line with the schematic: new parts, other footprints,
+    /// values, and nets. Says what would change, and does it with --apply.
+    UpdatePcb(commands::kicad::UpdatePcbArgs),
     /// Save or take back a change that waits for a decision.
     Resolve(commands::kicad::ResolveArgs),
 }
@@ -406,6 +409,7 @@ fn run() -> Result<()> {
             KicadKind::Status(args) => emit(commands::kicad::status(&cwd, &args)),
             KicadKind::Apply(args) => emit(commands::kicad::apply(&cwd, &args)),
             KicadKind::SchematicApply(args) => emit(commands::kicad::schematic_apply(&cwd, &args)),
+            KicadKind::UpdatePcb(args) => emit(commands::kicad::update_pcb(&cwd, &args)),
             KicadKind::Resolve(args) => emit(commands::kicad::resolve(&cwd, &args)),
         },
         Command::Script { kind } => match kind {

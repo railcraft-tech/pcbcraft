@@ -10,6 +10,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::drawn::{drawn, Drawn, Look, Owner};
+use super::font::shown;
 use super::nets::{clusters, Item};
 use super::place::{Area, Spot, Way, GRID};
 use super::rules::{Tie, WIDE_GAP};
@@ -30,6 +31,13 @@ pub struct Wish {
     /// Pins that power comes in at, each with the symbol that says so. It has its
     /// pin at zero.
     pub sources: Vec<(Item, Box<Symbol>)>,
+    /// Pins of sheets that need a line or a sign, also when the net is joined
+    /// without them. KiCad wants something at each of them.
+    pub loose: Vec<Item>,
+    /// Ends that no line joins to the others. Each gets a sign.
+    pub apart: Vec<Item>,
+    /// Ends that a line joins to the others wherever there is a way.
+    pub lined: Vec<Item>,
 }
 
 /// Ends of a net that are connected already, by lines or by names.
@@ -52,6 +60,16 @@ pub enum Sign {
     Supply(Box<Symbol>),
 }
 
+impl Sign {
+    fn kind(&self) -> signs::Kind<'_> {
+        match self {
+            Self::Local | Self::Sheet(_) => signs::Kind::Local,
+            Self::Global(shape) => signs::Kind::Global(*shape),
+            Self::Supply(symbol) => signs::Kind::Supply(symbol),
+        }
+    }
+}
+
 /// How a net was drawn.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Outcome {
@@ -63,6 +81,8 @@ pub struct Outcome {
     pub reason: Option<Reason>,
     /// Ends that no line and no label could be drawn at.
     pub missed: Vec<Item>,
+    /// What is in the way there, by its name.
+    pub near: Vec<String>,
     /// There is no room for the label that leads to the sheet above.
     pub is_cut_off: bool,
     /// Pins without room for the symbol of a source.
@@ -88,6 +108,11 @@ const LONGEST: Most = Most {
 const LONGEST_SUPPLY: Most = Most {
     steps: 12,
     bends: 2,
+};
+/// One that somebody asked for.
+const LONGEST_WANTED: Most = Most {
+    steps: 160,
+    bends: 4,
 };
 /// How far a label or a supply symbol may be from what it names.
 const LONGEST_STUB: Most = Most {
@@ -127,6 +152,7 @@ pub fn draw(mut canvas: Canvas, wishes: &[Wish]) -> (Sheet, Vec<Outcome>) {
         things: drawn(&canvas.sheet, &canvas.path),
         sheet: canvas.sheet,
         limits: canvas.limits,
+        path: &canvas.path,
         prefix: &canvas.prefix,
         wishes,
         pieces,
@@ -156,7 +182,8 @@ pub fn draw(mut canvas: Canvas, wishes: &[Wish]) -> (Sheet, Vec<Outcome>) {
         order.retain(|wish| *wish != troubled);
         order.insert(0, troubled);
     }
-    let best = best.unwrap_or(start);
+    let mut best = best.unwrap_or(start);
+    best.explain();
     (best.sheet, best.outcomes)
 }
 
@@ -348,6 +375,7 @@ struct Work<'a> {
     /// What is on the sheet.
     things: Vec<Drawn>,
     limits: Option<Area>,
+    path: &'a str,
     prefix: &'a str,
     wishes: &'a [Wish],
     /// The pieces of each net.
@@ -396,15 +424,44 @@ impl Work<'_> {
 
     /// Joins the pieces of a net with lines, the nearest first.
     fn join(&mut self, wish: usize) {
-        let most = match self.wishes[wish].sign {
+        let Wish { sign, lined, .. } = &self.wishes[wish];
+        let most = match sign {
             Sign::Supply(_) => LONGEST_SUPPLY,
             _ => LONGEST,
         };
+        self.join_within(wish, most, false);
+        if !lined.is_empty() {
+            self.join_within(wish, LONGEST_WANTED, true);
+        }
+        let of_wish = |piece: &&Piece| !self.is_one_of(piece, &self.wishes[wish].apart);
+        if self.pieces[wish].iter().filter(of_wish).count() > 1 {
+            // Would a line be simple if nothing was in its way?
+            let pieces = 0..self.pieces[wish].len();
+            let mut free = pieces.filter_map(|from| self.line_from(wish, from, most, false, false));
+            let is_blocked = free.next().is_some();
+            if is_blocked {
+                self.pay(wish, BLOCKED);
+            }
+            self.outcomes[wish].reason = Some(if is_blocked {
+                Reason::Blocked
+            } else {
+                Reason::Far
+            });
+        }
+    }
+
+    fn is_one_of(&self, piece: &Piece, ends: &[Item]) -> bool {
+        piece.ends.iter().any(|end| ends.contains(end))
+    }
+
+    /// Draws lines that are not longer than `most`. With `is_wanted` only those to
+    /// ends that somebody wants lines at.
+    fn join_within(&mut self, wish: usize, most: Most, is_wanted: bool) {
         loop {
             let pieces = self.pieces[wish].len();
             let mut best: Option<(ground::Path, usize, usize)> = None;
             for from in 0..pieces {
-                let found = self.line_from(wish, from, most, true);
+                let found = self.line_from(wish, from, most, true, is_wanted);
                 if let Some((path, to)) = found {
                     if best.as_ref().is_none_or(|(best, ..)| path.cost < best.cost) {
                         best = Some((path, from, to));
@@ -432,20 +489,6 @@ impl Work<'_> {
             piece.is_named |= other.is_named;
             self.add_path(wish, index, &path.spots);
         }
-        if self.pieces[wish].len() > 1 {
-            // Would a line be simple if nothing was in its way?
-            let pieces = 0..self.pieces[wish].len();
-            let mut free = pieces.filter_map(|from| self.line_from(wish, from, most, false));
-            let is_blocked = free.next().is_some();
-            if is_blocked {
-                self.pay(wish, BLOCKED);
-            }
-            self.outcomes[wish].reason = Some(if is_blocked {
-                Reason::Blocked
-            } else {
-                Reason::Far
-            });
-        }
     }
 
     /// The simplest line from a piece to one that comes after it in the list.
@@ -455,15 +498,22 @@ impl Work<'_> {
         from: usize,
         most: Most,
         is_careful: bool,
+        is_wanted: bool,
     ) -> Option<(ground::Path, usize)> {
         let pieces = &self.pieces[wish];
         let source = &pieces[from];
+        let Wish { apart, lined, .. } = &self.wishes[wish];
+        if self.is_one_of(source, apart) {
+            return None;
+        }
         let own_area = source.area()?;
         let longest = i64::from(most.steps) * GRID;
         let is_near = |piece: &Piece| {
             let area = piece.area();
             area.is_some_and(|area| area.gap(own_area) <= longest)
                 && piece.groups.is_disjoint(&source.groups)
+                && !self.is_one_of(piece, apart)
+                && (!is_wanted || [piece, source].iter().any(|own| self.is_one_of(own, lined)))
         };
         let mut targets: HashMap<Spot, (usize, Arms)> = HashMap::new();
         let others = pieces.iter().enumerate().skip(from + 1);
@@ -481,8 +531,8 @@ impl Work<'_> {
         let reached: BTreeSet<usize> = targets.values().map(|(index, _)| *index).collect();
         let reached = reached.into_iter().map(|index| &pieces[index]);
         let touched: Vec<&Piece> = reached.chain([source]).collect();
-        let ground = self.ground(wish, &touched, area, is_careful)?;
-        let near = self.near(wish, source, area);
+        let ground = self.ground(wish, &touched, area, is_careful, None)?;
+        let near = self.near(wish, source, area, None);
         let ends = targets.iter().map(|(spot, (_, arms))| (*spot, Some(*arms)));
         let ends: Vec<Option<Arms>> = ground.spread(ends);
         let search = Search {
@@ -514,13 +564,15 @@ impl Work<'_> {
     }
 
     /// Where a line of a net can go that starts and ends at some of its pieces.
-    /// Without care only the parts of the net are in the way.
+    /// Without care only the parts of the net are in the way. `without` is looked at
+    /// as if it was not there.
     fn ground(
         &self,
         wish: usize,
         touched: &[&Piece],
         area: Area,
         is_careful: bool,
+        without: Option<Owner>,
     ) -> Option<Ground> {
         let area = self.limits.map_or(area, |limits| area.shared(limits));
         if area.width() < 0 || area.height() < 0 {
@@ -533,6 +585,9 @@ impl Work<'_> {
         let of_net: BTreeSet<Owner> = self.pieces[wish].iter().flat_map(owners).collect();
         let touched: BTreeSet<Owner> = touched.iter().flat_map(|piece| owners(piece)).collect();
         for thing in &self.things {
+            if without == Some(thing.owner) {
+                continue;
+            }
             if !is_careful && !of_net.contains(&thing.owner) {
                 continue;
             }
@@ -631,7 +686,7 @@ impl Work<'_> {
             // The label for the sheet above goes where it fits best.
             let kind = signs::Kind::Sheet(shape);
             let posts = (0..self.pieces[wish].len()).filter_map(|piece| {
-                let post = self.post(wish, piece, &kind)?;
+                let post = self.post(wish, piece, &kind, None)?;
                 Some((post.cost, piece, post))
             });
             let best = posts.min_by_key(|(cost, piece, _)| (*cost, *piece));
@@ -645,12 +700,8 @@ impl Work<'_> {
             }
         }
         for piece in open {
-            let kind = match &self.wishes[wish].sign {
-                Sign::Local | Sign::Sheet(_) => signs::Kind::Local,
-                Sign::Global(shape) => signs::Kind::Global(*shape),
-                Sign::Supply(symbol) => signs::Kind::Supply(symbol),
-            };
-            match self.post(wish, piece, &kind) {
+            let kind = self.wishes[wish].sign.kind();
+            match self.post(wish, piece, &kind, None) {
                 Some(post) => {
                     self.outcomes[wish].signs += 1;
                     self.add_post(wish, piece, post);
@@ -666,7 +717,7 @@ impl Work<'_> {
             let mut pieces = self.pieces[wish].iter();
             let piece = pieces.position(|piece| piece.ends.contains(end));
             let kind = signs::Kind::Supply(symbol);
-            let post = piece.and_then(|piece| Some((piece, self.post(wish, piece, &kind)?)));
+            let post = piece.and_then(|piece| Some((piece, self.post(wish, piece, &kind, None)?)));
             match post {
                 Some((piece, post)) => self.add_post(wish, piece, post),
                 None => {
@@ -681,6 +732,77 @@ impl Work<'_> {
         let ends = self.pieces[wish].get(piece).map(|piece| piece.ends.clone());
         self.outcomes[wish].missed.extend(ends.unwrap_or_default());
         self.pay(wish, MISSED);
+    }
+
+    /// Says for the ends without room what is in the way: each thing without which
+    /// there would be room, or otherwise what is nearest.
+    fn explain(&mut self) {
+        const MOST_NAMED: usize = 3;
+        const FAR: i64 = 16 * GRID;
+        for wish in 0..self.wishes.len() {
+            let pieces = self.pieces[wish].iter().enumerate();
+            let missed = &self.outcomes[wish].missed;
+            let missed = pieces.filter(|(_, piece)| self.is_one_of(piece, missed));
+            let mut near: Vec<Owner> = Vec::new();
+            for (index, piece) in missed {
+                let Some(area) = piece.area() else { continue };
+                let things = self.things.iter().filter_map(|thing| {
+                    let gap = thing.area()?.gap(area);
+                    let is_own_line = matches!(thing.owner, Owner::Wire(_))
+                        && piece.owners.contains(&thing.owner);
+                    (gap <= FAR && !is_own_line).then_some((gap, thing.owner))
+                });
+                let mut things: Vec<(i64, Owner)> = things.collect();
+                things.sort();
+                let kind = self.wishes[wish].sign.kind();
+                let frees = |owner: &Owner| self.post(wish, index, &kind, Some(*owner)).is_some();
+                let owners = || things.iter().map(|(_, owner)| *owner);
+                let alone: Vec<Owner> = owners().filter(frees).collect();
+                if alone.is_empty() {
+                    let others = owners().filter(|owner| !piece.owners.contains(owner));
+                    near.extend(others.take(MOST_NAMED));
+                } else {
+                    near.extend(alone);
+                }
+            }
+            let mut names: Vec<String> = Vec::new();
+            for owner in near {
+                let name = match owner {
+                    Owner::Wire(index) => self.name_of_line(index),
+                    _ => self.sheet.name_of(owner, self.path),
+                };
+                if !names.contains(&name) && names.len() < MOST_NAMED {
+                    names.push(name);
+                }
+            }
+            self.outcomes[wish].near = names;
+        }
+    }
+
+    /// A line by a label or a pin on it.
+    fn name_of_line(&self, wire: usize) -> String {
+        let clusters = clusters(&self.sheet, self.path);
+        let own = clusters.iter().find(|own| own.contains(&Item::Wire(wire)));
+        let items = || own.into_iter().flatten();
+        let label = items().find_map(|item| match item {
+            Item::Label(index) => Some(format!(
+                "the line {}",
+                shown(&self.sheet.labels[*index].text)
+            )),
+            _ => None,
+        });
+        let pin = || {
+            items().find_map(|item| {
+                let Item::Pin(index, pin) = item else {
+                    return None;
+                };
+                let symbol = &self.sheet.symbols[*index];
+                let number = &symbol.lib.pins[*pin].number;
+                let is_part = symbol.lib.power.is_none();
+                is_part.then(|| format!("the line at {}.{number}", symbol.reference(self.path)))
+            })
+        };
+        label.or_else(pin).unwrap_or_else(|| "a line".to_string())
     }
 
     /// The pieces that need the name of the net. Of pieces that are connected
@@ -711,7 +833,15 @@ impl Work<'_> {
         }
         parts.retain(|(_, is_named, _)| !is_named);
         let mut open: Vec<usize> = parts.into_iter().map(|(.., first)| first).collect();
+        let pieces = self.pieces[wish].iter().enumerate();
+        let bare = pieces.filter(|(_, piece)| {
+            let mut ends = piece.ends.iter();
+            let is_loose = ends.any(|end| self.wishes[wish].loose.contains(end));
+            is_loose && piece.way_out().is_some()
+        });
+        open.extend(bare.map(|(index, _)| index));
         open.sort_unstable();
+        open.dedup();
         open
     }
 

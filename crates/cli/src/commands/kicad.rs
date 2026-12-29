@@ -1,5 +1,6 @@
-//! `pcbcraft kicad` subcommands: finished drafts go into the board that is open
-//! in a running KiCad, and into the sheets of the schematic.
+//! `pcbcraft kicad` subcommands: finished drafts go into the board, in the
+//! running KiCad that has it open or in its file, and into the sheets of the
+//! schematic.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -8,10 +9,12 @@ use std::sync::Arc;
 use anyhow::{ensure, Context, Result};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::Args;
+use pcbcraft_application::board_update;
 use pcbcraft_application::geometry::Draft;
 use pcbcraft_application::live::{self, Decision, Desk, OnErrors, Proposal};
 use pcbcraft_application::ports::SchematicEditor;
 use pcbcraft_application::schematic;
+use pcbcraft_domain::board_update::Wishes;
 use pcbcraft_domain::validate::Violation;
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::{KiCad, KiCadCli};
@@ -138,6 +141,37 @@ pub struct ResolveArgs {
     input: Option<PathBuf>,
 }
 
+#[derive(Args, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdatePcbArgs {
+    /// Write the board. Without it, only say what would change.
+    #[arg(long)]
+    #[serde(default)]
+    apply: bool,
+    /// Take a part of the board with the same reference for the one of the
+    /// schematic, when no part has its symbol. For a part that was deleted in
+    /// the schematic and drawn again.
+    #[arg(long)]
+    #[serde(default)]
+    by_reference: bool,
+    /// Delete the parts that the schematic does not have. Locked ones stay, and
+    /// those that are marked as not in the schematic.
+    #[arg(long)]
+    #[serde(default)]
+    delete_extra: bool,
+    /// Parts that get their footprint from the library anew, by reference.
+    #[arg(long, value_delimiter = ',', value_name = "REF")]
+    #[serde(default)]
+    refresh: Vec<String>,
+    /// The .kicad_pcb file, when it is not next to the project file.
+    #[arg(long)]
+    #[serde(default)]
+    board: Option<PathBuf>,
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    #[serde(default)]
+    input: Option<PathBuf>,
+}
+
 /// What a change was made to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -178,7 +212,8 @@ pub fn status(cwd: &Path, args: &StatusArgs) -> Outcome {
     })())
 }
 
-/// `kicad apply`: a list of changes, checked as a draft and moved into KiCad.
+/// `kicad apply`: a list of changes, checked as a draft and moved into KiCad or
+/// into the file.
 pub fn apply(cwd: &Path, args: &ApplyArgs) -> Outcome {
     Outcome::from_result((|| {
         let loaded = Loaded::open(cwd, args.input.as_deref(), args.board.as_deref())?;
@@ -208,6 +243,34 @@ pub fn schematic_apply(cwd: &Path, args: &SchematicApplyArgs) -> Outcome {
         };
         let main = &opened.main;
         Outcome::json(apply_schematic_draft(cwd, main, &mut draft, &options)?)
+    })())
+}
+
+/// `kicad update-pcb`: the board follows the schematic, in its file.
+pub fn update_pcb(cwd: &Path, args: &UpdatePcbArgs) -> Outcome {
+    Outcome::from_result((|| {
+        let project = resolve_in(cwd, args.input.as_deref(), None, args.board.as_deref())?;
+        let schematic = project.schematic.context("the project has no schematic")?;
+        require_file(&schematic, "schematic")?;
+        let board = project.board.context("the project has no board")?;
+        let (schematic, board) = (resolved(&schematic)?, existing_board(&board)?);
+        let kicad = KiCad::from_env();
+        let desk = board_update::Desk {
+            schematic: &schematic,
+            board: &board,
+            files: &kicad,
+            saved: &kicad,
+            waiting: &kicad,
+        };
+        let request = board_update::Request {
+            wishes: Wishes {
+                by_reference: args.by_reference,
+                delete_extra: args.delete_extra,
+                refresh: args.refresh.iter().cloned().collect(),
+            },
+            apply: args.apply,
+        };
+        Outcome::json(board_update::update(&desk, &request)?)
     })())
 }
 
@@ -313,8 +376,9 @@ pub(crate) fn apply_draft(
     at_desk(&board, |desk| live::apply(desk, &proposal))
 }
 
-/// Do something with the board in the KiCad that has it open. Its own
-/// `kicad-cli` runs the DRC, so that versions do not mix.
+/// Do something with the board in the KiCad that has it open, or with its file
+/// when none has. The `kicad-cli` of that KiCad runs the DRC, so that versions
+/// do not mix.
 fn at_desk<T>(board: &Path, work: impl FnOnce(&mut Desk) -> Result<T>) -> Result<T> {
     let kicad = KiCad::from_env();
     let mut open = live::open(&KicadApi::from_env(), &kicad, board)?;

@@ -105,7 +105,7 @@ Coordinates are millimetres in the board file. Y grows downward, as in pcbnew. p
 
 ## Changing the board or the schematic
 
-Tracks and vias go onto the board through a draft in a script, and from there into the running KiCad: `d.apply()`, or `pcbcraft kicad apply` (MCP `kicad_apply`) with the list that `d.items()` returned. Plan and check with the geometry commands first, because they answer in milliseconds and name what is in the way. KiCad comes last, as the final check. See the pcbcraft-kicad skill before you change anything in KiCad. `pcbcraft kicad status` (MCP `kicad_status`) says whether KiCad is ready for it.
+Tracks and vias go onto the board through a draft in a script, and from there into the running KiCad, or into the file when no KiCad has the board open: `d.apply()`, or `pcbcraft kicad apply` (MCP `kicad_apply`) with the list that `d.items()` returned. Plan and check with the geometry commands first, because they answer in milliseconds and name what is in the way. KiCad comes last, as the final check. See the pcbcraft-kicad skill before you change anything in KiCad. `pcbcraft kicad status` (MCP `kicad_status`) says whether KiCad is ready for it.
 
 Parts, connections, groups, and sub-sheets go into the schematic in the same way, with `schematic().draft()` in a script, and pcbcraft draws them. See the [pcbcraft-schematic](../pcbcraft-schematic/SKILL.md) skill before you draw or change a schematic.
 

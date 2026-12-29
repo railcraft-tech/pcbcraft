@@ -1,8 +1,9 @@
-//! Whether a board is open in KiCad and ready for changes.
+//! Where changes of a board go, into KiCad or into its file, and whether it is
+//! ready for them.
 
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
 use super::{listed, EDITS};
@@ -12,20 +13,30 @@ use crate::ports::{
 
 const SWITCH_ON: &str = "Turn on Preferences > Plugins > Enable KiCad API, and restart KiCad.";
 
-/// The board in the KiCad that has it open. An error says what to do first.
+/// Who has a board.
+enum Holder {
+    Kicad,
+    /// Nobody has it open, so that its file can be changed.
+    File,
+    /// KiCad has it and cannot be asked, with what to do about it.
+    Unreachable(String),
+}
+
+/// The board in the KiCad that has it open, or its file when none has. An error
+/// says what to do first.
 pub fn open(
     editor: &dyn BoardEditor,
     files: &dyn SavedBoard,
     board: &Path,
 ) -> Result<Box<dyn OpenBoard>> {
-    match closed_problem(&editor.running(), files, board) {
-        Some(problem) => bail!(problem),
-        None => editor.open(board),
+    match holder(&editor.running(), files, board) {
+        Holder::Kicad => editor.open(board),
+        Holder::File => files.open(board),
+        Holder::Unreachable(problem) => bail!(problem),
     }
 }
 
-/// Whether changes can go into `board` in KiCad now, and if not, what to do
-/// about it. `board` has its links resolved. A project can be without one, and
+/// Whether changes can go into `board` now, and if not, what to do about it. `board` has its links resolved. A project can be without one, and
 /// then there is nothing to say about it.
 pub fn status(
     editor: &dyn BoardEditor,
@@ -39,22 +50,28 @@ pub fn status(
             "ok": null,
             "board": null,
             "open": null,
+            "savesTo": null,
             "unsaved": null,
             "differences": [],
             "problem": null,
             "running": running_json(&running),
         });
     };
-    let closed = closed_problem(&running, files, board);
-    let open = closed.is_none();
-    let state = closed.map_or_else(
-        || {
-            let text = editor.open(board).and_then(|mut open| open.text());
-            text.and_then(|text| files.compare(board, &text))
-                .map_err(|err| format!("{err:#}"))
-        },
-        Err,
-    );
+    let holder = holder(&running, files, board);
+    let (open, saves_to) = match &holder {
+        Holder::Kicad => (true, Some("KiCad")),
+        Holder::File => (false, Some("file")),
+        Holder::Unreachable(_) => (false, None),
+    };
+    let found = match holder {
+        Holder::Kicad => editor.open(board),
+        Holder::File => files.open(board),
+        Holder::Unreachable(problem) => Err(anyhow!(problem)),
+    };
+    let text = found.and_then(|mut found| found.text());
+    let state = text
+        .and_then(|text| files.compare(board, &text))
+        .map_err(|err| format!("{err:#}"));
     let (unsaved, problem) = match &state {
         Ok(state) => (
             match state {
@@ -74,6 +91,7 @@ pub fn status(
         "ok": problem.is_none(),
         "board": board.display().to_string(),
         "open": open,
+        "savesTo": saves_to,
         "unsaved": unsaved,
         "differences": differences,
         "problem": problem,
@@ -94,31 +112,33 @@ fn running_json(running: &[FoundKicad]) -> Vec<Value> {
     running.collect()
 }
 
-/// Why no KiCad has the board open, when none has.
-fn closed_problem(running: &[FoundKicad], files: &dyn SavedBoard, board: &Path) -> Option<String> {
+/// KiCad makes a lock file for every board that it opens, so without one nobody
+/// has it, whatever else is running.
+fn holder(running: &[FoundKicad], files: &dyn SavedBoard, board: &Path) -> Holder {
     let held = running
         .iter()
         .flat_map(|kicad| &kicad.documents)
         .any(|open| open.kind == DocumentKind::Board && open.path == board);
     if held {
-        return None;
+        return Holder::Kicad;
+    }
+    if !files.locked(board) {
+        return Holder::File;
     }
     let shown = board.display();
-    Some(
-        if let Some(problem) = running.iter().find_map(|one| one.problem.as_ref()) {
-            format!("A KiCad is running, and it is not known what it has open: {problem}.")
-        } else if files.locked(board) {
-            format!(
-                "A lock file ~*.lck beside {shown} says that KiCad has it open, but no API \
-                 answers. {SWITCH_ON} If KiCad is not running, a crash left the lock file: open \
-                 the board in KiCad again."
-            )
-        } else if running.is_empty() {
-            format!("No KiCad with its API on is running. Open {shown} in KiCad. {SWITCH_ON}")
-        } else {
-            format!("KiCad is running without this board. Open {shown} in it.")
-        },
-    )
+    let silent = running.iter().find_map(|one| one.problem.as_ref());
+    Holder::Unreachable(match silent {
+        Some(problem) => format!(
+            "A lock file ~*.lck beside {shown} says that KiCad has it open, and the KiCad that is \
+             running does not say what it has: {problem}."
+        ),
+        None => format!(
+            "A lock file ~*.lck beside {shown} says that KiCad has it open, but no API answers. \
+             {SWITCH_ON} Or close the board there, and the change goes into the file. If KiCad is \
+             not running, a crash left the lock file: open the board in KiCad again, or delete \
+             the lock file."
+        ),
+    })
 }
 
 /// Why an open board that differs from its file takes no change.
@@ -131,8 +151,8 @@ pub(super) fn difference_problem(
         SavedState::Same => None,
         SavedState::Unsaved(edits) => Some(match waiting.load(board) {
             Ok(Some(change)) => format!(
-                "The change '{}' is in KiCad and not saved. End it with kicad_resolve, which \
-                 saves it or takes it back.",
+                "The change '{}' waits and is not saved. End it with kicad_resolve, which saves it \
+                 or takes it back.",
                 change.name
             ),
             _ => format!(

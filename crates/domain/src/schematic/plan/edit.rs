@@ -6,7 +6,7 @@ use super::super::drawn::{drawn, Owner};
 use super::super::font::{Align, Style};
 use super::super::place::{units, Turn};
 use super::super::rules::{clash, Tie, TEXT_GAP};
-use super::super::{paper_names, paper_size, Area, LibSymbol, Note, Page, Placed, Use};
+use super::super::{paper_names, paper_size, Area, LibSymbol, Note, Page, Stamp, Use};
 use super::*;
 
 /// A symbol that is going to be placed.
@@ -20,7 +20,29 @@ pub struct NewSymbol {
     pub unit: u32,
     /// Value, footprint, and the rest, by their names.
     pub fields: Vec<(String, String)>,
-    pub dnp: bool,
+    pub marks: Marks,
+}
+
+/// What becomes of a part when the board is made. What is left out stays as it
+/// is, and for a new part as the library has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Marks {
+    /// Do not fit it.
+    pub dnp: Option<bool>,
+    pub in_bom: Option<bool>,
+    pub in_pos: Option<bool>,
+}
+
+impl Marks {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn put_on(self, symbol: &mut Symbol) {
+        symbol.dnp = self.dnp.unwrap_or(symbol.dnp);
+        symbol.in_bom = self.in_bom.unwrap_or(symbol.in_bom);
+        symbol.in_pos = self.in_pos.unwrap_or(symbol.in_pos);
+    }
 }
 
 /// Where a part goes. What is left out stays as it is.
@@ -124,6 +146,7 @@ impl Plan {
             at,
             content: Sheet::default(),
             framed: None,
+            is_cleared: false,
         });
         Ok(self.groups.len() - 1)
     }
@@ -147,6 +170,12 @@ impl Plan {
         self.schematic.sheets[sheet].title = title.to_string();
     }
 
+    /// Changes what the title block of a sheet says beside the title.
+    pub fn set_stamp(&mut self, page: usize, change: impl FnOnce(&mut Stamp)) {
+        let sheet = self.schematic.pages[page].sheet;
+        change(&mut self.schematic.sheets[sheet].stamp);
+    }
+
     /// Says in one line what a sheet is for, below its box.
     pub fn describe(&mut self, page: usize, text: &str) -> Fallible<()> {
         const LONGEST: usize = 60;
@@ -158,57 +187,6 @@ impl Plan {
         } else {
             let (_, place, index) = self.box_of(page)?;
             self.content_mut(place).boxes[index].describe(text);
-        }
-        Ok(())
-    }
-
-    /// Where the box of a sheet is: its id, what it stands on, and its place in the
-    /// list there.
-    fn box_of(&self, page: usize) -> Fallible<(String, Place, usize)> {
-        let Some((above, id)) = self.schematic.pages[page].parent.clone() else {
-            refuse!("the main sheet has no box")
-        };
-        let sheet = Place::Sheet(self.schematic.pages[above].sheet);
-        let groups = (0..self.groups.len()).map(Place::Group);
-        let find = |place: Place| {
-            let mut boxes = self.content(place).boxes.iter();
-            Some((place, boxes.position(|own| own.id == id)?))
-        };
-        let Some((place, index)) = groups.chain([sheet]).find_map(find) else {
-            refuse!("the box of {} is gone", self.schematic.pages[page].name)
-        };
-        Ok((id, place, index))
-    }
-
-    /// Puts the corner of the box of a sheet somewhere else. Its connections are
-    /// kept and drawn anew.
-    pub fn move_box(&mut self, page: usize, at: Spot) -> Fallible<()> {
-        if let Some(own) = self.boxes.get_mut(&page) {
-            *own = Some(at);
-            return Ok(());
-        }
-        let (id, from, index) = self.box_of(page)?;
-        let above = self.schematic.pages[page].parent.as_ref();
-        let above = above.map_or(0, |(above, _)| *above);
-        let sheet = Place::Sheet(self.schematic.pages[above].sheet);
-        let path = self.path(self.first_page(self.sheet_of(from))).to_string();
-        let content = self.content_mut(from);
-        let mut own = content.boxes.remove(index);
-        let ports = own.pins.iter();
-        let supplies = ports.flat_map(|port| content.cut(port.at, &path).supplies);
-        let supplies: Vec<Symbol> = supplies.collect();
-        own.shift((at - own.area.min).on_grid());
-        // One in a group stays there, unless it goes into the frame of another.
-        let place = match self.place_at(sheet, at) {
-            Place::Group(group) => Place::Group(group),
-            Place::Sheet(_) => from,
-        };
-        self.content_mut(place).boxes.push(own);
-        for supply in supplies {
-            self.forget(&supply.id);
-        }
-        for net in &mut self.nets {
-            net.is_touched |= net.ends.iter().any(|end| end.owner == id);
         }
         Ok(())
     }
@@ -280,49 +258,80 @@ impl Plan {
         let id = self.new_id("part");
         let mut symbol = Symbol {
             uses,
-            dnp: new.dnp,
             ..Symbol::new(id.clone(), new.lib, new.at, new.turn, new.unit)
         };
+        new.marks.put_on(&mut symbol);
         symbol.set("Reference", &reference);
         for (name, value) in &new.fields {
             symbol.set(name, value);
         }
-        self.check_pins(&symbol, place)?;
-        let crowd = self.crowd(&symbol, place);
+        self.check_pins(&symbol, place, &BTreeSet::new())?;
+        let crowd = self.crowd(&symbol, place, &BTreeSet::new());
         if !crowd.is_empty() && !force {
             return Ok(Err(crowd));
         }
-        for page in self.pages_of(self.sheet_of(place)).collect::<Vec<_>>() {
-            for (pins, name) in inner_nets(&symbol, self.path(page)) {
-                let ends = pins.iter().map(|pin| End::of(page, &id, *pin));
-                let net = self.add_net(PlannedNet {
-                    ends: ends.collect(),
-                    ..PlannedNet::default()
-                });
-                if let Some(name) = name {
-                    self.nets[net].global = Some((escaped(&name), GlobalSign::of(&symbol)));
-                    let mut others = self.nets[..net].iter();
-                    if let Some(known) = others.position(|net| net.is_called(&escaped(&name))) {
-                        let ends: Vec<End> = self.nets[net].ends.iter().cloned().collect();
-                        self.join(&ends, Some(known));
-                    }
-                }
-            }
-        }
+        self.add_pins(&symbol, place);
         self.fresh.insert(id.clone());
         self.content_mut(place).symbols.push(symbol);
         Ok(Ok(id))
     }
 
-    /// A pin that lies on something else would be connected to it.
-    fn check_pins(&self, symbol: &Symbol, place: Place) -> Fallible<()> {
+    /// Gives the pins of a symbol nets, those that have none yet. Pins that the part
+    /// connects itself are on one.
+    pub(super) fn add_pins(&mut self, symbol: &Symbol, place: Place) {
+        for page in self.pages_of(self.sheet_of(place)).collect::<Vec<_>>() {
+            for (pins, name) in inner_nets(symbol, self.path(page)) {
+                let ends = pins.iter().map(|pin| End::of(page, &symbol.id, *pin));
+                let ends: Vec<End> = ends.collect();
+                let new = ends.iter().filter(|end| !self.net_of.contains_key(end));
+                let new: BTreeSet<End> = new.cloned().collect();
+                if new.is_empty() {
+                    continue;
+                }
+                let is_all = new.len() == ends.len();
+                let mut net = self.add_net(PlannedNet {
+                    ends: new,
+                    ..PlannedNet::default()
+                });
+                if !is_all {
+                    net = self.join(&ends, None);
+                }
+                let Some(name) = name.map(|name| escaped(&name)) else {
+                    continue;
+                };
+                if self.nets[net].is_called(&name) {
+                    continue;
+                }
+                let mut others = self.nets.iter();
+                if let Some(known) = others.position(|net| net.is_called(&name)) {
+                    self.join(&ends, Some(known));
+                } else {
+                    let own = &mut self.nets[net];
+                    match own.global {
+                        Some(_) => drop(own.more_names.insert(name)),
+                        None => own.global = Some((name, GlobalSign::of(symbol))),
+                    }
+                }
+            }
+        }
+    }
+
+    /// A pin that lies on something else would be connected to it. `joined` are
+    /// pins that are connected where they are.
+    pub(super) fn check_pins(
+        &self,
+        symbol: &Symbol,
+        place: Place,
+        joined: &BTreeSet<Spot>,
+    ) -> Fallible<()> {
         let path = self.path(self.first_page(self.sheet_of(place)));
         let own = symbol.reference(path);
         // The places in the old groups of a sheet are those of the sheet.
         let groups = self.old_groups(place);
         let groups = groups.map(|(group, _)| &group.content);
         let contents: Vec<&Sheet> = std::iter::once(self.content(place)).chain(groups).collect();
-        for pin in symbol.pins_of(symbol.unit_on(path)) {
+        let pins = symbol.pins_of(symbol.unit_on(path));
+        for pin in pins.filter(|pin| !joined.contains(&pin.at)) {
             let number = &pin.pin.number;
             let others = contents.iter().flat_map(|content| &content.symbols);
             for other in others.filter(|other| other.id != symbol.id) {
@@ -362,8 +371,14 @@ impl Plan {
         groups.filter_map(|group| Some((group, group.framed.as_ref()?.frame.area)))
     }
 
-    /// What a symbol would stand too near to.
-    fn crowd(&self, symbol: &Symbol, place: Place) -> Vec<Crowd> {
+    /// What a symbol would stand too near to. What is connected to its pins at
+    /// `joined` may be there.
+    pub(super) fn crowd(
+        &self,
+        symbol: &Symbol,
+        place: Place,
+        joined: &BTreeSet<Spot>,
+    ) -> Vec<Crowd> {
         let content = self.content(place);
         let path = self.path(self.first_page(self.sheet_of(place)));
         let own = symbol.drawn_body(usize::MAX, path);
@@ -375,7 +390,7 @@ impl Plan {
                 Owner::Symbol(index) => !is_own(index),
                 // Texts of new parts give way.
                 Owner::Field(index, _) => !is_own(index) && !is_free(index),
-                _ => true,
+                _ => !thing.joints.iter().any(|spot| joined.contains(spot)),
             };
             if let Some(flaw) = counts.then(|| clash(&own, &thing, Tie::None)).flatten() {
                 found.push(Crowd {
@@ -451,8 +466,8 @@ impl Plan {
             found.symbol.turned(at, turn)
         };
         let id = symbol.id.clone();
-        self.check_pins(&symbol, place)?;
-        let crowd = self.crowd(&symbol, place);
+        self.check_pins(&symbol, place, &BTreeSet::new())?;
+        let crowd = self.crowd(&symbol, place, &BTreeSet::new());
         if !crowd.is_empty() && !force {
             return Ok(Err(crowd));
         }
@@ -514,7 +529,7 @@ impl Plan {
     }
 
     /// Takes the pins of a symbol that is gone off their nets.
-    fn forget(&mut self, id: &str) {
+    pub(super) fn forget(&mut self, id: &str) {
         let own = |end: &End| end.owner == id;
         for net in &mut self.nets {
             let count = net.ends.len();
@@ -524,6 +539,7 @@ impl Plan {
         self.net_of.retain(|end, _| !own(end));
         self.open.retain(|end| !own(end));
         self.sources.retain(|end| !own(end));
+        self.styles.retain(|end, _| !own(end));
         self.fresh.remove(id);
     }
 
@@ -549,6 +565,10 @@ impl Plan {
                 ends.insert(there(&end));
             }
         }
+        let moved = self.styles.extract_if(.., |end, _| own(end));
+        let moved: Vec<(End, LineStyle)> = moved.collect();
+        let moved = moved.iter().map(|(end, style)| (there(end), *style));
+        self.styles.extend(moved);
         let moved: Vec<(End, usize)> = self.net_of.extract_if(|end, _| own(end)).collect();
         self.net_of
             .extend(moved.into_iter().map(|(end, net)| (there(&end), net)));
@@ -573,9 +593,9 @@ impl Plan {
         })
     }
 
-    /// Changes whether a part is fitted, all of its units.
-    pub fn set_fitted(&mut self, reference: &str, is_fitted: bool) -> Fallible<()> {
-        self.change(reference, |symbol| symbol.dnp = !is_fitted)
+    /// Changes whether a part is fitted and in the files for it, all of its units.
+    pub fn set_marks(&mut self, reference: &str, marks: Marks) -> Fallible<()> {
+        self.change(reference, |symbol| marks.put_on(symbol))
     }
 
     fn change(&mut self, reference: &str, change: impl Fn(&mut Symbol)) -> Fallible<()> {

@@ -46,12 +46,14 @@ Every sheet, one map for each place in the project that shows it, in the order o
 | Key | Meaning |
 |---|---|
 | `sheet`, `file`, `title` | Its path, its file, and the title in its title block |
+| `rev`, `date`, `company`, `comments` | The rest of the title block. `comments` is an array |
 | `page` | The page number, a text |
 | `description` | What its box says about it, empty when that is nothing |
 | `size` | The paper, in steps |
 | `parts` | The number of its parts |
 | `groups` | The groups of parts: `group`, the name for a draft, `title`, `area`, and `parts`, their references |
 | `frames` | Frames with a title that a draft cannot use as a group: `title`, `area`, and `why` |
+| `notes` | Texts and drawings that belong to no frame: `id`, `kind`, that is `text`, `graphics`, or `pictures`, `text`, `area`, and `group` when it is in one. [`clear`](SchematicDraft.md#clearargs) takes them away |
 | `isShared` | Another sheet of the project shows the same file. A change to one is a change to all of them |
 
 A group is a rectangle with a title inside its upper edge. Anything drawn like that is one, also when a person drew it. It is called by the first line of its title. When two groups are called the same, the second is `Load (2)`.
@@ -60,7 +62,7 @@ An area is `#{ xMin, yMin, xMax, yMax }` in steps.
 
 ### .parts
 
-Every part, sorted by its reference, and once for each of its units: `ref`, `value`, `symbol` as `Library:Name`, `footprint`, `sheet`, `group` when it is in one, `at`, `rotation`, `mirror` when it is mirrored, `unit` when it has several, and `dnp`, true for a part that is not fitted. Supply symbols and flags are not in the list.
+Every part, sorted by its reference, and once for each of its units: `ref`, `value`, `symbol` as `Library:Name`, `footprint`, `sheet`, `group` when it is in one, `at`, `rotation`, `mirror` when it is mirrored, `unit` when it has several, `dnp`, true for a part that is not fitted, and `in_bom` and `in_pos`, whether it is in the bill of materials and in the position files. Supply symbols and flags are not in the list.
 
 ### .nets
 
@@ -90,7 +92,7 @@ One net: `net`, its full name, `pins`, the pins of parts on it, `sheets`, and `i
 
 ### .symbol(id)
 
-A symbol of the libraries, before it is placed: `symbol`, `description`, `value`, `footprint`, `datasheet`, `area`, what it covers, and `pins` as above, without nets. Places are counted from the point that `at` of [`place`](SchematicDraft.md#placereference-args) puts somewhere. A symbol with several units has `units` instead, each with `unit`, `area`, and `pins`.
+A symbol of the libraries, before it is placed: `symbol`, `description`, `value`, `footprint`, `datasheet`, `area`, what it covers, and `pins` as above, without nets. Places are counted from the point that `at` of [`place`](SchematicDraft.md#placereference-args) puts somewhere. A symbol with several units has `units` instead, each with `unit`, `area`, and `pins`. A pin with `pointsInside: true` has its end inside the body, so a line there goes through the symbol.
 
 The libraries are those of KiCad's symbol library table, first the one of the project. When a library is not installed, the copy on one of the sheets will do.
 
@@ -124,7 +126,7 @@ It looks into the libraries of KiCad's footprint library table, first those of t
 
 ### .problems()
 
-What makes the sheets hard to read, as an array:
+What makes the sheets hard to read, and what is left over, as an array:
 
 | `rule` | Meaning |
 |---|---|
@@ -133,6 +135,7 @@ What makes the sheets hard to read, as an array:
 | `cross` | Two lines of different nets cross |
 | `crossroads` | Four lines of one net meet in a point, which looks like a crossing |
 | `outside` | It goes over the border of the paper, or over the title block |
+| `orphan` | A line, a label, or a supply symbol that no part is connected to, or the pin of a sheet box without a label on its sheet. [`sweep`](SchematicDraft.md#sweepsheet) takes them away |
 
 Each has `what`, `other`, the second thing, `at`, and `sheet`. This is about reading only. Whether the circuit is right is up to KiCad's ERC: `tests_run` with an [`ERCValidator`](../tests.md) runs it.
 

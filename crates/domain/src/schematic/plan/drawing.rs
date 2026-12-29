@@ -19,8 +19,20 @@ pub struct Drawing {
     /// The groups of the plan, in the same order. None for one without parts.
     pub groups: Vec<Option<DrawnGroup>>,
     pub nets: Vec<DrawnNet>,
+    /// Pins that nothing is connected to, see [`Plan::open_ends`].
+    pub open: Vec<End>,
     /// Where the drawing is not what the plan says.
     pub mistakes: Vec<Mistake>,
+}
+
+/// A pin that found no room for a line or a label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Missed {
+    pub end: End,
+    /// `U4.2`, or `Power.EN` for the pin of a sheet box, which can be a new one.
+    pub name: String,
+    /// What is in the way, `U1` or `the label SDA`.
+    pub near: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +66,7 @@ pub struct DrawnNet {
     /// Pins that found no room for a line or a label, all of them when the label
     /// for the sheet above has none. Those of a sheet that is shown on several
     /// pages are named once, for the first one.
-    pub missed: Vec<End>,
+    pub missed: Vec<Missed>,
     /// Pins without room for the symbol that power comes in there.
     pub without_flag: Vec<End>,
 }
@@ -170,8 +182,14 @@ struct Work<'a> {
 }
 
 impl Plan {
-    /// The plan as a drawing. The same plan always looks the same.
+    /// The plan as a drawing. The same plan always looks the same. A pin of a
+    /// sheet box whose label below went with its lines goes too.
     pub fn draw(&self) -> Drawing {
+        let without = self.without_lost_ports();
+        without.as_ref().unwrap_or(self).draw_all()
+    }
+
+    fn draw_all(&self) -> Drawing {
         let nets = self.nets.iter().enumerate();
         let touched = nets.filter(|(_, net)| net.is_touched && !net.ends.is_empty());
         let mut work = Work {
@@ -193,11 +211,13 @@ impl Plan {
         work.number_symbols();
         let schematic = work.schematic;
         let missed = nets.iter().flat_map(|net| &net.missed);
+        let missed = missed.map(|own| &own.end);
         let mistakes = self.mistakes(&schematic, &missed.collect(), &cut_off);
         Drawing {
             schematic,
             groups,
             nets,
+            open: self.open_ends(),
             mistakes,
         }
     }
@@ -604,10 +624,13 @@ impl Work<'_> {
                     .unwrap_or_default(),
                 pins: self.new_pins.remove(page).unwrap_or_default(),
             };
-            let own = match at {
+            let mut own = match at {
                 Some(at) => Some(self.box_at(above, &new, at.on_grid())),
                 None => self.box_beside(above, &new),
             };
+            if let (Some(own), Some(shape)) = (&mut own, self.plan.shapes.get(page)) {
+                own.shape(shape);
+            }
             match own {
                 Some(own) => {
                     let sheet = self.schematic.pages[above].sheet;
@@ -635,10 +658,16 @@ impl Work<'_> {
         let (mut frames, new): (Vec<Frame>, Vec<Frame>) =
             groups.partition(|frame| frame.kind.is_there());
         for sheet in 0..self.schematic.sheets.len() {
+            let mut content = std::mem::take(&mut self.schematic.sheets[sheet]);
+            if content.paper == Spot::default() {
+                // What is on it already is drawn before its groups say how much room
+                // they need.
+                content.paper = USUAL_PAPER;
+            }
             frames.push(Frame {
                 page: self.plan.first_page(sheet),
                 kind: Kind::Sheet,
-                content: std::mem::take(&mut self.schematic.sheets[sheet]),
+                content,
             });
         }
         for (page, boxes) in boxes {
@@ -753,6 +782,11 @@ impl Work<'_> {
                     own.map(|(end, _)| end.clone()).collect::<Vec<End>>()
                 };
                 let mut missed = of(&outcome.missed);
+                let name = |end: End| Missed {
+                    name: self.name_in(&frame.content, &end),
+                    near: outcome.near.clone(),
+                    end,
+                };
                 if matches!(wish.sign, Sign::Sheet(_)) {
                     if !outcome.is_cut_off {
                         led_up.insert(strand.clone());
@@ -776,12 +810,23 @@ impl Work<'_> {
                     lines: outcome.lines,
                     signs: outcome.signs,
                     reason: outcome.reason,
-                    missed,
+                    missed: missed.into_iter().map(name).collect(),
                     without_flag: of(&outcome.without_flag),
                 });
             }
         }
         (found, cut_off, settled)
+    }
+
+    /// A pin as text, also one that the drawing gave to a sheet box.
+    fn name_in(&self, content: &Sheet, end: &End) -> String {
+        let mut boxes = content.boxes.iter().filter(|_| end.is_port);
+        let own = boxes.find(|own| own.id == end.owner);
+        let pin = own.and_then(|own| Some((own, own.pins.get(end.pin)?)));
+        pin.map_or_else(
+            || self.plan.end_name(end),
+            |(own, pin)| format!("{}.{}", own.name, shown(&pin.name)),
+        )
     }
 
     /// Places for the old groups of a sheet.
@@ -794,7 +839,7 @@ impl Work<'_> {
                 continue;
             };
             let group = &self.plan.groups[index];
-            let framed = group.framed.as_ref();
+            let framed = group.framed.as_ref().filter(|_| !group.is_cleared);
             if let Some(notes) = framed.and_then(|own| own.around(&frame.content, path)) {
                 let standing = Standing {
                     was: framed.map_or(notes[0].area, |own| own.frame.area),
@@ -1100,12 +1145,21 @@ impl Work<'_> {
             .iter()
             .filter(|(end, _)| self.plan.sources.contains(end))
             .filter_map(|(_, item)| Some((*item, flag?.clone())));
+        let loose = ends.iter().filter(|(end, _)| self.plan.loose.contains(end));
+        let styled = |style: LineStyle| {
+            let own = ends.iter();
+            let own = own.filter(|(end, _)| self.plan.styles.get(end) == Some(&style));
+            own.map(|(_, item)| *item).collect()
+        };
         Wish {
             name: title.name.clone(),
             sign,
             is_shown: title.is_shown || is_spread,
             parts: parts.collect(),
             sources: sources.collect(),
+            loose: loose.map(|(_, item)| *item).collect(),
+            apart: styled(LineStyle::Label),
+            lined: styled(LineStyle::Line),
         }
     }
 
@@ -1194,7 +1248,7 @@ impl Work<'_> {
         }
         if is_new && !is_empty {
             // Parts with a fixed place do not tell how much paper they need.
-            own.paper = Spot::from_mm(297.0, 210.0);
+            own.paper = USUAL_PAPER;
         }
         own.pack(path, blocks)
     }
@@ -1239,6 +1293,9 @@ impl Work<'_> {
         }
     }
 }
+
+/// A4, for a new sheet that nobody gave a paper.
+const USUAL_PAPER: Spot = Spot::new(2_970_000, 2_100_000);
 
 /// The id of a pin that the drawing gives to a box.
 fn new_pin_id(id: &str, net: usize) -> String {

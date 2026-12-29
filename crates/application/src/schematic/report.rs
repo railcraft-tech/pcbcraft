@@ -3,13 +3,14 @@
 
 use std::collections::BTreeSet;
 
+use pcbcraft_domain::names::natural;
 use pcbcraft_domain::schematic::{
-    new_flaws, unit_letter, DrawnNet, End, Flaw, GlobalSign, Mistake, Nets, Place, Plan, Reason,
-    Sheet, Spot,
+    new_flaws, unit_letter, DrawnNet, End, Flaw, GlobalSign, Missed, Mistake, Nets, Place, Plan,
+    Reason, Sheet, Spot,
 };
 use serde_json::{json, Value};
 
-use super::draft::{Draft, Drawn};
+use super::draft::{Act, Draft, Drawn};
 use super::read::{area_json, flaw_json, references, spot_json};
 
 /// A sheet that a draft changes.
@@ -130,6 +131,7 @@ impl Review<'_> {
             "withoutGroup": self.without_group(),
             "missingUnits": self.missing_units(),
             "withoutFootprint": footprints.missing,
+            "pinsInside": self.pins_inside(),
             "verified": self.draft.verdict.as_ref().map(|own| own.confirmed),
         })
     }
@@ -142,9 +144,13 @@ impl Review<'_> {
     fn refused(&self) -> Vec<Value> {
         let is_there = |part: &str| self.draft.state.plan.part(part).is_ok();
         let refused = self.draft.refused.iter();
-        let refused = refused.filter(|own| own.is_move == is_there(&own.part));
+        let refused = refused.filter(|own| (own.act != Act::Place) == is_there(&own.part));
         let refused = refused.map(|own| {
-            let step = if own.is_move { "move" } else { "place" };
+            let step = match own.act {
+                Act::Place => "place",
+                Act::Move => "move",
+                Act::Exchange => "set",
+            };
             json!({"ref": own.part, "step": step, "near": own.near})
         });
         refused.collect()
@@ -227,8 +233,9 @@ impl Review<'_> {
         let mut found = Vec::new();
         for net in &drawing.nets {
             let sheet = self.page_name(net.page);
-            let pins = net.missed.iter().map(|end| {
-                json!({"what": format!("a line or a label at {}", self.name(end)), "net": net.name, "sheet": sheet})
+            let pins = net.missed.iter().map(|own| {
+                let what = format!("a line or a label at {}", own.name);
+                json!({"what": what, "net": net.name, "sheet": sheet, "near": near(own)})
             });
             found.extend(pins);
             let flags = net.without_flag.iter().map(|end| {
@@ -247,9 +254,36 @@ impl Review<'_> {
     /// Pins that the draft leaves open without saying so.
     fn open_pins(&self) -> Vec<String> {
         let before: BTreeSet<End> = self.draft.basis().plan.open_ends().into_iter().collect();
-        let now = self.draft.state.plan.open_ends().into_iter();
-        let new = now.filter(|end| !before.contains(end));
-        new.map(|end| self.name(&end)).collect()
+        let now = self.drawn.drawing.open.iter();
+        self.names(now.filter(|end| !before.contains(end)))
+    }
+
+    /// Pins by reference and number. Their ends are in the order of random ids.
+    fn names<'a>(&self, ends: impl Iterator<Item = &'a End>) -> Vec<String> {
+        let mut names: Vec<String> = ends.map(|end| self.name(end)).collect();
+        names.sort_by_cached_key(|name| natural(name));
+        names
+    }
+
+    /// Pins of new symbols that point into their body, `U3.4`.
+    fn pins_inside(&self) -> Vec<String> {
+        let plan = &self.draft.state.plan;
+        let mut found = Vec::new();
+        for own in plan.symbols().filter(|found| found.symbol.is_part()) {
+            let path = &plan.schematic().pages[own.page].path;
+            let reference = own.symbol.reference(path);
+            let before = self.draft.basis().plan.part(reference);
+            let is_old = before.is_ok_and(|units| {
+                let mut units = units.iter();
+                units.any(|unit| unit.symbol.lib == own.symbol.lib)
+            });
+            if !is_old {
+                let (lib, unit) = (&own.symbol.lib, own.symbol.unit_on(path));
+                let pins = lib.pins_inward(unit, own.symbol.style).into_iter();
+                found.extend(pins.map(|pin| format!("{reference}.{}", pin.number)));
+            }
+        }
+        found
     }
 
     fn without_source(&self) -> Vec<String> {
@@ -269,8 +303,7 @@ impl Review<'_> {
             Mistake::Split(ends) => ("not connected", ends),
             Mistake::Joined(ends) => ("connected by mistake", ends),
         };
-        let pins: Vec<String> = ends.iter().map(|end| self.name(end)).collect();
-        json!({"what": what, "pins": pins})
+        json!({"what": what, "pins": self.names(ends.iter())})
     }
 
     /// New parts beside the frames of their sheet.
@@ -315,6 +348,19 @@ impl Review<'_> {
         }
         found
     }
+}
+
+/// What is in the way at a pin.
+fn near(missed: &Missed) -> Vec<String> {
+    let part = missed.name.split('.').next().unwrap_or_default();
+    let near = missed.near.iter().map(|what| {
+        if what == part {
+            format!("{part} itself")
+        } else {
+            what.clone()
+        }
+    });
+    near.collect()
 }
 
 /// The references of all parts.
@@ -407,12 +453,18 @@ fn text(summary: &Value) -> String {
     for own in list("refused") {
         let what = match own["step"].as_str() {
             Some("move") => "was not moved",
+            Some("set") => "did not get its symbol",
             _ => "is not placed",
         };
         lines.push(format!(
-            "{} {what}, it would be too near to {}. Choose another place",
+            "{} {what}, it would be too near to {}. {}",
             word(&own["ref"]),
-            word(&own["near"])
+            word(&own["near"]),
+            if own["step"] == "set" {
+                "Move the part first"
+            } else {
+                "Choose another place"
+            }
         ));
     }
     for own in list("violations") {
@@ -434,8 +486,13 @@ fn text(summary: &Value) -> String {
         lines.push(line);
     }
     for own in list("noRoom") {
+        let near = own["near"].as_array().map_or(&[][..], Vec::as_slice);
+        let near = match near {
+            [] => String::new(),
+            near => format!(", near {}", words(near)),
+        };
         lines.push(format!(
-            "no room for {} on {}",
+            "no room for {} on {}{near}",
             word(&own["what"]),
             word(&own["sheet"])
         ));
@@ -492,6 +549,11 @@ fn text(summary: &Value) -> String {
         "withoutFootprint",
         "parts without a footprint",
         "Give them one with footprint, find_footprint looks for it",
+    );
+    note(
+        "pinsInside",
+        "pins that point into their symbol",
+        "Lines there go through it. Turn the pins in the library",
     );
     let labels = list("labels");
     if !labels.is_empty() {

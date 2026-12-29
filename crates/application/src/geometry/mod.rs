@@ -50,7 +50,7 @@ pub use summary::board_summary;
 pub use unroute::Selection;
 pub use unrouted::{unrouted_json, BoardItem};
 pub use verify::verify;
-pub(crate) use verify::{by_place, by_uuid, difference, total, unmatched};
+pub(crate) use verify::{by_place, by_uuid, difference, total, unmatched, violation_json};
 
 /// Boards for the tests of other modules.
 #[cfg(test)]

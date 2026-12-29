@@ -137,7 +137,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "kicad_status",
-            description: "Whether changes can go into the board in a running KiCad now. ok true: the board is open there and has no unsaved edits. Otherwise problem says what to do, usually something the user does in KiCad. Also every running KiCad with its version and open files. Plan with the geometry tools first; they need no KiCad. schematic says the same for the sheets, which need no running KiCad: ok true means that kicad_schematic_apply can save them. The schematic editor of KiCad 10 has to be closed for that; live true means that KiCad 11 has it open and will show the change.",
+            description: "Whether changes can go into the board now. savesTo says where: KiCad when it is open in a running KiCad, or file when nobody has it open. ok true: ready, and an open board has no unsaved edits. Otherwise problem says what to do, usually something the user does in KiCad. Also every running KiCad with its version and open files. Plan with the geometry tools first; they need no KiCad. schematic says the same for the sheets, which need no running KiCad: ok true means that kicad_schematic_apply can save them. The schematic editor of KiCad 10 has to be closed for that; live true means that KiCad 11 has it open and will show the change.",
             input_schema: schema(
                 json!({
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
@@ -149,12 +149,12 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "kicad_apply",
-            description: "Move a finished draft into the board that is open in KiCad, as the last step of a change. Plan first with a draft in script_run: a check there takes 1 to 2 ms and names what is in the way, while KiCad takes a track across a foreign pad without a word and needs seconds of DRC to notice. Sends everything as one undo step, fills the zones, compares KiCad's DRC with the one before, and saves the board when it is no worse. Otherwise on_errors decides. ok true: confirmed and saved. takenBack true: the board is as before, go back to the draft. kept true: the change is in the editor and not saved; end it with kicad_resolve. In a script, apply() of a draft does the same.",
+            description: "Move a finished draft into the board, as the last step of a change: into the KiCad that has it open, or into the file when nobody has it open (savesTo in the answer). Plan first with a draft in script_run: a check there takes 1 to 2 ms and names what is in the way, while KiCad takes a track across a foreign pad without a word and needs seconds of DRC to notice. Sends everything as one undo step, fills the zones, compares KiCad's DRC with the one before, and saves the board when it is no worse. Otherwise on_errors decides. ok true: confirmed and saved. takenBack true: the board is as before, go back to the draft. kept true: the change waits and is not saved; end it with kicad_resolve. A board that KiCad has open without its API is refused. In a script, apply() of a draft does the same.",
             input_schema: schema(
                 json!({
                     "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All changes of the draft, exactly as its items() returns them: {kind: \"track\", net, layer, width, points}, {kind: \"via\", net, at, diameter, drill}, {kind: \"move\", ref, at, rotation, side}, and {kind: \"unroute\", ids} for old tracks and vias to remove, in board millimetres. A size left out comes from the net class, and a move keeps what is left out. locked: true on a move or an unroute also changes what is locked in KiCad, when the user agreed. Instead of ids, unroute takes net, pad (\"R1.2\"), part, or at with net and layer."},
                     "name": {"type": "string", "description": "Name of the undo step in KiCad, for example \"SIG on F.Cu\". Made from the changes when left out."},
-                    "on_errors": {"type": "string", "enum": kicad::ON_ERRORS, "description": "When KiCad's DRC gets worse: take_back removes the change again, keep leaves it in the editor without saving. Defaults to kicad.on_errors in pcbcraft.yaml, otherwise take_back."},
+                    "on_errors": {"type": "string", "enum": kicad::ON_ERRORS, "description": "When KiCad's DRC gets worse: take_back removes the change again, keep leaves it in the editor, or beside a file that is not open, without saving. Defaults to kicad.on_errors in pcbcraft.yaml, otherwise take_back."},
                     "force": {"type": "boolean", "description": "Send a draft that breaks pcbcraft's rules and let KiCad's DRC decide. For places that the custom rules of the project allow."},
                     "dry_run": {"type": "boolean", "description": "Check everything up to KiCad's nets, and change nothing."},
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
@@ -169,7 +169,7 @@ fn registry() -> Vec<Tool> {
             description: "Save a finished draft of the schematic, as the last step of a change. Plan first with schematic().draft() in script_run: it draws the lines, labels, and frames, refuses what overlaps, and shows pictures. KiCad checks a copy: its netlist has to be that of the draft, and its ERC no worse than before. Then the sheets are saved, all or none. Otherwise on_errors decides. ok true: confirmed and saved. takenBack true: the project is as before, go back to the draft. kept true: the change waits in a copy; end it with kicad_resolve and document schematic. The schematic editor of KiCad 10 has to be closed, and the user opens it again to see the change. That of KiCad 11 may stay open when everything in it is saved, and shows the change at once. In a script, apply() of a schematic draft does the same.",
             input_schema: schema(
                 json!({
-                    "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All steps of the draft, exactly as its items() returns them, each with its kind: sheet, group, place, move, set, delete, connect, net, power, source, disconnect, no_connect, or text, and the arguments that the method of that name takes. Places are in steps of 1.27 mm."},
+                    "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All steps of the draft, exactly as its items() returns them, each with its kind: sheet, group, place, move, set, delete, clear, sweep, connect, net, power, source, disconnect, no_connect, or text, and the arguments that the method of that name takes. Places are in steps of 1.27 mm."},
                     "name": {"type": "string", "description": "What the change is called, for example \"USB input\". Made from the steps when left out."},
                     "on_errors": {"type": "string", "enum": kicad::ON_ERRORS, "description": "When KiCad finds new errors or other connections than the draft: take_back drops the change, keep leaves it in a copy that can be opened in KiCad. Defaults to kicad.on_errors in pcbcraft.yaml, otherwise take_back."},
                     "force": {"type": "boolean", "description": "Save a draft that is hard to read, with texts or parts too near to each other. Only when the user accepted that."},
@@ -179,6 +179,22 @@ fn registry() -> Vec<Tool> {
                 &["changes"],
             ),
             run: |cwd, args: kicad::SchematicApplyArgs| kicad::schematic_apply(cwd, &args),
+        },
+        tool! {
+            name: "kicad_update_pcb",
+            description: "Bring the board in line with the schematic, as Tools > Update PCB from Schematic does it in KiCad: adds new parts in rows below the board, exchanges footprints, and updates references, values, fields, marks such as dnp, and the nets of pads. Copper of a net that only got a new name goes along. Without apply it only says what would change; look at it first. With apply KiCad checks a copy, and the file is written. For a board that is open in KiCad it can only tell; there the user does it with the menu. ok false: problems says what is in the way. refresh gives parts the present footprint of the library, for example after a library footprint was corrected. Afterwards place the new parts and route with a draft in script_run.",
+            input_schema: schema(
+                json!({
+                    "apply": {"type": "boolean", "description": "Write the board. Defaults to false: only say what would change."},
+                    "by_reference": {"type": "boolean", "description": "Take a part of the board with the same reference for the one of the schematic, when no part has its symbol. For a part that was deleted in the schematic and drawn again."},
+                    "delete_extra": {"type": "boolean", "description": "Delete the parts that the schematic does not have. Locked ones stay, and those marked as not in the schematic. Look at extra in the answer without it first."},
+                    "refresh": {"type": "array", "items": {"type": "string"}, "description": "Parts that get their footprint from the library anew, by reference, for example [\"J6\"]. Place, side, angle, and texts stay."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &[],
+            ),
+            run: |cwd, args: kicad::UpdatePcbArgs| kicad::update_pcb(cwd, &args),
         },
         tool! {
             name: "kicad_resolve",
@@ -642,7 +658,7 @@ fn registry() -> Vec<Tool> {
                     "name": {"type": "string", "description": "A script named under scripts in pcbcraft.yaml. script_list lists them."},
                     "arg": {"type": "array", "items": {"type": "string"}, "description": "key=value pairs, available as ARGS.key. A value that parses as JSON keeps its type."},
                     "timeout": {"type": "integer", "description": "Wall-clock limit in seconds. Defaults to 300."},
-                    "output_dir": {"type": "string", "description": "Also write emitted files into this directory, relative to cwd."}
+                    "output_dir": {"type": "string", "description": "Also write emitted files into this directory, relative to cwd. write_text and save write there too."}
                 }),
                 &[],
             ),

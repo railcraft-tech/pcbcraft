@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use pcbcraft_application::ports::{WaitingChange, WaitingChanges};
 
+use crate::closed_board::forget;
 use crate::fabrication::KiCad;
 use crate::record;
 
@@ -19,6 +20,8 @@ impl WaitingChanges for KiCad {
     }
 
     fn clear(&self, board: &Path) -> Result<()> {
+        // First, because the record says that something waits.
+        forget(board)?;
         record::clear(&record_of(board))
     }
 }

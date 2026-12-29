@@ -62,9 +62,18 @@ pub struct Draft {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Refusal {
     pub part: String,
-    pub is_move: bool,
+    pub act: Act,
     /// What it would stand too near to.
     pub near: String,
+}
+
+/// What was refused for a part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Act {
+    Place,
+    Move,
+    /// Another symbol.
+    Exchange,
 }
 
 /// A step of a draft with its number.
@@ -116,8 +125,9 @@ impl Draft {
             let answer = draft.add(step);
             draft.last_id = last.max(id);
             let answer = answer.with_context(|| format!("step {id}, {title}"))?;
+            // One that has nothing to do is left out.
             ensure!(
-                answer["added"] == true,
+                answer["added"] == true || answer["violations"].is_null(),
                 "step {id}, {title}: too near to something: {}. Give it another place, or force: true",
                 answer["violations"]
             );
@@ -143,8 +153,11 @@ impl Draft {
     pub fn add(&mut self, step: Step) -> Result<Value> {
         let mut state = self.state.clone();
         let part = match &step {
-            Step::Place(own) => Some((own.r#ref.clone(), false)),
-            Step::Move(own) => Some((own.r#ref.clone(), true)),
+            Step::Place(own) => Some((own.r#ref.clone(), Act::Place)),
+            Step::Move(own) => Some((own.r#ref.clone(), Act::Move)),
+            Step::Set(own) if own.symbol.is_some() || own.refresh.is_some() => {
+                Some((own.r#ref.clone(), Act::Exchange))
+            }
             _ => None,
         };
         let taken = state.take(step, &self.basis);
@@ -158,18 +171,14 @@ impl Draft {
         if !crowd.is_empty() {
             answer["violations"] = near(&crowd);
         }
-        if let Some((part, is_move)) = part {
+        if let Some((part, act)) = part {
             // Each `R?` is another part.
             let is_other = |own: &Refusal| own.part != part || part.contains('?');
             self.refused.retain(is_other);
             if step.is_none() {
                 let near: Vec<&str> = crowd.iter().map(|own| own.what.as_str()).collect();
                 let near = near.join(", ");
-                self.refused.push(Refusal {
-                    part,
-                    is_move,
-                    near,
-                });
+                self.refused.push(Refusal { part, act, near });
             }
         }
         let Some(step) = step else {
@@ -231,7 +240,7 @@ impl Draft {
             let taken = state
                 .take(item.step.clone(), &self.basis)
                 .with_context(needs)?;
-            ensure!(taken.step.is_some(), needs());
+            ensure!(taken.step.is_some() || taken.crowd.is_empty(), needs());
         }
         self.items.remove(index);
         self.change_to(state);

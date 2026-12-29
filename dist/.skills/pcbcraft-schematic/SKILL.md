@@ -130,7 +130,7 @@ A rectangle with a title in it is a group, also when a person drew it. It grows,
 `d.apply(#{ name: "USB input" })` lets KiCad check a copy, its netlist and its ERC, and then saves all sheets, or none. It is the last step of a finished change, not a way to try something out. Asked for a proposal: show the pictures and stop. Asked to change the schematic: apply.
 
 - **The schematic editor of KiCad 10 has to be closed**, because its next save would write over the change. That of KiCad 11 may stay open when everything in it is saved. If it is in the way, `apply` changes nothing and says why. Ask the user for just that, and pass on the `note` of the answer: it says whether they see the change already or have to open the schematic again. The board editor may stay open.
-- `ok: true`: saved. The board gets the change in KiCad with *Tools > Update PCB from Schematic*. Say so.
+- `ok: true`: saved. The board does not have the change yet. `kicad_update_pcb` says what it needs, and with `apply: true` it brings it there when nobody has the board open. Otherwise the user does it in KiCad with *Tools > Update PCB from Schematic*. Say so.
 - `takenBack: true`: KiCad found an error, and the project is as before. Read `check.appeared` and `check.wrong`, and go back to the draft.
 - `on_errors: "keep"`: for a user who wants to look at the problem in KiCad. The change waits in a copy, and `copy` says where. End it with `kicad_resolve`, `document: "schematic"`, and `take_back`, or `save` when the user accepted the errors.
 - The user does not like what was saved: `kicad_resolve` with `take_back` and `document: "schematic"` puts the sheets back, as long as nobody saved them since.

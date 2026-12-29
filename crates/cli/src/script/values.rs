@@ -84,7 +84,7 @@ fn new_artifact(session: &Session, name: &str, bytes: Vec<u8>) -> Fallible<Artif
 
 /// Write `artifact` relative to the project directory and return the absolute path.
 fn save(session: &Session, artifact: &Artifact, path: &str) -> Fallible<String> {
-    let path = session.path(path).map_err(fail)?;
+    let path = session.path_to_write(path).map_err(fail)?;
     write_file(artifact, &Target::Given(path.clone())).map_err(|err| fail(format!("{err:#}")))?;
     session.note(&wrote(&path));
     Ok(path.display().to_string())
@@ -328,7 +328,7 @@ pub fn register_image(registrar: &mut Registrar, session: &Rc<Session>) {
     );
     let reader = Rc::clone(session);
     registrar.function("read_image", move |path: &str| -> Fallible<Image> {
-        let full = reader.path(path).map_err(fail)?;
+        let full = reader.path_to_read(path).map_err(fail)?;
         let bytes =
             std::fs::read(&full).map_err(|err| fail(format!("{}: {err}", full.display())))?;
         png_size(&bytes).map_err(|err| fail(format!("{}: {err:#}", full.display())))?;

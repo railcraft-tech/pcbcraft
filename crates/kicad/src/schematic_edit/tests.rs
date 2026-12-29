@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use pcbcraft_application::ports::{SchematicFiles, SchematicTrial, SheetStore};
+use pcbcraft_application::ports::{SchematicFiles, SchematicTrial, SheetStore, SymbolLibrary};
 use pcbcraft_domain::schematic::{
-    Label, LabelKind, LabelShape, Placed, Plan, Spot, Turn, Use, Way, Wire,
+    Label, LabelKind, LabelShape, NoteKind, PinMatch, Placed, Plan, Spot, Stamp, Turn, Use, Way,
+    Wire,
 };
 
 use super::trial::Copy;
@@ -533,4 +534,185 @@ fn a_copy_that_somebody_may_need_is_not_replaced() {
     let error = copy.keep().unwrap_err();
     assert!(error.to_string().contains("is still there"), "{error}");
     assert!(KiCad::from_env().kept(&main).is_some());
+}
+
+/// The library `own` with these symbols.
+fn library(main: &Path, symbols: &[String]) {
+    let text = format!(
+        "(kicad_symbol_lib (version 20251024) {})",
+        symbols.join(" ")
+    );
+    fs::write(main.with_file_name("own.kicad_sym"), text).unwrap();
+}
+
+/// R1 with another symbol, or with what is new in its own.
+fn exchanged(main: &Path, id: &str) -> impl FnOnce(&mut Schematic) {
+    let lib = KiCad::from_env().symbol(main.parent().unwrap(), id);
+    let lib = Arc::new(lib.unwrap());
+    move |new| {
+        let mut plan = Plan::new(new.clone());
+        let answer = plan.exchange("R1", &lib, PinMatch::Number, false);
+        answer.unwrap().unwrap();
+        *new = plan.draw().schematic;
+    }
+}
+
+#[test]
+fn a_part_gets_what_is_new_in_its_symbol() {
+    let (_folder, main) = project(&[("demo.kicad_sch", main_sheet(1.27))]);
+    library(&main, &[resistor("R", 1.27)]);
+    let same = changed(&main, exchanged(&main, "own:R"));
+    assert!(same.is_empty(), "nothing is new");
+
+    library(&main, &[resistor("R", 0.635)]);
+    let written = changed(&main, exchanged(&main, "own:R"));
+    let after = &written["demo.kicad_sch"];
+    let before = main_sheet(1.27);
+    assert_eq!(only_in(&before, after), ["(length 1.27)"; 2]);
+    assert_eq!(only_in(after, &before), ["(length 0.635)"; 2]);
+
+    // Another part still needs the symbol as it was.
+    let second = PART.replace("\"part\"", "\"other\"").replace("R1", "R2");
+    let second = second
+        .replace(" 50.8 0)", " 76.2 0)")
+        .replace("pin-", "pad-");
+    let place = before.rfind("\t(group").unwrap();
+    let (head, tail) = before.split_at(place);
+    fs::write(&main, format!("{head}\t{}\n{tail}", laid_out(&second, 1))).unwrap();
+    let written = changed(&main, exchanged(&main, "own:R"));
+    let after = &written["demo.kicad_sch"];
+    assert!(after.contains("(symbol \"R_1\""), "{after}");
+    assert_eq!(after.matches("(lib_name \"R_1\")").count(), 1);
+}
+
+#[test]
+fn the_marks_of_a_part_are_written_and_stay_with_another_symbol() {
+    // KiCad 9 has no mark for the position files.
+    let sheet = main_sheet(1.27).replace("\t\t(in_pos_files yes)\n", "");
+    let (_folder, main) = project(&[("demo.kicad_sch", sheet.clone())]);
+    let written = changed(&main, |new| {
+        let part = &mut new.sheets[0].symbols[0];
+        (part.in_bom, part.in_pos) = (false, false);
+    });
+    let after = &written["demo.kicad_sch"];
+    assert_eq!(only_in(&sheet, after), ["(in_bom yes)"]);
+    let new = only_in(after, &sheet);
+    assert_eq!(new.len(), 2, "{new:?}");
+    assert!(["(in_bom no)", "(in_pos_files no)"]
+        .iter()
+        .all(|own| new.contains(own)));
+
+    fs::write(&main, after).unwrap();
+    library(&main, &[resistor("Trimmer", 1.27)]);
+    let written = changed(&main, exchanged(&main, "own:Trimmer"));
+    let after = &written["demo.kicad_sch"];
+    assert!(after.contains("(lib_id \"own:Trimmer\")"), "{after}");
+    assert!(after.contains("(in_pos_files no)"), "{after}");
+    assert!(after.contains("(in_bom no)"), "{after}");
+}
+
+#[test]
+fn a_part_gets_another_symbol() {
+    // The text of a pin says what it is set to.
+    let other = resistor("Trimmer", 1.27).replace(
+        r#"(name "~") (number "2")"#,
+        r#"(name "END") (number "3") (alternate "TAP" output line)"#,
+    );
+    let first = resistor("R", 1.27).replace(
+        r#"(name "~") (number "1")"#,
+        r#"(name "A") (number "1") (alternate "SENSE" input line)"#,
+    );
+    let other = other.replace(
+        r#"(name "~") (number "1")"#,
+        r#"(name "A") (number "1") (alternate "SENSE" input line)"#,
+    );
+    let text = main_sheet(1.27);
+    let part = laid_out(PART, 1);
+    let used = PART.replace("(uuid \"pin-1\")", "(uuid \"pin-1\") (alternate \"SENSE\")");
+    let text = text.replace(&part, &laid_out(&used, 1));
+    let sheet_copy = first.replacen("\"R\"", "\"own:R\"", 1);
+    let start = text.find("(symbol \"own:R\"").unwrap();
+    let end = start + Form::first(&text[start..]).unwrap().end;
+    let text = format!(
+        "{}{}{}",
+        &text[..start],
+        laid_out(&sheet_copy, 2),
+        &text[end..]
+    );
+    let (_folder, main) = project(&[("demo.kicad_sch", text)]);
+    library(&main, &[first, other]);
+    let written = changed(&main, exchanged(&main, "own:Trimmer"));
+    let after = &written["demo.kicad_sch"];
+    assert!(after.contains("(lib_id \"own:Trimmer\")"), "{after}");
+    assert!(!after.contains("\"own:R\""), "nothing uses it: {after}");
+    assert!(after.contains("(uuid \"pin-1\")"), "{after}");
+    assert!(after.contains("(alternate \"SENSE\")"), "{after}");
+    assert!(!after.contains("\"pin-2\""), "{after}");
+    assert!(after.contains("(pin \"3\"\n"), "{after}");
+    // What pcbcraft does not know about the part stays.
+    assert!(after.contains("(color 1 2 3 1)"), "{after}");
+    assert!(after.contains("(uuid \"line\")") || after.matches("(wire").count() < 2);
+}
+
+#[test]
+fn the_rest_of_the_title_block_is_written() {
+    let (_folder, main) = project(&[("demo.kicad_sch", main_sheet(1.27))]);
+    let stamp = Stamp {
+        date: "2026-12-28".to_string(),
+        revision: "B".to_string(),
+        company: "Lab \"2\"".to_string(),
+        comments: vec!["One".to_string(), String::new(), "Three".to_string()],
+    };
+    let written = changed(&main, |new| new.sheets[0].stamp = stamp.clone());
+    let after = &written["demo.kicad_sch"];
+    let new = [
+        "(title_block",
+        "(date \"2026-12-28\")",
+        "(rev \"B\")",
+        r#"(company "Lab \"2\"")"#,
+        "(comment 1 \"One\")",
+        "(comment 3 \"Three\")",
+    ];
+    assert_eq!(only_in(after, &main_sheet(1.27)), new);
+    fs::write(&main, after).unwrap();
+    assert_eq!(read(&main).unwrap().sheets[0].stamp, stamp);
+    let written = changed(&main, |new| new.sheets[0].stamp = Stamp::default());
+    assert_eq!(written["demo.kicad_sch"], main_sheet(1.27));
+}
+
+#[test]
+fn the_pins_of_a_box_move_and_go() {
+    let pin = |name: &str, y: &str| {
+        format!(
+            r#"(pin "{name}" input (at 101.6 {y} 180) (uuid "port-{name}")
+                (effects (font (size 1.27 1.27)) (justify left)))"#
+        )
+    };
+    let pins = format!("{} {} (instances", pin("EN", "53.34"), pin("PG", "55.88"));
+    let content = laid_out(&sub_sheet("sub.kicad_sch").replace("(instances", &pins), 1);
+    let before = sheet("main", "", &content);
+    let (_folder, main) = project(&[
+        ("demo.kicad_sch", before.clone()),
+        ("sub.kicad_sch", sheet("sub", "", "")),
+    ]);
+    let written = changed(&main, |new| {
+        let own = &mut new.sheets[0].boxes[0];
+        own.pins.remove(0);
+        own.pins[0].at.y += 2 * 12_700;
+    });
+    let after = &written["demo.kicad_sch"];
+    assert!(!after.contains("port-EN"), "{after}");
+    assert!(after.contains("(at 101.6 58.42 180)"), "{after}");
+    assert_eq!(only_in(after, &before), ["(at 101.6 58.42 180)"]);
+}
+
+#[test]
+fn a_rule_area_is_no_drawing() {
+    let area = r#"(rule_area (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no)
+        (polyline (pts (xy 60 60) (xy 90 60) (xy 90 90) (xy 60 60))
+            (stroke (width 0) (type dash)) (fill (type none)) (uuid "area")))"#;
+    let (_folder, main) = project(&[("demo.kicad_sch", sheet("main", "", area))]);
+    let plan = Plan::new(read(&main).unwrap());
+    assert_eq!(plan.schematic().sheets[0].notes[0].kind, NoteKind::RuleArea);
+    assert_eq!(plan.decorations(0).count(), 0);
 }

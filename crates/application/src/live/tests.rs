@@ -224,6 +224,14 @@ impl BoardEditor for World {
 }
 
 impl OpenBoard for World {
+    fn is_in_kicad(&self) -> bool {
+        !self.state().running.is_empty()
+    }
+
+    fn backup(&self) -> Option<PathBuf> {
+        self.state().running.is_empty().then(|| "/b/before".into())
+    }
+
     fn cli(&mut self) -> Option<PathBuf> {
         None
     }
@@ -315,6 +323,10 @@ impl State {
 impl SavedBoard for World {
     fn locked(&self, _: &Path) -> bool {
         self.state().locked
+    }
+
+    fn open(&self, _: &Path) -> Result<Box<dyn OpenBoard>> {
+        Ok(Box::new(self.clone()))
     }
 
     fn compare(&self, _: &Path, open: &str) -> Result<SavedState> {
@@ -944,6 +956,52 @@ fn a_saved_board_that_is_open_is_ready() {
 }
 
 #[test]
+fn a_board_that_nobody_has_open_is_changed_in_its_file() {
+    let closed = || {
+        World::with(|state| {
+            state.running.clear();
+            state.locked = false;
+        })
+    };
+    let world = closed();
+    let answer = world.status();
+    assert_eq!(
+        [&answer["ok"], &answer["open"], &answer["savesTo"]],
+        [&json!(true), &json!(false), &json!("file")]
+    );
+    let answer = world.apply(&draft(), |_| {}).unwrap();
+    assert_eq!(answer["saved"], true, "{answer}");
+    assert_eq!(
+        [&answer["savesTo"], &answer["backup"]],
+        [&json!("file"), &json!("/b/before")]
+    );
+    // A text keeps the group that KiCad's API loses.
+    let mut board = (**samples::draft().board()).clone();
+    board.footprints[1].snags = vec![Snag::Group];
+    let mut grouped = Draft::new(Arc::new(board), Arc::new(samples::rules()));
+    let to = MoveTo::at(Point::new(0.0, 7.0));
+    grouped.move_part("R2", to, false).unwrap();
+    let answer = closed().apply(&grouped, |_| {}).unwrap();
+    assert_eq!(answer["saved"], true, "{answer}");
+
+    // Another KiCad that runs without this board, or does not answer, is not
+    // in the way as long as there is no lock.
+    let silent = FoundKicad {
+        problem: Some("busy".into()),
+        ..kicad("/b/tv.kicad_pcb")
+    };
+    for running in [kicad("/b/tv.kicad_pcb"), silent] {
+        let world = World::with(|state| {
+            state.running = vec![running];
+            state.locked = false;
+        });
+        assert_eq!(world.status()["savesTo"], "file");
+        world.state().locked = true;
+        assert_eq!(world.status()["savesTo"], Value::Null);
+    }
+}
+
+#[test]
 fn a_project_without_a_board_is_not_a_problem() {
     let world = World::new();
     let answer = status(&world, &world, &world, None);
@@ -959,28 +1017,19 @@ fn every_obstacle_says_what_to_do() {
         ..kicad("")
     };
     type Obstacle = fn(&mut State);
-    let cases: [(Obstacle, bool, &str); 6] = [
+    let cases: [(Obstacle, bool, &str); 5] = [
         (|it| it.file.clear(), true, "save the board in KiCad"),
         (|it| it.format = Some("20240108"), true, "20240108"),
         (|it| it.fault = Fault::Silent, true, "busy"),
         (|it| it.running.clear(), false, "no API answers"),
-        (
-            |it| (it.running, it.locked) = (Vec::new(), false),
-            false,
-            "Enable KiCad API",
-        ),
-        (
-            |it| (it.running, it.locked) = (vec![kicad("/b/tv.kicad_pcb")], false),
-            false,
-            "without this board",
-        ),
+        (|it| it.running.clear(), false, "Enable KiCad API"),
     ];
     let mut worlds: Vec<(World, bool, &str)> = cases
         .into_iter()
         .map(|(change, open, told)| (World::with(change), open, told))
         .collect();
     let unclear = World::with(|state| state.running = vec![silent()]);
-    worlds.push((unclear, false, "not known what it has open"));
+    worlds.push((unclear, false, "does not say what it has"));
     for (world, is_open, expected) in worlds {
         let answer = world.status();
         assert_eq!(answer["ok"], false, "{answer}");

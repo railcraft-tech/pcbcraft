@@ -1,0 +1,623 @@
+//! *Update PCB from Schematic* for a board that nobody has open: say what the
+//! board needs, and do it when that is asked for.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use anyhow::{bail, ensure, Result};
+use pcbcraft_domain::board_update::{
+    compare, Aspect, BoardUpdate, PlacedBoard, Problem, WantedPart, Wishes,
+};
+use pcbcraft_domain::validate::Violation;
+use serde_json::{json, Value};
+
+use crate::geometry::{difference, violation_json};
+use crate::ports::{
+    BoardUpdater, DraftFindings, FoundFootprint, SavedBoard, UpdatedBoard, WaitingChanges,
+};
+
+/// How KiCad calls what does not follow the schematic.
+const PARITY: [&str; 6] = [
+    "missing_footprint",
+    "extra_footprint",
+    "duplicate_footprints",
+    "net_conflict",
+    "footprint_symbol_mismatch",
+    "footprint_symbol_field_mismatch",
+];
+/// Those that an update always settles.
+const SETTLED: [&str; 2] = ["missing_footprint", "net_conflict"];
+
+/// A project whose board follows its schematic. The paths have their links
+/// resolved.
+pub struct Desk<'a> {
+    pub schematic: &'a Path,
+    pub board: &'a Path,
+    pub files: &'a dyn BoardUpdater,
+    pub saved: &'a dyn SavedBoard,
+    pub waiting: &'a dyn WaitingChanges,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Request {
+    pub wishes: Wishes,
+    /// Write the board. Otherwise only say what would change.
+    pub apply: bool,
+}
+
+/// What both have, and what is to be done about it.
+struct Plan {
+    text: String,
+    wanted: Vec<WantedPart>,
+    placed: PlacedBoard,
+    update: BoardUpdate,
+    footprints: BTreeMap<String, FoundFootprint>,
+}
+
+pub fn update(desk: &Desk, request: &Request) -> Result<Value> {
+    if request.apply {
+        ready(desk)?;
+    }
+    let plan = Plan::of(desk, &request.wishes)?;
+    let problems = plan.problems(&request.wishes);
+    let made = if problems.is_empty() {
+        Some(desk.files.updated(
+            &plan.text,
+            &plan.wanted,
+            &plan.placed,
+            &plan.update,
+            &plan.footprints,
+        )?)
+    } else {
+        None
+    };
+    let mut answer = plan.json(made.as_ref());
+    answer["ok"] = json!(problems.is_empty());
+    answer["board"] = json!(desk.board.display().to_string());
+    answer["schematic"] = json!(desk.schematic.display().to_string());
+    answer["problems"] = json!(problems);
+    answer["saved"] = json!(false);
+    if let Some(made) = made.filter(|_| request.apply && !plan.update.is_empty()) {
+        save(desk, &plan, &made, &mut answer)?;
+    }
+    Ok(answer)
+}
+
+/// The file is all there is of the board.
+fn ready(desk: &Desk) -> Result<()> {
+    let shown = desk.board.display();
+    ensure!(
+        !desk.saved.locked(desk.board),
+        "KiCad has {shown} open, or left its lock file ~*.lck in a crash. Use Tools > Update PCB \
+         from Schematic there, or close the board, or delete the lock file when KiCad is not \
+         running"
+    );
+    if let Some(change) = desk.waiting.load(desk.board)? {
+        bail!(
+            "The change '{}' waits and is not saved. End it with kicad_resolve, which saves it or \
+             takes it back",
+            change.name
+        );
+    }
+    Ok(())
+}
+
+/// Let KiCad look at the new board, and write it unless something went wrong.
+fn save(desk: &Desk, plan: &Plan, made: &UpdatedBoard, answer: &mut Value) -> Result<()> {
+    let check = |text: &str| desk.files.check(desk.schematic, desk.board, text);
+    // Two runs of several seconds each.
+    let (before, after) = std::thread::scope(|scope| {
+        let before = scope.spawn(|| check(&plan.text));
+        let after = check(&made.text);
+        let before = before.join();
+        let crashed = |_| Err(anyhow::anyhow!("the DRC of the board crashed"));
+        (before.unwrap_or_else(crashed), after)
+    });
+    let ((before, _), (after, filled)) = (before?, after?);
+    let of_parity = |own: &&Violation| PARITY.contains(&own.kind.as_str());
+    let nobody = BTreeMap::new();
+    let parity: Vec<Value> = after
+        .iter()
+        .filter(of_parity)
+        .map(|own| violation_json(own, &nobody))
+        .collect();
+    let wrong = after.iter().any(|own| SETTLED.contains(&own.kind.as_str()));
+    answer["parity"] = json!(parity);
+    let after = DraftFindings {
+        violations: after,
+        ..DraftFindings::default()
+    };
+    answer["drc"] = difference(&before, &after);
+    if wrong && answer["notes"] == json!([]) {
+        answer["ok"] = json!(false);
+        answer["problems"] = json!([
+            "KiCad says that the board still does not follow the schematic, see parity. Nothing \
+             was saved. Please report it"
+        ]);
+        return Ok(());
+    }
+    let backup = desk.files.replace(desk.board, &plan.text, &filled)?;
+    answer["saved"] = json!(true);
+    answer["backup"] = json!(backup.display().to_string());
+    Ok(())
+}
+
+impl Plan {
+    fn of(desk: &Desk, wishes: &Wishes) -> Result<Self> {
+        let text = desk.files.text(desk.board)?;
+        let placed = desk.files.placed(&text)?;
+        let wanted = desk.files.wanted(desk.schematic)?;
+        let update = compare(&wanted, &placed, wishes);
+        let exchanged = update.parts.iter().filter(|part| part.is_exchanged);
+        let new = update.add.iter().copied();
+        let ids: BTreeSet<&str> = new
+            .chain(exchanged.map(|part| part.wanted))
+            .map(|index| wanted[index].footprint.as_str())
+            .collect();
+        let footprints = if ids.is_empty() {
+            BTreeMap::new()
+        } else {
+            desk.files.footprints(desk.board, &text, &ids)?
+        };
+        Ok(Self {
+            text,
+            placed,
+            update,
+            footprints,
+            wanted,
+        })
+    }
+
+    /// Why the update cannot be made.
+    fn problems(&self, wishes: &Wishes) -> Vec<String> {
+        let mut found = Vec::new();
+        for (id, own) in &self.footprints {
+            if let FoundFootprint::Missing(why) = own {
+                let parts = self.with_footprint(id).join(", ");
+                found.push(format!("{parts}: {why}"));
+            }
+        }
+        for reference in &wishes.refresh {
+            let mut parts = self.wanted.iter();
+            let part = parts.find(|part| part.reference == *reference);
+            let own = part.and_then(|part| self.footprints.get(&part.footprint));
+            if let (Some(part), Some(FoundFootprint::Board(_))) = (part, own) {
+                let id = &part.footprint;
+                found.push(format!(
+                    "{reference}: the library of {id} is not installed here, so there is no newer \
+                     footprint to take"
+                ));
+            }
+        }
+        for (reference, problem) in &self.update.problems {
+            match problem {
+                Problem::NoFootprint => {}
+                Problem::SameReference => found.push(format!(
+                    "{reference}: the board has a {reference} that is from another symbol. When \
+                     it is the same part, drawn again, use by_reference. When it is an old one, \
+                     use delete_extra"
+                )),
+                Problem::NotThere => found.push(format!(
+                    "{reference}: the board and the schematic have no such part to refresh"
+                )),
+            }
+        }
+        found
+    }
+
+    fn with_footprint(&self, id: &str) -> Vec<String> {
+        let new = self.update.add.iter().copied();
+        let parts = self.update.parts.iter().filter(|part| part.is_exchanged);
+        new.chain(parts.map(|part| part.wanted))
+            .map(|index| &self.wanted[index])
+            .filter(|part| part.footprint == id)
+            .map(|part| part.reference.clone())
+            .collect()
+    }
+
+    /// What somebody has to look at, and what is no reason to stop.
+    fn notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
+        for (reference, problem) in &self.update.problems {
+            if *problem == Problem::NoFootprint {
+                notes.push(format!(
+                    "{reference} names no footprint, so it does not come to the board"
+                ));
+            }
+        }
+        let added = self.update.add.iter().map(|index| (*index, None));
+        let changed = self.update.parts.iter();
+        let changed =
+            changed.map(|part| (part.wanted, (!part.is_exchanged).then_some(part.placed)));
+        for (index, placed) in added.chain(changed) {
+            let part = &self.wanted[index];
+            let pads: BTreeSet<&str> = match placed {
+                Some(placed) => {
+                    let pads = self.placed.parts[placed].pads.iter();
+                    pads.map(|(number, _)| number.as_str()).collect()
+                }
+                None => {
+                    let own = self.footprints.get(&part.footprint);
+                    let Some(own) = own.and_then(FoundFootprint::definition) else {
+                        continue;
+                    };
+                    own.pads.iter().map(String::as_str).collect()
+                }
+            };
+            let pins = part.pads.keys().filter(|pin| !pads.contains(pin.as_str()));
+            let pins: Vec<&str> = pins.map(String::as_str).collect();
+            if !pins.is_empty() {
+                notes.push(format!(
+                    "{}: {} has no pad for pin {}",
+                    part.reference,
+                    part.footprint,
+                    pins.join(", ")
+                ));
+            }
+        }
+        for net in self.update.nets.iter().filter(|net| !net.others.is_empty()) {
+            notes.push(format!(
+                "the pads of {} are on {} and {} now. Its copper goes to {}, so it has to be cut",
+                net.from,
+                net.to,
+                net.others.join(", "),
+                net.to
+            ));
+        }
+        for net in &self.update.left {
+            notes.push(format!("{net} has copper and no pad any more"));
+        }
+        notes
+    }
+
+    fn json(&self, made: Option<&UpdatedBoard>) -> Value {
+        let update = &self.update;
+        let add = update.add.iter().enumerate().map(|(place, index)| {
+            let part = &self.wanted[*index];
+            let from = match self.footprints.get(&part.footprint) {
+                Some(FoundFootprint::Library(_)) => Some("library"),
+                Some(FoundFootprint::Board(_)) => Some("board"),
+                _ => None,
+            };
+            json!({
+                "ref": part.reference,
+                "value": part.value,
+                "footprint": part.footprint,
+                "sheet": part.sheet,
+                "from": from,
+                "at": made.map(|made| made.added_at[place]),
+            })
+        });
+        let change = update.parts.iter().map(|part| {
+            let differences = part
+                .differences
+                .iter()
+                .map(|one| json!({"what": name_of(&one.what), "from": one.from, "to": one.to}));
+            json!({
+                "ref": self.placed.parts[part.placed].reference,
+                "newFootprint": part.is_exchanged,
+                "changes": differences.collect::<Vec<_>>(),
+            })
+        });
+        let extra = update.extra.iter().map(|extra| {
+            let part = &self.placed.parts[extra.placed];
+            json!({
+                "ref": part.reference,
+                "value": part.value,
+                "footprint": part.footprint,
+                "locked": part.is_locked,
+                "deleted": extra.is_deleted,
+            })
+        });
+        let nets = update.nets.iter().map(|net| {
+            json!({
+                "from": net.from,
+                "to": net.to,
+                "copper": self.placed.copper.get(&net.from),
+            })
+        });
+        json!({
+            "upToDate": update.is_empty(),
+            "add": add.collect::<Vec<_>>(),
+            "change": change.collect::<Vec<_>>(),
+            "extra": extra.collect::<Vec<_>>(),
+            "nets": nets.collect::<Vec<_>>(),
+            "notes": self.notes(),
+        })
+    }
+}
+
+fn name_of(aspect: &Aspect) -> String {
+    match aspect {
+        Aspect::Symbol => "symbol".into(),
+        Aspect::Reference => "reference".into(),
+        Aspect::Value => "value".into(),
+        Aspect::Footprint => "footprint".into(),
+        Aspect::Field(name) => format!("field {name}"),
+        Aspect::Unfitted => "dnp".into(),
+        Aspect::NotInBom => "exclude from BOM".into(),
+        Aspect::NotInPositions => "exclude from position files".into(),
+        Aspect::Pad(number) => format!("net of pad {number}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    use pcbcraft_domain::board_update::{PadNet, PlacedPart};
+    use pcbcraft_domain::validate::Severity;
+
+    use super::*;
+    use crate::ports::{Definition, Edit, OpenBoard, SavedState, WaitingChange};
+
+    /// A board file is a list of references, `R1 R2`. A part keeps its symbol
+    /// when its reference is there.
+    #[derive(Default)]
+    struct Project {
+        file: Mutex<String>,
+        wanted: Vec<WantedPart>,
+        missing: Option<&'static str>,
+        is_only_on_board: bool,
+        /// What KiCad finds in every board.
+        finds: Option<&'static str>,
+        is_locked: bool,
+        waits: bool,
+    }
+
+    fn part(reference: &str) -> WantedPart {
+        WantedPart {
+            paths: vec![format!("/{reference}")],
+            reference: reference.into(),
+            footprint: "own:R".into(),
+            ..WantedPart::default()
+        }
+    }
+
+    impl Project {
+        fn new(board: &str, wanted: &[&str]) -> Self {
+            Self {
+                file: Mutex::new(board.into()),
+                wanted: wanted.iter().map(|reference| part(reference)).collect(),
+                ..Self::default()
+            }
+        }
+
+        fn update(&self, change: impl FnOnce(&mut Request)) -> Result<Value> {
+            let mut request = Request {
+                apply: true,
+                ..Request::default()
+            };
+            change(&mut request);
+            let desk = Desk {
+                schematic: Path::new("/a.kicad_sch"),
+                board: Path::new("/a.kicad_pcb"),
+                files: self,
+                saved: self,
+                waiting: self,
+            };
+            update(&desk, &request)
+        }
+
+        fn has(&self) -> String {
+            self.file.lock().unwrap().clone()
+        }
+    }
+
+    impl BoardUpdater for Project {
+        fn wanted(&self, _: &Path) -> Result<Vec<WantedPart>> {
+            Ok(self.wanted.clone())
+        }
+
+        fn text(&self, _: &Path) -> Result<String> {
+            Ok(self.has())
+        }
+
+        fn placed(&self, text: &str) -> Result<PlacedBoard> {
+            let part = |reference: &str| PlacedPart {
+                path: Some(format!("/{reference}")),
+                reference: reference.into(),
+                footprint: "own:R".into(),
+                pads: vec![("1".into(), PadNet::default())],
+                ..PlacedPart::default()
+            };
+            Ok(PlacedBoard {
+                parts: text.split_whitespace().map(part).collect(),
+                ..PlacedBoard::default()
+            })
+        }
+
+        fn footprints(
+            &self,
+            _: &Path,
+            _: &str,
+            ids: &BTreeSet<&str>,
+        ) -> Result<BTreeMap<String, FoundFootprint>> {
+            let own = Definition {
+                text: String::new(),
+                pads: ["1".to_string()].into(),
+            };
+            let own = match self.missing {
+                Some(why) => FoundFootprint::Missing(why.into()),
+                None if self.is_only_on_board => FoundFootprint::Board(own),
+                None => FoundFootprint::Library(own),
+            };
+            let found = ids.iter().map(|id| (id.to_string(), own.clone()));
+            Ok(found.collect())
+        }
+
+        fn updated(
+            &self,
+            text: &str,
+            wanted: &[WantedPart],
+            placed: &PlacedBoard,
+            update: &BoardUpdate,
+            _: &BTreeMap<String, FoundFootprint>,
+        ) -> Result<UpdatedBoard> {
+            let gone = update.extra.iter().filter(|extra| extra.is_deleted);
+            let gone: Vec<&str> = gone
+                .map(|extra| placed.parts[extra.placed].reference.as_str())
+                .collect();
+            let kept = text.split_whitespace().filter(|own| !gone.contains(own));
+            let new = update
+                .add
+                .iter()
+                .map(|index| wanted[*index].reference.as_str());
+            Ok(UpdatedBoard {
+                text: kept.chain(new).collect::<Vec<_>>().join(" "),
+                added_at: vec![[1.0, 2.0]; update.add.len()],
+            })
+        }
+
+        fn check(&self, _: &Path, _: &Path, text: &str) -> Result<(Vec<Violation>, String)> {
+            let found = self.finds.map(|kind| Violation {
+                check: "drc".into(),
+                severity: Severity::Error,
+                kind: kind.into(),
+                description: "wrong".into(),
+                items: Vec::new(),
+            });
+            Ok((found.into_iter().collect(), text.to_string()))
+        }
+
+        fn replace(&self, _: &Path, old: &str, new: &str) -> Result<PathBuf> {
+            let mut file = self.file.lock().unwrap();
+            assert_eq!(*file, old);
+            *file = new.into();
+            Ok("/before".into())
+        }
+    }
+
+    impl SavedBoard for Project {
+        fn locked(&self, _: &Path) -> bool {
+            self.is_locked
+        }
+
+        fn open(&self, _: &Path) -> Result<Box<dyn OpenBoard>> {
+            unreachable!()
+        }
+
+        fn compare(&self, _: &Path, _: &str) -> Result<SavedState> {
+            unreachable!()
+        }
+
+        fn differences(&self, _: &str, _: &str) -> Result<Vec<String>> {
+            unreachable!()
+        }
+
+        fn side_effects(&self, _: &str, _: &str, _: &[Edit]) -> Result<Vec<String>> {
+            unreachable!()
+        }
+
+        fn ids_within(&self, _: &str, _: &str) -> Result<Vec<String>> {
+            unreachable!()
+        }
+
+        fn drc(&self, _: &Path, _: &str, _: bool) -> Result<Vec<Violation>> {
+            unreachable!()
+        }
+    }
+
+    impl WaitingChanges for Project {
+        fn load(&self, _: &Path) -> Result<Option<WaitingChange>> {
+            Ok(self.waits.then(|| WaitingChange {
+                name: "GND".into(),
+                copper: Vec::new(),
+                removed: Vec::new(),
+                moved: Vec::new(),
+                checked: None,
+            }))
+        }
+
+        fn store(&self, _: &Path, _: &WaitingChange) -> Result<()> {
+            unreachable!()
+        }
+
+        fn clear(&self, _: &Path) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    fn problem(answer: &Value) -> &str {
+        assert_eq!(
+            (&answer["ok"], &answer["saved"]),
+            (&json!(false), &json!(false))
+        );
+        answer["problems"][0].as_str().unwrap()
+    }
+
+    #[test]
+    fn a_new_part_is_told_first_and_added_when_asked() {
+        let project = Project::new("R1", &["R1", "R2"]);
+        let answer = project.update(|it| it.apply = false).unwrap();
+        assert_eq!(answer["add"][0]["ref"], "R2", "{answer}");
+        assert_eq!(answer["add"][0]["at"], json!([1.0, 2.0]));
+        assert_eq!(
+            (&answer["ok"], &answer["saved"]),
+            (&json!(true), &json!(false))
+        );
+        assert_eq!(project.has(), "R1");
+        let answer = project.update(|_| {}).unwrap();
+        assert_eq!(
+            (&answer["saved"], &answer["backup"]),
+            (&json!(true), &json!("/before"))
+        );
+        assert_eq!(project.has(), "R1 R2");
+        let answer = project.update(|_| {}).unwrap();
+        assert_eq!(
+            (&answer["upToDate"], &answer["saved"]),
+            (&json!(true), &json!(false))
+        );
+    }
+
+    #[test]
+    fn what_is_in_the_way_is_said_before_anything_changes() {
+        let refused = |change: fn(&mut Project)| {
+            let mut project = Project::new("R1", &["R1", "R2"]);
+            change(&mut project);
+            let answer = project.update(|it| it.wishes.refresh = ["R1".to_string()].into());
+            assert_eq!(project.has(), "R1");
+            answer
+        };
+        let locked = refused(|it| it.is_locked = true).unwrap_err().to_string();
+        assert!(locked.contains("Tools > Update PCB"), "{locked}");
+        let waits = refused(|it| it.waits = true).unwrap_err().to_string();
+        assert!(waits.contains("'GND' waits"), "{waits}");
+        let missing = refused(|it| it.missing = Some("it is gone")).unwrap();
+        assert_eq!(problem(&missing), "R2, R1: it is gone");
+        let stale = refused(|it| it.is_only_on_board = true).unwrap();
+        assert!(
+            problem(&stale).contains("R1: the library of own:R"),
+            "{stale}"
+        );
+        let wrong = refused(|it| it.finds = Some("net_conflict")).unwrap();
+        assert!(problem(&wrong).contains("see parity"), "{wrong}");
+        let again = refused(|it| it.wanted[0].paths[0] = "/new".into()).unwrap();
+        assert!(problem(&again).contains("by_reference"), "{again}");
+    }
+
+    #[test]
+    fn what_needs_a_person_is_a_note() {
+        let mut project = Project::new("R1 R9", &["R1", "R2", "TP1"]);
+        project.wanted[1].pads.insert("7".into(), PadNet::default());
+        project.wanted[2].footprint.clear();
+        // KiCad complains about the pin, and the note says why.
+        project.finds = Some("net_conflict");
+        let answer = project.update(|_| {}).unwrap();
+        assert_eq!(answer["saved"], true, "{answer}");
+        assert_eq!(
+            answer["notes"],
+            json!([
+                "TP1 names no footprint, so it does not come to the board",
+                "R2: own:R has no pad for pin 7"
+            ])
+        );
+        assert_eq!(answer["extra"][0]["ref"], "R9");
+        assert_eq!(answer["parity"][0]["rule"], "net_conflict", "{answer}");
+        assert_eq!(project.has(), "R1 R9 R2");
+        let answer = project.update(|it| it.wishes.delete_extra = true).unwrap();
+        assert_eq!(answer["extra"][0]["deleted"], true, "{answer}");
+        assert_eq!(project.has(), "R1 R2");
+    }
+}

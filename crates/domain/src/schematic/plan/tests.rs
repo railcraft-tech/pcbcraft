@@ -3,12 +3,12 @@ use std::sync::Arc;
 use super::super::draw::tests::{ground_symbol, Dice};
 use super::super::test_sheet::*;
 use super::super::{
-    flaws, frame, new_flaws, Align, Area, Flaw, FlawKind, Item, LibSymbol, Note, NoteKind, Owner,
-    Placed, Sheet, SheetBox, Sign, Style, Turn, WireKind, GRID,
+    clusters, flaws, frame, new_flaws, Align, Area, Flaw, FlawKind, Item, LibSymbol, Note,
+    NoteKind, Owner, Placed, Sheet, SheetBox, Sign, Style, Turn, Way, WireKind, GRID,
 };
 use super::*;
 
-fn chip() -> LibSymbol {
+pub(super) fn chip() -> LibSymbol {
     let left = ["1:VIN:power_in", "2:EN:input", "3:FB:input"];
     let right = [
         "4:SW:output",
@@ -22,18 +22,18 @@ fn chip() -> LibSymbol {
     }
 }
 
-fn resistor() -> LibSymbol {
+pub(super) fn resistor() -> LibSymbol {
     LibSymbol {
         fields: fields("R"),
         ..part("Device:R", &["1"], &["2"])
     }
 }
 
-fn fields(prefix: &str) -> Vec<super::super::Field> {
+pub(super) fn fields(prefix: &str) -> Vec<super::super::Field> {
     vec![field("Reference", prefix), field("Value", "?")]
 }
 
-fn new(reference: &str, lib: LibSymbol, spot: Spot) -> NewSymbol {
+pub(super) fn new(reference: &str, lib: LibSymbol, spot: Spot) -> NewSymbol {
     NewSymbol {
         lib: Arc::new(lib),
         reference: reference.to_string(),
@@ -41,12 +41,12 @@ fn new(reference: &str, lib: LibSymbol, spot: Spot) -> NewSymbol {
         turn: Turn::default(),
         unit: 1,
         fields: vec![("Value".to_string(), "10k".to_string())],
-        dnp: false,
+        marks: Marks::default(),
     }
 }
 
 /// A main sheet with nothing on it.
-fn empty() -> Plan {
+pub(super) fn empty() -> Plan {
     let main = Sheet {
         paper: Spot::from_mm(297.0, 210.0),
         file: "main.kicad_sch".to_string(),
@@ -55,7 +55,7 @@ fn empty() -> Plan {
     Plan::new(project(main, Vec::new()))
 }
 
-fn supply_sign(name: &str) -> GlobalSign {
+pub(super) fn supply_sign(name: &str) -> GlobalSign {
     let Sign::Supply(symbol) = ground_symbol(name) else {
         unreachable!()
     };
@@ -63,37 +63,44 @@ fn supply_sign(name: &str) -> GlobalSign {
 }
 
 /// Adds a part that has to fit.
-fn add(plan: &mut Plan, part: NewSymbol, place: Place) {
+pub(super) fn add(plan: &mut Plan, part: NewSymbol, place: Place) {
     assert!(plan.place(part, place, false).unwrap().is_ok());
 }
 
-fn ends(plan: &Plan, pins: &str) -> Vec<End> {
+pub(super) fn ends(plan: &Plan, pins: &str) -> Vec<End> {
     let pins = pins.split_whitespace();
     pins.flat_map(|pin| plan.ends(pin).unwrap()).collect()
 }
 
-fn connect(plan: &mut Plan, pins: &str) {
+pub(super) fn connect(plan: &mut Plan, pins: &str) {
     plan.connect(&ends(plan, pins), false).unwrap();
 }
 
-fn name(plan: &mut Plan, name: &str, pins: &str) -> Result<usize, PlanError> {
+pub(super) fn name(plan: &mut Plan, name: &str, pins: &str) -> Result<usize, PlanError> {
     plan.name(&ends(plan, pins), name, None, false)
 }
 
-fn power(plan: &mut Plan, name: &str, pins: &str) {
+pub(super) fn power(plan: &mut Plan, name: &str, pins: &str) {
     let sign = Some(supply_sign(name));
     plan.name(&ends(plan, pins), name, sign, false).unwrap();
 }
 
 /// Draws the plan and looks at the result: everything is connected as planned,
 /// and nothing breaks a rule.
-fn drawn(plan: &Plan) -> Drawing {
+pub(super) fn drawn(plan: &Plan) -> Drawing {
+    let count = plan.schematic().sheets.len();
+    drawn_well(plan, count)
+}
+
+/// The same for the first sheets. The others are not nice to look at.
+pub(super) fn drawn_well(plan: &Plan, count: usize) -> Drawing {
     let drawing = plan.draw();
     assert_eq!(drawing.mistakes, []);
     for net in &drawing.nets {
         assert_eq!(net.missed, [], "{}", net.name);
     }
-    for (index, sheet) in drawing.schematic.sheets.iter().enumerate() {
+    let sheets = drawing.schematic.sheets.iter().take(count);
+    for (index, sheet) in sheets.enumerate() {
         let page = drawing.schematic.pages.iter();
         let page = page.clone().find(|page| page.sheet == index).unwrap();
         assert_eq!(flaws(sheet, &page.path), [], "{}", page.name);
@@ -102,7 +109,7 @@ fn drawn(plan: &Plan) -> Drawing {
 }
 
 /// The parts on the net of a pin, by their references.
-fn net(drawing: &Drawing, pin: &str) -> (String, Vec<String>) {
+pub(super) fn net(drawing: &Drawing, pin: &str) -> (String, Vec<String>) {
     let plan = Plan::new(drawing.schematic.clone());
     let own = plan.net_of(&ends(&plan, pin)[0]).unwrap();
     let pins = plan.net_ends(own).filter(|end| !end.is_port);
@@ -197,7 +204,7 @@ fn a_net_between_sheets_gets_pins_on_their_boxes() {
 }
 
 /// R1 and R2 joined by a line, R3 and R4 by a label, and a ground at R4.
-fn old() -> Schematic {
+pub(super) fn old() -> Schematic {
     let resistor = |reference: &str, spot: Spot| {
         let mut own = symbol(reference, "10k", &resistor(), spot);
         own.id = format!("old-{reference}");
@@ -417,7 +424,7 @@ fn a_part_is_not_placed_where_something_is() {
 }
 
 /// The sheet Ch is shown twice, with R1 on one page and R2 on the other.
-fn twice() -> Schematic {
+pub(super) fn twice() -> Schematic {
     let mut own = symbol("R1", "10k", &resistor(), at(30, 30));
     own.fields.retain(|field| field.name == "Value");
     own.fields[0].at = at(30, 28);
@@ -851,7 +858,7 @@ fn a_pin_without_room_is_reported_for_all_pages_at_once() {
         .nets
         .iter()
         .flat_map(|net| &net.missed)
-        .map(|end| plan.end_name(end))
+        .map(|own| own.name.clone())
         .collect();
     assert_eq!(missed, ["R1.2"]);
     assert_eq!(drawing.mistakes, []);
@@ -929,7 +936,7 @@ fn a_sheet_that_has_a_net_already_is_left_alone() {
 
 /// Three groups on one sheet: R1 and R2 on the line MID in `Divider`, R3 beside
 /// it in `Load`, and R4 below in another `Load`. L1 stands alone.
-fn grouped() -> Schematic {
+pub(super) fn grouped() -> Schematic {
     let resistor = |reference: &str, spot: Spot| {
         let mut own = symbol(reference, "10k", &resistor(), spot);
         own.id = format!("old-{reference}");
@@ -1367,4 +1374,254 @@ fn a_larger_paper_has_room() {
     );
     let paper = drawn(&plan).schematic.sheets[1].paper;
     assert_eq!(paper, Spot::from_mm(297.0, 420.0));
+}
+
+/// A box with a ground pin over a supply pin. Both nets are in the whole project,
+/// from symbols on the sheet below too.
+fn supplied_box() -> Schematic {
+    let ground = |name: &str, at_: Spot| {
+        let Sign::Supply(lib) = ground_symbol(name) else {
+            unreachable!()
+        };
+        let mut own = lib.moved(at_);
+        own.id = format!("{name}-{}-{}", at_.x, at_.y);
+        own
+    };
+    let mut main = Sheet {
+        paper: Spot::from_mm(297.0, 210.0),
+        file: "main.kicad_sch".to_string(),
+        boxes: vec![sheet_box("Sub", &[("GND", at(0, 2)), ("VCC", at(0, 3))])],
+        ..Sheet::default()
+    };
+    main.boxes[0].shift(at(40, 20));
+    let [first, second] = [0, 1].map(|pin| main.boxes[0].pins[pin].at);
+    main.wires.push(wire(first - at(4, 0), first));
+    main.wires.push(wire(second - at(8, 0), second));
+    main.symbols.push(ground("GND", first - at(4, 0)));
+    main.symbols.push(ground("VCC", second - at(8, 0)));
+    let mut below = Sheet {
+        paper: Spot::from_mm(297.0, 210.0),
+        file: "sub.kicad_sch".to_string(),
+        ..Sheet::default()
+    };
+    for (name, row) in [("GND", 10), ("VCC", 20)] {
+        below.symbols.push(ground(name, at(20, row)));
+        below.wires.push(wire(at(12, row), at(20, row)));
+        below
+            .labels
+            .push(label(LabelKind::Sheet, name, at(16, row)));
+        let mut part = symbol(&format!("R{row}"), "10k", &resistor(), at(10, row));
+        part.id = format!("r{row}");
+        below.symbols.push(part);
+    }
+    project(main, vec![below])
+}
+
+#[test]
+fn a_supply_pin_of_a_box_keeps_its_symbol_when_the_box_moves() {
+    let mut plan = Plan::new(supplied_box());
+    plan.move_box(1, at(60, 40)).unwrap();
+    let drawing = drawn_well(&plan, 1);
+    let sheet = &drawing.schematic.sheets[0];
+    for (pin, name) in ["GND", "VCC"].into_iter().enumerate() {
+        let port = Item::Port(0, pin);
+        let clusters = clusters(sheet, "/main");
+        let own = clusters.iter().find(|own| own.contains(&port)).unwrap();
+        let mut symbols = own.iter().filter_map(|item| match item {
+            Item::Pin(symbol, _) => Some(sheet.symbols[*symbol].value()),
+            _ => None,
+        });
+        assert_eq!(symbols.next(), Some(name));
+    }
+}
+
+/// The clusters of a sheet that have a pin of its first box in them, as the
+/// names of their labels and supply symbols.
+fn at_ports(sheet: &Sheet) -> Vec<Vec<String>> {
+    let clusters = clusters(sheet, "/main");
+    let ports = 0..sheet.boxes[0].pins.len();
+    let at_port = ports.map(|pin| {
+        let mut own = clusters.iter();
+        let own = own.find(|own| own.contains(&Item::Port(0, pin))).unwrap();
+        let names = own.iter().filter_map(|item| match item {
+            Item::Pin(symbol, _) => Some(sheet.symbols[*symbol].value().to_string()),
+            Item::Label(label) => Some(sheet.labels[*label].text.clone()),
+            _ => None,
+        });
+        names.collect()
+    });
+    at_port.collect()
+}
+
+#[test]
+fn a_box_loses_a_pin_whose_label_is_gone() {
+    // Nothing is left on the ground net of the sheet below.
+    let mut plan = Plan::new(supplied_box());
+    plan.remove_part("R10", None).unwrap();
+    // The steps after it can still use the pin.
+    assert_eq!(plan.end_name(&ends(&plan, "Sub.GND")[0]), "Sub.GND");
+    let drawing = drawn_well(&plan, 1);
+    let sheet = &drawing.schematic.sheets[0];
+    assert_eq!(at_ports(sheet), [["VCC"]]);
+    assert_eq!((sheet.symbols.len(), sheet.wires.len()), (1, 1));
+
+    // A part that comes back finds the pin where it was.
+    let below = Place::Sheet(1);
+    add(&mut plan, new("R11", resistor(), at(40, 10)), below);
+    power(&mut plan, "GND", "R11.1");
+    plan.net_of(&ends(&plan, "Sub.GND")[0]).unwrap();
+    assert_eq!(
+        drawn_well(&plan, 1).schematic.sheets[0].boxes[0].pins.len(),
+        1
+    );
+
+    // A pin that had no label before the plan is no work of the plan.
+    let mut old = supplied_box();
+    old.sheets[1].labels.remove(0);
+    let mut plan = Plan::new(old);
+    plan.remove_part("R20", None).unwrap();
+    let own = &drawn_well(&plan, 1).schematic.sheets[0].boxes[0].pins;
+    assert_eq!(
+        own.iter().map(|pin| &*pin.name).collect::<Vec<_>>(),
+        ["GND"]
+    );
+}
+
+/// Two parts on the main sheet and one below, on one net through a box.
+fn led_through() -> Schematic {
+    let mut plan = empty();
+    let page = plan.add_sheet(0, "Sub", "sub.kicad_sch", "", None).unwrap();
+    let group = plan.add_group(page, "sub", "Below", None).unwrap();
+    let above = plan.add_group(0, "main", "Above", None).unwrap();
+    for (reference, group, row) in [("R1", above, 0), ("R2", above, 8), ("R3", group, 0)] {
+        add(
+            &mut plan,
+            new(reference, resistor(), at(0, row)),
+            Place::Group(group),
+        );
+    }
+    add(
+        &mut plan,
+        new("R4", resistor(), at(0, 8)),
+        Place::Group(group),
+    );
+    name(&mut plan, "SDA", "R1.1 R2.1 R3.1").unwrap();
+    connect(&mut plan, "R4.1 R3.1");
+    connect(&mut plan, "R1.2 R3.2");
+    saved(&drawn(&plan))
+}
+
+#[test]
+fn the_pin_of_a_box_has_a_name_and_can_go() {
+    let old = led_through();
+    let mut plan = Plan::new(old.clone());
+    let error = plan.ends("Sub.SCL").unwrap_err().to_string();
+    assert!(error.contains("no pin of the box of /Sub/"), "{error}");
+    let error = plan.ends("Sup.SDA").unwrap_err().to_string();
+    assert!(error.contains("no part 'Sup'"), "{error}");
+    let port = ends(&plan, "Sub.SDA");
+    let error = plan.disconnect(&port).unwrap_err().to_string();
+    assert!(error.contains("delete(\"Sub.SDA\")"), "{error}");
+    assert!(plan.leave_open(&port).is_err());
+
+    plan.remove_port(&port[0]).unwrap();
+    let drawing = drawn(&plan);
+    assert_eq!(net(&drawing, "R1.1").1, ["R1.1", "R2.1"]);
+    assert_eq!(
+        net(&drawing, "R3.1"),
+        ("/Sub/SDA".into(), vec!["R3.1".into(), "R4.1".into()])
+    );
+    let [main, below] = [0, 1].map(|sheet| &drawing.schematic.sheets[sheet]);
+    assert_eq!(main.boxes[0].pins.len(), 1);
+    let up = below
+        .labels
+        .iter()
+        .filter(|label| label.kind == LabelKind::Sheet);
+    assert_eq!(up.count(), 1);
+    // The other net still goes through the box.
+    assert_eq!(net(&drawing, "R1.2").1, ["R1.2", "R3.2"]);
+
+    // The pin of a box can be put on a net like any other.
+    let mut plan = Plan::new(old);
+    add(
+        &mut plan,
+        new("R5", resistor(), at(60, 60)),
+        Place::Sheet(0),
+    );
+    connect(&mut plan, "Sub.SDA R5.2");
+    let drawing = drawn(&plan);
+    assert_eq!(net(&drawing, "R5.2").1.len(), 5);
+}
+
+#[test]
+fn a_new_sheet_has_no_pins_to_name_yet() {
+    let mut plan = empty();
+    plan.add_sheet(0, "Sub", "sub.kicad_sch", "", None).unwrap();
+    let error = plan.ends("Sub.SDA").unwrap_err().to_string();
+    assert!(error.contains("is a new sheet"), "{error}");
+}
+
+#[test]
+fn a_box_gets_another_size_and_other_places_for_its_pins() {
+    let shape = |size: Option<Spot>, left: &[&str], right: &[&str]| BoxShape {
+        size,
+        sides: [left, right].map(|names| names.iter().map(|name| name.to_string()).collect()),
+    };
+    let sides = |own: &SheetBox| {
+        [Way::Left, Way::Right].map(|way| {
+            let mut pins: Vec<_> = own.pins.iter().filter(|pin| pin.out == way).collect();
+            pins.sort_by_key(|pin| pin.at.y);
+            pins.iter().map(|pin| pin.name.clone()).collect::<Vec<_>>()
+        })
+    };
+    let old = supplied_box();
+    let mut plan = Plan::new(old.clone());
+    let corner = old.sheets[0].boxes[0].area.min;
+    plan.shape_box(1, shape(Some(at(20, 8)), &["VCC"], &["GND"]))
+        .unwrap();
+    let drawing = drawn_well(&plan, 1);
+    let sheet = &drawing.schematic.sheets[0];
+    let own = &sheet.boxes[0];
+    assert_eq!(own.area, Area::between(corner, corner + at(20, 8)));
+    assert_eq!(sides(own), [["VCC"], ["GND"]]);
+    assert_eq!(own.pins[0].at, corner + at(20, 1));
+    assert_eq!(at_ports(sheet), [["GND"], ["VCC"]]);
+
+    // Only another order, and a size that is too small for the pins.
+    let mut plan = Plan::new(old.clone());
+    plan.shape_box(1, shape(Some(at(1, 1)), &["VCC"], &[]))
+        .unwrap();
+    let drawing = drawn_well(&plan, 1);
+    let own = &drawing.schematic.sheets[0].boxes[0];
+    assert_eq!(sides(own), [vec!["VCC", "GND"], vec![]]);
+    assert!(own.area.width() > at(2, 0).x && own.area.height() == at(0, 4).y);
+
+    let mut plan = Plan::new(old);
+    assert!(plan.shape_box(1, shape(None, &["SDA"], &[])).is_err());
+    assert!(plan.shape_box(1, shape(None, &["GND"], &["GND"])).is_err());
+
+    // A new box takes the size when it is drawn.
+    let mut plan = empty();
+    let page = plan
+        .add_sheet(0, "Sub", "sub.kicad_sch", "", Some(at(20, 20)))
+        .unwrap();
+    plan.shape_box(page, shape(Some(at(20, 12)), &[], &[]))
+        .unwrap();
+    add(
+        &mut plan,
+        new("R1", resistor(), at(60, 20)),
+        Place::Sheet(0),
+    );
+    let group = plan.add_group(page, "sub", "Below", None).unwrap();
+    add(
+        &mut plan,
+        new("R2", resistor(), at(0, 0)),
+        Place::Group(group),
+    );
+    connect(&mut plan, "R1.1 R2.1");
+    let own = drawn(&plan).schematic.sheets[0].boxes[0].area;
+    assert_eq!(own, Area::between(at(20, 20), at(40, 32)));
+    let mut plan = empty();
+    let page = plan.add_sheet(0, "Sub", "sub.kicad_sch", "", None).unwrap();
+    assert!(plan.shape_box(page, BoxShape::default()).is_err());
 }

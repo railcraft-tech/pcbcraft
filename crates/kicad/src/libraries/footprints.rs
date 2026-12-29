@@ -2,7 +2,7 @@
 
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_application::ports::FootprintLibrary;
@@ -34,6 +34,16 @@ impl FootprintLibrary for KiCad {
 impl Libraries {
     /// None when the library is not installed here, so nobody can tell.
     fn footprint(&self, id: &str) -> Result<Option<LibFootprint>> {
+        let Some((file, text)) = self.footprint_text(id)? else {
+            return Ok(None);
+        };
+        let footprint = lib_footprint(&text, id);
+        let footprint = footprint.with_context(|| format!("cannot read {}", file.display()))?;
+        Ok(Some(footprint))
+    }
+
+    /// The file of a footprint and what is in it.
+    pub fn footprint_text(&self, id: &str) -> Result<Option<(PathBuf, String)>> {
         let (library, name) = self.find(id)?;
         let Some(library) = library else {
             if self.is_complete {
@@ -50,9 +60,9 @@ impl Libraries {
             bail!(unknown("footprint", name, &names));
         }
         let file = library.path.join(format!("{name}.{EXTENSION}"));
-        let wrong = || format!("cannot read {}", file.display());
-        let text = fs::read_to_string(&file).with_context(wrong)?;
-        lib_footprint(&text, id).with_context(wrong).map(Some)
+        let text = fs::read_to_string(&file);
+        let text = text.with_context(|| format!("cannot read {}", file.display()))?;
+        Ok(Some((file, text)))
     }
 
     /// The footprints with all of the words in their name. When there is none,

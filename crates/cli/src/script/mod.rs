@@ -43,7 +43,7 @@ pub struct Request {
     /// ARGS, as JSON so the request can move to the script thread.
     pub args: serde_json::Map<String, serde_json::Value>,
     pub limits: Limits,
-    /// Emitted files are also written here.
+    /// Emitted files are also written here, and what a script writes by itself.
     pub output_dir: Option<PathBuf>,
     /// The CLI prints as the script runs and writes emitted files; MCP
     /// collects the output and returns the files.
@@ -201,9 +201,25 @@ impl Session {
         &self.cwd
     }
 
-    /// A path a script names, resolved in the project directory. An absolute
-    /// path, or one that climbs out with `..`, is refused.
-    pub fn path(&self, path: &str) -> Result<PathBuf, String> {
+    /// Where a file goes that a script writes: into `output_dir`, or into the
+    /// project directory without one.
+    pub fn path_to_write(&self, path: &str) -> Result<PathBuf, String> {
+        let folder = self.output_dir.as_ref().unwrap_or(&self.cwd);
+        Ok(folder.join(Self::inside(path)?))
+    }
+
+    /// A file that a script reads. What it wrote into `output_dir` comes before what
+    /// has the same name in the project directory.
+    pub fn path_to_read(&self, path: &str) -> Result<PathBuf, String> {
+        let relative = Self::inside(path)?;
+        let written = self.output_dir.as_ref().map(|dir| dir.join(relative));
+        let written = written.filter(|path| path.is_file());
+        Ok(written.unwrap_or_else(|| self.cwd.join(relative)))
+    }
+
+    /// A path that a script may name. An absolute one, or one that climbs out with
+    /// `..`, is refused.
+    fn inside(path: &str) -> Result<&Path, String> {
         let relative = Path::new(path);
         let escapes = relative.components().any(|part| {
             !matches!(
@@ -216,7 +232,7 @@ impl Session {
                 "'{path}' is not a path inside the project directory"
             ));
         }
-        Ok(self.cwd.join(relative))
+        Ok(relative)
     }
 
     /// Count `bytes` of files or output against the run's budget.

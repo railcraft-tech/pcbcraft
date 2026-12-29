@@ -75,13 +75,13 @@ impl SchematicFiles for KiCad {
     }
 }
 
-pub(super) struct Copy {
+pub(crate) struct Copy {
     folder: ScratchDir,
     pub main: PathBuf,
     /// The main sheet of the project.
     origin: PathBuf,
     sheets: Vec<SheetFile>,
-    cli: KiCadCli,
+    pub cli: KiCadCli,
     /// The files of KiCad's drawings, by the names of the pages.
     drawings: HashMap<String, String>,
     is_drawn: Mutex<bool>,

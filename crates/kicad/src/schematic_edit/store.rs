@@ -1,7 +1,7 @@
 //! The files of the sheets, and what `apply` did to them last.
 
-use std::fs::{self, File};
-use std::io::{ErrorKind, Write};
+use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
@@ -10,7 +10,6 @@ use pcbcraft_application::ports::{ChangedPage, SchematicEditor, SheetChange, She
 use super::trial::main_of_copy;
 use crate::record;
 use crate::saved::lock_file;
-use crate::scratch::unique_suffix;
 use crate::KiCad;
 
 impl SheetStore for KiCad {
@@ -35,7 +34,7 @@ impl SheetStore for KiCad {
         ensure!(file.ends_with(".kicad_sch"), "{file} is not a sheet");
         let path = path_of(main, file);
         let written = match text {
-            Some(text) => replace(&path, text),
+            Some(text) => record::replace(&path, text),
             None => fs::remove_file(&path),
         };
         written.with_context(|| format!("cannot write {}", path.display()))
@@ -107,32 +106,6 @@ fn record_of(main: &Path) -> PathBuf {
 pub(super) fn copy_of(main: &Path) -> PathBuf {
     let name = main.file_stem().unwrap_or_default().to_string_lossy();
     record::beside(main, &format!("{name}-schematic"))
-}
-
-/// Puts a new file in the place of an old one, which is there until the new one
-/// is complete.
-fn replace(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    // A link stays, and what it leads to is replaced.
-    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let new = path.with_file_name(format!(".{name}.{}", unique_suffix()));
-    let write = || {
-        let mut file = File::create(&new)?;
-        file.write_all(text.as_bytes())?;
-        if let Ok(old) = fs::metadata(&path) {
-            file.set_permissions(old.permissions())?;
-        }
-        file.sync_all()?;
-        fs::rename(&new, &path)
-    };
-    let written = write();
-    if written.is_err() {
-        let _ = fs::remove_file(&new);
-    }
-    written
 }
 
 #[cfg(test)]

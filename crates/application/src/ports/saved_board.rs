@@ -2,7 +2,7 @@ use std::path::Path;
 
 use pcbcraft_domain::validate::Violation;
 
-use super::Edit;
+use super::{Edit, OpenBoard};
 
 /// The file of a board, seen beside the same board in an editor.
 ///
@@ -12,6 +12,10 @@ use super::Edit;
 pub trait SavedBoard: Sync {
     /// An editor holds the lock of the file.
     fn locked(&self, board: &Path) -> bool;
+
+    /// The file itself as a board to work on, when no editor has it. What is
+    /// not saved waits beside it for the next call.
+    fn open(&self, board: &Path) -> anyhow::Result<Box<dyn OpenBoard>>;
 
     /// How the file differs from the text of the board that is open.
     fn compare(&self, board: &Path, open: &str) -> anyhow::Result<SavedState>;

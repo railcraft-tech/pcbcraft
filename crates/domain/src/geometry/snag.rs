@@ -81,6 +81,18 @@ impl Snag {
             _ => true,
         }
     }
+
+    /// Whether it is in the way when the text of the board file is changed. A
+    /// text loses nothing, and most things in it are relative to the part.
+    pub fn stops_in_file(self, from: Placement, to: Placement) -> bool {
+        match self {
+            Self::Dimension | Self::Table => true,
+            Self::TextBox | Self::Picture => {
+                from.back != to.back || (to.rotation - from.rotation).rem_euclid(360.0) > 1e-7
+            }
+            _ => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -108,5 +120,19 @@ mod tests {
         assert!(!stops(Snag::Picture, 30.0, (390.0, false)));
         assert!(stops(Snag::Picture, 30.0, (120.0, false)));
         assert!(stops(Snag::Picture, 0.0, (0.0, true)));
+    }
+
+    #[test]
+    fn a_text_keeps_what_kicad_loses() {
+        let place = |x, rotation| Placement {
+            at: Point::new(x, 0.0),
+            rotation,
+            back: false,
+        };
+        let stops =
+            |snag: Snag, rotation| snag.stops_in_file(place(0.0, 0.0), place(1.0, rotation));
+        assert!(!stops(Snag::Group, 90.0) && !stops(Snag::RoundRectangle, 45.0));
+        assert!(!stops(Snag::TextBox, 0.0) && stops(Snag::TextBox, 90.0));
+        assert!(stops(Snag::Dimension, 0.0));
     }
 }

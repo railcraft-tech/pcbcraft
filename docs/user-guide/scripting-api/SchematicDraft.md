@@ -87,12 +87,26 @@ A new sheet with its box on the main one, or one that is there already. The next
 |---|---|
 | `file` | Its file. Made from the name when left out: `power-supply.kicad_sch` for `Power supply` |
 | `title` | The title in its title block. Without it, the name |
+| `rev`, `date`, `company`, `comments` | The rest of the title block. `comments` is an array of at most 9 texts, `""` for an empty line. An empty text takes away what was there |
+| `all_sheets` | `true` writes `rev`, `date`, `company`, and `comments` on every sheet of the project |
 | `description` | What the sheet is for, in one line of at most 60 characters. It stands below the box and moves with it |
 | `parent` | The sheet that gets the box, when it is not the main one |
 | `at` | The upper left corner of the box. Without it, the box stands beside the one that it shares the most nets with, so that straight lines join them. It moves the box of a sheet that is there, with its connections |
+| `size` | Width and height of the box, in steps. It gets larger when its pins need more room |
+| `pins` | Where the pins of the box are, from top to bottom: `#{ left: ["VIN"], right: ["SDA", "SCL"] }`. Pins that it does not name stay on their side, below these |
 | `paper` | `"A3"`, or `"A4 portrait"`. Without it, the smallest of A4 to A0 with room for everything |
 
 All keys can be left out. A sheet that is there keeps its file and its parent, and the other keys change it. `"/"` is the main sheet, which has no box: `d.sheet("/", #{ title: "Temperature logger" })`. It answers `sheet`, the path, `file`, and `isNew`.
+
+```rhai
+// needs: schematic
+let d = schematic().draft();
+d.sheet("/", #{ rev: "B", date: "2026-12-28", all_sheets: true });
+d.sheet("MCU", #{ size: [30, 12] });
+d.report()
+```
+
+A pin of a box goes by itself when a step takes the last label on its sheet away that it belongs to.
 
 ### .group(name, args)
 
@@ -133,6 +147,7 @@ A new part, or one more unit of a part.
 | `footprint` | `"Resistor_SMD:R_0603_1608Metric"`. See [`find_footprint`](Schematic.md#find_footprintwords). Without it, that of the symbol, which many do not have |
 | `fields` | Other fields as a map: `#{ "LCSC": "C25804" }` |
 | `dnp` | `true` for a part that is not fitted |
+| `in_bom`, `in_pos` | `false` for a part that is not in the bill of materials, or not in the position files. Without them, as the symbol says |
 | `at`, or `pin`, `from`, and `by` | [Where it goes](#where-things-go) |
 | `rotation` | 0, 90, 180, or 270 degrees, counterclockwise as in KiCad |
 | `mirror` | `"x"` turns it upside down, `"y"` swaps left and right. The rotation comes first |
@@ -148,21 +163,49 @@ Another place, rotation, or mirror for a part: `at`, `pin`, `from`, `by`, `rotat
 
 ### .set(reference, args)
 
-Other `value`, `footprint`, `fields`, or `dnp`, for all units of the part.
+Other `value`, `footprint`, `fields`, `dnp`, `in_bom`, or `in_pos`, for all units of the part.
+
+`symbol` gives the part another symbol: `d.set("U1", #{ symbol: "Regulator_Linear:AP2112K-3.3", value: "AP2112K-3.3" })`. The part keeps its id, and so its footprint on the board, its place, the fields that somebody wrote, `dnp`, `in_bom`, and `in_pos`, and the nets of its pins. Do not delete a part and place it again for this.
+
+| Key | Meaning |
+|---|---|
+| `symbol` | The new symbol, `"Library:Name"`. Its library has to be installed |
+| `pins_by` | How pins belong together: `"number"`, the usual way, or `"name"`. Pins that find no other this way are tried the other way |
+| `force` | Also when the new symbol is too near to something |
+
+The answer adds `symbol`, `area`, `pins`, `gonePins`, an array of `pin` and the `net` that it was on, `newPins`, the numbers of pins that the old symbol did not have, and `renamedPins` with `pin`, `was`, and `is`. New pins are open until something connects them. Lines at pins that are where they were stay, and the others are drawn anew.
+
+### .refresh_symbol(reference, args)
+
+Take over what is new in the library for the symbol that the part has, for example after its pins were corrected in KiCad's symbol editor. It is `set` with the same symbol: it takes `pins_by` and `force`, and has the same answer. The other parts with this symbol stay as they are.
+
+```rhai
+// needs: schematic
+let s = schematic();
+let d = s.draft();
+for part in s.parts {
+    if part.symbol != "Project:AP2112" { continue; }
+    let answer = d.refresh_symbol(part.ref);
+    if !answer.gonePins.is_empty() { print(`${part.ref} lost ${answer.gonePins}`); }
+}
+d.report()
+```
 
 ### .delete(reference, args)
 
-Take a part away with the lines that lead only to it. `unit` takes away one unit.
+Take a part away with the lines that lead only to it. `unit` takes away one unit. `d.delete("MCU.SENSE")` takes a pin away from the box of the sheet `MCU`, with its label on that sheet. The net is then two nets, unless it is one of the whole project.
 
 ## Connections
 
-Pins are `"U1.7"` or `"U1.VDD"`, one or an array. A name means every pin that has it, so `"U1.GND"` connects all ground pins.
+Pins are `"U1.7"` or `"U1.VDD"`, one or an array. A name means every pin that has it, so `"U1.GND"` connects all ground pins. `"MCU.SENSE"` is the pin `SENSE` on the box of the sheet `MCU`, when no part has that name. The box of a sheet that the draft makes gets its pins from the nets, so these have no names yet.
 
 Say what is connected, not how to draw it. A net inside a group gets lines when they stay short, bend at most twice, and cross nothing. Otherwise the same label goes to each place. Groups are connected by labels, and sheets by labels, pins on the boxes, and lines on the sheet above. `labels` in the summary says which nets got labels where a line would have been possible, and why.
 
 ### .connect(one, other)
 
 Connect two pins, or `d.connect(["U1.IN", "C1.1", "R1.2"])` several. The net keeps the name that it has. Without one it is called by a pin, so use `net` for a net that people should recognize.
+
+`#{ style: "label" }` after an array of pins puts a label at each of them instead of a line, and `#{ style: "line" }` draws a line also where it is long, up to 160 steps with 4 bends. Lines that are there at these pins are drawn anew. Use it when the drawing is not what you want: pcbcraft usually chooses well by itself.
 
 ### .net(name, pins, args)
 
@@ -171,10 +214,13 @@ Put pins on the net with this name, and make the net when there is none. The pin
 - A net of another sheet is joined by its full name: `d.net("/MCU/SENSE", ["U1.EN"])`. The short name alone is refused there, because it could mean a second net.
 - So place all parts first, and then name a net that spans sheets once, with all of its pins.
 - `global: true` makes it one net in the whole project, with global labels. Use it only for nets that are needed nearly everywhere.
+- `style` is `"label"` or `"line"`, as in [`connect`](#connectone-other): `d.net("USB_DP", ["J1.D+", "D1.4"], #{ style: "label" })`.
+
+A pin with the type `no_connect` in its symbol is connected to nothing in the part, and no step takes it. That is not the cross on the sheet, which `net` takes away by itself. When the type is wrong, correct it in KiCad's symbol editor, and then [`refresh_symbol`](#refresh_symbolreference-args).
 
 ### .power(name, pins, args)
 
-Connect pins to a supply, such as `"GND"` or `"+3V3"`. Each place gets a supply symbol: the one of the library `power` with this name, or the usual one with this name on it. `symbol: "power:GNDA"` chooses another one. Pins at most 12 steps apart share a symbol when a line can join them.
+Connect pins to a supply, such as `"GND"` or `"+3V3"`. Each place gets a supply symbol: the one of the library `power` with this name, or the usual one with this name on it. `symbol: "power:GNDA"` chooses another one. Pins at most 12 steps apart share a symbol when a line can join them. A symbol lies on its side where it has no room upright.
 
 ### .source(pins)
 
@@ -195,6 +241,32 @@ Leave pins open on purpose, with KiCad's cross on them. A part instead of a pin 
 ### .text(text, args)
 
 A note on a sheet or in a group: `at`, the left end of its first line at half the height, `size` in millimetres, 1.27 without it, `sheet`, and `group`. Use it for what the drawing does not say, such as `"I2C address 0x48"`. What a sheet is for goes into its `description`.
+
+## Tidying up
+
+### .clear(args)
+
+Take texts and drawings away that belong to no group: `d.clear("MCU")` for a sheet, or with a map:
+
+| Key | Meaning |
+|---|---|
+| `sheet`, `group` | Where. In a group the frame and the title stay |
+| `what` | Any of `"text"`, `"graphics"`, that is rectangles, lines, and the like, and `"pictures"`, that is images and tables. Without it, `["text", "graphics"]` |
+| `ids` | Only these, by the ids that [`s.sheets`](Schematic.md#sheets) has under `notes`. Leave the other keys out |
+
+A frame with a title and no parts in it counts as a drawing with a text. Rule areas stay. The answer has `count`. With 0 there was nothing to do, and the draft gets no step.
+
+### .sweep(sheet)
+
+Take away what no part is connected to: lines, labels, and supply symbols that are left over from parts that are gone, and pins of sheet boxes without a label on their sheet. `d.sweep()` does it on all sheets. [`problems`](Schematic.md#problems) lists them before as `orphan`, and `gone` in the answer after, with `what`, `at`, and `sheet`. On a sheet that somebody still works on, a label without a part can be there on purpose.
+
+```rhai
+// needs: schematic
+let d = schematic().draft();
+for own in d.sweep().gone { print(`${own.what} on ${own.sheet} at ${own.at}`); }
+d.clear(#{ sheet: "MCU", what: ["text"] });
+d.report()
+```
 
 ## Changing your mind
 
@@ -219,9 +291,9 @@ What the draft adds up to:
 | Key | Meaning |
 |---|---|
 | `ok` | The next seven lists are empty |
-| `refused` | Parts that were not placed or moved and have no other place yet: `ref`, `step`, and `near`, what they would be too near to |
+| `refused` | Parts that were not placed or moved, or did not get another symbol, and have no other place yet: `ref`, `step`, and `near`, what they would be too near to |
 | `violations` | What the draft makes hard to read, as [`problems`](Schematic.md#problems) has it, with `group` and with `at` counted from its zero |
-| `noRoom` | What was asked for and has no place on the paper: a group, or a line or a label at a pin |
+| `noRoom` | What was asked for and has no place on the paper: a group, or a line or a label at a pin, also at one on the box of a sheet. `near` names up to three things that are in the way at a pin. `U4 itself` means that the pin points into its own symbol |
 | `openPins` | Pins of new parts that nothing is connected to |
 | `withoutSource` | Supply nets on which KiCad finds no source |
 | `wrong` | Connections that are drawn differently than asked. It should never happen, and `apply` does not save them |
@@ -232,6 +304,7 @@ What the draft adds up to:
 | `withoutGroup` | New parts beside the frames of their sheet |
 | `missingUnits` | Units of new parts that are not placed, for example `U3B` |
 | `withoutFootprint` | New parts that have no footprint |
+| `pinsInside` | Pins of new symbols whose end points into the body. A line there goes through the symbol. Turn the pin in KiCad's symbol editor |
 | `oldViolations` | How many things on these sheets were hard to read before. They block nothing |
 | `verified` | What the last `verify` said about the circuit: `true`, `false`, or `()` when it did not run since the last change |
 
@@ -240,7 +313,7 @@ What helps:
 | Finding | Do |
 |---|---|
 | `refused`, `near`, `overlap` | Another place for the part: `d.move("C3", #{ from: "U1.OUT", by: [9, 3] })` |
-| No room for a line or a label at a pin | Give the pin more room, or give the net a name with `net`, so that a short label will do. On the box of a sheet, move the box: `d.sheet("MCU", #{ at: [90, 20] })` |
+| No room for a line or a label at a pin | Move what `near` names, or give the net a name with `net`, so that a short label will do. On the box of a sheet, move the box: `d.sheet("MCU", #{ at: [90, 20] })` |
 | No room for a group | A new sheet for it, or a larger `paper` |
 | `openPins` | Connect them, or say `no_connect` |
 | `withoutSource` | `source`, at the pin where the power comes in |
@@ -280,7 +353,9 @@ Let KiCad check the draft on a copy of the project, and compare it with the proj
 | `ok` | No new error, no wrong connection, and `isReadable` |
 | `isReadable` | `violations` and `noRoom` are empty |
 | `errors` | The number of new findings that are errors |
-| `appeared`, `gone` | Findings of the ERC that only one of the two has: `rule`, `severity`, `message`, `sheet`, and `items` with `what`, `at`, and `group` |
+| `appeared` | New findings of the ERC: `rule`, `severity`, `message`, `sheet`, and `items` with `what`, `at`, and `group` |
+| `gone` | Errors that the draft solves, in the same form |
+| `goneWarnings` | How many warnings of each rule are gone |
 | `wrong` | Pins that KiCad's netlist connects differently than the draft, or does not have. KiCad 11 leaves out a pin for which the footprint has no pad |
 | `total` | All findings, `before` and `after`, and `rules`, how many there are of each rule after it |
 

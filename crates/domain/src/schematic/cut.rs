@@ -75,6 +75,21 @@ impl Sheet {
         }
     }
 
+    /// Whether a line ends at a point and nothing else is there.
+    pub(super) fn is_open_end(&self, at: Spot, path: &str) -> bool {
+        let ends = self.wires.iter().filter(|wire| wire.ends.contains(&at));
+        let has_pin = self.symbols.iter().any(|symbol| {
+            let mut pins = symbol.pins_of(symbol.unit_on(path));
+            pins.any(|pin| pin.at == at)
+        });
+        let mut ports = self.boxes.iter().flat_map(|own| &own.pins);
+        ends.count() == 1
+            && !has_pin
+            && !ports.any(|pin| pin.at == at)
+            && !self.labels.iter().any(|label| label.at == at)
+            && !self.wires.iter().any(|wire| wire.passes(at))
+    }
+
     /// Removes the lines at a point when they lead to nothing but supply symbols.
     /// Returns these.
     fn drop_rest(&mut self, at: Spot, path: &str) -> Vec<Symbol> {

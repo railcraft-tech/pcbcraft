@@ -502,6 +502,128 @@ fn a_draft_agrees_with_the_drc_of_its_copy() {
     );
 }
 
+/// Where KiCad finds that the board and the schematic differ.
+fn parity(project: &Project) -> Vec<String> {
+    let args = "pcb drc --format json --severity-all --schematic-parity";
+    let args: Vec<&str> = args.split(' ').collect();
+    let report: Value = serde_json::from_str(&project.kicad(&args, "parity.json")).unwrap();
+    let found = report["schematic_parity"].as_array().unwrap().iter();
+    found
+        .map(|one| format!("{}: {}", one["type"], one["items"]))
+        .collect()
+}
+
+fn footprint(name: &str, pad_at: &str) -> String {
+    let pad = |number: &str, at: &str| {
+        format!(
+            "(pad \"{number}\" smd rect (at {at} 0) (size 0.8 0.95) (layers \"F.Cu\" \"F.Mask\"))"
+        )
+    };
+    format!(
+        "(footprint \"{name}\" (version 20241229) (generator \"pcbcraft-fixture\") (layer \"F.Cu\")
+        (property \"Reference\" \"REF**\" (at 0 -1.4 0) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))
+        (property \"Value\" \"{name}\" (at 0 1.4 0) (layer \"F.Fab\") (effects (font (size 1 1) (thickness 0.15))))
+        (attr smd)
+        (fp_rect (start -2 -1) (end 2 1) (stroke (width 0.05) (type solid)) (fill no) (layer \"F.CrtYd\"))
+        {} {})",
+        pad("1", &format!("-{pad_at}")),
+        pad("2", pad_at)
+    )
+}
+
+#[test]
+#[ignore = "needs kicad-cli"]
+fn an_updated_board_is_the_one_of_the_schematic() {
+    let project = Project::new("update-pcb");
+    std::fs::create_dir(project.path("fix.pretty")).unwrap();
+    for (name, pad_at) in [("R_0603", "0.825"), ("R_0805", "1")] {
+        let file = format!("fix.pretty/{name}.kicad_mod");
+        write(&project.path(&file), &footprint(name, pad_at));
+    }
+    write(
+        &project.path("fp-lib-table"),
+        "(fp_lib_table (version 7) (lib (name \"fix\") (type \"KiCad\") \
+         (uri \"${KIPRJMOD}/fix.pretty\") (options \"\") (descr \"\")))",
+    );
+    let board = project.path("board.kicad_pcb");
+    // The board of the fixture has the numbered nets of KiCad 9.
+    let refused = project.output(&["kicad", "update-pcb"]);
+    let refused = String::from_utf8(refused.stderr).unwrap();
+    assert!(refused.contains("pcb upgrade"), "{refused}");
+    let upgrade = Command::new(std::env::var("KICAD_CLI").unwrap_or("kicad-cli".into()))
+        .args(["pcb", "upgrade", "--force"])
+        .arg(&board)
+        .output()
+        .unwrap();
+    assert!(upgrade.status.success());
+
+    // One part is new, on a sheet that is used twice. One gets another value
+    // and footprint, and one a new reference.
+    let text = std::fs::read_to_string(&board).unwrap();
+    let start = text.find("\t(footprint \"fix:R_0603\"").unwrap();
+    let from = |place: usize| place + 1 + text[place + 1..].find("\n\t(footprint ").unwrap() + 1;
+    let of_r20 = {
+        let mut place = start;
+        while !text[place..from(place)].contains("\"R20\"") {
+            place = from(place);
+        }
+        place..from(place)
+    };
+    let without = format!("{}{}", &text[..of_r20.start], &text[of_r20.end..]);
+    write(&board, &without);
+    let sheet = project.path("board.kicad_sch");
+    let circuit = std::fs::read_to_string(&sheet).unwrap();
+    let r2 = circuit.find("\"Reference\" \"R2\"").unwrap();
+    let changed = circuit[r2..]
+        .replacen("\"4k7\"", "\"5k1\"", 1)
+        .replacen("fix:R_0603", "fix:R_0805", 1)
+        .replacen("\"R3\"", "\"R30\"", 1)
+        .replacen("(reference \"R3\")", "(reference \"R30\")", 1);
+    write(&sheet, &format!("{}{changed}", &circuit[..r2]));
+    assert_ne!(parity(&project), Vec::<String>::new());
+
+    let told = project.json(&["kicad", "update-pcb"]);
+    assert_eq!(told["add"][0]["ref"], "R20", "{told}");
+    assert_eq!(told["add"].as_array().unwrap().len(), 1, "{told}");
+    assert_eq!(told["saved"], false, "{told}");
+    assert_eq!(std::fs::read_to_string(&board).unwrap(), without);
+    let done = project.json(&["kicad", "update-pcb", "--apply"]);
+    assert_eq!(
+        (&done["ok"], &done["saved"]),
+        (&true.into(), &true.into()),
+        "{done}"
+    );
+    let backup = done["backup"].as_str().unwrap();
+    assert_eq!(std::fs::read_to_string(backup).unwrap(), without);
+
+    let left = parity(&project);
+    assert!(left.iter().all(|one| one.contains("H1")), "{left:#?}");
+    let again = project.json(&["kicad", "update-pcb"]);
+    assert_eq!(again["upToDate"], true, "{again}");
+    // KiCad writes the same board, so it understood every word of it.
+    let own = std::fs::read_to_string(&board).unwrap();
+    let copper = |text: &str| {
+        let lines = text.lines().filter(|line| line.trim().starts_with("(net "));
+        lines.count()
+    };
+    let upgrade = Command::new(std::env::var("KICAD_CLI").unwrap_or("kicad-cli".into()))
+        .args(["pcb", "upgrade", "--force"])
+        .arg(&board)
+        .output()
+        .unwrap();
+    assert!(upgrade.status.success());
+    let kicad = std::fs::read_to_string(&board).unwrap();
+    assert_eq!(copper(&own), copper(&kicad));
+
+    let refreshed = project.json(&["kicad", "update-pcb", "--refresh", "R1,R30", "--apply"]);
+    assert_eq!(
+        refreshed["change"].as_array().unwrap().len(),
+        2,
+        "{refreshed}"
+    );
+    assert_eq!(refreshed["saved"], true, "{refreshed}");
+}
+
 fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }

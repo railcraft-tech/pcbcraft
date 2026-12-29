@@ -28,6 +28,8 @@ pub fn part(id: &str, left: &[&str], right: &[&str]) -> LibSymbol {
             portion: Portion::default(),
             name_size: Style::SIZE,
             number_size: Style::SIZE,
+            others: Vec::new(),
+            usual: None,
         }
     };
     let rows = |specs: &[&str], x: i64, out: Way| {
@@ -88,6 +90,7 @@ pub fn symbol(reference: &str, value: &str, lib: &LibSymbol, spot: Spot) -> Symb
         dnp: false,
         in_bom: true,
         on_board: true,
+        in_pos: true,
     }
 }
 

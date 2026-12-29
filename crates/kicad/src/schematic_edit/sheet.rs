@@ -67,11 +67,7 @@ impl SheetText {
 
     /// The text of a sheet without anything on it.
     pub fn empty(sheet: &Sheet, format: u32) -> Result<Self> {
-        let title = if sheet.title.is_empty() {
-            String::new()
-        } else {
-            format!("(title_block (title {}))", quoted(&sheet.title))
-        };
+        let title = items::title_block(sheet).unwrap_or_default();
         let text = format!(
             "(kicad_sch (version {format}) (generator \"pcbcraft\") (generator_version {}) {} {} \
              {title} (lib_symbols))",
@@ -128,8 +124,8 @@ impl SheetText {
             let form = form.context("the sheet has no paper")?;
             change.edits.replace(form, paper(new.paper));
         }
-        if old.title != new.title {
-            change.title(&new.title)?;
+        if (&old.title, &old.stamp) != (&new.title, &new.stamp) {
+            change.title_block(new)?;
         }
         change.symbols(old, new, around)?;
         change.simple("wire", &old.wires, &new.wires, items::wire)?;
@@ -193,23 +189,18 @@ impl Change<'_> {
         Ok(())
     }
 
-    /// Date, revision, and the rest of the title block stay.
-    fn title(&mut self, title: &str) -> Result<()> {
+    fn title_block(&mut self, new: &Sheet) -> Result<()> {
         let SheetText { text, root, .. } = self.sheet;
-        let own = format!("(title {})", quoted(title));
-        if let Some(block) = root.child(text, "title_block") {
-            match block.child(text, "title") {
-                Some(old) => self.edits.replace(old, own),
-                None => {
-                    let start = block.start + "(title_block".len();
-                    self.edits.insert(start, format!("\n\t\t{own}"));
-                }
+        let own = items::title_block(new).map(|own| laid_out(&own, 1));
+        match (root.child(text, "title_block"), own) {
+            (Some(old), Some(own)) => self.edits.replace(old, own),
+            (Some(old), None) => self.edits.remove(text, old),
+            (None, Some(own)) => {
+                let paper = root.child(text, "paper");
+                let paper = paper.context("the sheet has no paper")?;
+                self.edits.insert(paper.end, format!("\n\t{own}"));
             }
-        } else {
-            let paper = root.child(text, "paper");
-            let paper = paper.context("the sheet has no paper")?;
-            let block = laid_out(&format!("(title_block {own})"), 1);
-            self.edits.insert(paper.end, format!("\n\t{block}"));
+            (None, None) => {}
         }
         Ok(())
     }
@@ -232,9 +223,20 @@ impl Change<'_> {
             let name = name.or_else(|| form.child(text, "lib_id"))?;
             name.string(text, 0)
         };
+        let has_other = |was: &Symbol, own: &Symbol| was.lib_id != own.lib_id || was.lib != own.lib;
+        let exchanged = difference.changed.iter();
+        let exchanged = exchanged.filter(|(was, own)| has_other(was, own));
+        let exchanged: BTreeSet<&str> = exchanged.map(|(_, own)| own.id.as_str()).collect();
+        let kept = new.symbols.iter();
+        let kept = kept.filter(|own| !exchanged.contains(own.id.as_str()));
+        let used: BTreeSet<String> = kept.filter_map(own_name).collect();
         let before: BTreeSet<String> = old.symbols.iter().filter_map(own_name).collect();
-        let mut used: BTreeSet<String> = new.symbols.iter().filter_map(own_name).collect();
         let mut definitions = Definitions::of(self.sheet);
+        // A new state of a symbol can have the name of the old one, when nothing else
+        // needs that.
+        definitions
+            .own
+            .retain(|(name, _)| used.contains(name) || !before.contains(name));
 
         for gone in &difference.removed {
             self.remove(&gone.id)?;
@@ -242,23 +244,34 @@ impl Change<'_> {
         for (_, own) in &difference.changed {
             let form = self.sheet.place(&own.id)?;
             let text = form.text(&self.sheet.text);
-            let text = edited_symbol(text, own, None, around)?;
+            let text = edited_symbol(text, own)?;
+            let text = if exchanged.contains(own.id.as_str()) {
+                let name = definitions.name_for(&own.lib_id, &(around.definition)(own)?);
+                with_definition(&with_pins(&text, own)?, own, &name)?
+            } else {
+                text
+            };
             self.edits.replace(form, laid_out(&text, 1));
         }
         for own in &difference.added {
             let definition = (around.definition)(own)?;
             let name = definitions.name_for(&own.lib_id, &definition);
             let text = match (around.elsewhere)(&own.id) {
-                Some((text, _)) => edited_symbol(text, own, Some(&name), around)?,
+                Some((text, was)) => {
+                    let text = edited_symbol(text, own)?;
+                    let text = if has_other(was, own) {
+                        with_pins(&text, own)?
+                    } else {
+                        text
+                    };
+                    let text = with_definition(&text, own, &name)?;
+                    with_instances(&text, own, around.project)?
+                }
                 None => new_symbol(own, &name, &definition, around.project),
             };
-            used.insert(name);
             self.added.push(text);
         }
-        definitions
-            .own
-            .retain(|(name, _)| used.contains(name) || !before.contains(name));
-        if definitions.names() != Definitions::of(self.sheet).names() {
+        if definitions.own != Definitions::of(self.sheet).own {
             let form = self.sheet.root.child(&self.sheet.text, "lib_symbols");
             let form = form.context("the sheet has no lib_symbols")?;
             self.edits.replace(form, definitions.text());
@@ -410,10 +423,6 @@ impl Definitions {
         Self { own }
     }
 
-    fn names(&self) -> Vec<&str> {
-        self.own.iter().map(|(name, _)| name.as_str()).collect()
-    }
-
     /// What this sheet calls a definition. One that it does not have is added.
     /// When it has another one under the same name, the new one gets a number,
     /// as in KiCad.
@@ -479,7 +488,7 @@ fn new_symbol(own: &Symbol, name: &str, definition: &Definition, project: &str) 
         ("exclude_from_sim", definition.says("exclude_from_sim")),
         ("in_bom", own.in_bom),
         ("on_board", own.on_board),
-        ("in_pos_files", !definition.denies("in_pos_files")),
+        ("in_pos_files", own.in_pos),
         ("dnp", own.dnp),
     ];
     let flags: String = flags
@@ -491,10 +500,7 @@ fn new_symbol(own: &Symbol, name: &str, definition: &Definition, project: &str) 
     let pins = own.lib.pins.iter().enumerate();
     let pins = pins.filter(|(_, pin)| [0, own.style].contains(&pin.portion.style));
     let pins: String = pins
-        .map(|(index, pin)| {
-            let id = items::uuid(&pin_id(&own.id, index));
-            format!("(pin {} {id})", quoted(&pin.number))
-        })
+        .map(|(index, pin)| items::symbol_pin(pin, &pin_id(&own.id, index)))
         .collect();
     format!(
         "(symbol {lib_name} (lib_id {}) {at} {} (unit {}) (body_style {}) {flags} {} {fields} \
@@ -509,9 +515,8 @@ fn new_symbol(own: &Symbol, name: &str, definition: &Definition, project: &str) 
 }
 
 /// The text of a symbol with its place, its fields, and whether it is fitted as
-/// they are now. `name` is that of its definition on another sheet, for one that
-/// goes there.
-fn edited_symbol(text: &str, own: &Symbol, name: Option<&str>, around: &Around) -> Result<String> {
+/// they are now.
+fn edited_symbol(text: &str, own: &Symbol) -> Result<String> {
     let form = Form::first(text).context("a symbol has no text")?;
     let child = |name: &str| form.child(text, name);
     let mut edits = Edits::default();
@@ -530,26 +535,92 @@ fn edited_symbol(text: &str, own: &Symbol, name: Option<&str>, around: &Around) 
     for (flag, is_on) in [
         ("in_bom", own.in_bom),
         ("on_board", own.on_board),
+        ("in_pos_files", own.in_pos),
         ("dnp", own.dnp),
     ] {
-        if let Some(form) = child(flag) {
-            edits.replace(form, items::switch(flag, is_on));
+        match child(flag) {
+            Some(form) => edits.replace(form, items::switch(flag, is_on)),
+            // Sheets from before KiCad 10 do not have it, and it means yes then.
+            None if flag == "in_pos_files" && !is_on => {
+                edits.insert(at.end, items::switch(flag, is_on));
+            }
+            None => {}
         }
     }
     edit_fields(text, form, &own.fields, &mut edits)?;
-    if let Some(name) = name {
-        let id = child("lib_id").context("a symbol has no lib_id")?;
-        if let Some(old) = child("lib_name") {
-            edits.remove(text, old);
+    Ok(edits.made_in(text))
+}
+
+/// The text of a symbol with another definition. `name` is what its sheet calls it.
+fn with_definition(text: &str, own: &Symbol, name: &str) -> Result<String> {
+    let form = Form::first(text).context("a symbol has no text")?;
+    let mut edits = Edits::default();
+    if let Some(old) = form.child(text, "lib_name") {
+        edits.remove(text, old);
+    }
+    let id = form.child(text, "lib_id");
+    let id = id.context("a symbol has no lib_id")?;
+    let mut new = format!("(lib_id {})", quoted(&own.lib_id));
+    if name != own.lib_id {
+        new.insert_str(0, &format!("(lib_name {}) ", quoted(name)));
+    }
+    edits.replace(id, new);
+    Ok(edits.made_in(text))
+}
+
+/// The text of a symbol with the references that it has on the pages of its sheet.
+fn with_instances(text: &str, own: &Symbol, project: &str) -> Result<String> {
+    let form = Form::first(text).context("a symbol has no text")?;
+    let mut edits = Edits::default();
+    let instances = items::instances(&own.uses, project);
+    match form.child(text, "instances") {
+        Some(old) => edits.replace(old, instances),
+        None => edits.insert(form.end - 1, instances),
+    }
+    Ok(edits.made_in(text))
+}
+
+/// The text of a symbol with the pins of its definition. Those that were there
+/// keep their ids.
+fn with_pins(text: &str, own: &Symbol) -> Result<String> {
+    let form = Form::first(text).context("a symbol has no text")?;
+    let children = form.children(text).into_iter();
+    let children: Vec<Form> = children.collect();
+    let mut old: Vec<(String, Form)> = Vec::new();
+    for pin in children.iter().filter(|child| child.head(text) == "pin") {
+        old.push((pin.string(text, 0).unwrap_or_default(), *pin));
+    }
+    let mut edits = Edits::default();
+    let mut new = String::new();
+    let mut taken = BTreeSet::new();
+    let pins = own.lib.pins.iter().enumerate();
+    for (index, pin) in pins.filter(|(_, pin)| [0, own.style].contains(&pin.portion.style)) {
+        let known = old.iter().position(|(number, _)| *number == pin.number);
+        let known = known.map(|place| old.remove(place).1);
+        let known_id = known.and_then(|form| id_of(text, form));
+        // The id that this place in the list gives can belong to an old pin.
+        let mut places = (index..).step_by(own.lib.pins.len().max(1));
+        let id = known_id.unwrap_or_else(|| loop {
+            let id = pin_id(&own.id, places.next().unwrap_or(index));
+            if !text.contains(&id) && !taken.contains(&id) {
+                break id;
+            }
+        });
+        let written = items::symbol_pin(pin, &id);
+        taken.insert(id);
+        match known {
+            Some(form) => edits.replace(form, written),
+            None => new.push_str(&written),
         }
-        if name != own.lib_id {
-            edits.insert(id.start, format!("(lib_name {}) ", quoted(name)));
-        }
-        let instances = items::instances(&own.uses, around.project);
-        match child("instances") {
-            Some(old) => edits.replace(old, instances),
-            None => edits.insert(form.end - 1, instances),
-        }
+    }
+    for (_, gone) in &old {
+        edits.remove(text, *gone);
+    }
+    if !new.is_empty() {
+        let before = children.iter();
+        let before = before.filter(|child| matches!(child.head(text), "property" | "pin"));
+        let end = before.map(|child| child.end).max();
+        edits.insert(end.context("a symbol has no fields")?, new);
     }
     Ok(edits.made_in(text))
 }
@@ -649,7 +720,20 @@ fn edited_box(text: &str, was: &SheetBox, own: &SheetBox) -> Result<String> {
     let before = children.filter(|child| matches!(child.head(text), "property" | "pin"));
     let end = before.map(|child| child.end).max();
     let end = end.context("a sheet has no name")?;
-    for pin in Difference::between(&was.pins, &own.pins).added {
+    let place = |id: &str| {
+        let mut pins = form.children(text).into_iter();
+        let pin = pins
+            .find(|own| own.head(text) == "pin" && id_of(text, *own).is_some_and(|own| own == id));
+        pin.with_context(|| format!("a sheet has no pin with the id {id}"))
+    };
+    let pins = Difference::between(&was.pins, &own.pins);
+    for pin in pins.removed {
+        edits.remove(text, place(&pin.id)?);
+    }
+    for (_, pin) in pins.changed {
+        edits.replace(place(&pin.id)?, items::sheet_pin(pin));
+    }
+    for pin in pins.added {
         edits.insert(end, items::sheet_pin(pin));
     }
     Ok(edits.made_in(text))

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use anyhow::{bail, ensure, Context, Result};
 use pcbcraft_domain::schematic::{
-    Crowd, End, GlobalSign, LabelShape, LibSymbol, Moving, NewSymbol, Place, Plan, Spot, Symbol,
-    Turn,
+    BoxShape, Crowd, End, Exchanged, GlobalSign, LabelShape, LibSymbol, Marks, Moving, NewSymbol,
+    Place, Plan, Spot, Stamp, Swept, Symbol, Turn,
 };
 use serde_json::{json, Value};
 
@@ -59,7 +59,7 @@ impl State {
             Step::Group(own) => self.group(own),
             Step::Place(own) => self.place(own, basis),
             Step::Move(own) => self.move_part(own),
-            Step::Set(own) => self.set(own),
+            Step::Set(own) => self.set(own, basis),
             Step::Delete(own) => self.delete(own),
             Step::Connect(own) => self.connect(own),
             Step::Net(own) => self.net(own),
@@ -68,6 +68,8 @@ impl State {
             Step::Disconnect(own) => self.disconnect(own),
             Step::NoConnect(own) => self.no_connect(own),
             Step::Text(own) => self.text(own),
+            Step::Clear(own) => self.clear(own),
+            Step::Sweep(own) => self.sweep(own),
         }
     }
 
@@ -101,6 +103,15 @@ impl State {
         if let Some(paper) = &own.paper {
             self.plan().set_paper(page, paper)?;
         }
+        if own.size.is_some() || own.pins.is_some() {
+            let pins = own.pins.clone().unwrap_or_default();
+            let shape = BoxShape {
+                size: own.size.map(Steps::spot),
+                sides: [pins.left, pins.right],
+            };
+            self.plan().shape_box(page, shape)?;
+        }
+        self.stamp(page, &own)?;
         (self.page, self.group) = (Some(page), None);
         let schematic = self.plan.schematic();
         let sheet = &schematic.sheets[schematic.pages[page].sheet];
@@ -110,6 +121,46 @@ impl State {
             own.name = name;
         }
         Ok(Taken::done(Step::Sheet(own), answer))
+    }
+
+    /// Fills in the title block.
+    fn stamp(&mut self, page: usize, own: &SheetStep) -> Result<()> {
+        let comments = own.comments.as_deref();
+        ensure!(
+            comments.is_none_or(|own| own.len() <= Stamp::MOST_COMMENTS),
+            "a title block has room for {} comments",
+            Stamp::MOST_COMMENTS
+        );
+        let texts = [&own.rev, &own.date, &own.company];
+        let has_some = texts.iter().any(|own| own.is_some()) || comments.is_some();
+        let is_for_all = own.all_sheets == Some(true);
+        ensure!(
+            has_some || !is_for_all,
+            "all_sheets is for rev, date, company, and comments"
+        );
+        if !has_some {
+            return Ok(());
+        }
+        let pages = if is_for_all {
+            0..self.plan.schematic().pages.len()
+        } else {
+            page..page + 1
+        };
+        for page in pages {
+            self.plan().set_stamp(page, |stamp| {
+                let places = [&mut stamp.revision, &mut stamp.date, &mut stamp.company];
+                for (place, text) in places.into_iter().zip(texts) {
+                    if let Some(text) = text {
+                        place.clone_from(text);
+                    }
+                }
+                if let Some(comments) = comments {
+                    let filled = comments.iter().rposition(|text| !text.is_empty());
+                    stamp.comments = comments[..filled.map_or(0, |last| last + 1)].to_vec();
+                }
+            });
+        }
+        Ok(())
     }
 
     /// The page that a step means, when it is there already.
@@ -277,13 +328,7 @@ impl State {
     /// Where a single pin of a part is.
     fn pin_at(&self, text: &str) -> Result<(Spot, Place)> {
         let ends = self.plan.ends(text)?;
-        let spots = ends.iter().filter_map(|end| {
-            let found = self.plan.symbol_of(end)?;
-            Some((
-                found.symbol.place(found.symbol.lib.pins[end.pin].at),
-                found.place,
-            ))
-        });
+        let spots = ends.iter().filter_map(|end| self.plan.spot_of(end));
         let mut spots: Vec<(Spot, Place)> = spots.collect();
         spots.dedup_by_key(|(spot, _)| *spot);
         match spots[..] {
@@ -371,7 +416,12 @@ impl State {
                 fields.push((field.name.clone(), field.value.clone()));
             }
         }
-        let is_known_dnp = known.is_some_and(|known| known.dnp);
+        // One more unit is as the others are.
+        let marks = Marks {
+            dnp: own.dnp.or(known.map(|known| known.dnp)),
+            in_bom: own.in_bom.or(known.map(|known| known.in_bom)),
+            in_pos: own.in_pos.or(known.map(|known| known.in_pos)),
+        };
         fields.extend(named_fields(&own.value, &own.footprint, &own.fields)?);
         let unit = own.unit.unwrap_or(1);
         let turn = turn(own.rotation, own.mirror, Turn::default())?;
@@ -389,7 +439,7 @@ impl State {
             turn,
             unit,
             fields,
-            dnp: own.dnp.unwrap_or(is_known_dnp),
+            marks,
         };
         let mut crowd = Vec::new();
         let mut placed = self.plan().place(new.clone(), place, false)?;
@@ -521,25 +571,86 @@ impl State {
         })
     }
 
-    fn set(&mut self, own: SetStep) -> Result<Taken> {
+    fn set(&mut self, mut own: SetStep, basis: &Basis) -> Result<Taken> {
+        if own.refresh.take() == Some(true) {
+            ensure!(
+                own.symbol.is_none(),
+                "refresh is for the symbol that the part has. Leave out symbol or refresh"
+            );
+            own.symbol = Some(self.plan.part(&own.r#ref)?[0].symbol.lib_id.clone());
+        }
         let fields = named_fields(&own.value, &own.footprint, &own.fields)?;
+        let marks = Marks {
+            dnp: own.dnp,
+            in_bom: own.in_bom,
+            in_pos: own.in_pos,
+        };
         ensure!(
-            !fields.is_empty() || own.dnp.is_some(),
-            "set needs value, footprint, fields, or dnp"
+            !fields.is_empty() || !marks.is_empty() || own.symbol.is_some(),
+            "set needs value, footprint, fields, dnp, in_bom, in_pos, symbol, or refresh"
         );
+        ensure!(
+            own.symbol.is_some() || (own.pins_by.is_none() && own.force.is_none()),
+            "pins_by and force go with symbol"
+        );
+        let mut exchanged = None;
+        let mut crowd = Vec::new();
+        if let Some(id) = &own.symbol {
+            let lib = basis.libraries.installed(id, &basis.schematic)?;
+            ensure!(
+                lib.power.is_none(),
+                "{id} is a supply symbol. power puts it on a net"
+            );
+            let by = own.pins_by.map(PinsBy::pin_match).unwrap_or_default();
+            let mut answer = self.plan().exchange(&own.r#ref, &lib, by, false)?;
+            if let (Err(near), Some(true)) = (&answer, own.force) {
+                crowd.clone_from(near);
+                answer = self.plan().exchange(&own.r#ref, &lib, by, true)?;
+            }
+            match answer {
+                Ok(answer) => exchanged = Some(answer),
+                Err(near) => return Ok(Taken::refused(near)),
+            }
+        }
         self.plan().set_fields(&own.r#ref, &fields)?;
-        if let Some(dnp) = own.dnp {
-            self.plan().set_fitted(&own.r#ref, !dnp)?;
+        if !marks.is_empty() {
+            self.plan().set_marks(&own.r#ref, marks)?;
         }
         let found = self.plan.part(&own.r#ref)?[0];
-        let mut answer = json!({"ref": own.r#ref, "dnp": found.symbol.dnp});
+        let mut answer = json!({
+            "ref": own.r#ref,
+            "dnp": found.symbol.dnp,
+            "in_bom": found.symbol.in_bom,
+            "in_pos": found.symbol.in_pos,
+        });
         for name in ["Value", "Footprint"] {
             answer[name.to_lowercase()] = json!(found.symbol.field(name).unwrap_or_default());
         }
-        Ok(Taken::done(Step::Set(own), answer))
+        if let Some(exchanged) = exchanged {
+            let part = self.part_answer(&found.symbol.id, found.place);
+            for key in ["symbol", "area", "pins"] {
+                answer[key] = part[key].clone();
+            }
+            let Exchanged { gone, new, renamed } = exchanged;
+            let gone = gone
+                .iter()
+                .map(|(pin, net)| json!({"pin": pin, "net": net}));
+            answer["gonePins"] = gone.collect();
+            answer["newPins"] = json!(new);
+            let renamed = renamed.iter();
+            let renamed = renamed.map(|(pin, was, is)| json!({"pin": pin, "was": was, "is": is}));
+            answer["renamedPins"] = renamed.collect();
+        }
+        Ok(Taken {
+            crowd,
+            ..Taken::done(Step::Set(own), answer)
+        })
     }
 
     fn delete(&mut self, own: DeleteStep) -> Result<Taken> {
+        if own.r#ref.contains('.') && self.plan.part(&own.r#ref).is_err() {
+            return self.delete_port(own);
+        }
         let found = self.plan.part(&own.r#ref)?;
         let units = found.iter().map(|found| {
             let path = &self.plan.schematic().pages[found.page].path;
@@ -559,6 +670,23 @@ impl State {
         if !others.is_empty() {
             answer["also"] = json!(others);
         }
+        Ok(Taken::done(Step::Delete(own), answer))
+    }
+
+    /// Takes the pin of a sheet box away, with its label on the sheet below.
+    fn delete_port(&mut self, own: DeleteStep) -> Result<Taken> {
+        let ends = self.plan.ends(&own.r#ref)?;
+        let [end] = &ends[..] else {
+            bail!("{} are several pins", own.r#ref)
+        };
+        ensure!(
+            end.is_port,
+            "{} is the pin of a part, which stays with its part. disconnect takes it off its net",
+            own.r#ref
+        );
+        ensure!(own.unit.is_none(), "unit is for parts");
+        self.plan().remove_port(end)?;
+        let answer = json!({"ref": own.r#ref});
         Ok(Taken::done(Step::Delete(own), answer))
     }
 
@@ -593,13 +721,16 @@ impl State {
         })
     }
 
-    fn connect(&mut self, own: PinsStep) -> Result<Taken> {
+    fn connect(&mut self, own: ConnectStep) -> Result<Taken> {
         let ends = self.ends(&own.pins)?;
         ensure!(
             ends.len() > 1,
             "connect needs two pins or more. To give the net of one a name use net"
         );
         let net = self.plan().connect(&ends, own.force == Some(true))?;
+        if let Some(word) = own.style {
+            self.plan().set_style(&ends, word.style());
+        }
         let answer = self.net_answer(net, &ends);
         Ok(Taken::done(Step::Connect(own), answer))
     }
@@ -611,6 +742,9 @@ impl State {
         let net = self
             .plan()
             .name(&ends, &own.name, sign, own.force == Some(true))?;
+        if let Some(word) = own.style {
+            self.plan().set_style(&ends, word.style());
+        }
         let answer = self.net_answer(net, &ends);
         Ok(Taken::done(Step::Net(own), answer))
     }
@@ -684,11 +818,7 @@ impl State {
         own.pins = self.pin_names(&ends);
         let answer = json!({"pins": own.pins});
         if ends.is_empty() {
-            return Ok(Taken {
-                step: None,
-                answer,
-                crowd: Vec::new(),
-            });
+            return Ok(Taken::nothing(answer));
         }
         self.plan().leave_open(&ends)?;
         Ok(Taken::done(Step::NoConnect(own), answer))
@@ -709,6 +839,57 @@ impl State {
         let answer = json!({"sheet": sheet, "group": group});
         Ok(Taken::done(Step::Text(own), answer))
     }
+
+    fn clear(&mut self, mut own: ClearStep) -> Result<Taken> {
+        if let Some(ids) = &own.ids {
+            ensure!(
+                own.sheet.is_none() && own.group.is_none() && own.what.is_none(),
+                "ids say all. Leave out sheet, group, and what"
+            );
+            ensure!(!ids.is_empty(), "there are no ids in the list");
+            self.plan().remove_notes(ids)?;
+            let answer = json!({"count": ids.len()});
+            return Ok(Taken::done(Step::Clear(own), answer));
+        }
+        let place = self.place_for(own.sheet.as_deref(), own.group.as_deref(), None, None)?;
+        let what = own.what.as_deref();
+        let what = what.unwrap_or(&[Clearable::Text, Clearable::Graphics]);
+        let kinds: Vec<_> = what.iter().map(|own| own.decoration()).collect();
+        let count = self.plan().clear(place, &kinds);
+        let (sheet, group) = self.names_of(place);
+        let answer = json!({"count": count, "sheet": sheet, "group": group});
+        if count == 0 {
+            return Ok(Taken::nothing(answer));
+        }
+        (own.sheet, own.group) = self.stored(place);
+        Ok(Taken::done(Step::Clear(own), answer))
+    }
+
+    fn sweep(&mut self, mut own: SweepStep) -> Result<Taken> {
+        let schematic = self.plan.schematic();
+        let sheets = match own.sheet.as_deref() {
+            Some(name) => {
+                let page = self.plan.page(name)?;
+                own.sheet = Some(self.page_name(page));
+                let sheet = self.plan.schematic().pages[page].sheet;
+                sheet..sheet + 1
+            }
+            None => 0..schematic.sheets.len(),
+        };
+        let mut swept = Vec::new();
+        for sheet in sheets {
+            swept.extend(self.plan().sweep(sheet));
+        }
+        let gone: Vec<Value> = swept
+            .iter()
+            .map(|own| swept_json(&self.plan, own))
+            .collect();
+        let answer = json!({"gone": gone});
+        if swept.is_empty() {
+            return Ok(Taken::nothing(answer));
+        }
+        Ok(Taken::done(Step::Sweep(own), answer))
+    }
 }
 
 const NO_PLACE: &str = "say where with at: [x, y], or with from: \"U1.3\" and by: [x, y], in steps of 1.27 mm to the right and down";
@@ -722,6 +903,15 @@ impl Taken {
         }
     }
 
+    /// There was nothing to do.
+    fn nothing(answer: Value) -> Self {
+        Self {
+            step: None,
+            answer,
+            crowd: Vec::new(),
+        }
+    }
+
     fn refused(crowd: Vec<Crowd>) -> Self {
         Self {
             step: None,
@@ -729,6 +919,16 @@ impl Taken {
             crowd,
         }
     }
+}
+
+/// Something that no part is connected to.
+pub(super) fn swept_json(plan: &Plan, own: &Swept) -> Value {
+    let page = plan.pages_of(own.sheet).next().unwrap_or(0);
+    json!({
+        "what": own.what,
+        "at": spot_json(own.at),
+        "sheet": plan.schematic().pages[page].name,
+    })
 }
 
 /// How a part is turned, with what is left out as it is.

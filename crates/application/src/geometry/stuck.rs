@@ -1,6 +1,6 @@
 //! Moves of a draft that KiCad's API cannot make.
 
-use pcbcraft_domain::geometry::{Change, Placement};
+use pcbcraft_domain::geometry::{Change, Placement, Snag};
 use serde_json::{json, Value};
 
 use super::draft::Draft;
@@ -8,12 +8,23 @@ use super::draft::Draft;
 impl Draft {
     /// Why a part cannot be brought to a place through KiCad's API.
     pub(crate) fn stuck(&self, reference: &str, to: Placement) -> Option<&'static str> {
+        self.snag(reference, to, true).map(Snag::as_str)
+    }
+
+    /// What stops a part on its way through KiCad's API, or in the text of the
+    /// file.
+    pub(crate) fn snag(&self, reference: &str, to: Placement, in_kicad: bool) -> Option<Snag> {
         let mut parts = self.base.footprints.iter();
         let part = parts.find(|part| part.reference == reference)?;
         let from = part.placement();
-        let mut snags = part.snags.iter();
-        let snag = snags.find(|snag| snag.stops(from, to))?;
-        Some(snag.as_str())
+        let mut snags = part.snags.iter().copied();
+        snags.find(|snag| {
+            if in_kicad {
+                snag.stops(from, to)
+            } else {
+                snag.stops_in_file(from, to)
+            }
+        })
     }
 
     /// The moves that `apply` will refuse for that reason.

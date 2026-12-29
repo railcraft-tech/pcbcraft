@@ -1,0 +1,277 @@
+use std::fs;
+
+use pcbcraft_domain::board_update::{compare, Wishes};
+
+use super::*;
+
+const BOARD: &str = "(kicad_pcb
+\t(version 20260206)
+\t(layers
+\t\t(0 \"F.Cu\" signal)
+\t\t(2 \"B.Cu\" signal)
+\t)
+\t(footprint \"own:R\"
+\t\t(layer \"B.Cu\")
+\t\t(uuid \"p1\")
+\t\t(at 10 20 90)
+\t\t(property \"Reference\" \"R1\"
+\t\t\t(at 3 3 90)
+\t\t\t(layer \"B.SilkS\")
+\t\t\t(uuid \"p1r\")
+\t\t)
+\t\t(property \"Value\" \"10k\"
+\t\t\t(at 0 2 90)
+\t\t\t(layer \"B.Fab\")
+\t\t\t(uuid \"p1v\")
+\t\t)
+\t\t(property \"Note\" \"mine\"
+\t\t\t(at 0 0 90)
+\t\t\t(layer \"B.Fab\")
+\t\t\t(uuid \"p1n\")
+\t\t)
+\t\t(path \"/r1\")
+\t\t(sheetname \"/\")
+\t\t(sheetfile \"a.kicad_sch\")
+\t\t(attr smd)
+\t\t(pad \"1\" smd rect
+\t\t\t(at -1 0 90)
+\t\t\t(size 1 1)
+\t\t\t(layers \"B.Cu\" \"B.Mask\")
+\t\t\t(net \"A\")
+\t\t\t(pintype \"passive\")
+\t\t\t(uuid \"p1a\")
+\t\t)
+\t\t(pad \"2\" smd rect
+\t\t\t(at 1 0 90)
+\t\t\t(size 1 1)
+\t\t\t(layers \"B.Cu\" \"B.Mask\")
+\t\t\t(uuid \"p1b\")
+\t\t)
+\t)
+\t(segment
+\t\t(start 1 2)
+\t\t(end 3 2)
+\t\t(width 0.2)
+\t\t(layer \"F.Cu\")
+\t\t(net \"A\")
+\t\t(uuid \"t1\")
+\t)
+)
+";
+
+/// Of a library, with a group and a text that looks like a form.
+const LIBRARY: &str = r#"(footprint "R2" (version 20260206) (generator "pcbnew") (layer "F.Cu")
+  (descr "a (uuid \"x\") b")
+  (property "Reference" "REF**" (at 0 -2 0) (layer "F.SilkS") (uuid "l1") (effects (font (size 1 1))))
+  (property "Value" "R2" (at 0 2 0) (layer "F.Fab") (uuid "l2") (effects (font (size 1 1))))
+  (attr smd exclude_from_bom)
+  (fp_line (start -2 -1) (end 2 -1) (stroke (width 0.1) (type solid)) (layer "F.CrtYd") (uuid "l3"))
+  (fp_line (start 2 -1) (end 2 1) (stroke (width 0.1) (type solid)) (layer "F.CrtYd") (uuid "l4"))
+  (fp_line (start 2 1) (end -2 1) (stroke (width 0.1) (type solid)) (layer "F.CrtYd") (uuid "l5"))
+  (fp_line (start -2 1) (end -2 -1) (stroke (width 0.1) (type solid)) (layer "F.CrtYd") (uuid "l6"))
+  (pad "1" smd rect (at -1.5 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste") (uuid "l7"))
+  (pad "2" smd rect (at 1.5 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste") (uuid "l8"))
+  (group "" (uuid "l9") (members "l7" "l8"))
+  (embedded_fonts no))"#;
+
+fn wanted(reference: &str, footprint: &str, nets: [&str; 2]) -> WantedPart {
+    use pcbcraft_domain::board_update::PadNet;
+    let pad = |(number, net): (&str, &str)| {
+        let net = PadNet {
+            net: net.into(),
+            function: String::new(),
+            kind: "passive".into(),
+        };
+        (number.to_string(), net)
+    };
+    WantedPart {
+        paths: vec![format!("/{}", reference.to_lowercase())],
+        reference: reference.into(),
+        value: "10k".into(),
+        footprint: footprint.into(),
+        sheet: "/".into(),
+        sheet_file: "a.kicad_sch".into(),
+        filters: Some("R_*".into()),
+        units: vec![("A".into(), vec!["1".into(), "2".into()])],
+        pads: ["1", "2"].into_iter().zip(nets).map(pad).collect(),
+        ..WantedPart::default()
+    }
+}
+
+fn library() -> BTreeMap<String, FoundFootprint> {
+    let own = FoundFootprint::Library(definition(LIBRARY.into()).unwrap());
+    ["own:R2", "own:R"]
+        .map(|id| (id.to_string(), own.clone()))
+        .into()
+}
+
+fn updated(wanted: &[WantedPart], wishes: &Wishes) -> UpdatedBoard {
+    let placed = placed_board(BOARD).unwrap();
+    let update = compare(wanted, &placed, wishes);
+    let kicad = KiCad::from_env();
+    let made = kicad.updated(BOARD, wanted, &placed, &update, &library());
+    made.unwrap()
+}
+
+/// What an update should lead to: nothing is left to do.
+fn follows(wanted: &[WantedPart], text: &str) {
+    let left = compare(wanted, &placed_board(text).unwrap(), &Wishes::default());
+    assert!(left.is_empty(), "{left:?}\n{text}");
+}
+
+#[test]
+fn a_part_takes_over_what_changed_and_nothing_else() {
+    let mut part = wanted("R1", "own:R", ["B", "GND"]);
+    part.value = "4k7 \"1%\"".into();
+    part.fields = vec![("LCSC".into(), "C1".into())];
+    part.marks.is_unfitted = true;
+    let parts = [part];
+    let made = updated(&parts, &Wishes::default());
+    follows(&parts, &made.text);
+    let field = made
+        .text
+        .find("\n\t\t(property \"LCSC\" \"C1\"\n\t\t\t(at 0 0 90)");
+    assert!(field.is_some(), "{}", made.text);
+    let expected = BOARD
+        .replace("\"10k\"", "\"4k7 \\\"1%\\\"\"")
+        .replace("(attr smd)", "(attr smd dnp)")
+        .replacen("\t\t\t(net \"A\")", "\t\t\t(net \"B\")", 1)
+        // The copper of the net goes with its only pad.
+        .replacen("\t\t(net \"A\")", "\t\t(net \"B\")", 1)
+        .replace(
+            "\"B.Mask\")\n\t\t\t(uuid \"p1b\")",
+            "\"B.Mask\")\n\t\t\t(net \"GND\")\n\t\t\t(pintype \"passive\")\n\t\t\t(uuid \"p1b\")",
+        );
+    let start = field.unwrap();
+    let end = made.text.find("\n\t\t(path").unwrap();
+    let without = format!("{}{}", &made.text[..start], &made.text[end..]);
+    assert_eq!(without, expected);
+}
+
+#[test]
+fn a_new_part_comes_from_the_library_and_waits_below_the_board() {
+    let mut new = wanted("R2", "own:R2", ["A", "GND"]);
+    new.paths = vec!["/s/r2".into()];
+    new.fields = vec![
+        ("LCSC".into(), "C7".into()),
+        ("Datasheet".into(), String::new()),
+    ];
+    let parts = [wanted("R1", "own:R", ["A", ""]), new];
+    let made = updated(&parts, &Wishes::default());
+    follows(&parts, &made.text);
+    let placed = placed_board(&made.text).unwrap();
+    let part = &placed.parts[1];
+    assert_eq!(
+        (part.path.as_deref(), part.footprint.as_str()),
+        (Some("/s/r2"), "own:R2")
+    );
+    assert_eq!(part.fields, [("LCSC".to_string(), "C7".to_string())]);
+    assert!(
+        !part.marks.is_not_in_bom,
+        "the symbol says it, not the library"
+    );
+    let board = parse_board(&made.text).unwrap();
+    let own = board
+        .footprints
+        .iter()
+        .find(|own| own.reference == "R2")
+        .unwrap();
+    assert_eq!([own.at.x, own.at.y], made.added_at[0]);
+    assert!(own.at.y > 25.0, "{own:?}");
+    // Its ids are its own, and the group still names its pads.
+    for id in 1..10 {
+        assert!(!made.text.contains(&format!("\"l{id}\"")), "{}", made.text);
+    }
+    let group = made.text.split("(members ").nth(1).unwrap();
+    let id = group.split('"').nth(1).unwrap();
+    assert_eq!(made.text.matches(id).count(), 2);
+    assert!(made.text.contains(r#"(descr "a (uuid \"x\") b")"#));
+    assert!(made.text.contains("(property ki_fp_filters \"R_*\")"));
+}
+
+#[test]
+fn another_footprint_takes_the_place_of_the_old_one() {
+    let parts = [wanted("R1", "own:R2", ["A", ""])];
+    let made = updated(&parts, &Wishes::default());
+    follows(&parts, &made.text);
+    let board = parse_board(&made.text).unwrap();
+    let own = &board.footprints[0];
+    assert!(
+        own.back && own.rotation == 90.0 && own.at == Point::new(10.0, 20.0),
+        "{own:?}"
+    );
+    assert!(
+        made.text.contains("(uuid \"p1\")"),
+        "the part is the same one"
+    );
+    assert!(made.text.contains("\"Note\" \"mine\""), "{}", made.text);
+    assert!(
+        !made.text.contains("(at 3 3 90)"),
+        "the texts are those of the library"
+    );
+
+    let wishes = Wishes {
+        refresh: ["R1".to_string()].into(),
+        ..Wishes::default()
+    };
+    let parts = [wanted("R1", "own:R", ["A", ""])];
+    let made = updated(&parts, &wishes);
+    follows(&parts, &made.text);
+    assert!(
+        made.text.contains("\"R1\"\n\t\t\t(at 3 3 90)"),
+        "{}",
+        made.text
+    );
+    assert!(made.text.contains("(at -1.5 0 90)"), "{}", made.text);
+}
+
+#[test]
+fn an_extra_part_goes_when_it_is_asked_for() {
+    let wishes = Wishes {
+        delete_extra: true,
+        ..Wishes::default()
+    };
+    let text = updated(&[], &wishes).text;
+    let (from, to) = (
+        BOARD.find("\n\t(footprint").unwrap(),
+        BOARD.find("\n\t(segment").unwrap(),
+    );
+    assert_eq!(text, format!("{}{}", &BOARD[..from], &BOARD[to..]));
+}
+
+#[test]
+fn a_footprint_is_found_in_a_library_or_on_the_board() {
+    let folder = ScratchDir::new("update-libraries");
+    fs::create_dir(folder.join("own.pretty")).unwrap();
+    fs::write(folder.join("own.pretty/R2.kicad_mod"), LIBRARY).unwrap();
+    let newer = LIBRARY.replace("20260206", "20990101");
+    fs::write(folder.join("own.pretty/R3.kicad_mod"), newer).unwrap();
+    let table = r#"(fp_lib_table (lib (name "own")(type "KiCad")(uri "${KIPRJMOD}/own.pretty")))"#;
+    fs::write(folder.join("fp-lib-table"), table).unwrap();
+    let ids = ["own:R", "own:R2", "own:R3", "gone:X"].into();
+    let board = folder.join("a.kicad_pcb");
+    let found = KiCad::from_env().footprints(&board, BOARD, &ids).unwrap();
+    let pads = |own: &Definition| own.pads.iter().cloned().collect::<String>();
+    let FoundFootprint::Library(own) = &found["own:R2"] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(pads(own), "12");
+    let FoundFootprint::Board(own) = &found["own:R"] else {
+        panic!("{found:?}");
+    };
+    // It was turned and on the back.
+    assert!(
+        own.text.contains("(at -1 0 0)") && own.text.contains("\"F.Mask\""),
+        "{}",
+        own.text
+    );
+    assert!(matches!(&found["own:R3"], FoundFootprint::Missing(why) if why.contains("older")));
+    assert!(matches!(&found["gone:X"], FoundFootprint::Missing(_)));
+}
+
+#[test]
+fn a_board_with_numbered_nets_is_not_changed() {
+    let old = BOARD.replacen("\t(layers", "\t(net 0 \"\")\n\t(layers", 1);
+    let refused = placed_board(&old).unwrap_err().to_string();
+    assert!(refused.contains("KiCad 9"), "{refused}");
+}

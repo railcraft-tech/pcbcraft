@@ -158,6 +158,25 @@ fn arrangements(symbol: &Symbol, count: usize) -> Vec<(u32, Vec<Row>)> {
     found
 }
 
+/// Puts the visible fields of a symbol that lies on its side beyond its body.
+pub(super) fn beyond(symbol: &mut Symbol, way: Way) {
+    let Some(body) = symbol.lib.body(symbol.unit, symbol.style) else {
+        return;
+    };
+    let body = symbol.turn.area(body).moved(symbol.at);
+    let (edge, across) = match way {
+        Way::Right => (body.max.x + TEXT_GAP, Align::Start),
+        _ => (body.min.x - TEXT_GAP, Align::End),
+    };
+    let fields = symbol.fields.iter().enumerate();
+    let shown = fields.filter_map(|(field, own)| Some((field, symbol.shown_text(own, "")?)));
+    let shown: Vec<(usize, String)> = shown.collect();
+    for (line, (field, text)) in shown.iter().enumerate() {
+        let at = Spot::new(edge, symbol.at.y + line as i64 * LINE);
+        put(symbol, *field, text, Row { at, across });
+    }
+}
+
 /// Writes a field from left to right at a place, however the symbol is turned.
 fn put(symbol: &mut Symbol, field: usize, text: &str, row: Row) {
     let mut own = symbol.fields[field].clone();

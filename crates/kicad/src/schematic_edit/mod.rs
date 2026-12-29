@@ -7,7 +7,7 @@ mod sheet;
 mod store;
 #[cfg(test)]
 mod tests;
-mod trial;
+pub(crate) mod trial;
 
 use std::cell::OnceCell;
 use std::path::Path;
@@ -42,11 +42,6 @@ impl Definition {
     /// Whether it has `(name yes)`.
     fn says(&self, name: &str) -> bool {
         self.flag(name).is_some_and(|flag| flag.contains("yes"))
-    }
-
-    /// Whether it has `(name no)`.
-    fn denies(&self, name: &str) -> bool {
-        self.flag(name).is_some_and(|flag| flag.contains("no)"))
     }
 }
 
@@ -155,7 +150,8 @@ fn same_sheet(wanted: &Sheet, found: &Sheet) -> Result<()> {
     compare(&wanted.notes, &found.notes)?;
     compare(&wanted.groups, &found.groups)?;
     ensure!(
-        (&wanted.id, &wanted.title, wanted.paper) == (&found.id, &found.title, found.paper),
+        (&wanted.id, &wanted.title, wanted.paper) == (&found.id, &found.title, found.paper)
+            && wanted.stamp == found.stamp,
         "the head of the sheet is different"
     );
     Ok(())
@@ -222,7 +218,9 @@ impl Writer<'_> {
     fn definition(&self, symbol: &Symbol) -> Result<Definition> {
         for (sheet, file) in self.old.sheets.iter().zip(&self.files) {
             let mut own = sheet.symbols.iter();
-            let same = own.find(|own| own.id == symbol.id || Arc::ptr_eq(&own.lib, &symbol.lib));
+            let same = own.find(|own| {
+                (own.id == symbol.id && own.lib == symbol.lib) || Arc::ptr_eq(&own.lib, &symbol.lib)
+            });
             if let Some(text) = same.and_then(|same| file.definition(&same.lib.id)) {
                 return Ok(Definition(text.to_string()));
             }
@@ -235,7 +233,7 @@ impl Writer<'_> {
             }
         };
         let text = libraries.definition(&symbol.lib_id)?;
-        let is_the_same = lib_symbol(&parse_sexp(&text)?, &symbol.lib_id) == *symbol.lib;
+        let is_the_same = lib_symbol(&parse_sexp(&text)?, &symbol.lib_id).is_like(&symbol.lib);
         ensure!(
             is_the_same,
             "the library symbol {} changed since the draft was made. Make the draft again",

@@ -592,8 +592,9 @@ pub struct ScriptRunArgs {
     /// Wall-clock limit in seconds. Defaults to 300.
     #[arg(long)]
     pub timeout: Option<u64>,
-    /// Also write emitted files here. Without it the CLI writes them into the
-    /// current directory and MCP returns them only inline.
+    /// Write emitted files here, and what write_text and save write. Without it
+    /// the CLI writes them into the current directory and MCP returns emitted
+    /// files only inline.
     #[arg(long)]
     pub output_dir: Option<PathBuf>,
 }

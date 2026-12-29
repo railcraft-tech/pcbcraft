@@ -12,8 +12,21 @@ pub trait BoardEditor {
     fn open(&self, board: &Path) -> anyhow::Result<Box<dyn OpenBoard>>;
 }
 
-/// A board that is open in KiCad, with the edits that are not saved.
+/// A board that is open in KiCad, with the edits that are not saved. The file of
+/// a board that nobody has open can stand in for one, see
+/// [`SavedBoard::open`](super::SavedBoard::open).
 pub trait OpenBoard {
+    /// Whether KiCad has it. Otherwise it is the file itself, and what a person
+    /// would do in KiCad cannot be asked for.
+    fn is_in_kicad(&self) -> bool {
+        true
+    }
+
+    /// The board as it was before `save`, for one that has no undo.
+    fn backup(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// The `kicad-cli` that belongs to this KiCad, when it is on this computer.
     fn cli(&mut self) -> Option<PathBuf>;
 

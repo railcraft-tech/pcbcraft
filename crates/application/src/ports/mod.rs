@@ -1,5 +1,6 @@
 mod board;
 mod board_editor;
+mod board_updater;
 mod circuit_simulator;
 mod component_store;
 mod draft_checker;
@@ -30,6 +31,7 @@ pub use board_editor::{
     BoardEditor, Copper, DocumentKind, Edit, Form, FoundKicad, Motion, OpenBoard, OpenDocument,
     Original, Part,
 };
+pub use board_updater::{BoardUpdater, Definition, FoundFootprint, UpdatedBoard};
 pub use circuit_simulator::CircuitSimulator;
 pub use component_store::{ComponentStore, Usage};
 pub use draft_checker::{DraftChecker, DraftFindings};

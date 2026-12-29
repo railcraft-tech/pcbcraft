@@ -51,6 +51,28 @@ fn sheets() -> ScratchDir {
     dir
 }
 
+/// Libraries with these footprints, so a test does not need those of KiCad.
+fn footprints(project: &Path, ids: &[&str]) {
+    let mut table = String::from("(fp_lib_table (version 7)");
+    for id in ids {
+        let (library, name) = id.split_once(':').unwrap();
+        let folder = project.join(format!("{library}.pretty"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let pads = ["1", "2"].map(|number| {
+            format!("(pad \"{number}\" smd rect (at {number} 0) (size 0.5 0.5) (layers \"F.Cu\"))")
+        });
+        let text = format!(
+            "(footprint \"{name}\" (version 20241229) (layer \"F.Cu\") {})",
+            pads.concat()
+        );
+        std::fs::write(folder.join(format!("{name}.kicad_mod")), text).unwrap();
+        table += &format!(
+            "(lib (name \"{library}\") (type \"KiCad\") (uri \"${{KIPRJMOD}}/{library}.pretty\"))"
+        );
+    }
+    std::fs::write(project.join("fp-lib-table"), table + ")").unwrap();
+}
+
 fn script(cwd: &Path, source: &str) -> Outcome {
     script_with(cwd, source, Limits::default())
 }
@@ -904,7 +926,15 @@ fn the_report_in_the_guide_is_the_one_of_its_example() {
     let wanted = after.split("```").next().unwrap();
     let example = example.rsplit("```rhai\n").next().unwrap();
     let source = example.split("```").next().unwrap();
-    let output = script(&sheets(), source).deliver(Frontend::Cli).stdout;
+    let project = sheets();
+    footprints(
+        &project,
+        &[
+            "LED_SMD:LED_0603_1608Metric",
+            "Resistor_SMD:R_0603_1608Metric",
+        ],
+    );
+    let output = script(&project, source).deliver(Frontend::Cli).stdout;
     assert!(output.contains(wanted), "{output}");
 }
 
@@ -1115,6 +1145,37 @@ fn output_dir_writes_emitted_files_and_mcp_still_returns_them() {
     assert_eq!(output.images.len(), 1);
     assert!(dir.join("out/pcb-geometry.png").is_file());
     assert!(!dir.join("pcb-geometry.png").exists());
+}
+
+#[test]
+fn output_dir_gets_what_a_script_writes() {
+    let dir = board();
+    std::fs::write(dir.join("rules.txt"), "of the project").unwrap();
+    let source = r#"
+        let before = read_text("rules.txt");
+        write_text("rules.txt", "of the script");
+        geometry_dump(#{ format: "png", window: "18-22x18-22" }).save("pictures/a.png");
+        [before, read_text("rules.txt"), read_image("pictures/a.png").width > 0]
+    "#;
+    let outcome = run(
+        &dir,
+        Request {
+            source: source.into(),
+            imports: dir.to_path_buf(),
+            args: serde_json::Map::new(),
+            limits: Limits::default(),
+            output_dir: Some(dir.join("out")),
+            frontend: Frontend::Mcp,
+        },
+    );
+    let output = outcome.deliver(Frontend::Mcp);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let answer: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+    let expected = serde_json::json!(["of the project", "of the script", true]);
+    assert_eq!(answer, expected);
+    assert!(dir.join("out/pictures/a.png").is_file());
+    let kept = std::fs::read_to_string(dir.join("rules.txt")).unwrap();
+    assert_eq!(kept, "of the project");
 }
 
 #[test]

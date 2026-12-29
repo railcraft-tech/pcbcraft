@@ -1,7 +1,7 @@
 //! The boxes of the sheets below: their size, and places for their pins.
 
 use super::drawn::{Look, Owner};
-use super::font::{Align, Style};
+use super::font::{shown, Align, Style};
 use super::place::{units, Area, Spot, Way, GRID};
 use super::rules::TEXT_GAP;
 use super::{Field, LabelShape, SheetBox, SheetPin};
@@ -50,6 +50,16 @@ pub struct NewPin {
 pub struct Across {
     pub side: Way,
     pub y: Option<i64>,
+}
+
+/// The size of a box and the places of its pins, as somebody wants them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BoxShape {
+    /// Width and height. The box gets larger when its pins need more room.
+    pub size: Option<Spot>,
+    /// The names of the pins on the left and on the right side, from top to bottom.
+    /// The others stay on their side, below these.
+    pub sides: [Vec<String>; 2],
 }
 
 /// The pins on the left and on the right side of a box, from top to bottom.
@@ -276,6 +286,63 @@ impl SheetBox {
             Area::between(pin.at, pin.at + Spot::new(far, 0))
         });
         labels.fold(own, Area::with)
+    }
+
+    /// Gives it another size and its pins other places. Its upper left corner
+    /// stays.
+    pub fn shape(&mut self, shape: &BoxShape) {
+        let first = (self.area.min + Spot::new(0, STEP)).on_grid().y;
+        let is_called = |pin: &SheetPin, name: &String| shown(&pin.name) == *name;
+        let mut longest = 0;
+        let mut lowest = first + (LEAST_ROWS as i64 - 1) * STEP;
+        let size = shape.size.map(Spot::on_grid);
+        let bottom = size.map_or(self.area.max.y, |size| self.area.min.y + size.y);
+        for (names, out) in shape.sides.iter().zip([Way::Left, Way::Right]) {
+            let place_of = |pin: &SheetPin| names.iter().position(|name| is_called(pin, name));
+            let others = shape.sides.iter().flatten();
+            let others: Vec<&String> = others.filter(|name| !names.contains(name)).collect();
+            let is_here = |pin: &SheetPin| {
+                let is_elsewhere = others.iter().any(|name| is_called(pin, name));
+                place_of(pin).is_some() || (pin.out == out && !is_elsewhere)
+            };
+            let own = self.pins.iter().enumerate().filter(|(_, pin)| is_here(pin));
+            let mut own: Vec<usize> = own.map(|(index, _)| index).collect();
+            own.sort_by_key(|index| {
+                let pin = &self.pins[*index];
+                (place_of(pin).unwrap_or(usize::MAX), pin.at.y)
+            });
+            let fits = |index: &usize| self.pins[*index].at.y <= bottom - STEP;
+            let is_as_before = names.is_empty() && own.iter().all(fits);
+            for (row, index) in own.iter().enumerate() {
+                let pin = &mut self.pins[*index];
+                pin.out = out;
+                if !is_as_before {
+                    pin.at.y = first + row as i64 * STEP;
+                }
+                lowest = lowest.max(pin.at.y);
+            }
+            let lengths = own.iter().map(|index| length(&self.pins[*index].name));
+            longest += lengths.max().unwrap_or(0);
+        }
+        let old = self.area.max;
+        // The arrow in front of each name, and room between the two sides.
+        let least = rounded_up(longest + 4 * Style::SIZE + STEP);
+        let width = size.map_or(self.area.width(), |size| size.x);
+        self.area.max.x = self.area.min.x + width.max(least);
+        let least = lowest + STEP;
+        self.area.max.y = if size.is_some() { bottom } else { old.y }.max(least);
+        for pin in &mut self.pins {
+            match pin.out {
+                Way::Left => pin.at.x = self.area.min.x,
+                Way::Right => pin.at.x = self.area.max.x,
+                Way::Up => {}
+                Way::Down => pin.at.y = self.area.max.y,
+            }
+        }
+        let by = self.area.max.y - old.y;
+        for field in self.fields.iter_mut().filter(|field| field.at.y >= old.y) {
+            field.at.y += by;
+        }
     }
 
     /// Adds a pin where it is best, or otherwise where the box has room for it. It

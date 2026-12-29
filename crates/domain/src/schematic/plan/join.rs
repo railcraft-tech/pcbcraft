@@ -31,6 +31,15 @@ fn single(symbol: &Symbol, kind: PinKind) -> Option<Symbol> {
     pins.next().is_none().then_some(own)
 }
 
+/// How pins are connected on their sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineStyle {
+    /// Each has a label, and no line leads from one to another.
+    Label,
+    /// By lines, also where they are long and have many corners.
+    Line,
+}
+
 /// What pins are to be joined to.
 struct Joining {
     target: Option<usize>,
@@ -390,6 +399,9 @@ impl Plan {
             if self.open.remove(end) {
                 self.unmark(end);
             }
+            if end.is_port {
+                self.loose.insert(end.clone());
+            }
         }
         let mut nets: BTreeSet<usize> = ends.iter().map(|end| self.net_of[end]).collect();
         let named = |net: &&usize| self.nets[**net].is_named();
@@ -480,6 +492,12 @@ impl Plan {
     /// Takes pins off their nets, with the lines that then lead nowhere.
     pub fn disconnect(&mut self, ends: &[End]) -> Fallible<()> {
         for end in ends {
+            if end.is_port {
+                let name = self.end_name(end);
+                refuse!(
+                    "{name} is the pin of a sheet box. Take the pin away with delete(\"{name}\")"
+                )
+            }
             if self.is_alone(end) {
                 refuse!("{} is not connected to anything", self.end_name(end))
             }
@@ -492,6 +510,41 @@ impl Plan {
             }
         }
         Ok(())
+    }
+
+    /// Says how pins are connected. Their lines are drawn anew.
+    pub fn set_style(&mut self, ends: &[End], style: LineStyle) {
+        for end in ends {
+            let sheet = self.schematic.pages[end.page].sheet;
+            for page in self.pages_of(sheet).collect::<Vec<_>>() {
+                let end = End {
+                    page,
+                    ..end.clone()
+                };
+                self.nets[self.net_of[&end]].is_touched = true;
+                self.styles.insert(end, style);
+            }
+            self.cut_line(end);
+        }
+    }
+
+    /// Takes the line at a pin away. The pin stays on its net.
+    fn cut_line(&mut self, end: &End) {
+        if end.is_port {
+            self.cut_port(end);
+            return;
+        }
+        let Some(place) = self.symbol_of(end).map(|found| found.place) else {
+            return;
+        };
+        let first = self.first_page(self.schematic.pages[end.page].sheet);
+        if let Some(lifted) = self.lift(place, &end.owner, &[end.pin]) {
+            let symbols = &mut self.content_mut(place).symbols;
+            symbols.insert(lifted.index, lifted.symbol);
+            for (pin, flag) in lifted.flags {
+                self.keep_source(End::of(first, &end.owner, pin), &flag);
+            }
+        }
     }
 
     /// The pins of a part that it connects with this one by itself.
@@ -552,6 +605,10 @@ impl Plan {
             })
             .collect();
         for end in &ends {
+            if end.is_port {
+                let name = self.end_name(end);
+                refuse!("{name} is the pin of a sheet box, which cannot stay open. Take the pin away with delete(\"{name}\")")
+            }
             if !self.is_alone(end) {
                 refuse!(
                     "{} is connected to {}. Take it off with disconnect first",

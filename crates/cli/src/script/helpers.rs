@@ -1,7 +1,6 @@
 //! Functions that fill the gaps the tools leave: the run itself, files, CSV,
 //! outline geometry, and component values.
 
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use pcbcraft_application::geometry::outline_from_json;
@@ -26,19 +25,19 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
 
     let files = Rc::clone(session);
     registrar.function("read_text", move |path: &str| -> Fallible<String> {
-        let path = in_project(&files, path)?;
+        let path = files.path_to_read(path).map_err(fail)?;
         std::fs::read_to_string(&path).map_err(|err| fail(format!("{}: {err}", path.display())))
     });
     let files = Rc::clone(session);
     registrar.function("read_blob", move |path: &str| -> Fallible<Blob> {
-        let path = in_project(&files, path)?;
+        let path = files.path_to_read(path).map_err(fail)?;
         std::fs::read(&path).map_err(|err| fail(format!("{}: {err}", path.display())))
     });
     let files = Rc::clone(session);
     registrar.function(
         "write_text",
         move |path: &str, text: &str| -> Fallible<String> {
-            let path = in_project(&files, path)?;
+            let path = files.path_to_write(path).map_err(fail)?;
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(fail)?;
             }
@@ -96,10 +95,6 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
             }
         }
     });
-}
-
-fn in_project(session: &Session, path: &str) -> Fallible<PathBuf> {
-    session.path(path).map_err(fail)
 }
 
 fn outline_of(outline: Map) -> Fallible<pcbcraft_domain::geometry::Outline> {

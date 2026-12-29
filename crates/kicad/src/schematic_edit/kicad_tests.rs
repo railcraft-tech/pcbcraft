@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use pcbcraft_application::ports::{SchematicTrial, SymbolLibrary};
 use pcbcraft_domain::schematic::{
-    GlobalSign, LabelShape, Moving, NewSymbol, Place, Plan, Spot, Turn, GRID,
+    GlobalSign, LabelShape, Marks, Moving, NewSymbol, Place, Plan, Spot, Turn, GRID,
 };
 use pcbcraft_domain::validate::Severity;
 
@@ -83,7 +83,7 @@ impl Bench {
             turn: Turn::new(at.2, None),
             unit: 1,
             fields,
-            dnp: false,
+            marks: Marks::default(),
         };
         let placed = self.plan.place(new, place, false).unwrap();
         placed.unwrap_or_else(|crowd| panic!("{reference}: {crowd:?}"));
@@ -347,7 +347,14 @@ fn shuffle(bench: &mut Bench, dice: &mut Dice) -> Vec<String> {
                 ];
                 bench.plan.set_fields(&part, &fields).map(|()| "changed")
             }
-            3 => bench.plan.set_fitted(&part, false).map(|()| "not fitted"),
+            3 => {
+                let marks = Marks {
+                    dnp: Some(true),
+                    in_bom: Some(false),
+                    in_pos: Some(false),
+                };
+                bench.plan.set_marks(&part, marks).map(|()| "not fitted")
+            }
             4 => match pin(&bench.plan, &part, dice) {
                 Some(ends) => bench.plan.disconnect(&ends).map(|()| "disconnected"),
                 None => continue,

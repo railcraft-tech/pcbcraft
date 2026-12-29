@@ -4,13 +4,14 @@ use anyhow::{Context, Result};
 use pcbcraft_domain::circuit::NetParts;
 use pcbcraft_domain::names::natural;
 use pcbcraft_domain::schematic::{
-    flaws, mm, Area, Flaw, FlawKind, Found, LibSymbol, Page, Place, Plan, Sheet, Spot, Symbol,
-    Turn, GRID,
+    flaws, mm, Area, Flaw, FlawKind, Found, LibSymbol, NoteKind, Page, Place, Plan, Sheet, Spot,
+    Symbol, Turn, GRID,
 };
 use serde_json::{json, Value};
 
 use super::draft::round;
-use super::steps::MirrorWord;
+use super::steps::{Clearable, MirrorWord};
+use super::take::swept_json;
 use super::Basis;
 
 /// A length in steps of 1.27 mm, whole on the grid.
@@ -114,7 +115,8 @@ impl Basis {
     }
 
     /// Every page with its file, its groups, and how many parts it has, by the page
-    /// numbers. Also the frames with a title that are no groups.
+    /// numbers. Also the frames with a title that are no groups, and the texts and
+    /// drawings.
     pub fn sheets(&self) -> Value {
         let mut pages: Vec<&Page> = self.schematic.pages.iter().collect();
         pages.sort_by_cached_key(|page| natural(&page.number));
@@ -153,15 +155,39 @@ impl Basis {
                 "page": page.number,
                 "file": sheet.file,
                 "title": sheet.title,
+                "rev": sheet.stamp.revision,
+                "date": sheet.stamp.date,
+                "company": sheet.stamp.company,
+                "comments": sheet.stamp.comments,
                 "description": description,
                 "size": spot_json(sheet.paper),
                 "parts": parts.count(),
                 "groups": groups.collect::<Vec<_>>(),
                 "frames": frames.collect::<Vec<_>>(),
+                "notes": self.notes(page.sheet),
                 "isShared": same.count() > 1,
             })
         });
         pages.collect()
+    }
+
+    /// The texts and drawings of a sheet, as `clear` takes them.
+    fn notes(&self, sheet: usize) -> Vec<Value> {
+        let notes = self.plan.decorations(sheet).map(|own| {
+            let mut value = json!({
+                "id": own.note.id,
+                "kind": Clearable::of(own.kind),
+                "area": area_json(own.note.area),
+            });
+            if let NoteKind::Text { text, .. } = &own.note.kind {
+                value["text"] = json!(text);
+            }
+            if let Place::Group(group) = own.place {
+                value["group"] = json!(self.plan.groups()[group].name);
+            }
+            value
+        });
+        notes.collect()
     }
 
     /// Every part, one entry for each of its units.
@@ -190,6 +216,8 @@ impl Basis {
             "at": spot_json(symbol.at),
             "rotation": symbol.turn.degrees(),
             "dnp": symbol.dnp,
+            "in_bom": symbol.in_bom,
+            "in_pos": symbol.in_pos,
         });
         if let Place::Group(group) = found.place {
             value["group"] = json!(self.plan.groups()[group].name);
@@ -337,7 +365,7 @@ impl Basis {
             .collect())
     }
 
-    /// What makes the sheets hard to read.
+    /// What makes the sheets hard to read, and what no part is connected to.
     pub fn problems(&self) -> Value {
         let mut found = Vec::new();
         for (index, sheet) in self.schematic.sheets.iter().enumerate() {
@@ -350,6 +378,11 @@ impl Basis {
                 value["sheet"] = json!(page.name);
                 found.push(value);
             }
+            found.extend(self.plan.sweepings(index).iter().map(|own| {
+                let mut value = swept_json(&self.plan, own);
+                value["rule"] = json!("orphan");
+                value
+            }));
         }
         json!(found)
     }
@@ -368,6 +401,7 @@ fn symbol_json(lib: &LibSymbol) -> Value {
             unit,
         );
         let mut rows = pins_json(&symbol, unit);
+        let inward = symbol.lib.pins_inward(unit, symbol.style);
         for (row, pin) in rows
             .as_array_mut()
             .into_iter()
@@ -375,6 +409,9 @@ fn symbol_json(lib: &LibSymbol) -> Value {
             .zip(symbol.pins_of(unit))
         {
             row["kind"] = json!(pin.pin.kind.as_str());
+            if inward.iter().any(|own| std::ptr::eq(*own, pin.pin)) {
+                row["pointsInside"] = json!(true);
+            }
         }
         let body = symbol.drawn_body(0, "");
         let areas = body.parts.iter().map(|(_, area)| *area);

@@ -160,9 +160,9 @@ fn copper(id: u32, change: &Change, nets: &HashMap<String, String>, out: &mut St
 }
 
 /// Pads and texts of a footprint keep places relative to it, but their angles
-/// are those on the board. Before KiCad 11 zones in it are in board coordinates
-/// altogether.
-fn move_footprint(
+/// are those on the board. Before KiCad 11 zones and points in it are in board
+/// coordinates altogether.
+pub(crate) fn move_footprint(
     text: &str,
     root: Form,
     footprint: Form,
@@ -214,8 +214,8 @@ fn move_footprint(
         for child in &children {
             match child.head(text) {
                 "at" | "transform" => {}
-                "zone" if !is_relative => {
-                    zone_points(text, *child, &motion, edits);
+                "zone" | "point" if !is_relative => {
+                    board_points(text, *child, &motion, edits);
                     turn.layers_within(text, *child, edits);
                 }
                 _ => turn.child(text, *child, edits)?,
@@ -238,18 +238,18 @@ fn move_footprint(
                     edits.replace(form, format!("(at {} {} {})", mm(*x), mm(*y), mm(angle)));
                 }
             }
-            "zone" if !is_relative => zone_points(text, *child, &motion, edits),
+            "zone" | "point" if !is_relative => board_points(text, *child, &motion, edits),
             _ => {}
         }
     }
     Ok(())
 }
 
-fn zone_points(text: &str, form: Form, motion: &impl Fn(Point) -> Point, edits: &mut Edits) {
+fn board_points(text: &str, form: Form, motion: &impl Fn(Point) -> Point, edits: &mut Edits) {
     for child in form.children(text) {
         let head = child.head(text);
-        if !matches!(head, "xy" | "start" | "mid" | "end") {
-            zone_points(text, child, motion, edits);
+        if !matches!(head, "xy" | "start" | "mid" | "end" | "at") {
+            board_points(text, child, motion, edits);
         } else if let [x, y] = child.numbers(text)[..] {
             let moved = motion(Point::new(x, y));
             edits.replace(child, format!("({head} {} {})", mm(moved.x), mm(moved.y)));
@@ -257,7 +257,7 @@ fn zone_points(text: &str, form: Form, motion: &impl Fn(Point) -> Point, edits: 
     }
 }
 
-fn reference_of(text: &str, footprint: Form) -> Result<Option<String>> {
+pub(crate) fn reference_of(text: &str, footprint: Form) -> Result<Option<String>> {
     for child in footprint.children(text) {
         let wanted = match child.head(text) {
             "property" => "Reference",

@@ -27,6 +27,9 @@ fn wish(name: &str, sign: Sign, ends: &[(usize, usize)]) -> Wish {
             .map(|(symbol, pin)| linked(&[(*symbol, *pin)]))
             .collect(),
         sources: Vec::new(),
+        loose: Vec::new(),
+        apart: Vec::new(),
+        lined: Vec::new(),
     }
 }
 

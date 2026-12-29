@@ -35,15 +35,19 @@ Returns data, because scripts default to `format: "json"`: `netClasses`, `matche
 
 ## kicad_status
 
-Returns data: `ok`, `board`, `open`, `unsaved`, `differences`, `problem`, `running`, every KiCad whose API listens, and `schematic`, whether a draft of the schematic can be saved: `ok`, `live`, `file`, `problem`, `waiting`, and `copy`. See [kicad.md](../kicad.md#is-the-board-ready).
+Returns data: `ok`, `board`, `open`, `savesTo` (`"KiCad"`, `"file"`, or null), `unsaved`, `differences`, `problem`, `running`, every KiCad whose API listens, and `schematic`, whether a draft of the schematic can be saved: `ok`, `live`, `file`, `problem`, `waiting`, and `copy`. See [kicad.md](../kicad.md#is-the-board-ready).
 
 ## kicad_apply
 
-Returns data: `ok`, `applied`, `confirmed`, `saved`, `takenBack`, `kept`, `problem`, `items` with the ids KiCad has for each change, `violations`, `opens`, and `drc`. `changes` takes the array of `items()` of a [`Draft`](Draft.md). In a script, [`d.apply()`](Draft.md#applyargs) does the same without the detour. See [kicad.md](../kicad.md#moving-a-draft-into-kicad).
+Returns data: `ok`, `applied`, `confirmed`, `saved`, `takenBack`, `kept`, `savesTo`, `problem`, `items` with the ids KiCad has for each change, `violations`, `opens`, and `drc`. `changes` takes the array of `items()` of a [`Draft`](Draft.md). In a script, [`d.apply()`](Draft.md#applyargs) does the same without the detour. See [kicad.md](../kicad.md#moving-a-draft-into-kicad).
 
 ## kicad_schematic_apply
 
 Returns data: `ok`, `schematic`, `name`, `confirmed`, `saved`, `takenBack`, `kept`, `problem`, `sheets`, `violations`, `noRoom`, `check`, `copy`, and `note`. `changes` takes the array of `items()` of a [`SchematicDraft`](SchematicDraft.md). In a script, [`d.apply()`](SchematicDraft.md#applyargs) does the same without the detour. See [kicad.md](../kicad.md#saving-a-schematic).
+
+## kicad_update_pcb
+
+Returns data: `ok`, `upToDate`, `add`, `change`, `extra`, `nets`, `notes`, `problems`, `saved`, `backup`, `parity`, and `drc`. Without `apply: true` it only says what the board needs to follow the schematic. `refresh: ["J6"]` takes a footprint from the library anew. See [kicad.md](../kicad.md#update-the-board-from-the-schematic).
 
 ## kicad_resolve
 

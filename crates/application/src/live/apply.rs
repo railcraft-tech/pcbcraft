@@ -1,5 +1,6 @@
-//! Put a finished draft into KiCad: one undo step, KiCad's own DRC as the last
-//! check, and then the file saved or the change taken back.
+//! Put a finished draft into KiCad, or into the file of a board that nobody has
+//! open: one undo step, KiCad's own DRC as the last check, and then the file
+//! saved or the change taken back.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -48,6 +49,7 @@ pub fn apply(desk: &mut Desk, proposal: &Proposal) -> Result<Value> {
         "ok": false,
         "board": desk.board.display().to_string(),
         "name": name,
+        "savesTo": if desk.open.is_in_kicad() { "KiCad" } else { "file" },
         "applied": false,
         "confirmed": false,
         "saved": false,
@@ -111,6 +113,11 @@ pub fn apply(desk: &mut Desk, proposal: &Proposal) -> Result<Value> {
     };
     answer["confirmed"] = json!(problem.is_none());
     end(desk, &change, problem, proposal.on_errors, &mut answer);
+    if answer["saved"] == true {
+        if let Some(backup) = desk.open.backup() {
+            answer["backup"] = json!(backup.display().to_string());
+        }
+    }
     Ok(answer)
 }
 
@@ -337,12 +344,17 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
                 let locks = Locks::new(draft.moves_locked(reference));
                 let part = movable(&parts, reference, locks)
                     .with_context(|| format!("change {}", item.id))?;
-                if let Some(why) = draft.stuck(reference, *to) {
-                    bail!(
-                        "change {}: {reference} cannot be moved through KiCad's API: {why}. Move \
-                         it by hand in KiCad, save the board, and make the draft on that board",
-                        item.id
-                    );
+                let in_kicad = desk.open.is_in_kicad();
+                if let Some(snag) = draft.snag(reference, *to, in_kicad) {
+                    let (id, why) = (item.id, snag.as_str());
+                    if in_kicad {
+                        bail!(
+                            "change {id}: {reference} cannot be moved through KiCad's API: {why}. \
+                             Move it by hand in KiCad, save the board, and make the draft on that \
+                             board"
+                        );
+                    }
+                    bail!("change {id}: only KiCad itself can move {reference} so: {why}");
                 }
                 let motion = Motion {
                     id: part.id.clone(),

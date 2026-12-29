@@ -232,7 +232,7 @@ pub(crate) fn by_place(violation: &Violation) -> Option<String> {
     Some(format!("{} {}", violation.kind, items.join("|")))
 }
 
-fn violation_json(violation: &Violation, changes: &BTreeMap<String, u32>) -> Value {
+pub(crate) fn violation_json(violation: &Violation, changes: &BTreeMap<String, u32>) -> Value {
     let items = violation.items.iter();
     json!({
         "rule": violation.kind,

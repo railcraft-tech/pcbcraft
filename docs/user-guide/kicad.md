@@ -2,14 +2,15 @@
 
 pcbcraft reads the saved files of a project. The commands here bring a finished change into KiCad, which has the last word on it:
 
-- A change of the board goes into the KiCad that has it open, over its API.
+- A change of the board goes into the KiCad that has it open, over its API. When nobody has it open, it goes into the file: see [A board that is not open](#a-board-that-is-not-open).
 - A change of the schematic goes into the files of its sheets, after KiCad has checked a copy. See [Saving a schematic](#saving-a-schematic).
+- What changed in the schematic goes to the board with `kicad update-pcb`, when nobody has the board open. See [Update the board from the schematic](#update-the-board-from-the-schematic).
 
 Plan changes with the [geometry commands](geometry.md) and [scripts](scripting.md). They answer in milliseconds, name what is in the way, and need no running KiCad.
 
 ### Turning the API on
 
-The board needs it. The schematic does not, but with it the schematic editor of KiCad 11 can stay open.
+A board that is open in KiCad needs it. A board that is not open and the schematic do not, but with it the schematic editor of KiCad 11 can stay open.
 
 1. In KiCad open *Preferences > Plugins* and turn on *Enable KiCad API*.
 2. Restart KiCad and open the board.
@@ -18,13 +19,14 @@ It works with KiCad 10 and 11 on Linux and macOS. KiCad 11 is not released yet, 
 
 ### Is the board ready
 
-`pcbcraft kicad status` says whether changes can go into the board in KiCad now. It changes nothing.
+`pcbcraft kicad status` says whether changes can go into the board now. It changes nothing.
 
 ```json
 {
   "ok": false,
   "board": "/home/me/radio/radio.kicad_pcb",
   "open": true,
+  "savesTo": "KiCad",
   "unsaved": true,
   "differences": ["footprint C113 (Reference: at 0 1.2 0 → 0 1.4 0)"],
   "problem": "The board has edits in KiCad that are not in the file: footprint C113 (Reference: at 0 1.2 0 → 0 1.4 0). When they are finished, save the board in KiCad, or call kicad_resolve with save and edits: true when the user agrees.",
@@ -33,8 +35,9 @@ It works with KiCad 10 and 11 on Linux and macOS. KiCad 11 is not released yet, 
 }
 ```
 
-- `ok` is true when the board is open and the file has everything that the editor has. Otherwise `problem` says what to do.
-- `unsaved` compares the open board with the file. It is null when that cannot be told: the board is not open, or the file has the format of an older KiCad, which is converted when it is opened. Save the board once in KiCad then.
+- `ok` is true when a change can be applied: the board is open and the file has everything that the editor has, or nobody has it open. Otherwise `problem` says what to do.
+- `savesTo` says where the change goes: `KiCad`, or `file`. It is null when KiCad has the board open and its API does not answer.
+- `unsaved` compares the open board with the file. It is null when that cannot be told: the API does not answer, or the file has the format of an older KiCad, which is converted when it is opened. Save the board once in KiCad then.
 - `differences` names every item that the open board has in another way than the file, and what changed in it first: how the file has it, and how KiCad has it. An angle of -90 and one of 270 degrees are the same, and zone fills do not count.
 - A project without a board has null for all of these, and only `schematic` counts.
 - `running` lists every KiCad that listens, with what it has open. An entry with a `problem` was found and did not answer, usually because a dialog is open in it.
@@ -42,7 +45,7 @@ It works with KiCad 10 and 11 on Linux and macOS. KiCad 11 is not released yet, 
 
 ### Moving a draft into KiCad
 
-A finished [draft](scripting-api/Draft.md) goes into the open board in one step, from the script that made it or later:
+A finished [draft](scripting-api/Draft.md) goes into the board in one step, from the script that made it or later:
 
 | Where | How |
 |---|---|
@@ -58,7 +61,7 @@ pcbcraft kicad apply changes.json --name "SIG on F.Cu"
 
 What it does, in this order:
 
-1. Finds the KiCad that has the board open, and stops when the editor and the file differ. The draft was measured on the file.
+1. Finds the KiCad that has the board open, and stops when the editor and the file differ. The draft was measured on the file. Without such a KiCad it works on [the file](#a-board-that-is-not-open).
 2. Checks every change again by pcbcraft's rules, and that KiCad knows the nets. A change that breaks a rule stops here. `--force` sends it anyway, for places that the custom rules of the project allow.
 3. Makes everything in KiCad at once, as one undo step with the name you give.
 4. Fills the zones, and compares KiCad's DRC with the one before.
@@ -73,6 +76,8 @@ A draft can hold new tracks, vias, moved parts, and removed tracks together. The
 | `ok` | The change is confirmed by the DRC and saved |
 | `applied`, `confirmed`, `saved` | How far it got |
 | `takenBack`, `kept` | How it ended when it was not saved |
+| `savesTo` | `KiCad`, or `file` for a board that nobody has open |
+| `backup` | Only for a file: where the board from before is |
 | `problem` | Why, and what to do. Null when `ok` |
 | `items` | Each change with its number, `kind`, `net` or `ref`, and the `ids` of its tracks and vias, or of its part, in KiCad. Removed tracks have their `nets` and their number, `removed` |
 | `violations` | The rules of pcbcraft that the draft breaks |
@@ -82,6 +87,22 @@ A draft can hold new tracks, vias, moved parts, and removed tracks together. The
 An error (exit code 1) means that nothing was changed. The DRC takes seconds, 10 to 20 on a large board.
 
 To take a saved change back by hand, press undo in KiCad twice: filling the zones is a step of its own.
+
+### A board that is not open
+
+On a server, or on a copy of a project, no KiCad has the board open. The same commands then change the file, with the same checks:
+
+1. The change goes into the text of the board. Everything that it does not touch stays letter by letter.
+2. `kicad-cli` fills the zones in a copy, and only the zones come back from there. Its DRC then compares the board with the one before.
+3. The file is replaced in one step when the DRC is no worse. It is not when somebody else wrote it in the meantime.
+
+There is no undo for a file, so the board from before stays in `.pcbcraft/kicad/`, and `backup` in the answer names it. The next change replaces it. With `on_errors: "keep"` the change waits there too, until `kicad resolve`.
+
+A lock file `~radio.kicad_pcb.lck` beside the board means that KiCad has it open. The change is then refused as long as no API answers, because the next save in KiCad would write over it. Close the board there, or turn the API on. After a crash the lock file stays: open the board in KiCad again, or delete the file.
+
+- The file needs the format of the installed `kicad-cli`. An older one is refused. Save the board once in KiCad, or run `kicad-cli pcb upgrade radio.kicad_pcb`.
+- Teardrops stay as they are. KiCad makes them anew when you edit the board there.
+- What [KiCad's API cannot move](#moving-parts) can be moved here, except for a part with a dimension or a table, and a turn of a part with a text box, a picture, or a barcode.
 
 ### Moving parts
 
@@ -96,7 +117,7 @@ Some parts cannot be moved this way, because KiCad's API loses something in thei
 - In KiCad 10, parts with a text box whose border is not the plain one of 0.1 mm, and parts with a hatched drawing.
 - Parts with a text box or a rectangle with round corners, by other angles than 90, 180, and 270 degrees, and parts with a picture by any angle or to the other side.
 
-`move` and `summary` say so under `stuck`, `verify` is not `ok` with such a part, and `apply` ends with an error before it changes anything. Move the part by hand in KiCad, save, and make the draft on the new board. Net ties, and parts with a copper zone in the footprint, can be moved.
+`move` and `summary` say so under `stuck`, `verify` is not `ok` with such a part, and `apply` ends with an error before it changes anything. Move the part by hand in KiCad, save, and make the draft on the new board. Or close the board in KiCad: then the change goes into [the file](#a-board-that-is-not-open), which loses nothing. Net ties, and parts with a copper zone in the footprint, can be moved.
 
 KiCad takes a moved part as a new version of the whole footprint. pcbcraft therefore compares the board before and after as well. When something got lost or something else changed, it presses undo in KiCad, and the error says what it was. A common case is a forced draft that puts a pad on a track of another net: KiCad changes the net of the track without a word. KiCad 11.0.0-rc1 has two of its own: it forgets the angle of a text that is turned against its part, which is repaired in later versions, and it puts zones and text boxes in a footprint in the wrong place.
 
@@ -185,12 +206,57 @@ The answer:
 
 An error (exit code 1) means that nothing was changed. The check takes a second on a small project, and 8 seconds on one with 2 MB of sheets.
 
-In KiCad 10, open the schematic again to see the change. *Tools > Update PCB from Schematic* in the board editor brings new parts and nets to the board.
+In KiCad 10, open the schematic again to see the change. New parts and nets come to the board with [`kicad update-pcb`](#update-the-board-from-the-schematic), or with *Tools > Update PCB from Schematic* when KiCad has the board open.
 
 When KiCad finds an error, `--on-errors` decides, with the same setting in `pcbcraft.yaml` as for the board. `take_back` drops the change, and the project never had it. `keep` leaves it in a copy of the project in `.pcbcraft/kicad/`, and `copy` names the folder. Open the copy in KiCad to look at the problem, close it again, and end the change:
 
 - `pcbcraft kicad resolve save --document schematic` saves it into the project with its errors.
 - `pcbcraft kicad resolve take_back --document schematic` drops it.
+
+### Update the board from the schematic
+
+`pcbcraft kicad update-pcb` does what *Tools > Update PCB from Schematic* does in KiCad, in the file of a board that nobody has open. Without `--apply` it only says what would change, also for an open board.
+
+```sh
+pcbcraft kicad update-pcb                        # what would change
+pcbcraft kicad update-pcb --apply                # change the board
+pcbcraft kicad update-pcb --refresh J6 --apply   # J6 gets the present footprint of its library
+```
+
+In a script and over MCP it is `kicad_update_pcb`, with the same options: `kicad_update_pcb(#{ refresh: ["J6"], apply: true })`.
+
+| Option | Meaning |
+|---|---|
+| `--apply` | Write the board |
+| `--refresh REF,REF` | Take the footprint of these parts from the library anew, for example after it was corrected there |
+| `--by-reference` | A part whose symbol is gone belongs to the new symbol with the same reference. For a part that was deleted in the schematic and drawn again |
+| `--delete-extra` | Delete the parts that the schematic does not have. Locked ones stay, and those that are marked as not in the schematic |
+
+A part of the board belongs to the symbol that KiCad noted in it, so a new reference is a change and not a new part. What follows the schematic: reference, value, fields, footprint, the sheet, the marks *do not populate*, *exclude from BOM* and *exclude from position files*, and the net of every pad.
+
+- New parts stand in rows below the board, sheet by sheet. Place them with a [draft](scripting-api/Draft.md) afterwards.
+- A part with another footprint keeps its place, side, angle, and lock. Its reference and value keep their place too when the footprint is only taken anew.
+- Tracks, vias, and zones of a net that only got a new name go along. When its pads went to several nets, `notes` says that the copper has to be cut.
+- Footprints come from the libraries that KiCad knows for the project. When a library is not installed, a part of the board with the same footprint is the source, and `from` says `board`.
+
+With `--apply` KiCad checks a copy of the project first, the board against the schematic too, and fills the zones. The board is not refused when the DRC gets worse, because new parts have no tracks yet: `drc` says what is new. The board from before is in `backup`.
+
+The answer:
+
+| Key | Meaning |
+|---|---|
+| `ok` | Nothing is in the way |
+| `upToDate` | The board follows the schematic already |
+| `add` | New parts: `ref`, `value`, `footprint`, `sheet`, `from` (`library` or `board`), and `at` |
+| `change` | Parts that change: `ref`, `newFootprint`, and `changes`, each with `what`, `from`, and `to` |
+| `extra` | Parts that the schematic does not have: `ref`, `value`, `footprint`, `locked`, and `deleted` |
+| `nets` | Nets whose copper gets a new name: `from`, `to`, and `copper`, the number of tracks, vias, and zones |
+| `notes` | What somebody has to look at, such as a pin without a pad or a symbol without a footprint |
+| `problems` | Why nothing can be changed. Empty when `ok` |
+| `saved`, `backup` | Whether the board was written, and where the one from before is |
+| `parity`, `drc` | With `--apply`: where KiCad still sees a difference to the schematic, and what is new in the DRC |
+
+The format of the board has to be that of the installed `kicad-cli`, as for [every change of the file](#a-board-that-is-not-open).
 
 ### Undo
 
@@ -198,6 +264,6 @@ KiCad cannot undo what was written into the files of the sheets, so pcbcraft can
 
 ### Files that appear beside the project
 
-- `.pcbcraft/kicad/` holds what is needed to take the last change back, and the copy of a change that was kept. It does not belong in version control.
+- `.pcbcraft/kicad/` holds what is needed to take the last change back, the copy of a change that was kept, and the board from before a change of its file. It does not belong in version control.
 - `.kicad_prl` keeps the view settings of one person. `kicad-cli` writes it too when it reads a board.
 - `.kicad_pro` can change with a board, because KiCad writes it whenever it saves one.

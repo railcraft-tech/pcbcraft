@@ -42,6 +42,8 @@ fn part(id: &str, prefix: &str, left: &[&str], right: &[&str]) -> LibSymbol {
             },
             name_size: Style::SIZE,
             number_size: Style::SIZE,
+            others: Vec::new(),
+            usual: None,
         }
     };
     let rows = |specs: &[&str], x: i64, out: Way| {
@@ -102,6 +104,11 @@ impl SymbolLibrary for Shelf {
                 let left = ["1:VI:power_in", "2:EN:input"];
                 part(id, "U", &left, &["3:VO:power_out", "4:GND:power_in"])
             }
+            // The LDO with other pins.
+            "Lib:LDO2" => {
+                let left = ["1:VIN:power_in", "5:PG:open_collector"];
+                part(id, "U", &left, &["3:VO:power_out", "4:GND:power_in"])
+            }
             "Lib:MCU" => {
                 let left = ["1:VDD:power_in", "2:VDD:power_in", "3:VSS:power_in"];
                 part(id, "U", &left, &["4:TX:output", "5:RX:input", "6:PB6"])
@@ -145,13 +152,13 @@ impl FootprintLibrary for Shelf {
     }
 }
 
-fn basis_of(schematic: Schematic) -> Rc<Basis> {
+pub(super) fn basis_of(schematic: Schematic) -> Rc<Basis> {
     let libraries = Libraries::new(Box::new(Shelf), Box::new(Shelf), PathBuf::from("/project"));
     Rc::new(Basis::new(schematic, Rc::new(libraries)))
 }
 
 /// A main sheet with nothing on it.
-fn empty() -> Rc<Basis> {
+pub(super) fn empty() -> Rc<Basis> {
     basis_of(Schematic {
         sheets: vec![Sheet {
             id: "main".to_string(),
@@ -186,7 +193,7 @@ pub(super) fn step(draft: &mut Draft, step: Value) -> Value {
     answer
 }
 
-fn refused(draft: &mut Draft, step: Value) -> String {
+pub(super) fn refused(draft: &mut Draft, step: Value) -> String {
     let before = draft.items();
     let err = try_step(draft, step).unwrap_err();
     assert_eq!(draft.items(), before);
@@ -465,7 +472,7 @@ fn the_report_says_what_is_left_to_do() {
     }
     let summary = draft.summary();
     assert_eq!(summary["ok"], false);
-    assert_eq!(summary["openPins"], json!(["U1.4", "U1.5", "U2.3", "R1.2"]));
+    assert_eq!(summary["openPins"], json!(["R1.2", "U1.4", "U1.5", "U2.3"]));
     assert_eq!(
         summary["withoutSource"].as_array().unwrap().len(),
         2,
@@ -482,7 +489,7 @@ fn the_report_says_what_is_left_to_do() {
     let report = draft.report();
     for text in [
         "left to do: 4 open pins, 2 nets without a source",
-        "open pins: U1.4, U1.5, U2.3, R1.2. Connect them",
+        "open pins: R1.2, U1.4, U1.5, U2.3. Connect them",
         "units that are not placed: U2B",
         "labels instead of lines: U1_PB6 (too far, or around too many corners)",
     ] {
@@ -600,6 +607,16 @@ fn one_more_unit_is_like_the_first() {
         (&part["units"][1]["value"], &part["dnp"]),
         (&json!("TLV2372"), &json!(true))
     );
+    let bare = json!({"kind": "set", "ref": "U1", "in_bom": false, "in_pos": false});
+    let set = step(&mut draft, bare);
+    assert_eq!((&set["in_bom"], &set["dnp"]), (&json!(false), &json!(true)));
+    let part = draft.as_basis().part("U1").unwrap();
+    for unit in part["units"].as_array().unwrap() {
+        assert_eq!(
+            (&unit["in_bom"], &unit["in_pos"]),
+            (&json!(false), &json!(false))
+        );
+    }
     step(&mut draft, json!({"kind": "delete", "ref": "U1"}));
     assert_eq!(draft.as_basis().parts(), json!([]));
     let other = refused(

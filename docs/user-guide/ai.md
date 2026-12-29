@@ -51,7 +51,7 @@ Ask how much room there is between two parts. `geometry_get_distance_between` ta
 
 ### Routing a net
 
-Ask for a route: "connect SIG from R1 to R3, keep away from the crystal". The model works out a draft in a script, where each try takes milliseconds, and shows it as a picture. Only then does it go into KiCad: `kicad_apply` draws the whole change as one undo step in the board you have open, runs KiCad's DRC, and saves. KiCad has to run with its API on, and the board has to be saved. Say "only show me a proposal" to stop before that. See [KiCad](kicad.md).
+Ask for a route: "connect SIG from R1 to R3, keep away from the crystal". The model works out a draft in a script, where each try takes milliseconds, and shows it as a picture. Only then does it go into KiCad: `kicad_apply` draws the whole change as one undo step in the board you have open, runs KiCad's DRC, and saves. A board that is open in KiCad needs the API on and may not have unsaved edits. One that is not open is changed in its file. Say "only show me a proposal" to stop before that. See [KiCad](kicad.md).
 
 ### Routing a net again
 
@@ -65,7 +65,7 @@ Ask for a move: "put C6 closer to pin 8 of U2, and connect it again", or "put th
 
 Ask for a circuit: "add a USB-C input with ESD protection on a sheet of its own", or "put a status LED on a free pin of the microcontroller". The model lists the functions, makes a group and usually a sub-sheet for each, and says which pins are connected. pcbcraft draws it, so that no text lies on another one and no lines cross, and the model shows you a picture of every sheet that changes. `kicad_schematic_apply` then lets KiCad check a copy and saves the sheets.
 
-Close the schematic editor of KiCad 10 for the last step, and open it again afterwards. That of KiCad 11 can stay open. *Tools > Update PCB from Schematic* brings the change to the board. Say "take that back" when you do not like it: the last saved change can be undone. See [KiCad](kicad.md#saving-a-schematic).
+Close the schematic editor of KiCad 10 for the last step, and open it again afterwards. That of KiCad 11 can stay open. Then ask the model to update the board from the schematic. It can do that while the board is not open in KiCad, and otherwise *Tools > Update PCB from Schematic* does it. Say "take that back" when you do not like it: the last saved change can be undone. See [KiCad](kicad.md#saving-a-schematic).
 
 Ask about a schematic as well: "what is connected to EN of U4?", or "which parts of the supply sheet are not fitted?".
 

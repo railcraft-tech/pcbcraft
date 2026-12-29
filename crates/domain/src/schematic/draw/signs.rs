@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use super::super::drawn::{Drawn, Owner};
 use super::super::place::{Area, Spot, Way, GRID};
 use super::super::rules::{clash, Tie, WIDE_GAP};
-use super::super::{Label, LabelKind, LabelShape, Mark, Style, Symbol};
+use super::super::{Label, LabelKind, LabelShape, Mark, Style, Symbol, Turn};
 use super::ground::{count, Arms, Here, Reach, Search};
-use super::{is_tidy, line, Piece, Work, LONGEST_STUB};
+use super::{is_tidy, line, texts, Piece, Work, LONGEST_STUB};
 
 /// What is wanted.
 pub(super) enum Kind<'a> {
@@ -34,12 +34,19 @@ pub(super) enum Sign {
 }
 
 impl Work<'_> {
-    /// The best place for the name of a net on one of its pieces.
-    pub(super) fn post(&self, wish: usize, piece: usize, kind: &Kind) -> Option<Post> {
+    /// The best place for the name of a net on one of its pieces, also as if one
+    /// thing was not there.
+    pub(super) fn post(
+        &self,
+        wish: usize,
+        piece: usize,
+        kind: &Kind,
+        without: Option<Owner>,
+    ) -> Option<Post> {
         let piece = &self.pieces[wish][piece];
         let area = piece.area()?.grown(i64::from(LONGEST_STUB.steps) * GRID);
-        let ground = self.ground(wish, &[piece], area, true)?;
-        let near = self.near(wish, piece, area);
+        let ground = self.ground(wish, &[piece], area, true, without)?;
+        let near = self.near(wish, piece, area, without);
         // What fits at a place does not depend on the way there, except for that
         // way itself.
         let mut known: Vec<[Option<bool>; 4]> = ground.spread([].into_iter());
@@ -79,10 +86,18 @@ impl Work<'_> {
     }
 
     /// Everything that a sign in an area could be too near to.
-    pub(super) fn near(&self, wish: usize, piece: &Piece, area: Area) -> Near<'_> {
+    pub(super) fn near(
+        &self,
+        wish: usize,
+        piece: &Piece,
+        area: Area,
+        without: Option<Owner>,
+    ) -> Near<'_> {
         // The longest texts reach this far.
         let area = area.grown(40 * GRID);
-        let things = self.things.iter().filter_map(|thing| {
+        let things = self.things.iter();
+        let things = things.filter(|thing| without != Some(thing.owner));
+        let things = things.filter_map(|thing| {
             let own_area = thing.area()?;
             area.overlaps(own_area.grown(1))
                 .then(|| (own_area, piece.owners.contains(&thing.owner), thing))
@@ -98,18 +113,24 @@ impl Work<'_> {
 
 impl Kind<'_> {
     /// The directions it can have at a place, the best one first, and what they
-    /// cost. The direction of a supply symbol is that of its body.
+    /// cost. The direction of a supply symbol is that of its body. It lies on its
+    /// side only where it has no room as it is.
     fn options(&self, here: &Here) -> Vec<(u32, Way)> {
         let arms = with_arrival(here);
         if let Self::Supply(symbol) = self {
-            let body = symbol.pins().next().map(|pin| pin.out.back());
-            let body = body.filter(|body| !arms[*body as usize] && count(arms) < 3);
+            let Some(usual) = symbol.pins().next().map(|pin| pin.out.back()) else {
+                return Vec::new();
+            };
+            let ways = [usual, Way::Left, Way::Right].into_iter();
+            let ways = ways.filter(|way| *way == usual || !usual.is_horizontal());
+            let ways = ways.filter(|way| !arms[*way as usize] && count(arms) < 3);
             let cost = |body: Way| match here.steps {
                 0 if count(arms) == 1 && !arms[body.back() as usize] => 5,
                 0 if count(arms) > 1 => 2,
                 _ => 0,
             };
-            return body.map(|body| (cost(body), body)).into_iter().collect();
+            let side = |way: Way| if way == usual { 0 } else { ON_ITS_SIDE };
+            return ways.map(|way| (cost(way) + side(way), way)).collect();
         }
         let is_local = matches!(self, Self::Local);
         // Only a local label can be written over its own wire.
@@ -134,7 +155,9 @@ impl Kind<'_> {
 
     fn sign(&self, name: &str, at: Spot, way: Way) -> Sign {
         let (kind, shape) = match self {
-            Self::Supply(symbol) => return Sign::Symbol(Box::new(symbol.moved(at))),
+            Self::Supply(symbol) => {
+                return Sign::Symbol(Box::new(laid(symbol, way).moved(at)));
+            }
             Self::Local => (LabelKind::Local, LabelShape::Passive),
             Self::Sheet(shape) => (LabelKind::Sheet, *shape),
             Self::Global(shape) => (LabelKind::Global, *shape),
@@ -149,6 +172,29 @@ impl Kind<'_> {
             size: Style::SIZE,
         })
     }
+}
+
+/// What it costs when a supply symbol does not stand upright: more than any line
+/// that is still easy to follow.
+const ON_ITS_SIDE: u32 = 30;
+
+/// A supply symbol with its body to one side of its pin, which is at zero.
+fn laid(symbol: &Symbol, way: Way) -> Symbol {
+    let is_there = |own: &Symbol| own.pins().next().is_some_and(|pin| pin.out.back() == way);
+    if is_there(symbol) {
+        return symbol.clone();
+    }
+    let turns = [90.0, 180.0, 270.0].map(|by| {
+        let degrees = symbol.turn.degrees() as f64 + by;
+        symbol.turned(symbol.at, Turn::new(degrees, symbol.turn.mirror()))
+    });
+    let Some(turned) = turns.into_iter().find(is_there) else {
+        return symbol.clone();
+    };
+    let pin = turned.pins().next().map_or(Spot::default(), |pin| pin.at);
+    let mut own = turned.moved(-pin);
+    texts::beyond(&mut own, way);
+    own
 }
 
 /// A label right at a pin is hard to read, and one step is little.

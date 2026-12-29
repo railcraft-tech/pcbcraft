@@ -5,21 +5,26 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use pcbcraft_application::ports::{Edit, Motion, SavedBoard, SavedState};
+use pcbcraft_application::ports::{Edit, Motion, OpenBoard, SavedBoard, SavedState};
 use pcbcraft_domain::geometry::{rotate_point, Point};
 use pcbcraft_domain::validate::Violation;
 
 use crate::board_text::{board_sexp, moved};
+use crate::closed_board::ClosedBoard;
 use crate::draft::uuids_within;
 use crate::fabrication::{KiCad, Zones};
-use crate::net::{atom_at, children, head, SExpr};
-use crate::saved::open_in_kicad;
+use crate::net::{atom_at, children, head, parse_sexp, SExpr};
+use crate::saved::SavedFile;
 use crate::scratch::{copy_library_tables, ScratchDir};
 use crate::sexp_util::{child, child_atom, item_id as uuid};
 
 impl SavedBoard for KiCad {
     fn locked(&self, board: &Path) -> bool {
-        open_in_kicad(board)
+        SavedFile::of(board).open
+    }
+
+    fn open(&self, board: &Path) -> Result<Box<dyn OpenBoard>> {
+        Ok(Box::new(ClosedBoard::open(self, board)?))
     }
 
     fn compare(&self, board: &Path, open: &str) -> Result<SavedState> {
@@ -115,10 +120,27 @@ fn read(text: &str) -> Result<SExpr> {
 
 fn tree_of(text: &str) -> Result<SExpr> {
     let mut board = board_sexp(text)?;
-    order_corners(&mut board);
-    settle_angles(&mut board);
-    settle_lists(&mut board);
+    settle(&mut board);
     Ok(board)
+}
+
+/// Whether the texts of two items of boards say the same.
+pub(crate) fn is_same_item(one: &str, other: &str) -> Result<bool> {
+    let settled = |text: &str| -> Result<String> {
+        let mut item = parse_sexp(text)?;
+        settle(&mut item);
+        let mut out = String::new();
+        write(&item, &mut out);
+        Ok(out)
+    };
+    Ok(one == other || settled(one)? == settled(other)?)
+}
+
+/// Brings what can be said in several ways to one of them.
+fn settle(item: &mut SExpr) {
+    order_corners(item);
+    settle_angles(item);
+    settle_lists(item);
 }
 
 /// The members of a group in order, and the pads of a net tie as `"1, 2"`.

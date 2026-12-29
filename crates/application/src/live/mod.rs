@@ -1,4 +1,4 @@
-//! Work on a board that is open in KiCad.
+//! Work on a board that is open in KiCad, or on its file when nobody has it open.
 
 mod apply;
 mod changes;
@@ -38,7 +38,8 @@ pub enum OnErrors {
     Keep,
 }
 
-/// One board to work on: in KiCad, as a file, and what waits for a decision.
+/// One board to work on: in KiCad when it is open there, as a file, and what
+/// waits for a decision.
 pub struct Desk<'a> {
     /// The file, with its links resolved.
     pub board: &'a Path,

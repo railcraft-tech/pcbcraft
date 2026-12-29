@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use pcbcraft_domain::schematic::{Mirror, Spot, GRID};
+use pcbcraft_domain::schematic::{Decoration, LineStyle, Mirror, PinMatch, Spot, GRID};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -17,7 +17,7 @@ pub enum Step {
     Move(MoveStep),
     Set(SetStep),
     Delete(DeleteStep),
-    Connect(PinsStep),
+    Connect(ConnectStep),
     Net(NetStep),
     Power(PowerStep),
     /// Power comes in at these pins.
@@ -26,6 +26,10 @@ pub enum Step {
     /// These pins stay open.
     NoConnect(PinsStep),
     Text(TextStep),
+    /// Takes texts and drawings away.
+    Clear(ClearStep),
+    /// Takes away what no part is connected to.
+    Sweep(SweepStep),
 }
 
 /// A place or a distance in steps of 1.27 mm, to the right and down.
@@ -48,6 +52,29 @@ pub struct SheetStep {
     pub at: Option<Steps>,
     /// `A3`, or `A4 portrait`.
     pub paper: Option<String>,
+    /// The width and the height of the box.
+    pub size: Option<Steps>,
+    /// Where the pins of the box are.
+    pub pins: Option<BoxPins>,
+    /// The next four are the rest of the title block.
+    #[serde(default, deserialize_with = "text_or_number")]
+    pub rev: Option<String>,
+    pub date: Option<String>,
+    pub company: Option<String>,
+    /// The comments from 1 on.
+    pub comments: Option<Vec<String>>,
+    /// Write `rev`, `date`, `company`, and `comments` on every sheet.
+    pub all_sheets: Option<bool>,
+}
+
+/// The names of pins of a sheet box on its sides, from top to bottom.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoxPins {
+    #[serde(default)]
+    pub left: Vec<String>,
+    #[serde(default)]
+    pub right: Vec<String>,
 }
 
 /// A new group of parts in a frame with a title, or one that is there already. The
@@ -75,6 +102,8 @@ pub struct PlaceStep {
     pub footprint: Option<String>,
     pub fields: Option<BTreeMap<String, String>>,
     pub dnp: Option<bool>,
+    pub in_bom: Option<bool>,
+    pub in_pos: Option<bool>,
     pub unit: Option<u32>,
     pub sheet: Option<String>,
     pub group: Option<String>,
@@ -105,7 +134,7 @@ pub struct MoveStep {
     pub force: Option<bool>,
 }
 
-/// Other fields for a part.
+/// Other fields for a part, or another symbol.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetStep {
@@ -115,11 +144,39 @@ pub struct SetStep {
     pub footprint: Option<String>,
     pub fields: Option<BTreeMap<String, String>>,
     pub dnp: Option<bool>,
+    pub in_bom: Option<bool>,
+    pub in_pos: Option<bool>,
+    /// Another symbol, `Lib:Name`.
+    pub symbol: Option<String>,
+    /// Take over what is new in the library for the symbol that it has.
+    pub refresh: Option<bool>,
+    /// How pins of the old and the new symbol belong together.
+    pub pins_by: Option<PinsBy>,
+    /// Also when the symbol is too near to something.
+    pub force: Option<bool>,
+}
+
+/// What the same pin of two symbols has in common.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PinsBy {
+    Number,
+    Name,
+}
+
+impl PinsBy {
+    pub fn pin_match(self) -> PinMatch {
+        match self {
+            Self::Number => PinMatch::Number,
+            Self::Name => PinMatch::Name,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteStep {
+    /// `R7`, or `Power.EN` for the pin of a sheet box.
     pub r#ref: String,
     /// One unit. Otherwise all of them.
     pub unit: Option<u32>,
@@ -136,11 +193,38 @@ pub struct PinsStep {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ConnectStep {
+    pub pins: Vec<String>,
+    pub style: Option<StyleWord>,
+    /// Join two nets that both have a name.
+    pub force: Option<bool>,
+}
+
+/// How pins are connected, when it is not left to pcbcraft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StyleWord {
+    Label,
+    Line,
+}
+
+impl StyleWord {
+    pub fn style(self) -> LineStyle {
+        match self {
+            Self::Label => LineStyle::Label,
+            Self::Line => LineStyle::Line,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NetStep {
     pub name: String,
     pub pins: Vec<String>,
     /// One net in the whole project.
     pub global: Option<bool>,
+    pub style: Option<StyleWord>,
     pub force: Option<bool>,
 }
 
@@ -163,6 +247,50 @@ pub struct TextStep {
     pub size: Option<f64>,
     pub sheet: Option<String>,
     pub group: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClearStep {
+    pub sheet: Option<String>,
+    pub group: Option<String>,
+    /// Otherwise texts and graphics.
+    pub what: Option<Vec<Clearable>>,
+    /// Only these, by the ids of `s.sheets`.
+    pub ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Clearable {
+    Text,
+    Graphics,
+    Pictures,
+}
+
+impl Clearable {
+    pub fn decoration(self) -> Decoration {
+        match self {
+            Self::Text => Decoration::Text,
+            Self::Graphics => Decoration::Graphics,
+            Self::Pictures => Decoration::Picture,
+        }
+    }
+
+    pub fn of(decoration: Decoration) -> Self {
+        match decoration {
+            Decoration::Text => Self::Text,
+            Decoration::Graphics => Self::Graphics,
+            Decoration::Picture => Self::Pictures,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SweepStep {
+    /// Otherwise all of them.
+    pub sheet: Option<String>,
 }
 
 /// The axis that a part is mirrored around.
@@ -244,6 +372,12 @@ impl Step {
             Self::Disconnect(own) => format!("disconnect {}", pins(&own.pins)),
             Self::NoConnect(own) => format!("no_connect {}", pins(&own.pins)),
             Self::Text(own) => format!("text \"{}\"", own.text),
+            Self::Clear(own) => match (&own.ids, &own.group, &own.sheet) {
+                (Some(ids), ..) => format!("clear {}", ids.join(", ")),
+                (None, Some(place), _) | (None, None, Some(place)) => format!("clear {place}"),
+                (None, None, None) => "clear".to_string(),
+            },
+            Self::Sweep(own) => format!("sweep {}", own.sheet.as_deref().unwrap_or("all sheets")),
         }
     }
 

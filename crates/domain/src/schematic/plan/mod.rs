@@ -1,10 +1,15 @@
 //! A schematic with changes that are described and not drawn yet: which parts
 //! are on it, where they stand, and which pins belong together.
 
+#[cfg(test)]
+mod change_tests;
 mod drawing;
 mod edit;
+mod exchange;
 mod framed;
 mod join;
+mod leftovers;
+mod ports;
 #[cfg(test)]
 mod tests;
 
@@ -14,14 +19,18 @@ use std::sync::Arc;
 use super::font::shown;
 use super::nets::{Item, Naming, Nets};
 use super::place::{Area, Spot};
-use super::{LabelKind, LabelShape, LibPin, NoteKind, PinKind, Schematic, Sheet, SheetBox, Symbol};
+use super::{
+    BoxShape, LabelKind, LabelShape, LibPin, NoteKind, PinKind, Schematic, Sheet, SheetBox, Symbol,
+};
 use crate::names::unknown;
 use framed::Framed;
 
-pub use drawing::{Drawing, DrawnGroup, DrawnNet, Mistake};
-pub use edit::{Crowd, Moving, NewSymbol};
+pub use drawing::{Drawing, DrawnGroup, DrawnNet, Missed, Mistake};
+pub use edit::{Crowd, Marks, Moving, NewSymbol};
+pub use exchange::{Exchanged, PinMatch};
 pub use framed::OtherFrame;
-pub use join::GlobalSign;
+pub use join::{GlobalSign, LineStyle};
+pub use leftovers::{Decorated, Decoration, Swept};
 
 /// Why a change is not possible.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -52,6 +61,8 @@ pub struct Plan {
     boxes: BTreeMap<usize, Option<Spot>>,
     /// What the boxes of new sheets say about them, by page.
     descriptions: BTreeMap<usize, String>,
+    /// How big these boxes are and where their pins have to be, by page.
+    shapes: BTreeMap<usize, BoxShape>,
     /// The sheets whose paper is not to be changed.
     papers: BTreeSet<usize>,
     nets: Vec<PlannedNet>,
@@ -62,6 +73,11 @@ pub struct Plan {
     /// Pins that power comes in at, and the symbol that says so.
     sources: BTreeSet<End>,
     flag: Option<Box<Symbol>>,
+    /// Pins of sheet boxes that a step took the line from, or asked something
+    /// for. They get a line or a sign, whatever their net has elsewhere.
+    loose: BTreeSet<End>,
+    /// How somebody wants pins to be connected.
+    styles: BTreeMap<End, LineStyle>,
     /// The ids of symbols whose texts need a place.
     fresh: BTreeSet<String>,
     next_id: usize,
@@ -82,6 +98,8 @@ pub struct PlannedGroup {
     content: Sheet,
     /// The frame that is on the sheet already.
     framed: Option<Arc<Framed>>,
+    /// The frame and the title go.
+    is_cleared: bool,
 }
 
 /// Pins that belong together.
@@ -154,12 +172,15 @@ impl Plan {
             other_frames: Vec::new(),
             boxes: BTreeMap::new(),
             descriptions: BTreeMap::new(),
+            shapes: BTreeMap::new(),
             papers: BTreeSet::new(),
             nets: Vec::new(),
             net_of: HashMap::new(),
             open: BTreeSet::new(),
             sources: BTreeSet::new(),
             flag: None,
+            loose: BTreeSet::new(),
+            styles: BTreeMap::new(),
             fresh: BTreeSet::new(),
             next_id: 1,
         };
@@ -204,6 +225,7 @@ impl Plan {
                     at: None,
                     content,
                     framed: Some(Arc::new(framed)),
+                    is_cleared: false,
                 });
             }
         }
@@ -439,12 +461,17 @@ impl Plan {
     }
 
     /// The pins that a text such as `U1.7` or `U1.GND` means. A name stands for
-    /// all pins that have it.
+    /// all pins that have it. `Power.EN` is the pin of a sheet box, when no part
+    /// is called like the sheet.
     pub fn ends(&self, text: &str) -> Fallible<Vec<End>> {
         let Some((reference, wanted)) = text.split_once('.') else {
             refuse!("'{text}' is not a pin. Write the part and the pin, such as R1.2 or U1.GND")
         };
-        let units = self.part(reference)?;
+        let units = match (self.part(reference), self.page(reference)) {
+            (Ok(units), _) => units,
+            (Err(_), Ok(page)) => return Ok(vec![self.port(page, wanted)?]),
+            (Err(unknown), Err(_)) => return Err(unknown),
+        };
         let pins = || {
             units.iter().flat_map(|found| {
                 let unit = found.symbol.unit_on(self.path(found.page));
@@ -477,7 +504,8 @@ impl Plan {
             )
         }
         if chosen.iter().all(|(_, pin)| pin.kind == PinKind::NoConnect) {
-            refuse!("{text} is a pin that is made to stay open")
+            let lib = &units[0].symbol.lib_id;
+            refuse!("{text} has the pin type no_connect in the symbol {lib}, which says that the pin is connected to nothing in the part. This is not the cross on the sheet. When the pin is used after all, correct its type in the library, and take the symbol over with refresh_symbol(\"{reference}\")")
         }
         let ends = chosen.into_iter().filter_map(|(found, pin)| {
             let index = found

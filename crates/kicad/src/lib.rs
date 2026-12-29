@@ -2,6 +2,8 @@
 
 pub mod board_setup;
 mod board_text;
+mod board_update;
+mod closed_board;
 pub mod command;
 pub mod components_db;
 mod draft;

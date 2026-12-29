@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::font::{Align, Style};
-use super::place::{Area, Spot, Turn, Way};
+use super::place::{Area, Spot, Turn, Way, GRID};
 
 /// A symbol of a library, or the copy of it that a sheet keeps.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -27,6 +27,7 @@ pub struct LibSymbol {
     pub jumpers: Vec<Vec<String>>,
     pub is_not_in_bom: bool,
     pub is_not_on_board: bool,
+    pub is_not_in_pos: bool,
 }
 
 /// What makes a symbol name a net.
@@ -67,6 +68,10 @@ pub struct LibPin {
     pub portion: Portion,
     pub name_size: i64,
     pub number_size: i64,
+    /// Other uses that the pin can be set to: the name and what it is then.
+    pub others: Vec<(String, PinKind)>,
+    /// What the library calls the pin, when it is set to one of the others.
+    pub usual: Option<(String, PinKind)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -125,6 +130,21 @@ impl PinKind {
 }
 
 impl LibPin {
+    /// Sets it to one of its other uses, when it has one with the name.
+    pub fn use_as(&mut self, name: &str) {
+        let mut others = self.others.iter();
+        if let Some((name, kind)) = others.find(|(own, _)| own == name).cloned() {
+            let was = (std::mem::replace(&mut self.name, name), self.kind);
+            self.kind = kind;
+            self.usual.get_or_insert(was);
+        }
+    }
+
+    /// The name of the other use that it is set to.
+    pub fn other_use(&self) -> Option<&str> {
+        self.usual.as_ref().map(|_| self.name.as_str())
+    }
+
     /// Its number, or all of them when one pin stands for several, `[1,3-5]`.
     pub fn numbers(&self) -> Vec<String> {
         let list = self.number.strip_prefix('[');
@@ -191,6 +211,24 @@ impl Field {
 const MOST_BODIES: usize = 64;
 
 impl LibSymbol {
+    /// Whether two are the same, apart from what their pins are set to and from what
+    /// a sheet calls its copy.
+    pub fn is_like(&self, other: &Self) -> bool {
+        let plain = |own: &Self| {
+            let mut own = Self {
+                id: String::new(),
+                ..own.clone()
+            };
+            for pin in &mut own.pins {
+                if let Some((name, kind)) = pin.usual.take() {
+                    (pin.name, pin.kind) = (name, kind);
+                }
+            }
+            own
+        };
+        plain(self) == plain(other)
+    }
+
     pub fn pins_of(&self, unit: u32, style: u32) -> impl Iterator<Item = &LibPin> {
         let pins = self.pins.iter();
         pins.filter(move |pin| pin.portion.is_in(unit, style))
@@ -237,6 +275,20 @@ impl LibSymbol {
         bodies
     }
 
+    /// Pins of a unit whose end that is connected points into the body. A line there
+    /// would lead through the symbol.
+    pub fn pins_inward(&self, unit: u32, style: u32) -> Vec<&LibPin> {
+        let Some(body) = self.body(unit, style) else {
+            return Vec::new();
+        };
+        let body = body.grown(-1);
+        let is_inward = |pin: &&LibPin| {
+            let way = Area::between(pin.at, pin.at + pin.out.step().times(2 * GRID));
+            !pin.hidden && way.overlaps(body)
+        };
+        self.pins_of(unit, style).filter(is_inward).collect()
+    }
+
     /// How many units it has, at least 1.
     pub fn units(&self) -> u32 {
         let pins = self.pins.iter().map(|pin| pin.portion.unit);
@@ -275,6 +327,8 @@ pub struct Symbol {
     pub dnp: bool,
     pub in_bom: bool,
     pub on_board: bool,
+    /// In the position files, for the machine that places the parts.
+    pub in_pos: bool,
 }
 
 /// What a symbol is on one page of the project.
@@ -313,6 +367,7 @@ impl Symbol {
             dnp: false,
             in_bom: !lib.is_not_in_bom,
             on_board: !lib.is_not_on_board,
+            in_pos: !lib.is_not_in_pos,
             lib,
         };
         symbol.turned(at, turn)

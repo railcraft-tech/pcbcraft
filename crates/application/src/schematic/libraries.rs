@@ -16,8 +16,16 @@ pub struct Libraries {
     symbols: Box<dyn SymbolLibrary>,
     footprints: Box<dyn FootprintLibrary>,
     folder: PathBuf,
-    known: RefCell<HashMap<String, Arc<LibSymbol>>>,
+    known: RefCell<HashMap<String, Known>>,
     checked: RefCell<HashMap<String, Checked>>,
+}
+
+/// A symbol that was read already.
+#[derive(Clone)]
+struct Known {
+    lib: Arc<LibSymbol>,
+    /// Its library is not here, so it is the one of a sheet.
+    is_copy: bool,
 }
 
 /// What was found out about a footprint.
@@ -49,19 +57,40 @@ impl Libraries {
     /// `id` is `Library:Name`. When the library is not installed here, the copy
     /// on one of the sheets will do.
     pub(super) fn symbol(&self, id: &str, schematic: &Schematic) -> Result<Arc<LibSymbol>> {
+        Ok(self.known(id, schematic)?.lib)
+    }
+
+    /// The same, only from its library.
+    pub(super) fn installed(&self, id: &str, schematic: &Schematic) -> Result<Arc<LibSymbol>> {
+        let found = self.known(id, schematic)?;
+        ensure!(
+            !found.is_copy,
+            "the library of {id} is not installed here. The sheets have only a copy of the symbol"
+        );
+        Ok(found.lib)
+    }
+
+    fn known(&self, id: &str, schematic: &Schematic) -> Result<Known> {
         if let Some(known) = self.known.borrow().get(id) {
-            return Ok(Arc::clone(known));
+            return Ok(known.clone());
         }
-        let lib = match self.symbols.symbol(&self.folder, id) {
-            Ok(lib) => Arc::new(lib),
+        let found = match self.symbols.symbol(&self.folder, id) {
+            Ok(lib) => Known {
+                lib: Arc::new(lib),
+                is_copy: false,
+            },
             Err(err) => {
                 let symbols = schematic.sheets.iter().flat_map(|sheet| &sheet.symbols);
                 let copy = symbols.clone().find(|symbol| symbol.lib_id == id);
-                Arc::clone(&copy.ok_or(err)?.lib)
+                Known {
+                    lib: Arc::clone(&copy.ok_or(err)?.lib),
+                    is_copy: true,
+                }
             }
         };
-        self.known.borrow_mut().insert(id.to_string(), lib.clone());
-        Ok(lib)
+        let mut known = self.known.borrow_mut();
+        known.insert(id.to_string(), found.clone());
+        Ok(found)
     }
 
     pub(super) fn find_symbols(&self, words: &str) -> Result<Vec<SymbolEntry>> {

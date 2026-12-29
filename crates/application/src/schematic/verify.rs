@@ -111,6 +111,13 @@ impl Draft {
                 None => value["at"] = spot_json(at),
             })
         });
+        // What a draft makes better is of no use in every detail.
+        let is_error = |own: &&Keyed| own.finding.violation.severity == Severity::Error;
+        let (gone, gone_warnings): (Vec<&Keyed>, Vec<_>) = gone.iter().partition(is_error);
+        let mut by_rule: BTreeMap<&str, usize> = BTreeMap::new();
+        for own in gone_warnings {
+            *by_rule.entry(&own.finding.violation.kind).or_default() += 1;
+        }
         let gone = gone
             .iter()
             .map(|own| finding_json(own.finding, |value, at| value["at"] = spot_json(at)));
@@ -120,6 +127,7 @@ impl Draft {
             "errors": errors,
             "appeared": appeared.collect::<Vec<_>>(),
             "gone": gone.collect::<Vec<_>>(),
+            "goneWarnings": by_rule,
             "wrong": wrong.iter().map(Wrong::json).collect::<Vec<_>>(),
             "total": total(violations(before), violations(&after)),
         });

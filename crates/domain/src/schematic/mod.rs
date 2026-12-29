@@ -14,6 +14,7 @@ mod footprint;
 mod ids;
 mod moved;
 mod nets;
+mod orphans;
 mod pack;
 mod paper;
 mod place;
@@ -23,7 +24,7 @@ mod symbol;
 #[cfg(test)]
 mod test_sheet;
 
-pub use boxes::{in_rows, Across, NewBox, NewPin};
+pub use boxes::{in_rows, Across, BoxShape, NewBox, NewPin};
 pub use bus::Bus;
 pub use cut::Cut;
 pub use difference::{Difference, Identified};
@@ -33,12 +34,14 @@ pub use font::{shown, Align, Style};
 pub use footprint::LibFootprint;
 pub use moved::Placed;
 pub use nets::{clusters, unit_letter, Cluster, Item, Naming, Net, Nets};
+pub use orphans::Orphan;
 pub use pack::{frame, Block, Standing};
 pub use paper::{paper_name, paper_names, paper_size};
 pub use place::{mm, units, Area, Mirror, Spot, Turn, Way, GRID, UNITS_PER_MM};
 pub use plan::{
-    Crowd, Drawing, DrawnGroup, DrawnNet, End, Found, GlobalSign, Mistake, Moving, NewSymbol,
-    OtherFrame, Place, Plan, PlanError, PlannedGroup, PlannedNet,
+    Crowd, Decorated, Decoration, Drawing, DrawnGroup, DrawnNet, End, Exchanged, Found, GlobalSign,
+    LineStyle, Marks, Missed, Mistake, Moving, NewSymbol, OtherFrame, PinMatch, Place, Plan,
+    PlanError, PlannedGroup, PlannedNet, Swept,
 };
 pub use rules::{flaws, new_flaws, Flaw, FlawKind};
 pub use symbol::{
@@ -79,6 +82,7 @@ pub struct Sheet {
     pub file: String,
     pub id: String,
     pub title: String,
+    pub stamp: Stamp,
     /// The size of the paper.
     pub paper: Spot,
     pub symbols: Vec<Symbol>,
@@ -91,6 +95,21 @@ pub struct Sheet {
     pub boxes: Vec<SheetBox>,
     pub notes: Vec<Note>,
     pub groups: Vec<Group>,
+}
+
+/// What the title block of a sheet says beside its title.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Stamp {
+    pub date: String,
+    pub revision: String,
+    pub company: String,
+    /// The comments from 1 on, without empty ones at the end.
+    pub comments: Vec<String>,
+}
+
+impl Stamp {
+    /// A title block has room for so many.
+    pub const MOST_COMMENTS: usize = 9;
 }
 
 /// A straight piece of a wire or a bus.
@@ -221,6 +240,9 @@ pub enum NoteKind {
     /// Another outline, such as a circle or a curve. The area is what it takes
     /// in all.
     Shape,
+    /// An outline that has a meaning: KiCad leaves out what is in it, or gives it a
+    /// net class.
+    RuleArea,
     /// A picture or a table.
     Picture,
 }

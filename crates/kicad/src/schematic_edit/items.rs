@@ -2,8 +2,8 @@
 //! comes later, see [`crate::layout::laid_out`].
 
 use pcbcraft_domain::schematic::{
-    Align, Field, Label, LabelKind, Mark, Mirror, Note, NoteKind, SheetBox, SheetPin, Spot, Style,
-    Turn, Use, Way, Wire, WireKind,
+    Align, Field, Label, LabelKind, LibPin, Mark, Mirror, Note, NoteKind, Sheet, SheetBox,
+    SheetPin, Spot, Style, Turn, Use, Way, Wire, WireKind,
 };
 
 use crate::layout::quoted;
@@ -170,7 +170,7 @@ pub(super) fn note(note: &Note) -> Option<String> {
             xy(note.area.min),
             xy(note.area.max),
         )),
-        NoteKind::Shape | NoteKind::Picture => None,
+        NoteKind::Shape | NoteKind::RuleArea | NoteKind::Picture => None,
     }
 }
 
@@ -219,6 +219,34 @@ pub(super) fn turned(at: Spot, turn: Turn) -> (String, Option<&'static str>) {
         Mirror::Y => "(mirror y)",
     });
     (format!("(at {} {})", xy(at), turn.degrees()), mirror)
+}
+
+/// The title block. None when nothing is in it.
+pub(super) fn title_block(sheet: &Sheet) -> Option<String> {
+    let stamp = &sheet.stamp;
+    let texts = [
+        ("title", &sheet.title),
+        ("date", &stamp.date),
+        ("rev", &stamp.revision),
+        ("company", &stamp.company),
+    ];
+    let texts = texts.iter().filter(|(_, text)| !text.is_empty());
+    let texts = texts.map(|(name, text)| format!("({name} {})", quoted(text)));
+    let comments = stamp.comments.iter().enumerate();
+    let comments = comments.filter(|(_, text)| !text.is_empty());
+    let comments =
+        comments.map(|(index, text)| format!("(comment {} {})", index + 1, quoted(text)));
+    let all: String = texts.chain(comments).collect();
+    (!all.is_empty()).then(|| format!("(title_block {all})"))
+}
+
+/// `(pin "1" (uuid …))` of a symbol.
+pub(super) fn symbol_pin(pin: &LibPin, id: &str) -> String {
+    let used = pin.other_use();
+    let used = used.map_or(String::new(), |name| {
+        format!("(alternate {})", quoted(name))
+    });
+    format!("(pin {} {} {used})", quoted(&pin.number), uuid(id))
 }
 
 /// The references of a symbol on the pages of its sheet.

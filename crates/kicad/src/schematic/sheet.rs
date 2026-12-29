@@ -6,10 +6,10 @@ use std::sync::Arc;
 use anyhow::{bail, Result};
 use pcbcraft_domain::schematic::{
     paper_size, units, Area, Group, Label, LabelKind, LabelShape, LibSymbol, Mark, Mirror, Note,
-    NoteKind, PinKind, Sheet, SheetBox, SheetPin, Spot, Symbol, Turn, Use, Way, Wire, WireKind,
+    NoteKind, Sheet, SheetBox, SheetPin, Spot, Stamp, Symbol, Turn, Use, Way, Wire, WireKind,
 };
 
-use super::symbol::{alternates, drawn_area, field, flag, lib_symbol, spot, style, words};
+use super::symbol::{drawn_area, field, flag, lib_symbol, spot, style, words};
 use crate::net::{atom_at, children, head, parse_sexp, SExpr};
 use crate::sexp_util::{child, child_atom, item_id, number_at};
 
@@ -24,8 +24,8 @@ pub(super) struct SheetFile {
     pub references: HashMap<String, (String, u32)>,
 }
 
-/// The definitions of a sheet with the other uses of their pins.
-type Definitions = HashMap<String, (Arc<LibSymbol>, Vec<(String, String, PinKind)>)>;
+/// The definitions of a sheet by the names that it has for them.
+type Definitions = HashMap<String, Arc<LibSymbol>>;
 
 /// Reads a sheet. References and page numbers are those of `project`, or all
 /// when the file has none for it, as after a project was renamed.
@@ -42,7 +42,7 @@ pub(super) fn sheet(text: &str, project: &str) -> Result<SheetFile> {
     for item in children(child(&root, "lib_symbols").unwrap_or(&root)) {
         if let (Some("symbol"), Some(name)) = (head(item), atom_at(item, 1)) {
             let lib = Arc::new(lib_symbol(item, name));
-            definitions.insert(name.to_string(), (lib, alternates(item)));
+            definitions.insert(name.to_string(), lib);
         }
     }
     for item in children(&root) {
@@ -51,6 +51,7 @@ pub(super) fn sheet(text: &str, project: &str) -> Result<SheetFile> {
             "paper" => sheet.paper = paper(item).unwrap_or(sheet.paper),
             "title_block" => {
                 sheet.title = child_atom(item, "title").unwrap_or_default().to_string();
+                sheet.stamp = stamp(item);
             }
             "symbol" => sheet.symbols.extend(symbol(item, &definitions, project)),
             kind @ ("wire" | "bus") => {
@@ -136,6 +137,7 @@ pub(super) fn sheet(text: &str, project: &str) -> Result<SheetFile> {
                     },
                     "table" | "image" => NoteKind::Picture,
                     "rectangle" => NoteKind::Frame,
+                    "rule_area" => NoteKind::RuleArea,
                     _ => NoteKind::Shape,
                 };
                 sheet.notes.extend(area.map(|area| Note {
@@ -148,6 +150,30 @@ pub(super) fn sheet(text: &str, project: &str) -> Result<SheetFile> {
         }
     }
     Ok(file)
+}
+
+/// What a title block says beside the title.
+fn stamp(block: &SExpr) -> Stamp {
+    let text = |name: &str| child_atom(block, name).unwrap_or_default().to_string();
+    let mut comments = Vec::new();
+    for item in children(block) {
+        let number = number_at(item, 1).filter(|_| head(item) == Some("comment"));
+        let number = number.map(|number| number as usize);
+        if let Some(number) = number.filter(|own| (1..=Stamp::MOST_COMMENTS).contains(own)) {
+            let text = atom_at(item, 2).unwrap_or_default().to_string();
+            comments.resize(comments.len().max(number), String::new());
+            comments[number - 1] = text;
+        }
+    }
+    while comments.last().is_some_and(String::is_empty) {
+        comments.pop();
+    }
+    Stamp {
+        date: text("date"),
+        revision: text("rev"),
+        company: text("company"),
+        comments,
+    }
 }
 
 fn paper(expr: &SExpr) -> Option<Spot> {
@@ -173,7 +199,7 @@ pub(crate) fn place_of(expr: &SExpr) -> Option<(Spot, Turn)> {
 fn symbol(expr: &SExpr, definitions: &Definitions, project: &str) -> Option<Symbol> {
     let lib_id = child_atom(expr, "lib_id")?;
     let name = child_atom(expr, "lib_name").unwrap_or(lib_id);
-    let (lib, alternates) = definitions.get(name).cloned().unwrap_or_default();
+    let lib = definitions.get(name).cloned().unwrap_or_default();
     let (at, turn) = place_of(expr)?;
     let number = |name| child(expr, name).and_then(|form| number_at(form, 1));
     let fields = children(expr).iter();
@@ -182,7 +208,7 @@ fn symbol(expr: &SExpr, definitions: &Definitions, project: &str) -> Option<Symb
     Some(Symbol {
         id: item_id(expr).unwrap_or_default().to_string(),
         lib_id: lib_id.to_string(),
-        lib: with_alternates(expr, lib, &alternates),
+        lib: as_used(expr, lib),
         at,
         turn,
         unit: number("unit").unwrap_or(1.0) as u32,
@@ -195,36 +221,24 @@ fn symbol(expr: &SExpr, definitions: &Definitions, project: &str) -> Option<Symb
         dnp: flag(expr, "dnp") == Some(true),
         in_bom: on("in_bom"),
         on_board: on("on_board"),
+        in_pos: on("in_pos_files"),
     })
 }
 
-/// The definition with the pins as this symbol uses them.
-fn with_alternates(
-    expr: &SExpr,
-    lib: Arc<LibSymbol>,
-    alternates: &[(String, String, PinKind)],
-) -> Arc<LibSymbol> {
-    if alternates.is_empty() {
-        return lib;
-    }
-    let mut changed = None;
-    for pin in children(expr)
-        .iter()
-        .filter(|item| head(item) == Some("pin"))
-    {
-        let (Some(number), Some(used)) = (atom_at(pin, 1), child_atom(pin, "alternate")) else {
+/// The definition with the pins set to what this symbol uses them for.
+fn as_used(expr: &SExpr, mut lib: Arc<LibSymbol>) -> Arc<LibSymbol> {
+    let items = children(expr).iter();
+    for item in items.filter(|item| head(item) == Some("pin")) {
+        let (Some(number), Some(used)) = (atom_at(item, 1), child_atom(item, "alternate")) else {
             continue;
         };
-        let mut others = alternates.iter();
-        if let Some((_, name, kind)) = others.find(|(of, name, _)| of == number && name == used) {
-            let lib = changed.get_or_insert_with(|| (*lib).clone());
-            for pin in lib.pins.iter_mut().filter(|pin| pin.number == number) {
-                pin.name = name.clone();
-                pin.kind = *kind;
-            }
+        if lib.pins.iter().any(|pin| pin.number == number) {
+            let pins = Arc::make_mut(&mut lib).pins.iter_mut();
+            pins.filter(|pin| pin.number == number)
+                .for_each(|pin| pin.use_as(used));
         }
     }
-    changed.map_or(lib, Arc::new)
+    lib
 }
 
 /// The `(path …)` forms of `(instances (project "NAME" (path …)))` for a

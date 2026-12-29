@@ -25,8 +25,9 @@ Connecting with GitHub Actions you can monitor components availability more freq
 - Distance between two parts with their surroundings - `pcbcraft geometry get-distance-between R1 R2` reports the edge-to-edge gap, the centre-to-centre distance, and every object within a radius of either part, grouped by board side
 - Exporting to JLCPCB with correcting positions and rotations in CPL file (KiCad by default exports positions that are wrongly interpreted by JLCPCB and needs to be corrected). Partially the positions are corrected automatically, the rest you can adjust with a YAML file
 - Integrated MCP
-- Changing a board: a script plans tracks, vias, and moved parts and checks them in milliseconds, and `pcbcraft kicad apply` moves the finished change into the KiCad that has the board open, which confirms it with its DRC
+- Changing a board: a script plans tracks, vias, and moved parts and checks them in milliseconds, and `pcbcraft kicad apply` moves the finished change into the KiCad that has the board open, or into the file when none has, and KiCad's DRC confirms it
 - Drawing schematics: a script says which parts there are and what is connected, `pcbcraft` draws readable sheets, and `pcbcraft kicad schematic-apply` saves them after KiCad has checked a copy
+- Updating the board from the schematic without a KiCad window: `pcbcraft kicad update-pcb` adds new parts, exchanges footprints, and corrects values and nets, and KiCad compares the result with the schematic
 - Simulating a piece of a schematic with ngspice, from a script with charts or as a test with limits: the peak when a supply is plugged in, the inrush current, the damping of an input filter. A netlist of your own runs too
 - Calculating fields on the copper of the board, from a script: the impedance of a track or a pair, the voltage drop and the heat of a current, how warm a part gets (with Elmer), and what a gap in the ground plane does to a fast signal (with openEMS). Each answer says what it leaves out
 - Checking with GHDL whether chips work together: `pcbcraft` writes the connections of the schematic as VHDL, and a test finds swapped lines, a wrong bus direction, or an address decoder that answers at the wrong place
@@ -72,6 +73,7 @@ pcbcraft script run plan.rhai
 pcbcraft kicad status
 pcbcraft kicad apply changes.json
 pcbcraft kicad schematic-apply changes.json
+pcbcraft kicad update-pcb --apply
 pcbcraft kicad resolve take_back
 pcbcraft skills install cursor
 pcbcraft skills install claude --global

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod board;
+pub mod board_update;
 pub mod chart;
 pub mod circuit;
 pub mod config;

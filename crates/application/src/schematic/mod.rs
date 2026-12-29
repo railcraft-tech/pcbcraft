@@ -8,6 +8,8 @@
 mod apply;
 #[cfg(test)]
 mod apply_tests;
+#[cfg(test)]
+mod change_tests;
 mod draft;
 mod footprints;
 mod libraries;

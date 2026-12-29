@@ -6,7 +6,7 @@ A footprint reference, net, or layer that is not on the board is an error naming
 
 ### How old the answer is
 
-pcbcraft reads the saved file. When pcbnew has the board open, every command that reads it warns on stderr: `board.kicad_pcb: saved 2026-12-22 14:02:11, 3 min ago; KiCad has it open, or left ~board.kicad_pcb.lck behind in a crash. Edits not saved there are not in this answer`. The sign is the lock file KiCad keeps beside an open board. A crashed KiCad leaves it behind, and it names only a computer and a user, so nobody can tell the two apart from it. Over MCP the first part comes with every answer. The exports, `net dump`, and the tests do the same, for the schematic too where they read it.
+pcbcraft reads the saved file. When pcbnew has the board open, every command that reads it warns on stderr: `board.kicad_pcb: saved 2026-12-22 14:02:11, 3 min ago; KiCad has it open, or left ~board.kicad_pcb.lck behind in a crash. Edits not saved there are not in this answer`. The sign is the lock file KiCad keeps beside an open board. A crashed KiCad leaves it behind, and it names only a computer and a user, so nobody can tell the two apart from it. Over MCP the first part comes with every answer. The exports, `net dump`, and the tests do the same, for the schematic too where they read it. stdout stays plain JSON, so do not mix the two with `2>&1` before a parser.
 
 ### What is on the board
 

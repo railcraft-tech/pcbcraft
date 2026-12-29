@@ -1,0 +1,646 @@
+//! The file of a board that nobody has open, to work on like a board that is
+//! open in KiCad. What a change does not touch stays letter by letter.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, ensure, Context, Result};
+use pcbcraft_application::ports::{Copper, Edit, Form as Shape, Motion, OpenBoard, Original, Part};
+use pcbcraft_domain::geometry::{Placement, Point};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::board_text::board_sexp;
+use crate::draft::{mm, move_footprint, reference_of};
+use crate::fabrication::{KiCad, Zones};
+use crate::form::{Edits, Form};
+use crate::layout::{laid_out, quoted};
+use crate::net::{atom_at, children, head, parse_sexp, SExpr};
+use crate::record;
+use crate::saved::SavedFile;
+use crate::saved_board::is_same_item;
+use crate::sexp_util::{child, child_atom, child_number, is_locked, item_id, size_of, xy_child};
+
+pub(crate) const COPPER: [&str; 3] = ["segment", "arc", "via"];
+
+pub(crate) struct ClosedBoard {
+    kicad: KiCad,
+    board: PathBuf,
+    /// The file when it was read, or written last.
+    file: String,
+    /// The board with what is not saved.
+    text: String,
+    /// The text before the last step.
+    before: Option<String>,
+    backup: Option<PathBuf>,
+}
+
+/// What a later call needs to go on with a change that is not in the file.
+#[derive(Serialize, Deserialize)]
+struct Unsaved {
+    /// The SHA-256 of the file that the change was made on.
+    file: String,
+    text: String,
+}
+
+impl ClosedBoard {
+    pub fn open(kicad: &KiCad, board: &Path) -> Result<Self> {
+        let file = read(board)?;
+        let unsaved: Option<Unsaved> = record::load(&unsaved_of(board))?;
+        // On another file the change is not there any more.
+        let unsaved = unsaved.filter(|own| own.file == digest(&file));
+        Ok(Self {
+            kicad: kicad.clone(),
+            board: board.to_path_buf(),
+            text: unsaved.map_or_else(|| file.clone(), |own| own.text),
+            file,
+            before: None,
+            backup: None,
+        })
+    }
+
+    fn set(&mut self, text: String) -> Result<()> {
+        let unsaved = Unsaved {
+            file: digest(&self.file),
+            text,
+        };
+        record::store(&unsaved_of(&self.board), &unsaved)?;
+        self.before = Some(std::mem::replace(&mut self.text, unsaved.text));
+        Ok(())
+    }
+
+    fn tree(&self) -> Result<SExpr> {
+        board_sexp(&self.text).with_context(|| format!("read {}", self.board.display()))
+    }
+}
+
+/// Forgets a change that is not in the file.
+pub(crate) fn forget(board: &Path) -> Result<()> {
+    record::clear(&unsaved_of(board))
+}
+
+fn unsaved_of(board: &Path) -> PathBuf {
+    beside(board, "unsaved.json")
+}
+
+fn beside(board: &Path, ending: &str) -> PathBuf {
+    let name = board.file_stem().unwrap_or_default().to_string_lossy();
+    record::beside(board, &format!("{name}.{ending}"))
+}
+
+pub(crate) fn read(board: &Path) -> Result<String> {
+    std::fs::read_to_string(board).with_context(|| format!("read {}", board.display()))
+}
+
+fn digest(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text))
+}
+
+impl OpenBoard for ClosedBoard {
+    fn is_in_kicad(&self) -> bool {
+        false
+    }
+
+    fn backup(&self) -> Option<PathBuf> {
+        self.backup.clone()
+    }
+
+    fn cli(&mut self) -> Option<PathBuf> {
+        None
+    }
+
+    fn text(&mut self) -> Result<String> {
+        Ok(self.text.clone())
+    }
+
+    fn nets(&mut self) -> Result<Vec<String>> {
+        let board = self.tree()?;
+        let mut names = BTreeSet::new();
+        net_names(&board, &mut names);
+        Ok(names.into_iter().filter(|name| !name.is_empty()).collect())
+    }
+
+    fn copper(&mut self) -> Result<Vec<Copper>> {
+        let board = self.tree()?;
+        let names = numbered_nets(&board);
+        let items = children(&board).iter();
+        Ok(items.filter_map(|item| copper_of(item, &names)).collect())
+    }
+
+    fn parts(&mut self) -> Result<Vec<Part>> {
+        let root = Form::first(&self.text).context("the board file has no content")?;
+        let mut parts = Vec::new();
+        for form in root.children(&self.text) {
+            if form.head(&self.text) != "footprint" {
+                continue;
+            }
+            let Some(reference) = reference_of(&self.text, form)? else {
+                continue;
+            };
+            let item = parse_sexp(form.text(&self.text))?;
+            parts.push(Part {
+                id: item_id(&item).unwrap_or_default().to_string(),
+                reference,
+                locked: is_locked(&item),
+                back: child_atom(&item, "layer") == Some("B.Cu"),
+            });
+        }
+        Ok(parts)
+    }
+
+    fn originals(&mut self, ids: &[String]) -> Result<Vec<Original>> {
+        let items = items_by_id(&self.text)?;
+        let original = |id: &String| {
+            let form = items.get(id)?;
+            Some(Original {
+                id: id.clone(),
+                data: form.text(&self.text).to_string(),
+            })
+        };
+        Ok(ids.iter().filter_map(original).collect())
+    }
+
+    fn altered(&mut self, originals: &[Original]) -> Result<Vec<String>> {
+        let items = items_by_id(&self.text)?;
+        let mut altered = Vec::new();
+        for own in originals {
+            let now = items.get(&own.id).map(|form| form.text(&self.text));
+            if !matches!(now, Some(now) if is_same_item(now, &own.data)?) {
+                altered.push(own.id.clone());
+            }
+        }
+        Ok(altered)
+    }
+
+    fn change(&mut self, _: &str, edits: &[Edit]) -> Result<()> {
+        self.set(changed(&self.text, edits)?)
+    }
+
+    fn undo(&mut self) -> Result<()> {
+        let before = self.before.take().context("there is nothing to undo")?;
+        self.set(before)
+    }
+
+    /// `kicad-cli` fills them in a copy.
+    fn refill_zones(&mut self) -> Result<()> {
+        let zones = Zones::RefillAndSave;
+        let (_, filled) = self.kicad.drc_of_copy(&self.board, &self.text, zones)?;
+        self.set(filled_as_in(&self.text, &filled)?)
+    }
+
+    fn save(&mut self) -> Result<()> {
+        if self.text == self.file {
+            return Ok(());
+        }
+        self.backup = Some(replace(&self.board, &self.file, &self.text)?);
+        self.file.clone_from(&self.text);
+        Ok(())
+    }
+}
+
+/// Writes a board that is as it was read and that no KiCad has open. The one
+/// from before stays beside it, because a file has no undo.
+pub(crate) fn replace(board: &Path, old: &str, new: &str) -> Result<PathBuf> {
+    let shown = board.display();
+    ensure!(
+        !SavedFile::of(board).open,
+        "KiCad has opened {shown} in the meantime. Close the board there"
+    );
+    ensure!(
+        read(board)? == old,
+        "{shown} was changed in the meantime. Make the change again on the new file"
+    );
+    let backup = beside(board, "before.kicad_pcb");
+    record::replace(&backup, old).with_context(|| format!("write {}", backup.display()))?;
+    record::replace(board, new).with_context(|| format!("write {shown}"))?;
+    Ok(backup)
+}
+
+/// The text of a board with every edit in it.
+fn changed(text: &str, edits: &[Edit]) -> Result<String> {
+    let root = Form::first(text).context("the board file has no content")?;
+    let items = items_by_id(text)?;
+    let find = |id: &str| {
+        let item = items.get(id).copied();
+        item.with_context(|| format!("the board has nothing with the id {id}"))
+    };
+    let numbers: HashMap<String, String> = numbered_nets(&board_sexp(text)?)
+        .into_iter()
+        .map(|(number, name)| (name, number))
+        .collect();
+    let forms = root.children(text);
+    let last = forms.iter().rev();
+    let last = last.clone().find(|form| COPPER.contains(&form.head(text)));
+    // New copper stands behind the copper that is there.
+    let end = last.or(forms.last()).map_or(root.end - 1, |form| form.end);
+    let mut made = Edits::default();
+    for edit in edits {
+        match edit {
+            Edit::Add { copper, free } => {
+                let net = numbers.get(&copper.net).cloned();
+                let net = net.unwrap_or_else(|| quoted(&copper.net));
+                let new = laid_out(&form_of(copper, &net, *free), 1);
+                made.insert(end, format!("\n\t{new}"));
+            }
+            Edit::Delete(id) => made.remove(text, find(id)?),
+            Edit::Move(motion) => {
+                let form = find(&motion.id)?;
+                move_to(text, root, form, motion, &mut made)?;
+            }
+            Edit::Restore(own) => match items.get(&own.id) {
+                Some(form) => made.replace(*form, own.data.clone()),
+                None => made.insert(end, format!("\n\t{}", own.data)),
+            },
+        }
+    }
+    Ok(made.made_in(text))
+}
+
+fn move_to(text: &str, root: Form, form: Form, motion: &Motion, made: &mut Edits) -> Result<()> {
+    let item = parse_sexp(form.text(text))?;
+    let is_back = child_atom(&item, "layer") == Some("B.Cu");
+    let [x, y] = motion.at.map(|nm| nm as f64 / 1e6);
+    let to = Placement {
+        at: Point::new(x, y),
+        rotation: motion.rotation,
+        back: is_back != motion.flip,
+    };
+    if child(&item, "barcode").is_some() {
+        let angle = child(&item, "at").and_then(|at| atom_at(at, 3)?.parse().ok());
+        let turn = to.rotation - angle.unwrap_or(0.0);
+        if motion.flip || turn.rem_euclid(360.0) != 0.0 {
+            bail!("only KiCad itself turns a part with a barcode");
+        }
+    }
+    move_footprint(text, root, form, to, made)
+}
+
+fn form_of(copper: &Copper, net: &str, free: bool) -> String {
+    let mm = |nm: i64| mm(nm as f64 / 1e6);
+    let id = &copper.id;
+    match &copper.form {
+        Shape::Track {
+            layer,
+            width,
+            ends: [from, to],
+        } => format!(
+            "(segment (start {} {}) (end {} {}) (width {}) (layer {}) (net {net}) (uuid \"{id}\"))",
+            mm(from[0]),
+            mm(from[1]),
+            mm(to[0]),
+            mm(to[1]),
+            mm(*width),
+            quoted(layer),
+        ),
+        Shape::Via {
+            at,
+            diameter,
+            drill,
+        } => format!(
+            "(via (at {} {}) (size {}) (drill {}) (layers \"F.Cu\" \"B.Cu\"){} (net {net}) (uuid \"{id}\"))",
+            mm(at[0]),
+            mm(at[1]),
+            mm(*diameter),
+            mm(*drill),
+            if free { " (free yes)" } else { "" },
+        ),
+    }
+}
+
+/// A board with the zones that `kicad-cli` filled in a copy of it, and the nets
+/// that it gave the copper there.
+pub(crate) fn filled_as_in(text: &str, filled: &str) -> Result<String> {
+    let (root, other) = (Form::first(text), Form::first(filled));
+    let format = |text: &str, root: Option<Form>| -> Option<f64> {
+        let version = root?.child(text, "version")?;
+        version.numbers(text).first().copied()
+    };
+    if let (Some(own), Some(now)) = (format(text, root), format(filled, other)) {
+        ensure!(
+            own == now,
+            "the file has the format {own}, and kicad-cli writes {now}. Save the board once in \
+             KiCad, or run `kicad-cli pcb upgrade` on it"
+        );
+    }
+    let mut now = items_by_id(filled)?;
+    let mut edits = Edits::default();
+    for (id, form) in items_by_id(text)? {
+        let Some(new) = now.remove(&id) else {
+            continue;
+        };
+        let net = |text: &str, form: Form| {
+            let net = form.child(text, "net");
+            net.map(|net| parse_sexp(net.text(text))).transpose()
+        };
+        let is_new = match form.head(text) {
+            "zone" => form.text(text) != new.text(filled),
+            kind if COPPER.contains(&kind) => net(text, form)? != net(filled, new)?,
+            _ => false,
+        };
+        if is_new {
+            edits.replace(form, new.text(filled));
+        }
+    }
+    Ok(edits.made_in(text))
+}
+
+/// The things of a board that have an id.
+pub(crate) fn items_by_id(text: &str) -> Result<HashMap<String, Form>> {
+    let root = Form::first(text).context("the board file has no content")?;
+    let mut items = HashMap::new();
+    for form in root.children(text) {
+        let id = form.child(text, "uuid");
+        if let Some(id) = id.or_else(|| form.child(text, "tstamp")) {
+            let id = parse_sexp(id.text(text))?;
+            items.extend(atom_at(&id, 1).map(|id| (id.to_string(), form)));
+        }
+    }
+    Ok(items)
+}
+
+/// The names of the nets by their numbers, which files before KiCad 10 have.
+fn numbered_nets(board: &SExpr) -> HashMap<String, String> {
+    let nets = children(board).iter();
+    let nets = nets.filter(|item| head(item) == Some("net"));
+    nets.filter_map(|net| Some((atom_at(net, 1)?.into(), atom_at(net, 2)?.into())))
+        .collect()
+}
+
+/// `(net 1 "GND")` names a net, and so does `(net "GND")`, but not `(net 1)`
+/// beside a list of nets.
+fn net_names(item: &SExpr, names: &mut BTreeSet<String>) {
+    let numbered = numbered_nets(item);
+    if !numbered.is_empty() {
+        names.extend(numbered.into_values());
+        return;
+    }
+    for part in children(item) {
+        match (head(part), atom_at(part, 1)) {
+            (Some("net"), Some(name)) => drop(names.insert(name.to_string())),
+            (Some("footprint" | "pad" | "zone" | "segment" | "arc" | "via"), _) => {
+                net_names(part, names);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A straight track, or a via through the whole board.
+fn copper_of(item: &SExpr, names: &HashMap<String, String>) -> Option<Copper> {
+    let nm = |mm: f64| (mm * 1e6).round() as i64;
+    let point = |name| xy_child(item, name).map(|at| [nm(at.x), nm(at.y)]);
+    let form = match head(item)? {
+        "segment" => Shape::Track {
+            layer: child_atom(item, "layer")?.to_string(),
+            width: nm(child_number(item, "width")?),
+            ends: [point("start")?, point("end")?],
+        },
+        "via" => {
+            let kind = atom_at(item, 1);
+            if matches!(kind, Some("blind" | "buried" | "micro")) {
+                return None;
+            }
+            let size = size_of(item).map(|(size, _)| size);
+            Shape::Via {
+                at: point("at")?,
+                diameter: nm(size.or_else(|| child_number(item, "size"))?),
+                drill: nm(child_number(item, "drill")?),
+            }
+        }
+        _ => return None,
+    };
+    let net = child_atom(item, "net").unwrap_or_default();
+    Some(Copper {
+        id: item_id(item)?.to_string(),
+        net: names.get(net).cloned().unwrap_or_else(|| net.to_string()),
+        form,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::scratch::ScratchDir;
+
+    const BOARD: &str = "(kicad_pcb
+\t(version 20260206)
+\t(layers
+\t\t(0 \"F.Cu\" signal)
+\t\t(2 \"B.Cu\" signal)
+\t)
+\t(footprint \"R\"
+\t\t(locked yes)
+\t\t(layer \"F.Cu\")
+\t\t(uuid \"part\")
+\t\t(at 10 20 90)
+\t\t(property \"Reference\" \"R1\"
+\t\t\t(at 0 -2 90)
+\t\t\t(layer \"F.SilkS\")
+\t\t)
+\t\t(pad \"1\" smd rect
+\t\t\t(at -1 0 90)
+\t\t\t(size 1 2)
+\t\t\t(layers \"F.Cu\")
+\t\t\t(net \"SDA\")
+\t\t)
+\t\t(point
+\t\t\t(at 11 20)
+\t\t)
+\t)
+\t(segment
+\t\t(start 1 2)
+\t\t(end 3.5 2)
+\t\t(width 0.2)
+\t\t(layer \"F.Cu\")
+\t\t(net \"GND\")
+\t\t(uuid \"track\")
+\t)
+\t(via blind
+\t\t(at 9 9)
+\t\t(size 0.6)
+\t\t(drill 0.3)
+\t\t(layers \"F.Cu\" \"In1.Cu\")
+\t\t(net \"GND\")
+\t\t(uuid \"blind\")
+\t)
+\t(zone
+\t\t(net \"GND\")
+\t\t(layer \"B.Cu\")
+\t\t(uuid \"pour\")
+\t\t(polygon
+\t\t\t(pts
+\t\t\t\t(xy 0 0) (xy 9 0) (xy 9 9)
+\t\t\t)
+\t\t)
+\t)
+)
+";
+
+    fn closed(dir: &ScratchDir) -> ClosedBoard {
+        let board = dir.join("radio.kicad_pcb");
+        if !board.exists() {
+            fs::write(&board, BOARD).unwrap();
+        }
+        ClosedBoard::open(&KiCad::from_env(), &board).unwrap()
+    }
+
+    fn via() -> Copper {
+        Copper {
+            id: "new".into(),
+            net: "GND".into(),
+            form: Shape::Via {
+                at: [3_500_000, 2_000_000],
+                diameter: 600_000,
+                drill: 300_000,
+            },
+        }
+    }
+
+    #[test]
+    fn a_file_answers_what_kicad_would() {
+        let dir = ScratchDir::new("closed-board");
+        let mut board = closed(&dir);
+        assert!(!board.is_in_kicad());
+        assert_eq!(board.nets().unwrap(), ["GND", "SDA"]);
+        let copper = board.copper().unwrap();
+        assert_eq!(copper.len(), 1, "the blind via is none of them");
+        let Shape::Track { ends, width, .. } = &copper[0].form else {
+            panic!("it is a track");
+        };
+        assert_eq!((ends[1], *width), ([3_500_000, 2_000_000], 200_000));
+        let parts = board.parts().unwrap();
+        assert_eq!(
+            (parts[0].id.as_str(), parts[0].reference.as_str()),
+            ("part", "R1")
+        );
+        assert!(parts[0].locked && !parts[0].back);
+        // Files before KiCad 10 number their nets.
+        let old = BOARD
+            .replace(
+                "\t(layers\n\t\t(0",
+                "\t(net 0 \"\")\n\t(net 1 \"GND\")\n\t(net 2 \"NC\")\n\t(layers\n\t\t(0",
+            )
+            .replace("(net \"GND\")", "(net 1)");
+        board.text = changed(
+            &old,
+            &[Edit::Add {
+                copper: via(),
+                free: false,
+            }],
+        )
+        .unwrap();
+        assert_eq!(board.nets().unwrap(), ["GND", "NC"]);
+        assert!(
+            board.text.contains("(net 1)\n\t\t(uuid \"new\")"),
+            "{}",
+            board.text
+        );
+        assert!(board.copper().unwrap().contains(&via()));
+    }
+
+    #[test]
+    fn a_change_leaves_the_rest_letter_by_letter() {
+        let new = "\n\t(via
+\t\t(at 3.5 2)
+\t\t(size 0.6)
+\t\t(drill 0.3)
+\t\t(layers \"F.Cu\" \"B.Cu\")
+\t\t(free yes)
+\t\t(net \"GND\")
+\t\t(uuid \"new\")
+\t)";
+        let edits = [
+            Edit::Add {
+                copper: via(),
+                free: true,
+            },
+            Edit::Delete("track".into()),
+        ];
+        let text = changed(BOARD, &edits).unwrap();
+        let from = BOARD.find("\n\t(segment").unwrap();
+        let to = BOARD.find("\n\t(via").unwrap();
+        let zone = BOARD.find("\n\t(zone").unwrap();
+        let expected = [&BOARD[..from], &BOARD[to..zone], new, &BOARD[zone..]].concat();
+        assert_eq!(text, expected);
+        assert!(changed(BOARD, &[Edit::Delete("none".into())]).is_err());
+    }
+
+    #[test]
+    fn a_part_moves_and_is_put_back() {
+        let dir = ScratchDir::new("closed-move");
+        let mut board = closed(&dir);
+        let ids = ["part".to_string()];
+        let before = board.originals(&ids).unwrap();
+        let motion = Motion {
+            id: "part".into(),
+            at: [12_000_000, 20_000_000],
+            rotation: 180.0,
+            flip: false,
+        };
+        board.change("move", &[Edit::Move(motion)]).unwrap();
+        for part in ["(at 12 20 180)", "(at -1 0 180)", "(at 12 19)"] {
+            assert!(board.text.contains(part), "{part}\n{}", board.text);
+        }
+        assert_eq!(board.altered(&before).unwrap(), ids);
+        let back = Edit::Restore(before[0].clone());
+        board.change("back", &[back]).unwrap();
+        assert!(board.altered(&before).unwrap().is_empty());
+        assert_eq!(board.text, BOARD);
+        board.undo().unwrap();
+        assert_ne!(board.text, BOARD);
+    }
+
+    #[test]
+    fn what_is_not_saved_waits_for_the_next_call() {
+        let dir = ScratchDir::new("closed-wait");
+        let add = [Edit::Add {
+            copper: via(),
+            free: false,
+        }];
+        let path = dir.join("radio.kicad_pcb");
+        closed(&dir).change("via", &add).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), BOARD);
+        let mut board = closed(&dir);
+        assert!(board.copper().unwrap().contains(&via()));
+        // KiCad has it now.
+        let lock = dir.join("~radio.kicad_pcb.lck");
+        fs::write(&lock, "{}").unwrap();
+        assert!(board.save().unwrap_err().to_string().contains("Close"));
+        fs::remove_file(lock).unwrap();
+        board.save().unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("\"new\""));
+        let backup = board.backup().unwrap();
+        assert_eq!(fs::read_to_string(backup).unwrap(), BOARD);
+        forget(&path).unwrap();
+
+        // Somebody writes the file while a change waits.
+        fs::write(&path, BOARD).unwrap();
+        let mut board = closed(&dir);
+        board.change("via", &add).unwrap();
+        let other = BOARD.replace("0.2", "0.3");
+        fs::write(&path, &other).unwrap();
+        let refused = board.save().unwrap_err().to_string();
+        assert!(refused.contains("changed in the meantime"), "{refused}");
+        assert_eq!(closed(&dir).text, other, "the change is gone");
+        assert_eq!(fs::read_to_string(&path).unwrap(), other);
+    }
+
+    #[test]
+    fn only_the_zones_come_from_the_filled_copy() {
+        let filled = BOARD
+            .replace("\t\t(polygon", "\t\t(fill yes)\n\t\t(polygon")
+            .replace("(width 0.2)", "(width 0.20)")
+            .replace("(at 10 20 90)", "(at 10.0 20 90)");
+        let text = filled_as_in(BOARD, &filled).unwrap();
+        let expected = BOARD.replace("\t\t(polygon", "\t\t(fill yes)\n\t\t(polygon");
+        assert_eq!(text, expected);
+        // Copper that KiCad gave another net is taken over, to be seen.
+        let other = BOARD.replacen("(net \"GND\")", "(net \"SDA\")", 1);
+        assert_eq!(filled_as_in(BOARD, &other).unwrap(), other);
+        let newer = BOARD.replace("20260206", "20270101");
+        let refused = filled_as_in(BOARD, &newer).unwrap_err().to_string();
+        assert!(refused.contains("pcb upgrade"), "{refused}");
+    }
+}

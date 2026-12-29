@@ -34,6 +34,10 @@ pub(super) struct Tools {
     /// The widest first. The others are for places beside pads.
     pub pens: Vec<usize>,
     pub drill: Option<usize>,
+    /// For layers where custom rules do not allow all of the pens: the places
+    /// in `pens` of those that they do, the usual one first. None at all where
+    /// they allow no tracks.
+    pub only: BTreeMap<String, Vec<usize>>,
 }
 
 /// Which copper may be moved.
@@ -237,6 +241,13 @@ impl Scene {
 
     pub fn moves(&self) -> bool {
         matches!(self.movable, Movable::AllBut(..))
+    }
+
+    /// [`Tools::only`] of a net for each layer for tracks.
+    pub fn only(&self, net: &str) -> Vec<Option<&Vec<usize>>> {
+        let only = &self.tools[net].only;
+        let layers = self.field.layers.iter();
+        layers.map(|layer| only.get(layer)).collect()
     }
 
     pub fn drill(&self, net: &str) -> Drill {

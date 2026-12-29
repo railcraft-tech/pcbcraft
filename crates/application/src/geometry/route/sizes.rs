@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use pcbcraft_domain::geometry::{stadium_axis, Change, GeometryError, Outline, Source};
+use pcbcraft_domain::geometry::{
+    stadium_axis, AskedLengths, Change, GeometryError, Item, Nowhere, Outline, Quantity, Source,
+};
 
 use super::super::check::{has_ring, size};
 use super::super::draft::{length, Draft};
@@ -27,52 +29,126 @@ fn millimetres(own: u64) -> f64 {
     own as f64 / 1e6
 }
 
+/// A size that is given, or else what the rules prefer or the net class says,
+/// as far as the rules allow it. `least` is the minimum of the board, for when
+/// no custom rule has one.
+fn within(
+    what: &str,
+    asked: &AskedLengths,
+    given: Option<f64>,
+    class: Option<f64>,
+    least: f64,
+) -> Result<f64, GeometryError> {
+    let usual = size(what, given, asked.usual(class))?;
+    let least = asked.least.as_ref().map_or(least, |asked| asked.mm);
+    let most = asked.most.as_ref().map_or(f64::INFINITY, |asked| asked.mm);
+    Ok(usual.max(least).min(most))
+}
+
+/// The widths of a track on a layer, the widest first. The others are for
+/// places beside pads.
+fn widths(
+    options: &RouteOptions,
+    asked: &AskedLengths,
+    class: Option<f64>,
+    least: f64,
+) -> Result<Vec<f64>, GeometryError> {
+    let width = within("track width", asked, options.width, class, least)?;
+    let least = asked.least.as_ref().map_or(least, |asked| asked.mm);
+    let default = if least > 0.0 { least } else { width };
+    let neck = size("neck", options.neck, Some(default))?.max(least);
+    let neck = neck.min(width);
+    let mut widths = vec![width];
+    if width > 2.0 * neck {
+        widths.push((width * neck).sqrt());
+    }
+    if neck < width {
+        widths.push(neck);
+    }
+    Ok(widths.into_iter().map(round_mm).collect())
+}
+
 impl Draft {
-    /// What to route a net with, as the options and its net class say.
+    /// What to route a net with, as the options, the custom rules, and its net
+    /// class say.
     pub(super) fn tools(
         &self,
         net: &str,
         options: &RouteOptions,
         kit: &mut Kit,
     ) -> Result<Tools, GeometryError> {
-        let rule = self.rules.net_rule(Some(net));
-        let size = |what: &str, given: Option<f64>, class: Option<f64>, least: f64| {
-            size(what, given, class).map(|value| value.max(least))
-        };
-        let least = self.rules.min_track_width;
-        let width = size("track width", options.width, rule.track_width, least)?;
-        let default = if least > 0.0 { least } else { width };
-        let neck = size("neck", options.neck, Some(default), least)?.min(width);
-        let mut widths = vec![width];
-        if width > 2.0 * neck {
-            widths.push((width * neck).sqrt());
+        let rules = &self.rules;
+        let rule = rules.net_rule(Some(net));
+        let layers = &self.base.copper_layers;
+        let asker = kit.asker(rules, layers, net);
+        let mut on_layers = Vec::new();
+        for layer in layers {
+            let demands = rules.demands(&Item::track(net, layer, rule.track_width));
+            let widths = match demands.ban(&Nowhere) {
+                Some(_) => Vec::new(),
+                None => {
+                    let asked = demands.range(Quantity::TrackWidth, &Nowhere);
+                    widths(options, &asked, rule.track_width, rules.min_track_width)?
+                }
+            };
+            on_layers.push((layer, widths));
         }
-        if neck < width {
-            widths.push(neck);
+        let mut all: Vec<f64> = on_layers.iter().flat_map(|own| own.1.clone()).collect();
+        all.sort_by(|one, other| other.total_cmp(one));
+        all.dedup();
+        if all.is_empty() {
+            // No layer is open, but a pen says how wide a track would be.
+            let asked = AskedLengths::default();
+            all = widths(options, &asked, rule.track_width, rules.min_track_width)?;
         }
-        let mut pen = |width| {
+        let only = on_layers.into_iter().filter(|own| own.1 != all);
+        let only = only.map(|(layer, own)| {
+            let places = (0..all.len()).filter(|&place| own.contains(&all[place]));
+            (layer.clone(), places.collect())
+        });
+        let only = only.collect();
+        let pens = all.into_iter().map(|width| {
             kit.pen(Pen {
-                width: round_mm(width),
+                width,
                 clearance: rule.clearance,
+                asker,
             })
-        };
-        let pens = widths.into_iter().map(&mut pen).collect();
-        let drill = if options.no_vias {
+        });
+        let pens = pens.collect();
+        let demands = rules.demands(&Item::via(net));
+        let drill = if options.no_vias || demands.ban(&Nowhere).is_some() {
             None
         } else {
-            let least = self.rules.min_via_diameter;
-            let diameter = size("via diameter", options.diameter, rule.via_diameter, least)?;
-            let least = self.rules.min_via_drill;
-            let drill = size("via drill", options.drill, rule.via_drill, least)?;
+            let size = |what: &str, of: Quantity, given: Option<f64>, class: Option<f64>, least| {
+                let asked = demands.range(of, &Nowhere);
+                within(what, &asked, given, class, least)
+            };
+            let what = "via diameter";
+            let of = Quantity::ViaDiameter;
+            let least = rules.min_via_diameter;
+            let diameter = size(what, of, options.diameter, rule.via_diameter, least)?;
+            let of = Quantity::HoleSize;
+            let least = rules.min_via_drill;
+            let drill = size("via drill", of, options.drill, rule.via_drill, least)?;
             has_ring(diameter, drill)?;
             Some(kit.drill(Drill {
                 diameter,
                 drill,
                 clearance: rule.clearance,
                 in_pad: options.via_in_pad,
+                asker,
             }))
         };
-        Ok(Tools { pens, drill })
+        Ok(Tools { pens, drill, only })
+    }
+
+    /// The layers that custom rules close for a net.
+    fn closed(&self, net: &str) -> BTreeMap<String, Vec<usize>> {
+        let layers = self.base.copper_layers.iter().filter(|layer| {
+            let demands = self.rules.demands(&Item::track(net, layer, None));
+            demands.ban(&Nowhere).is_some()
+        });
+        layers.map(|layer| (layer.clone(), Vec::new())).collect()
     }
 
     /// What to make copper that is moved with: as it is, net by net. A net
@@ -90,6 +166,7 @@ impl Draft {
         }
         for (net, used) in all {
             let rule = self.rules.net_rule(Some(net));
+            let asker = kit.asker(&self.rules, &self.base.copper_layers, net);
             let longest = used.tracks.iter();
             let longest = longest.max_by(|one, other| one.1.total_cmp(other.1));
             let width = longest.map(|own| millimetres(*own.0));
@@ -105,6 +182,7 @@ impl Draft {
                 kit.pen(Pen {
                     width,
                     clearance: rule.clearance,
+                    asker,
                 })
             };
             let pens = widths.into_iter().map(&mut pen).collect();
@@ -114,15 +192,20 @@ impl Draft {
                 .map(|own| (millimetres(own.0 .0), millimetres(own.0 .1)))
                 .or(rule.via_diameter.zip(rule.via_drill))
                 .or(options.diameter.zip(options.drill));
-            let drill = via.filter(|_| !options.no_vias).map(|(diameter, drill)| {
-                kit.drill(Drill {
-                    diameter,
-                    drill,
-                    clearance: rule.clearance,
-                    in_pad: options.via_in_pad,
-                })
-            });
-            nets.push((net.to_string(), Tools { pens, drill }));
+            let banned = self.rules.demands(&Item::via(net)).ban(&Nowhere).is_some();
+            let drill = via
+                .filter(|_| !options.no_vias && !banned)
+                .map(|(diameter, drill)| {
+                    kit.drill(Drill {
+                        diameter,
+                        drill,
+                        clearance: rule.clearance,
+                        in_pad: options.via_in_pad,
+                        asker,
+                    })
+                });
+            let only = self.closed(net);
+            nets.push((net.to_string(), Tools { pens, drill, only }));
         }
         nets
     }

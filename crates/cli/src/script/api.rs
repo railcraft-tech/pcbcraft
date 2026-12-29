@@ -156,6 +156,7 @@ pub static EXPOSED: &[Exposed] = &[
             "rules",
             "check",
             "find_free",
+            "find_place",
             "escape",
             "nearest",
             "is_occupied",
@@ -206,7 +207,7 @@ pub static EXPOSED: &[Exposed] = &[
         summary: "Proposed tracks, vias, moved parts, and removed tracks over a Board. It never writes to KiCad files; apply() moves it into a running KiCad.",
         page: page!("Draft.md"),
         members: Members::Listed(&[
-            "track", "via", "stitch", "route", "autoroute", "move", "move_all", "unroute", "undo", "remove", "attempt", "variants", "reject",
+            "track", "via", "stitch", "route", "autoroute", "move", "move_all", "find_place", "unroute", "undo", "remove", "attempt", "variants", "reject",
             "choose", "attempts", "report", "items", "summary", "refill", "picture", "verify",
             "as_board", "apply",
         ]),

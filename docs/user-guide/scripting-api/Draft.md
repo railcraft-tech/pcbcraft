@@ -48,7 +48,8 @@ A function gets a copy too, so return the draft from a function that changes it:
 | `added`, `id` | Whether the change is in the draft now, and its number, or `()` |
 | `violations` | What is in the way: `rule`, `gapMm`, `requiredMm`, `at`, and the object with its `net`, `ref`, and `pad`. `draft` is the number of a change of this draft that is in the way |
 | `cutsPours` | Pours of other nets it goes through. KiCad refills them around it |
-| `customRules` | The project has a `.kicad_dru` file. pcbcraft does not read it, only `verify` sees it |
+| `customRules` | The project has [custom rules](../geometry.md#custom-rules) in a `.kicad_dru` file. The check follows them, and a violation of one has its name in `customRule` |
+| `unreadRules` | Those about this change that pcbcraft cannot follow, and `why`. Only `verify` sees them. Missing when there are none |
 
 What is locked in KiCad stays, also with `force`. `move`, `move_all`, and `unroute` take `locked: true`, which changes it all the same and leaves its lock on. Ask the user first: somebody locked it on purpose. The change then has `locked: true` in `items()`, so it stays visible to whoever looks at the draft. Without that consent the user can unlock it in KiCad: select it, right-click, Locking > Unlock, and save the board.
 
@@ -121,6 +122,8 @@ The answer has `ok`, how many pieces it `connected`, `lengthMm`, `vias`, `widths
 | `movable` | All of it is tracks and vias that `push: true` could move. When not, a part has to move, or the net needs another layer, a narrower track, or a smaller via |
 | `ends` | Where that way begins and ends |
 
+The route keeps to the [custom rules](../geometry.md#custom-rules) too: the layers and vias that they allow, their widths, and their clearances. When there are any, `forbidden` lists the layers and vias that they close to this net, and `unreadRules` the rules about it that pcbcraft cannot follow. Look there first when no way was found. A rule that forbids tracks or vias in the courtyard of a part, or sets their width there, is not planned around: a way that breaks it is turned down in the end.
+
 When the time is over, the entries after the first may name only the pads.
 
 Without `push`, nothing of other nets is touched, but a new track may cut their pours. `cutOff` in the summary says so.
@@ -146,7 +149,7 @@ let answer = d.autoroute(#{ keep: ["VCC"], time: 20 });
 #{ connected: answer.connected, open: answer.open.map(|one| one.net) }
 ```
 
-- The answer has `connected`, the names of the nets that are whole, `open`, one entry with `net`, `connected`, and `missing` for each of the others, and `moved`, `dropped`, `lengthMm`, `vias`, `ids`, and `outOfTime` as above.
+- The answer has `connected`, the names of the nets that are whole, `open`, one entry with `net`, `connected`, `missing`, and maybe `forbidden` and `unreadRules` for each of the others, and `moved`, `dropped`, `lengthMm`, `vias`, `ids`, and `outOfTime` as above.
 - A net that was whole before is whole after it, also when a new track cuts its pour or the thermal bridges of a pad. A connection for which that cannot be done is not made. For that a net in `keep` may get a track more, but none of its own is moved. With `push: false` nobody looks after the pours of others.
 - It takes 300 seconds at most, or `time`. On a board that is nearly full it uses all of it, because it goes on trying other orders. The script needs a time limit that is longer (`--timeout`, or `timeout` of `script_run`).
 - When the time was over, `missing` names only pads. `d.route(net)` on the result says what is in the way.
@@ -159,6 +162,18 @@ Move a footprint: `#{ at, rotation, side, locked, force }`. What is left out sta
 Its pads and holes are checked like copper, and its courtyard may touch others but not overlap them (`courtyard-overlap`). `ownPad` in a violation is the pad of the moved part. `looseTracks` lists the tracks and vias that no longer reach their pad: they stay where they are. `stuck` is `()`, or says why KiCad's API cannot make this move: see [Moving parts](../kicad.md#moving-parts). The move stays in the draft, to plan with it, but `apply` refuses it. Then the user has to move the part by hand.
 
 Moves are checked one after another. So first move the part that is in the way, and then the one that takes its place. A later move of the same part replaces the earlier one.
+
+### .find_place(reference, args)
+
+The nearest places where `move` would take a part, with the draft as it is: moved parts, new tracks, and what was taken away. The same as [`Board.find_place`](Board.md#find_placereference-args).
+
+```rhai
+let d = board().draft();
+d.unroute(#{ part: "R1" });
+let found = d.find_place("R1", #{ near: [20, 17], count: 1 });
+if !found.places.is_empty() { d.move("R1", #{ at: found.places[0].at }); }
+d.summary().parts
+```
 
 ### .move_all(moves, args)
 
@@ -337,7 +352,7 @@ filled.nets.filter(|net| net.cutOff.len() > 0)
 | `pours` | One entry for each `net` and `layer`: the number of `islands`, `areaMm2`, and `largest`, the share of the largest island from 0 to 1. `before` has the same three for the board without the draft |
 | `nets` | Every net with a pour: whether its pads are `joined` by tracks, vias, and pours, in how many `groups` they are, `cutOff`, the pads that are no longer connected to most of those they are connected to on the board, such as `"U3.41"`, and `starved`, the pads that lost thermal bridges and have too few now |
 
-It is an estimate by the settings of the zones: priority, clearance, least width, thermal relief, and which islands are removed. The areas of large pours are within about 1 % of KiCad's. Those of a few square millimetres come out up to 6 % smaller. What `.kicad_dru` says and hatched fills are not in it, `verify` knows them.
+It is an estimate by the settings of the zones: priority, clearance, least width, thermal relief, and which islands are removed. The areas of large pours are within about 1 % of KiCad's. Those of a few square millimetres come out up to 6 % smaller. It keeps the clearances that `.kicad_dru` asks between a pour and other copper. Those between two pours, and hatched fills, are not in it, `verify` knows them.
 
 ### .picture(args)
 
@@ -360,7 +375,7 @@ Let KiCad check the draft. It runs the DRC on a temporary copy of the board with
 | `appeared`, `gone` | Findings that only one of the two has: `rule`, `severity`, `message`, and the objects, with `change`, the number of the change |
 | `unrouted`, `total` | Missing connections and all findings, `before` and `after`. When more connections are missing, `unrouted.appeared` lists the new ones. `total.rules` says how many findings there are of each rule after the change |
 
-This is the only check that knows the rules in `.kicad_dru`, solder mask bridges, and refilled pours. It needs `kicad-cli` and takes seconds, 12 to 16 on a dense six-layer board and about 7 for the next draft of the same `Board`. Run it once per finished draft, not in a loop. A part that goes to the other side is turned over in the copy the way KiCad does it. For one with a text box, a picture, a barcode, or pads that differ from layer to layer `verify` ends with an error, and only `apply` can check it.
+This is the only check that knows every rule in `.kicad_dru`, also those under `unreadRules`, solder mask bridges, and the pours as KiCad fills them. It needs `kicad-cli` and takes seconds, 12 to 16 on a dense six-layer board and about 7 for the next draft of the same `Board`. Run it once per finished draft, not in a loop. A part that goes to the other side is turned over in the copy the way KiCad does it. For one with a text box, a picture, a barcode, or pads that differ from layer to layer `verify` ends with an error, and only `apply` can check it.
 
 ### .as_board()
 

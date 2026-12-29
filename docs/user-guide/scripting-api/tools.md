@@ -31,7 +31,7 @@ Returns data: `unrouted`, the number of missing connections, and `nets`, each wi
 
 ## board_rules
 
-Returns data, because scripts default to `format: "json"`: `netClasses`, `matchedBy`, `rules` (each length with `mm`, `from`, and maybe `belowMinimum`), `minimums`, and `customRules` for one `net`. See [net-classes.md](../net-classes.md#which-rules-hold-for-a-net).
+Returns data, because scripts default to `format: "json"`: `netClasses`, `matchedBy`, `rules` (each length with `mm`, `from`, and maybe `belowMinimum`), `minimums`, `customRules`, and `custom`, what the custom rules say, for one `net`. See [net-classes.md](../net-classes.md#which-rules-hold-for-a-net).
 
 ## kicad_status
 
@@ -164,11 +164,11 @@ Returns data: where one footprint sits (`at`, `rotation`, `side`, `courtyard`, `
 
 ## geometry_check
 
-Returns data: `ok`, `violations`, `connects`, `cutsPours`, and the sizes used under `candidate`. See [geometry.md](../geometry.md#may-i-put-this-here).
+Returns data: `ok`, `violations`, `connects`, `cutsPours`, the sizes used under `candidate`, and maybe `unreadRules`. See [geometry.md](../geometry.md#may-i-put-this-here).
 
 ## geometry_find_free
 
-Returns data: `free`, the places that fit, nearest first, each with `at` and `distanceMm`. See [geometry.md](../geometry.md#may-i-put-this-here).
+Returns data: `free`, the places that fit, nearest first, each with `at` and `distanceMm`, and with `size` also `crosses`, the tracks and vias there. See [geometry.md](../geometry.md#may-i-put-this-here).
 
 ## geometry_get_distance_between
 

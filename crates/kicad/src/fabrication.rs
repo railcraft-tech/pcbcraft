@@ -217,10 +217,10 @@ impl BoardSource for KiCad {
 
     fn rules(&self, project: &Path) -> Result<Option<Arc<ClearanceRules>>> {
         let resolved = crate::project::resolve(Some(project), None, None)?;
-        let rules = resolved
-            .pro
-            .map(|pro| crate::geometry::load_clearance_rules(&pro));
-        rules.transpose()
+        let (Some(pro), Some(board)) = (resolved.pro, resolved.board) else {
+            return Ok(None);
+        };
+        crate::geometry::load_clearance_rules(&pro, &board).map(Some)
     }
 }
 

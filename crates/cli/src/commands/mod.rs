@@ -123,7 +123,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "board_rules",
-            description: "The rules that hold for one net, before you route it: clearance, track width, via, microvia, and differential pair sizes, each with the net class it comes from; the classes and the patterns that put the net in them; and the board minimums. Millimetres. Between two nets the larger clearance holds. belowMinimum marks a class size the DRC would refuse. customRules true means the project has .kicad_dru rules, which can ask for more and which only KiCad reads.",
+            description: "The rules that hold for one net, before you route it: clearance, track width, via, microvia, and differential pair sizes, each with the net class it comes from; the classes and the patterns that put the net in them; and the board minimums. Millimetres. Between two nets the larger clearance holds. belowMinimum marks a class size the DRC would refuse. customRules true means the project has .kicad_dru rules, which win over all of that: custom says on which layers tracks are allowed, whether vias are, each rule about the net with the last one winning, and under unread the rules pcbcraft cannot follow.",
             input_schema: schema(
                 json!({
                     "net": {"type": "string", "description": "Net name as KiCad writes it, for example GND or /USB_P. An unknown name is answered with the closest ones."},
@@ -155,7 +155,7 @@ fn registry() -> Vec<Tool> {
                     "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All changes of the draft, exactly as its items() returns them: {kind: \"track\", net, layer, width, points}, {kind: \"via\", net, at, diameter, drill}, {kind: \"move\", ref, at, rotation, side}, and {kind: \"unroute\", ids} for old tracks and vias to remove, in board millimetres. A size left out comes from the net class, and a move keeps what is left out. locked: true on a move or an unroute also changes what is locked in KiCad, when the user agreed. Instead of ids, unroute takes net, pad (\"R1.2\"), part, or at with net and layer."},
                     "name": {"type": "string", "description": "Name of the undo step in KiCad, for example \"SIG on F.Cu\". Made from the changes when left out."},
                     "on_errors": {"type": "string", "enum": kicad::ON_ERRORS, "description": "When KiCad's DRC gets worse: take_back removes the change again, keep leaves it in the editor, or beside a file that is not open, without saving. Defaults to kicad.on_errors in pcbcraft.yaml, otherwise take_back."},
-                    "force": {"type": "boolean", "description": "Send a draft that breaks pcbcraft's rules and let KiCad's DRC decide. For places that the custom rules of the project allow."},
+                    "force": {"type": "boolean", "description": "Send a draft that breaks pcbcraft's rules and let KiCad's DRC decide. For places that KiCad allows and pcbcraft does not."},
                     "dry_run": {"type": "boolean", "description": "Check everything up to KiCad's nets, and change nothing."},
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
@@ -609,7 +609,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "geometry_check",
-            description: "May I put this here? Checks a via or a track that is not on the board yet, for its net, against copper, holes, keepouts, the board edge, and the board minimums. ok is the answer; violations names each rule broken, the other object, gapMm, requiredMm, and at. connects lists same-net copper it would touch. Pours of other nets are refilled around new copper, so they are listed under cutsPours and do not count against it. Sizes left out come from the net class. customRules true means the project has .kicad_dru rules, which only a DRC checks. Millimetres in board coordinates, Y downward.",
+            description: "May I put this here? Checks a via or a track that is not on the board yet, for its net, against copper, holes, keepouts, the board edge, and the board minimums. ok is the answer; violations names each rule broken, the other object, gapMm, requiredMm, and at. connects lists same-net copper it would touch. Pours of other nets are refilled around new copper, so they are listed under cutsPours and do not count against it. Sizes left out come from the net class. The .kicad_dru rules of the project count too: customRule names the one that is broken, and unreadRules those about this copper that only a DRC checks. Millimetres in board coordinates, Y downward.",
             input_schema: schema(
                 json!({
                     "net": {"type": "string", "description": "Net the new copper belongs to, for example GND."},
@@ -628,7 +628,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "geometry_find_free",
-            description: "The nearest places to a point where a via of a net, or a part of a given size, fits. For a via (net) every rule of geometry_check holds there. For a part (size) its courtyard clears the courtyards, pads, holes, and keepouts of that face and stays inside the board; tracks and vias under it are not counted, since they can be routed again. free is sorted by distance and empty when nothing fits within radius. Millimetres in board coordinates, Y downward.",
+            description: "The nearest places to a point where a via of a net, or a part of a given size, fits. For a via (net) every rule of geometry_check holds there. For a part (size) its courtyard clears the courtyards, pads, holes, and keepouts of that face and stays inside the board; tracks and vias under it do not count against a place, since they can be routed again, and crosses lists them with their net. For a part that is on the board, find_place in a script checks its own pads too. free is sorted by distance and empty when nothing fits within radius. Millimetres in board coordinates, Y downward.",
             input_schema: schema(
                 json!({
                     "near": {"type": "string", "description": "Where to look around, as \"X,Y\"."},

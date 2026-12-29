@@ -6,6 +6,8 @@ use pcbcraft_domain::geometry::ClearanceRules;
 use pcbcraft_domain::net_class::{format_mm, NetClassRef, NetClassTable, RefKind, LENGTH_FIELDS};
 use serde_json::{json, Map, Value};
 
+use super::custom_rules::{custom_net_rules, CustomNetRules};
+
 /// Named as the source of a clearance the net classes set lower.
 const BOARD_MINIMUM: &str = "board minimum";
 
@@ -19,6 +21,8 @@ pub struct NetRules {
     pub lengths: Vec<RuleLength>,
     /// What the DRC refuses anything below, on every net.
     pub minimums: Vec<(&'static str, f64)>,
+    /// What wins over all of that, when the board has custom rules.
+    pub custom: Option<CustomNetRules>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +37,13 @@ pub struct RuleLength {
 }
 
 /// Each length comes from the first class of the net that sets it, as in KiCad.
-pub fn net_rules(table: &NetClassTable, rules: &ClearanceRules, net: &str) -> NetRules {
+/// `layers` are the copper layers of the board.
+pub fn net_rules(
+    table: &NetClassTable,
+    rules: &ClearanceRules,
+    layers: &[String],
+    net: &str,
+) -> NetRules {
     let classes = rules.net_rule(Some(net)).classes;
     let matched = table
         .references
@@ -95,6 +105,7 @@ pub fn net_rules(table: &NetClassTable, rules: &ClearanceRules, net: &str) -> Ne
         matched,
         lengths,
         minimums,
+        custom: custom_net_rules(rules, layers, net),
     }
 }
 
@@ -116,13 +127,17 @@ impl NetRules {
             .iter()
             .map(|(name, mm)| (name.to_string(), json!(mm)))
             .collect();
-        json!({
+        let mut value = json!({
             "net": self.net,
             "netClasses": self.classes,
             "matchedBy": self.matched,
             "rules": lengths,
             "minimums": minimums,
-        })
+        });
+        if let Some(custom) = &self.custom {
+            value["custom"] = custom.to_json();
+        }
+        value
     }
 
     pub fn render(&self) -> String {
@@ -151,6 +166,9 @@ impl NetRules {
             .map(|(name, mm)| format!("{name} {}", format_mm(*mm)))
             .collect();
         let _ = writeln!(out, "\nboard minimums: {}", minimums.join("  "));
+        if let Some(custom) = &self.custom {
+            out.push_str(&custom.render());
+        }
         out
     }
 }
@@ -209,7 +227,7 @@ mod tests {
     #[test]
     fn each_length_names_the_first_class_that_sets_it() {
         let (table, rules) = project();
-        let found = net_rules(&table, &rules, "/USB_P");
+        let found = net_rules(&table, &rules, &[], "/USB_P");
         assert_eq!(found.classes, ["Pair", "Slow", "Default"]);
         let matched: Vec<&str> = found.matched.iter().map(|r| r.class.as_str()).collect();
         assert_eq!(matched, ["Pair", "Slow"]);
@@ -233,7 +251,7 @@ mod tests {
     #[test]
     fn a_board_minimum_raises_the_clearance_and_flags_the_width() {
         let (table, rules) = project();
-        let found = net_rules(&table, &rules, "GND");
+        let found = net_rules(&table, &rules, &[], "GND");
         assert_eq!(found.classes, ["Default"]);
         assert!(found.matched.is_empty());
         let value = found.to_json();

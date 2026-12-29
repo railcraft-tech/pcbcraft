@@ -671,11 +671,12 @@ fn board_rules_name_the_class_behind_each_length() {
     assert_eq!(rules["rules"]["track_width"], width);
     assert_eq!(rules["rules"]["clearance"]["from"], "Default");
     assert_eq!(rules["customRules"], true);
+    assert_eq!(rules["custom"]["rules"][0]["min"], 1.0);
 
     let text = board.run(&["board", "rules", "--net", "SIG"], None);
     let text = String::from_utf8(text.stdout).unwrap();
     assert!(text.starts_with("SIG  classes: Fast, Default\n"), "{text}");
-    assert!(text.contains("board.kicad_dru has custom rules"), "{text}");
+    assert!(text.contains("custom rules, which win over"), "{text}");
     let unknown = board.run(&["board", "rules", "--net", "sig"], None);
     let message = String::from_utf8(unknown.stderr).unwrap();
     assert!(message.contains("did you mean 'SIG'"), "{message}");

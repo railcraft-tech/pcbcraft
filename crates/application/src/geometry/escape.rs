@@ -6,19 +6,21 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use pcbcraft_domain::geometry::ways::{
     straightened, Ends, Fits, Floor, Lead, Spread, Walk, Wall, Walls,
 };
 use pcbcraft_domain::geometry::{
     contains, distance, filled_separation, joined_copper, occupied_window, window_gap,
-    BoardGeometry, ClearanceClass, ClearanceRules, GeometryError, Grid, Outline, Point, Shape,
-    Source, Window,
+    BoardGeometry, ClearanceClass, ClearanceRules, GeometryError, Grid, Item, Outline, Point,
+    Quantity, Shape, Source, Window,
 };
 use pcbcraft_domain::names::{natural, unknown};
 use serde_json::{json, Value};
 
 use super::check::{near, place, reach, violations_json, Candidate, Measure, Owners, Placed};
+use super::custom::{beside_hole, forbidden_json, name_unread, Custom};
 use super::draft::{pads_of, point_json};
 use super::dump::round_mm;
 use super::shapes::find_pad;
@@ -82,6 +84,7 @@ pub fn escape_pad(
     let net = pad.net.ok_or_else(|| bad("has no net to leave it with"))?;
     let net = Net::new(board, rules, net, &pens, options)?;
     let mut answer = leave(&net, &pad).json(&net, &pad);
+    name_unread(&mut answer, rules, net.items());
     answer["unit"] = json!("mm");
     answer["ref"] = json!(reference);
     Ok(answer)
@@ -122,18 +125,23 @@ pub fn escape_part(
         for key in ["track", "via", "viaTrack", "viaInPad"] {
             row.as_object_mut().and_then(|row| row.remove(key));
         }
+        if row["ok"] == true {
+            row.as_object_mut().and_then(|row| row.remove("forbidden"));
+        }
         rows.push(row);
     }
     rows.sort_by_key(|row| row["ok"] == true);
     let closed = rows.iter().filter(|row| row["ok"] == false).count();
-    Ok(json!({
+    let mut answer = json!({
         "unit": "mm",
         "ref": reference,
         "ok": closed == 0,
         "closed": closed,
         "alone": alone,
         "pads": rows,
-    }))
+    });
+    name_unread(&mut answer, rules, nets.values().flat_map(Net::items));
+    Ok(answer)
 }
 
 /// On a grid that is made finer as long as it cannot tell what is too narrow.
@@ -212,9 +220,10 @@ impl<'a> Pad<'a> {
     }
 }
 
-/// The track and the via as the options ask for them, somewhere.
+/// The track on each copper layer and the via as the options ask for them,
+/// somewhere.
 struct Pens {
-    track: Candidate,
+    tracks: Vec<Candidate>,
     via: Candidate,
 }
 
@@ -231,12 +240,13 @@ impl Pens {
             return Err(GeometryError::Unknown(message));
         }
         let at = Point::new(0.0, 0.0);
+        let tracks = board.copper_layers.iter().map(|layer| Candidate::Track {
+            points: vec![at, at],
+            layer: layer.clone(),
+            width: options.width,
+        });
         Ok(Self {
-            track: Candidate::Track {
-                points: vec![at, at],
-                layer: board.copper_layers.first().cloned().unwrap_or_default(),
-                width: options.width,
-            },
+            tracks: tracks.collect(),
             via: Candidate::Via {
                 at,
                 diameter: options.diameter,
@@ -246,15 +256,28 @@ impl Pens {
     }
 }
 
+/// A track of a net on one layer. Custom rules can ask for something else on
+/// each.
+struct OnLayer<'a> {
+    name: &'a str,
+    track: Placed<'a>,
+    width: f64,
+    custom: Custom<'a>,
+    /// The custom rule that allows no tracks here, or not of this width.
+    closed_by: Option<Arc<str>>,
+}
+
 /// What is the same for all pads of a net.
 struct Net<'a> {
     board: &'a BoardGeometry,
     rules: &'a ClearanceRules,
     options: &'a EscapeOptions,
     name: &'a str,
-    track: Placed<'a>,
+    /// On every copper layer.
+    tracks: Vec<OnLayer<'a>>,
     via: Placed<'a>,
-    width: f64,
+    /// What custom rules say about its vias.
+    for_vias: Custom<'a>,
     diameter: f64,
     drill: f64,
     clearance: f64,
@@ -274,19 +297,35 @@ impl<'a> Net<'a> {
         pens: &'a Pens,
         options: &'a EscapeOptions,
     ) -> Result<Self, GeometryError> {
-        let placed = |pen| {
-            let (placed, small, sizes) = place(board, rules, name, pen)?;
-            match small.first() {
-                Some(small) => Err(GeometryError::Unknown(format!(
-                    "too small for this board: {} {} (the board minimum is {})",
-                    small.rule, small.gap, small.required
-                ))),
-                None => Ok((placed, sizes)),
-            }
-        };
-        let (track, track_sizes) = placed(&pens.track)?;
-        let (via, via_sizes) = placed(&pens.via)?;
         let size = |sizes: &Value, key: &str| sizes[key].as_f64().unwrap_or_default();
+        let small = |small: &Measure| {
+            let size = if small.is_most() { "large" } else { "small" };
+            let told = small.told();
+            GeometryError::Unknown(format!("too {size} for this board: {told}"))
+        };
+        let (mut tracks, mut refused) = (Vec::new(), None);
+        for (pen, layer) in pens.tracks.iter().zip(&board.copper_layers) {
+            let (track, broken, sizes) = place(board, rules, name, pen)?;
+            let custom = Custom::of(board, rules, &track.item);
+            let broken = broken.first();
+            refused = refused.or_else(|| broken.map(small));
+            let by_width = broken.map(|own| own.custom.clone().unwrap_or("board minimum".into()));
+            tracks.push(OnLayer {
+                name: layer,
+                width: size(&sizes, "width"),
+                closed_by: custom.ban_everywhere().or(by_width),
+                custom,
+                track,
+            });
+        }
+        if let Some(refused) = refused.filter(|_| tracks.iter().all(|own| own.closed_by.is_some()))
+        {
+            return Err(refused);
+        }
+        let (via, broken, via_sizes) = place(board, rules, name, &pens.via)?;
+        if let Some(broken) = broken.first() {
+            return Err(small(broken));
+        }
         let is_pour = |&index: &usize| {
             let shape = &board.shapes[index];
             shape.source == Source::Zone && shape.net.as_deref() == Some(name)
@@ -296,9 +335,9 @@ impl<'a> Net<'a> {
             rules,
             options,
             name,
-            track,
+            tracks,
+            for_vias: Custom::of(board, rules, &via.item),
             via,
-            width: size(&track_sizes, "width"),
             diameter: size(&via_sizes, "diameter"),
             drill: size(&via_sizes, "drill"),
             clearance: rules.for_net(Some(name)),
@@ -306,6 +345,34 @@ impl<'a> Net<'a> {
             groups: joined_copper(board, name, false),
             pours: (0..board.shapes.len()).filter(is_pour).collect(),
         })
+    }
+
+    /// Its tracks and its via, for the custom rules.
+    fn items(&self) -> impl Iterator<Item = Item<'a>> + '_ {
+        let tracks = self.tracks.iter().map(|own| own.track.item);
+        tracks.chain([self.via.item])
+    }
+
+    fn on(&self, layer: &str) -> &OnLayer<'a> {
+        let mut tracks = self.tracks.iter();
+        let own = tracks.find(|own| own.name == layer);
+        own.expect("a track was placed on every copper layer")
+    }
+
+    /// The widest of its tracks where they may be.
+    fn width(&self) -> f64 {
+        let open = self.tracks.iter().filter(|own| own.closed_by.is_none());
+        open.map(|own| own.width).fold(0.0, f64::max)
+    }
+
+    /// What custom rules forbid for this net everywhere on a layer or on the
+    /// board.
+    fn forbidden(&self) -> Vec<Value> {
+        let tracks = self
+            .tracks
+            .iter()
+            .filter_map(|own| Some((own.name, own.closed_by.clone()?)));
+        forbidden_json(tracks, self.for_vias.ban_everywhere())
     }
 
     /// Whether the pad is connected to another one.
@@ -359,17 +426,29 @@ impl<'a> Net<'a> {
         let is_copper = matches!(shape.clearance_class, ClearanceClass::Copper { .. });
         let copper = |gap: f64| Some(pen.copper + gap.max(APART));
         let hole = |gap: f64| pen.hole.map(|hole| hole + gap.max(APART));
+        let (placed, custom) = match pen.layer.map(|layer| self.on(layer)) {
+            Some(own) => (&own.track, &own.custom),
+            None => (&self.via, &self.for_vias),
+        };
+        let gap = |what, here, usual| custom.gap_beside(what, (shape, here), usual);
+        let here = Some(shape.layer.as_str());
         let reach = match (shape.source, &shape.clearance_class) {
             (Source::Track | Source::Pad | Source::Via | Source::Graphic, _)
                 if is_copper && !same =>
             {
-                let gap = self.track.clearance_to(shape);
-                let copper = on_layer.then(|| copper(gap)).flatten();
-                farther(copper, hole(self.rules.min_hole_clearance))
+                let clearance = custom.clearance_beside(shape, placed.clearance_to(shape));
+                let copper = on_layer.then(|| copper(clearance)).flatten();
+                let usual = self.rules.min_hole_clearance;
+                farther(copper, hole(gap(Quantity::HoleClearance, here, usual)))
             }
             (Source::Hole, _) => {
-                let copper = (!same).then(|| copper(shape.clearance_mm));
-                farther(copper.flatten(), hole(self.rules.min_hole_to_hole))
+                let clearance = gap(beside_hole(shape), pen.layer, shape.clearance_mm);
+                let copper = (!same).then(|| copper(clearance));
+                let usual = self.rules.min_hole_to_hole;
+                farther(
+                    copper.flatten(),
+                    hole(gap(Quantity::HoleToHole, None, usual)),
+                )
             }
             (Source::Keepout, ClearanceClass::Keepout(forbids)) if on_layer => {
                 let forbidden = match pen.hole {
@@ -378,7 +457,7 @@ impl<'a> Net<'a> {
                 };
                 forbidden.then(|| copper(0.0)).flatten()
             }
-            (Source::Edge, _) => copper(shape.clearance_mm),
+            (Source::Edge, _) => copper(gap(Quantity::EdgeClearance, None, shape.clearance_mm)),
             _ => None,
         }?;
         Some(if shape.source == Source::Edge && shape.inset {
@@ -492,13 +571,13 @@ impl Leaving {
                 "drill": net.drill,
             })
         });
-        json!({
+        let mut answer = json!({
             "pad": pad.number,
             "net": net.name,
             "at": occupied_window(&own).map(|window| point_json(window.center())),
             "ok": self.is_ok(),
             "connected": self.connected,
-            "width": net.width,
+            "width": net.width(),
             "layers": self.layers,
             "track": self.track,
             "via": via,
@@ -507,7 +586,12 @@ impl Leaving {
             "viaTrack": self.via_track,
             "viaInPadHelps": self.via_in_pad_helps,
             "blocked": self.blocked,
-        })
+        });
+        let forbidden = net.forbidden();
+        if !forbidden.is_empty() {
+            answer["forbidden"] = json!(forbidden);
+        }
+        answer
     }
 }
 
@@ -519,12 +603,12 @@ impl<'a> Site<'a> {
         let own: Vec<&Shape> = pad.shapes.iter().map(shape).collect();
         let window = occupied_window(&own).expect("a pad has copper");
         let near_pad = window.grown(net.options.distance);
-        let dense = net.width + net.clearance < DENSE;
+        let dense = net.width() + net.clearance < DENSE;
         let step = if dense { STEPS[0] } else { STEPS[1] };
         let area = near_pad.width() * near_pad.height();
         let step = step.max((area / POINTS).sqrt()) / parts;
         let grid = Grid::over(near_pad.grown(3.0 * step), step);
-        let around = grid.window().grown(net.width.max(net.diameter) / 2.0);
+        let around = grid.window().grown(net.width().max(net.diameter) / 2.0);
         let mut among = near(board, around, net.reach);
         among.retain(|index| {
             let shape = shape(index);
@@ -577,7 +661,8 @@ impl<'a> Site<'a> {
             let layers = net.options.layers.as_ref();
             Level {
                 layer,
-                allowed: layers.is_none_or(|layers| layers.contains(layer)),
+                allowed: layers.is_none_or(|layers| layers.contains(layer))
+                    && net.on(layer).closed_by.is_none(),
                 from: on(start, layer),
                 to: on(&goals, layer).and(open),
                 walls,
@@ -591,7 +676,7 @@ impl<'a> Site<'a> {
     fn track_pen<'p>(&self, layer: &'p str) -> Pen<'p> {
         Pen {
             layer: Some(layer),
-            copper: self.net.width / 2.0,
+            copper: self.net.on(layer).width / 2.0,
             hole: None,
         }
     }
@@ -659,8 +744,9 @@ impl<'a> Site<'a> {
     /// Whether a track fits, by the check itself.
     fn fits_track(&self, layer: &'a str) -> impl Fn(Point, Point) -> bool + '_ {
         let net = self.net;
+        let own = net.on(layer);
         move |from, to| {
-            let track = net.track.straight(layer, (from, to), net.width);
+            let track = own.track.straight(layer, (from, to), own.width);
             track.fits(net.board, &self.among, net.rules, net.reach)
         }
     }
@@ -788,7 +874,7 @@ impl<'a> Site<'a> {
         Some(json!({
             "net": self.net.name,
             "layer": layer,
-            "width": self.net.width,
+            "width": self.net.on(layer).width,
             "points": points.into_iter().map(point_json).collect::<Vec<_>>(),
             "angle": "free",
         }))
@@ -953,7 +1039,8 @@ struct Vias<'a> {
 }
 
 impl<'a> Vias<'a> {
-    /// `None` when there is no other layer to go to. `open` are those that a
+    /// `None` when there is no other layer to go to, or a custom rule allows
+    /// no vias of the net. `open` are those that a
     /// track leaves the pad on.
     fn new(site: &Site<'a>, open: &[String]) -> Option<Self> {
         let starts = site.levels.iter().filter(|level| !level.from.is_empty());
@@ -965,7 +1052,7 @@ impl<'a> Vias<'a> {
             level.allowed && !is_open && (level.from.is_empty() || !is_only)
         });
         let exits: Vec<usize> = exits.map(|(index, _)| index).collect();
-        if exits.is_empty() {
+        if exits.is_empty() || site.net.for_vias.ban_everywhere().is_some() {
             return None;
         }
         let walls = site.walls(&site.via_pen(), |_| true);
@@ -1320,9 +1407,12 @@ impl<'a> Site<'a> {
     }
 
     fn placed(&self, level: Option<usize>, at: Point) -> Placed<'a> {
-        let (track, width) = (&self.net.track, self.net.width);
         match level {
-            Some(level) => track.straight(self.levels[level].layer, (at, at), width),
+            Some(level) => {
+                let layer = self.levels[level].layer;
+                let own = self.net.on(layer);
+                own.track.straight(layer, (at, at), own.width)
+            }
             None => self.via_at(at),
         }
     }
@@ -1390,8 +1480,9 @@ impl<'a> Site<'a> {
             "violations": violations,
         });
         if let Some(level) = block.level {
-            value["layer"] = json!(self.levels[level].layer);
-            let fits = self.net.width - 2.0 * block.missing;
+            let layer = self.levels[level].layer;
+            value["layer"] = json!(layer);
+            let fits = self.net.on(layer).width - 2.0 * block.missing;
             value["fitsWidth"] = json!((fits > 0.0).then(|| round_mm(fits)));
         }
         value

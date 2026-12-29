@@ -466,6 +466,14 @@ impl Draft {
         })
     }
 
+    pub(super) fn base(&self) -> &Board {
+        &self.board
+    }
+
+    pub(super) fn model(&self) -> &Model {
+        &self.model
+    }
+
     /// Run `work`, which may change the draft, and return what it answers.
     fn change(
         &mut self,

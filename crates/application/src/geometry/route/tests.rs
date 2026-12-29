@@ -16,13 +16,13 @@ use super::copper::{Copper, Piece, Use};
 use super::field::grids;
 use super::{RouteEnd, RouteOptions};
 
-const NO_HURRY: &(dyn Fn() -> f64 + Sync) = &|| 1.0;
+pub(super) const NO_HURRY: &(dyn Fn() -> f64 + Sync) = &|| 1.0;
 
 /// A board to route on, 20 × 10 mm around the origin.
-struct Table(BoardGeometry);
+pub(super) struct Table(BoardGeometry);
 
 impl Table {
-    fn new(layers: &[&str]) -> Self {
+    pub(super) fn new(layers: &[&str]) -> Self {
         Self(BoardGeometry {
             copper_layers: layers.iter().map(|layer| layer.to_string()).collect(),
             shapes: vec![shape(
@@ -36,7 +36,7 @@ impl Table {
     }
 
     /// A pad on the front, 0.6 mm square. Each is a part of its own.
-    fn pad(mut self, part: &str, net: &str, x: f64, y: f64) -> Self {
+    pub(super) fn pad(mut self, part: &str, net: &str, x: f64, y: f64) -> Self {
         let mut pad = shape(
             Source::Pad,
             "F.Cu",
@@ -49,7 +49,13 @@ impl Table {
         self
     }
 
-    fn track(mut self, net: &str, layer: &str, from: (f64, f64), to: (f64, f64)) -> Self {
+    pub(super) fn track(
+        mut self,
+        net: &str,
+        layer: &str,
+        from: (f64, f64),
+        to: (f64, f64),
+    ) -> Self {
         let ends = [at(from.0, from.1), at(to.0, to.1)];
         let line = stadium(ends[0], ends[1], 0.25);
         self.copper(vec![shape(Source::Track, layer, Some(net), line)], ends);
@@ -93,7 +99,7 @@ impl Table {
         self.copper(copper, [on(radius, from), on(radius, to)]);
     }
 
-    fn locked(mut self) -> Self {
+    pub(super) fn locked(mut self) -> Self {
         self.0.copper.last_mut().unwrap().hold = Some(Hold::Locked);
         self
     }
@@ -112,25 +118,25 @@ impl Table {
         self.with(rules())
     }
 
-    fn with(mut self, rules: ClearanceRules) -> Draft {
+    pub(super) fn with(mut self, rules: ClearanceRules) -> Draft {
         apply_clearance(&mut self.0, &rules);
         Draft::new(Arc::new(self.0), Arc::new(rules))
     }
 }
 
-fn route(draft: &mut Draft, net: &str, options: &RouteOptions) -> Value {
+pub(super) fn route(draft: &mut Draft, net: &str, options: &RouteOptions) -> Value {
     draft.route(net, options, NO_HURRY).unwrap()
 }
 
 /// Nothing breaks a rule, leads nowhere, or was connected before and is not
 /// now.
-fn assert_sound(draft: &Draft) {
+pub(super) fn assert_sound(draft: &Draft) {
     let summary = draft.summary(None).unwrap();
     assert_eq!(summary["ok"], true, "{summary}");
     assert_eq!(summary["looseEnds"], json!([]), "{summary}");
 }
 
-fn push() -> RouteOptions {
+pub(super) fn push() -> RouteOptions {
     RouteOptions {
         push: true,
         ..RouteOptions::default()

@@ -62,7 +62,7 @@ pcbcraft kicad apply changes.json --name "SIG on F.Cu"
 What it does, in this order:
 
 1. Finds the KiCad that has the board open, and stops when the editor and the file differ. The draft was measured on the file. Without such a KiCad it works on [the file](#a-board-that-is-not-open).
-2. Checks every change again by pcbcraft's rules, and that KiCad knows the nets. A change that breaks a rule stops here. `--force` sends it anyway, for places that the custom rules of the project allow.
+2. Checks every change again by pcbcraft's rules, and that KiCad knows the nets. A change that breaks a rule stops here. `--force` sends it anyway, for places that KiCad allows and pcbcraft does not.
 3. Makes everything in KiCad at once, as one undo step with the name you give.
 4. Fills the zones, and compares KiCad's DRC with the one before.
 5. Saves the board in KiCad when the DRC is no worse. Until then the file is as it was.

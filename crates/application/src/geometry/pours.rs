@@ -10,11 +10,13 @@ use std::sync::Arc;
 use pcbcraft_domain::geometry::{
     contains, filled_separation, joined_copper, outline_area, outline_window, stadium,
     stadium_axis, window_gap, BoardGeometry, ClearanceClass, ClearanceRules, Each, Grid,
-    IslandRule, Islands, Outline, PadForm, PadLink, Point, Pour, Shape, Source, Window,
+    IslandRule, Islands, Item, Outline, PadForm, PadLink, Point, Pour, Quantity, Shape, Source,
+    Window,
 };
 
 use serde_json::{json, Value};
 
+use super::custom::{beside_hole, Custom};
 use super::draft::{pads_of, Draft, PadId};
 
 /// The least and the most between two points of the grid.
@@ -328,24 +330,32 @@ fn obstacles<'a>(
 ) -> Vec<Obstacle<'a>> {
     let pen = pour.min_width_mm / 2.0;
     let gap = pour.gap_mm.max(rules.for_net(pour.net.as_deref()));
+    let custom = Custom::of(board, rules, &Item::zone(pour.net.as_deref(), layer));
     let mut found = vec![Obstacle::border(&pour.outline, pen)];
     found.extend(pour.holes.iter().map(|hole| Obstacle::new(hole, pen)));
     for shape in &board.shapes {
         let same = pour.net.is_some() && shape.net == pour.net;
+        let on = (shape, Some(layer));
+        let to_edge = || custom.gap_beside(Quantity::EdgeClearance, on, shape.clearance_mm);
         let away = match (&shape.clearance_class, shape.source) {
             // The other pours are filled anew too.
             (_, Source::Zone) => None,
             (ClearanceClass::Edge, _) if shape.inset => {
-                found.push(Obstacle::border(&shape.occupied, shape.clearance_mm + pen));
+                found.push(Obstacle::border(&shape.occupied, to_edge() + pen));
                 None
             }
-            (ClearanceClass::Edge, _) => Some(shape.clearance_mm),
-            (ClearanceClass::Hole, _) => (!same).then_some(shape.clearance_mm),
+            (ClearanceClass::Edge, _) => Some(to_edge()),
+            (ClearanceClass::Hole, _) => {
+                let gap = || custom.gap_beside(beside_hole(shape), on, shape.clearance_mm);
+                (!same).then(gap)
+            }
             (ClearanceClass::Keepout(forbids), _) => {
                 (forbids.pours && shape.layer == layer).then_some(0.0)
             }
             (ClearanceClass::Copper { .. }, _) if shape.layer != layer => None,
-            (ClearanceClass::Copper { .. }, _) if !same => Some(gap.max(shape.clearance_mm)),
+            (ClearanceClass::Copper { .. }, _) if !same => {
+                Some(custom.clearance_beside(shape, gap.max(shape.clearance_mm)))
+            }
             (ClearanceClass::Copper { .. }, _) => match link(pour, shape) {
                 PadLink::None => Some(gap),
                 PadLink::Thermal => {

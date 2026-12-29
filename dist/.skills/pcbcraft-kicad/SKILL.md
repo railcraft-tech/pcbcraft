@@ -90,7 +90,7 @@ A footprint that was corrected in its library reaches the board with `refresh: [
 
 If the user told you which, do that. A kept change blocks the next `apply` until it is ended: `kicad_resolve` with `take_back`, or with `save` when the user accepted the errors. Do not save errors on your own.
 
-`force: true` sends a draft that breaks pcbcraft's rules. It is for places that the project's `.kicad_dru` allows, which pcbcraft does not read. Do not use it to get past a violation.
+`force: true` sends a draft that breaks pcbcraft's rules. pcbcraft follows the project's `.kicad_dru`, so this is only for a place that KiCad's DRC allows and pcbcraft does not. Do not use it to get past a violation.
 
 ## What to tell the user
 

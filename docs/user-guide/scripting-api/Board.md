@@ -98,6 +98,34 @@ Whether a new via or track may go somewhere on the board as it is. For several p
 
 The nearest places where a via or a part fits. The keys of `geometry_find_free`: `#{ near: [20, 20], net: "SIG" }` or `#{ near: [20, 20], size: [3, 2], side: "back", ignore: "R1" }`.
 
+With `size` it looks for a box, the courtyard of a part that has no pads yet. Tracks and vias do not make a place less free: `crosses` lists those in the box, by `source` and `net`. For a part of the board use `find_place`.
+
+### .find_place(reference, args)
+
+The nearest places where a part of the board fits as it is, with its own pads, their nets, and its courtyard. Everything counts, also tracks and vias, by the same rules as [`d.move`](Draft.md#movereference-args), so the draft takes the part at each of these places. Nothing is moved.
+
+```rhai
+let b = board();
+let found = b.find_place("R1", #{ near: [21, 17], rotation: [0, 90] });
+let d = b.draft();
+if found.places.is_empty() {
+    print(`no room: ${found.violations.map(|v| v.rule)}`);
+} else {
+    let place = found.places[0];
+    d.move("R1", #{ at: place.at, rotation: place.rotation });
+}
+d.items()
+```
+
+| Argument | Meaning |
+|---|---|
+| `near` | The point to look around. Without it, where the part is now |
+| `rotation` | One rotation in degrees, or a list of them, of which the first that fits a place is taken. Without it, the one it has |
+| `side` | `"front"` or `"back"`. Without it, the one it is on |
+| `radius`, `step`, `count` | How far to look (5 mm), the distance between tried places (0.1 mm), and how many places at most (5) |
+
+The answer has `places`, nearest first, each with `at`, `rotation`, `side`, and `distanceMm`. When there is none, `violations` says what is in the way at `near`. The tracks of the part itself stay where they are and so can be in its way: take them away in a draft with `d.unroute(#{ part: "R1" })`, and ask `d.find_place`. It says nothing about whether the part can be connected there.
+
 ### .escape(reference, pad)
 
 Whether a pad can be left at all by copper of its net, by the rules of `.check`, and if not, what is in the way. Ask before you route a dense part: no router finds a way out of a closed pad, and the answer says what to move. It takes some milliseconds for each pad.
@@ -137,6 +165,7 @@ The answer about one pad has:
 | `layers`, `track` | The layers on which a track leaves it, and the shortest one, as `d.track` takes it. `()` when copper of the net is there already |
 | `via`, `viaInPad`, `viaTrack`, `viaLayers` | The nearest via that leads on, as `d.via` takes it, whether its hole is in a pad, the track from the pad to it or `()`, and the layers on which a track leaves the via |
 | `viaInPadHelps` | The pad is closed, but a via in a pad of the net would open it. Ask again with `via_in_pad: true` to get that via |
+| `forbidden` | What a [custom rule](../geometry.md#custom-rules) does not allow this net at all: tracks on some `layers`, or vias. Missing when there is nothing |
 | `blocked` | For a closed pad the narrowest place of the best way out by track and of the best one by via, the one with the least missing first |
 
 A place in `blocked` has:

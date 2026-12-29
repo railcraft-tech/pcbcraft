@@ -54,7 +54,8 @@ For anything that asks the board more than one question, start with `let b = boa
 | Tracks, vias, pours, or pads by filter | `b.shapes(#{ net: "GND", layer: "F.Cu", source: "via" })` |
 | Clearance, track width, and via size of a net | `b.rules("GND")` |
 | Whether new copper fits | `b.check(#{ net: "GND", via: [20, 20] })`, `b.check(#{ net: "SIG", layer: "F.Cu", track: [[20, 20], [22, 20]] })` |
-| A free place near a point | `b.find_free(#{ near: [20, 20], net: "GND" })` |
+| A free place for a via near a point | `b.find_free(#{ near: [20, 20], net: "GND" })` |
+| A place for a part of the board, with its pads | `b.find_place("R1", #{ near: [20, 20], rotation: [0, 90] })`, on a draft `d.find_place(...)` |
 | Whether a pad can be left at all, and what closes it | `b.escape("U1", 5)`, `b.escape("U1")` for all pads |
 | The nearest copper of a net | `b.nearest("GND", [20, 20])[0].at` |
 | What is at a point | `b.is_occupied([20, 20], #{ layer: "F.Cu" })` |
@@ -118,7 +119,7 @@ Try several ways in one script, not one way per script. `d.attempt(name, |t| { .
 3. Pass `joins: net`, so an attempt fits only when the net is connected, and `keep: false`, so all of them start from the same state. Turn down what is legal but poor with `t.reject("reason")`.
 4. `d.choose()` puts the best one on the draft: fewest vias, then shortest. Return `d.report()` and `d.picture(#{ attempts: true })`, and look at both.
 5. When nothing fits, read the report. "0.04 mm too close" means a small shift, a millimetre or more another way or another layer. An object listed under "In the way" stopped several attempts: go around it, or make room as below.
-6. When the draft is finished, run `d.verify()` once. KiCad checks a temporary copy, which takes seconds. Only this covers `.kicad_dru` rules, solder mask bridges, and refilled pours.
+6. When the draft is finished, run `d.verify()` once. KiCad checks a temporary copy, which takes seconds. Only this covers solder mask bridges, the pours as KiCad fills them, and the `.kicad_dru` rules that an answer lists under `unreadRules`. The other rules of `.kicad_dru` hold in every check and route already: `customRule` in a violation names the rule, and `forbidden` the layers and vias it closes to a net.
 
 ```rhai
 let b = board();

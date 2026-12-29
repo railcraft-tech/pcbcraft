@@ -6,6 +6,7 @@ mod board_update;
 mod closed_board;
 pub mod command;
 pub mod components_db;
+mod custom_rules;
 mod draft;
 pub mod dxf;
 pub mod erc;

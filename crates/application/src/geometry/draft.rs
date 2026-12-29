@@ -485,7 +485,7 @@ impl Draft {
         parts.any(|part| part.reference == reference && part.locked)
     }
 
-    fn footprint(&self, reference: &str) -> Result<&FootprintName, GeometryError> {
+    pub(super) fn footprint(&self, reference: &str) -> Result<&FootprintName, GeometryError> {
         let mut named = self
             .board
             .footprints
@@ -502,7 +502,7 @@ impl Draft {
 
     /// Put a part somewhere, measured from where the board file has it, so
     /// many moves do not add up rounding.
-    fn place_part(&mut self, reference: &str, to: Placement) {
+    pub(super) fn place_part(&mut self, reference: &str, to: Placement) {
         let base = Arc::clone(&self.base);
         let index = base
             .footprints
@@ -640,7 +640,7 @@ impl Draft {
         part.expect("the part is on the board").placement()
     }
 
-    fn check_part(&self, reference: &str) -> PartCheck {
+    pub(super) fn check_part(&self, reference: &str) -> PartCheck {
         let board = &*self.board;
         let owners = self.owners(None);
         let shapes: Vec<&Shape> = self.part_shapes(reference).collect();
@@ -689,7 +689,12 @@ impl Draft {
     }
 
     /// Courtyards of other parts that overlap this one's.
-    fn courtyards(&self, reference: &str, shapes: &[&Shape], among: &[usize]) -> Vec<Measure> {
+    pub(super) fn courtyards(
+        &self,
+        reference: &str,
+        shapes: &[&Shape],
+        among: &[usize],
+    ) -> Vec<Measure> {
         let mut found = Vec::new();
         for yard in shapes
             .iter()
@@ -717,6 +722,7 @@ impl Draft {
                         required: 0.0,
                         at: Some(gap.at),
                         other: Some(index),
+                        custom: None,
                     });
                 }
             }
@@ -847,7 +853,7 @@ impl Draft {
             lists.filter_map(Value::as_array).flatten().collect()
         };
         let violations = every("violations");
-        Ok(json!({
+        let mut answer = json!({
             "unit": "mm",
             "ok": violations.is_empty(),
             "changes": self.items().len(),
@@ -863,7 +869,9 @@ impl Draft {
             "starved": self.starved_json(),
             "nets": nets,
             "parts": parts,
-        }))
+        });
+        self.name_unread_rules(&mut answer, self.items.iter());
+        Ok(answer)
     }
 
     fn net_summary(&self, net: &str) -> Value {
@@ -1321,13 +1329,13 @@ pub(super) fn pads_of(board: &BoardGeometry, shapes: &[usize]) -> BTreeSet<PadId
 }
 
 #[derive(Default)]
-struct PartCheck {
+pub(super) struct PartCheck {
     measures: Vec<Measure>,
-    violations: Vec<Value>,
+    pub violations: Vec<Value>,
     pours: Vec<Value>,
 }
 
-fn side(back: bool) -> &'static str {
+pub(super) fn side(back: bool) -> &'static str {
     if back {
         "back"
     } else {

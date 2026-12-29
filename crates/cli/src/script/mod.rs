@@ -12,6 +12,7 @@ mod engine;
 mod fields;
 mod guide;
 mod helpers;
+mod place;
 mod schematic;
 mod schematic_draft;
 mod tools;

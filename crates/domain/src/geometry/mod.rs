@@ -3,6 +3,7 @@
 
 mod clearance;
 mod corners;
+mod custom;
 mod draft;
 mod facts;
 mod frame;
@@ -13,6 +14,11 @@ mod pour;
 mod raster;
 pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
 pub use corners::{track_paths, TrackAngle};
+pub use custom::{
+    is_drilled, millimetres, parse_condition, Asked, AskedLengths, Bans, CustomRule, CustomRules,
+    Demands, Expr, Item, ItemKind, Layers, Lengths, Limit, Listed, Nowhere, Places, Quantity, Side,
+    Unread, Yard, FILLED_LENGTHS,
+};
 pub use draft::{footprint_motion, joined_copper, map_outline, opposite_layer, Change, Placement};
 pub use facts::{BoardFacts, Dielectric, EmptyZone};
 pub use islands::{Closed, Each, Islands};

@@ -3,6 +3,7 @@
 mod attempt;
 mod attempt_marks;
 mod check;
+mod custom;
 mod distance;
 mod draft;
 mod draft_marks;
@@ -12,6 +13,7 @@ mod free;
 mod guides;
 mod nearest;
 mod occupied;
+mod place;
 mod pours;
 mod route;
 mod shapes;
@@ -40,6 +42,7 @@ pub use free::{free_json, Fit, FreeOptions};
 pub use guides::{grid, Guides};
 pub use nearest::{nearest_json, NearestOptions};
 pub use occupied::{occupied_json, OccupiedOptions};
+pub use place::PlaceOptions;
 pub use route::{RouteEnd, RouteOptions};
 pub use shapes::{
     centre_json, find_pad, net_pads, outline_map, select_shapes, shape_map, window_json,
@@ -56,5 +59,6 @@ pub(crate) use verify::{by_place, by_uuid, difference, total, unmatched, violati
 #[cfg(test)]
 pub(crate) mod samples {
     pub(crate) use super::check::tests::rules;
+    pub(crate) use super::custom::tests::{least, no_tracks, no_vias, with};
     pub(crate) use super::draft::tests::draft;
 }

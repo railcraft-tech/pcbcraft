@@ -81,6 +81,8 @@ pub struct ClearanceRules {
     pub patterns: Vec<NetPattern>,
     /// Net name to class, set on single nets rather than by a pattern.
     pub assignments: Vec<(String, String)>,
+    /// They win over all of the above.
+    pub custom: CustomRules,
 }
 
 /// What the net classes say about one net.
@@ -184,13 +186,13 @@ pub fn apply_clearance(board: &mut BoardGeometry, rules: &ClearanceRules) {
 
 /// Whether a hole is a slot without plating. For KiCad its rim is an edge of
 /// the board.
-fn is_milled(hole: &Shape) -> bool {
+pub(super) fn is_milled(hole: &Shape) -> bool {
     let sides = hole.drill_length_mm.zip(hole.width);
     hole.pad_form == Some(PadForm::NonPlated)
         && sides.is_some_and(|(long, narrow)| long > narrow + EPS)
 }
 
-fn glob_match(pattern: &str, text: &str) -> bool {
+pub(super) fn glob_match(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
     glob_at(&pattern, &text)

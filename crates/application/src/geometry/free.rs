@@ -7,6 +7,8 @@ use pcbcraft_domain::geometry::{
 use serde_json::{json, Value};
 
 use super::check::{near, place, reach, Candidate};
+use super::custom::{forbidden_json, name_unread, Custom};
+use super::draft::point_json;
 use super::dump::round_mm;
 
 /// What has to fit.
@@ -83,6 +85,10 @@ pub fn free_json(
 ) -> Result<Value, GeometryError> {
     let points = places_around(around, options.radius, options.step)?;
     let mut found: Vec<Point> = Vec::new();
+    let mut told = json!({});
+    // A part moves tracks and vias away, so they do not close a place. The
+    // answer names them.
+    let mut crossed: Option<Crossed> = None;
     // Two answers closer than the thing itself would be the same answer.
     let apart;
     match fit {
@@ -98,10 +104,13 @@ pub fn free_json(
             };
             let (mut placed, sizes, _) = place(board, rules, net, &via)?;
             if let Some(small) = sizes.first() {
-                return Err(GeometryError::BadLength(format!(
-                    "{} {} (the board minimum is {})",
-                    small.rule, small.gap, small.required
-                )));
+                return Err(GeometryError::BadLength(small.told()));
+            }
+            name_unread(&mut told, rules, [placed.item]);
+            let banned = Custom::of(board, rules, &placed.item).ban_everywhere();
+            let points = if banned.is_some() { Vec::new() } else { points };
+            if banned.is_some() {
+                told["forbidden"] = json!(forbidden_json(std::iter::empty(), banned));
             }
             let window = placed.window();
             apart = window.width();
@@ -137,6 +146,10 @@ pub fn free_json(
                 }
             }
             apart = width.min(*height);
+            crossed = Some(Crossed {
+                size: (*width, *height),
+                back: *back,
+            });
             let blockers: Vec<(&Shape, Window)> = board
                 .shapes
                 .iter()
@@ -175,19 +188,52 @@ pub fn free_json(
     let places: Vec<Value> = found
         .iter()
         .map(|at| {
-            json!({
+            let mut place = json!({
                 "at": [round_mm(at.x), round_mm(at.y)],
                 "distanceMm": round_mm(distance(*at, around))
-            })
+            });
+            if let Some(crossed) = &crossed {
+                place["crosses"] = json!(crossed.at(board, *at));
+            }
+            place
         })
         .collect();
-    Ok(json!({
-        "unit": "mm",
-        "near": [round_mm(around.x), round_mm(around.y)],
-        "radiusMm": options.radius,
-        "stepMm": options.step,
-        "free": places,
-    }))
+    told["unit"] = json!("mm");
+    told["near"] = point_json(around);
+    told["radiusMm"] = json!(options.radius);
+    told["stepMm"] = json!(options.step);
+    told["free"] = json!(places);
+    Ok(told)
+}
+
+/// A part whose place may have tracks and vias in it.
+struct Crossed {
+    size: (f64, f64),
+    back: bool,
+}
+
+impl Crossed {
+    /// The tracks on its face and the vias that a place for it has in it, once
+    /// for each net.
+    fn at(&self, board: &BoardGeometry, at: Point) -> Vec<Value> {
+        let layer = if self.back { "B.Cu" } else { "F.Cu" };
+        let body = rectangle(at, self.size.0, self.size.1);
+        let among = near(board, outline_window(&body), 0.0);
+        let shapes = among.into_iter().map(|index| &board.shapes[index]);
+        let copper = shapes.filter(|shape| {
+            matches!(shape.source, Source::Track | Source::Via)
+                && shape.layer == layer
+                && filled_separation(&body, &shape.occupied).distance <= 1e-6
+        });
+        let mut found: Vec<Value> = Vec::new();
+        for shape in copper {
+            let entry = json!({"source": shape.source.as_str(), "net": shape.net});
+            if !found.contains(&entry) {
+                found.push(entry);
+            }
+        }
+        found
+    }
 }
 
 /// Courtyards on the same face, pads that reach it, holes, keepouts, and the
@@ -257,6 +303,15 @@ mod tests {
         };
         assert!((nearest(part(false, vec![])) - 1.6).abs() < 1e-9);
         assert_eq!(nearest(part(true, vec![])), 0.0);
+        // The track of SDA is on the front, and the answer says so.
+        for (back, crosses) in [
+            (true, json!([])),
+            (false, json!([{"source": "track", "net": "SDA"}])),
+        ] {
+            let fit = part(back, vec!["U1".into()]);
+            let found = free_json(&board, &rules(), Point::new(0.0, 0.0), &fit, &OPTIONS);
+            assert_eq!(found.unwrap()["free"][0]["crosses"], crosses);
+        }
         assert_eq!(nearest(part(false, vec!["U1".into()])), 0.0);
         let unknown = part(false, vec!["u1".into()]);
         assert!(free_json(&board, &rules(), Point::new(0.0, 0.0), &unknown, &OPTIONS).is_err());

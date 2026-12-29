@@ -1,13 +1,17 @@
 //! "May I put this here?": a via or a track that is not on the board yet,
 //! measured against everything that is, with the clearance its net needs.
 
+use std::sync::Arc;
+
 use pcbcraft_domain::geometry::{
     boundary_gap, contains, filled_separation, outline_window, stadium, window_gap, BoardGeometry,
-    ClearanceClass, ClearanceRules, GeometryError, Outline, Point, Shape, Source, Window,
+    ClearanceClass, ClearanceRules, GeometryError, Item, Outline, Point, Quantity, Shape, Source,
+    Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
 
+use super::custom::{beside_hole, name_unread, Custom};
 use super::dump::{described, round_mm};
 
 /// Smaller overlaps and shortfalls are rounding.
@@ -31,7 +35,8 @@ pub enum Candidate {
 }
 
 /// One rule measured between the candidate and one object, or one size. It is
-/// a violation when [`Measure::broken`].
+/// a violation when [`Measure::broken`]. The name of a rule for a largest size
+/// ends in `-max`.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Measure {
     pub rule: &'static str,
@@ -40,21 +45,97 @@ pub(super) struct Measure {
     pub at: Option<Point>,
     /// The other object, as an index into the board. `None` for a size rule.
     pub other: Option<usize>,
+    /// The custom rule that asks for this, when it is one.
+    pub custom: Option<Arc<str>>,
 }
 
 impl Measure {
     pub(super) fn broken(&self) -> bool {
-        self.gap + SLACK < self.required || (self.required <= 0.0 && self.gap <= SLACK)
+        // A gap that may be less than nothing is a rule that is switched off.
+        self.margin() < -SLACK || (self.required.abs() <= SLACK && self.gap <= SLACK)
+    }
+
+    pub(super) fn is_most(&self) -> bool {
+        self.rule.ends_with("-max")
     }
 
     pub(super) fn margin(&self) -> f64 {
-        self.gap - self.required
+        match self.is_most() {
+            true => self.required - self.gap,
+            false => self.gap - self.required,
+        }
+    }
+
+    /// For a size that is refused before a place is looked for.
+    pub(super) fn told(&self) -> String {
+        let least = if self.is_most() {
+            "at most"
+        } else {
+            "at least"
+        };
+        let by = match &self.custom {
+            Some(rule) => format!("the custom rule '{rule}' wants {least}"),
+            None => "the board minimum is".into(),
+        };
+        let rule = self.rule.trim_end_matches("-max");
+        format!("{rule} {} ({by} {})", self.gap, self.required)
+    }
+}
+
+/// The sizes of new copper, measured against the custom rules, or else against
+/// the minimums of the board.
+struct Sizes<'a> {
+    custom: Custom<'a>,
+    broken: Vec<Measure>,
+}
+
+impl Sizes<'_> {
+    /// The size that is given, or else the one that the rules prefer.
+    fn take(
+        &self,
+        (name, what): (&str, Quantity),
+        piece: &Outline,
+        given: Option<f64>,
+        class: Option<f64>,
+    ) -> Result<f64, GeometryError> {
+        let usual = || self.custom.lengths(what, piece).usual(class);
+        size(name, given.or_else(usual), None)
+    }
+
+    fn check(
+        &mut self,
+        (least, most): (&'static str, &'static str),
+        what: Quantity,
+        piece: &Outline,
+        (value, minimum): (f64, f64),
+    ) {
+        let asked = self.custom.lengths(what, piece);
+        let mut measure = |rule, (required, custom)| {
+            let measure = Measure {
+                rule,
+                gap: value,
+                required,
+                at: None,
+                other: None,
+                custom,
+            };
+            if measure.margin() < -SLACK && !self.broken.contains(&measure) {
+                self.broken.push(measure);
+            }
+        };
+        let own = asked.least.map(|own| (own.mm, Some(own.rule)));
+        measure(least, own.unwrap_or((minimum, None)));
+        if let Some(own) = asked.most {
+            measure(most, (own.mm, Some(own.rule)));
+        }
     }
 }
 
 /// New copper with its sizes known, as pieces and maybe a hole.
 #[derive(Clone)]
 pub(super) struct Placed<'a> {
+    /// What custom rules see it as.
+    pub item: Item<'a>,
     net: Option<&'a str>,
     /// The part it belongs to, whose other shapes do not count.
     part: Option<&'a str>,
@@ -151,48 +232,63 @@ pub(super) fn place<'a>(
 ) -> Result<(Placed<'a>, Vec<Measure>, Value), GeometryError> {
     board.known_net(net)?;
     let rule = rules.net_rule(Some(net));
-    let mut violations = Vec::new();
-    let mut minimum = |rule: &'static str, gap: f64, required: f64| {
-        if gap + SLACK < required {
-            violations.push(Measure {
-                rule,
-                gap,
-                required,
-                at: None,
-                other: None,
-            });
-        }
+    let sizes = |item: &Item| Sizes {
+        custom: Custom::of(board, rules, item),
+        broken: Vec::new(),
     };
-    let (copper, layer, drill, sizes) = match candidate {
+    let (item, copper, drill, violations, described) = match candidate {
         Candidate::Via {
             at,
             diameter,
             drill,
         } => {
-            let diameter = size("via diameter", *diameter, rule.via_diameter)?;
-            let drill = size("via drill", *drill, rule.via_drill)?;
-            has_ring(diameter, drill)?;
-            minimum("via-diameter", diameter, rules.min_via_diameter);
-            minimum("via-drill", drill, rules.min_via_drill);
-            minimum(
-                "annular-ring",
-                (diameter - drill) / 2.0,
-                rules.min_via_annular_width,
-            );
+            let item = Item::via(net);
+            let mut sizes = sizes(&item);
             let circle = |size: f64| Outline::Circle {
                 center: *at,
                 radius: size / 2.0,
             };
+            let middle = circle(0.0);
+            let what = ("via diameter", Quantity::ViaDiameter);
+            let diameter = sizes.take(what, &middle, *diameter, rule.via_diameter)?;
+            let what = ("via drill", Quantity::HoleSize);
+            let drill = sizes.take(what, &middle, *drill, rule.via_drill)?;
+            has_ring(diameter, drill)?;
+            let copper = circle(diameter);
+            for (names, what, value, minimum) in [
+                (
+                    ("via-diameter", "via-diameter-max"),
+                    Quantity::ViaDiameter,
+                    diameter,
+                    rules.min_via_diameter,
+                ),
+                (
+                    ("via-drill", "via-drill-max"),
+                    Quantity::HoleSize,
+                    drill,
+                    rules.min_via_drill,
+                ),
+                (
+                    ("annular-ring", "annular-ring-max"),
+                    Quantity::AnnularWidth,
+                    (diameter - drill) / 2.0,
+                    rules.min_via_annular_width,
+                ),
+            ] {
+                sizes.check(names, what, &copper, (value, minimum));
+            }
+            let described = json!({
+                "kind": "via",
+                "at": [round_mm(at.x), round_mm(at.y)],
+                "diameter": diameter,
+                "drill": drill
+            });
             (
-                vec![circle(diameter)],
-                None,
+                item,
+                vec![copper],
                 Some(circle(drill)),
-                json!({
-                    "kind": "via",
-                    "at": [round_mm(at.x), round_mm(at.y)],
-                    "diameter": diameter,
-                    "drill": drill
-                }),
+                sizes.broken,
+                described,
             )
         }
         Candidate::Track {
@@ -213,34 +309,41 @@ pub(super) fn place<'a>(
                     &copper,
                 )));
             }
-            let width = size("track width", *width, rule.track_width)?;
-            minimum("track-width", width, rules.min_track_width);
+            let what = Quantity::TrackWidth;
+            let usual = sizes(&Item::track(net, layer, rule.track_width));
+            let line = stadium(points[0], points[1], 0.0);
+            let width = usual.take(("track width", what), &line, *width, rule.track_width)?;
+            let item = Item::track(net, layer, Some(width));
+            let mut sizes = sizes(&item);
+            let pieces = points.windows(2);
+            let pieces: Vec<Outline> = pieces
+                .map(|pair| stadium(pair[0], pair[1], width))
+                .collect();
+            for piece in &pieces {
+                let names = ("track-width", "track-width-max");
+                sizes.check(names, what, piece, (width, rules.min_track_width));
+            }
             let line: Vec<Value> = points
                 .iter()
                 .map(|point| json!([round_mm(point.x), round_mm(point.y)]))
                 .collect();
-            (
-                points
-                    .windows(2)
-                    .map(|pair| stadium(pair[0], pair[1], width))
-                    .collect(),
-                Some(layer.as_str()),
-                None,
-                json!({"kind": "track", "points": line, "layer": layer, "width": width}),
-            )
+            let described =
+                json!({"kind": "track", "points": line, "layer": layer, "width": width});
+            (item, pieces, None, sizes.broken, described)
         }
     };
     let placed = Placed {
+        item,
         net: Some(net),
         part: None,
         copper,
-        layer,
+        layer: item.layer,
         drill,
         clearance: rule.clearance,
         is_own: false,
         classes: rule.classes,
     };
-    Ok((placed, violations, sizes))
+    Ok((placed, violations, described))
 }
 
 impl<'a> Placed<'a> {
@@ -252,6 +355,7 @@ impl<'a> Placed<'a> {
     ) -> Self {
         let pieces = points.windows(2);
         Self {
+            item: Item::track(net, layer, Some(width)),
             net: Some(net),
             part: None,
             copper: pieces
@@ -274,6 +378,7 @@ impl<'a> Placed<'a> {
         }
         let outline = shape.occupied.clone();
         Some(Self {
+            item: Item::of(shape),
             net: shape.net.as_deref(),
             part: shape.reference.as_deref(),
             copper: if copper {
@@ -301,6 +406,11 @@ impl<'a> Placed<'a> {
     /// A straight track of the same net, without resolving the net again.
     pub(super) fn straight(&self, layer: &'a str, (from, to): (Point, Point), width: f64) -> Self {
         Self {
+            item: Item {
+                layer: Some(layer),
+                width: Some(width),
+                ..self.item
+            },
             copper: vec![stadium(from, to, width)],
             layer: Some(layer),
             drill: None,
@@ -372,85 +482,129 @@ impl<'a> Placed<'a> {
         }
     }
 
+    /// The gap from some of its pieces to an object, where most is missing. A
+    /// custom rule can ask for another gap at each piece.
+    fn measure(
+        &self,
+        (rule, what): (&'static str, Quantity),
+        pieces: &[Outline],
+        (index, here): (usize, Option<&str>),
+        (custom, usual): (&Custom, f64),
+    ) -> Option<Measure> {
+        let shape = &custom.board.shapes[index];
+        let is_own = self.is_own || shape.own_clearance_mm.is_some();
+        let has_own = what == Quantity::Clearance && is_own;
+        let measures = pieces.iter().map(|piece| {
+            let gap = filled_separation(piece, &shape.occupied);
+            let asked = || custom.gap(what, piece, (shape, here));
+            let asked = (!has_own).then(asked).flatten();
+            Measure {
+                rule,
+                gap: gap.distance,
+                required: asked.as_ref().map_or(usual, |asked| asked.mm),
+                at: Some(gap.at),
+                other: Some(index),
+                custom: asked.map(|asked| asked.rule),
+            }
+        });
+        measures.min_by(|left, right| left.margin().total_cmp(&right.margin()))
+    }
+
     /// Every rule between this and one object. Pours of other nets forbid
     /// nothing: they are refilled around new copper.
-    fn against(
-        &self,
-        board: &BoardGeometry,
-        index: usize,
-        rules: &ClearanceRules,
-        out: &mut Vec<Measure>,
-    ) {
-        let shape = &board.shapes[index];
+    fn against(&self, custom: &Custom, index: usize, out: &mut Vec<Measure>) {
+        let rules = custom.rules;
+        let shape = &custom.board.shapes[index];
         if self.part.is_some() && shape.reference.as_deref() == self.part {
             return;
         }
         let same = self.same_net(shape);
-        let mut report = |rule: &'static str, gap: f64, required: f64, at: Point| {
-            out.push(Measure {
-                rule,
-                gap,
-                required,
-                at: Some(at),
-                other: Some(index),
-            });
-        };
+        let drill = self.drill.as_slice();
+        let hole = |usual| ("hole-clearance", Quantity::HoleClearance, usual);
         match shape.source {
             Source::Track | Source::Pad | Source::Via | Source::Graphic
                 if matches!(shape.clearance_class, ClearanceClass::Copper { .. }) && !same =>
             {
+                let on = (index, Some(shape.layer.as_str()));
                 if self.on_layer(shape) {
-                    if let Some((gap, at)) = self.gap(&shape.occupied) {
-                        report("clearance", gap, self.clearance_to(shape), at);
-                    }
+                    let what = ("clearance", Quantity::Clearance);
+                    let usual = (custom, self.clearance_to(shape));
+                    out.extend(self.measure(what, &self.copper, on, usual));
                 }
-                if let Some(drill) = &self.drill {
-                    let gap = filled_separation(drill, &shape.occupied);
-                    // A hole without copper of its own is one of a part.
-                    let required = if self.copper.is_empty() {
-                        self.clearance
-                    } else {
-                        rules.min_hole_clearance
-                    };
-                    report("hole-clearance", gap.distance, required, gap.at);
-                }
+                // A hole without copper of its own is one of a part.
+                let (rule, what, usual) = hole(if self.copper.is_empty() {
+                    self.clearance
+                } else {
+                    rules.min_hole_clearance
+                });
+                out.extend(self.measure((rule, what), drill, on, (custom, usual)));
             }
             Source::Hole => {
                 if !same {
-                    if let Some((gap, at)) = self.gap(&shape.occupied) {
-                        report("hole-clearance", gap, shape.clearance_mm, at);
-                    }
+                    let (rule, _, usual) = hole(shape.clearance_mm);
+                    let what = (rule, beside_hole(shape));
+                    let on = (index, self.layer);
+                    out.extend(self.measure(what, &self.copper, on, (custom, usual)));
                 }
-                if let Some(drill) = &self.drill {
-                    let gap = filled_separation(drill, &shape.occupied);
-                    report("hole-to-hole", gap.distance, rules.min_hole_to_hole, gap.at);
-                }
+                let what = ("hole-to-hole", Quantity::HoleToHole);
+                let usual = (custom, rules.min_hole_to_hole);
+                out.extend(self.measure(what, drill, (index, None), usual));
             }
             Source::Keepout if self.forbidden_in(shape) && self.on_layer(shape) => {
                 match self.gap(&shape.occupied) {
-                    Some((gap, at)) if gap <= SLACK => report("keepout", 0.0, 0.0, at),
+                    Some((gap, at)) if gap <= SLACK => out.push(Measure {
+                        rule: "keepout",
+                        gap: 0.0,
+                        required: 0.0,
+                        at: Some(at),
+                        other: Some(index),
+                        custom: None,
+                    }),
                     _ => {}
                 }
             }
-            Source::Edge => {
-                let required = if self.copper.is_empty() {
-                    0.0
-                } else {
-                    shape.clearance_mm
-                };
-                for piece in self.body() {
-                    let gap = if shape.inset {
-                        boundary_gap(piece, &shape.occupied)
-                    } else {
-                        filled_separation(piece, &shape.occupied)
-                    };
-                    let inside = !shape.inset || contains(&shape.occupied, middle(piece));
-                    let distance = if inside { gap.distance } else { 0.0 };
-                    report("board-edge", distance, required, gap.at);
-                }
-            }
+            Source::Edge => out.extend(self.to_edge(custom, index)),
             _ => {}
         }
+    }
+
+    fn to_edge(&self, custom: &Custom, index: usize) -> Vec<Measure> {
+        let shape = &custom.board.shapes[index];
+        let measures = self.body().map(|piece| {
+            let gap = if shape.inset {
+                boundary_gap(piece, &shape.occupied)
+            } else {
+                filled_separation(piece, &shape.occupied)
+            };
+            let inside = !shape.inset || contains(&shape.occupied, middle(piece));
+            let usual = match self.copper.is_empty() {
+                true => 0.0,
+                false => shape.clearance_mm,
+            };
+            let asked = custom.gap(Quantity::EdgeClearance, piece, (shape, None));
+            Measure {
+                rule: "board-edge",
+                gap: if inside { gap.distance } else { 0.0 },
+                required: asked.as_ref().map_or(usual, |asked| asked.mm),
+                at: Some(gap.at),
+                other: Some(index),
+                custom: asked.map(|asked| asked.rule),
+            }
+        });
+        measures.collect()
+    }
+
+    /// The custom rule that forbids it, as a rule that is broken.
+    fn ban(&self, custom: &Custom) -> Option<Measure> {
+        let (rule, at) = custom.ban(self.body())?;
+        Some(Measure {
+            rule: "disallow",
+            gap: 0.0,
+            required: 0.0,
+            at: Some(at),
+            other: None,
+            custom: Some(rule),
+        })
     }
 
     /// Whether nothing `among` forbids the candidate. Stops at the first that does.
@@ -461,19 +615,24 @@ impl<'a> Placed<'a> {
         rules: &ClearanceRules,
         reach: f64,
     ) -> bool {
+        let custom = Custom::of(board, rules, &self.item);
+        if self.ban(&custom).is_some() {
+            return false;
+        }
         let window = self.window();
         let mut out = Vec::new();
         among.iter().all(|&index| {
             if close(board, index, window, reach) {
                 out.clear();
-                self.against(board, index, rules, &mut out);
+                self.against(&custom, index, &mut out);
                 return !out.iter().any(Measure::broken);
             }
             true
         })
     }
 
-    /// Every rule between this and the objects `among`, broken or not.
+    /// Every rule between this and the objects `among`, broken or not, and a
+    /// custom rule that forbids it.
     pub(super) fn measures(
         &self,
         board: &BoardGeometry,
@@ -481,10 +640,11 @@ impl<'a> Placed<'a> {
         rules: &ClearanceRules,
         owners: Owners,
     ) -> Vec<Measure> {
-        let mut out = Vec::new();
+        let custom = Custom::of(board, rules, &self.item);
+        let mut out: Vec<Measure> = self.ban(&custom).into_iter().collect();
         for &index in among {
             if !owners.skips(index) {
-                self.against(board, index, rules, &mut out);
+                self.against(&custom, index, &mut out);
             }
         }
         out
@@ -534,6 +694,7 @@ pub(super) fn reach(board: &BoardGeometry, rules: &ClearanceRules) -> f64 {
             rules.min_clearance,
             rules.min_hole_clearance,
             rules.min_hole_to_hole,
+            rules.custom_reach(),
         ])
         .fold(0.0, f64::max)
 }
@@ -575,7 +736,7 @@ pub(super) fn check_among(
     measures.extend(placed.measures(board, &among, rules, owners));
     let violations = violations_json(board, measures, owners);
     let (connects, pours) = placed.touched(board, &among, owners);
-    Ok(json!({
+    let mut answer = json!({
         "unit": "mm",
         "ok": violations.is_empty(),
         "candidate": sizes,
@@ -585,7 +746,9 @@ pub(super) fn check_among(
         "violations": violations,
         "connects": connects,
         "cutsPours": pours,
-    }))
+    });
+    name_unread(&mut answer, rules, [placed.item]);
+    Ok(answer)
 }
 
 /// One measured rule with the object it is about.
@@ -595,7 +758,15 @@ pub(super) fn measure_json(board: &BoardGeometry, measure: &Measure, owners: Own
         .map_or_else(|| json!({}), |index| owners.described(board, index));
     entry["rule"] = json!(measure.rule);
     entry["gapMm"] = json!(round_mm(measure.gap));
-    entry["requiredMm"] = json!(round_mm(measure.required));
+    let required = if measure.is_most() {
+        "atMostMm"
+    } else {
+        "requiredMm"
+    };
+    entry[required] = json!(round_mm(measure.required));
+    if let Some(rule) = &measure.custom {
+        entry["customRule"] = json!(rule.as_ref());
+    }
     if let Some(at) = measure.at {
         entry["at"] = json!([round_mm(at.x), round_mm(at.y)]);
     }

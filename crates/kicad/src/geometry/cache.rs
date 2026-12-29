@@ -9,20 +9,33 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use pcbcraft_domain::geometry::{apply_clearance, BoardGeometry, ClearanceRules};
+use pcbcraft_domain::geometry::{apply_clearance, BoardGeometry, ClearanceRules, CustomRules};
 use sha2::{Digest, Sha256};
 
 use super::binary::{decode, encode};
 use super::{parse_board, read_clearance_rules};
+use crate::custom_rules::read_custom_rules;
 use crate::memo::{Memo, Stamp};
 
-/// The clearance rules of a `.kicad_pro`, shared while the file is unchanged.
-pub fn load_clearance_rules(pro: &Path) -> Result<Arc<ClearanceRules>> {
+/// The clearance rules of a `.kicad_pro` with the custom rules beside the
+/// board, shared while both files are unchanged.
+pub fn load_clearance_rules(pro: &Path, board: &Path) -> Result<Arc<ClearanceRules>> {
     static RULES: Memo<ClearanceRules> = Memo::new();
-    RULES.get_or_build(pro, "", || {
-        let text =
-            fs::read_to_string(pro).with_context(|| format!("cannot read {}", pro.display()))?;
-        read_clearance_rules(&text)
+    let custom = board.with_extension("kicad_dru");
+    let has_custom = custom.is_file();
+    let key = match has_custom {
+        true => format!("{} {:?}", custom.display(), Stamp::of(&custom)?),
+        false => String::new(),
+    };
+    RULES.get_or_build(pro, &key, || {
+        let read = |path: &Path| {
+            fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
+        };
+        let mut rules = read_clearance_rules(&read(pro)?)?;
+        if has_custom {
+            rules.custom.rules = read_custom_rules(&read(&custom)?);
+        }
+        Ok(rules)
     })
 }
 
@@ -183,9 +196,19 @@ fn temp_beside(path: &Path) -> PathBuf {
 /// 5: rotated rectangles, multi-layer keepouts, drill offsets and other parser fixes.
 const CACHE_VERSION: u32 = 15;
 
+/// What the halos of a cached board follow from. The custom rules are not in
+/// them: they are asked for each pair of things.
+fn halo_rules(rules: &ClearanceRules) -> String {
+    let plain = ClearanceRules {
+        custom: CustomRules::default(),
+        ..rules.clone()
+    };
+    format!("cache-v{CACHE_VERSION}\n{plain:?}")
+}
+
 fn rules_digest(rules: &ClearanceRules) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(format!("cache-v{CACHE_VERSION}\n{rules:?}").as_bytes());
+    hasher.update(halo_rules(rules).as_bytes());
     format!("{:x}", hasher.finalize())
 }
 
@@ -194,7 +217,7 @@ fn file_hash(path: &Path, rules: &ClearanceRules) -> Result<String> {
     let bytes = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
-    hasher.update(format!("\ncache-v{CACHE_VERSION}\n{rules:?}").as_bytes());
+    hasher.update(format!("\n{}", halo_rules(rules)).as_bytes());
     Ok(format!("{:x}", hasher.finalize()))
 }
 
@@ -323,6 +346,27 @@ mod tests {
         let shared = load_cached(&cache, &board, &rules()).unwrap();
         let again = load_cached(&cache, &board, &rules()).unwrap();
         assert!(Arc::ptr_eq(&shared, &again));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_rules_are_read_again_when_their_file_changes() {
+        let dir = scratch("custom-rules");
+        let (pro, board) = (dir.join("b.kicad_pro"), dir.join("b.kicad_pcb"));
+        let project = r#"{"board":{"design_settings":{"rules":{"min_clearance":0.1}}}}"#;
+        fs::write(&pro, project).unwrap();
+        let plain = load_clearance_rules(&pro, &board).unwrap();
+        assert!(plain.custom.is_empty());
+        let file = "(version 1) (rule a (constraint disallow via))";
+        fs::write(dir.join("b.kicad_dru"), file).unwrap();
+        let custom = load_clearance_rules(&pro, &board).unwrap();
+        assert_eq!(custom.custom.rules.len(), 1);
+        assert!(Arc::ptr_eq(
+            &custom,
+            &load_clearance_rules(&pro, &board).unwrap()
+        ));
+        // The cached board does not depend on them.
+        assert_eq!(rules_digest(&plain), rules_digest(&custom));
         let _ = fs::remove_dir_all(&dir);
     }
 

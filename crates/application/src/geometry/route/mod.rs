@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
-    joined_copper, outline_area, Change, GeometryError, Grid, Point, Source,
+    joined_copper, outline_area, Change, GeometryError, Grid, Item, Point, Source,
 };
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
@@ -26,6 +26,7 @@ use self::field::{grids, Kit};
 use self::lay::Broken;
 use self::router::Router;
 use super::check::violations_json;
+use super::custom::{forbidden, name_unread};
 use super::draft::{length, pads_of, point_json, Draft};
 use super::dump::round_mm;
 use super::pours::{Group, Pads};
@@ -108,6 +109,7 @@ impl Draft {
             !std::mem::replace(&mut told, true) || left() > 0.0
         })?;
         answer["net"] = json!(net);
+        self.name_rules(&mut answer, net);
         answer["ok"] = json!(now < 2);
         answer["connected"] = json!(before.1.saturating_sub(now));
         answer["missing"] = json!(missing.0);
@@ -155,11 +157,13 @@ impl Draft {
                 std::mem::take(&mut needed) || (in_time && left() > 0.0)
             })?;
             refused = refused.or(broken);
-            missing.push(json!({
+            let mut entry = json!({
                 "net": own.net,
                 "connected": before.1[&own.net].saturating_sub(now[&own.net]),
                 "missing": own_missing,
-            }));
+            });
+            self.name_rules(&mut entry, &own.net);
+            missing.push(entry);
         }
         let done = nets.iter().filter(|net| !open(net));
         answer["ok"] = json!(missing.is_empty());
@@ -168,6 +172,18 @@ impl Draft {
         answer["outOfTime"] = json!(!in_time);
         self.refuse_first(refused);
         Ok(answer)
+    }
+
+    /// Add what custom rules forbid for a net, and which of them pcbcraft
+    /// cannot read, to an answer about it.
+    fn name_rules(&self, answer: &mut Value, net: &str) {
+        let layers = &self.base.copper_layers;
+        let forbidden = forbidden(&self.rules, layers, net);
+        if !forbidden.is_empty() {
+            answer["forbidden"] = json!(forbidden);
+        }
+        let tracks = layers.iter().map(|layer| Item::track(net, layer, None));
+        name_unread(answer, &self.rules, tracks.chain([Item::via(net)]));
     }
 
     /// The nets that are in several pieces now.
@@ -494,5 +510,7 @@ impl Draft {
     }
 }
 
+#[cfg(test)]
+mod rule_tests;
 #[cfg(test)]
 mod tests;

@@ -18,11 +18,26 @@ pcbcraft reads the saved file. When pcbnew has the board open, every command tha
 
 ### May I put this here
 
-`pcbcraft geometry check --net GND --via 20.5,17` checks a via that is not on the board yet. `pcbcraft geometry check --net SDA --layer F.Cu --track 10,20 --track 15,20 --track 15,25` checks a track through those corners. `--diameter`, `--drill`, and `--width` default to the net class. `ok` is the answer. `violations` has one entry per rule and object: `rule` (`clearance`, `hole-clearance`, `hole-to-hole`, `board-edge`, `keepout`, `via-diameter`, `via-drill`, `annular-ring`, `track-width`), `gapMm`, `requiredMm`, `at`, and what is in the way. `connects` is the copper of the same net it would touch. A pour of another net is refilled around new copper, so it is listed under `cutsPours` and is not a violation. The needed clearance is the larger of the two nets' classes. A clearance set on a pad or its footprint holds instead, also when it is smaller, but never below the minimum of the board. A slot without plating keeps copper as far away as the board edge does.
+`pcbcraft geometry check --net GND --via 20.5,17` checks a via that is not on the board yet. `pcbcraft geometry check --net SDA --layer F.Cu --track 10,20 --track 15,20 --track 15,25` checks a track through those corners. `--diameter`, `--drill`, and `--width` default to the net class. `ok` is the answer. `violations` has one entry per rule and object: `rule` (`clearance`, `hole-clearance`, `hole-to-hole`, `board-edge`, `keepout`, `disallow`, `via-diameter`, `via-drill`, `annular-ring`, `track-width`), `gapMm`, `requiredMm`, `at`, and what is in the way. `customRule` names the [custom rule](#custom-rules) that asked for it. `connects` is the copper of the same net it would touch. A pour of another net is refilled around new copper, so it is listed under `cutsPours` and is not a violation. The needed clearance is the larger of the two nets' classes. A custom rule that fits holds instead of the classes. A clearance set on a pad or its footprint holds instead of both, also when it is smaller, but never below the minimum of the board. A slot without plating keeps copper as far away as the board edge does.
 
-`pcbcraft geometry find-free --near 20,17 --net GND` returns the nearest places where such a via passes the same check. `--size 2.4x1.2 --side back` looks for a part instead: its courtyard must clear the courtyards, pads, holes, and keepouts of that face and stay inside the board. Tracks and vias under it are not counted. `--ignore C6` leaves out a part that is being moved. `--radius` (5 mm), `--step` (0.1 mm), and `--count` (5) bound the search.
+`pcbcraft geometry find-free --near 20,17 --net GND` returns the nearest places where such a via passes the same check. `--size 2.4x1.2 --side back` looks for a part instead: a box of that size, its courtyard, must clear the courtyards, pads, holes, and keepouts of that face and stay inside the board. Tracks and vias do not make a place less free, because they can be routed again: `crosses` lists, for each place, the `source` and `net` of those on that face in the box. An empty list means that nothing has to be routed again. The box has no pads, so for a part that is on the board already ask a script for [`find_place`](scripting-api/Board.md#find_placereference-args): it takes the part with its own pads and nets, and counts tracks and vias like everything else. `--ignore C6` leaves out a part that is being moved. `--radius` (5 mm), `--step` (0.1 mm), and `--count` (5) bound the search.
 
-`customRules` is true when the project has a `.kicad_dru` file with rules. These commands do not read them, and they do not look for openings of the solder mask, such as a logo, under a new via; run `DRCValidator` for the final word.
+These commands do not look for openings of the solder mask, such as a logo, under a new via; run `DRCValidator` for the final word.
+
+### Custom rules
+
+`customRules` is true when the project has a `.kicad_dru` file with rules. pcbcraft reads it for `geometry check`, `find-free`, `board rules`, and every check and route of a [draft](scripting-api/Draft.md). As in KiCad, the last rule that fits wins, also over the net classes and the minimums of the board, and also when it asks for less.
+
+| Read | What |
+|---|---|
+| Constraints | `disallow` for tracks, vias, pads, and holes; `clearance`, `hole_clearance`, `hole_to_hole`, `edge_clearance`; `track_width`, `via_diameter`, `hole_size`, `annular_width` with `min`, `opt`, and `max` |
+| Layers | `(layer F.Cu)`, `(layer outer)`, `(layer inner)` |
+| Conditions | `NetName`, `NetClass`, `Layer`, `Type`, `Pad_Type`, `Pad_Number`, `Reference`, `Width`, and `Via_Type` of `A` and `B`, `hasNetclass`, `hasExactNetclass`, `memberOfFootprint`, `existsOnLayer`, `inDiffPair`, `isCoupledDiffPair`, `intersectsCourtyard` and its front and back forms, joined with `&&`, `\|\|`, `!`, and brackets |
+
+- A violation of such a rule has its name in `customRule`. `disallow` has no gap. A size above a `max` is a rule of its own, such as `track-width-max`, with `atMostMm` instead of `requiredMm`.
+- `forbidden` says what a rule does not allow anywhere: `what`, a `track` with its `layers` or a `via`, and the `rule`. A `find-free` for a via that is forbidden has an empty `free`.
+- `unreadRules` names each rule about this net that pcbcraft cannot follow, with its `constraint` and `why`: a constraint that it does not measure, such as `length` or `skew`, a condition that it cannot tell, such as `intersectsArea`, or a mistake in the rule. The answer does not cover those. Without `unreadRules`, there are none for this net.
+- For some mistakes, such as a length without its unit, KiCad leaves out the whole file. pcbcraft names the mistake and goes on with the other rules. It does not look for mistakes in a constraint that it does not measure.
 
 ### Checking for free space at given coordinates
 

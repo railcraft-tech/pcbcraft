@@ -201,7 +201,7 @@ fn rules_and_board(cwd: &Path, input: Option<&Path>, pro: &Path) -> Result<Optio
     if !path.is_file() {
         return Ok(None);
     }
-    let rules = load_clearance_rules(pro)?;
+    let rules = load_clearance_rules(pro, &path)?;
     let board = load_cached(&project.cache_dir(), &path, &rules)?;
     Ok(Some((rules, board)))
 }

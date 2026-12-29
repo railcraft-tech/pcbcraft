@@ -23,8 +23,8 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::geometry::{
-    BoardGeometry, ClearanceClass, ClearanceRules, FootprintName, Outline, Point, Shape, Source,
-    TrackLayout,
+    BoardGeometry, ClearanceClass, ClearanceRules, CustomRules, FootprintName, Outline, Point,
+    Shape, Source, TrackLayout, FILLED_LENGTHS,
 };
 use serde_json::Value;
 
@@ -127,6 +127,7 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
     let number =
         |key: &str, fallback: f64| rules.get(key).and_then(Value::as_f64).unwrap_or(fallback);
     let mut classes = Vec::new();
+    let mut custom = CustomRules::default();
     if let Some(list) = value
         .pointer("/net_settings/classes")
         .and_then(Value::as_array)
@@ -136,6 +137,9 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
                 continue;
             };
             let length = |key: &str| class.get(key).and_then(Value::as_f64);
+            let filled = FILLED_LENGTHS.iter().filter(|key| length(key).is_some());
+            let filled = filled.map(|key| key.to_string()).collect();
+            custom.filled.push((name.to_string(), filled));
             classes.push(pcbcraft_domain::geometry::NetClass {
                 name: name.to_string(),
                 clearance: length("clearance"),
@@ -199,6 +203,7 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
         min_copper_edge_clearance: number("min_copper_edge_clearance", min_clearance),
         classes,
         patterns,
+        custom,
     })
 }
 

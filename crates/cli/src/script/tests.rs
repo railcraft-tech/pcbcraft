@@ -1537,6 +1537,57 @@ fn a_pad_says_whether_it_can_be_left_and_what_is_in_the_way() {
 }
 
 #[test]
+fn a_custom_rule_holds_in_every_answer() {
+    let dir = board();
+    let rules = r#"(version 1)
+        (rule "front only" (layer B.Cu) (condition "A.NetName == 'SIG'")
+            (constraint disallow track))
+        (rule "no vias" (condition "A.NetName == 'SIG'") (constraint disallow via))
+        (rule "short" (condition "A.NetName == 'SIG'") (constraint length (max 5mm)))"#;
+    std::fs::write(dir.join("board.kicad_dru"), rules).unwrap();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let track = #{ net: "SIG", layer: "B.Cu", track: [[20, 23], [22, 23]], width: 0.25 };
+        let below = b.check(track);
+        emit([[below.ok, below.violations[0].rule], [false, "disallow"]]);
+        emit([below.violations[0].customRule, "front only"]);
+        emit([below.unreadRules.map(|own| own.rule), ["short"]]);
+        emit([b.check(track + #{ net: "GND" }).violations.filter(|v| v.rule == "disallow"), []]);
+        let free = b.find_free(#{ near: [20, 20], net: "SIG", diameter: 0.6, drill: 0.3 });
+        emit([[free.free, free.forbidden], [[], [#{ what: "via", rule: "no vias" }]]]);
+        let custom = b.rules("SIG").custom;
+        emit([[custom.trackLayers, custom.vias], [["F.Cu"], false]]);
+        "#,
+        6,
+    );
+}
+
+#[test]
+fn a_place_for_a_part_is_one_that_a_move_takes() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let d = board().draft();
+        d.unroute(#{ part: "R1" });
+        let found = d.find_place("R1", #{ near: [20, 17], rotation: [0, 90], count: 2 });
+        emit([found.places.len(), 2]);
+        for place in found.places {
+            let trial = d;
+            emit([trial.move("R1", #{ at: place.at, rotation: place.rotation }).ok, true]);
+        }
+        emit([d.items().filter(|own| own.kind == "move"), []]);
+        // A box says which tracks are in it.
+        let boxed = board().find_free(#{ near: [21, 20], size: [1, 0.5], ignore: ["R1", "R2"] });
+        emit([type_of(boxed.free[0].crosses), "array"]);
+        "#,
+        5,
+    );
+}
+
+#[test]
 fn the_nearest_copper_and_a_via_beside_a_point() {
     let dir = board();
     assert_pairs(

@@ -57,7 +57,15 @@ board minimums: clearance 0.1  track_width 0.15  …
 
 Each length comes from the first class of the net that sets it, in order of priority, with `Default` last. A clearance below the board minimum is raised to it. Any other length below its minimum is marked, because the DRC refuses it. Between two nets the larger clearance holds.
 
-`--format json` prints `netClasses`, `matchedBy`, `rules` (each with `mm`, `from`, and `belowMinimum` when it applies), `minimums`, and `customRules`. The last one is true when the project has rules in a `.kicad_dru` file. They can ask for more, also on one layer or in one area, and pcbcraft does not read them.
+`--format json` prints `netClasses`, `matchedBy`, `rules` (each with `mm`, `from`, and `belowMinimum` when it applies), `minimums`, and `customRules`. The last one is true when the project has rules in a `.kicad_dru` file. They win over the classes and the minimums, and then `custom` says what they mean for this net:
+
+| Key | Meaning |
+|---|---|
+| `trackLayers`, `vias` | The layers on which its tracks are allowed, and whether vias are |
+| `rules` | Each rule about its tracks and vias in the order of the file, so a later one wins: `rule`, `constraint`, `for` (`track`, `via`), the lengths `min`, `opt`, and `max`, `layers` when it is not all of them, and `when`, what is left of its condition, such as the other net. `ignored` marks a rule with `(severity ignore)` |
+| `unread` | Rules that pcbcraft cannot follow, and `why` |
+
+[Custom rules](geometry.md#custom-rules) lists what pcbcraft reads. The text has the same at its end, with the winning rule first.
 
 ## remove
 

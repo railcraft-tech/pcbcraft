@@ -1,7 +1,6 @@
 //! `pcbcraft geometry` subcommands. Parsing lives in the KiCad crate.
 
 use std::cell::OnceCell;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -553,7 +552,13 @@ pub(crate) fn rules_of(loaded: &Loaded, net: &str) -> Result<NetRules> {
     if !nets.contains(&net) {
         bail!("{}", unknown("net", net, &nets));
     }
-    Ok(rules::net_rules(loaded.classes()?, &loaded.rules, net))
+    let layers = &loaded.board.copper_layers;
+    Ok(rules::net_rules(
+        loaded.classes()?,
+        &loaded.rules,
+        layers,
+        net,
+    ))
 }
 
 /// [`rules_of`] as data.
@@ -720,8 +725,9 @@ pub(crate) struct Loaded {
     pub saved: SavedFile,
     /// The `.kicad_pro` the rules came from.
     pub project: SavedFile,
-    /// Read on first use: most commands need neither.
-    custom_rules: OnceCell<bool>,
+    /// The custom rules of the board, if it has any.
+    custom: SavedFile,
+    /// Read on first use: most commands do not need them.
     classes: OnceCell<NetClassTable>,
 }
 
@@ -733,14 +739,15 @@ impl Loaded {
         let saved = SavedFile::of(&path);
         let pro = project_file(&project, &path)?;
         let project_saved = SavedFile::of(&pro);
-        let rules = load_clearance_rules(&pro)?;
+        let custom = SavedFile::of(&path.with_extension("kicad_dru"));
+        let rules = load_clearance_rules(&pro, &path)?;
         let board = load_cached(&project.cache_dir(), &path, &rules)?;
         Ok(Self {
             board,
             rules,
             saved,
             project: project_saved,
-            custom_rules: OnceCell::new(),
+            custom,
             classes: OnceCell::new(),
         })
     }
@@ -753,12 +760,9 @@ impl Loaded {
         }
     }
 
-    /// Custom rules can ask for more than the net classes; only KiCad reads them.
+    /// Whether the board has custom rules.
     pub fn custom_rules(&self) -> bool {
-        *self.custom_rules.get_or_init(|| {
-            fs::read_to_string(self.saved.path.with_extension("kicad_dru"))
-                .is_ok_and(|text| text.contains("(rule"))
-        })
+        !self.rules.custom.is_empty()
     }
 
     pub fn classes(&self) -> Result<&NetClassTable> {
@@ -769,9 +773,10 @@ impl Loaded {
         Ok(self.classes.get_or_init(|| classes))
     }
 
-    /// Whether the board or its project was saved since it was opened.
+    /// Whether the board, its project, or its custom rules were saved since it
+    /// was opened.
     pub fn stale(&self) -> bool {
-        [&self.saved, &self.project]
+        [&self.saved, &self.project, &self.custom]
             .into_iter()
             .any(|file| SavedFile::of(&file.path).saved != file.saved)
     }
@@ -783,17 +788,7 @@ pub fn net_rules(cwd: &Path, args: &NetRulesArgs) -> Outcome {
         let loaded = Loaded::open(cwd, args.input.as_deref(), args.board.as_deref())?;
         let outcome = match args.format {
             OutputFormat::Json => Outcome::json(rules_json(&loaded, &args.net)?)?,
-            _ => {
-                let mut text = rules_of(&loaded, &args.net)?.render();
-                if loaded.custom_rules() {
-                    let file = loaded.saved.path.with_extension("kicad_dru");
-                    text.push_str(&format!(
-                        "{} has custom rules, which can ask for more on some layers or areas; only KiCad reads them\n",
-                        file.file_name().unwrap_or_default().to_string_lossy()
-                    ));
-                }
-                Outcome::text(text)
-            }
+            _ => Outcome::text(rules_of(&loaded, &args.net)?.render()),
         };
         Ok(outcome.about([loaded.project, loaded.saved]))
     })())

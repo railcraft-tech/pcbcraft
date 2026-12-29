@@ -24,7 +24,7 @@ use crate::commands::output::{Outcome, ScratchDir};
 
 use super::api::Registrar;
 use super::draft::{self, Draft};
-use super::{convert, fields, tools, Clock, Fallible, Session};
+use super::{convert, fields, place, tools, Clock, Fallible, Session};
 
 /// The board as it was when the script opened it. Copies share it.
 #[derive(Clone)]
@@ -126,6 +126,7 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
             commands::find_free(&board.0.loaded, &board.args(args, &["ignore"])?)
         })
     });
+    place::register(registrar);
     registrar.method("Board", "escape", |board: &mut Board, reference: &str| {
         board.escape(reference, None, Map::new())
     });
@@ -299,7 +300,6 @@ fn open(session: &Rc<Session>, path: Option<&str>) -> Fallible<Board> {
         // moment too, not of the first call that needs it.
         .and_then(|loaded| {
             loaded.classes()?;
-            loaded.custom_rules();
             Ok(loaded)
         })
         .map_err(|err| thrown("board", format!("{err:#}")))?;

@@ -4,13 +4,15 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use pcbcraft_domain::geometry::maze::Walls;
 use pcbcraft_domain::geometry::{
-    outline_window, BoardGeometry, ClearanceClass, ClearanceRules, Grid, Outline, PadForm, Shape,
-    Source, Window,
+    outline_window, BoardGeometry, ClearanceClass, ClearanceRules, Demands, Grid, Item, Outline,
+    PadForm, Quantity, Shape, Source, Window,
 };
 
+use super::super::custom::{beside_hole, Custom};
 use super::super::pours::bridge_ends;
 
 /// Millimetres between two points of the grid, the finest first.
@@ -25,6 +27,8 @@ const BEYOND_MM: f64 = 3.0;
 pub(super) struct Pen {
     pub width: f64,
     pub clearance: f64,
+    /// Which of [`Kit::askers`] says what gaps custom rules want.
+    pub asker: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,6 +38,8 @@ pub(super) struct Drill {
     pub clearance: f64,
     /// Whether it may be in a pad that is soldered.
     pub in_pad: bool,
+    /// As for a [`Pen`].
+    pub asker: Option<usize>,
 }
 
 /// Every size that some net is routed with.
@@ -41,9 +47,55 @@ pub(super) struct Drill {
 pub(super) struct Kit {
     pub pens: Vec<Pen>,
     pub drills: Vec<Drill>,
+    /// One net of all those that custom rules want the same gaps for.
+    pub askers: Vec<String>,
 }
 
 impl Kit {
+    /// The asker for a net, or none when no custom rule wants other gaps.
+    pub fn asker(&mut self, rules: &ClearanceRules, layers: &[String], net: &str) -> Option<usize> {
+        let demands = |net: &str| -> Vec<Arc<Demands>> {
+            let tracks = layers.iter().map(|layer| Item::track(net, layer, None));
+            let items = tracks.chain([Item::via(net)]);
+            items.map(|item| rules.demands(&item)).collect()
+        };
+        let own = demands(net);
+        if own.iter().all(|own| own.has_gaps_of(&Demands::default())) {
+            return None;
+        }
+        let known = self.askers.iter().position(|other| {
+            let other = demands(other);
+            other
+                .iter()
+                .zip(&own)
+                .all(|(other, own)| other.has_gaps_of(own))
+        });
+        Some(known.unwrap_or_else(|| {
+            self.askers.push(net.to_string());
+            self.askers.len() - 1
+        }))
+    }
+
+    /// The custom rules for a pen on a layer.
+    pub fn for_pen<'a>(
+        &self,
+        pen: &Pen,
+        layer: &str,
+        (board, rules): (&'a BoardGeometry, &'a ClearanceRules),
+    ) -> Option<Custom<'a>> {
+        let item = Item::track(&self.askers[pen.asker?], layer, Some(pen.width));
+        Some(Custom::of(board, rules, &item))
+    }
+
+    pub fn for_drill<'a>(
+        &self,
+        drill: &Drill,
+        (board, rules): (&'a BoardGeometry, &'a ClearanceRules),
+    ) -> Option<Custom<'a>> {
+        let item = Item::via(&self.askers[drill.asker?]);
+        Some(Custom::of(board, rules, &item))
+    }
+
     /// The place of a pen in the list, where it is added when it is new.
     pub fn pen(&mut self, pen: Pen) -> usize {
         let known = self.pens.iter().position(|own| *own == pen);
@@ -109,18 +161,36 @@ impl Away {
 impl Pen {
     /// How a shape is in the way on a layer. Pours are not: they are filled
     /// around a track.
-    pub fn away(&self, shape: &Shape, layer: &str, nets: &Nets, step: f64) -> Option<Away> {
+    pub fn away(
+        &self,
+        shape: &Shape,
+        (layer, custom): (&str, Option<&Custom>),
+        nets: &Nets,
+        step: f64,
+    ) -> Option<Away> {
         let half = self.width / 2.0;
+        let gap = |what, usual| {
+            let on = (shape, Some(layer));
+            custom.map_or(usual, |custom| custom.gap_beside(what, on, usual))
+        };
         let owner = Some(nets.number(shape.net.as_deref()));
         let (reach, inside, owner) = match &shape.clearance_class {
             _ if shape.source == Source::Zone => return None,
-            ClearanceClass::Edge => (shape.clearance_mm + half, shape.inset, None),
-            ClearanceClass::Hole => (shape.clearance_mm + half, false, owner),
+            ClearanceClass::Edge => {
+                let gap = gap(Quantity::EdgeClearance, shape.clearance_mm);
+                (gap + half, shape.inset, None)
+            }
+            ClearanceClass::Hole => {
+                let gap = gap(beside_hole(shape), shape.clearance_mm);
+                (gap + half, false, owner)
+            }
             ClearanceClass::Keepout(forbids) if forbids.tracks && shape.layer == layer => {
                 (half, false, None)
             }
             ClearanceClass::Copper { .. } if shape.layer == layer => {
-                (shape.gap_to(self.clearance) + half, false, owner)
+                let gap = shape.gap_to(self.clearance);
+                let gap = custom.map_or(gap, |custom| custom.clearance_beside(shape, gap));
+                (gap + half, false, owner)
             }
             _ => return None,
         };
@@ -141,9 +211,14 @@ impl Drill {
     pub fn away(
         &self,
         shape: &Shape,
-        rules: &ClearanceRules,
+        (rules, custom): (&ClearanceRules, Option<&Custom>),
         nets: &Nets,
     ) -> impl Iterator<Item = Away> {
+        let gap = |what, here, usual| {
+            custom.map_or(usual, |custom| {
+                custom.gap_beside(what, (shape, here), usual)
+            })
+        };
         let (half, hole) = (self.diameter / 2.0, self.drill / 2.0);
         let owner = Some(nets.number(shape.net.as_deref()));
         let near = |reach: f64, owner: Option<u32>| Away {
@@ -155,22 +230,30 @@ impl Drill {
         let found = match &shape.clearance_class {
             _ if shape.source == Source::Zone => [None, None],
             ClearanceClass::Edge => {
+                let gap = gap(Quantity::EdgeClearance, None, shape.clearance_mm);
                 let edge = Away {
                     inside: shape.inset,
-                    ..near(shape.clearance_mm + half, None)
+                    ..near(gap + half, None)
                 };
                 [Some(edge), None]
             }
-            ClearanceClass::Hole => [
-                Some(near(rules.min_hole_to_hole + hole, Some(NOBODY))),
-                Some(near(shape.clearance_mm + half, owner)),
-            ],
+            ClearanceClass::Hole => {
+                let apart = gap(Quantity::HoleToHole, None, rules.min_hole_to_hole);
+                let gap = gap(beside_hole(shape), None, shape.clearance_mm);
+                [
+                    Some(near(apart + hole, Some(NOBODY))),
+                    Some(near(gap + half, owner)),
+                ]
+            }
             ClearanceClass::Keepout(forbids) if forbids.vias && copper => {
                 [Some(near(half, None)), None]
             }
             ClearanceClass::Copper { .. } if copper => {
-                let clearance = shape.gap_to(self.clearance) + half;
-                let reach = clearance.max(rules.min_hole_clearance + hole);
+                let own = shape.gap_to(self.clearance);
+                let own = custom.map_or(own, |custom| custom.clearance_beside(shape, own));
+                let here = Some(shape.layer.as_str());
+                let from_hole = gap(Quantity::HoleClearance, here, rules.min_hole_clearance);
+                let reach = (own + half).max(from_hole + hole);
                 let soldered = shape.source == Source::Pad && shape.pad_form == Some(PadForm::Smd);
                 [
                     Some(near(reach, owner)),
@@ -228,8 +311,10 @@ impl Field {
         };
         let track = |pen: &Pen, layer: &str| {
             let mut walls = Walls::new(grid.len());
+            let custom = kit.for_pen(pen, layer, (board, rules));
             for shape in shapes() {
-                if let Some(away) = pen.away(shape, layer, nets, grid.step) {
+                let on = (layer, custom.as_ref());
+                if let Some(away) = pen.away(shape, on, nets, grid.step) {
                     away.close(&grid, &shape.occupied, &mut |span| {
                         walls.close(span, away.owner);
                     });
@@ -239,8 +324,9 @@ impl Field {
         };
         let via = |drill: &Drill| {
             let mut walls = Walls::new(grid.len());
+            let custom = kit.for_drill(drill, (board, rules));
             for shape in once(shapes()) {
-                for away in drill.away(shape, rules, nets) {
+                for away in drill.away(shape, (rules, custom.as_ref()), nets) {
                     away.close(&grid, &shape.occupied, &mut |span| {
                         walls.close(span, away.owner);
                     });

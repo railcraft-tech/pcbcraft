@@ -46,6 +46,7 @@ impl Traffic {
     /// Add the shapes of tracks and vias, or take them away.
     pub fn count(&mut self, scene: &Scene, draft: &Draft, shapes: &[Shape], there: bool) {
         let (grid, rules, nets) = (scene.grid(), &draft.rules, &scene.nets);
+        let (kit, asked) = (&scene.kit, (&**draft.board(), &**rules));
         let stamp = |cells: &mut [u32], owner: Option<u32>| {
             let own = mark(owner.unwrap_or_default());
             for cell in cells {
@@ -58,10 +59,11 @@ impl Traffic {
         };
         for (pen, on_layers) in scene.kit.pens.iter().zip(&mut self.tracks) {
             for (layer, cells) in scene.field.layers.iter().zip(on_layers) {
+                let custom = kit.for_pen(pen, layer, asked);
                 for shape in shapes {
                     // A cell comes more than once from one shape, always in
                     // the same way, so that it is taken away again.
-                    if let Some(away) = pen.away(shape, layer, nets, grid.step) {
+                    if let Some(away) = pen.away(shape, (layer, custom.as_ref()), nets, grid.step) {
                         away.close(grid, &shape.occupied, &mut |span| {
                             stamp(&mut cells[span], away.owner);
                         });
@@ -70,8 +72,9 @@ impl Traffic {
             }
         }
         for (drill, cells) in scene.kit.drills.iter().zip(&mut self.vias) {
+            let custom = kit.for_drill(drill, asked);
             for shape in once(shapes.iter()) {
-                for away in drill.away(shape, rules, nets) {
+                for away in drill.away(shape, (rules, custom.as_ref()), nets) {
                     away.close(grid, &shape.occupied, &mut |span| {
                         stamp(&mut cells[span], away.owner);
                     });

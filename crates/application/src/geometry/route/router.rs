@@ -82,6 +82,8 @@ struct Seen<'a> {
     beside: &'a [bool],
     net: u32,
     tools: &'a Tools,
+    /// From [`Tools::only`] for each layer for tracks.
+    only: Vec<Option<&'a Vec<usize>>>,
     via: u32,
     mode: Mode,
 }
@@ -91,16 +93,21 @@ impl Seen<'_> {
         !self.shut.is_empty() && self.shut.contains(&place)
     }
 
+    /// The pens for a layer by their places among those of the net, the usual
+    /// one first.
+    fn ranks(&self, layer: usize) -> impl Iterator<Item = usize> + '_ {
+        let only = self.only[layer];
+        let count = only.map_or(self.tools.pens.len(), Vec::len);
+        (0..count).map(move |nth| only.map_or(nth, |only| only[nth]))
+    }
+
     /// The widest pen that fits, by its place among those of the net, and
     /// whether something that can be moved is in its way.
     fn pen(&self, layer: usize, cell: usize) -> Option<(usize, bool)> {
-        let pens = if self.beside[cell] {
-            self.tools.pens.len()
-        } else {
-            1
-        };
+        let pens = if self.beside[cell] { usize::MAX } else { 1 };
         let mut busy = None;
-        for (rank, &pen) in self.tools.pens[..pens].iter().enumerate() {
+        for rank in self.ranks(layer).take(pens) {
+            let pen = self.tools.pens[rank];
             if !self.scene.field.tracks[pen][layer].is_open(cell, self.net) {
                 continue;
             }
@@ -122,7 +129,8 @@ impl Ground for Seen<'_> {
             return None;
         }
         let Some((rank, busy)) = self.pen(layer, cell) else {
-            let narrowest = &self.scene.field.tracks[*self.tools.pens.last()?][layer];
+            let narrowest = self.tools.pens[self.ranks(layer).last()?];
+            let narrowest = &self.scene.field.tracks[narrowest][layer];
             let through = self.mode == Mode::Through && !narrowest.is_solid(cell);
             return through.then_some(CELL * THROUGH);
         };
@@ -241,6 +249,7 @@ impl Router {
             beside: &self.beside,
             net: scene.nets.number(Some(net)),
             tools: &scene.tools[net],
+            only: scene.only(net),
             via: scene.price(VIA_MM),
             mode,
         }
@@ -333,6 +342,7 @@ impl Router {
             beside: &self.beside,
             net: seen.net,
             tools: &scene.tools[net],
+            only: scene.only(net),
             via: seen.via,
             mode,
         };
@@ -502,7 +512,8 @@ impl Router {
         let seen = self.seen(net, mode);
         let last = seen.tools.pens.len() - 1;
         way.legs(seen.scene.grid(), |layer, cell| {
-            seen.pen(layer, cell).map_or(last, |pen| pen.0)
+            let narrowest = || seen.ranks(layer).last().unwrap_or(last);
+            seen.pen(layer, cell).map_or_else(narrowest, |pen| pen.0)
         })
     }
 }

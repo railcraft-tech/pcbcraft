@@ -147,10 +147,10 @@ Nets open, and in brackets connections missing:
 | C | 60 s | 30 (36) | 1 (3), done after 34 to 44 s |
 | B | 60 s | 17 (25) | 11 (14), before the repairs [below](#what-kicads-drc-said-about-the-routed-boards) 15 (18) |
 | B | 190 to 230 s, a busy computer | 11 (18) | 8 (9), another run 6 (8) |
-| D | 60 s | 36 (50) | 42 (51) |
-| D | 190 s, a busy computer | 30 (41) | 30 (32) |
+| D | 60 s | 33 (48), another run 36 (50) | 30 (36), before the repairs 42 (51) |
+| D | 180 to 190 s | 30 (41) | 26 (30), before the repairs 30 (32) |
 
-On D a minute is not enough for the plan to pay off: the better result is chosen by missing connections, and the number of open nets can be higher then.
+How much of the last step is from the repairs is not certain: a run that the clock ends differs from the next one, and each was measured once. It is likely, because a via that is not really connected, or that leads nowhere, is in the way of others. The better result is chosen by missing connections.
 
 In the run on B 41 connections were missing after each net had its turn, 16 after the plan, and 9 at the end. On D it was 66, 47, and 32.
 

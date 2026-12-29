@@ -14,7 +14,8 @@ use super::super::draft::Draft;
 use super::super::pours::tests::pour;
 use super::copper::{Copper, Piece, Use};
 use super::field::grids;
-use super::{Cuts, RouteEnd, RouteOptions};
+use super::router::Router;
+use super::{Cuts, RouteEnd, RouteOptions, Wanted};
 
 pub(super) const NO_HURRY: &(dyn Fn() -> f64 + Sync) = &|| 1.0;
 
@@ -1150,4 +1151,71 @@ fn when_the_time_is_over_only_one_way_is_explained() {
     };
     assert_eq!(explained(NO_HURRY), 5);
     assert_eq!(explained(&|| 0.0), 1);
+}
+
+/// What a run on a board starts with, for the net SDA.
+fn router(table: Table, options: &RouteOptions) -> Router {
+    let draft = table.draft();
+    let wanted = Wanted {
+        net: "SDA".into(),
+        whole: Vec::new(),
+        from: None,
+        to: None,
+    };
+    let job = draft.job(vec![wanted], options).unwrap();
+    let grid = grids(draft.board(), &job.kit.pens).remove(0);
+    Router::new(draft.copper(&job, grid))
+}
+
+#[test]
+fn an_old_track_is_led_to_the_middle_of_a_via_beside_its_end() {
+    let table = Table::new(&["F.Cu", "B.Cu"])
+        .pad("R1", "SDA", -5.0, 0.0)
+        .pad("R2", "SDA", 5.0, 0.0)
+        .track("SDA", "F.Cu", (-5.0, 0.0), (0.02, 0.03));
+    let mut router = router(table, &RouteOptions::default());
+    let laid = |router: &Router| -> Vec<Vec<Point>> {
+        let items = router.copper.draft.items();
+        let lines = items.iter().filter_map(|item| match &item.change {
+            Change::Track { points, .. } => Some(points.clone()),
+            _ => None,
+        });
+        lines.collect()
+    };
+    let (end, via) = (at(0.02, 0.03), at(0.0, -0.05));
+    router.join_end("SDA", 0, end, via);
+    assert_eq!(laid(&router), [[end, via]]);
+    // Not from where no track ends, and not when it ends in the middle.
+    router.join_end("SDA", 0, at(-1.0, 0.0), via);
+    router.join_end("SDA", 0, end, end);
+    router.join_end("SDA", 1, end, via);
+    assert_eq!(laid(&router).len(), 1);
+}
+
+#[test]
+fn a_pour_is_cut_by_a_line_that_only_ends_in_it() {
+    let mut table = Table::new(&["F.Cu", "B.Cu"])
+        .pad("R1", "SDA", -5.0, 0.0)
+        .pad("R2", "SDA", 7.0, 0.0)
+        .pad("R3", "VCC", 2.0, 3.0)
+        .pour("VCC", "F.Cu");
+    table.0.pours[0].outline = rectangle(at(2.0, 0.0), 6.0, 9.0);
+    let never = RouteOptions {
+        cuts: Cuts::Never(Vec::new()),
+        ..RouteOptions::default()
+    };
+    let router = router(table, &never);
+    // The pour begins at -1, and the grid has a point there.
+    let cut = |x: f64| {
+        let line = [at(-5.0, 0.0), at(x, 0.0)];
+        router.copper.forbidden_cut("SDA", "F.Cu", &line)
+    };
+    let step = router.copper.scene.grid().step;
+    let first = (0..200)
+        .map(|index| -1.5 + 0.01 * f64::from(index))
+        .find(|x| cut(*x).is_some());
+    let first = first.expect("a line into the pour cuts it");
+    // As soon as its end is in, and not one point of the grid later.
+    assert!(first < -1.0 + step, "{first}");
+    assert_eq!(cut(first).unwrap().rule, "pour");
 }

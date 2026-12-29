@@ -151,9 +151,9 @@ fn save(desk: &Desk, plan: &Plan, made: &UpdatedBoard, answer: &mut Value) -> Re
     let is_explained = |own: &Value| {
         let items = own["items"].as_array().into_iter().flatten();
         let mut items = items.filter_map(|item| item["what"].as_str());
-        let mut parts = without_pad.iter().filter(|part| part.is_new);
+        let new = || without_pad.iter().filter(|part| part.is_new);
         own["rule"] == PIN_OR_NET
-            && items.any(|what| parts.any(|part| is_named(what, &part.reference)))
+            && items.any(|what| new().any(|part| is_named(what, &part.reference)))
     };
     let mut wrong = new.filter(|own| SETTLED.iter().any(|rule| own["rule"] == *rule));
     if wrong.any(|own| !is_explained(own)) {

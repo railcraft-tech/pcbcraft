@@ -261,6 +261,8 @@ A frame with a title and no parts in it counts as a drawing with a text. Rule ar
 
 Take away what no part is connected to: lines, labels, and supply symbols that are left over from parts that are gone, and pins of sheet boxes without a label on their sheet. `d.sweep()` does it on all sheets. [`problems`](Schematic.md#problems) lists them before as `orphan`, and `gone` in the answer after, with `what`, `at`, and `sheet`. On a sheet that somebody still works on, a label without a part can be there on purpose.
 
+When one end of a net goes, the other can stay alone at the box of a sheet that still uses it. KiCad calls that an error (`label_dangling`), so `apply` takes the change back. Take the pin of that box away as well: `d.delete("MCU.SENSE")`.
+
 ```rhai
 // needs: schematic
 let d = schematic().draft();

@@ -75,17 +75,23 @@ impl Router {
         let grid = *self.copper.scene.grid();
         let first = way.steps[0].1;
         let last = way.steps[way.steps.len() - 1].1;
+        let layers = [way.steps[0].0, way.steps[way.steps.len() - 1].0];
         let mut vias = Vec::new();
         for cell in way.vias() {
             let mut via = self.via(net, grid.point(cell));
             let mut at = grid.point(cell);
-            for (step, anchor) in [(first, start), (last, end)] {
+            let ends = [(first, start), (last, end)].into_iter().zip(layers);
+            let ends = ends.filter(|((step, _), _)| *step == cell);
+            for ((_, anchor), _) in ends.clone() {
                 let anchored = self.via(net, anchor);
-                if step == cell && self.copper.broken_by(&anchored).is_empty() {
+                if self.copper.broken_by(&anchored).is_empty() {
                     (via, at) = (anchored, anchor);
                 }
             }
             self.add(via)?;
+            for ((_, anchor), layer) in ends {
+                self.join_end(net, layer, anchor, at);
+            }
             vias.push((grid.point(cell), at));
         }
         let moved = |at: Point| {
@@ -100,6 +106,38 @@ impl Router {
             self.add(track)?;
         }
         Ok(())
+    }
+
+    /// Leads a track that ends beside the middle of a via there, when something
+    /// near keeps the via away from the end.
+    pub(super) fn join_end(&mut self, net: &str, layer: usize, end: Point, middle: Point) {
+        let scene = &self.copper.scene;
+        let Some((_, name)) = scene.layers().nth(layer) else {
+            return;
+        };
+        let is_end = |shape: &Shape| {
+            let (from, to) = axis(shape);
+            shape.source == Source::Track
+                && shape.layer == name
+                && shape.net.as_deref() == Some(net)
+                && [from, to].iter().any(|own| distance(*own, end) < 1e-6)
+        };
+        if distance(end, middle) < 1e-6 || !self.copper.board().shapes.iter().any(is_end) {
+            return;
+        }
+        let pens = scene.tools[net].pens.iter();
+        let tracks = pens.map(|pen| Change::Track {
+            net: net.into(),
+            layer: name.to_string(),
+            width: scene.kit.pens[*pen].width,
+            points: vec![end, middle],
+        });
+        let track = tracks
+            .into_iter()
+            .find(|track| self.copper.broken_by(track).is_empty());
+        if let Some(track) = track {
+            self.copper.draft.put(track);
+        }
     }
 
     /// The line that a leg becomes. Its ends moved a little, so the pieces

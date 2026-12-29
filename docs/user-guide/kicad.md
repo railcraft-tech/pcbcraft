@@ -101,7 +101,7 @@ There is no undo for a file, so the board from before stays in `.pcbcraft/kicad/
 A lock file `~radio.kicad_pcb.lck` beside the board means that KiCad has it open. The change is then refused as long as no API answers, because the next save in KiCad would write over it. Close the board there, or turn the API on. After a crash the lock file stays: open the board in KiCad again, or delete the file.
 
 - The file needs the format of the installed `kicad-cli`. An older one is refused. Save the board once in KiCad, or run `kicad-cli pcb upgrade radio.kicad_pcb`.
-- Teardrops stay as they are. KiCad makes them anew when you edit the board there.
+- Teardrops come from the filled copy too, because KiCad makes them anew when it fills the zones. When the board has them turned on, new tracks and vias get theirs.
 - New copper zones of a draft ([`d.zone`](scripting-api/Draft.md#zoneargs)) are added here, and filled with the others.
 - What [KiCad's API cannot move](#moving-parts) can be moved here, except for a part with a dimension or a table, and a turn of a part with a text box, a picture, or a barcode.
 

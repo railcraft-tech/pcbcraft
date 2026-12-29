@@ -140,7 +140,8 @@ impl Copper {
     pub fn cuts(&self, net: &str, layer: usize, line: &[Point]) -> (usize, Option<Point>) {
         let scene = &self.scene;
         let owner = scene.nets.number(Some(net));
-        let places = scene.places(line);
+        // The end counts too: a via there can be the only thing in the pour.
+        let places = scene.places(line).chain(line.last().copied());
         let mut cut = places.filter(|at| {
             let cell = scene.grid().cell(*at);
             cell.is_some_and(|cell| scene.poured.is_cut(layer, cell, owner))

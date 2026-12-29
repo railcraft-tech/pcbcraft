@@ -470,7 +470,10 @@ impl Draft {
             let movable = |other: Option<usize>| {
                 other.is_some_and(|index| router.copper.piece_of(index).is_some())
             };
-            answer["movable"] = json!(measures.iter().all(|measure| movable(measure.other)));
+            // Without anything in the way nothing is there to be moved.
+            let movable =
+                !measures.is_empty() && measures.iter().all(|measure| movable(measure.other));
+            answer["movable"] = json!(movable);
             let owners = self.owners(None);
             let violations = violations_json(self.board(), measures, owners);
             answer["violations"] = json!(violations);

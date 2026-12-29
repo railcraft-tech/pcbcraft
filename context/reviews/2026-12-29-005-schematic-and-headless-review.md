@@ -53,3 +53,19 @@ Repaired in f51e939.
 | 14 | major | A `_ThermalVias` footprint could count 0 vias, because the pour reaches its back pad with spokes (suspected) | Right, the vias in such a pad count |
 | 15 | major | `along` with a cut on an arc could put the port at the wrong end (suspected) | Right, the port is at the cut |
 
+## Part 3: routing, and the repairs of part 1
+
+No route broke a rule of KiCad that pcbcraft called good, and no file was damaged. `d.zone`, `d.keepout`, and `spacing` did what the guide says, and 14 cases of narrow connections were judged as KiCad does it. Repaired in the commit that adds this part.
+
+| # | Severity | Finding | Repair |
+|---|---|---|---|
+| 1 | minor | With `avoid_pours` a connection that was not made did not name the pour, and said that something can be moved | The end of a line in a pour counts as a cut, so the pour is named. Without a finding nothing is `movable` |
+| 2 | minor | A new via beside the end of an old track was not joined in its middle: four warnings `track_not_centered_on_via` | A short piece leads from the old end to the middle. No warning is left in this case |
+| 3 | minor | The guide said that teardrops stay as they are | They come from the filled copy, and the guide says so |
+| 4 | minor | A finding with two things in it was excused only by the first (read) | Each of them is looked at |
+
+## Not looked at
+
+- The higher price of a pour on an inner layer where tracks may go: the board of the report has none.
+- A board or a schematic that is open in KiCad. The tests `open_board` and `open_schematic` need a KiCad with a window.
+- `RoutingAngles`, body to edge, gaps of one net, and `VoltageRating` with boards made for them, beyond the unit tests.

@@ -92,7 +92,7 @@ let ask = #{ provider: "elmer", ohms: 90, pair: true };
 
 ## export_bom
 
-Returns an `Artifact` (CSV): the JLCPCB bill of materials. See [exporting.md](../exporting.md).
+Returns an `Artifact` (CSV): the JLCPCB bill of materials. `use_fallback: ["SW1", "SW2=C318884"]` orders spare parts. See [exporting.md](../exporting.md).
 
 ## export_pos
 
@@ -100,7 +100,7 @@ Returns an `Artifact` (CSV): the raw KiCad position file. See [exporting.md](../
 
 ## export_cpl
 
-Returns an `Artifact` (CSV): the five JLCPCB columns. The correction report goes to the log. With `dry_run: true` it returns `()`. `input` and `bom` take artifacts from `export_pos` and `export_bom`. See [exporting.md](../exporting.md).
+Returns an `Artifact` (CSV): the five JLCPCB columns. The correction report goes to the log. With `dry_run: true` it returns `()`. `input` and `bom` take artifacts from `export_pos` and `export_bom`. `use_fallback` is the list that `export_bom` got. See [exporting.md](../exporting.md).
 
 ## export_gerbers
 

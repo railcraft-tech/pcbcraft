@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use pcbcraft_domain::easyeda::{self, EasyedaError};
+use pcbcraft_domain::parts::lcsc_number;
 
 use crate::ports::{CadDocument, EasyedaCad, FootprintStore};
 
@@ -89,7 +90,7 @@ fn one_part(
     source: &impl EasyedaCad,
     store: &impl FootprintStore,
 ) -> PartOutcome {
-    let Some(lcsc) = normalize_lcsc(raw) else {
+    let Some(lcsc) = lcsc_number(raw) else {
         return failed(raw.trim(), "LCSC number must look like C12345");
     };
     let document = match source.component(&lcsc) {
@@ -167,20 +168,6 @@ fn failed(lcsc: &str, note: &str) -> PartOutcome {
 
 fn failure_text(err: &EasyedaError) -> String {
     err.to_string()
-}
-
-pub fn normalize_lcsc(raw: &str) -> Option<String> {
-    let text = raw.trim();
-    let mut chars = text.chars();
-    let first = chars.next()?;
-    if !first.eq_ignore_ascii_case(&'c') {
-        return None;
-    }
-    let digits: String = chars.collect();
-    if digits.is_empty() || !digits.chars().all(|ch| ch.is_ascii_digit()) {
-        return None;
-    }
-    Some(format!("C{digits}"))
 }
 
 #[cfg(test)]

@@ -703,6 +703,15 @@ pub(crate) mod tests {
         fn summary(&mut self, _: &crate::ports::RunSummary) {}
     }
 
+    fn used_part(number: &str) -> crate::ports::UsedPart {
+        crate::ports::UsedPart {
+            reference: "R1".into(),
+            supplier: Supplier::Lcsc,
+            part_id: number.into(),
+            fallback: String::new(),
+        }
+    }
+
     struct Listing {
         log: Rc<RefCell<Vec<String>>>,
     }
@@ -710,16 +719,7 @@ pub(crate) mod tests {
     impl UsedParts for Listing {
         fn list(&self, _: &Path) -> Result<Vec<crate::ports::UsedPart>> {
             self.log.borrow_mut().push("list".into());
-            Ok(vec![
-                crate::ports::UsedPart {
-                    supplier: Supplier::Lcsc,
-                    part_id: "C2".into(),
-                },
-                crate::ports::UsedPart {
-                    supplier: Supplier::Lcsc,
-                    part_id: "C1".into(),
-                },
-            ])
+            Ok(vec![used_part("C2"), used_part("C1")])
         }
     }
 
@@ -792,10 +792,7 @@ pub(crate) mod tests {
     struct OnePart;
     impl UsedParts for OnePart {
         fn list(&self, _: &Path) -> Result<Vec<crate::ports::UsedPart>> {
-            Ok(vec![crate::ports::UsedPart {
-                supplier: Supplier::Lcsc,
-                part_id: "C21".into(),
-            }])
+            Ok(vec![used_part("C21")])
         }
     }
 

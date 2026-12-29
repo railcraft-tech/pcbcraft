@@ -10,6 +10,7 @@ use pcbcraft_domain::geometry::{
     board_window, parse_millimetres, render_frame, square_around, symbol_face, Face,
     KICAD_WHOLE_BOARD_MARGIN,
 };
+use pcbcraft_domain::parts::FallbackChoice;
 use pcbcraft_kicad::board_setup::{loose_rules, LooseRules};
 use pcbcraft_kicad::dxf::parse_outline;
 use pcbcraft_kicad::excellon;
@@ -20,10 +21,10 @@ use pcbcraft_kicad::saved::SavedFile;
 use pcbcraft_kicad::KiCad;
 use pcbcraft_render::{png_size, PdfRenderer};
 
-use super::args::{CplArgs, DrawingArgs, FileArgs, TwoDArgs};
+use super::args::{BomArgs, CplArgs, DrawingArgs, FileArgs, TwoDArgs};
 use super::output::{place, MediaType, Outcome, ScratchDir, Target};
 
-pub fn bom(cwd: &Path, args: &FileArgs) -> Outcome {
+pub fn bom(cwd: &Path, args: &BomArgs) -> Outcome {
     Outcome::from_result(bom_result(cwd, args))
 }
 
@@ -47,20 +48,21 @@ pub fn two_d(cwd: &Path, args: &TwoDArgs) -> Outcome {
     Outcome::from_result(two_d_result(cwd, args))
 }
 
-fn bom_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
+fn bom_result(cwd: &Path, args: &BomArgs) -> Result<Outcome> {
     let project = resolve_in(
         cwd,
         args.input.as_deref(),
         args.schematic.as_deref(),
         args.board.as_deref(),
     )?;
+    let choices = FallbackChoice::parse_all(&args.use_fallback)?;
     let schematic = project.schematic.as_ref().context("no schematic")?;
     require_file(schematic, "schematic")?;
     let saved = SavedFile::of(schematic);
     let dir = ScratchDir::new("bom");
     let temp = dir.join("bom.csv");
     KiCad::from_env().export_bom(schematic, &temp)?;
-    let bom = jlcpcb_bom(&fs::read_to_string(&temp)?)?;
+    let bom = jlcpcb_bom(&fs::read_to_string(&temp)?, &choices)?;
     let note = if bom.without_number.is_empty() {
         String::new()
     } else {
@@ -108,7 +110,11 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
     let input_is_csv = input
         .as_ref()
         .is_some_and(|path| path.extension().and_then(|ext| ext.to_str()) == Some("csv"));
+    let choices = FallbackChoice::parse_all(&args.use_fallback)?;
     let (pos_text, bom_text, stem, files) = if input_is_csv {
+        if !choices.is_empty() {
+            bail!("--use-fallback needs the project, whose symbols name the spare parts. With a position file, the file of --bom says what is ordered");
+        }
         let path = input.as_ref().unwrap();
         let bom = args
             .bom
@@ -144,7 +150,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
         let bom_raw = fs::read_to_string(&bom_path)?;
         (
             fs::read_to_string(&pos_path)?,
-            Some(jlcpcb_bom(&bom_raw)?.csv),
+            Some(jlcpcb_bom(&bom_raw, &choices)?.csv),
             project.stem(),
             files,
         )

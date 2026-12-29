@@ -26,6 +26,17 @@ pcbcraft export cpl board.kicad_pro --local corrections.yaml
 
 Defaults: `board-bom.csv`, `board-pos.csv`, `board-cpl.csv`.
 
+### Order a spare part
+
+When a part is gone, `--use-fallback` orders the spare part that its symbol names in the field [`LCSC-Fallback`](parts.md#spare-parts):
+
+```text
+pcbcraft export bom board.kicad_pro --use-fallback SW1,SW2
+pcbcraft export cpl board.kicad_pro --use-fallback SW1,SW2
+```
+
+`SW1` takes the first number of the field, and `SW1=C318884` a certain one. Parts that shared a row of the bill get rows of their own when only some of them change. A part without the field, or a number that is not in it, is an error. Give both commands the same list: the turn of a part belongs to its number, so a CPL made without the option can turn the spare part the wrong way.
+
 ### corrections.yaml
 
 `x` and `y` are millimetres in the position-file axes: X to the right, Y up. They shift the part center and stay in those axes when the part turns. `rotation` is whole degrees, added after the bottom side is mirrored. Positive is counter-clockwise. An omitted field is zero.

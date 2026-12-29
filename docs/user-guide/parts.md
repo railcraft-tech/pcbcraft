@@ -55,9 +55,26 @@ pcbcraft parts search --supplier jlcpcb --query resistor -p package=0805 -p Resi
 
 ## Parts of the project
 
-`pcbcraft components sync board.kicad_pro` reads the part numbers on the schematic and writes their catalog cards, with the electrical parameters, to `.pcbcraft/components.sqlite3`. The catalog and electrical [tests](tests.md) read them there, without the network. Run it again when a part number changed. A card that is already there is kept, so after a changed part only the new number is fetched. `--refresh` fetches every number again. A number that could not be fetched is named, and the others are stored.
+`pcbcraft components sync board.kicad_pro` reads the part numbers on the schematic, [spare parts](#spare-parts) included, and writes their catalog cards, with the electrical parameters, to `.pcbcraft/components.sqlite3`. The catalog and electrical [tests](tests.md) read them there, without the network. Run it again when a part number changed. A card that is already there is kept, so after a changed part only the new number is fetched. `--refresh` fetches every number again. A number that could not be fetched is named, and the others are stored.
 
 `pcbcraft components show C12345` prints one stored card as JSON. The MCP tools are `components_sync` and `components_show`.
+
+## Spare parts
+
+A part can be gone on the day of the order. Name what may be ordered in its place in one more field of the symbol, while you choose the part and have its datasheet open:
+
+| Field | Value |
+|---|---|
+| `LCSC` | The part that is ordered |
+| `LCSC-Fallback` | LCSC numbers separated by commas, the best one first: `C2837531, C318884` |
+
+This is how pcbcraft writes spare parts, and these commands read the field:
+
+- The test [`PartAvailability`](tests/PartAvailability.md) looks for the spare parts when there is too little of the first one, and names the one that has enough.
+- [`export bom` and `export cpl`](exporting.md#order-a-spare-part) order a spare part with `--use-fallback SW1`. Nothing is replaced without being asked.
+- `components sync` fetches the cards of the spare parts too, and [`CatalogValue`](tests/CatalogValue.md) holds them against the value of the schematic.
+
+A spare part has to fit the same pads with the same pins, and to be at least as good in what the circuit needs. A text that is not an LCSC number, a number that is there twice, and the number of the part itself are mistakes.
 
 ## Download a footprint
 

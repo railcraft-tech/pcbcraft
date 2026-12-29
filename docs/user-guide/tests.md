@@ -100,7 +100,7 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 - [`Attributes`](tests/Attributes.md) — mounting holes and fiducials stay out of the BOM, the position file, and the catalogs.
 - [`Enumeration`](tests/Enumeration.md) — every placed symbol has a numbered reference. `R?`, `#PWR?`, and a prefix with no digit fail.
 - [`NetNames`](tests/NetNames.md) — every schematic net is a subtest. KiCad's automatic `Net-(…)` fails. An `unconnected-(…)` pin is left out.
-- [`PartAvailability`](tests/PartAvailability.md) — stock below `defaultMinimum` fails. `part` maps a catalog number to its own minimum.
+- [`PartAvailability`](tests/PartAvailability.md) — stock below `defaultMinimum` fails. `part` maps a catalog number to its own minimum, and `ownStock` names what you have at JLCPCB. A spare part that has enough makes it a warning.
 - [`CatalogValue`](tests/CatalogValue.md) — schematic R, C, and L values against the LCSC card, inside the catalog tolerance.
 - [`ResistorPower`](tests/ResistorPower.md) — a resistor between two declared rails against its power rating. `powerHeadroom` defaults to 2.
 - [`VoltageRating`](tests/VoltageRating.md) — a capacitor, resistor, or inductor between two rails against its voltage rating. `voltageHeadroom` defaults to 2.

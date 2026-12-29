@@ -11,8 +11,8 @@ use pcbcraft_domain::electrical::{
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net::{Component, NetGraph};
 use pcbcraft_domain::parts::{
-    attribute_quantity, parse_quantity, schematic_ohms, tolerance_window, Dimension, PartRecord,
-    Supplier,
+    attribute_quantity, fallback_numbers, parse_quantity, schematic_ohms, tolerance_window,
+    Dimension, PartRecord, Supplier,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -96,6 +96,9 @@ struct Facts {
     power: Option<f64>,
     voltage: Option<f64>,
     issue: Option<String>,
+    /// What the catalog says about the spare parts, by number, or the mistake
+    /// in their field.
+    spares: Result<Vec<(String, Facts)>, String>,
 }
 
 struct Board {
@@ -126,54 +129,53 @@ fn catalog(
             "no resistors, capacitors, or inductors on the schematic",
         )]);
     }
-    let mut lines = Vec::new();
-    for part in parts {
-        if let Some(issue) = &part.issue {
-            lines.push(failed(&part.reference, issue));
-            continue;
-        }
-        let Some(schematic) = part.schematic else {
-            lines.push(failed(
-                &part.reference,
-                &format!("{} value cannot be read", part.reference),
-            ));
-            continue;
-        };
-        let Some(nominal) = part.nominal else {
-            lines.push(failed(
-                &part.reference,
-                &format!(
-                    "{} has no catalog {}",
-                    part.reference,
-                    part.kind.value_key()
-                ),
-            ));
-            continue;
-        };
-        let Some(tolerance) = part.tolerance else {
-            lines.push(failed(
-                &part.reference,
-                &format!("{} has no tolerance", part.reference),
-            ));
-            continue;
-        };
-        let dimension = part.kind.dimension();
-        if value_within(schematic, nominal, tolerance) {
-            lines.push(Line::passed(&part.reference, Vec::new()));
-        } else {
-            let (low, high) = band(nominal, tolerance);
-            lines.push(failed(
-                &part.reference,
-                &format!(
-                    "schematic {} is outside {}-{}",
-                    format_si(schematic, dimension),
-                    format_si(low, dimension),
-                    format_si(high, dimension)
-                ),
-            ));
-        }
+    Ok(parts.into_iter().map(catalog_line).collect())
+}
+
+/// The value has to fit the card of the part and those of its spare parts: one
+/// with another value would be ordered without anybody noticing.
+fn catalog_line(part: &Facts) -> Line {
+    let mut problems: Vec<String> = value_problem(part).into_iter().collect();
+    match &part.spares {
+        Err(mistake) => problems.push(mistake.clone()),
+        Ok(spares) => problems.extend(spares.iter().filter_map(|(name, spare)| {
+            value_problem(spare).map(|problem| format!("spare part {name}: {problem}"))
+        })),
     }
-    Ok(lines)
+    match problems.is_empty() {
+        true => Line::passed(&part.reference, Vec::new()),
+        false => failed(&part.reference, &problems.join("; ")),
+    }
+}
+
+fn value_problem(part: &Facts) -> Option<String> {
+    if let Some(issue) = &part.issue {
+        return Some(issue.clone());
+    }
+    let reference = &part.reference;
+    let Some(schematic) = part.schematic else {
+        return Some(format!("{reference} value cannot be read"));
+    };
+    let Some(nominal) = part.nominal else {
+        return Some(format!(
+            "{reference} has no catalog {}",
+            part.kind.value_key()
+        ));
+    };
+    let Some(tolerance) = part.tolerance else {
+        return Some(format!("{reference} has no tolerance"));
+    };
+    if value_within(schematic, nominal, tolerance) {
+        return None;
+    }
+    let dimension = part.kind.dimension();
+    let (low, high) = band(nominal, tolerance);
+    Some(format!(
+        "schematic {} is outside {}-{}",
+        format_si(schematic, dimension),
+        format_si(low, dimension),
+        format_si(high, dimension)
+    ))
 }
 
 fn power(
@@ -622,6 +624,7 @@ fn facts_for(
         power: None,
         voltage: None,
         issue: None,
+        spares: Ok(Vec::new()),
     };
     let Some(lcsc) = component.lcsc.as_deref().filter(|value| !value.is_empty()) else {
         fact.issue = Some(format!("{} has no LCSC part number", component.reference));
@@ -635,6 +638,21 @@ fn facts_for(
         return Ok(fact);
     };
     fill_card(&mut fact, &card);
+    let field = component.lcsc_fallback.as_deref().unwrap_or("");
+    fact.spares = match fallback_numbers(&component.reference, lcsc, field) {
+        Err(mistake) => Err(mistake.to_string()),
+        Ok(numbers) => {
+            let spares = numbers.into_iter().map(|number| {
+                let spare = Component {
+                    lcsc: Some(number.clone()),
+                    lcsc_fallback: None,
+                    ..component.clone()
+                };
+                Ok((number, facts_for(&spare, kind, graph, cards, project)?))
+            });
+            Ok(spares.collect::<Result<_>>()?)
+        }
+    };
     Ok(fact)
 }
 
@@ -1184,6 +1202,7 @@ mod tests {
             footprint: String::new(),
             description: String::new(),
             lcsc: Some(lcsc.into()),
+            lcsc_fallback: None,
             pcbway: None,
             dnp: false,
             in_bom: true,
@@ -1273,6 +1292,37 @@ mod tests {
         .unwrap();
         assert_eq!(lines[0].status, crate::ports::TestStatus::Failed);
         assert!(lines[0].texts()[0].contains("4.7kohm"));
+    }
+
+    #[test]
+    fn a_spare_part_with_another_value_fails() {
+        let cards = [
+            card("C10", "10k", "1%", "0.1W", "50V"),
+            card("C11", "10k", "5%", "0.1W", "50V"),
+            card("C12", "100k", "1%", "0.1W", "50V"),
+        ];
+        let line = |fallback: &str| {
+            let mut graph = between("R1", "VCC", "GND", "1", "2");
+            graph.components[0].value = "10k".into();
+            graph.components[0].lcsc_fallback = Some(fallback.into());
+            let spec = json!({"project": "board.kicad_pro"});
+            let cards = FixedCards(cards.to_vec());
+            let lines = run("CatalogValue", "values", &spec, &FixedGraph(graph), &cards);
+            lines.unwrap().remove(0)
+        };
+        assert_eq!(line("C11").status, crate::ports::TestStatus::Passed);
+        for (fallback, expected) in [
+            ("C11, C12", "spare part C12: schematic 10kohm is outside"),
+            (
+                "C13",
+                "spare part C13: R1 (C13) is not in the component database",
+            ),
+            ("C10", "which is the part itself"),
+        ] {
+            let line = line(fallback);
+            assert_eq!(line.status, crate::ports::TestStatus::Failed);
+            assert!(line.texts()[0].contains(expected), "{:?}", line.texts());
+        }
     }
 
     #[test]

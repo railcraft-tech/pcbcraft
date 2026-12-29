@@ -9,7 +9,6 @@ pub use datasheet::{
     FileKind, PdfToMarkdown, ProductCard, RemoteFile,
 };
 pub use download::{
-    download_models, kicad_alias, normalize_lcsc, DownloadJob, DownloadReport, PartKind,
-    PartOutcome,
+    download_models, kicad_alias, DownloadJob, DownloadReport, PartKind, PartOutcome,
 };
 pub use sync::{sync_components, usages_from_graph, SyncStats};

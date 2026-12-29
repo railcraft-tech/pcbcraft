@@ -4,13 +4,14 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result};
 
-use super::db::{footprint_item, is_lcsc_part, Database, Hit};
+use super::db::{footprint_item, Database, Hit};
 use super::local::LocalDb;
 use super::placement::{
     angular_separation, format_mm, format_number, jlc_rotation, position_delta, DEG_EPSILON,
     MM_EPSILON,
 };
 use super::table::{cell, layer_text, parse_mm, parse_side, Cpl, InputRow, PosFile};
+use crate::parts::lcsc_number;
 
 #[derive(Debug)]
 pub struct Change {
@@ -210,7 +211,7 @@ fn correct_row(
     let y = parse_mm(cell(row, cols.y), "position Y").context(where_.clone())?;
 
     let row_lcsc = cols.lcsc.map(|idx| cell(row, idx)).unwrap_or("");
-    if !row_lcsc.is_empty() && !is_lcsc_part(row_lcsc) {
+    if !row_lcsc.is_empty() && lcsc_number(row_lcsc).is_none() {
         report
             .warnings
             .push(format!("{where_}: \"{row_lcsc}\" is not an LCSC number"));

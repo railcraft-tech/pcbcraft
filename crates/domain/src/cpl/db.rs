@@ -9,6 +9,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use fancy_regex::Regex;
 
 use super::{delimiter, header_key, strip_bom};
+use crate::parts::lcsc_number;
 
 /// The same URL kicad-jlcpcb-tools uses.
 pub const CORRECTIONS_URL: &str =
@@ -129,7 +130,7 @@ impl Database {
         package: &str,
         lcsc: &str,
     ) -> Result<Option<Hit>> {
-        if let Some(key) = exact_lcsc(lcsc) {
+        if let Some(key) = lcsc_number(lcsc) {
             if let Some(rule) = self.lcsc.iter().find(|rule| rule.lcsc == key) {
                 return Ok(Some(Hit {
                     key: rule.lcsc.clone(),
@@ -297,27 +298,6 @@ pub(crate) fn footprint_item(package: &str) -> &str {
     }
 }
 
-pub(crate) fn is_lcsc_part(value: &str) -> bool {
-    let value = normalize_lcsc(value);
-    let mut chars = value.chars();
-    chars.next() == Some('C')
-        && chars.clone().next().is_some()
-        && chars.all(|c| c.is_ascii_digit())
-        && value.is_ascii()
-}
-
-fn normalize_lcsc(value: &str) -> String {
-    value.trim().to_ascii_uppercase()
-}
-
-fn exact_lcsc(value: &str) -> Option<String> {
-    if is_lcsc_part(value) {
-        Some(normalize_lcsc(value))
-    } else {
-        None
-    }
-}
-
 /// A bare LCSC number, optionally anchored as `^C12345$`, is a part rule, not a
 /// footprint pattern. The plugin keeps such rules apart and checks them first.
 fn lcsc_key(pattern: &str) -> Option<String> {
@@ -327,7 +307,7 @@ fn lcsc_key(pattern: &str) -> Option<String> {
     if inner.contains(['\\', '.', '*', '+', '?', '[', '(', '|', '^', '$']) {
         return None;
     }
-    exact_lcsc(inner)
+    lcsc_number(inner)
 }
 
 /// In Python's `re` a second `^` at the start of a pattern is a literal, not an

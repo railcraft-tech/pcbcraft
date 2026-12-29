@@ -6,6 +6,8 @@ pub struct Component {
     pub footprint: String,
     pub description: String,
     pub lcsc: Option<String>,
+    /// The spare parts, as they are written in the symbol.
+    pub lcsc_fallback: Option<String>,
     pub pcbway: Option<String>,
     pub dnp: bool,
     /// KiCad `(in_bom yes|no)`. Missing flag means yes.

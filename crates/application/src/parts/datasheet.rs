@@ -5,9 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
+use pcbcraft_domain::parts::lcsc_number;
 use sha2::{Digest, Sha256};
-
-use super::download::normalize_lcsc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductCard {
@@ -71,7 +70,7 @@ pub fn download_datasheet(
     fetch: &impl FileFetch,
     converter: &impl PdfToMarkdown,
 ) -> Result<DatasheetReport> {
-    let Some(lcsc) = normalize_lcsc(raw) else {
+    let Some(lcsc) = lcsc_number(raw) else {
         bail!("LCSC number must look like C12345");
     };
     let card = catalog.card(&lcsc)?;

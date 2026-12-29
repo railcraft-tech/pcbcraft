@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use pcbcraft_domain::net::{copper_net, Component, NetGraph, Pin};
 use rusqlite::{params, Connection as Sql, OptionalExtension};
 
-const PARSER_VERSION: &str = "5";
+const PARSER_VERSION: &str = "6";
 
 pub struct NetCache {
     sql: Sql,
@@ -80,8 +80,8 @@ impl NetCache {
         for component in &graph.components {
             tx.execute(
                 "INSERT INTO components
-                 (reference, symbol, value, footprint, description, lcsc, pcbway, dnp, in_bom, in_pos_files)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 (reference, symbol, value, footprint, description, lcsc, pcbway, dnp, in_bom, in_pos_files, lcsc_fallback)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     component.reference,
                     component.symbol,
@@ -92,7 +92,8 @@ impl NetCache {
                     component.pcbway,
                     component.dnp,
                     component.in_bom,
-                    component.in_pos_files
+                    component.in_pos_files,
+                    component.lcsc_fallback
                 ],
             )?;
         }
@@ -117,7 +118,7 @@ impl NetCache {
     fn read_graph(&self) -> Result<NetGraph> {
         let mut components = Vec::new();
         let mut stmt = self.sql.prepare(
-            "SELECT reference, symbol, value, footprint, description, lcsc, pcbway, dnp, in_bom, in_pos_files
+            "SELECT reference, symbol, value, footprint, description, lcsc, pcbway, dnp, in_bom, in_pos_files, lcsc_fallback
              FROM components ORDER BY reference",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -132,6 +133,7 @@ impl NetCache {
                 dnp: row.get::<_, i64>(7)? != 0,
                 in_bom: row.get::<_, i64>(8)? != 0,
                 in_pos_files: row.get::<_, i64>(9)? != 0,
+                lcsc_fallback: row.get(10)?,
             })
         })?;
         for row in rows {
@@ -196,6 +198,10 @@ fn migrate(sql: &Sql) -> Result<()> {
             "ALTER TABLE components ADD COLUMN in_pos_files INTEGER NOT NULL DEFAULT 1",
             [],
         )?;
+        changed = true;
+    }
+    if !names.iter().any(|name| name == "lcsc_fallback") {
+        sql.execute("ALTER TABLE components ADD COLUMN lcsc_fallback TEXT", [])?;
         changed = true;
     }
     let version: Option<String> = sql
@@ -267,6 +273,7 @@ mod tests {
                 footprint: String::new(),
                 description: String::new(),
                 lcsc: Some("C1".into()),
+                lcsc_fallback: Some("C2".into()),
                 pcbway: None,
                 dnp: false,
                 in_bom: false,
@@ -294,6 +301,7 @@ mod tests {
         cache.store(&hashes, &graph).unwrap();
         let loaded = cache.load_if_fresh(&hashes).unwrap().unwrap();
         assert_eq!(loaded.components[0].lcsc.as_deref(), Some("C1"));
+        assert_eq!(loaded.components[0].lcsc_fallback.as_deref(), Some("C2"));
         assert!(!loaded.components[0].in_bom);
         assert!(loaded.components[0].in_pos_files);
         assert_eq!(loaded.nets[0].track_widths_mm, vec![0.25]);

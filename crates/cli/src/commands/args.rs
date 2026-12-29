@@ -166,6 +166,23 @@ pub struct FileArgs {
 
 #[derive(Debug, Args, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
+pub struct BomArgs {
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    pub input: Option<PathBuf>,
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Order a spare part from the field LCSC-Fallback: `SW1,SW2` takes the
+    /// best one of each, `SW1=C318884` a certain one.
+    #[arg(long, value_delimiter = ',', value_name = "REF[=NUMBER]")]
+    pub use_fallback: Vec<String>,
+    #[arg(long)]
+    pub schematic: Option<PathBuf>,
+    #[arg(long)]
+    pub board: Option<PathBuf>,
+}
+
+#[derive(Debug, Args, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
 pub struct CplArgs {
     /// A project, a board, or an existing position CSV.
     pub input: Option<PathBuf>,
@@ -173,6 +190,10 @@ pub struct CplArgs {
     pub output: Option<PathBuf>,
     #[arg(long)]
     pub bom: Option<PathBuf>,
+    /// Order a spare part from the field LCSC-Fallback: `SW1,SW2` takes the
+    /// best one of each, `SW1=C318884` a certain one.
+    #[arg(long, value_delimiter = ',', value_name = "REF[=NUMBER]")]
+    pub use_fallback: Vec<String>,
     #[arg(long)]
     pub local: Option<PathBuf>,
     #[arg(long)]

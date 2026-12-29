@@ -2,6 +2,7 @@
 //! downward on screen, as in pcbnew.
 
 mod area;
+pub mod arrange;
 mod clearance;
 mod contact;
 mod corners;
@@ -447,6 +448,16 @@ impl Window {
     /// The longer of the width and the height.
     pub fn longer_side(&self) -> f64 {
         (self.x_max - self.x_min).max(self.y_max - self.y_min)
+    }
+
+    /// The same window so far away from where it is.
+    pub fn shifted(&self, by: Point) -> Self {
+        Self {
+            x_min: self.x_min + by.x,
+            x_max: self.x_max + by.x,
+            y_min: self.y_min + by.y,
+            y_max: self.y_max + by.y,
+        }
     }
 
     /// Grow the window by `margin` on every side.

@@ -342,9 +342,10 @@ pub mod tests {
 
     #[test]
     fn a_crash_is_no_answer_and_no_mistake_of_the_input() {
+        // Without a core dump, which takes long on a full disk.
         let dir = Dir::new("crash");
         let log = dir.path().join("log");
-        let program = plays(&dir, "x", "echo almost done; kill -SEGV $$");
+        let program = plays(&dir, "x", "ulimit -c 0; echo almost done; kill -SEGV $$");
         let err = program.run(&start(&dir, &log, Duration::from_secs(5)));
         let err = err.unwrap_err().to_string();
         assert!(err.contains("x crashed (signal 11)"), "{err}");

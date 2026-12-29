@@ -68,7 +68,6 @@ pub(super) fn on_board(definition: &str, part: &WantedPart, placing: &Placing) -
         quoted(&part.footprint),
     );
     let mut fields: Vec<&(String, String)> = part.fields.iter().collect();
-    fields.retain(|(_, value)| !value.is_empty());
     let mut last = None;
     let mut attributes = None;
     for child in &children {

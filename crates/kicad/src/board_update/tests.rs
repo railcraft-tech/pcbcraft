@@ -165,7 +165,9 @@ fn a_new_part_comes_from_the_library_and_waits_below_the_board() {
         (part.path.as_deref(), part.footprint.as_str()),
         (Some("/s/r2"), "own:R2")
     );
-    assert_eq!(part.fields, [("LCSC".to_string(), "C7".to_string())]);
+    let fields = [("LCSC", "C7"), ("Datasheet", "")];
+    let fields = fields.map(|(name, value)| (name.to_string(), value.to_string()));
+    assert_eq!(part.fields, fields);
     assert!(
         !part.marks.is_not_in_bom,
         "the symbol says it, not the library"
@@ -223,6 +225,62 @@ fn another_footprint_takes_the_place_of_the_old_one() {
         made.text
     );
     assert!(made.text.contains("(at -1.5 0 90)"), "{}", made.text);
+}
+
+#[test]
+fn an_empty_field_of_the_symbol_wins_over_the_library_and_the_old_part() {
+    let field = |value: &str| {
+        format!("(property \"Description\" \"{value}\" (at 0 0) (layer \"F.Fab\") (uuid \"d\"))")
+    };
+    let with =
+        |text: &str, value: &str| text.replacen("(attr", &format!("{} (attr", field(value)), 1);
+    let own = definition(with(LIBRARY, "of the library")).unwrap();
+    let footprints = [("own:R".to_string(), FoundFootprint::Library(own))].into();
+    let wishes = Wishes {
+        refresh: ["R1".to_string()].into(),
+        ..Wishes::default()
+    };
+    let mut part = wanted("R1", "own:R", ["A", ""]);
+    part.fields = vec![("Description".into(), String::new())];
+    let parts = [part];
+    let board = with(BOARD, "of an old sheet");
+    let placed = placed_board(&board).unwrap();
+    let update = compare(&parts, &placed, &wishes);
+    for footprints in [footprints, library()] {
+        let made = KiCad::from_env().updated(&board, &parts, &placed, &update, &footprints);
+        let made = made.unwrap();
+        follows(&parts, &made.text);
+        assert!(!made.text.contains("of the library"), "{}", made.text);
+    }
+}
+
+#[test]
+fn copper_of_a_net_that_is_gone_goes_when_it_is_asked_for() {
+    let old =
+        "\t(segment\n\t\t(start 5 5)\n\t\t(end 6 5)\n\t\t(net \"OLD\")\n\t\t(uuid \"o1\")\n\t)\n";
+    let locked =
+        "\t(via\n\t\t(at 6 5)\n\t\t(locked yes)\n\t\t(net \"OLD\")\n\t\t(uuid \"o2\")\n\t)\n";
+    let zone = "\t(zone\n\t\t(net \"OLD\")\n\t\t(uuid \"o3\")\n\t)\n";
+    let grouped = "\t(via\n\t\t(at 7 5)\n\t\t(net \"OLD\")\n\t\t(uuid \"o4\")\n\t)\n";
+    let group = "\t(group \"\"\n\t\t(uuid \"g\")\n\t\t(members \"o4\")\n\t)\n";
+    let board =
+        |things: &[&str]| BOARD.replacen("\t(segment", &(things.concat() + "\t(segment"), 1);
+    let text = board(&[old, locked, zone, grouped, group]);
+    let placed = placed_board(&text).unwrap();
+    let own = &placed.copper["OLD"];
+    assert_eq!((own.free.join(" "), own.held), ("o1 o3".to_string(), 2));
+    let parts = [wanted("R1", "own:R", ["A", ""])];
+    let made = |wishes: Wishes| {
+        let update = compare(&parts, &placed, &wishes);
+        let made = KiCad::from_env().updated(&text, &parts, &placed, &update, &library());
+        made.unwrap().text
+    };
+    assert_eq!(made(Wishes::default()), text);
+    let wishes = Wishes {
+        delete_copper: true,
+        ..Wishes::default()
+    };
+    assert_eq!(made(wishes), board(&[locked, grouped, group]));
 }
 
 #[test]

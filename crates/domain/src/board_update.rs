@@ -73,6 +73,9 @@ impl WantedPart {
     }
 }
 
+/// Every footprint has these fields in KiCad, also when its text does not say so.
+pub const STANDARD_FIELDS: [&str; 2] = ["Datasheet", "Description"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Marks {
     pub is_unfitted: bool,
@@ -98,11 +101,36 @@ pub struct PlacedPart {
     pub pads: Vec<(String, PadNet)>,
 }
 
+impl PlacedPart {
+    /// The value of a field. None when KiCad says that the footprint lacks it.
+    fn field(&self, name: &str) -> Option<&str> {
+        let mut fields = self.fields.iter();
+        let own = fields.find(|(own, _)| own == name);
+        let own = own.map(|(_, value)| value.as_str());
+        own.or(STANDARD_FIELDS.contains(&name).then_some(""))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PlacedBoard {
     pub parts: Vec<PlacedPart>,
-    /// How many tracks, vias, and zones each net has.
-    pub copper: BTreeMap<String, usize>,
+    /// By the net.
+    pub copper: BTreeMap<String, Copper>,
+}
+
+/// The tracks, vias, and zones of a net.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Copper {
+    /// The ids of those that nothing holds.
+    pub free: Vec<String>,
+    /// How many others there are: locked, in a group, or in a tuning pattern.
+    pub held: usize,
+}
+
+impl Copper {
+    pub fn count(&self) -> usize {
+        self.free.len() + self.held
+    }
 }
 
 /// What the person asked for besides what always happens.
@@ -112,6 +140,8 @@ pub struct Wishes {
     pub by_reference: bool,
     /// Take away what the schematic does not have.
     pub delete_extra: bool,
+    /// Take away the copper of nets that no pad has any more.
+    pub delete_copper: bool,
     /// These get the footprint of the library anew, by reference.
     pub refresh: BTreeSet<String>,
 }
@@ -129,7 +159,7 @@ pub struct BoardUpdate {
     pub extra: Vec<Extra>,
     pub nets: Vec<NetMove>,
     /// Nets with copper that no pad has any more.
-    pub left: Vec<String>,
+    pub left: Vec<LeftCopper>,
     /// What cannot be done, each with the part that it is about.
     pub problems: Vec<(String, Problem)>,
 }
@@ -147,7 +177,8 @@ pub struct PartUpdate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Difference {
     pub what: Aspect,
-    pub from: String,
+    /// None for a field that the part does not have.
+    pub from: Option<String>,
     pub to: String,
 }
 
@@ -168,6 +199,13 @@ pub enum Aspect {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Extra {
     pub placed: usize,
+    pub is_deleted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftCopper {
+    pub net: String,
+    /// What is held stays.
     pub is_deleted: bool,
 }
 
@@ -200,6 +238,7 @@ impl BoardUpdate {
             && self.parts.is_empty()
             && self.nets.is_empty()
             && !self.extra.iter().any(|extra| extra.is_deleted)
+            && !self.left.iter().any(|left| left.is_deleted)
     }
 }
 
@@ -272,7 +311,21 @@ pub fn compare(wanted: &[WantedPart], board: &PlacedBoard, wishes: &Wishes) -> B
             update.problems.push(problem);
         }
     }
-    (update.nets, update.left) = net_moves(wanted, board, &moves);
+    // Parts that stay without a symbol have nets too.
+    let gone = update.extra.iter().filter(|extra| extra.is_deleted);
+    let gone: BTreeSet<usize> = gone.map(|extra| extra.placed).collect();
+    let parts = board.parts.iter().enumerate();
+    let parts = parts.filter(|(index, _)| !kept.contains(index) && !gone.contains(index));
+    let nets = parts.flat_map(|(_, part)| part.pads.iter().map(|(_, pad)| pad.net.as_str()));
+    let nets: BTreeSet<&str> = nets.collect();
+    let (moved, left) = net_moves(wanted, board, &moves);
+    update.nets = moved;
+    let left = left.into_iter().filter(|net| !nets.contains(net));
+    let left = left.map(|net| LeftCopper {
+        net: net.to_string(),
+        is_deleted: wishes.delete_copper && !board.copper[net].free.is_empty(),
+    });
+    update.left = left.collect();
     update.pairs = pairs;
     update
 }
@@ -357,11 +410,11 @@ fn pad_moves<'a>(placed: &'a PlacedPart, wanted: &WantedPart) -> Vec<PadMove<'a>
 
 fn differences(placed: &PlacedPart, wanted: &WantedPart, pads: &[PadMove]) -> Vec<Difference> {
     let mut found = Vec::new();
-    let mut check = |what: Aspect, from: &str, to: &str| {
-        if from != to {
+    let mut check = |what: Aspect, from: Option<&str>, to: &str| {
+        if from != Some(to) {
             found.push(Difference {
                 what,
-                from: from.to_string(),
+                from: from.map(str::to_string),
                 to: to.to_string(),
             });
         }
@@ -369,18 +422,17 @@ fn differences(placed: &PlacedPart, wanted: &WantedPart, pads: &[PadMove]) -> Ve
     let path = placed.path.as_deref().unwrap_or_default();
     if !wanted.paths.iter().any(|own| own == path) {
         let new = wanted.paths.first().map_or("", String::as_str);
-        check(Aspect::Symbol, path, new);
+        check(Aspect::Symbol, Some(path), new);
     }
-    check(Aspect::Reference, &placed.reference, &wanted.reference);
-    check(Aspect::Value, &placed.value, &wanted.value);
+    let (reference, value) = (&placed.reference, &placed.value);
+    check(Aspect::Reference, Some(reference), &wanted.reference);
+    check(Aspect::Value, Some(value), &wanted.value);
     if !wanted.footprint.is_empty() {
-        check(Aspect::Footprint, &placed.footprint, &wanted.footprint);
+        let own = Some(placed.footprint.as_str());
+        check(Aspect::Footprint, own, &wanted.footprint);
     }
     for (name, value) in &wanted.fields {
-        let mut own = placed.fields.iter();
-        let own = own.find(|(own, _)| own == name);
-        let own = own.map_or("", |(_, value)| value);
-        check(Aspect::Field(name.clone()), own, value);
+        check(Aspect::Field(name.clone()), placed.field(name), value);
     }
     let word = |is: bool| if is { "yes" } else { "no" };
     let new = wanted.marks_on(placed.marks);
@@ -398,24 +450,26 @@ fn differences(placed: &PlacedPart, wanted: &WantedPart, pads: &[PadMove]) -> Ve
         ),
     ];
     for (what, from, to) in marks {
-        check(what, word(from), word(to));
+        check(what, Some(word(from)), word(to));
     }
     let mut seen = BTreeSet::new();
     for own in pads {
         if seen.insert((own.number, own.from, &own.to)) {
-            check(Aspect::Pad(own.number.to_string()), own.from, &own.to);
+            let what = Aspect::Pad(own.number.to_string());
+            check(what, Some(own.from), &own.to);
         }
     }
     found
 }
 
 /// Copper goes along when all pads of its net do. When the name is gone and the
-/// pads went to several nets, it goes with most of them.
-fn net_moves(
+/// pads went to several nets, it goes with most of them. When no pad says where,
+/// it is left.
+fn net_moves<'a>(
     wanted: &[WantedPart],
-    board: &PlacedBoard,
+    board: &'a PlacedBoard,
     moves: &Moves,
-) -> (Vec<NetMove>, Vec<String>) {
+) -> (Vec<NetMove>, Vec<&'a str>) {
     let pads = wanted.iter().flat_map(|part| part.pads.values());
     let known: BTreeSet<&str> = pads.map(|pad| pad.net.as_str()).collect();
     let (mut nets, mut left) = (Vec::new(), Vec::new());
@@ -425,7 +479,7 @@ fn net_moves(
         let targets = targets.filter(|targets| !targets.is_empty());
         let Some(targets) = targets else {
             if !is_known {
-                left.push(net.clone());
+                left.push(net.as_str());
             }
             continue;
         };
@@ -536,8 +590,14 @@ mod tests {
     fn board(parts: Vec<PlacedPart>, copper: &[&str]) -> PlacedBoard {
         PlacedBoard {
             parts,
-            copper: copper.iter().map(|net| (net.to_string(), 1)).collect(),
+            copper: copper.iter().map(|net| copper_of(net, 0)).collect(),
         }
+    }
+
+    /// One free track, and others that are held.
+    fn copper_of(net: &str, held: usize) -> (String, Copper) {
+        let free = vec![format!("track-{net}")];
+        (net.to_string(), Copper { free, held })
     }
 
     fn plain(wanted: &[WantedPart], board: &PlacedBoard) -> BoardUpdate {
@@ -565,7 +625,7 @@ mod tests {
         let differences: Vec<(Aspect, String, String)> = update.parts[0]
             .differences
             .iter()
-            .map(|one| (one.what.clone(), one.from.clone(), one.to.clone()))
+            .map(|one| (one.what.clone(), one.from.clone().unwrap(), one.to.clone()))
             .collect();
         let expected = [
             (Aspect::Reference, "R1", "R2"),
@@ -739,7 +799,65 @@ mod tests {
             update.nets,
             [moved("OLD", "NEW", &[]), moved("SPLIT", "Z", &["Y"])]
         );
-        assert_eq!(update.left, ["GONE"]);
+        let left: Vec<&str> = update.left.iter().map(|left| &*left.net).collect();
+        assert_eq!(left, ["GONE"]);
+    }
+
+    #[test]
+    fn copper_without_a_pad_goes_only_when_it_is_asked_for() {
+        let mut board = board(
+            vec![placed("R1", &[("1", "A")]), placed("R9", &[("1", "OWN")])],
+            &["A", "GONE", "OWN"],
+        );
+        let mut locked = copper_of("LOCKED", 2).1;
+        locked.free.clear();
+        board.copper.insert("LOCKED".into(), locked);
+        let parts = [wanted("R1", &[("1", "A")])];
+        let left = |wishes: Wishes| -> Vec<(String, bool)> {
+            let update = compare(&parts, &board, &wishes);
+            let is_empty = !update.left.iter().any(|left| left.is_deleted);
+            assert_eq!(update.is_empty(), is_empty && !wishes.delete_extra);
+            let left = update.left.into_iter();
+            left.map(|left| (left.net, left.is_deleted)).collect()
+        };
+        let own = |net: &str, is_deleted| (net.to_string(), is_deleted);
+        // R9 has no symbol any more and is still on its net.
+        assert_eq!(
+            left(Wishes::default()),
+            [own("GONE", false), own("LOCKED", false)]
+        );
+        let wishes = Wishes {
+            delete_copper: true,
+            ..Wishes::default()
+        };
+        assert_eq!(
+            left(wishes.clone()),
+            [own("GONE", true), own("LOCKED", false)]
+        );
+        let wishes = Wishes {
+            delete_extra: true,
+            ..wishes
+        };
+        assert_eq!(left(wishes)[2], own("OWN", true));
+    }
+
+    #[test]
+    fn an_empty_field_of_the_symbol_counts_too() {
+        let mut part = wanted("R1", &[]);
+        let fields = [("Description", ""), ("Datasheet", ""), ("Note", "")];
+        part.fields = fields
+            .map(|(name, value)| (name.into(), value.into()))
+            .into();
+        let mut own = placed("R1", &[]);
+        own.fields = vec![("Description".into(), "of the library".into())];
+        let update = plain(&[part], &board(vec![own], &[]));
+        let expected = [("Description", Some("of the library")), ("Note", None)];
+        let expected = expected.map(|(name, from)| Difference {
+            what: Aspect::Field(name.into()),
+            from: from.map(String::from),
+            to: String::new(),
+        });
+        assert_eq!(update.parts[0].differences, expected);
     }
 
     #[test]

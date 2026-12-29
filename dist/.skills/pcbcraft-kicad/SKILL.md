@@ -76,7 +76,7 @@ It goes the same way: a draft in a script, pictures, and one `apply` at the end.
 
 A change of the circuit starts there. After it is saved, the board has to follow:
 
-1. `kicad_update_pcb` without `apply` says what would change. Look at `add`, `change`, `extra`, `nets`, and `notes`. An `extra` part that somebody placed on purpose, such as a logo or a mounting hole, stays unless you ask for `delete_extra`.
+1. `kicad_update_pcb` without `apply` says what would change. `summary` counts the changes. Look at `add`, `change`, `extra`, `nets`, `oldNets`, and `notes`; `fields` has only what is written in the parts, such as descriptions. An `extra` part that somebody placed on purpose, such as a logo or a mounting hole, stays unless you ask for `delete_extra`. Copper of a net that is gone (`oldNets`) stays unless you ask for `delete_copper`.
 2. When nobody has the board open, `apply: true` writes it. The new parts wait in rows below the board. When KiCad has it open, the user does it with *Tools > Update PCB from Schematic* and saves, or closes the board so that you can.
 3. Place and route the new parts with a draft.
 

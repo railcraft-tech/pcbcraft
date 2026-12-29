@@ -16,7 +16,7 @@ use crate::sexp_util::{
 };
 
 /// What keeps an item in its place although it is not locked, by its id.
-pub(super) fn holds(board: &SExpr) -> HashMap<&str, Hold> {
+pub(crate) fn holds(board: &SExpr) -> HashMap<&str, Hold> {
     let mut holds = HashMap::new();
     for item in children(board) {
         let hold = match head(item) {

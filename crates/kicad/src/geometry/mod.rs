@@ -18,6 +18,7 @@ pub use facts::parse_facts;
 pub(crate) use footprints::library_footprint;
 pub use footprints::parse_footprints;
 pub use items::{board_items, load_board_items};
+pub(crate) use tracks::holds;
 
 use std::collections::HashMap;
 

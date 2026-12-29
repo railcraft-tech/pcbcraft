@@ -159,6 +159,11 @@ pub struct UpdatePcbArgs {
     #[arg(long)]
     #[serde(default)]
     delete_extra: bool,
+    /// Delete the tracks, vias, and zones of nets that no pad has any more.
+    /// Locked ones stay, and those in a group.
+    #[arg(long)]
+    #[serde(default)]
+    delete_copper: bool,
     /// Parts that get their footprint from the library anew, by reference.
     #[arg(long, value_delimiter = ',', value_name = "REF")]
     #[serde(default)]
@@ -266,6 +271,7 @@ pub fn update_pcb(cwd: &Path, args: &UpdatePcbArgs) -> Outcome {
             wishes: Wishes {
                 by_reference: args.by_reference,
                 delete_extra: args.delete_extra,
+                delete_copper: args.delete_copper,
                 refresh: args.refresh.iter().cloned().collect(),
             },
             apply: args.apply,

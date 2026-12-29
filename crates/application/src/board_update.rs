@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::{bail, ensure, Result};
 use pcbcraft_domain::board_update::{
-    compare, Aspect, BoardUpdate, PlacedBoard, Problem, WantedPart, Wishes,
+    compare, Aspect, BoardUpdate, Copper, Difference, PlacedBoard, Problem, WantedPart, Wishes,
 };
 use pcbcraft_domain::validate::Violation;
 use serde_json::{json, Value};
@@ -269,8 +269,19 @@ impl Plan {
                 net.to
             ));
         }
-        for net in &self.update.left {
-            notes.push(format!("{net} has copper and no pad any more"));
+        for left in &self.update.left {
+            let (net, copper) = (&left.net, &self.placed.copper[&left.net]);
+            if !left.is_deleted && !copper.free.is_empty() {
+                notes.push(format!(
+                    "{net} has copper and no pad any more. delete_copper takes the copper away"
+                ));
+            } else if copper.held > 0 {
+                notes.push(format!(
+                    "{net} has no pad any more, and {} of its tracks, vias, and zones stay: they \
+                     are locked, in a group, or in a tuning pattern",
+                    copper.held
+                ));
+            }
         }
         notes
     }
@@ -333,15 +344,17 @@ impl Plan {
                 "at": made.map(|made| made.added_at[place]),
             })
         });
-        let change = update.parts.iter().map(|part| {
-            let differences = part
-                .differences
-                .iter()
+        let change = update.parts.iter().filter_map(|part| {
+            let differences = part.differences.iter().filter(|one| !is_field(one));
+            let differences = differences
                 .map(|one| json!({"what": name_of(&one.what), "from": one.from, "to": one.to}));
-            json!({
-                "ref": self.placed.parts[part.placed].reference,
-                "newFootprint": part.is_exchanged,
-                "changes": differences.collect::<Vec<_>>(),
+            let differences: Vec<Value> = differences.collect();
+            (part.is_exchanged || !differences.is_empty()).then(|| {
+                json!({
+                    "ref": self.placed.parts[part.placed].reference,
+                    "newFootprint": part.is_exchanged,
+                    "changes": differences,
+                })
             })
         });
         let extra = update.extra.iter().map(|extra| {
@@ -358,18 +371,73 @@ impl Plan {
             json!({
                 "from": net.from,
                 "to": net.to,
-                "copper": self.placed.copper.get(&net.from),
+                "copper": self.copper_of(&net.from),
+            })
+        });
+        let old_nets = update.left.iter().map(|left| {
+            json!({
+                "net": left.net,
+                "copper": self.copper_of(&left.net),
+                "deleted": left.is_deleted,
             })
         });
         json!({
             "upToDate": update.is_empty(),
+            "summary": self.summary(),
             "add": add.collect::<Vec<_>>(),
             "change": change.collect::<Vec<_>>(),
+            "fields": self.fields(),
             "extra": extra.collect::<Vec<_>>(),
             "nets": nets.collect::<Vec<_>>(),
+            "oldNets": old_nets.collect::<Vec<_>>(),
             "notes": self.notes(),
         })
     }
+
+    fn copper_of(&self, net: &str) -> Option<usize> {
+        self.placed.copper.get(net).map(Copper::count)
+    }
+
+    /// How much there is of each kind of change.
+    fn summary(&self) -> Value {
+        let update = &self.update;
+        let differences = || update.parts.iter().flat_map(|part| &part.differences);
+        let of =
+            |is_meant: fn(&Difference) -> bool| differences().filter(|one| is_meant(one)).count();
+        let deleted = update.extra.iter().filter(|extra| extra.is_deleted).count();
+        json!({
+            "added": update.add.len(),
+            "deleted": deleted,
+            "extra": update.extra.len() - deleted,
+            "footprints": update.parts.iter().filter(|part| part.is_exchanged).count(),
+            "values": of(|one| one.what == Aspect::Value),
+            "pads": of(|one| matches!(one.what, Aspect::Pad(_))),
+            "nets": update.nets.len(),
+            "fields": of(is_field),
+        })
+    }
+
+    /// The changes of fields, which are nearly always the most and matter the
+    /// least. Each has all parts that get it.
+    fn fields(&self) -> Vec<Value> {
+        let mut changes: BTreeMap<_, Vec<&str>> = BTreeMap::new();
+        for part in &self.update.parts {
+            for one in &part.differences {
+                if let Aspect::Field(name) = &one.what {
+                    let refs = changes.entry((name, &one.from, &one.to)).or_default();
+                    refs.push(&self.placed.parts[part.placed].reference);
+                }
+            }
+        }
+        let changes = changes.into_iter().map(
+            |((name, from, to), refs)| json!({"field": name, "from": from, "to": to, "refs": refs}),
+        );
+        changes.collect()
+    }
+}
+
+fn is_field(difference: &Difference) -> bool {
+    matches!(difference.what, Aspect::Field(_))
 }
 
 fn name_of(aspect: &Aspect) -> String {
@@ -405,6 +473,7 @@ mod tests {
         wanted: Vec<WantedPart>,
         missing: Option<&'static str>,
         is_only_on_board: bool,
+        copper: BTreeMap<String, Copper>,
         /// What KiCad finds in every board.
         finds: Option<&'static str>,
         /// About this part, and only when the board has it.
@@ -471,7 +540,7 @@ mod tests {
             };
             Ok(PlacedBoard {
                 parts: text.split_whitespace().map(part).collect(),
-                ..PlacedBoard::default()
+                copper: self.copper.clone(),
             })
         }
 
@@ -623,6 +692,60 @@ mod tests {
             (&answer["upToDate"], &answer["saved"]),
             (&json!(true), &json!(false))
         );
+    }
+
+    #[test]
+    fn what_matters_is_apart_from_the_fields() {
+        let mut project = Project::new("R1 R2", &["R1", "R2", "R3"]);
+        for part in &mut project.wanted {
+            part.fields = vec![("LCSC".into(), "C1".into())];
+        }
+        project.wanted[1].value = "10k".into();
+        let answer = project.update(|it| it.apply = false).unwrap();
+        let value = json!({"what": "value", "from": "", "to": "10k"});
+        assert_eq!(
+            answer["change"],
+            json!([{"ref": "R2", "newFootprint": false, "changes": [value]}])
+        );
+        assert_eq!(
+            answer["fields"],
+            json!([{"field": "LCSC", "from": null, "to": "C1", "refs": ["R1", "R2"]}])
+        );
+        assert_eq!(
+            answer["summary"],
+            json!({
+                "added": 1, "deleted": 0, "extra": 0, "footprints": 0, "values": 1, "pads": 0,
+                "nets": 0, "fields": 2,
+            })
+        );
+    }
+
+    #[test]
+    fn copper_without_a_pad_is_offered_until_only_held_copper_is_left() {
+        let mut project = Project::new("R1", &["R1"]);
+        let copper = |free: &[&str], held| Copper {
+            free: free.iter().map(|id| id.to_string()).collect(),
+            held,
+        };
+        project.copper = [("OLD".into(), copper(&["t1"], 2))].into();
+        let answer = project.update(|it| it.apply = false).unwrap();
+        let old = |is_deleted| json!([{"net": "OLD", "copper": 3, "deleted": is_deleted}]);
+        assert_eq!(
+            (&answer["oldNets"], &answer["upToDate"]),
+            (&old(false), &json!(true))
+        );
+        let note = |answer: &Value| answer["notes"][0].as_str().unwrap().to_string();
+        assert!(note(&answer).contains("delete_copper"), "{answer}");
+        let answer = project.update(|it| it.wishes.delete_copper = true).unwrap();
+        assert_eq!(
+            (&answer["oldNets"], &answer["saved"]),
+            (&old(true), &json!(true))
+        );
+        assert!(note(&answer).contains("2 of its tracks"), "{answer}");
+        project.copper = [("OLD".into(), copper(&[], 2))].into();
+        let answer = project.update(|it| it.wishes.delete_copper = true).unwrap();
+        assert_eq!(answer["upToDate"], true, "{answer}");
+        assert!(note(&answer).contains("2 of its tracks"), "{answer}");
     }
 
     #[test]

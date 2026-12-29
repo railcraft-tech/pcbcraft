@@ -622,6 +622,7 @@ fn footprint(name: &str, pad_at: &str) -> String {
         "(footprint \"{name}\" (version 20241229) (generator \"pcbcraft-fixture\") (layer \"F.Cu\")
         (property \"Reference\" \"REF**\" (at 0 -1.4 0) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))
         (property \"Value\" \"{name}\" (at 0 1.4 0) (layer \"F.Fab\") (effects (font (size 1 1) (thickness 0.15))))
+        (property \"Description\" \"of the library\" (at 0 0 0) (layer \"F.Fab\") (hide yes) (effects (font (size 1 1) (thickness 0.15))))
         (attr smd)
         (fp_rect (start -2 -1) (end 2 1) (stroke (width 0.05) (type solid)) (fill no) (layer \"F.CrtYd\"))
         {} {})",
@@ -677,7 +678,12 @@ fn an_updated_board_is_the_one_of_the_schematic() {
         .replacen("\"4k7\"", "\"5k1\"", 1)
         .replacen("fix:R_0603", "fix:R_0805", 1)
         .replacen("\"R3\"", "\"R30\"", 1)
-        .replacen("(reference \"R3\")", "(reference \"R30\")", 1);
+        .replacen("(reference \"R3\")", "(reference \"R30\")", 1)
+        .replacen(
+            "(property \"Footprint\"",
+            "(property \"Note\" \"\" (at 0 0 0)) (property \"Footprint\"",
+            1,
+        );
     write(&sheet, &format!("{}{changed}", &circuit[..r2]));
     assert_ne!(parity(&project), Vec::<String>::new());
 
@@ -721,6 +727,9 @@ fn an_updated_board_is_the_one_of_the_schematic() {
         "{refreshed}"
     );
     assert_eq!(refreshed["saved"], true, "{refreshed}");
+    // The description in the library is not that of the symbols.
+    let left = parity(&project);
+    assert!(left.iter().all(|one| one.contains("H1")), "{left:#?}");
 }
 
 fn write(path: &Path, text: &str) {

@@ -232,8 +232,11 @@ In a script and over MCP it is `kicad_update_pcb`, with the same options: `kicad
 | `--refresh REF,REF` | Take the footprint of these parts from the library anew, for example after it was corrected there |
 | `--by-reference` | A part whose symbol is gone belongs to the new symbol with the same reference. For a part that was deleted in the schematic and drawn again |
 | `--delete-extra` | Delete the parts that the schematic does not have. Locked ones stay, and those that are marked as not in the schematic. When the board has a part of the schematic more than once, all of them stay, and a note names it |
+| `--delete-copper` | Delete the tracks, vias, and zones of nets that no pad has any more, for example after a part was deleted. Locked ones stay, and those in a group or a tuning pattern |
 
 A part of the board belongs to the symbol that KiCad noted in it, so a new reference is a change and not a new part. What follows the schematic: reference, value, fields, footprint, the sheet, the marks *do not populate*, *exclude from BOM* and *exclude from position files*, and the net of every pad. A sheet that was last saved before KiCad 10 cannot say *exclude from position files*, so that mark stays as the board has it.
+
+The fields of the symbol win over those of the footprint, also when they are empty: that is how KiCad's parity check compares them. A field that only the footprint has stays.
 
 - New parts stand in rows below the board, sheet by sheet. Place them with a [draft](scripting-api/Draft.md) afterwards.
 - A part with another footprint keeps its place, side, angle, and lock. Its reference and value keep their place too when the footprint is only taken anew.
@@ -248,10 +251,13 @@ The answer:
 |---|---|
 | `ok` | Nothing is in the way |
 | `upToDate` | The board follows the schematic already |
+| `summary` | How many changes there are of each kind: parts `added`, `deleted`, and `extra` (not in the schematic, and they stay), parts with another or a new footprint (`footprints`), `values`, `pads` that go to another net, `nets` whose copper goes along, and `fields` |
 | `add` | New parts: `ref`, `value`, `footprint`, `sheet`, `from` (`library` or `board`), and `at` |
-| `change` | Parts that change: `ref`, `newFootprint`, and `changes`, each with `what`, `from`, and `to` |
+| `change` | Parts whose value, footprint, reference, marks, or nets change: `ref`, `newFootprint`, and `changes`, each with `what`, `from`, and `to` |
+| `fields` | Changes of the other fields, such as `Description` and `LCSC`, which the copper does not depend on: `field`, `from` (`null` when the part does not have it), `to`, and `refs`, all parts that get this change |
 | `extra` | Parts that the schematic does not have: `ref`, `value`, `footprint`, `locked`, and `deleted` |
 | `nets` | Nets whose copper gets a new name: `from`, `to`, and `copper`, the number of tracks, vias, and zones |
+| `oldNets` | Nets with copper that no pad has any more: `net`, `copper`, and `deleted` |
 | `notes` | What somebody has to look at, such as a pin that has no pad or a symbol that names no footprint |
 | `problems` | Why nothing can be changed. Empty when `ok` |
 | `saved`, `backup` | Whether the board was written, and where the one from before is |

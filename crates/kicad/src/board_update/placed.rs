@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 
 use anyhow::{ensure, Result};
-use pcbcraft_domain::board_update::{Marks, PadNet, PlacedBoard, PlacedPart};
+use pcbcraft_domain::board_update::{Copper, Marks, PadNet, PlacedBoard, PlacedPart};
 
 use crate::board_text::board_sexp;
 use crate::closed_board::COPPER;
+use crate::geometry::holds;
 use crate::net::{atom_at, children, head, SExpr};
 use crate::sexp_util::{child, child_atom, is_locked, item_id};
 
@@ -23,13 +24,19 @@ pub(super) fn placed_board(text: &str) -> Result<PlacedBoard> {
          pcb upgrade` on it"
     );
     let mut placed = PlacedBoard::default();
-    let mut copper: BTreeMap<String, usize> = BTreeMap::new();
+    let mut copper: BTreeMap<String, Copper> = BTreeMap::new();
+    let holds = holds(&board);
     for item in children(&board) {
         match head(item) {
             Some("footprint") => placed.parts.push(placed_part(item)),
             Some(kind) if kind == "zone" || COPPER.contains(&kind) => {
                 if let Some(net) = child_atom(item, "net") {
-                    *copper.entry(net.to_string()).or_default() += 1;
+                    let own = copper.entry(net.to_string()).or_default();
+                    let id = item_id(item).filter(|id| !holds.contains_key(id));
+                    match id.filter(|_| !is_locked(item)) {
+                        Some(id) => own.free.push(id.to_string()),
+                        None => own.held += 1,
+                    }
                 }
             }
             _ => {}

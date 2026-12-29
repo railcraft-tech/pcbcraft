@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
 use pcbcraft_application::ports::{BoardUpdater, Definition, FoundFootprint, UpdatedBoard};
-use pcbcraft_domain::board_update::{rows, BoardUpdate, PartUpdate, PlacedBoard, WantedPart};
+use pcbcraft_domain::board_update::{
+    rows, BoardUpdate, PartUpdate, PlacedBoard, WantedPart, STANDARD_FIELDS,
+};
 use pcbcraft_domain::geometry::{outline_window, Placement, Point, Source, Window};
 use pcbcraft_domain::validate::Violation;
 use uuid::Uuid;
@@ -251,7 +253,9 @@ fn without_fields(text: &str) -> Result<String> {
         }
         match footprint::property(text, child)?.0.as_str() {
             "Reference" | "Value" => {}
-            "Datasheet" | "Description" => footprint::set_property(text, child, "", &mut edits),
+            name if STANDARD_FIELDS.contains(&name) => {
+                footprint::set_property(text, child, "", &mut edits);
+            }
             _ => edits.remove(text, child),
         }
     }
@@ -317,6 +321,11 @@ impl Editor<'_> {
             let form = items.get(&part.id).copied();
             form.with_context(|| format!("the footprint of {} has no id", part.reference))
         };
+        let gone = update.left.iter().filter(|left| left.is_deleted);
+        let gone = gone.flat_map(|left| &self.placed.copper[&left.net].free);
+        for form in gone.filter_map(|id| items.get(id)) {
+            edits.remove(self.text, *form);
+        }
         for part in &update.parts {
             self.change(part, form(part.placed)?, &mut edits)?;
         }

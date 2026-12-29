@@ -143,6 +143,7 @@ Moisture-sensitive parts (modules, QFN, LEDs) have a time limit after the bag is
 ## Check it with pcbcraft
 
 - `board_setup`, then `DRCValidator`. `JLCPCBDFM` with `annular-ring`, `mask-bridge`, `copper-to-edge`, `body-to-edge`, `body-spacing`, `silk-width`, and others.
+- `PadMask`: a soldered pad without an opening in the solder mask, an SMD pad without paste. KiCad's DRC and the fabricator say nothing about them.
 - `Attributes` (holes and fiducials not in the BOM), `Enumeration`, `PartAvailability`.
 - `export_bom`, `export_cpl`, `export_gerbers`, `export_drawing`. `export_2d` for a look at both sides.
 - Not measured: footprint against the datasheet, tombstoning, reach of a test probe, orientation in the preview of the service.

@@ -53,6 +53,12 @@ pcbcraft parts search --supplier jlcpcb --query resistor -p package=0805 -p Resi
 
 `pcbcraft mcp` exposes this command as `parts_search`. There is no stdin on that tool. Pass the object as `attributes`, the file as `params`, and each `-p` value in `param`.
 
+## Parts of the project
+
+`pcbcraft components sync board.kicad_pro` reads the part numbers on the schematic and writes their catalog cards, with the electrical parameters, to `.pcbcraft/components.sqlite3`. The catalog and electrical [tests](tests.md) read them there, without the network. Run it again when a part number changed. A card that is already there is kept, so after a changed part only the new number is fetched. `--refresh` fetches every number again. A number that could not be fetched is named, and the others are stored.
+
+`pcbcraft components show C12345` prints one stored card as JSON. The MCP tools are `components_sync` and `components_show`.
+
 ## Download a footprint
 
 `pcbcraft parts download-model C2040` saves the EasyEDA footprint to `.pcbcraft/EasyEDA.pretty` and, when EasyEDA publishes one, the STEP model to `.pcbcraft/EasyEDA.3dshapes`. Several LCSC numbers can be given. A missing 3D model still saves the footprint. The report uses one word per number: `model` when both files were written, `footprint` when only the footprint was written, and `failed` when nothing was saved. One failure does not stop the rest. The command exits 0 when every number has a footprint.

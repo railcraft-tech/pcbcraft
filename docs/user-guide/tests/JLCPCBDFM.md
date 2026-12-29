@@ -31,6 +31,8 @@ Copper of one net has two lines, because a small gap there is no short circuit, 
 
 Both leave out a gap whose middle is covered by other copper of that net. A skip of `JLCPCBDFM.same-net-spacing` covers both lines, as it did when they were one.
 
+Two mistakes in a footprint are not limits of the process, so another test looks for them: a pad that is covered by solder mask, and an SMD pad without paste. Add [`PadMask`](PadMask.md) beside this one.
+
 A value under the published minimum fails: copper spacing, annular ring, holes, slots, copper-to-edge, and two bodies that overlap. A value between that minimum and the recommendation is a warning. Silkscreen and package-to-package spacing are warnings. The board is still fabricated.
 
 Each check is its own line. A skip is `JLCPCBDFM.annular-ring`, `JLCPCBDFM.body-to-edge`, `JLCPCBDFM.silk-width`, and the same form for the other lines: `different-net-spacing`, `same-net-spacing`, `same-net-via-spacing`, `smd-pad-to-track`, `smd-pad-spacing`, `mask-bridge`, `mask-to-trace`, `via-diameter`, `plated-hole`, `via-hole-to-copper`, `pth-to-copper`, `npth-to-copper`, `inner-via-hole-to-copper`, `inner-pth-to-copper`, `copper-to-edge`, `npth-diameter`, `npth-annular`, `plated-slot`, `npth-slot`, `slot-length`, `castellated-hole`, `via-hole-spacing`, `pth-hole-spacing`, `silk-height`, `silk-to-pad`, `smd-pad-size`, `hole-in-smd-pad`, `body-spacing`.

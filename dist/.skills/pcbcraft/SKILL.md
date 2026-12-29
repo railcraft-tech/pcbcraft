@@ -153,7 +153,7 @@ Rails are objects with string `min` and `max`, both required, for example `"3.3V
 
 `pcbcraft parts download-datasheet --supplier lcsc C55266 --output-dir=datasheets/C55266` writes `datasheet.md`, `datasheet.pdf`, figures under `images/`, and the other LCSC files under `extra/`. The markdown links figures as `images/…`. The first run creates `~/.pcbcraft/venv/download-datasheet` and installs `pymupdf==2.1`. Later runs reuse it. The MCP tool is `parts_download_datasheet`.
 
-`pcbcraft components sync <project.kicad_pro>` writes used LCSC and PCBWay parts, including electrical parameters, to `.pcbcraft/components.sqlite3`. It uses the same supplier catalog as the alternative search. `--refresh` fetches every number again. `pcbcraft components show C12345` prints that card, including every stored attribute, as JSON.
+`pcbcraft components sync <project.kicad_pro>` writes used LCSC and PCBWay parts, including electrical parameters, to `.pcbcraft/components.sqlite3`. It uses the same supplier catalog as the alternative search. A card that is already there is kept, so after a changed part only the new number is fetched. `--refresh` fetches every number again. `pcbcraft components show C12345` prints that card, including every stored attribute, as JSON.
 
 ## Nets
 

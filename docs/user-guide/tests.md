@@ -111,7 +111,7 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 - [`Simulation`](tests/Simulation.md) — a few parts over time, calculated by ngspice. `expect` maps a name to a signal and its limits. Needs the program ngspice.
 - [`EMCValidator`](tests/EMCValidator.md) — geometric EMC risk screen. `checks` turns each subtest on or off and overrides its defaults.
 
-Run `pcbcraft components sync` before the catalog and electrical checks. A rail is an object with string `min` and `max`, both required (`"3.3V"`). A bare number is a schema error.
+Run [`pcbcraft components sync`](parts.md#parts-of-the-project) before the catalog and electrical checks, and again when a part number changed. It fetches only the cards that are not there yet. A rail is an object with string `min` and `max`, both required (`"3.3V"`). A bare number is a schema error.
 
 ## Edit
 

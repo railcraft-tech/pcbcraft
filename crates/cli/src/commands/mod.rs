@@ -302,7 +302,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "stackup_apply",
-            description: "Write a stackup of a factory into the board file, as Board Setup > Physical Stackup does it in KiCad: thickness, material, and permittivity of every sheet, copper, and the thickness of the board. Mask, silkscreen, and finish stay. Everything that calculates an impedance reads it from there. Refused when the board has another number of copper layers. KiCad reads a copy first, and the board is written only when it lists the same sheets. A board that KiCad has open is refused: close it there first. backup is the board from before. The order has to name the stackup too: see order in the answer.",
+            description: "Write a stackup of a factory into the board file, as Board Setup > Physical Stackup does it in KiCad: thickness, material, and permittivity of every sheet, copper, and the thickness of the board. Mask, silkscreen, and finish stay. Everything that calculates an impedance reads it from there. A board with fewer copper layers gets the missing ones as empty inner layers, and one with more loses the last inner ones when nothing is on them; otherwise the answer says what is there. See layers and layersBefore. KiCad reads a copy first, and the board is written only when it lists the same sheets. A board that KiCad has open is refused: close it there first. backup is the board from before. The order has to name the stackup too: see order in the answer.",
             input_schema: schema(
                 json!({
                     "name": {"type": "string", "description": "Name of the stackup from stackup_list, for example JLC04161H-7628."},

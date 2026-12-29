@@ -126,7 +126,7 @@ enum Command {
 enum StackupKind {
     /// Those for a number of layers and a thickness, with every sheet.
     List(commands::stackup::StackupListArgs),
-    /// Write one into the board file.
+    /// Write one into the board file, with its number of copper layers.
     Apply(commands::stackup::StackupApplyArgs),
 }
 

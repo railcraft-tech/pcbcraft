@@ -8,6 +8,7 @@ use anyhow::{bail, ensure, Context, Result};
 use pcbcraft_domain::stackup::{layer_name, Build, SheetKind, Stackup, OUNCE_MM};
 use serde_json::Value;
 
+use super::copper_layers::{copper_layers, with_copper_layers};
 use super::format_mm;
 use crate::closed_board;
 use crate::form::{Edits, Form};
@@ -21,6 +22,8 @@ const DEFAULT_THICKNESS_MM: f64 = 1.6;
 /// What became of the board file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StackupChange {
+    /// How many copper layers the board had.
+    pub layers_before: usize,
     /// Of the finished board, with solder mask.
     pub thickness_mm: f64,
     pub thickness_before_mm: Option<f64>,
@@ -82,7 +85,7 @@ pub fn apply_stackup(path: &Path, stackup: &Stackup, kicad_bin: &Path) -> Result
     Ok(change)
 }
 
-fn root(board: &str) -> Result<Form> {
+pub(super) fn root(board: &str) -> Result<Form> {
     let root = Form::first(board).filter(|own| own.head(board) == "kicad_pcb");
     root.context("expected a kicad_pcb file")
 }
@@ -92,10 +95,8 @@ fn number(text: &str, form: Form, name: &str) -> Option<f64> {
 }
 
 fn copper_names(text: &str, root: Form) -> Vec<String> {
-    let layers = root.child(text, "layers");
-    let layers = layers.map_or_else(Vec::new, |own| own.children(text));
-    let names = layers.into_iter().filter_map(|own| own.string(text, 0));
-    names.filter(|own| own.ends_with(".Cu")).collect()
+    let layers = copper_layers(text, root).into_iter();
+    layers.map(|(name, _)| name).collect()
 }
 
 fn stackup_of(text: &str, root: Form) -> Option<Form> {
@@ -110,18 +111,14 @@ fn rows(text: &str, stackup: Form) -> Vec<(String, Form)> {
         .collect()
 }
 
-/// The text of the board with the stackup. What the file says about mask, silk,
+/// The text of the board with the stackup and its number of copper layers. What the file says about mask, silk,
 /// paste, and finish stays.
 fn with_stackup(text: &str, stackup: &Stackup) -> Result<(String, StackupChange)> {
+    let layers_before = copper_names(text, root(text)?).len();
+    let count = stackup.layers();
+    let text = &with_copper_layers(text, count)?;
     let root = root(text)?;
     let names = copper_names(text, root);
-    let count = stackup.layers();
-    ensure!(
-        names.len() == count,
-        "the board has {} copper layers, and {} is for {count}. Set the number of layers in KiCad's Board Setup first",
-        names.len(),
-        stackup.name
-    );
     for index in 0..count {
         let name = layer_name(index, count);
         ensure!(names.contains(&name), "the board has no layer {name}");
@@ -182,6 +179,7 @@ fn with_stackup(text: &str, stackup: &Stackup) -> Result<(String, StackupChange)
     }
     let next = edits.made_in(text);
     let change = StackupChange {
+        layers_before,
         thickness_mm,
         thickness_before_mm: before,
         had_stackup: ends.is_some(),
@@ -236,7 +234,7 @@ fn sheets(stackup: &Stackup) -> Vec<String> {
     own
 }
 
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
@@ -475,11 +473,29 @@ mod tests {
         assert_eq!(with_stackup(&next, &four()).unwrap().0, next);
     }
 
+    /// The board with two copper layers.
+    fn two(setup: &str) -> String {
+        let inner = "\t\t(4 \"In1.Cu\" signal)\n\t\t(6 \"In2.Cu\" signal)\n";
+        board(setup).replace(inner, "")
+    }
+
+    /// Of a board with two layers.
+    fn plain() -> Stackup {
+        let core = sheet(SheetKind::Core, 1.5, 4.5);
+        Stackup::new("JLC2", vec![0.035, 0.035], vec![vec![core]]).unwrap()
+    }
+
     #[test]
-    fn a_board_with_another_number_of_layers_is_refused() {
-        let two = board(BARE).replace("\t\t(4 \"In1.Cu\" signal)\n\t\t(6 \"In2.Cu\" signal)\n", "");
-        let err = with_stackup(&two, &four()).unwrap_err().to_string();
-        assert!(err.contains("has 2 copper layers"), "{err}");
+    fn a_board_gets_the_copper_layers_of_its_stackup() {
+        for setup in [BARE, ""] {
+            let (next, change) = with_stackup(&two(setup), &four()).unwrap();
+            assert_eq!(next, with_stackup(&board(setup), &four()).unwrap().0);
+            assert_eq!(change.layers_before, 2);
+            let (back, change) = with_stackup(&next, &plain()).unwrap();
+            assert_eq!(copper_names(&back, root(&back).unwrap()), ["F.Cu", "B.Cu"]);
+            assert_eq!(back.matches("(type \"copper\")").count(), 2);
+            assert_eq!(change.layers_before, 4);
+        }
         assert!(with_stackup("(kicad_sch)", &four()).is_err());
     }
 
@@ -541,9 +557,9 @@ echo '{"MaterialStackup":[{"Type":"Copper"},{"Type":"Dielectric","DielectricCons
     #[test]
     #[ignore = "runs the installed kicad-cli"]
     fn the_installed_kicad_reads_the_stackup_that_was_written() {
-        for setup in [BARE, OTHER, ""] {
+        for text in [board(BARE), board(OTHER), board(""), two(BARE), two("")] {
             let (_dir, path, _) = project("");
-            fs::write(&path, board(setup)).unwrap();
+            fs::write(&path, text).unwrap();
             let cli = crate::command::KiCadCli::from_env();
             let before = fs::read_to_string(&path).unwrap();
             let change = apply_stackup(&path, &four(), &cli.bin).unwrap();
@@ -553,6 +569,18 @@ echo '{"MaterialStackup":[{"Type":"Copper"},{"Type":"Dielectric","DielectricCons
             let text = fs::read_to_string(&path).unwrap();
             assert!(apply_stackup(&path, &four(), &cli.bin).unwrap().is_same);
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
+            // KiCad numbers the layers in the same way when it saves the board.
+            let words = ["pcb", "upgrade", "--force"].map(String::from);
+            let file = path.display().to_string();
+            cli.run(&[&words[..], &[file]].concat()).unwrap();
+            let saved = fs::read_to_string(&path).unwrap();
+            let layers = |text: &str| -> Vec<String> {
+                let own = root(text).unwrap().child(text, "layers").unwrap();
+                let own = own.children(text).into_iter();
+                let own = own.filter(|own| own.text(text).contains(".Cu\""));
+                own.map(|own| own.text(text).to_string()).collect()
+            };
+            assert_eq!(layers(&saved), layers(&text));
         }
     }
 }

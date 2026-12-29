@@ -75,7 +75,7 @@ Returns data: `provider`, `layers`, `thicknessMm`, `outerOz`, `innerOz`, `asked`
 
 ## stackup_apply
 
-Returns data: `stackup`, `board`, `changed`, `backup`, `thicknessMm`, `thicknessBeforeMm`, `extraFee`, and `order`. It writes the board file, so a `Board` that was opened before still has the old stackup. See [stackups.md](../stackups.md#stackup-apply).
+Returns data: `stackup`, `board`, `changed`, `layers`, `layersBefore`, `backup`, `thicknessMm`, `thicknessBeforeMm`, `extraFee`, and `order`. It writes the board file, so a `Board` that was opened before still has the old stackup. See [stackups.md](../stackups.md#stackup-apply).
 
 ## impedance_calculate
 

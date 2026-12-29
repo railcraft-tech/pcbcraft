@@ -257,7 +257,7 @@ The fields of the symbol win over those of the footprint, also when they are emp
 
 - New parts stand in rows below the board, sheet by sheet. Place them with a [draft](scripting-api/Draft.md) afterwards.
 - The fields of a new footprint look as on the board already: when more than half of the parts with the same footprint hide their reference, or have it at another place or in another size, a new part has it so too. Each of these is asked by itself. Otherwise it is as in the library.
-- A part with another footprint keeps its place, side, angle, and lock. A reference or value that was hidden stays hidden. Both keep their place too when the footprint is only taken anew.
+- A part with another footprint keeps its place, side, angle, and lock. A reference or value that was hidden stays hidden. Both keep their place too when the footprint is only taken anew, or when another one is drawn the same.
 - A part that is only on the board keeps its reference, fields, marks, and the nets of its pads by their numbers too. A value that was the name of the old footprint becomes that of the new one. When several parts have the same reference, such as `REF**`, the answer names their ids, and `--footprint` takes an id in place of the reference. A new pad has no net, and `notes` says so: only a symbol can give it one.
 - Tracks, vias, and zones of a net that only got a new name go along. When its pads went to several nets, `notes` says that the copper has to be cut.
 - Footprints come from the libraries that KiCad knows for the project. When a library is not installed, a part of the board with the same footprint is the source, and `from` says `board`.

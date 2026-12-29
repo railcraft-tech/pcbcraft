@@ -17,7 +17,7 @@ use crate::net::{atom_at, parse_sexp};
 use crate::sexp_util::gets_id;
 
 /// What a part on a board has and one in a library does not, or has of its own.
-const OWN: [&str; 14] = [
+pub(super) const OWN: [&str; 14] = [
     "version",
     "generator",
     "generator_version",
@@ -136,15 +136,15 @@ pub(super) fn on_board(definition: &str, part: &WantedPart, placing: &Placing) -
         None => own.push_str(&attributes_of(mark.as_slice(), part.marks)),
     }
     edits.insert(last.unwrap_or(layer).end, own);
-    Ok(laid(&edits.made_in(text)))
+    Ok(laid(&edits.made_in(text), 1))
 }
 
 /// Base64 data has line breaks that count, so such a footprint keeps its lines.
-fn laid(text: &str) -> String {
+pub(super) fn laid(text: &str, depth: usize) -> String {
     if text.contains("(data |") {
         text.to_string()
     } else {
-        laid_out(text, 1)
+        laid_out(text, depth)
     }
 }
 
@@ -316,7 +316,7 @@ fn pads_with_nets(
 }
 
 /// The net of a pad, and what its pin is.
-fn set_pad(text: &str, pad: Form, net: Option<&PadNet>, edits: &mut Edits) {
+pub(super) fn set_pad(text: &str, pad: Form, net: Option<&PadNet>, edits: &mut Edits) {
     let children = pad.children(text);
     for child in &children {
         if ["net", "pinfunction", "pintype"].contains(&child.head(text)) {
@@ -443,18 +443,23 @@ pub(super) fn set_hidden(
     Ok(())
 }
 
-/// Every id in a library is there in each part that is made from it, so a part
-/// gets its own. Groups name theirs too. Many libraries have none.
-fn with_new_ids(text: &str) -> String {
+/// The text with other ids. Groups name those of their things, so they change too.
+pub(super) fn with_ids(text: &str, mut new: impl FnMut() -> String) -> String {
     let mut ids: HashMap<&str, String> = HashMap::new();
     for rest in text.split("(uuid \"").skip(1) {
         if let Some((id, _)) = rest.split_once('"') {
-            ids.entry(id).or_insert_with(|| Uuid::new_v4().to_string());
+            ids.entry(id).or_insert_with(&mut new);
         }
     }
     let words = text.split('"');
     let words = words.map(|word| ids.get(word).map_or(word, String::as_str));
-    let text = &words.collect::<Vec<_>>().join("\"");
+    words.collect::<Vec<_>>().join("\"")
+}
+
+/// Every id in a library is there in each part that is made from it, so a part
+/// gets its own. Many libraries have none.
+fn with_new_ids(text: &str) -> String {
+    let text = &with_ids(text, || Uuid::new_v4().to_string());
     let mut edits = Edits::default();
     let things = Form::first(text).map_or_else(Vec::new, |root| root.children(text));
     for thing in things {

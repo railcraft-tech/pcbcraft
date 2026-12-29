@@ -1,9 +1,12 @@
 use std::fs;
 
+use pcbcraft_application::footprint;
 use pcbcraft_domain::board_update::{compare, parts_without_symbol, PlacedPart, Wishes};
+use serde_json::json;
 
 use super::*;
 use crate::geometry::hidden;
+use crate::net::children;
 
 const BOARD: &str = "(kicad_pcb
 \t(version 20260206)
@@ -391,6 +394,132 @@ fn a_keepout_of_a_footprint_is_where_its_part_is() {
         let sides = [x + 1.0, x + 3.0, y - 2.0, y + 1.0];
         assert_eq!(keepout("R2"), ("F.Cu".into(), sides));
     }
+}
+
+/// A project with [`BOARD`], on which both parts have a footprint with a keepout.
+fn project_with_keepouts(name: &str) -> (ScratchDir, PathBuf) {
+    let folder = ScratchDir::new(name);
+    let board = folder.join("a.kicad_pcb");
+    fs::write(&board, with_keepouts(BOARD).text).unwrap();
+    (folder, board)
+}
+
+#[test]
+fn a_footprint_of_a_board_lies_in_the_library_as_the_one_it_was_made_from() {
+    let (folder, board) = project_with_keepouts("export-footprints");
+    let kicad = KiCad::from_env();
+    let answer = footprint::export(&kicad, &folder, &board, "mine").unwrap();
+    // R1 is on the back and turned, R2 is not.
+    let expected = json!([{"footprint": "mine:R2", "parts": ["R1", "R2"], "written": true}]);
+    assert_eq!(answer["footprints"], expected, "{answer}");
+    assert_eq!(answer["notes"], json!([]));
+
+    let libraries = Libraries::of(&folder, Table::Footprints).unwrap();
+    let (_, text) = libraries.footprint_text("mine:R2").unwrap().unwrap();
+    let drawn = |text: &str| library_footprint(text, "").unwrap();
+    assert!(changes(&drawn(&text), &drawn(LIBRARY)).is_empty(), "{text}");
+    assert!(text.starts_with("(footprint \"R2\"\n\t(version 20260206)\n\t(generator \"pcbcraft\")"));
+    assert!(text.contains("\"Reference\" \"REF**\"") && text.contains("\"Value\" \"R2\""));
+    let corners = ["1 -2", "3 -2", "3 1", "1 1"];
+    assert!(
+        corners
+            .iter()
+            .all(|xy| text.contains(&format!("(xy {xy})"))),
+        "{text}"
+    );
+    let of_board = [
+        "\t(at ",
+        "(net ",
+        "(path ",
+        "sheet",
+        "ki_fp_filters",
+        "\"Note\"",
+        "p1",
+        "units",
+    ];
+    let left = of_board.iter().filter(|word| text.contains(*word));
+    // The places of pads and texts are deeper.
+    let left: Vec<_> = left
+        .filter(|word| **word != "\t(at " || text.contains("\n\t(at "))
+        .collect();
+    assert!(left.is_empty(), "{left:?} in {text}");
+    let group = text.split("(members ").nth(1).unwrap();
+    let id = group.split('"').nth(1).unwrap();
+    assert_eq!(text.matches(id).count(), 2, "the group names its pad");
+
+    // Once more there is nothing to write.
+    let again = footprint::export(&kicad, &folder, &board, "mine").unwrap();
+    assert_eq!(again["footprints"][0]["written"], false, "{again}");
+    assert_eq!(again["registered"], false);
+}
+
+#[test]
+#[ignore = "runs the installed kicad-cli"]
+fn the_installed_kicad_reads_an_exported_library() {
+    let (folder, board) = project_with_keepouts("export-kicad");
+    let kicad = KiCad::from_env();
+    footprint::export(&kicad, &folder, &board, "mine").unwrap();
+    let words = ["fp", "upgrade", "--force", "--output"].map(String::from);
+    let files = ["read.pretty", "mine.pretty"].map(|name| folder.join(name).display().to_string());
+    kicad.cli.run(&[&words[..], &files[..]].concat()).unwrap();
+    let read = fs::read_to_string(folder.join("read.pretty/R2.kicad_mod")).unwrap();
+    let drawn = |text: &str| library_footprint(text, "").unwrap();
+    assert!(changes(&drawn(&read), &drawn(LIBRARY)).is_empty(), "{read}");
+    assert!(
+        read.contains("(tracks not_allowed)") && read.contains("(xy 3 -2)"),
+        "{read}"
+    );
+}
+
+#[test]
+fn a_library_has_a_name_that_can_be_a_file_and_is_of_the_project() {
+    let (folder, board) = project_with_keepouts("export-names");
+    let row = r#"(lib (name "far")(type "KiCad")(uri "/nowhere/far.pretty"))"#;
+    fs::write(folder.join("fp-lib-table"), format!("(fp_lib_table {row})")).unwrap();
+    let refused = |name: &str| {
+        let answer = footprint::export(&KiCad::from_env(), &folder, &board, name);
+        answer.unwrap_err().to_string()
+    };
+    for name in ["", "../up", "a:b", ".hidden"] {
+        assert!(refused(name).contains("no name for a library"), "{name}");
+    }
+    assert!(refused("far").contains("not one of the project"));
+    // Nor does a board write outside of the library.
+    let text = fs::read_to_string(&board).unwrap();
+    fs::write(&board, text.replace("\"own:R2\"", "\"own:../R2\"")).unwrap();
+    let answer = footprint::export(&KiCad::from_env(), &folder, &board, "mine").unwrap();
+    assert_eq!(answer["footprints"], json!([]));
+    assert_eq!(
+        answer["notes"][0],
+        "R1, ../R2: a file cannot have this name"
+    );
+}
+
+/// The footprints of a board got another name when they went into a library.
+#[test]
+fn texts_stay_where_they_are_when_only_the_name_of_the_footprint_is_new() {
+    let own = in_library_of(BOARD);
+    let footprints = [("mine:R".to_string(), FoundFootprint::Library(own))].into();
+    let parts = [wanted("R1", "mine:R", ["A", ""])];
+    let placed = placed_board(BOARD).unwrap();
+    let update = compare(&parts, &placed, &Wishes::default());
+    let made = KiCad::from_env().updated(BOARD, &parts, &placed, &update, &footprints);
+    let made = made.unwrap().text;
+    follows(&parts, &made);
+    assert!(made.contains("\"R1\"\n\t\t\t(at 3 3 90)"), "{made}");
+}
+
+/// The only footprint of a board, whose reference somebody then moved in the
+/// library.
+fn in_library_of(board: &str) -> Definition {
+    let folder = ScratchDir::new("export-one");
+    let path = folder.join("a.kicad_pcb");
+    fs::write(&path, board).unwrap();
+    footprint::export(&KiCad::from_env(), &folder, &path, "mine").unwrap();
+    let file = folder.join("mine.pretty/R.kicad_mod");
+    let text = fs::read_to_string(file).unwrap();
+    assert!(text.contains("(at 3 -3 180)"), "{text}");
+    definition(text.replace("(at 3 -3 180)", "(at 9 9 180)")).unwrap()
 }
 
 #[test]

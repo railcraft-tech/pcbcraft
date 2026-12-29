@@ -171,6 +171,10 @@ Returns data: one catalog card, or an array of cards. See [parts.md](../parts.md
 
 Returns data: `same`, `copy`, `original`, `pads` (what decides whether the part fits, one text for each pad), `looks` (corners, solder mask, paste, and drawings), and `whole` when all pads were mirrored or turned. See [parts.md](../parts.md#compare-a-footprint-with-its-original).
 
+## footprint_export
+
+Returns data: `library`, `folder`, `registered` (the project did not know the library), `footprints`, each with its new name `footprint`, the `parts` that have it, and `written`, and `notes`. It writes into the project. See [parts.md](../parts.md#take-the-footprints-of-a-board-into-a-library).
+
 ## net_dump
 
 Returns data: each net named `name` with `trackWidthsMm`, `routed` (`totalMm`, `layersMm`, `vias`), `pins` (`#{ ref, pin, name }`), and `connections` (`#{ from, to }` pins), because scripts default to `format: "json"`. See [nets.md](../nets.md).

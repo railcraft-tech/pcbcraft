@@ -602,6 +602,19 @@ fn registry() -> Vec<Tool> {
             run: |cwd, args: args::FootprintCompareArgs| footprint::compare(cwd, &args),
         },
         tool! {
+            name: "footprint_export",
+            description: "Write the footprints of the board into a library of the project, one file for each name, and register the library in fp-lib-table. For a board whose libraries are not there, or whose footprints were changed on it. They are as in a library: on the front, not turned, without nets and references. footprints lists each with the parts that have it. Where parts have the same name and another drawing, most of them decide, and notes names the others. A footprint that the library has already is not written again; when it is drawn in another way there, nothing is written at all. The schematic still has the old names: set footprint for each part with a schematic draft, then kicad_update_pcb. A new library is a folder NAME.pretty beside the project file.",
+            input_schema: schema(
+                json!({
+                    "library": {"type": "string", "description": "Name of the library: one of the project, or a new one."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &["library"],
+            ),
+            run: |cwd, args: args::FootprintExportArgs| footprint::export(cwd, &args),
+        },
+        tool! {
             name: "net_dump",
             description: "Print one net: its track widths, its routed length by copper layer (track centrelines, without via height) and via count, every pin on it from the schematic, the pin-to-pin joins along tracks and vias, and the pins no track or via reaches (a pour is not a join, so a pin tied only by a zone is listed there too). board_summary lists the net names.",
             input_schema: schema(

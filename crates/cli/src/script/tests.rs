@@ -18,6 +18,8 @@ const SHEETS: &str = concat!(
     "/tests/fixtures/small-schematic"
 );
 const FIELDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fields");
+/// A board with its schematic, which has a sub-sheet.
+const PROJECT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/crosscheck");
 const PAGES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../docs/user-guide/scripting-api"
@@ -43,10 +45,31 @@ fn copy_of(fixture: &str) -> ScratchDir {
 
 /// A project with three sheets and its own symbols.
 fn sheets() -> ScratchDir {
+    whole(SHEETS)
+}
+
+/// A copy of every file of a fixture.
+fn whole(fixture: &str) -> ScratchDir {
     let dir = ScratchDir::new("script-sheets");
-    for entry in std::fs::read_dir(SHEETS).unwrap() {
+    for entry in std::fs::read_dir(fixture).unwrap() {
         let entry = entry.unwrap();
         std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+    }
+    dir
+}
+
+/// A board with its schematic, whose sheets the installed KiCad has saved
+/// again: a draft takes none of an older KiCad.
+fn project() -> ScratchDir {
+    let dir = whole(PROJECT);
+    for sheet in ["board.kicad_sch", "channel.kicad_sch"] {
+        let program = std::env::var("KICAD_CLI").unwrap_or("kicad-cli".into());
+        let upgraded = std::process::Command::new(program)
+            .args(["sch", "upgrade", "--force"])
+            .arg(dir.join(sheet))
+            .output()
+            .expect("kicad-cli is installed");
+        assert!(upgraded.status.success(), "{upgraded:?}");
     }
     dir
 }
@@ -795,6 +818,7 @@ const GUIDES: &[&str] = pages![
     "docs/user-guide/ghdl.md",
     "docs/user-guide/fields.md",
     "docs/user-guide/stackups.md",
+    "docs/user-guide/parts.md",
     "dist/.skills/pcbcraft-scripting/SKILL.md",
     "dist/.skills/pcbcraft-spice/SKILL.md",
     "dist/.skills/pcbcraft-spice/recipes.md",
@@ -880,6 +904,8 @@ fn run_some_examples<'a>(pages: impl IntoIterator<Item = &'a str>, only_with: &[
             }
             let dir = if has(&["schematic"]) {
                 sheets()
+            } else if has(&["project"]) {
+                project()
             } else if has(&["elmer", "openems"]) {
                 lines()
             } else {
@@ -898,13 +924,14 @@ fn run_examples<'a>(pages: impl IntoIterator<Item = &'a str>, only_with: &[&str]
     assert!(count > 0, "no example needs {only_with:?}");
 }
 
-/// What an example can need, in this order, and a test runs it. The last one
-/// takes the network, so nothing runs it.
-const NEEDS: [&[&str]; 11] = [
+/// What an example can need, in this order, and a test runs it. A project is a
+/// board with its schematic. The last one takes the network, so nothing runs it.
+const NEEDS: [&[&str]; 12] = [
     &[],
     &["schematic"],
     &["kicad-cli"],
     &["kicad-cli", "schematic"],
+    &["kicad-cli", "project"],
     &["ngspice"],
     &["ngspice", "schematic"],
     &["ghdl"],
@@ -968,6 +995,12 @@ fn the_kicad_examples_in_the_guide_and_the_skill_run() {
 #[ignore = "needs kicad-cli"]
 fn the_schematic_kicad_examples_run() {
     run_examples(pages_with_sheets(), &["kicad-cli", "schematic"]);
+}
+
+#[test]
+#[ignore = "needs kicad-cli"]
+fn the_kicad_examples_with_a_board_and_its_schematic_run() {
+    run_examples(GUIDES.iter().copied(), &["kicad-cli", "project"]);
 }
 
 /// The pages about simulated circuits.

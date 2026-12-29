@@ -4,7 +4,7 @@
 
 mod compare;
 
-pub use compare::{changes, differences, Differences};
+pub use compare::{alike, changes, differences, Differences};
 
 use crate::geometry::{opposite_layer, rotate_point, Point, Window};
 

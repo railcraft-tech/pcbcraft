@@ -63,6 +63,7 @@ pcbcraft parts download-datasheet --supplier lcsc C55266 --output-dir=datasheets
 pcbcraft components sync <project.kicad_pro>
 pcbcraft components show C12345
 pcbcraft footprint compare own:EC11E Rotary_Encoder:RotaryEncoder_Alps_EC11E-Switch_Vertical_H20mm
+pcbcraft footprint export --library mine
 pcbcraft net GND dump
 pcbcraft board setup jlcpcb
 pcbcraft board setup pcbway

@@ -162,6 +162,8 @@ Rails are objects with string `min` and `max`, both required, for example `"3.3V
 
 `pcbcraft footprint compare own:EC11E Rotary_Encoder:RotaryEncoder_Alps_EC11E-Switch_Vertical_H20mm` (MCP `footprint_compare`) says what a copy in the library of the project has in another way than its original: pads that are new, gone, elsewhere, or have another size or hole. Run it after you changed a copied footprint, and before you give a net to a pad that only the copy has. ERC, DRC, and `FootprintSync` cannot see such a mistake, because board, library, and schematic agree.
 
+`pcbcraft footprint export --library mine` (MCP `footprint_export`) writes the footprints of the board into a library of the project, for a board whose libraries are missing. The schematic gets the new names with `d.set(ref, #{ footprint: ... })`, and the board with `kicad_update_pcb`.
+
 ## Nets
 
 `pcbcraft net GND dump` prints track widths, the pin count, the routed length by layer with the via count, and the direct pin-to-pin joins. A join is tracks, arcs, and vias between two pins with no other pin between them; a track or via joins a pad when its copper touches the pad. A pour is not a join, so `no track join:` lists the pins nothing routed reaches: unrouted pins, or pins tied by a pour. The pin list is cached in `.pcbcraft/net.sqlite` and rebuilt when a schematic or the board changes. The same net name can appear as more than one component.

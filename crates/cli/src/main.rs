@@ -7,9 +7,10 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::commands::args::{
     type_list_help, AltArgs, BoardProfile, BoardSetupArgs, CplArgs, DatasheetArgs, DownloadArgs,
-    DrawingArgs, FileArgs, FootprintCompareArgs, InitTypeArgs, InstallSkillsArgs, NetClassAddArgs,
-    NetClassListArgs, NetClassRemoveArgs, NetDumpArgs, RunArgs, ScriptApiArgs, ScriptListArgs,
-    ScriptRunArgs, SearchArgs, ShowArgs, SingleRunArgs, SyncArgs, TestsDir, TwoDArgs,
+    DrawingArgs, FileArgs, FootprintCompareArgs, FootprintExportArgs, InitTypeArgs,
+    InstallSkillsArgs, NetClassAddArgs, NetClassListArgs, NetClassRemoveArgs, NetDumpArgs, RunArgs,
+    ScriptApiArgs, ScriptListArgs, ScriptRunArgs, SearchArgs, ShowArgs, SingleRunArgs, SyncArgs,
+    TestsDir, TwoDArgs,
 };
 use crate::commands::output::{Frontend, Outcome};
 
@@ -300,6 +301,8 @@ enum ComponentsKind {
 enum FootprintKind {
     /// What was changed in a copy of a footprint: its pads and its drawings.
     Compare(FootprintCompareArgs),
+    /// Write the footprints of the board into a library of the project.
+    Export(FootprintExportArgs),
 }
 
 #[derive(Subcommand)]
@@ -430,6 +433,7 @@ fn run() -> Result<()> {
         },
         Command::Footprint { kind } => match kind {
             FootprintKind::Compare(args) => emit(commands::footprint::compare(&cwd, &args)),
+            FootprintKind::Export(args) => emit(commands::footprint::export(&cwd, &args)),
         },
         Command::Net(args) => match args.kind {
             NetKind::Dump => emit(commands::net::dump(&cwd, &args.dump)),

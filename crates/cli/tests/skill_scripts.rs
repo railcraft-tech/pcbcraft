@@ -503,7 +503,7 @@ fn ngspice_scripts_answer() {
             &["coil=L1", "net=+5V", "volts=4.5", "watts=5", "picture=1"],
         ),
     ] {
-        let picture = sheets.dir.join("chart.png");
+        let picture = sheets.dir.join(".pcbcraft/output/chart.png");
         sheets.json(script, args);
         assert!(picture.metadata().unwrap().len() > 1000, "{script}");
         std::fs::remove_file(picture).unwrap();

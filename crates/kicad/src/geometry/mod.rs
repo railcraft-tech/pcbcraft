@@ -184,14 +184,17 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
             );
         }
     }
-    let ignored = value
-        .pointer("/board/design_settings/rule_severities/starved_thermal")
-        .is_some_and(|severity| severity == "ignore");
+    let severities = value.pointer("/board/design_settings/rule_severities");
+    let ignores = |rule: &str| severities.is_some_and(|own| own[rule] == "ignore");
     Ok(ClearanceRules {
         min_clearance,
-        min_bridges: match ignored {
+        min_bridges: match ignores("starved_thermal") {
             true => 0,
             false => number("min_resolved_spokes", 2.0) as usize,
+        },
+        min_connection: match ignores("connection_width") {
+            true => 0.0,
+            false => number("min_connection", 0.0),
         },
         min_hole_to_hole: number("min_hole_to_hole", 0.0),
         min_track_width: number("min_track_width", 0.0),

@@ -2,6 +2,7 @@
 //! downward on screen, as in pcbnew.
 
 mod clearance;
+mod contact;
 mod corners;
 mod custom;
 mod draft;
@@ -13,6 +14,7 @@ mod offset;
 mod pour;
 mod raster;
 pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
+pub use contact::{contact, Contact};
 pub use corners::{track_paths, TrackAngle};
 pub use custom::{
     is_drilled, millimetres, parse_condition, Asked, AskedLengths, Bans, CustomRule, CustomRules,

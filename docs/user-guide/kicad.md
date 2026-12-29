@@ -69,7 +69,7 @@ What it does, in this order:
 
 A new via that no track and no pad of its net touches, such as one between two ground planes, becomes a *free* via, as when you place it by hand. KiCad 10.0.7 and later then leave its net alone. An older one can give it the net of a pour around it, and then `apply` takes the change back and says so.
 
-A draft can hold new tracks, vias, moved parts, and removed tracks together. The answer:
+A draft can hold new tracks, vias, moved parts, and removed tracks together. New copper zones go only to [a board that is not open](#a-board-that-is-not-open): with a zone in the draft, `apply` refuses a board that is open in KiCad before anything changes. Close the board there and apply again, or draw the zone by hand. Keepouts of a draft are never written, they are only for planning. The answer:
 
 | Key | Meaning |
 |---|---|
@@ -102,6 +102,7 @@ A lock file `~radio.kicad_pcb.lck` beside the board means that KiCad has it open
 
 - The file needs the format of the installed `kicad-cli`. An older one is refused. Save the board once in KiCad, or run `kicad-cli pcb upgrade radio.kicad_pcb`.
 - Teardrops stay as they are. KiCad makes them anew when you edit the board there.
+- New copper zones of a draft ([`d.zone`](scripting-api/Draft.md#zoneargs)) are added here, and filled with the others.
 - What [KiCad's API cannot move](#moving-parts) can be moved here, except for a part with a dimension or a table, and a turn of a part with a text box, a picture, or a barcode.
 
 ### Moving parts

@@ -13,6 +13,7 @@ use pcbcraft_domain::geometry::{
 use super::super::check::{close, near, place, reach, Candidate, Measure};
 use super::super::draft::{length, Draft, PadId};
 use super::super::pours::{connected, starved, Fill, Fills, Group, Pads};
+use super::cuts::Poured;
 use super::field::{Drill, Field, Kit, Nets};
 use super::router::nearest;
 
@@ -33,7 +34,8 @@ pub(super) fn plane() -> PadId {
 pub(super) struct Tools {
     /// The widest first. The others are for places beside pads.
     pub pens: Vec<usize>,
-    pub drill: Option<usize>,
+    /// None without vias. A second one is for places beside pads.
+    pub drills: Vec<usize>,
     /// For layers where custom rules do not allow all of the pens: the places
     /// in `pens` of those that they do, the usual one first. None at all where
     /// they allow no tracks.
@@ -88,6 +90,8 @@ pub(super) struct Scene {
     /// Closed by what cannot be moved.
     pub field: Field,
     pub movable: Movable,
+    /// Pours that are not to be cut.
+    pub poured: Poured,
     /// The largest distance any rule asks for.
     pub reach: f64,
     /// Layers past those for tracks, where only pours are.
@@ -201,7 +205,7 @@ impl Scene {
         movable: Movable,
     ) -> Self {
         let board = draft.board();
-        let nets = Nets::of(board);
+        let nets = Nets::of(board, &kit.spacing);
         let pours = board.pours.iter();
         let own = pours.filter(|pour| pour.net.as_ref().is_some_and(|net| tools.contains_key(net)));
         let mut planes: Vec<String> = Vec::new();
@@ -214,8 +218,9 @@ impl Scene {
         let moves: Vec<bool> = moves.collect();
         let skip = |index: usize| moves[index];
         Self {
+            poured: Poured::of(draft, &nets, &grid, layers, &kit.cuts),
             field: Field::of(board, (&draft.rules, &nets), grid, layers, &kit, &skip),
-            reach: reach(board, &draft.rules),
+            reach: reach(board, &draft.rules).max(kit.spacing.most()),
             kit,
             tools,
             nets,
@@ -232,6 +237,22 @@ impl Scene {
     pub fn layers(&self) -> impl Iterator<Item = (usize, &str)> {
         let layers = self.field.layers.iter().chain(&self.planes);
         layers.map(String::as_str).enumerate()
+    }
+
+    /// Points along a line, about one for each cell.
+    pub fn places<'a>(&self, line: &'a [Point]) -> impl Iterator<Item = Point> + 'a {
+        let step = self.grid().step;
+        line.windows(2).flat_map(move |pair| {
+            let (from, to) = (pair[0], pair[1]);
+            let steps = (distance(from, to) / step).ceil().max(1.0) as usize;
+            (0..steps).map(move |at| {
+                let share = at as f64 / steps as f64;
+                Point::new(
+                    from.x + (to.x - from.x) * share,
+                    from.y + (to.y - from.y) * share,
+                )
+            })
+        })
     }
 
     /// What a length costs to go.
@@ -251,8 +272,8 @@ impl Scene {
     }
 
     pub fn drill(&self, net: &str) -> Drill {
-        let drill = self.tools[net].drill;
-        self.kit.drills[drill.expect("only a drill makes vias")]
+        let drill = self.tools[net].drills.first();
+        self.kit.drills[*drill.expect("only a drill makes vias")]
     }
 }
 
@@ -303,7 +324,7 @@ impl Copper {
 
     /// The nets with pours that are routed or can be moved.
     pub fn poured(&self) -> impl Iterator<Item = &String> {
-        let nets = self.draft.base().pours.iter();
+        let nets = self.draft.board().pours.iter();
         let nets: BTreeSet<&String> = nets.filter_map(|pour| pour.net.as_ref()).collect();
         let nets = nets.into_iter();
         nets.filter(|net| self.scene.tools.contains_key(*net))
@@ -500,14 +521,24 @@ impl Copper {
         };
         let (from, to) = (at(from), at(to));
         let is_free = |end: &(BTreeSet<_>, bool)| end.0.is_empty() && !end.1;
+        let along = || {
+            let mut along = BTreeSet::new();
+            for shape in self.shapes_of(piece) {
+                let own = self.touched_by(&shape.occupied, Some(&shape.layer), net);
+                along.extend(self.things(own, piece));
+            }
+            along
+        };
         if !is_free(&from) && !is_free(&to) {
-            return Use::Full;
+            // From one thing to the same thing, such as what is left at a joint.
+            let same = from.0.len() == 1 && from.0 == to.0 && !from.1 && !to.1;
+            return if same && along() == from.0 {
+                Use::None
+            } else {
+                Use::Full
+            };
         }
-        let mut along = BTreeSet::new();
-        for shape in self.shapes_of(piece) {
-            let own = self.touched_by(&shape.occupied, Some(&shape.layer), net);
-            along.extend(self.things(own, piece));
-        }
+        let mut along = along();
         along.retain(|own| !from.0.contains(own) && !to.0.contains(own));
         let both = is_free(&from) && is_free(&to);
         // What only touches the round end that is in use does not need the rest.
@@ -604,7 +635,7 @@ impl Copper {
     /// Whether a pour of the net is at a point.
     fn in_pour(&self, at: Point, layer: Option<&str>, net: &str) -> bool {
         let mut own = self.fills().filter(|fill| {
-            let pour = &self.draft.base().pours[fill.pour];
+            let pour = &self.draft.board().pours[fill.pour];
             pour.net.as_deref() == Some(net) && layer.is_none_or(|layer| fill.layer == layer)
         });
         own.any(|fill| {
@@ -615,55 +646,60 @@ impl Copper {
 
     /// What is near a line with these corners.
     pub fn around(&self, points: &[Point], width: f64) -> Vec<usize> {
-        let xs = || points.iter().map(|at| at.x);
-        let ys = || points.iter().map(|at| at.y);
-        let half = width / 2.0;
-        let window = Window {
-            x_min: xs().fold(f64::INFINITY, f64::min) - half,
-            x_max: xs().fold(f64::NEG_INFINITY, f64::max) + half,
-            y_min: ys().fold(f64::INFINITY, f64::min) - half,
-            y_max: ys().fold(f64::NEG_INFINITY, f64::max) + half,
-        };
-        near(self.board(), window, self.scene.reach)
+        near(self.board(), window(points, width), self.scene.reach)
     }
 
     /// The rules that a new track or via breaks. Of other changes none.
     pub fn broken_by(&self, change: &Change) -> Vec<Measure> {
-        let (net, piece, around) = match change {
-            Change::Via {
-                net,
-                at,
-                diameter,
-                drill,
-            } => {
-                let piece = Candidate::Via {
-                    at: *at,
-                    diameter: Some(*diameter),
-                    drill: Some(*drill),
-                };
-                (net, piece, self.around(&[*at], *diameter))
-            }
-            Change::Track {
-                net,
-                layer,
-                width,
-                points,
-            } => {
-                let piece = Candidate::Track {
-                    points: points.clone(),
-                    layer: layer.clone(),
-                    width: Some(*width),
-                };
-                (net, piece, self.around(points, *width))
-            }
-            Change::Move { .. } | Change::Unroute { .. } => return Vec::new(),
+        let around = match change {
+            Change::Via { at, diameter, .. } => self.around(&[*at], *diameter),
+            Change::Track { points, width, .. } => self.around(points, *width),
+            _ => return Vec::new(),
+        };
+        let Some((net, piece)) = Candidate::of(change) else {
+            return Vec::new();
         };
         let (board, rules) = (self.board(), &self.draft.rules);
         let Ok((placed, mut measures, _)) = place(board, rules, net, &piece) else {
             return Vec::new();
         };
         measures.extend(placed.measures(board, &around, rules, self.draft.owners(None)));
+        measures.extend(self.crowded(change, &around));
+        if let Change::Track { layer, points, .. } = change {
+            measures.extend(self.forbidden_cut(net, layer, points));
+        }
         measures.retain(Measure::broken);
         measures
+    }
+
+    /// The first track or via since `mark` that is joined to copper of its net
+    /// by a neck. It can only be told when all of a connection is there.
+    pub fn neck_since(&self, mark: u32) -> Option<(&Change, Measure)> {
+        let (board, rules) = (self.board(), &self.draft.rules);
+        if rules.min_connection <= 0.0 {
+            return None;
+        }
+        let new = self.draft.items.iter().filter(|item| item.id >= mark);
+        new.into_iter().find_map(|item| {
+            let (net, piece) = Candidate::of(&item.change)?;
+            let (placed, ..) = place(board, rules, net, &piece).ok()?;
+            let around = near(board, placed.window(), TOUCH);
+            let owners = self.draft.owners(Some(item.id));
+            let mut necks = placed.necks(board, &around, rules, owners).into_iter();
+            Some((&item.change, necks.next()?))
+        })
+    }
+}
+
+/// The space that a line with these corners takes.
+pub(super) fn window(points: &[Point], width: f64) -> Window {
+    let xs = || points.iter().map(|at| at.x);
+    let ys = || points.iter().map(|at| at.y);
+    let half = width / 2.0;
+    Window {
+        x_min: xs().fold(f64::INFINITY, f64::min) - half,
+        x_max: xs().fold(f64::NEG_INFINITY, f64::max) + half,
+        y_min: ys().fold(f64::INFINITY, f64::min) - half,
+        y_max: ys().fold(f64::NEG_INFINITY, f64::max) + half,
     }
 }

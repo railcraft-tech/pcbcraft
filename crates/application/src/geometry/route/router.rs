@@ -1,7 +1,7 @@
 //! Makes one connection: looks for the cheapest way, takes away what it goes
 //! through, and lays it.
 
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use pcbcraft_domain::geometry::maze::{Areas, Ground, Leg, Prices, Search, Way, CELL};
 use pcbcraft_domain::geometry::{
@@ -12,6 +12,7 @@ use super::super::check::Measure;
 use super::super::pours::Group;
 use super::copper::{Copper, Piece, Scene, Tools};
 use super::engine::InTime;
+use super::field::Pen;
 use super::lay::{Broken, Spot};
 use super::traffic::{Place, Quarrels, Traffic};
 
@@ -20,7 +21,7 @@ const VIA_MM: f64 = 1.5;
 /// A bend of 45 and of 90 degrees.
 pub(super) const BENDS_MM: [f64; 2] = [0.1, 0.4];
 /// So far from a pad of the net a track may be narrower than its class says.
-const NECK_MM: f64 = 1.0;
+pub(super) const NECK_MM: f64 = 1.0;
 /// To go through a cell that copper closes which can be moved costs as much as
 /// this many free ones, and more for each time there was a quarrel about it.
 const CROSS: u32 = 10;
@@ -31,6 +32,10 @@ const THROUGH: u32 = 40;
 /// A place that is better left alone costs as much as this many free cells
 /// more.
 const DEAR: u32 = 8;
+/// The same for a pour of another net that is rather not cut.
+const POURED: u32 = 3;
+/// A piece with a width of its own is at least so long.
+const EVEN_MM: f64 = 0.3;
 /// How often a way that breaks a rule after all is looked for again.
 const AGAIN: usize = 8;
 
@@ -135,6 +140,12 @@ impl Ground for Seen<'_> {
             return through.then_some(CELL * THROUGH);
         };
         let mut price = CELL + CELL / 2 * rank as u32;
+        if self.scene.poured.is_cut(layer, cell, self.net) {
+            if self.scene.poured.never() {
+                return (self.mode == Mode::Through).then_some(CELL * THROUGH);
+            }
+            price += POURED * CELL;
+        }
         if !self.scene.field.dear[layer].is_open(cell, self.net) {
             price += DEAR * CELL;
         }
@@ -147,7 +158,12 @@ impl Ground for Seen<'_> {
     }
 
     fn via(&self, cell: usize) -> Option<u32> {
-        let drill = self.tools.drill?;
+        let drills = &self.tools.drills;
+        let drill = *if self.beside[cell] {
+            drills.last()?
+        } else {
+            drills.first()?
+        };
         if self.is_shut((self.scene.field.layers.len(), cell)) {
             return None;
         }
@@ -372,7 +388,7 @@ impl Router {
                 };
             };
             let copper = groups.iter().flat_map(|group| group.shapes.iter().copied());
-            let ends = self.ends_of(&way, &copper.collect::<Vec<_>>());
+            let ends = self.ends_of(net, &way, &copper.collect::<Vec<_>>());
             let legs = self.legs(net, &way, Mode::Lay);
             let laid = self.victims(net, &way, &legs).and_then(|victims| {
                 if !victims.is_empty() {
@@ -510,12 +526,68 @@ impl Router {
     /// The parts of a way with one pen each.
     fn legs(&self, net: &str, way: &Way, mode: Mode) -> Vec<Leg> {
         let seen = self.seen(net, mode);
+        let grid = seen.scene.grid();
         let last = seen.tools.pens.len() - 1;
-        way.legs(seen.scene.grid(), |layer, cell| {
-            let narrowest = || seen.ranks(layer).last().unwrap_or(last);
-            seen.pen(layer, cell).map_or_else(narrowest, |pen| pen.0)
-        })
+        let pens = seen.tools.pens.iter();
+        let pens: Vec<Pen> = pens.map(|&pen| seen.scene.kit.pens[pen]).collect();
+        let narrowest = |layer| seen.ranks(layer).last().unwrap_or(last);
+        let mut evened: HashMap<Place, usize> = HashMap::new();
+        for run in way.steps.chunk_by(|one, other| one.0 == other.0) {
+            if run.len() > 1 {
+                let ranks = run.iter();
+                let ranks = ranks.map(|&(layer, cell)| {
+                    let pen = seen.pen(layer, cell);
+                    pen.map_or_else(|| narrowest(layer), |pen| pen.0)
+                });
+                let places = run.iter().map(|step| grid.point(step.1));
+                let ranks = even_out(&places.collect::<Vec<_>>(), ranks.collect(), &pens);
+                evened.extend(run.iter().copied().zip(ranks));
+            }
+        }
+        way.legs(grid, |layer, cell| evened[&(layer, cell)])
     }
+}
+
+/// The pen at each place of a line, without pieces shorter than [`EVEN_MM`]:
+/// there a narrower one beside it goes on. It fits wherever a wider one does.
+fn even_out(places: &[Point], mut ranks: Vec<usize>, pens: &[Pen]) -> Vec<usize> {
+    if ranks.iter().all(|rank| *rank == ranks[0]) {
+        return ranks;
+    }
+    let narrower = |other: usize, own: usize| {
+        let (other, own) = (pens[other], pens[own]);
+        other.apart == own.apart && other.width < own.width
+    };
+    let mut on = 0.0;
+    let mut far = vec![0.0];
+    for pair in places.windows(2) {
+        on += distance(pair[0], pair[1]);
+        far.push(on);
+    }
+    // A narrow piece grows to both sides, so two that are close to each other
+    // meet.
+    let grown = (0..ranks.len()).map(|own| {
+        let is_near = |other: &usize| (far[*other] - far[own]).abs() <= EVEN_MM / 2.0 + 1e-9;
+        let before = (0..own).rev().take_while(is_near);
+        let near = before.chain((own..ranks.len()).take_while(is_near));
+        let near = near.map(|other| ranks[other]);
+        let narrow = near.filter(|&other| narrower(other, ranks[own]));
+        narrow.max().unwrap_or(ranks[own])
+    });
+    ranks = grown.collect();
+    for _ in 0..2 {
+        let change = ranks.iter().position(|rank| *rank != ranks[0]);
+        if let Some(change) = change.filter(|&at| narrower(ranks[at], ranks[0])) {
+            if (far[change] - far[0]).abs() < EVEN_MM {
+                let narrow = ranks[change];
+                ranks[..change].fill(narrow);
+            }
+        }
+        // The same from the other end, and then as it was again.
+        ranks.reverse();
+        far.reverse();
+    }
+    ranks
 }
 
 /// The middle line of a shape, or its middle.
@@ -541,4 +613,41 @@ pub(super) fn nearest(at: Point, (from, to): (Point, Point)) -> Point {
     let share = ((at.x - from.x) * way.x + (at.y - from.y) * way.y) / square;
     let share = share.clamp(0.0, 1.0);
     Point::new(from.x + way.x * share, from.y + way.y * share)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_has_no_tiny_pieces_with_a_width_of_their_own() {
+        let pen = |width, apart| Pen {
+            width,
+            clearance: 0.1,
+            asker: None,
+            apart,
+        };
+        let pens = [pen(0.3, None), pen(0.2, None)];
+        // One place in every 0.05 mm.
+        let evened = |ranks: &str, pens: &[Pen]| {
+            let places = (0..ranks.len()).map(|at| Point::new(at as f64 * 0.05, 0.0));
+            let own = ranks.bytes().map(|rank| usize::from(rank - b'0'));
+            let own = even_out(&places.collect::<Vec<_>>(), own.collect(), pens);
+            own.iter().map(usize::to_string).collect::<String>()
+        };
+        assert_eq!(evened("000000", &pens), "000000");
+        let one = evened("00000000001000000000000", &pens);
+        assert_eq!(one, "00000001111111000000000");
+        // Two that are close to each other become one.
+        let one = evened("0000000001000001000000000", &pens);
+        assert_eq!(one, "0000001111111111111000000");
+        // What is left at an end.
+        let one = evened("00000011000000000000", &pens);
+        assert_eq!(one, "11111111111000000000");
+        let one = evened("00000000000011000000", &pens);
+        assert_eq!(one, "00000000011111111111");
+        // Not where the narrower one is closer to others.
+        let pens = [pen(0.3, Some(0)), pen(0.2, None)];
+        assert_eq!(evened("0000001000000", &pens), "0000001000000");
+    }
 }

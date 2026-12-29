@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use pcbcraft_application::ports::{Copper, Edit, OpenBoard, Original, Part};
 use protobuf::well_known_types::any::Any;
@@ -228,6 +228,8 @@ impl LiveBoard {
         for edit in edits {
             match edit {
                 Edit::Add { copper, free } => create.items.push(item_of(copper, *free)?),
+                // What takes a zone back exactly was never tried with KiCad.
+                Edit::AddZone { .. } => bail!("zones are only added to a board file"),
                 Edit::Delete(id) => delete.item_ids.push(id_of(id)),
                 Edit::Move(motion) => {
                     let now = if motion.flip {

@@ -579,6 +579,7 @@ mod tests {
                 copper: Vec::new(),
                 removed: Vec::new(),
                 moved: Vec::new(),
+                zones: Vec::new(),
                 checked: None,
             }))
         }

@@ -69,6 +69,25 @@ fn a_net_that_may_have_no_vias_says_why_it_is_open() {
     assert_eq!(answer["open"][0]["forbidden"], forbidden, "{answer}");
 }
 
+#[test]
+fn a_wish_for_more_distance_leaves_the_rules_of_a_layer_alone() {
+    let wide = least(Quantity::TrackWidth, 0.4, "A.Layer == 'In1.Cu'");
+    let closed = no_tracks("closed", "A.NetName == 'S*' && A.Layer == 'B.Cu'");
+    let mut draft = fenced().with(with(rules(), vec![wide, closed]));
+    let options = RouteOptions {
+        spacing: vec![("SDA".into(), 0.6)],
+        ..RouteOptions::default()
+    };
+    let answer = route(&mut draft, "SDA", &options);
+    assert_eq!(answer["ok"], true, "{answer}");
+    let found = layers(&draft);
+    let inner = found.iter().filter(|own| own.0 == "In1.Cu");
+    assert!(inner.clone().count() > 0, "{found:?}");
+    assert!(inner.clone().all(|own| own.1 == 0.4), "{found:?}");
+    assert!(found.iter().all(|own| own.0 != "B.Cu"), "{found:?}");
+    assert_sound(&draft);
+}
+
 /// How far from the middle of the board a net goes around the end of a track.
 fn detour(custom: Vec<pcbcraft_domain::geometry::CustomRule>) -> f64 {
     let table = Table::new(&["F.Cu"])

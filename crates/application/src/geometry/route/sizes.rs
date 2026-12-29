@@ -10,7 +10,7 @@ use super::super::check::{has_ring, size};
 use super::super::draft::{length, Draft};
 use super::super::dump::round_mm;
 use super::copper::Tools;
-use super::field::{Drill, Kit, Pen};
+use super::field::{Drill, Kit};
 use super::RouteOptions;
 
 /// The copper that a net has: millimetres of track for each width, and how
@@ -101,23 +101,21 @@ impl Draft {
             let asked = AskedLengths::default();
             all = widths(options, &asked, rule.track_width, rules.min_track_width)?;
         }
+        let pens = kit.pens_of(net, &all, (rule.clearance, asker));
+        // Those that keep only the rules of the board come once more.
+        let starts = (0..pens.len()).step_by(all.len());
         let only = on_layers.into_iter().filter(|own| own.1 != all);
         let only = only.map(|(layer, own)| {
             let places = (0..all.len()).filter(|&place| own.contains(&all[place]));
-            (layer.clone(), places.collect())
+            let places: Vec<usize> = places.collect();
+            let each = starts.clone();
+            let each = each.flat_map(|start| places.iter().map(move |place| start + place));
+            (layer.clone(), each.collect())
         });
         let only = only.collect();
-        let pens = all.into_iter().map(|width| {
-            kit.pen(Pen {
-                width,
-                clearance: rule.clearance,
-                asker,
-            })
-        });
-        let pens = pens.collect();
         let demands = rules.demands(&Item::via(net));
-        let drill = if options.no_vias || demands.ban(&Nowhere).is_some() {
-            None
+        let drills = if options.no_vias || demands.ban(&Nowhere).is_some() {
+            Vec::new()
         } else {
             let size = |what: &str, of: Quantity, given: Option<f64>, class: Option<f64>, least| {
                 let asked = demands.range(of, &Nowhere);
@@ -131,15 +129,17 @@ impl Draft {
             let least = rules.min_via_drill;
             let drill = size("via drill", of, options.drill, rule.via_drill, least)?;
             has_ring(diameter, drill)?;
-            Some(kit.drill(Drill {
+            let drill = Drill {
                 diameter,
                 drill,
                 clearance: rule.clearance,
                 in_pad: options.via_in_pad,
                 asker,
-            }))
+                apart: None,
+            };
+            kit.drills_of(net, drill)
         };
-        Ok(Tools { pens, drill, only })
+        Ok(Tools { pens, drills, only })
     }
 
     /// The layers that custom rules close for a net.
@@ -157,7 +157,7 @@ impl Draft {
         let mut nets = Vec::new();
         let mut all = self.used();
         for net in self
-            .base()
+            .board()
             .pours
             .iter()
             .filter_map(|pour| pour.net.as_ref())
@@ -178,14 +178,7 @@ impl Draft {
             let mut widths = vec![width];
             let least = used.tracks.keys().next().map(|own| millimetres(*own));
             widths.extend(least.filter(|least| *least < width));
-            let mut pen = |width| {
-                kit.pen(Pen {
-                    width,
-                    clearance: rule.clearance,
-                    asker,
-                })
-            };
-            let pens = widths.into_iter().map(&mut pen).collect();
+            let pens = kit.pens_of(net, &widths, (rule.clearance, asker));
             let vias = used.vias.iter().filter(|own| own.0 .1 < own.0 .0);
             let most = vias.max_by_key(|own| own.1);
             let via = most
@@ -193,19 +186,18 @@ impl Draft {
                 .or(rule.via_diameter.zip(rule.via_drill))
                 .or(options.diameter.zip(options.drill));
             let banned = self.rules.demands(&Item::via(net)).ban(&Nowhere).is_some();
-            let drill = via
-                .filter(|_| !options.no_vias && !banned)
-                .map(|(diameter, drill)| {
-                    kit.drill(Drill {
-                        diameter,
-                        drill,
-                        clearance: rule.clearance,
-                        in_pad: options.via_in_pad,
-                        asker,
-                    })
-                });
+            let via = via.filter(|_| !options.no_vias && !banned);
+            let drills = via.map(|(diameter, drill)| Drill {
+                diameter,
+                drill,
+                clearance: rule.clearance,
+                in_pad: options.via_in_pad,
+                asker,
+                apart: None,
+            });
+            let drills = drills.map_or_else(Vec::new, |drill| kit.drills_of(net, drill));
             let only = self.closed(net);
-            nets.push((net.to_string(), Tools { pens, drill, only }));
+            nets.push((net.to_string(), Tools { pens, drills, only }));
         }
         nets
     }
@@ -260,7 +252,7 @@ impl Draft {
                     let used = nets.entry(net).or_default();
                     *used.vias.entry(sizes).or_default() += 1;
                 }
-                Change::Move { .. } | Change::Unroute { .. } => {}
+                _ => {}
             }
         }
         nets

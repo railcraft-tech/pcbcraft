@@ -16,6 +16,7 @@ use crate::fabrication::{KiCad, Zones};
 use crate::form::{Edits, Form};
 use crate::layout::{laid_out, quoted};
 use crate::net::{atom_at, children, head, parse_sexp, SExpr};
+use crate::new_zone::zone_form;
 use crate::record;
 use crate::saved::SavedFile;
 use crate::saved_board::is_same_item;
@@ -256,6 +257,13 @@ fn changed(text: &str, edits: &[Edit]) -> Result<String> {
                 let new = laid_out(&form_of(copper, &net, *free), 1);
                 made.insert(end, format!("\n\t{new}"));
             }
+            Edit::AddZone { id, zone } => {
+                let name = zone.net.as_deref().unwrap_or_default();
+                let net = numbers.get(name).cloned();
+                let net = net.unwrap_or_else(|| quoted(name));
+                let new = laid_out(&zone_form(id, zone, &net), 1);
+                made.insert(end, format!("\n\t{new}"));
+            }
             Edit::Delete(id) => made.remove(text, find(id)?),
             Edit::Move(motion) => {
                 let form = find(&motion.id)?;
@@ -472,6 +480,8 @@ fn copper_of(item: &SExpr, names: &HashMap<String, String>) -> Option<Copper> {
 mod tests {
     use std::fs;
 
+    use pcbcraft_domain::geometry::{polygon, IslandRule, PadLink, Pour};
+
     use super::*;
     use crate::scratch::ScratchDir;
 
@@ -616,6 +626,53 @@ mod tests {
         let expected = [&BOARD[..from], &BOARD[to..zone], new, &BOARD[zone..]].concat();
         assert_eq!(text, expected);
         assert!(changed(BOARD, &[Edit::Delete("none".into())]).is_err());
+    }
+
+    #[test]
+    fn a_zone_is_added_and_leaves_no_trace_when_it_goes() {
+        let corners = [(0.0, 0.0), (9.0, 0.0), (9.0, 9.5)].map(|(x, y)| Point::new(x, y));
+        let zone = Box::new(Pour {
+            id: String::new(),
+            name: String::new(),
+            net: Some("GND".into()),
+            layers: vec!["F.Cu".into()],
+            outline: polygon(&corners),
+            holes: Vec::new(),
+            priority: 1,
+            gap_mm: 0.2,
+            min_width_mm: 0.25,
+            pads: PadLink::Thermal,
+            thermal_gap_mm: 0.5,
+            bridge_mm: 0.5,
+            islands: IslandRule::Remove,
+        });
+        let id = "new".to_string();
+        let dir = ScratchDir::new("closed-zone");
+        let mut board = closed(&dir);
+        board
+            .change(
+                "zone",
+                &[Edit::AddZone {
+                    id: id.clone(),
+                    zone,
+                }],
+            )
+            .unwrap();
+        for part in [
+            "\n\t(zone\n\t\t(net \"GND\")\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"new\")",
+            "(xy 0 0) (xy 9 0) (xy 9 9.5)\n",
+        ] {
+            assert!(board.text.contains(part), "{part}\n{}", board.text);
+        }
+        let own = board.originals(std::slice::from_ref(&id)).unwrap();
+        // Filled, it is still the same zone.
+        let filled = "(fill yes\n\t\t\t(thermal_gap";
+        board.text = board.text.replacen("(fill\n\t\t\t(thermal_gap", filled, 1);
+        assert!(board.text.contains(filled) && board.altered(&own).unwrap().is_empty());
+        board.text = board.text.replacen("(priority 1)", "(priority 2)", 1);
+        assert_eq!(board.altered(&own).unwrap(), [id.clone()]);
+        board.change("back", &[Edit::Delete(id)]).unwrap();
+        assert_eq!(board.text, BOARD);
     }
 
     #[test]

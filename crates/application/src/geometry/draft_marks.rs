@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use pcbcraft_domain::geometry::{
-    distance, occupied_window, Change, Outline, PixelFrame, Point, Shape, Source,
+    distance, occupied_window, outline_window, Change, Outline, PixelFrame, Point, Shape, Source,
 };
 use pcbcraft_domain::overlay::{Length, Mark, MarkShape, Rgba, Style};
 
@@ -25,6 +25,7 @@ const INNER: [Rgba; 4] = [
     Rgba(0, 150, 170, 255),
     Rgba(120, 85, 50, 255),
 ];
+const KEEPOUT: Rgba = Rgba(90, 60, 60, 255);
 /// Broken rules that get their numbers written beside them.
 const NOTED: usize = 8;
 
@@ -104,6 +105,15 @@ impl Draft {
                     for copper in self.removed_outlines(&item.change, &shown) {
                         marks.push(outline(copper, solid(WHITE, 0.85)));
                         marks.push(outline(copper, dashed(OLD_PLACE)));
+                    }
+                }
+                Change::Zone(_) | Change::Keepout { .. } => {
+                    let shapes = item.change.shapes(copper, self.rules()).into_iter();
+                    let areas = shapes.chain(item.change.zone_outlines());
+                    let mut areas = areas.filter(|area| shown(&area.layer));
+                    // The same on every layer.
+                    if let Some(area) = areas.next() {
+                        areas_marks(&area, copper, frame, &mut marks);
                     }
                 }
                 Change::Track { .. } => {}
@@ -254,6 +264,25 @@ impl Draft {
         }
         marks.extend(notes);
     }
+}
+
+/// A new zone in the colour of its first layer, or a keepout of the draft with
+/// a dashed line, each with its name in the corner.
+fn areas_marks(area: &Shape, copper: &[String], frame: &PixelFrame, marks: &mut Vec<Mark>) {
+    let (name, color, mut line) = match &area.net {
+        Some(net) => {
+            let depth = copper.iter().position(|own| *own == area.layer);
+            let color = layer_color(depth.unwrap_or(0), copper.len());
+            (format!("zone {net}"), color, stroke(color, 3.0))
+        }
+        None => ("keepout".into(), KEEPOUT, dashed(KEEPOUT)),
+    };
+    line.fill = Some(Rgba(color.0, color.1, color.2, 45));
+    marks.push(outline(&area.occupied, line));
+    let window = outline_window(&area.occupied);
+    let (x, y) = frame.to_px(Point::new(window.x_min, window.y_min));
+    let size = text_px(frame);
+    marks.push(tag(frame, x + size * 0.3, y + size * 0.3, &name, color));
 }
 
 fn fade(frame: &PixelFrame) -> Mark {

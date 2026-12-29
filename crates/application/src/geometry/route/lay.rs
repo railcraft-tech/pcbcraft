@@ -9,6 +9,8 @@ use super::router::{axis, nearest, Router, BENDS_MM};
 /// A track that ends so close to the middle of a pad, or of a track or via of
 /// its net, ends there.
 const SNAP_MM: f64 = 0.25;
+/// This close to the end of a track it ends there, not beside it.
+const END_MM: f64 = 0.1;
 
 /// Pieces that would break rules, with those rules.
 pub(super) type Broken = Vec<(Change, Vec<Measure>)>;
@@ -33,6 +35,10 @@ impl Router {
         let mark = self.copper.draft.next;
         let first = self.copper.board().shapes.len();
         let laid = self.lay_pieces(net, way, legs, ends);
+        let laid = laid.and_then(|()| match self.copper.neck_since(mark) {
+            Some((piece, neck)) => Err(self.spot(piece, &neck)),
+            None => Ok(()),
+        });
         if laid.is_err() {
             self.copper.draft.take_back(mark);
         } else {
@@ -44,10 +50,19 @@ impl Router {
 
     /// Where a way really begins and ends: in the middle of the pad, not at
     /// the point of the grid beside it. `copper` is that of its groups.
-    pub fn ends_of(&self, way: &Way, copper: &[usize]) -> (Point, Point) {
+    pub fn ends_of(&self, net: &str, way: &Way, copper: &[usize]) -> (Point, Point) {
         let first = *way.steps.first().expect("a way has a start");
         let last = *way.steps.last().expect("a way has an end");
-        (self.anchor(first, copper), self.anchor(last, copper))
+        let vias = way.vias();
+        let end = |step: (usize, usize)| {
+            let covers = if vias.contains(&step.1) {
+                self.copper.scene.drill(net).diameter / 2.0
+            } else {
+                END_MM
+            };
+            self.anchor(step, covers, copper)
+        };
+        (end(first), end(last))
     }
 
     fn lay_pieces(
@@ -105,6 +120,8 @@ impl Router {
         let fits = |points: &[Point]| {
             let track = Placed::track(net, (points, layer, pen.width), pen.clearance);
             track.fits(board, &around, rules, scene.reach)
+                && !self.is_crowded(net, leg, points)
+                && self.copper.forbidden_cut(net, layer, points).is_none()
         };
         let ways = [through(&leg.points, from, to), Some(skewed)];
         let straight = ways.into_iter().flatten().find(|points| fits(points));
@@ -117,24 +134,26 @@ impl Router {
         }
     }
 
+    /// Whether a line comes closer to other nets than this run wants.
+    fn is_crowded(&self, net: &str, leg: &Leg, points: &[Point]) -> bool {
+        let scene = &self.copper.scene;
+        if scene.kit.spacing.group(net).is_none() {
+            return false;
+        }
+        let track = self.track(net, leg, points.to_vec());
+        let width = scene.kit.pens[scene.tools[net].pens[leg.pen]].width;
+        let around = self.copper.around(points, width);
+        !self.copper.crowded(&track, &around).is_empty()
+    }
+
     /// In how many places a line goes where tracks are better not.
     fn in_dear(&self, net: &str, layer: usize, line: &[Point]) -> usize {
         let scene = &self.copper.scene;
         let (grid, walls) = (scene.grid(), &scene.field.dear[layer]);
         let owner = scene.nets.number(Some(net));
-        let places = line.windows(2).flat_map(|pair| {
-            let (from, to) = (pair[0], pair[1]);
-            let steps = (distance(from, to) / grid.step).ceil().max(1.0) as usize;
-            (0..steps).map(move |step| {
-                let share = step as f64 / steps as f64;
-                Point::new(
-                    from.x + (to.x - from.x) * share,
-                    from.y + (to.y - from.y) * share,
-                )
-            })
-        });
-        let cells = places.filter_map(|at| grid.cell(at));
-        cells.filter(|&cell| !walls.is_open(cell, owner)).count()
+        let cells = scene.places(line).filter_map(|at| grid.cell(at));
+        let dear = cells.filter(|&cell| !walls.is_open(cell, owner)).count();
+        dear + self.copper.cuts(net, layer, line).0
     }
 
     fn track(&self, net: &str, leg: &Leg, points: Vec<Point>) -> Change {
@@ -157,27 +176,42 @@ impl Router {
         }
     }
 
-    /// The middle of the pad or track that a cell is in, when the cell is the
-    /// one beside it.
-    fn anchor(&self, (layer, cell): (usize, usize), copper: &[usize]) -> Point {
+    /// The middle of the pad or via that a cell is in. Or else the end of a
+    /// track, when it is nearer than `covers`, or the nearest point of a track.
+    fn anchor(&self, (layer, cell): (usize, usize), covers: f64, copper: &[usize]) -> Point {
         let scene = &self.copper.scene;
         let grid = scene.grid();
         let at = grid.point(cell);
         let Some((_, layer)) = scene.layers().nth(layer) else {
             return at;
         };
+        let reach = SNAP_MM.max(grid.step);
         let shapes = copper
             .iter()
             .map(|&index| &self.copper.board().shapes[index]);
         let shapes = shapes.filter(|shape| shape.layer == layer && shape.source != Source::Zone);
-        let middles = shapes.map(|shape| (shape, nearest(at, axis(shape))));
-        // That of an arc or of a bent pad may be beside it.
-        let middles = middles.filter(|(shape, middle)| contains(&shape.occupied, *middle));
-        let middles = middles.map(|own| own.1);
-        middles
-            .filter(|middle| distance(*middle, at) < SNAP_MM.max(grid.step))
-            .min_by(|one, other| distance(*one, at).total_cmp(&distance(*other, at)))
-            .unwrap_or(at)
+        let places = shapes.flat_map(|shape| {
+            let (from, to) = axis(shape);
+            let is_in = contains(&shape.occupied, at);
+            let ends = match shape.source {
+                Source::Via if is_in => vec![(0, from, f64::INFINITY)],
+                Source::Pad if is_in => vec![(0, from, reach)],
+                // An arc has no middle line here.
+                Source::Track if from != to => vec![(1, from, covers), (1, to, covers)],
+                _ => Vec::new(),
+            };
+            let beside = (2, nearest(at, (from, to)), reach);
+            let places = ends.into_iter().chain([beside]);
+            // The middle of an arc or of a bent pad may be beside it.
+            places.filter(|(_, middle, _)| contains(&shape.occupied, *middle))
+        });
+        let near = places.filter(|(_, middle, reach)| distance(*middle, at) < *reach);
+        near.map(|(rank, middle, _)| (rank, middle))
+            .min_by(|one, other| {
+                let away = |own: Point| distance(own, at);
+                (one.0.cmp(&other.0)).then(away(one.1).total_cmp(&away(other.1)))
+            })
+            .map_or(at, |own| own.1)
     }
 
     /// Add a piece, or say where it breaks a rule.
@@ -211,7 +245,7 @@ impl Router {
                 layer: layers.len(),
                 at: *at,
             },
-            Change::Move { .. } | Change::Unroute { .. } => {
+            _ => {
                 unreachable!("only tracks and vias are laid")
             }
         }

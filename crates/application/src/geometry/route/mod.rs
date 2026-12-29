@@ -4,11 +4,13 @@
 //! ([`lay`]), and [`engine`] decides what is connected next.
 
 mod copper;
+mod cuts;
 mod engine;
 mod field;
 mod lay;
 mod router;
 mod sizes;
+mod spacing;
 mod traffic;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,11 +22,14 @@ use pcbcraft_domain::geometry::{
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
 
+pub use self::cuts::Cuts;
+
 use self::copper::{Copper, Movable, Scene, Tools};
 use self::engine::{Engine, Left, Wanted};
 use self::field::{grids, Kit};
 use self::lay::Broken;
 use self::router::Router;
+use self::spacing::Spacing;
 use super::check::violations_json;
 use super::custom::{forbidden, name_unread};
 use super::draft::{length, pads_of, point_json, Draft};
@@ -59,6 +64,11 @@ pub struct RouteOptions {
     pub push: bool,
     /// But not those of these nets.
     pub keep: Vec<String>,
+    /// Patterns of net names as in net classes, and the distance in millimetres
+    /// that other nets keep from those that match. The rules of the board hold
+    /// besides, and are enough beside the pads of a net.
+    pub spacing: Vec<(String, f64)>,
+    pub cuts: Cuts,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -204,7 +214,7 @@ impl Draft {
         let first = self.next;
         let job = self.job(wanted, options)?;
         // What pours connect now has to stay connected.
-        let poured = self.base().pours.iter();
+        let poured = self.board().pours.iter();
         let poured = poured.filter_map(|pour| pour.net.as_ref());
         let poured = poured.filter(|net| options.push && job.tools.contains_key(*net));
         let poured: BTreeMap<String, Vec<Pads>> = poured
@@ -244,10 +254,18 @@ impl Draft {
     }
 
     fn job(&self, wanted: Vec<Wanted>, options: &RouteOptions) -> Result<Job, GeometryError> {
-        for net in &options.keep {
+        let spared = match &options.cuts {
+            Cuts::Never(nets) => nets.as_slice(),
+            _ => &[],
+        };
+        for net in options.keep.iter().chain(spared) {
             self.base().known_net(net)?;
         }
-        let mut kit = Kit::default();
+        let mut kit = Kit {
+            spacing: Spacing::of(self.board(), &options.spacing)?,
+            cuts: options.cuts.clone(),
+            ..Kit::default()
+        };
         let mut tools = BTreeMap::new();
         for own in &wanted {
             tools.insert(own.net.clone(), self.tools(&own.net, options, &mut kit)?);
@@ -358,7 +376,7 @@ impl Draft {
         }
         let edges = self.base.shapes.iter().filter(|shape| shape.inset);
         let board: f64 = edges.map(|edge| outline_area(&edge.occupied)).sum();
-        let pours = self.base.pours.iter();
+        let pours = self.board().pours.iter();
         let pours = pours.filter(|pour| pour.layers.iter().any(|own| own == layer));
         let poured: f64 = pours.map(|pour| outline_area(&pour.outline)).sum();
         board > 0.0 && poured / board > PLANE
@@ -367,7 +385,7 @@ impl Draft {
     /// The copper of a net in connected groups, the pours filled as they would
     /// be now. Copper that no pad is connected to is left out.
     fn groups(&self, net: &str) -> Vec<Group> {
-        let mut pours = self.base.pours.iter();
+        let mut pours = self.board().pours.iter();
         if pours.any(|pour| pour.net.as_deref() == Some(net)) {
             let fills = Arc::clone(self.shared_fills());
             return fills.nets.get(net).cloned().unwrap_or_default();
@@ -482,7 +500,7 @@ impl Draft {
                 }
                 Change::Via { .. } => vias += 1,
                 Change::Unroute { ids } => moved.extend(self.nets_of(ids)),
-                Change::Move { .. } => {}
+                Change::Move { .. } | Change::Keepout { .. } | Change::Zone(_) => {}
             }
         }
         let widths = widths.into_iter();

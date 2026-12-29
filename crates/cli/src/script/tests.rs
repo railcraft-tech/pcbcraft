@@ -1765,6 +1765,55 @@ fn many_nets_take_the_sizes_of_their_class() {
 }
 
 #[test]
+fn a_draft_has_keepouts_of_its_own_and_new_zones() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        let corners = [[18, 17], [22, 17], [22, 19], [18, 19]];
+        let closed = d.keepout(#{ layer: "F.Cu", points: corners, temporary: true });
+        emit([[closed.added, closed.id, closed.layers], [true, 1, ["F.Cu"]]]);
+        let track = #{ net: "SIG", layer: "F.Cu", width: 0.25, points: [[19.175, 20], [19.175, 18]] };
+        let answer = d.track(track);
+        emit([[answer.added, answer.violations[0].rule], [false, "keepout"]]);
+        let size = #{ near: [20, 18], net: "SIG", diameter: 0.6, drill: 0.3 };
+        let free = d.as_board().find_free(size).free.map(|place| place.at);
+        emit([free.filter(|at| at[1] > 16.8 && at[1] < 19.2 && at[0] > 17.8 && at[0] < 22.2), []]);
+        d.remove(1);
+        emit([d.track(track).added, true]);
+        // The rest of the settings comes from the zones that are there.
+        let zone = d.zone(#{ net: "SIG", layer: "B.Cu", points: corners, priority: 3 });
+        emit([[zone.added, zone.priority, zone.layers], [true, 3, ["B.Cu"]]]);
+        let filled = d.summary().zones[0];
+        emit([[filled.change, filled.net, filled.filled[0].layer], [zone.id, "SIG", "B.Cu"]]);
+        emit([b.draft(d.items()).items() == d.items(), true]);
+        "#,
+        7,
+    );
+}
+
+#[test]
+fn a_run_of_the_router_has_wishes_of_its_own() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let d = board().draft();
+        d.unroute("SIG");
+        let size = #{ net: "SIG", width: 0.25, diameter: 0.6, drill: 0.3 };
+        for wish in [#{ spacing: #{ "SI*": 0.3 } }, #{ avoid_pours: true }, #{ avoid_pours: false }] {
+            let answer = d.route(size + wish);
+            emit([[answer.ok, answer.connected], [true, 2]]);
+            d.undo();
+        }
+        "#,
+        3,
+    );
+}
+
+#[test]
 fn a_draft_starts_from_the_items_of_another() {
     let dir = board();
     assert_pairs(
@@ -1874,6 +1923,22 @@ fn a_draft_member_fails_like_a_tool() {
             "unknown field `width`",
         ),
         (r#"d.autoroute(#{ keep: ["sig"] })"#, "did you mean 'SIG'?"),
+        (
+            r#"d.autoroute(#{ avoid_pours: "sig" })"#,
+            "did you mean 'SIG'?",
+        ),
+        (
+            r#"d.autoroute(#{ spacing: #{ "USB_*": 0.5 } })"#,
+            "no net that matches 'USB_*'",
+        ),
+        (
+            r#"d.keepout(#{ points: [[1, 1], [2, 1], [2, 2]] })"#,
+            "say temporary: true",
+        ),
+        (
+            r#"d.zone(#{ net: "SIG", points: [[1, 1], [2, 1], [2, 2]] })"#,
+            "a zone needs a layer",
+        ),
         (r#"d.unroute("sig")"#, "did you mean 'SIG'?"),
         (r#"d.unroute(#{})"#, "say what to remove"),
         (

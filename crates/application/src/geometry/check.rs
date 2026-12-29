@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
-    boundary_gap, contains, filled_separation, outline_window, stadium, window_gap, BoardGeometry,
-    ClearanceClass, ClearanceRules, GeometryError, Item, Outline, Point, Quantity, Shape, Source,
-    Window,
+    boundary_gap, contact, contains, filled_separation, outline_window, stadium, window_gap,
+    BoardGeometry, Change, ClearanceClass, ClearanceRules, GeometryError, Item, Outline, Point,
+    Quantity, Shape, Source, Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
@@ -32,6 +32,42 @@ pub enum Candidate {
         layer: String,
         width: Option<f64>,
     },
+}
+
+impl Candidate {
+    /// The new copper of a change with its net, when the change is a via or a
+    /// track.
+    pub(super) fn of(change: &Change) -> Option<(&str, Self)> {
+        match change {
+            Change::Track {
+                net,
+                layer,
+                width,
+                points,
+            } => Some((
+                net,
+                Self::Track {
+                    points: points.clone(),
+                    layer: layer.clone(),
+                    width: Some(*width),
+                },
+            )),
+            Change::Via {
+                net,
+                at,
+                diameter,
+                drill,
+            } => Some((
+                net,
+                Self::Via {
+                    at: *at,
+                    diameter: Some(*diameter),
+                    drill: Some(*drill),
+                },
+            )),
+            _ => None,
+        }
+    }
 }
 
 /// One rule measured between the candidate and one object, or one size. It is
@@ -631,6 +667,18 @@ impl<'a> Placed<'a> {
         })
     }
 
+    /// [`Self::fits`], and is not joined to copper of its net by a neck.
+    pub(super) fn fits_well(
+        &self,
+        board: &BoardGeometry,
+        among: &[usize],
+        rules: &ClearanceRules,
+        reach: f64,
+    ) -> bool {
+        let necks = || self.necks(board, among, rules, Owners::default());
+        self.fits(board, among, rules, reach) && necks().is_empty()
+    }
+
     /// Every rule between this and the objects `among`, broken or not, and a
     /// custom rule that forbids it.
     pub(super) fn measures(
@@ -648,6 +696,64 @@ impl<'a> Placed<'a> {
             }
         }
         out
+    }
+
+    /// Where the copper is joined to other copper of its net by less than the
+    /// board allows. KiCad calls that the connection width. Two pieces of one
+    /// track are not looked at, and neither are pours, which are filled later.
+    pub(super) fn necks(
+        &self,
+        board: &BoardGeometry,
+        among: &[usize],
+        rules: &ClearanceRules,
+        owners: Owners,
+    ) -> Vec<Measure> {
+        let least = rules.min_connection;
+        if least <= 0.0 || self.net.is_none() || self.part.is_some() {
+            return Vec::new();
+        }
+        let own: Vec<usize> = among
+            .iter()
+            .copied()
+            .filter(|&index| {
+                let shape = &board.shapes[index];
+                matches!(shape.source, Source::Track | Source::Via | Source::Pad)
+                    && !owners.skips(index)
+                    && self.same_net(shape)
+                    && self.on_layer(shape)
+            })
+            .collect();
+        let mut found = Vec::new();
+        for piece in &self.copper {
+            let window = outline_window(piece);
+            for &index in own
+                .iter()
+                .filter(|&&index| close(board, index, window, SLACK))
+            {
+                let shape = &board.shapes[index];
+                let Some(neck) = contact(piece, &shape.occupied, least) else {
+                    continue;
+                };
+                // More copper over an end of it makes the place wider.
+                let beside = own.iter().filter(|&&other| other != index);
+                let beside = beside.map(|&other| &board.shapes[other]);
+                let beside = beside.filter(|other| other.layer == shape.layer);
+                let beside = beside.map(|other| &other.occupied);
+                let rest = self.copper.iter().filter(|own| !std::ptr::eq(*own, piece));
+                let mut rest = beside.chain(rest);
+                if !rest.any(|own| neck.ends.iter().any(|end| is_inside(own, *end))) {
+                    found.push(Measure {
+                        rule: "connection-width",
+                        gap: neck.width,
+                        required: least,
+                        at: Some(neck.middle()),
+                        other: Some(index),
+                        custom: None,
+                    });
+                }
+            }
+        }
+        found
     }
 
     /// Copper of the same net it touches, and pours of other nets it cuts.
@@ -678,6 +784,15 @@ impl<'a> Placed<'a> {
         }
         (connects, pours)
     }
+}
+
+/// Whether a point is in copper, not only at the rim of it.
+fn is_inside(outline: &Outline, at: Point) -> bool {
+    let dot = Outline::Circle {
+        center: at,
+        radius: 0.0,
+    };
+    contains(outline, at) && boundary_gap(&dot, outline).distance > SLACK
 }
 
 fn middle(outline: &Outline) -> Point {
@@ -734,6 +849,7 @@ pub(super) fn check_among(
     let (placed, mut measures, sizes) = place(board, rules, net, candidate)?;
     let among = near(board, placed.window(), reach(board, rules));
     measures.extend(placed.measures(board, &among, rules, owners));
+    measures.extend(placed.necks(board, &among, rules, owners));
     let violations = violations_json(board, measures, owners);
     let (connects, pours) = placed.touched(board, &among, owners);
     let mut answer = json!({
@@ -821,6 +937,9 @@ pub(super) fn violations_json(
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::sync::Arc;
+
+    use super::super::draft::Draft;
     use super::*;
     use pcbcraft_domain::geometry::{apply_clearance, rectangle, Forbids, NetClass, PadForm};
 
@@ -940,6 +1059,38 @@ pub(super) mod tests {
             .iter()
             .map(|entry| entry["rule"].as_str().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn copper_that_only_just_meets_its_own_net_is_joined_too_narrowly() {
+        let rules = ClearanceRules {
+            min_connection: 0.15,
+            ..rules()
+        };
+        let mut draft = Draft::new(Arc::new(board()), Arc::new(rules));
+        // The side of the pad is at x = 5.5, that of the via at 5.495.
+        let shallow = via(5.795, 5.0);
+        let answer = draft.add("GND", &shallow, false).unwrap();
+        assert_eq!(broken(&answer), ["connection-width"], "{answer}");
+        let neck = &answer["violations"][0];
+        assert_eq!(
+            (&neck["gapMm"], &neck["requiredMm"]),
+            (&json!(0.109087), &json!(0.15)),
+            "{neck}"
+        );
+        draft.add("GND", &shallow, true).unwrap();
+        assert_eq!(broken(&draft.summary(None).unwrap()), ["connection-width"]);
+        // A track from one to the other makes up for it.
+        let bridge = Candidate::Track {
+            points: vec![Point::new(5.0, 5.0), Point::new(5.795, 5.0)],
+            layer: "B.Cu".into(),
+            width: None,
+        };
+        assert_eq!(draft.add("GND", &bridge, false).unwrap()["ok"], true);
+        assert_eq!(draft.summary(None).unwrap()["ok"], true);
+        // A board without the rule does not ask for it.
+        let plain = check_json(&board(), &super::tests::rules(), "GND", &shallow);
+        assert_eq!(plain.unwrap()["ok"], true);
     }
 
     #[test]

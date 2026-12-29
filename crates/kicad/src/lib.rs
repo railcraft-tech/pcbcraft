@@ -25,6 +25,7 @@ pub mod gerbers;
 pub mod net;
 pub mod net_classes;
 pub mod netlist;
+mod new_zone;
 pub mod project;
 mod record;
 pub mod rotation_db;

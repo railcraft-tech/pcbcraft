@@ -30,6 +30,11 @@ impl Walls {
         }
     }
 
+    /// Open cells to `owner`, whoever closed them.
+    pub fn open(&mut self, cells: Range<usize>, owner: u32) {
+        self.0[cells].fill(owner);
+    }
+
     pub fn is_open(&self, cell: usize, owner: u32) -> bool {
         self.0[cell] == Self::FREE || self.0[cell] == owner
     }
@@ -58,5 +63,15 @@ mod tests {
         assert_eq!(open(9), [0]);
         let solid: Vec<usize> = (0..6).filter(|&at| walls.is_solid(at)).collect();
         assert_eq!(solid, [5]);
+    }
+
+    #[test]
+    fn cells_that_everybody_keeps_away_from_can_be_opened_to_one_owner() {
+        let mut walls = Walls::new(3);
+        walls.close(0..3, None);
+        walls.open(1..2, 7);
+        let open = |owner| [0, 1, 2].map(|at| walls.is_open(at, owner));
+        assert_eq!(open(7), [false, true, false]);
+        assert_eq!(open(8), [false; 3]);
     }
 }

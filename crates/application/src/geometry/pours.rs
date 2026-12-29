@@ -78,7 +78,7 @@ impl Fill {
     }
 
     /// Whether an island that stays is at a cell.
-    fn keeps(&self, cell: usize) -> bool {
+    pub fn keeps(&self, cell: usize) -> bool {
         let island = self.islands.at(cell);
         island.is_some_and(|island| self.kept[island as usize - 1])
     }
@@ -805,7 +805,9 @@ pub(super) fn pieces_json(now: &Pieces, before: &Pieces) -> Vec<Value> {
 
 /// Whether a pour has more islands than it had.
 fn divided(entry: &Value) -> bool {
-    entry["islands"].as_u64() > entry["before"]["islands"].as_u64()
+    // A new one was in no pieces before.
+    let before = entry["before"]["islands"].as_u64();
+    entry["islands"].as_u64() > before.or(Some(1))
 }
 
 impl Fills {
@@ -863,7 +865,7 @@ impl Draft {
 
     /// The pours that the draft divides, and the nets that are in pieces then.
     pub(super) fn pours_cut(&self) -> (Vec<Value>, Vec<Value>) {
-        if self.base.pours.is_empty() || self.is_empty() {
+        if self.board.pours.is_empty() || self.is_empty() {
             return Default::default();
         }
         let mut pours = self.pours_json();
@@ -878,7 +880,7 @@ impl Draft {
     /// Whether a pour of a net touches the round end of a track this wide.
     pub(super) fn is_poured(&self, at: Point, width: f64, layer: &str, net: &str) -> bool {
         let own = |pour: &Pour| pour.net.as_deref() == Some(net);
-        if !self.base.pours.iter().any(own) {
+        if !self.board.pours.iter().any(own) {
             return false;
         }
         let at = Outline::Circle {
@@ -887,14 +889,14 @@ impl Draft {
         };
         let mut fills = self.fills().fills.iter();
         fills.any(|fill| {
-            let pour = &self.base.pours[fill.pour];
+            let pour = &self.board.pours[fill.pour];
             let islands = || fill.beside(&at, pour.min_width_mm / 2.0);
             own(pour) && fill.layer == layer && islands().iter().any(|&island| fill.kept[island])
         })
     }
 
     pub(super) fn starved_json(&self) -> Vec<Value> {
-        if self.base.pours.is_empty() || self.is_empty() {
+        if self.board.pours.is_empty() || self.is_empty() {
             return Vec::new();
         }
         let nets = self.fills().starved.keys();
@@ -916,13 +918,16 @@ impl Draft {
     }
 
     /// The pads that would no longer be connected to most of those they are
-    /// connected to on the board. Empty for a net without a pour.
+    /// connected to on the board. Empty for a net that had no pour there.
     pub(super) fn cut_off(&self, net: &str) -> Vec<String> {
         let poured = |pour: &Pour| pour.net.as_deref() == Some(net);
         if !self.base.pours.iter().any(poured) {
             return Vec::new();
         }
-        let (now, before) = (&self.fills().nets[net], &self.base_fills().nets[net]);
+        let nets = (self.fills().nets.get(net), self.base_fills().nets.get(net));
+        let (Some(now), Some(before)) = nets else {
+            return Vec::new();
+        };
         let now: Vec<&BTreeSet<_>> = now.iter().map(|group| &group.pads).collect();
         let mut lost = Pads::new();
         for pads in before.iter().map(|group| &group.pads) {

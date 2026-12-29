@@ -8,6 +8,7 @@ mod board;
 mod circuit;
 mod convert;
 mod draft;
+mod draft_areas;
 mod engine;
 mod fields;
 mod guide;

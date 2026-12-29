@@ -333,7 +333,7 @@ impl Engine {
                     let own = self.start.draft.nets_of(ids).into_iter();
                     nets.extend(own.map(str::to_string));
                 }
-                Change::Move { .. } => {}
+                Change::Move { .. } | Change::Keepout { .. } | Change::Zone(_) => {}
             }
         }
         for net in nets {
@@ -568,6 +568,7 @@ impl Engine {
             return false;
         }
         let before = self.now.copper.draft.clone();
+        let mark = before.next;
         let mut counted = Vec::new();
         let mut nets = BTreeSet::from([net.to_string()]);
         for piece in &found.gone {
@@ -583,6 +584,7 @@ impl Engine {
             self.now.copper.draft.put(change.clone());
             counted.push((self.now.copper.board().shapes[first..].to_vec(), true));
         }
+        fits = fits && self.now.copper.neck_since(mark).is_none();
         let mut held = Vec::new();
         for own in nets {
             let groups = self.now.copper.groups(&own);

@@ -12,7 +12,7 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 
 - [`board`](Board.md#board): open the project's board once. Start here for anything that asks the board more than one question.
 - [`Board`](Board.md): the open board: `parts`, `nets`, `part`, `pad`, `pads`, `shapes`, `rules`, `check`, `find_free`, `find_place`, `escape`, `nearest`, `is_occupied`, `distance`, `picture`, `unrouted`, `draft`. Fields on its copper, with Elmer and openEMS: `impedance`, `current`, `heat`, `fields`.
-- [`Draft`](Draft.md): proposed tracks, vias, moved parts, and removed tracks that are checked against the board and each other: `track`, `via`, `stitch`, `route`, `autoroute`, `move`, `find_place`, `unroute`, `undo`, `remove`, `items`, `summary`, `picture`, `verify`, `as_board`, `apply`. Whole blocks that stay or go together: `attempt`, `variants`, `reject`, `choose`, `attempts`, `report`.
+- [`Draft`](Draft.md): proposed tracks, vias, zones, moved parts, and removed tracks that are checked against the board and each other: `track`, `via`, `stitch`, `route`, `autoroute`, `keepout`, `zone`, `move`, `find_place`, `unroute`, `undo`, `remove`, `items`, `summary`, `picture`, `verify`, `as_board`, `apply`. Whole blocks that stay or go together: `attempt`, `variants`, `reject`, `choose`, `attempts`, `report`.
 - [`Shape`](Shape.md): one pad, track, via, or pour from `b.shapes(...)`.
 
 ## The schematic

@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use pcbcraft_domain::geometry::Pour;
 use serde::{Deserialize, Serialize};
 
 /// Boards that are open in a running KiCad.
@@ -70,6 +71,12 @@ pub enum Edit {
         /// via, and makes those that a person places apart from tracks so.
         free: bool,
     },
+    /// Add a zone with this id, not filled yet. Its outline has only straight
+    /// sides, and no holes.
+    AddZone {
+        id: String,
+        zone: Box<Pour>,
+    },
     /// Delete the item with this id.
     Delete(String),
     Move(Motion),
@@ -81,6 +88,7 @@ impl Edit {
     pub fn id(&self) -> &str {
         match self {
             Self::Add { copper, .. } => &copper.id,
+            Self::AddZone { id, .. } => id,
             Self::Delete(id) => id,
             Self::Move(motion) => &motion.id,
             Self::Restore(original) => &original.id,

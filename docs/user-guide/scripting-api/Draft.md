@@ -2,7 +2,7 @@
 
 [Scripting API](README.md)
 
-The board with a proposal on it: new tracks and vias, moved parts, and old tracks taken away. Every new piece is checked against the board and against everything proposed before it, which `check` of a [`Board`](Board.md) cannot do. Use it to work out a route or a placement, to compare options, and to show the user a proposal.
+The board with a proposal on it: new tracks, vias, and copper zones, moved parts, and old tracks taken away. Every new piece is checked against the board and against everything proposed before it, which `check` of a [`Board`](Board.md) cannot do. Use it to work out a route or a placement, to compare options, and to show the user a proposal.
 
 A draft is a guide and a picture. It never writes to a KiCad file. Whoever edits the board works from `d.items()`. A draft that a script emits becomes that list.
 
@@ -67,6 +67,8 @@ Between the points the track runs as KiCad routes it. `angle` is the mode:
 
 So give the pads and the points to pass, not every bend. The first and the last point always stay, and so does a corner on a pad, via, or track of the net. Of the possible bends the smoothest legal one is taken. When none is legal, `violations` is about the smoothest. `candidate.points` in the answer and `points` in `items()` are the track as it really runs. `b.check` does not add bends: it checks the points it gets.
 
+A new piece that meets copper of its own net only at the rim breaks the rule `connection-width`, when the board sets a least connection width (Board Setup > Constraints) and does not ignore that check: KiCad's DRC reports such a neck too. End the track in the middle of the pad or via, or put a track from middle to middle. Pours are not looked at, only `verify` knows necks in them.
+
 ### .via(args)
 
 Add a via through the whole board: `#{ net, at, diameter, drill, force }`. Without `diameter` and `drill` it takes those of the net class.
@@ -109,6 +111,8 @@ let answer = d.route("SIG");
 | `vias` | `false` for none |
 | `via_in_pad` | `true` when a via may be in a solder pad. Ask first: such vias have to be filled and capped |
 | `push`, `keep` | `push: true` moves tracks and vias of other nets out of the way and connects those nets again. `keep` is a list of nets that stay |
+| `spacing` | Distances in mm that this run keeps from certain nets, more than the rules ask for: see [below](#distances-of-one-run) |
+| `avoid_pours` | `true`: never through a filled area of another net. Or the names of the nets whose pours stay whole. `false`: a cut costs nothing. Without it, see [below](#pours-of-other-nets) |
 | `time` | Seconds at most, 60 without it |
 
 The answer has `ok`, how many pieces it `connected`, `lengthMm`, `vias`, `widthsMm`, the `ids` of the changes, and `outOfTime`. All of it is one step for `undo`. What it could connect stays also when the rest finds no way, but in an attempt it is all or nothing.
@@ -128,6 +132,25 @@ When the time is over, the entries after the first may name only the pads.
 
 Without `push`, nothing of other nets is touched, but a new track may cut their pours. `cutOff` in the summary says so.
 
+#### Pours of other nets
+
+A track through a filled area of another net divides it, and the current of that net then takes a longer way. Without `avoid_pours` the router pays for each millimetre in the pour of a net that has most of its copper on that inner layer, such as a supply plane, about as much as for four outside. So it goes another way when there is one at that price. Ground on the outer layers, which every track cuts, costs nothing, and neither does a pour of a net that has a larger one elsewhere. On a dense board the ways around such a plane take more vias and more time. `avoid_pours: false` switches that off.
+
+With `avoid_pours: true` a connection without another way is not made, and `violations` in `missing` has the rule `pour` with the net whose pour is in the way. On a board with ground poured over the outer layers that is nearly every connection, so name the nets there: `avoid_pours: ["VCC"]`.
+
+#### Distances of one run
+
+`spacing: #{ "*USB_*": 0.65 }` keeps the new tracks and vias of other nets 0.65 mm away from every net with such a name, and those of such a net away from all others. Nets that match the same pattern keep only their usual clearance to each other, so a pair stays a pair. The patterns are those of the net classes in KiCad: `*` and `?` stand for any letters, and a pattern has to match the whole name, with its sheet: `/usb/USB_DP` needs `*USB_*`. The larger of two distances counts.
+
+It is a wish of this run, not a rule of the board. Copper that is closer already is no violation, `check` and `verify` know nothing about it, and within 1 mm of its own pads a track may come as close as the rules allow. When there is no way with that distance, `violations` in `missing` has the rule `spacing`.
+
+```rhai
+let d = board().draft();
+d.unroute("SIG");
+let answer = d.route(#{ net: "SIG", spacing: #{ "GND": 0.4 }, avoid_pours: true });
+answer.ok
+```
+
 With `push`, the answer also has:
 
 - `moved`, the nets that got other tracks. They are connected as before, with the width and the via that most of their copper had.
@@ -139,7 +162,7 @@ A router knows distances, not circuits. Route by hand, or in a set order with `l
 
 ### .autoroute(args)
 
-Connect many nets: `#{ nets, keep, layers, vias, via_in_pad, push, time }`. Without `nets` it takes all that are open. It moves tracks of other nets unless `push` is `false`. The sizes are those of the net classes.
+Connect many nets: `#{ nets, keep, layers, vias, via_in_pad, push, spacing, avoid_pours, time }`. Without `nets` it takes all that are open. It moves tracks of other nets unless `push` is `false`. The sizes are those of the net classes. [`spacing`](#distances-of-one-run) and [`avoid_pours`](#pours-of-other-nets) are those of `route`.
 
 ```rhai
 let d = board().draft();
@@ -154,6 +177,43 @@ let answer = d.autoroute(#{ keep: ["VCC"], time: 20 });
 - It takes 300 seconds at most, or `time`. On a board that is nearly full it uses all of it, because it goes on trying other orders. The script needs a time limit that is longer (`--timeout`, or `timeout` of `script_run`).
 - When the time was over, `missing` names only pads. `d.route(net)` on the result says what is in the way.
 - The same draft gives the same result, unless the time runs out.
+
+### .keepout(args)
+
+Keep an area free while you plan: `#{ points, layers, temporary: true }`, with three or more corners. It is on every copper layer when `layers` is left out. New tracks, vias, and moved parts of this draft that come into it break the rule `keepout`, `route` and `autoroute` go around it, and `d.as_board().find_free(...)` finds no place in it. Pours go through. What the board has there already stays.
+
+It is never written to the board, by `apply` neither. That is what `temporary: true` says, and it has to be there. A keepout that stays is drawn in KiCad, as a rule area. In the picture it is a dashed outline, and `remove(id)` opens the area again.
+
+```rhai
+let d = board().draft();
+// The place for a part that comes later.
+let closed = d.keepout(#{ points: [[20, 21], [22, 21], [22, 23], [20, 23]], temporary: true });
+let way = #{ net: "GND", layer: "F.Cu", width: 0.25, points: [[21, 20.8], [21, 22]] };
+emit(d.track(way).violations.map(|one| one.rule));     // with "keepout" in it
+d.remove(closed.id);
+```
+
+### .zone(args)
+
+Add a copper zone: `#{ net, layer, points, priority }`, with three or more corners. `layers` instead of `layer` takes several. It is filled around everything that is there, so it breaks no rule. `d.refill()` and `zones` in the summary say what comes of it.
+
+| Argument | Meaning |
+|---|---|
+| `priority` | Where zones of different nets overlap, the one with the higher number is filled first. Without it, one more than the highest zone of another net under it, so the new one is there |
+| `name` | The name of the zone in KiCad |
+| `clearance`, `min_width` | In mm |
+| `pads` | How pads of the net are connected: `"solid"`, `"thermal"`, `"thermal_through"` (thermal for through-hole pads, solid for the others), or `"none"` |
+
+What is left out is as in a zone of the same net, or else as in the first zone of the board. The answer says what it is.
+
+```rhai
+let d = board().draft();
+let zone = d.zone(#{ net: "SIG", layer: "B.Cu", points: [[18, 17], [24, 17], [24, 19], [18, 19]] });
+let filled = d.summary().zones[0].filled[0];
+#{ priority: zone.priority, islands: filled.islands, areaMm2: filled.areaMm2 }
+```
+
+`apply` writes a zone only to [a board that is not open](../kicad.md#a-board-that-is-not-open). When KiCad has the board open, it refuses the draft: close the board there and apply again, or draw the zone by hand.
 
 ### .move(reference, args)
 
@@ -312,10 +372,12 @@ Every change with its exact place, in millimetres, for whoever edits the board:
 - `kind: "via"` has `net`, `at`, `diameter`, `drill`, and `layers`
 - `kind: "move"` has `ref`, `at`, `rotation`, `side`, and `from`, the three as the board has them
 - `kind: "unroute"` has `nets`, `tracks`, `vias`, `lengthMm`, and `ids`, the ids of everything it takes away
+- `kind: "zone"` has `net`, `layers`, `points`, `priority`, `name`, `clearance`, `minWidth`, and `pads`
+- `kind: "keepout"` has `layers`, `points`, and `temporary: true`. It is not for the board
 
 ### .summary(net)
 
-What the draft adds up to for one net. `d.summary()` is about the whole draft: `ok`, `violations`, `looseEnds`, and `freeVias` of everything in it, `lengthMm`, `vias`, the names of the nets it `opens`, this table for every net under `nets`, and the moved parts under `parts`. It also says what happens to the pours, from [`refill()`](#refill): `pours` lists those that the draft divides into more islands, and `cutOff` the nets with the `pads` that lose their connection by that. Both are empty when the pours stay whole. `starved` lists, net by net, the pads that keep fewer thermal bridges to their pour than the board rules ask for (two, unless the board says otherwise). KiCad's DRC reports those as an error (`starved_thermal`). A short track from the pad into its pour counts as a bridge.
+What the draft adds up to for one net. `d.summary()` is about the whole draft: `ok`, `violations`, `looseEnds`, and `freeVias` of everything in it, `lengthMm`, `vias`, the names of the nets it `opens`, this table for every net under `nets`, and the moved parts under `parts`. It also says what happens to the pours, from [`refill()`](#refill): `pours` lists those that the draft divides into more islands, and `cutOff` the nets with the `pads` that lose their connection by that. Both are empty when the pours stay whole. `starved` lists, net by net, the pads that keep fewer thermal bridges to their pour than the board rules ask for (two, unless the board says otherwise). KiCad's DRC reports those as an error (`starved_thermal`). A short track from the pad into its pour counts as a bridge. `zones` has an entry for each new zone: `change`, `net`, `priority`, and `filled`, with `layer`, `islands`, and `areaMm2` for each layer. No islands means that nothing of it is left, for example because another zone goes first.
 
 | Key | Meaning |
 |---|---|
@@ -356,7 +418,7 @@ It is an estimate by the settings of the zones: priority, clearance, least width
 
 ### .picture(args)
 
-An [`Image`](Image.md) of the proposal: the board faded, new copper in a strong colour per layer, moved parts with an arrow from their old place, removed tracks as dashed outlines, and broken rules in red. It shows the part of the board with the changes. `around: "SIG"` or `around: "U1"` shows one net or part, and the other keys are those of `geometry_dump`: `window`, `layer`, `labels`, `grid`, `width`.
+An [`Image`](Image.md) of the proposal: the board faded, new copper in a strong colour per layer, moved parts with an arrow from their old place, new zones as outlines with their net, removed tracks and keepouts as dashed outlines, and broken rules in red. It shows the part of the board with the changes. `around: "SIG"` or `around: "U1"` shows one net or part, and the other keys are those of `geometry_dump`: `window`, `layer`, `labels`, `grid`, `width`.
 
 `attempts: true` adds the attempts that are not on the draft: those that fit as thin lines, each in its own colour with its name, and those that do not as dashed lines, red where they were blocked. It draws the 24 best and names 8.
 

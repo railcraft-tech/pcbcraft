@@ -1,6 +1,7 @@
 //! The `Draft` type in scripts: proposed copper and moved parts over a board.
 //! A draft never writes to a KiCad file. `apply` hands it to KiCad.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -18,6 +19,7 @@ use serde_json::Value;
 
 use super::api::Registrar;
 use super::board::{dynamic, thrown, Board, Names};
+use super::draft_areas::{cuts, AvoidPours, KeepoutArgs, ZoneArgs};
 use super::Fallible;
 
 /// Assigning a draft to another variable copies it, like any script value.
@@ -72,6 +74,9 @@ struct RouteArgs {
     push: bool,
     #[serde(default)]
     keep: Vec<String>,
+    #[serde(default)]
+    spacing: BTreeMap<String, f64>,
+    avoid_pours: Option<AvoidPours>,
     time: Option<f64>,
 }
 
@@ -88,6 +93,9 @@ struct AutorouteArgs {
     push: Option<bool>,
     #[serde(default)]
     keep: Vec<String>,
+    #[serde(default)]
+    spacing: BTreeMap<String, f64>,
+    avoid_pours: Option<AvoidPours>,
     time: Option<f64>,
 }
 
@@ -214,6 +222,18 @@ pub fn register(registrar: &mut Registrar) {
                 drill: args.drill,
             };
             Ok(draft.model.add(&args.net, &via, args.force)?)
+        })
+    });
+    registrar.method("Draft", "keepout", |draft: &mut Draft, args: Map| {
+        draft.change("keepout", |draft| {
+            let args: KeepoutArgs = draft.board.args(args, &["layers", "layer"])?;
+            Ok(draft.model.keepout(&args.layers, &args.corners()?)?)
+        })
+    });
+    registrar.method("Draft", "zone", |draft: &mut Draft, args: Map| {
+        draft.change("zone", |draft| {
+            let args: ZoneArgs = draft.board.args(args, &["layers", "layer"])?;
+            Ok(draft.model.zone(&args.options()?)?)
         })
     });
     registrar.method("Draft", "stitch", |draft: &mut Draft, args: Map| {
@@ -513,6 +533,8 @@ impl Draft {
                 via_in_pad: args.via_in_pad,
                 push: args.push,
                 keep: args.keep,
+                spacing: args.spacing.into_iter().collect(),
+                cuts: cuts(args.avoid_pours),
             };
             let left = draft.board.time_for(args.time.unwrap_or(ROUTE_TIME));
             Ok(draft.model.route(&args.net, &options, &left)?)
@@ -528,6 +550,8 @@ impl Draft {
                 via_in_pad: args.via_in_pad,
                 push: args.push.unwrap_or(true),
                 keep: args.keep,
+                spacing: args.spacing.into_iter().collect(),
+                cuts: cuts(args.avoid_pours),
                 ..RouteOptions::default()
             };
             let left = draft.board.time_for(args.time.unwrap_or(AUTOROUTE_TIME));

@@ -1,7 +1,9 @@
 //! Attempts on a picture: those that fit in colours of their own, those that
 //! do not as thin dashed lines up to where they were blocked.
 
-use pcbcraft_domain::geometry::{footprint_motion, map_outline, Change, PixelFrame, Point, Source};
+use pcbcraft_domain::geometry::{
+    footprint_motion, map_outline, outline_window, Change, PixelFrame, Point, Source,
+};
 use pcbcraft_domain::overlay::{Length, Mark, MarkShape, Rgba, Style};
 
 use super::attempt::Attempt;
@@ -101,6 +103,13 @@ impl Draft {
                 },
                 style: style.clone(),
             }],
+            Change::Keepout { .. } | Change::Zone(_) => {
+                let areas = change.shapes(&[], self.rules()).into_iter();
+                let areas = areas.chain(change.zone_outlines()).take(1);
+                areas
+                    .map(|area| outline(&area.occupied, style.clone()))
+                    .collect()
+            }
             Change::Unroute { .. } => {
                 let removed = self.removed_outlines(change, &|_| true).into_iter();
                 removed.map(|own| outline(own, dashed(OLD_PLACE))).collect()
@@ -137,6 +146,8 @@ fn middle(change: &Change) -> Option<Point> {
         }
         Change::Via { at, .. } => Some(*at),
         Change::Move { to, .. } => Some(to.at),
+        Change::Keepout { points, .. } => points.first().copied(),
+        Change::Zone(pour) => Some(outline_window(&pour.outline).center()),
         Change::Unroute { .. } => None,
     }
 }

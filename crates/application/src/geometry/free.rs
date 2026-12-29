@@ -124,7 +124,7 @@ pub fn free_json(
                     continue;
                 }
                 placed.move_via(at);
-                if placed.fits(board, &among, rules, reach) {
+                if placed.fits_well(board, &among, rules, reach) {
                     found.push(at);
                 }
             }
@@ -252,6 +252,7 @@ fn blocks_part(shape: &Shape, back: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::check::check_json;
     use super::super::check::tests::{board, rules, shape};
     use super::*;
 
@@ -273,6 +274,38 @@ mod tests {
         // Half the track, the clearance, and half the via: 0.625 mm, on a 0.1 grid.
         assert_eq!(first["distanceMm"], 0.7, "{found}");
         assert_eq!(found["free"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_free_place_is_not_one_where_a_via_only_just_meets_its_own_pad() {
+        let strict = ClearanceRules {
+            min_connection: 0.15,
+            ..rules()
+        };
+        let fit = Fit::Via {
+            net: "GND".into(),
+            diameter: None,
+            drill: None,
+        };
+        // Its rim is at the side of the pad.
+        let beside = Point::new(5.8, 5.0);
+        let near =
+            |rules: &ClearanceRules| free_json(&board(), rules, beside, &fit, &OPTIONS).unwrap();
+        assert_eq!(near(&rules())["free"][0]["distanceMm"], 0.0);
+        let found = near(&strict);
+        assert!(
+            found["free"][0]["distanceMm"].as_f64().unwrap() > 0.0,
+            "{found}"
+        );
+        for place in found["free"].as_array().unwrap() {
+            let via = Candidate::Via {
+                at: super::super::dump::point_from_json(&place["at"]).unwrap(),
+                diameter: None,
+                drill: None,
+            };
+            let answer = check_json(&board(), &strict, "GND", &via).unwrap();
+            assert_eq!(answer["ok"], true, "{answer}");
+        }
     }
 
     #[test]

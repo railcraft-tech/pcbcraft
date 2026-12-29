@@ -18,7 +18,7 @@ use crate::ports::{
 };
 
 pub use apply::{apply, Proposal};
-pub use changes::draft_of;
+pub use changes::{draft_of, STAYS};
 pub use resolve::{resolve, Decision};
 pub use status::{open, status};
 
@@ -93,6 +93,18 @@ impl Desk<'_> {
             0 => {}
             back => missing.push(format!("{back} of the removed tracks and vias")),
         }
+        for zone in &change.zones {
+            let there = match &zone.after {
+                Some(after) => self.open.altered(std::slice::from_ref(after))?.is_empty(),
+                None => !self
+                    .open
+                    .originals(std::slice::from_ref(&zone.id))?
+                    .is_empty(),
+            };
+            if !there {
+                missing.push(format!("zone of {}", zone.net));
+            }
+        }
         for part in &change.moved {
             // Without an answer to the change it is only known how it was.
             let (state, moved) = match &part.after {
@@ -113,9 +125,20 @@ impl Desk<'_> {
         Ok(copper.iter().filter(|one| !now.contains(one)).collect())
     }
 
+    /// Remember how the new zones look now.
+    fn see_zones(&mut self, change: &mut WaitingChange) -> Result<()> {
+        for zone in &mut change.zones {
+            let now = self.open.originals(std::slice::from_ref(&zone.id))?;
+            zone.after = now.into_iter().next();
+        }
+        Ok(())
+    }
+
     /// Do the opposite of a change, and forget it.
     fn take_back(&mut self, change: &WaitingChange) -> Result<()> {
-        let added = change.copper.iter().map(|one| Edit::Delete(one.id.clone()));
+        let copper = change.copper.iter().map(|one| &one.id);
+        let added = copper.chain(change.zones.iter().map(|zone| &zone.id));
+        let added = added.map(|id| Edit::Delete(id.clone()));
         let before = change.moved.iter().map(|part| &part.before);
         let before = before.chain(&change.removed);
         let before = before.map(|own| Edit::Restore(own.clone()));

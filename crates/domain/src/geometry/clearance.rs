@@ -77,6 +77,9 @@ pub struct ClearanceRules {
     pub min_via_annular_width: f64,
     /// So many bridges have to tie a pad to its pour. Zero does not count them.
     pub min_bridges: usize,
+    /// How wide the connection of two pieces of copper has to be. Zero does
+    /// not measure it.
+    pub min_connection: f64,
     pub classes: Vec<NetClass>,
     pub patterns: Vec<NetPattern>,
     /// Net name to class, set on single nets rather than by a pattern.

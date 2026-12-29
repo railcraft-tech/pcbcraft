@@ -69,7 +69,7 @@ impl Draft {
         for at in points {
             placed.move_via(at);
             let board = self.board();
-            if !placed.fits(board, &among, self.rules(), reach) {
+            if !placed.fits_well(board, &among, self.rules(), reach) {
                 continue;
             }
             if !options.via_in_pad && is_hole_in_pad(board, &among, net, at, drill) {

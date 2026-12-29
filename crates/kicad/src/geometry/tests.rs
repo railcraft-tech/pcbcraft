@@ -4,7 +4,7 @@ use pcbcraft_domain::geometry::{
     Point, Relief, Shape, Source,
 };
 
-use super::{parse_board, parse_tracks};
+use super::{parse_board, parse_tracks, read_clearance_rules};
 
 const BOARD: &str = r#"
 (kicad_pcb
@@ -157,6 +157,18 @@ fn blocked(board: &BoardGeometry, x: f64, y: f64) -> bool {
         .shapes
         .iter()
         .any(|shape| point_blocked(shape, Point::new(x, y)))
+}
+
+#[test]
+fn the_least_connection_width_counts_unless_the_project_ignores_it() {
+    let least = |severity: &str| {
+        let text = format!(
+            r#"{{"board": {{"design_settings": {{"rules": {{"min_clearance": 0.1, "min_connection": 0.12}}, "rule_severities": {{"connection_width": "{severity}"}}}}}}}}"#
+        );
+        read_clearance_rules(&text).unwrap().min_connection
+    };
+    assert_eq!(least("warning"), 0.12);
+    assert_eq!(least("ignore"), 0.0);
 }
 
 #[test]

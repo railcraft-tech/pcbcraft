@@ -9,7 +9,7 @@ use pcbcraft_domain::validate::{Severity, Violation, ViolationItem};
 use serde_json::{json, Value};
 
 use super::*;
-use crate::geometry::{samples, Draft, MoveTo};
+use crate::geometry::{samples, Draft, MoveTo, ZoneOptions};
 use crate::ports::{BoardEditor, DocumentKind, FoundKicad, OpenDocument, Original, Part};
 
 const BOARD: &str = "/b/radio.kicad_pcb";
@@ -194,6 +194,10 @@ impl Scene {
                 }
                 self.copper.push(copper);
             }
+            Edit::AddZone { id, zone } => self.tracks.push(Original {
+                id: id.clone(),
+                data: format!("zone of {}", zone.net.as_deref().unwrap_or_default()),
+            }),
             Edit::Delete(id) => {
                 self.copper.retain(|one| one.id != *id);
                 self.tracks.retain(|one| one.id != *id);
@@ -462,8 +466,88 @@ fn near_sda(gap: f64) -> Draft {
     draft
 }
 
+/// A new GND zone, and a keepout that is only for the draft.
+fn with_zone() -> Draft {
+    let mut draft = draft();
+    let corners = [(-9.0, -9.0), (9.0, -9.0), (9.0, 9.0), (-9.0, 9.0)];
+    let zone = ZoneOptions {
+        net: "GND".into(),
+        layers: vec!["B.Cu".into()],
+        points: corners.map(|(x, y)| Point::new(x, y)).to_vec(),
+        ..ZoneOptions::default()
+    };
+    assert_eq!(draft.zone(&zone).unwrap()["ok"], true);
+    let corner = [(-9.0, 8.0), (-8.0, 8.0), (-8.0, 9.0)];
+    let corner = corner.map(|(x, y)| Point::new(x, y));
+    draft.keepout(&[], &corner).unwrap();
+    draft
+}
+
 fn told(answer: &Value) -> &str {
     answer["problem"].as_str().unwrap_or("nothing")
+}
+
+#[test]
+fn a_zone_goes_into_the_file_of_a_board_that_nobody_has_open() {
+    let closed = |state: &mut State| {
+        state.running.clear();
+        state.locked = false;
+    };
+    let world = World::with(closed);
+    let answer = world.apply(&with_zone(), |it| it.name = None).unwrap();
+    assert_eq!(answer["saved"], true, "{answer}");
+    assert_eq!(answer["name"], "GND: 2 tracks, 1 via, 1 zone");
+    let kinds = answer["items"].as_array().unwrap().iter();
+    let kinds: Vec<&str> = kinds.filter_map(|item| item["kind"].as_str()).collect();
+    assert_eq!(
+        kinds,
+        ["track", "via", "zone"],
+        "the keepout is not for the board"
+    );
+    assert!(world.state().file.contains("zone of GND"));
+
+    // KiCad does not like it, so it goes again, at once or when asked.
+    let wrong = |state: &mut State| {
+        closed(state);
+        state.wrong = "zone of GND";
+    };
+    let world = World::with(wrong);
+    let answer = world.apply(&with_zone(), |_| {}).unwrap();
+    assert_eq!(answer["takenBack"], true, "{answer}");
+    assert!(world.untouched());
+    let world = World::with(wrong);
+    let keep = |it: &mut Proposal| it.on_errors = OnErrors::Keep;
+    assert_eq!(world.apply(&with_zone(), keep).unwrap()["kept"], true);
+    let edited = |world: &World, data: &str| {
+        let mut state = world.state();
+        let zone = state.open.tracks.last_mut().unwrap();
+        zone.data = data.into();
+    };
+    edited(&world, "zone of VCC");
+    let error = world.resolve(Decision::TakeBack).unwrap_err().to_string();
+    assert!(error.contains("zone of GND"), "{error}");
+    edited(&world, "zone of GND");
+    assert_eq!(
+        world.resolve(Decision::TakeBack).unwrap()["takenBack"],
+        true
+    );
+    assert!(world.untouched());
+}
+
+#[test]
+fn a_zone_is_refused_while_kicad_has_the_board() {
+    let world = World::new();
+    let error = world.apply(&with_zone(), |_| {}).unwrap_err().to_string();
+    assert!(
+        error.contains("change 3") && error.contains("Close the board"),
+        "{error}"
+    );
+    assert!(world.untouched());
+    let mut only = samples::draft();
+    let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)].map(|(x, y)| Point::new(x, y));
+    only.keepout(&["F.Cu".into()], &corners).unwrap();
+    let error = world.apply(&only, |_| {}).unwrap_err().to_string();
+    assert!(error.contains("only temporary keepouts"), "{error}");
 }
 
 #[test]

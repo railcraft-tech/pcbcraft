@@ -14,6 +14,7 @@ use crate::form::{Edits, Form};
 use crate::geometry::parse_board;
 use crate::layout::quoted;
 use crate::net::{atom_at, parse_sexp};
+use crate::new_zone::zone_form;
 use crate::turn_over::{copper_layers, Turn};
 
 impl DraftChecker for KiCad {
@@ -79,6 +80,8 @@ fn board_with(text: &str, items: &[&DraftItem]) -> Result<(String, BTreeMap<Stri
                     edits.replace(*form, "");
                 }
             }
+            // It is not for the board.
+            Change::Keepout { .. } => {}
             change => {
                 let mut own = String::new();
                 copper(item.id, change, &nets, &mut own);
@@ -155,7 +158,12 @@ fn copper(id: u32, change: &Change, nets: &HashMap<String, String>, out: &mut St
             net_of(net),
             draft_uuid(id, 0),
         )),
-        Change::Move { .. } | Change::Unroute { .. } => {}
+        Change::Zone(zone) => {
+            let net = net_of(zone.net.as_deref().unwrap_or_default());
+            let form = zone_form(&draft_uuid(id, 0), zone, &net);
+            out.push_str(&format!("\t{form}\n"));
+        }
+        Change::Move { .. } | Change::Unroute { .. } | Change::Keepout { .. } => {}
     }
 }
 
@@ -282,7 +290,7 @@ pub(crate) fn mm(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pcbcraft_application::geometry::{Candidate, Draft, MoveTo};
+    use pcbcraft_application::geometry::{Candidate, Draft, MoveTo, ZoneOptions};
     use pcbcraft_domain::geometry::{
         apply_clearance, outline_window, ClearanceRules, Locks, NetClass, Pick,
     };
@@ -465,6 +473,27 @@ mod tests {
             assert!(written.contains("not (at 9 9) here"));
             assert!(written.contains(&draft_uuid(2, 1)), "{written}");
         }
+    }
+
+    #[test]
+    fn kicad_gets_a_new_zone_to_check_but_not_a_keepout() {
+        let mut draft = draft(NUMBERED);
+        let corners = [(1.0, 1.0), (20.0, 1.0), (20.0, 20.5)].map(|(x, y)| Point::new(x, y));
+        draft.keepout(&[], &corners).unwrap();
+        let zone = ZoneOptions {
+            net: "A \"b\"".into(),
+            layers: vec!["B.Cu".into()],
+            points: corners.to_vec(),
+            name: Some("supply".into()),
+            ..ZoneOptions::default()
+        };
+        draft.zone(&zone).unwrap();
+        let (written, changes) = board_with(NUMBERED, &draft.items()).unwrap();
+        assert_eq!(changes, BTreeMap::from([(draft_uuid(2, 0), 2)]));
+        let mut read = parse_board(&written).unwrap();
+        read.pours[0].id.clone_from(&draft.as_board().pours[0].id);
+        assert_eq!(read.pours, draft.as_board().pours);
+        assert_eq!(read.shapes, parse_board(NUMBERED).unwrap().shapes);
     }
 
     /// What the model does not know of: letters are mirrored, corners change

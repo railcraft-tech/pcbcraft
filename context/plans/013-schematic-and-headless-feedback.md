@@ -135,7 +135,7 @@ The result is checked with `kicad-cli pcb drc --schematic-parity` on a copy. Wit
 | 7 | A board without a window: P1 | done |
 | 8 | The board follows the schematic: P2, and `--refresh` of P10 | done |
 | 9 | Rules and free places: P4, P6 | done |
-| 10 | Routing: P3, P5, P7 | |
+| 10 | Routing: P3, P5, P7 | done, but for zones on a board that is open in KiCad |
 | 11 | Tests: P8, P10 to P14, A3, A4, A6 | done |
 | 12 | Fields and scripts: A1, A2, A5, P9 | done |
 | 13 | Guide, skills, `ARCHITECTURE.md` | |

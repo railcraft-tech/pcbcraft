@@ -108,6 +108,14 @@ The order on a board with many open nets:
 4. A few nets that stay open on a full board are a problem of the placement. Say so, and propose which parts to move, instead of running it again.
 5. Look at the picture and at `lengthMm` and `vias` of what it did, and route again by hand what looks wrong. Then `d.verify()`.
 
+What the router should know beyond the rules of the board, for this run only (also for `d.route`):
+
+- `spacing: #{ "*USB_*": 0.65 }` keeps other nets that far, in mm, from nets with such a name: around a pair of a given impedance, a crystal, or an antenna line. The pattern has to match the whole name, with its sheet.
+- `avoid_pours: true` never goes through a filled area of another net, `avoid_pours: ["VCC"]` spares those of these nets. Without it the router cuts a supply pour on an inner layer only when the way around it is long, and ground on the outer layers freely. Name the nets on a board with ground over the outer layers, or little can be connected.
+- `d.keepout(#{ points, layers, temporary: true })` closes an area for tracks, vias, and parts of this draft: a place for a part that comes later, or a channel for a pair. It is never written to the board. `d.remove(id)` opens it again.
+
+A distance or a pour in the way of a net is in `missing` as the rule `spacing` or `pour`. Then ask for less, or route that net without the wish.
+
 Before a placement is final, ask `d.as_board().escape("U1")` for each dense part, because no router gets out of a closed pad. Then a quick `d.autoroute(#{ time: 30 })` on a copy (`let trial = d;`) shows whether the rest can be routed, and compares two placements by how many nets stay open.
 
 ### Ways of your own
@@ -166,6 +174,7 @@ d.picture()
 - Many tracks and vias on the layer of a pour cut it into islands. `d.refill()` estimates in a tenth of a second how the pours come out: `islands` and `largest` with what they were `before`, and `cutOff`, the pads that lose their connection. `pours` and `cutOff` in the summary are the same for the whole draft, and both should be empty. So should `starved`: pads that lost thermal bridges, which KiCad's DRC reports as an error. Move the track that takes them away, or add a short track from the pad into its pour.
 - Before a part moves, `t.unroute(#{ part: "C6" })` takes its tracks away. Otherwise they stay where they are, as `looseTracks` of the move says.
 - In an attempt use the draft it is given, `t`, never `d`. Do not collect functions from a loop in a map for `d.variants`: they would all see the last value. Call `d.attempt` in the loop.
+- `d.zone(#{ net, layer, points })` adds a copper zone, for example for a supply on an inner layer. `d.summary().zones` says how it is filled. `d.apply()` writes it only when no KiCad has the board open.
 - To let the user pick, show the picture with `attempts: true` and the report, and put their choice on the draft with `d.choose("name")`.
 - Outside of attempts `d.track`, `d.via`, and `d.move` return `ok` and `violations`, and keep only what is legal. `d.move("C6", #{ side: "back" })` turns a part over. `d.undo()` and `d.remove(id)` take pieces back. `d.as_board().find_free(#{ near, net })` finds a place for a via that the draft leaves free.
 - Before you route a dense part, and whenever a route is refused again and again, ask `b.escape("U1")`. A closed pad has no way out for any route: `blocked` names the narrowest place, how much is missing, and what to move there. After the move ask `d.as_board().escape("U1")` again.

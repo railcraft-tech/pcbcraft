@@ -3,12 +3,16 @@
 use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
-use pcbcraft_domain::geometry::{BoardGeometry, ClearanceRules, Hold, Locks, Point, TrackAngle};
+use pcbcraft_domain::geometry::{
+    BoardGeometry, ClearanceRules, GeometryError, Hold, Locks, Point, TrackAngle,
+};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::geometry::{point_from_json, Candidate, Draft, Face, MoveTo, Selection, UNLOCK};
+use crate::geometry::{
+    pad_link, point_from_json, Candidate, Draft, Face, MoveTo, Selection, ZoneOptions, UNLOCK,
+};
 
 /// One entry as `Draft.items` gives it. Sizes that are left out come from the
 /// net class. The keys that only inform are read and not used.
@@ -43,6 +47,26 @@ enum Entry {
         locked: bool,
         #[serde(rename = "from")]
         _from: Option<IgnoredAny>,
+    },
+    Zone {
+        id: Option<u32>,
+        net: String,
+        layers: Vec<String>,
+        points: Vec<Value>,
+        priority: Option<u32>,
+        name: Option<String>,
+        clearance: Option<f64>,
+        #[serde(rename = "minWidth")]
+        min_width: Option<f64>,
+        pads: Option<String>,
+    },
+    Keepout {
+        id: Option<u32>,
+        #[serde(default)]
+        layers: Vec<String>,
+        points: Vec<Value>,
+        #[serde(default)]
+        temporary: bool,
     },
     /// The keys of a [`Selection`], and what `Draft.items` adds to `ids`.
     Unroute {
@@ -98,6 +122,8 @@ impl Entry {
             Self::Track { id, .. }
             | Self::Via { id, .. }
             | Self::Move { id, .. }
+            | Self::Zone { id, .. }
+            | Self::Keepout { id, .. }
             | Self::Unroute { id, .. } => *id,
         }
     }
@@ -111,10 +137,7 @@ impl Entry {
                 points,
                 ..
             } => {
-                let points: Vec<Point> = points
-                    .iter()
-                    .map(point_from_json)
-                    .collect::<Result<_, _>>()?;
+                let points = points_of(points)?;
                 draft.add_track(net, (&points, layer, *width), TrackAngle::Free, true)?;
             }
             Self::Via {
@@ -147,6 +170,38 @@ impl Entry {
                 };
                 ensure!(!to.is_empty(), "a move needs at, rotation, or side");
                 draft.move_part(r#ref, to, true)?;
+            }
+            Self::Zone {
+                net,
+                layers,
+                points,
+                priority,
+                name,
+                clearance,
+                min_width,
+                pads,
+                ..
+            } => {
+                let zone = ZoneOptions {
+                    net: net.clone(),
+                    layers: layers.clone(),
+                    points: points_of(points)?,
+                    priority: *priority,
+                    name: name.clone(),
+                    clearance: *clearance,
+                    min_width: *min_width,
+                    pads: pads.as_deref().map(pad_link).transpose()?,
+                };
+                draft.zone(&zone)?;
+            }
+            Self::Keepout {
+                layers,
+                points,
+                temporary,
+                ..
+            } => {
+                ensure!(*temporary, STAYS);
+                draft.keepout(layers, &points_of(points)?)?;
             }
             Self::Unroute {
                 net,
@@ -182,6 +237,14 @@ impl Entry {
     }
 }
 
+/// Why a keepout that is not temporary is refused.
+pub const STAYS: &str = "a keepout of a draft is never written to the board, so say temporary: \
+                         true. One that stays is a rule area, drawn in KiCad";
+
+fn points_of(points: &[Value]) -> Result<Vec<Point>, GeometryError> {
+    points.iter().map(point_from_json).collect()
+}
+
 /// What to do about tracks and vias that stay, by the reasons they have.
 fn advice(stays: &Value) -> String {
     let held = |hold: Hold| {
@@ -207,7 +270,7 @@ fn advice(stays: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use pcbcraft_domain::geometry::Pick;
+    use pcbcraft_domain::geometry::{PadLink, Pick};
 
     use super::*;
     use crate::geometry::samples;
@@ -238,6 +301,18 @@ mod tests {
         to.back = Some(true);
         draft.move_part("R2", to, true).unwrap();
         draft.unroute(Pick::Net("SDA"), Locks::Keep).unwrap();
+        let area = [(-9.0, 1.0), (9.0, 1.0), (3.0, 9.0)].map(|(x, y)| Point::new(x, y));
+        draft.keepout(&["B.Cu".into()], &area).unwrap();
+        for net in ["SDA", "GND"] {
+            let zone = ZoneOptions {
+                net: net.into(),
+                layers: vec!["B.Cu".into(), "F.Cu".into()],
+                points: area.to_vec(),
+                pads: Some(PadLink::ThermalThrough),
+                ..ZoneOptions::default()
+            };
+            draft.zone(&zone).unwrap();
+        }
         let again = again(&draft.items_json()).unwrap();
         assert_eq!(again.items(), draft.items());
         assert_eq!(again.board(), draft.board());
@@ -270,6 +345,8 @@ mod tests {
         let mut net = track.clone();
         net["net"] = json!("GDN");
         assert!(refused(net).contains("GND"), "the closest name is named");
+        let keepout = json!({"kind": "keepout", "points": [[0, 0], [1, 0], [1, 1]]});
+        assert!(refused(keepout).contains("temporary: true"));
         let mut last = track.clone();
         last["id"] = json!(u32::MAX);
         assert!(refused(last).contains("too large"));

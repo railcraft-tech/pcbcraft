@@ -20,9 +20,21 @@ pub struct WaitingChange {
     /// The tracks and vias it took away.
     pub removed: Vec<Original>,
     pub moved: Vec<Moved>,
+    /// The zones it added.
+    #[serde(default)]
+    pub zones: Vec<NewZone>,
     /// The text of the open board that KiCad's DRC was asked about. Missing
     /// when it did not come to that.
     pub checked: Option<String>,
+}
+
+/// A zone that a change added.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewZone {
+    pub id: String,
+    pub net: String,
+    /// As it was last seen. Missing when the answer to the change was lost.
+    pub after: Option<Original>,
 }
 
 /// A footprint before and after the change.

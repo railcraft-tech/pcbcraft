@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use pcbcraft_domain::geometry::{Change, Locks, Point};
+use pcbcraft_domain::geometry::{Change, Locks, Point, Pour};
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::validate::Violation;
 use serde_json::{json, Value};
@@ -13,7 +13,9 @@ use uuid::Uuid;
 
 use super::{described, listed, Desk, OnErrors};
 use crate::geometry::{difference, Draft, UNLOCK};
-use crate::ports::{Copper, DraftFindings, Edit, Form, Motion, Moved, Part, WaitingChange};
+use crate::ports::{
+    Copper, DraftFindings, Edit, Form, Motion, Moved, NewZone, Part, WaitingChange,
+};
 
 /// A draft on its way into KiCad.
 #[derive(Debug)]
@@ -183,6 +185,7 @@ fn draw(desk: &mut Desk, change: &mut WaitingChange, edits: &[Edit], before: &st
     let mut wrong = desk.files.side_effects(before, &now, edits)?;
     wrong.extend(desk.changed(&change.copper)?.into_iter().map(described));
     if wrong.is_empty() {
+        desk.see_zones(change)?;
         let ids = change.moved.iter().map(|part| part.before.id.clone());
         let ids: Vec<String> = ids.collect();
         let mut now = desk.open.originals(&ids)?;
@@ -249,6 +252,8 @@ fn confirm(
         changes,
         loaded: None,
     };
+    // Filling them can write them in another way.
+    desk.see_zones(change)?;
     desk.waiting.store(board, change)?;
     let changed = desk.changed(&change.copper)?.into_iter().map(described);
     let mut answer = difference(&before?, &after);
@@ -269,6 +274,10 @@ enum Step {
         /// It is locked, and moves because the user agreed.
         locked: bool,
     },
+    AddZone {
+        id: String,
+        zone: Box<Pour>,
+    },
     /// Tracks and vias of these nets.
     Remove {
         nets: Vec<String>,
@@ -283,6 +292,7 @@ impl Step {
         match self {
             Self::Draw { copper, free } => vec![Edit::Add { copper, free }],
             Self::Move { motion, .. } => vec![Edit::Move(motion)],
+            Self::AddZone { id, zone } => vec![Edit::AddZone { id, zone }],
             Self::Remove { ids, .. } => ids.into_iter().map(Edit::Delete).collect(),
         }
     }
@@ -380,8 +390,26 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
                 };
                 steps.push((item.id, step));
             }
+            Change::Zone(zone) => {
+                ensure!(
+                    !desk.open.is_in_kicad(),
+                    "change {}: pcbcraft adds zones only to the file of a board that is not open. \
+                     Close the board in KiCad and apply again, or draw the zone there",
+                    item.id
+                );
+                let id = Uuid::new_v4().to_string();
+                let zone = zone.clone();
+                steps.push((item.id, Step::AddZone { id, zone }));
+            }
+            // It is only for the draft.
+            Change::Keepout { .. } => {}
         }
     }
+    let mut items = draft.items().into_iter();
+    ensure!(
+        !steps.is_empty() || !items.all(|item| matches!(item.change, Change::Keepout { .. })),
+        "the draft has only temporary keepouts, which are not for the board"
+    );
     ensure!(!steps.is_empty(), "the tracks of the draft have no length");
     Ok(steps)
 }
@@ -406,6 +434,7 @@ fn owners(desk: &Desk, before: &str, steps: &[(u32, Step)]) -> Result<BTreeMap<S
     for (change, step) in steps {
         let ids = match step {
             Step::Draw { copper, .. } => vec![copper.id.clone()],
+            Step::AddZone { id, .. } => vec![id.clone()],
             Step::Move { motion, .. } => desk.files.ids_within(before, &motion.id)?,
             Step::Remove { .. } => Vec::new(),
         };
@@ -421,11 +450,17 @@ fn waiting(desk: &mut Desk, name: String, steps: &[(u32, Step)]) -> Result<Waiti
         copper: Vec::new(),
         removed: Vec::new(),
         moved: Vec::new(),
+        zones: Vec::new(),
         checked: None,
     };
     for (_, step) in steps {
         match step {
             Step::Draw { copper, .. } => change.copper.push(copper.clone()),
+            Step::AddZone { id, zone } => change.zones.push(NewZone {
+                id: id.clone(),
+                net: zone.net.clone().unwrap_or_default(),
+                after: None,
+            }),
             Step::Move {
                 reference, motion, ..
             } => {
@@ -461,7 +496,7 @@ fn check_names(desk: &mut Desk, steps: &[(u32, Step)]) -> Result<()> {
         .iter()
         .filter_map(|(change, step)| match step {
             Step::Draw { copper, .. } => Some((*change, copper)),
-            Step::Move { .. } | Step::Remove { .. } => None,
+            _ => None,
         })
         .collect();
     if copper.is_empty() {
@@ -472,7 +507,7 @@ fn check_names(desk: &mut Desk, steps: &[(u32, Step)]) -> Result<()> {
     // What the draft takes away can be drawn again.
     let removed = steps.iter().filter_map(|(_, step)| match step {
         Step::Remove { ids, .. } => Some(ids),
-        Step::Draw { .. } | Step::Move { .. } => None,
+        _ => None,
     });
     let removed: HashSet<&String> = removed.flatten().collect();
     let there = desk.open.copper()?.into_iter();
@@ -524,7 +559,7 @@ fn joins_nets(broken: &Value) -> bool {
 /// `GND, SDA: 3 tracks, 1 via, 5 removed, R12 moved`.
 fn name_of(steps: &[(u32, Step)]) -> String {
     let (mut nets, mut parts) = (Vec::new(), Vec::new());
-    let (mut tracks, mut vias, mut removed) = (0, 0, 0);
+    let (mut tracks, mut vias, mut zones, mut removed) = (0, 0, 0, 0);
     for (_, step) in steps {
         match step {
             Step::Draw { copper, .. } => {
@@ -535,6 +570,10 @@ fn name_of(steps: &[(u32, Step)]) -> String {
                 }
             }
             Step::Move { reference, .. } => parts.push(reference.clone()),
+            Step::AddZone { zone, .. } => {
+                nets.extend(zone.net.clone());
+                zones += 1;
+            }
             Step::Remove { nets: own, ids, .. } => {
                 nets.extend(own.iter().cloned());
                 removed += ids.len();
@@ -543,7 +582,7 @@ fn name_of(steps: &[(u32, Step)]) -> String {
     }
     nets.sort_unstable();
     nets.dedup();
-    let mut done: Vec<String> = [(tracks, "track"), (vias, "via")]
+    let mut done: Vec<String> = [(tracks, "track"), (vias, "via"), (zones, "zone")]
         .into_iter()
         .filter(|(count, _)| *count > 0)
         .map(|(count, what)| format!("{count} {what}{}", if count == 1 { "" } else { "s" }))
@@ -588,6 +627,15 @@ fn items_json(steps: &[(u32, Step)]) -> Vec<Value> {
                     "nets": nets,
                     "removed": ids.len(),
                     "locked": locked,
+                }));
+                continue;
+            }
+            Step::AddZone { id, zone } => {
+                items.push(json!({
+                    "change": change,
+                    "kind": "zone",
+                    "net": zone.net,
+                    "ids": [id],
                 }));
                 continue;
             }

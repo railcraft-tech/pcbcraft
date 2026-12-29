@@ -14,6 +14,8 @@ use pcbcraft_domain::geometry::{
 
 use super::super::custom::{beside_hole, Custom};
 use super::super::pours::bridge_ends;
+use super::cuts::Cuts;
+use super::spacing::Spacing;
 
 /// Millimetres between two points of the grid, the finest first.
 const STEPS: [f64; 4] = [0.025, 0.05, 0.1, 0.2];
@@ -29,6 +31,8 @@ pub(super) struct Pen {
     pub clearance: f64,
     /// Which of [`Kit::askers`] says what gaps custom rules want.
     pub asker: Option<usize>,
+    /// The group of [`Spacing`] whose distances it keeps too.
+    pub apart: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,6 +44,7 @@ pub(super) struct Drill {
     pub in_pad: bool,
     /// As for a [`Pen`].
     pub asker: Option<usize>,
+    pub apart: Option<usize>,
 }
 
 /// Every size that some net is routed with.
@@ -49,6 +54,8 @@ pub(super) struct Kit {
     pub drills: Vec<Drill>,
     /// One net of all those that custom rules want the same gaps for.
     pub askers: Vec<String>,
+    pub spacing: Spacing,
+    pub cuts: Cuts,
 }
 
 impl Kit {
@@ -105,6 +112,42 @@ impl Kit {
         })
     }
 
+    /// The pens of a net with these widths. The first ones keep the distances
+    /// that this run wants. Those that keep only the rules of the board come
+    /// after them, for places beside pads.
+    pub fn pens_of(
+        &mut self,
+        net: &str,
+        widths: &[f64],
+        (clearance, asker): (f64, Option<usize>),
+    ) -> Vec<usize> {
+        let mut pens = Vec::new();
+        for apart in self.ways_apart(net) {
+            pens.extend(widths.iter().map(|&width| {
+                self.pen(Pen {
+                    width,
+                    clearance,
+                    asker,
+                    apart,
+                })
+            }));
+        }
+        pens
+    }
+
+    /// The same for a via.
+    pub fn drills_of(&mut self, net: &str, drill: Drill) -> Vec<usize> {
+        let ways = self.ways_apart(net).into_iter();
+        ways.map(|apart| self.drill(Drill { apart, ..drill }))
+            .collect()
+    }
+
+    fn ways_apart(&self, net: &str) -> Vec<Option<usize>> {
+        let mut ways = vec![self.spacing.group(net), None];
+        ways.dedup();
+        ways
+    }
+
     pub fn drill(&mut self, drill: Drill) -> usize {
         let known = self.drills.iter().position(|own| *own == drill);
         known.unwrap_or_else(|| {
@@ -114,27 +157,38 @@ impl Kit {
     }
 }
 
-/// The nets by number, for [`Walls`].
-pub(super) struct Nets(HashMap<String, u32>);
+/// The nets by number, for [`Walls`], and how far they keep from each other.
+pub(super) struct Nets {
+    numbers: HashMap<String, u32>,
+    spacing: Spacing,
+}
 
 /// Copper and holes without a net. They are in everybody's way.
 const NOBODY: u32 = 1;
 
 impl Nets {
-    pub fn of(board: &BoardGeometry) -> Self {
+    pub fn of(board: &BoardGeometry, spacing: &Spacing) -> Self {
         let mut numbers = HashMap::new();
         for net in board.shapes.iter().filter_map(|shape| shape.net.as_ref()) {
             if !numbers.contains_key(net) {
                 numbers.insert(net.clone(), NOBODY + 1 + numbers.len() as u32);
             }
         }
-        Self(numbers)
+        Self {
+            numbers,
+            spacing: spacing.clone(),
+        }
     }
 
     pub fn number(&self, net: Option<&str>) -> u32 {
-        net.and_then(|net| self.0.get(net))
+        net.and_then(|net| self.numbers.get(net))
             .copied()
             .unwrap_or(NOBODY)
+    }
+
+    /// How far a group keeps from a shape because this run wants it.
+    fn apart(&self, group: Option<usize>, shape: &Shape) -> f64 {
+        self.spacing.from(group, shape.net.as_deref())
     }
 }
 
@@ -184,13 +238,14 @@ impl Pen {
                 let gap = gap(beside_hole(shape), shape.clearance_mm);
                 (gap + half, false, owner)
             }
+            // Nobody makes room there either, but an answer can name it.
             ClearanceClass::Keepout(forbids) if forbids.tracks && shape.layer == layer => {
-                (half, false, None)
+                (half, false, Some(NOBODY))
             }
             ClearanceClass::Copper { .. } if shape.layer == layer => {
                 let gap = shape.gap_to(self.clearance);
                 let gap = custom.map_or(gap, |custom| custom.clearance_beside(shape, gap));
-                (gap + half, false, owner)
+                (gap.max(nets.apart(self.apart, shape)) + half, false, owner)
             }
             _ => return None,
         };
@@ -246,13 +301,14 @@ impl Drill {
                 ]
             }
             ClearanceClass::Keepout(forbids) if forbids.vias && copper => {
-                [Some(near(half, None)), None]
+                [Some(near(half, Some(NOBODY))), None]
             }
             ClearanceClass::Copper { .. } if copper => {
                 let own = shape.gap_to(self.clearance);
                 let own = custom.map_or(own, |custom| custom.clearance_beside(shape, own));
                 let here = Some(shape.layer.as_str());
                 let from_hole = gap(Quantity::HoleClearance, here, rules.min_hole_clearance);
+                let own = own.max(nets.apart(self.apart, shape));
                 let reach = (own + half).max(from_hole + hole);
                 let soldered = shape.source == Source::Pad && shape.pad_form == Some(PadForm::Smd);
                 [
@@ -357,8 +413,18 @@ impl Field {
             }
             walls
         };
-        let on_layers = layers.iter().map(std::slice::from_ref);
-        let on_layers = on_layers.map(|layer| dear(layer, narrow));
+        // A track to a pad in such an opening goes to the middle of the pad,
+        // not only to its rim.
+        let track_dear = |layer: &String| {
+            let mut walls = dear(std::slice::from_ref(layer), narrow);
+            let pads = shapes().filter(|shape| shape.source == Source::Pad);
+            for pad in pads.filter(|pad| pad.net.is_some() && pad.layer == *layer) {
+                let owner = nets.number(pad.net.as_deref());
+                grid.near(&pad.occupied, 0.0, &mut |span| walls.open(span, owner));
+            }
+            walls
+        };
+        let on_layers = layers.iter().map(track_dear);
         let radii = kit.drills.iter().map(|drill| drill.diameter / 2.0);
         let dear_vias = radii.map(|radius| dear(layers, radius)).collect();
         let dear = on_layers.collect();

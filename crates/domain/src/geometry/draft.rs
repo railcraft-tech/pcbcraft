@@ -25,7 +25,23 @@ pub enum Change {
     /// Tracks and vias of the board file taken away, by their ids in
     /// [`BoardGeometry::copper`].
     Unroute { ids: Vec<String> },
+    /// An area that new tracks, vias, and parts stay out of. It is only for
+    /// the draft, and never gets on the board.
+    Keepout {
+        layers: Vec<String>,
+        points: Vec<Point>,
+    },
+    /// A new copper zone. What it is filled with is not known before it is.
+    Zone(Box<Pour>),
 }
+
+const NO_ROOM: Forbids = Forbids {
+    tracks: true,
+    vias: true,
+    pads: true,
+    pours: false,
+    parts: true,
+};
 
 /// Where a footprint lies.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,8 +54,9 @@ pub struct Placement {
 }
 
 impl Change {
-    /// The copper and holes this change adds, with their clearance outlines.
-    /// A moved footprint adds nothing: its shapes are on the board already.
+    /// The copper, holes, and areas this change adds, with their clearance
+    /// outlines. A moved footprint adds nothing: its shapes are on the board
+    /// already. Neither does a zone that is not filled.
     pub fn shapes(&self, copper_layers: &[String], rules: &ClearanceRules) -> Vec<Shape> {
         let shapes = match self {
             Self::Track {
@@ -75,7 +92,13 @@ impl Change {
                 shapes.push(hole);
                 shapes
             }
-            Self::Move { .. } | Self::Unroute { .. } => Vec::new(),
+            Self::Keepout { layers, points } => {
+                let layers = layers.iter();
+                layers
+                    .map(|layer| Shape::area(Source::Keepout, layer, polygon(points)))
+                    .collect()
+            }
+            Self::Move { .. } | Self::Unroute { .. } | Self::Zone(_) => Vec::new(),
         };
         let mut added = BoardGeometry {
             copper_layers: Vec::new(),
@@ -89,6 +112,21 @@ impl Change {
         };
         apply_clearance(&mut added, rules);
         added.shapes
+    }
+
+    /// The outline of a new zone on each of its layers.
+    pub fn zone_outlines(&self) -> Vec<Shape> {
+        let Self::Zone(pour) = self else {
+            return Vec::new();
+        };
+        let layers = pour.layers.iter();
+        layers
+            .map(|layer| {
+                let mut shape = Shape::area(Source::Zone, layer, pour.outline.clone());
+                shape.net.clone_from(&pour.net);
+                shape
+            })
+            .collect()
     }
 }
 
@@ -124,6 +162,17 @@ impl Shape {
             clearance: outline.clone(),
             occupied: outline,
         }
+    }
+
+    /// An area that is no copper. A keepout forbids what [`NO_ROOM`] says.
+    fn area(source: Source, layer: &str, outline: Outline) -> Self {
+        let mut area = Self::copper(source, layer, "", 0.0, outline);
+        (area.net, area.width) = (None, None);
+        area.clearance_class = match source {
+            Source::Keepout => ClearanceClass::Keepout(NO_ROOM),
+            _ => ClearanceClass::None,
+        };
+        area
     }
 
     /// What is left of a shape that was taken away while the others keep their

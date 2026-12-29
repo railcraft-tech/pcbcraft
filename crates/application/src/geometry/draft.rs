@@ -8,13 +8,14 @@ use std::sync::{Arc, OnceLock};
 use pcbcraft_domain::geometry::{
     distance, filled_separation, footprint_motion, joined_copper, map_outline, occupied_window,
     opposite_layer, outline_window, overlap_depth, track_paths, BoardGeometry, Change,
-    ClearanceRules, FootprintName, GeometryError, Locks, Outline, Placement, Point, Shape, Source,
-    TrackAngle, Window,
+    ClearanceRules, FootprintName, GeometryError, Locks, Outline, Placement, Point, Pour, Shape,
+    Source, TrackAngle, Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::areas::zone_json;
 use super::attempt::{Attempt, Block};
 use super::check::{
     check_among, close, measure_json, near, place, reach, violations_json, Candidate, Measure,
@@ -334,7 +335,11 @@ impl Draft {
         match &change {
             Change::Move { reference, to } => self.place_part(reference, *to),
             Change::Unroute { ids } => self.show_copper(ids, false),
-            Change::Track { .. } | Change::Via { .. } => {}
+            Change::Zone(pour) => {
+                let pour = Pour::clone(pour);
+                self.board_mut().pours.push(pour);
+            }
+            Change::Track { .. } | Change::Via { .. } | Change::Keepout { .. } => {}
         }
         let shapes = change.shapes(&self.base.copper_layers, &self.rules);
         let id = self.remember(change);
@@ -624,6 +629,11 @@ impl Draft {
             self.show_copper(ids, true);
             return Ok(());
         }
+        if let Change::Zone(pour) = &removed.change {
+            let pours = &mut self.board_mut().pours;
+            pours.retain(|own| own.id != pour.id);
+            return Ok(());
+        }
         let first = self.base.shapes.len();
         let owned = (0..self.owners.len()).rev();
         let own: Vec<usize> = owned.filter(|&own| self.owners[own] == id).collect();
@@ -739,34 +749,13 @@ impl Draft {
                 let check = self.check_part(reference);
                 return (check.measures, check.violations, check.pours);
             }
-            // Nothing comes too close to copper that is gone.
-            Change::Unroute { .. } => return Default::default(),
-            Change::Track {
-                net,
-                layer,
-                width,
-                points,
-            } => (
-                net,
-                Candidate::Track {
-                    points: points.clone(),
-                    layer: layer.clone(),
-                    width: Some(*width),
-                },
-            ),
-            Change::Via {
-                net,
-                at,
-                diameter,
-                drill,
-            } => (
-                net,
-                Candidate::Via {
-                    at: *at,
-                    diameter: Some(*diameter),
-                    drill: Some(*drill),
-                },
-            ),
+            // Nothing comes too close to copper that is gone. What is in a
+            // keepout breaks the rule, not the keepout, and a zone is filled
+            // around everything.
+            change => match Candidate::of(change) {
+                Some(new) => new,
+                None => return Default::default(),
+            },
         };
         let Ok((placed, mut measures, _)) = place(board, &self.rules, net, &candidate) else {
             // It was placed the same way when it was added.
@@ -778,6 +767,7 @@ impl Draft {
             reach(board, &self.rules) + MARGIN_REACH,
         );
         measures.extend(placed.measures(board, &among, &self.rules, owners));
+        measures.extend(placed.necks(board, &among, &self.rules, owners));
         let violations = violations_json(board, measures.clone(), owners);
         let pours = placed.touched(board, &among, owners).1;
         (measures, violations, pours)
@@ -821,6 +811,10 @@ impl Draft {
                     value["stuck"] = json!(self.stuck(reference, *to));
                     parts.push(value);
                 }
+                Change::Zone(pour) => {
+                    names.extend(pour.net.as_deref().filter(|net| !names.contains(net)));
+                }
+                Change::Keepout { .. } => {}
             }
         }
         let nets: Vec<Value> = names.iter().map(|net| self.net_summary(net)).collect();
@@ -867,6 +861,7 @@ impl Draft {
             "pours": pours,
             "cutOff": cut_off,
             "starved": self.starved_json(),
+            "zones": self.zones_json(),
             "nets": nets,
             "parts": parts,
         });
@@ -908,6 +903,7 @@ impl Draft {
                         free.push(self.via_json(item.id, net, *at));
                     }
                 }
+                Change::Zone(pour) if pour.net.as_deref() == Some(net) => {}
                 _ => continue,
             }
             let (measures, broken, cut) = self.measures(item);
@@ -964,12 +960,12 @@ impl Draft {
             return Open::No;
         }
         let pieces = |fills: &Fills| fills.nets.get(net).map(Vec::len);
-        if !self.base.pours.is_empty() {
-            let pieces = (pieces(self.fills()), pieces(self.base_fills()));
-            if let (Some(now), Some(before)) = pieces {
-                if now <= before {
-                    return Open::UntilFilled;
-                }
+        if !self.board.pours.is_empty() {
+            // On the board the net may have had no pour yet.
+            let before = pieces(self.base_fills());
+            let before = before.unwrap_or_else(|| pad_groups(&self.base, net, true).len());
+            if pieces(self.fills()).is_some_and(|now| now <= before) {
+                return Open::UntilFilled;
             }
         }
         Open::Yes
@@ -1083,7 +1079,7 @@ impl Draft {
     /// How far the net is connected: by tracks, vias, and pads alone, and with
     /// the pours as KiCad last filled them.
     pub(super) fn joined(&self, net: &str) -> Value {
-        let with_pours = pad_groups(&self.board, net, true);
+        let with_pours = self.joined_groups(net);
         let without = pad_groups(&self.board, net, false).len() <= 1;
         let mut value = json!({
             "byTracks": without,
@@ -1167,6 +1163,13 @@ impl Draft {
                 "rotation": round_mm(to.rotation),
                 "side": side(to.back),
             }),
+            Change::Keepout { layers, points } => json!({
+                "kind": "keepout",
+                "layers": layers,
+                "points": points.iter().map(|point| point_json(*point)).collect::<Vec<_>>(),
+                "temporary": true,
+            }),
+            Change::Zone(pour) => zone_json(pour),
             Change::Unroute { ids } => {
                 let own = ids.iter().map(String::as_str).collect();
                 let mut value = copper_json(&self.base, &self.copper_of(&own));
@@ -1210,10 +1213,15 @@ impl Draft {
                 .filter(|shape| net.is_none() || shape.net.as_deref() == net)
                 .collect()
         };
+        let zones: Vec<Shape> = self
+            .items
+            .iter()
+            .flat_map(|item| item.change.zone_outlines())
+            .collect();
         let shapes: Vec<&Shape> = match around {
             None => {
                 let mut shapes = copper(None);
-                shapes.extend(&tried);
+                shapes.extend(tried.iter().chain(&zones));
                 for item in &self.items {
                     shapes.extend(self.removed_shapes(&item.change));
                     if let Change::Move { reference, .. } = &item.change {
@@ -1230,7 +1238,7 @@ impl Draft {
                 let mut drafted = copper(Some(name));
                 let changes = self.items.iter();
                 let removed = changes.flat_map(|item| self.removed_shapes(&item.change));
-                drafted.extend(removed.filter(of_net));
+                drafted.extend(removed.chain(&zones).filter(of_net));
                 if !drafted.is_empty() {
                     drafted
                 } else if self.board.shapes.iter().any(|shape| of_net(&shape)) {
@@ -1289,7 +1297,7 @@ impl Draft {
 }
 
 /// The pads of a net that copper connects, group by group, the largest first.
-fn pad_groups(board: &BoardGeometry, net: &str, pours: bool) -> Vec<BTreeSet<PadId>> {
+pub(super) fn pad_groups(board: &BoardGeometry, net: &str, pours: bool) -> Vec<BTreeSet<PadId>> {
     let groups = joined_copper(board, net, pours);
     let groups = groups.iter().map(|group| pads_of(board, group));
     let mut groups: Vec<_> = groups.filter(|group| !group.is_empty()).collect();

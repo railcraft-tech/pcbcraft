@@ -8,7 +8,7 @@
 CARGO ?= cargo
 PREFIX ?= $(HOME)/.local
 
-.PHONY: all build test test-kicad test-kicad-window test-kicad-window-11 test-spice test-ghdl test-fields install
+.PHONY: all build test test-kicad test-kicad-window test-kicad-window-11 test-spice test-ghdl test-fields test-online install
 
 all: build
 
@@ -46,11 +46,18 @@ test-spice:
 test-ghdl:
 	$(CARGO) test -p pcbcraft --bins --test ghdl ghdl -- --ignored
 
-# Compares impedance, current, heat, and waves with answers that are known, and
-# runs the examples. Needs Elmer and openEMS, and takes some minutes. Each run
-# uses up to 3 threads.
+# Compares impedance, widths, current, heat, and waves with answers that are
+# known, and runs the examples. Needs Elmer and openEMS, and takes some minutes.
+# Each run uses up to 3 threads.
 test-fields:
 	$(CARGO) test -p pcbcraft --bins --test fields -- --ignored --test-threads 2 elmer openems
+	$(CARGO) test -p pcbcraft-simulators --test widths -- --ignored
+
+# Asks jlcpcb.com for its stackups and one question for each kind of line, and
+# compares the answers with those from before. It says whether JLCPCB changed
+# something. No other test needs the network. Run it by hand, and not often.
+test-online:
+	$(CARGO) test -p pcbcraft-suppliers --test jlcpcb -- --ignored
 
 install:
 	$(CARGO) build --release -p pcbcraft

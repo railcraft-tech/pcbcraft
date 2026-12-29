@@ -66,6 +66,8 @@ They measure what no test covers. The last three simulate a few parts of the sch
 
 The command checks the written files with `kicad-cli`. If the board or the rules do not load, it restores the three files from its own backup. Reload the board afterwards. An open KiCad overwrites the files on save.
 
+`board setup` does not write a stackup. `pcbcraft stackup list --provider jlcpcb --layers 4` lists those of the factory, and `pcbcraft stackup apply JLC04161H-7628 --provider jlcpcb` writes one into the board, which has to be closed in KiCad. Name it in the order too. `pcbcraft impedance --provider jlcpcb --ohms 90 --pair --gap 0.15` then says how wide the tracks are. `--provider` is `jlcpcb`, that factory's own calculator over the network, or `elmer` on this computer. It is required, and neither stands in for the other. The MCP tools are `stackup_list`, `stackup_apply`, and `impedance_calculate`. The knowledge file about stackups says when to use which.
+
 ## Net classes
 
 `pcbcraft board net-classes list [board.kicad_pro] [--format json]` prints the classes, the patterns and assignments that put nets in them, and the nets that more than one class claims, with the one that wins. `pcbcraft board net-classes add NAME --track-width 0.5mm --clearance 0.2` adds a class to `.kicad_pro`. A length you leave out comes from `Default`. Other flags: `--via-diameter`, `--via-drill`, `--microvia-diameter`, `--microvia-drill`, `--diff-pair-width`, `--diff-pair-gap`, `--diff-pair-via-gap`, and `--priority`. `--pattern "VBUS*"` (repeatable) assigns nets to the class through `netclass_patterns`. `add` then says how many nets of the board each pattern catches. A pattern is matched against the whole name, sheet path included, so read its warnings: nets that match only through their sheet path, unconnected pins, and nets where another class wins. An existing name is refused unless you pass `--replace`, which changes only the given fields and adds new patterns. `pcbcraft board net-classes remove NAME` refuses `Default`, and refuses a class that patterns or assignments still name unless you pass `--force`. The MCP tools are `board_net_classes_list`, `board_net_classes_add`, and `board_net_classes_remove`.
@@ -175,6 +177,7 @@ Take a formula, a table of the knowledge files, or a test first. When they do no
 | Question | Way | Program | Read first |
 |---|---|---|---|
 | How high does this voltage or current go, does it ring, is the filter damped, what does this transistor stage do? | A ready script above, then `schematic().circuit([...])` in a script | ngspice | [pcbcraft-spice](../pcbcraft-spice/SKILL.md) |
+| How wide is 50 or 90 Ω, before routing? | `impedance_calculate` | Elmer, or JLCPCB's server | The knowledge file about stackups |
 | Has this line 50 Ω, or this pair 90 Ω, as it is routed? | `b.impedance` in a script | Elmer | [pcbcraft-fields](../pcbcraft-fields/SKILL.md) |
 | How much voltage is lost in the copper, and how warm does it get? | `b.current` | Elmer | the same |
 | How warm does the board get under this part, and do more vias help? | `b.heat` | Elmer | the same |

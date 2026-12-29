@@ -30,6 +30,8 @@ A name that matches nothing (a net, a footprint reference, a layer, a test, a te
 
 `board_net_classes_list`, `board_net_classes_add`, and `board_net_classes_remove` are `pcbcraft board net-classes list|add|remove`. Lengths are strings in millimetres, for example `"0.2"` or `"0.2mm"`. `pattern` is a list of net name patterns that `add` assigns to the class. The answer says how many nets each one catches, and warns about nets it may not be meant for. `list` names the nets that more than one class claims. `add` needs `replace: true` to change an existing class. `remove` needs `force: true` when net patterns or assignments still name the class.
 
+`stackup_list` and `stackup_apply` are `pcbcraft stackup list|apply`, and `impedance_calculate` is `pcbcraft impedance`. `provider` is required: `jlcpcb` asks JLCPCB over the network, `elmer` calculates on this computer, and neither stands in for the other. Only the numbers of a cross-section are sent. `stackup_apply` writes the board file and refuses a board that KiCad has open. `epsilon` takes a number or `"material"`. See [Stackups and track widths](user-guide/stackups.md).
+
 `parts_search` is `pcbcraft parts search`. The CLI reads a JSON attribute object from stdin or from the `params` file. The tool takes that object as `attributes`. `param` is the list of `key=value` entries, the same as repeating `-p`.
 
 `parts_download_model` is `pcbcraft parts download-model`. `lcsc` is the list of LCSC numbers. `library` and `project` are optional paths relative to `cwd`.

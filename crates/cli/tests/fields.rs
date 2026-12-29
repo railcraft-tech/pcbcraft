@@ -370,3 +370,35 @@ fn elmer_runs_an_input_by_hand() {
     assert_eq!(code, Some(1));
     assert!(err.contains("NoSuch"), "{err}");
 }
+
+/// A width that is found, drawn, and calculated on the board gives what was
+/// asked for. The stackup of the board is not from a factory here.
+#[test]
+#[ignore = "needs elmer"]
+fn elmer_finds_a_width_that_has_the_impedance_on_the_board() {
+    let own = Board::with_lines("width", &plane("In1.Cu", (0.3, 0.3), (19.7, 19.7)));
+    let ask = |args: &[&str]| -> Value {
+        let args = [&["impedance", "--provider", "elmer"], args].concat();
+        let (code, text, err) = own.output(&args);
+        assert_eq!(code, Some(0), "{err}");
+        serde_json::from_str(&text).unwrap()
+    };
+    let line = ask(&["--ohms", "50"]);
+    let row = &line["stackups"][0];
+    near(&row["ohms"], 50.0, 0.01);
+    near(&row["widthMm"], 0.36, 0.03);
+    assert_eq!(row["from"], "board");
+    assert_eq!(row["planes"][0]["layer"], "In1.Cu");
+    assert_eq!(row["planes"][0]["nets"][0], "GND");
+    // The tracks of the board are as wide as these.
+    let pair = ask(&["--width", "0.24", "--pair", "--gap", "0.15"]);
+    let routed = own.script(r#"let b = board(); [b.impedance(["D+", "D-"]), b.impedance("A")]"#);
+    let ohms = routed[0]["ohms"].as_f64().unwrap();
+    near(&pair["stackups"][0]["ohms"], ohms, 0.005);
+    let line = ask(&["--width", "0.35"]);
+    let ohms = routed[1]["ohms"].as_f64().unwrap();
+    near(&line["stackups"][0]["ohms"], ohms, 0.005);
+    // The same tool from a script.
+    let same = own.script(r#"impedance_calculate(#{ provider: "elmer", width: 0.35 })"#);
+    assert_eq!(same["stackups"][0]["ohms"], line["stackups"][0]["ohms"]);
+}

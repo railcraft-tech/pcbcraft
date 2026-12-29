@@ -794,6 +794,7 @@ const GUIDES: &[&str] = pages![
     "docs/user-guide/spice.md",
     "docs/user-guide/ghdl.md",
     "docs/user-guide/fields.md",
+    "docs/user-guide/stackups.md",
     "dist/.skills/pcbcraft-scripting/SKILL.md",
     "dist/.skills/pcbcraft-spice/SKILL.md",
     "dist/.skills/pcbcraft-spice/recipes.md",

@@ -22,4 +22,5 @@ pub mod parts;
 pub mod project;
 pub mod schematic;
 pub mod search;
+pub mod stackup;
 pub mod validate;

@@ -4,7 +4,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 version.workspace = true
-description = "LCSC and PCBWay catalog clients"
+description = "Clients of LCSC, PCBWay, and JLCPCB"
 
 [dependencies]
 pcbcraft-application = { path = "../application" }
@@ -12,4 +12,5 @@ pcbcraft-domain = { path = "../domain" }
 anyhow = "1"
 flate2 = "1"
 serde_json = "1"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 ureq = { version = "2", default-features = false, features = ["tls"] }

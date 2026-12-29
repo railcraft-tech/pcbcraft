@@ -20,7 +20,8 @@ Four methods of a `Board` in `script_run` take the copper, the layers, and the n
 
 | Question | Before that | Ask | Program | Read |
 |---|---|---|---|---|
-| Has this line 50 Ω, this pair 90 Ω, as it is routed? Which width do I need here? | The tables in [stackup-impedance](../pcbcraft/knowledge/stackup-impedance.md) | `b.impedance` | Elmer | [signals.md](signals.md) |
+| Which width do I need, before anything is routed? | The tables in [stackup-impedance](../pcbcraft/knowledge/stackup-impedance.md) | `impedance_calculate`, a tool of its own | Elmer, or JLCPCB's server | [signals.md](signals.md#a-width-for-your-stackup) |
+| Has this line 50 Ω, this pair 90 Ω, as it is routed? | `impedance_calculate` | `b.impedance` | Elmer | [signals.md](signals.md) |
 | What arrives of a fast signal, and what does a gap, a via, or a stub cost? | The scripts `plane-gaps` and `rf-line` of the [pcbcraft](../pcbcraft/SKILL.md) skill | `b.fields` | openEMS | [signals.md](signals.md) |
 | How much voltage is lost on the way, where is the neck, do the vias share? | 0.5 mΩ for each square of 35 µm copper | `b.current` | Elmer | [power.md](power.md) |
 | How warm does the board get under this part? Do more vias help? | The table of packages in [thermal-current](../pcbcraft/knowledge/thermal-current.md) | `b.heat` | Elmer | [power.md](power.md) |
@@ -45,7 +46,7 @@ A calculation takes seconds to minutes, and its answer has to change something. 
 ## Before you ask
 
 1. **The board is saved and its zones are filled.** A plane without copper in the file does not exist for the solver. The answer or the error names such zones.
-2. **The physical stackup is in the board setup.** Otherwise `leftOut` lists the thicknesses that were assumed, and an impedance with them means nothing.
+2. **The physical stackup is in the board.** `stackup_apply` writes that of JLCPCB, and KiCad's board setup takes any other. Otherwise `leftOut` lists the thicknesses that were assumed, and an impedance with them means nothing.
 3. **Take names from the board**: `b.nets`, `b.pads("+5V")`. A place is a part (`"J1"`: all its pads on the net) or one pad (`"U2.3"`).
 4. **Know the load.** Current, power, rise time, and the temperature around the board do not stand in the board file. Take them from the schematic, the datasheet, or the user, and say which ones you guessed.
 

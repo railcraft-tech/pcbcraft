@@ -62,7 +62,20 @@ Cuts across the track, one each millimetre. Equal cuts are one section. `ohms` i
 | Pair right, one line alone far from half of it | Normal for a pair with a small gap. Only the value of the pair counts |
 | A pair has a long part "where the partner is not beside it" | Each line stands alone there. Below about 3 mm it does not matter |
 
-**Find a width for your stackup** with a draft. No table has to fit:
+### A width for your stackup
+
+Before there is a track, ask `impedance_calculate`. It finds the width, and needs no table and no draft:
+
+```rhai
+// needs: elmer
+let line = impedance_calculate(#{ provider: "elmer", ohms: 50 }).stackups[0];
+let beside = impedance_calculate(#{ provider: "elmer", ohms: 50, ground_gap: 0.15 }).stackups[0];
+#{ alone: line.widthMm, withGroundBeside: beside.widthMm, plane: line.planes[0], store: line.netClass }
+```
+
+It gives 0.36 mm alone and 0.27 mm with ground 0.15 mm beside it. `provider: "jlcpcb"` asks the calculator of that factory instead.
+
+**With a draft** you see what the copper around the line does, for example a pour that comes close on one side only:
 
 ```rhai
 // needs: elmer
@@ -77,7 +90,7 @@ for width in [0.25, 0.3, 0.35, 0.4] {
 found
 ```
 
-On the board of this example, with 0.21 mm to the plane, it gives 60, 55, 51, and 47 Ω. Twice the width takes a good quarter off. Two more numbers come for free, per millimetre of line: **inductance = ohms · psPerMm** in picohenries (51 · 6.15 = 310 pH), and **capacitance = psPerMm / ohms** in picofarads (0.12 pF).
+On the board of this example, with 0.21 mm to the plane, it gives 60, 55, 51, and 47 Ω. Twice the width takes a good quarter off. Two more numbers come for free, per millimetre of line: **inductance = ohms · psPerMm** in picohenries (51 · 6.18 = 315 pH), and **capacitance = psPerMm / ohms** in picofarads (0.12 pF).
 
 ## What arrives: b.fields
 

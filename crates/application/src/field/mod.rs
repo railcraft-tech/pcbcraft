@@ -7,12 +7,14 @@ mod heat;
 mod impedance;
 mod raw;
 mod waves;
+mod width;
 
 pub use current::{current, CurrentArgs};
 pub use heat::{heat, HeatArgs};
 pub use impedance::{impedance, ImpedanceArgs};
 pub use raw::{elmer_answer, openems_answer};
 pub use waves::{fields, FieldsArgs, FieldsWork};
+pub use width::FieldCalculator;
 
 use std::time::Duration;
 
@@ -28,6 +30,9 @@ use serde_json::{json, Value};
 const COPPER_BRICKS: usize = 120_000;
 /// More of them change the heat of a board by a percent.
 const BOARD_BRICKS: usize = 80_000;
+
+/// What the model of a track takes for granted.
+const MASK_AND_SIDES: &str = "assumed: solder mask of 0.015 mm on the tracks and 0.025 mm beside them, with a permittivity of 3.8; tracks that are 0.013 mm narrower on top than drawn";
 
 /// How much time there still is.
 pub type Left<'a> = &'a dyn Fn() -> Duration;

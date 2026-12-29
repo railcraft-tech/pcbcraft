@@ -69,6 +69,27 @@ Returns text: what was added or changed, and how many nets each pattern catches,
 
 Returns text: what was removed. It writes `.kicad_pro`. See [net-classes.md](../net-classes.md).
 
+## stackup_list
+
+Returns data: `provider`, `layers`, `thicknessMm`, `outerOz`, `innerOz`, `asked`, and `stackups`, each with `name`, `default`, `extraFee`, `thicknessMm`, and `sheets`. It asks the factory over the network when it has no answer of the last 7 days. See [stackups.md](../stackups.md#stackup-list).
+
+## stackup_apply
+
+Returns data: `stackup`, `board`, `changed`, `backup`, `thicknessMm`, `thicknessBeforeMm`, `extraFee`, and `order`. It writes the board file, so a `Board` that was opened before still has the old stackup. See [stackups.md](../stackups.md#stackup-apply).
+
+## impedance_calculate
+
+Returns data: `stackups`, each with `widthMm`, `ohms`, `planes`, and `netClass`, or with an `error`, and `leftOut`. Every call counts against the time limit of the script. See [stackups.md](../stackups.md#impedance).
+
+```rhai
+// needs: elmer
+let ask = #{ provider: "elmer", ohms: 90, pair: true };
+[0.15, 0.2].map(|gap| {
+    let own = impedance_calculate(ask + #{ gap: gap }).stackups[0];
+    #{ gap: gap, width: own.widthMm, ohms: own.ohms }
+})
+```
+
 ## export_bom
 
 Returns an `Artifact` (CSV): the JLCPCB bill of materials. See [exporting.md](../exporting.md).

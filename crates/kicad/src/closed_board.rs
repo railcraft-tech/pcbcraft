@@ -96,6 +96,22 @@ impl ClosedBoard {
     }
 }
 
+/// Whether a change of this file waits for somebody to keep it or take it back.
+pub(crate) fn waits(board: &Path, file: &str) -> Result<bool> {
+    let own: Option<Unsaved> = record::load(&unsaved_of(board))?;
+    Ok(own.is_some_and(|own| own.file == digest(file)))
+}
+
+/// Leaves a change of this file that waits.
+#[cfg(test)]
+pub(crate) fn leave_waiting(board: &Path, file: &str) {
+    let own = Unsaved {
+        file: digest(file),
+        text: file.into(),
+    };
+    record::store(&unsaved_of(board), &own).unwrap();
+}
+
 /// Forgets a change that is not in the file.
 pub(crate) fn forget(board: &Path) -> Result<()> {
     record::clear(&unsaved_of(board))
@@ -230,7 +246,7 @@ fn changed_since(board: &Path) -> String {
 
 /// Writes a board that is as it was read and that no KiCad has open. The one
 /// from before stays beside it, because a file has no undo.
-fn replace(board: &Path, old: &str, new: &str) -> Result<PathBuf> {
+pub(crate) fn replace(board: &Path, old: &str, new: &str) -> Result<PathBuf> {
     let shown = board.display();
     ensure!(
         !SavedFile::of(board).open,

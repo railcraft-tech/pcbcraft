@@ -65,7 +65,7 @@ No net keeps an automatic name where it matters: name every rail, bus, feedback 
 1. **Schematic by function**: input, converters, controller, radio, each interface, each output. Next to each block note the current, the voltage limits, and the layout rules of its datasheet.
 2. **Parts**: check stock and a second source before the layout depends on them. See [components](components.md).
 3. **Checks on the schematic**: ERC, dividers, ratings.
-4. **Fabricator profile and stackup** in the board setup, then net classes for power, impedance, and high voltage. Rules that come after routing mean routing twice.
+4. **Fabricator profile and stackup** in the board, with `board_setup` and `stackup_apply`, then net classes for power, impedance, and high voltage. Rules that come after routing mean routing twice.
 5. **Outline, holes, connectors, antenna.** These are fixed by the case.
 6. **Placement**, the most important step. Noisy parts (converters, motor bridges, relays) near the supply connector, quiet parts (ADC, sensors, crystal, antenna) far from them, interface chips at their connector. In each block: the main chip, then its hot loop and decoupling, then the rest.
 7. **Ground**: a filled plane, with vias at the capacitors and exposed pads. Fill the zones early, so that every later track is seen against real copper.
@@ -132,7 +132,7 @@ For each finding give the place, what happens because of it, and the smallest ch
 
 ## Check it with pcbcraft
 
-- `board_setup` sets the limits of the fabricator, `board_net_classes_add` the widths. Do both before routing.
+- `board_setup` sets the limits of the fabricator, `stackup_apply` its stackup, and `board_net_classes_add` the widths, which `impedance_calculate` finds for 50, 90, or 100 Ω. Do all of it before routing.
 - `board_summary` gives the parts, the outline, and the nets for a review. `board_unrouted` lists what is missing.
 - For what the tests do not measure there are scripts: [plane-gaps](../scripts/plane-gaps.rhai), [cap-loops](../scripts/cap-loops.rhai), [compare-boards](../scripts/compare-boards.rhai), [rf-line](../scripts/rf-line.rhai), [decoder-pins](../scripts/decoder-pins.rhai). Run them with `script_run`.
 - `tests_init_defaults` writes the basic tests. `ERCValidator`, `DRCValidator`, `EMCValidator`, and `JLCPCBDFM` cover the mechanical part of the review list.

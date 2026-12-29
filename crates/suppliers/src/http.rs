@@ -5,6 +5,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 
 const BROWSER: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+/// What pcbcraft calls itself.
+pub const CLIENT: &str = concat!("pcbcraft/", env!("CARGO_PKG_VERSION"));
 const ATTEMPTS: u32 = 3;
 
 pub struct HttpBody {
@@ -74,10 +76,7 @@ pub fn post_json(url: &str, body: &serde_json::Value) -> Result<serde_json::Valu
                 .timeout(Duration::from_secs(60))
                 .set("Content-Type", "application/json")
                 .set("Accept", "application/json")
-                .set(
-                    "User-Agent",
-                    concat!("pcbcraft/", env!("CARGO_PKG_VERSION")),
-                )
+                .set("User-Agent", CLIENT)
         },
         Some(&payload),
     )

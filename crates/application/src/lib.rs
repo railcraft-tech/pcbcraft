@@ -18,4 +18,5 @@ pub mod overlay;
 pub mod parts;
 pub mod ports;
 pub mod schematic;
+pub mod stackup;
 pub mod validate;

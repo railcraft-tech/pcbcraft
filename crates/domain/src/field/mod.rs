@@ -25,6 +25,6 @@ pub use flow::{Flow, FlowAnswer, FlowError, Spot, Terminal};
 pub use heat::{pad_spots, Heat, Warm};
 pub use lines::{lines, Sizes};
 pub use plate::COPPER_SIEMENS;
-pub use stack::{CopperLayer, Slab, Stack, StackError, AIR, MASK_MM};
+pub use stack::{CopperLayer, Slab, Stack, StackError, AIR, MASK_BESIDE_MM, MASK_MM};
 pub use waves::{Scene, WaveError, WaveOptions};
 pub use wires::{AlongError, Carried, Narrow, Part, Wires};

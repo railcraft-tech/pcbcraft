@@ -75,6 +75,14 @@ enum Command {
         #[command(subcommand)]
         kind: commands::geometry::GeometryKind,
     },
+    /// The stackups that factories make.
+    Stackup {
+        #[command(subcommand)]
+        kind: StackupKind,
+    },
+    /// How wide a track has to be for an impedance, or which one a width has.
+    /// For the tracks that are on the board use `impedance` in a script.
+    Impedance(Box<commands::stackup::ImpedanceArgs>),
     /// Changes of the board and the schematic, in a running KiCad or in the files.
     Kicad {
         #[command(subcommand)]
@@ -112,6 +120,14 @@ enum Command {
     },
     /// Serve the same commands over MCP on standard input and output.
     Mcp(commands::programs::Switches),
+}
+
+#[derive(Subcommand)]
+enum StackupKind {
+    /// Those for a number of layers and a thickness, with every sheet.
+    List(commands::stackup::StackupListArgs),
+    /// Write one into the board file.
+    Apply(commands::stackup::StackupApplyArgs),
 }
 
 #[derive(Subcommand)]
@@ -437,6 +453,11 @@ fn run() -> Result<()> {
             ScriptKind::List(args) => emit(commands::script::list(&cwd, &args)),
             ScriptKind::Api(args) => emit(commands::script::api(&cwd, &args)),
         },
+        Command::Stackup { kind } => match kind {
+            StackupKind::List(args) => emit(commands::stackup::list(&cwd, &args)),
+            StackupKind::Apply(args) => emit(commands::stackup::apply(&cwd, &args)),
+        },
+        Command::Impedance(args) => emit(commands::stackup::impedance(&cwd, &args)),
         Command::Spice { kind } => match kind {
             SpiceKind::Run(mut args) => {
                 if args.file.as_deref() == Some(std::path::Path::new("-")) {

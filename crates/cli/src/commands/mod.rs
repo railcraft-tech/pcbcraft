@@ -33,10 +33,12 @@ pub mod openems;
 pub mod output;
 pub mod parts;
 pub mod programs;
+pub mod providers;
 pub mod schematic;
 pub mod script;
 pub mod skills;
 pub mod spice;
+pub mod stackup;
 pub mod tests_cmd;
 
 pub struct Tool {
@@ -278,6 +280,67 @@ fn registry() -> Vec<Tool> {
                 &["name"],
             ),
             run: |cwd, args: args::NetClassRemoveArgs| board::net_classes_remove(cwd, &args),
+        },
+        tool! {
+            name: "stackup_list",
+            description: "The stackups that a factory makes for a number of layers and a thickness: name, whether it is the default of an order, whether it costs an extra fee (null: unknown), and every sheet from the front to the back with thickness, material, and permittivity. note says when it cannot be ordered. What is left out comes from the board. asked is the day the factory gave the answer; it is kept for 7 days. Then put one into the board with stackup_apply, and ask impedance_calculate how wide the tracks have to be on it.",
+            input_schema: schema(
+                json!({
+                    "provider": {"type": "string", "enum": providers::FACTORIES, "description": "Whose stackups."},
+                    "layers": {"type": "integer", "description": "Copper layers. Defaults to those of the board."},
+                    "thickness": {"type": "number", "description": "Thickness of the finished board in millimetres. Defaults to that of the board, or 1.6."},
+                    "outer_oz": {"type": "number", "description": "Copper outside in ounces. Defaults to that of the board, or 1."},
+                    "inner_oz": {"type": "number", "description": "Copper inside in ounces. Defaults to that of the board, or 0.5."},
+                    "refresh": {"type": "boolean", "description": "Ask the provider again instead of using answers of the last 7 days."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd, if there is one."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &["provider"],
+            ),
+            run: |cwd, args: stackup::StackupListArgs| stackup::list(cwd, &args),
+        },
+        tool! {
+            name: "stackup_apply",
+            description: "Write a stackup of a factory into the board file, as Board Setup > Physical Stackup does it in KiCad: thickness, material, and permittivity of every sheet, copper, and the thickness of the board. Mask, silkscreen, and finish stay. Everything that calculates an impedance reads it from there. Refused when the board has another number of copper layers. KiCad reads a copy first, and the board is written only when it lists the same sheets. A board that KiCad has open is refused: close it there first. backup is the board from before. The order has to name the stackup too: see order in the answer.",
+            input_schema: schema(
+                json!({
+                    "name": {"type": "string", "description": "Name of the stackup from stackup_list, for example JLC04161H-7628."},
+                    "provider": {"type": "string", "enum": providers::FACTORIES, "description": "Whose stackup it is."},
+                    "refresh": {"type": "boolean", "description": "Ask the provider again instead of using answers of the last 7 days."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &["name", "provider"],
+            ),
+            run: |cwd, args: stackup::StackupApplyArgs| stackup::apply(cwd, &args),
+        },
+        tool! {
+            name: "impedance_calculate",
+            description: "Before routing: how wide a track or a pair has to be for an impedance (ohms), or which impedance a width has (width). Without a board too. provider says who calculates, and no other one stands in for it: jlcpcb is JLCPCB's own calculator, asked over the network with nothing but the cross-section, so its answers are those of the page; elmer solves the field on this computer. For each stackup: widthMm in steps of 0.01 mm, ohms of exactly this width, exactWidthMm, the planes it counts on with distance, permittivity, and nets of their zones, netClass with the arguments for board_net_classes_add, and warnings: narrower than the factory makes or the rules allow, or no plane there. leftOut says what was assumed. Without stackup it takes that of the board. For tracks that are on the board already use b.impedance(net) in script_run.",
+            input_schema: schema(
+                json!({
+                    "provider": {"type": "string", "enum": providers::CALCULATORS, "description": "Who calculates."},
+                    "ohms": {"type": "number", "description": "Look for the width that has this impedance, for example 50. Of a pair, between its tracks, for example 90. Pass this or width."},
+                    "width": {"type": "number", "description": "Say which impedance this width has, in millimetres."},
+                    "pair": {"type": "boolean", "description": "The line is a differential pair. Needs gap."},
+                    "gap": {"type": "number", "description": "Between the two tracks of a pair, in millimetres."},
+                    "ground_gap": {"type": "number", "description": "To ground on the same layer on both sides of the line, in millimetres. Without it there is none near. A pour closer than about twice the distance to the plane counts."},
+                    "layer": {"type": "string", "description": "The layer of the line. Defaults to F.Cu."},
+                    "above": {"type": "string", "description": "The plane above the line, for example In1.Cu. Defaults to the next layer."},
+                    "below": {"type": "string", "description": "The plane below the line. Defaults to the next layer. Pass it when the next layer has no plane there."},
+                    "stackup": {"type": "array", "items": {"type": "string"}, "description": "Stackups to compare, by their names in stackup_list, and board for that of the board. Defaults to that of the board."},
+                    "layers": {"type": "integer", "description": "In place of stackup: calculate every stackup of the provider for this number of copper layers that costs no extra fee."},
+                    "thickness": {"type": "number", "description": "With layers: thickness of the finished board in millimetres."},
+                    "outer_oz": {"type": "number", "description": "With layers: copper outside in ounces."},
+                    "inner_oz": {"type": "number", "description": "With layers: copper inside in ounces."},
+                    "epsilon": {"type": "string", "description": "Permittivity of the insulation: material for that of each sheet, or one number for all, for example 4.3. Defaults to 4.3 for jlcpcb, as on its page, and to material for elmer. Pass the same to both to compare them."},
+                    "refresh": {"type": "boolean", "description": "Ask the provider again instead of using answers of the last days."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd, if there is one."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &["provider"],
+            ),
+            run: |cwd, args: stackup::ImpedanceArgs| stackup::impedance(cwd, &args),
         },
         tool! {
             name: "export_bom",

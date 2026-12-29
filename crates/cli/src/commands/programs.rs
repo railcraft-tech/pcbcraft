@@ -33,8 +33,8 @@ pub struct Switches {
     /// Do not use GHDL: no ghdl_run.
     #[arg(long)]
     no_ghdl: bool,
-    /// Do not use Elmer: no elmer_run, and no impedance, current, and heat in
-    /// scripts.
+    /// Do not use Elmer: no elmer_run, no provider elmer for impedances, and no
+    /// impedance, current, and heat in scripts.
     #[arg(long)]
     no_elmer: bool,
     /// Do not use openEMS: no openems_run, and no fields in scripts.

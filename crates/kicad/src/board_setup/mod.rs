@@ -1,14 +1,16 @@
-//! Write a fabrication profile into the KiCad project.
+//! Write a fabrication profile into the KiCad project, or a stackup into its
+//! board.
 //!
-//! Numbers only go up. Custom rules named `pcbcraft …` are replaced. Every
-//! other rule is left byte for byte. A copy is checked with `kicad-cli pcb drc`
-//! before the new files are kept.
+//! The numbers of a profile only go up. Custom rules named `pcbcraft …` are
+//! replaced. Every other rule is left byte for byte. A copy is checked with
+//! `kicad-cli pcb drc` before the new files are kept.
 
 pub(crate) mod json_edit;
 mod loose;
 mod probe;
 mod profile;
 mod sexp_edit;
+mod stackup;
 
 use std::fs;
 use std::path::Path;
@@ -26,6 +28,7 @@ pub use loose::{loose_rules, LooseRules};
 use probe::{probe, Backup, Edited};
 use profile::{edit_board, edit_project, edit_rules};
 use sexp_edit::{sexp_number, split_forms, Piece};
+pub use stackup::{apply_stackup, read_build, StackupChange};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {

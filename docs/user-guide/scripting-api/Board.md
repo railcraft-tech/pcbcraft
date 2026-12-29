@@ -264,7 +264,7 @@ The connections that are still missing, as `board_unrouted` returns them. It nee
 
 ## Fields
 
-These four calculate what happens in the copper as the file has it, also in a proposal: `d.as_board()` of a [`Draft`](Draft.md) takes them too. Fill the zones, set the physical stackup, and save first. Every answer has `leftOut`, the list of what was assumed and what the calculation does not see. They count against the time limit of the script. See [fields.md](../fields.md) for the programs and for what the numbers are worth.
+These four calculate what happens in the copper as the file has it, also in a proposal: `d.as_board()` of a [`Draft`](Draft.md) takes them too. Fill the zones, set the physical stackup ([`stackup_apply`](tools.md#stackup_apply) writes that of a factory), and save first. Every answer has `leftOut`, the list of what was assumed and what the calculation does not see. They count against the time limit of the script. See [fields.md](../fields.md) for the programs and for what the numbers are worth.
 
 A place is a part, `"J1"`, which means all of its pads on the net, or one pad, `"U2.3"`. Amounts are numbers in volts, amperes, watts, hertz, and ohms, or text with a unit, `"500mA"`.
 

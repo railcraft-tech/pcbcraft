@@ -5,12 +5,19 @@ use crate::geometry::{
 };
 
 use super::copper::{is_copper, merged, spans};
-use super::{lines, Body, Bricks, Diffusion, Edge, Face, Side, Sizes, Stack, AIR, MASK_MM};
+use super::{
+    lines, Body, Bricks, Diffusion, Edge, Face, Side, Sizes, Stack, AIR, MASK_BESIDE_MM, MASK_MM,
+};
+use crate::stackup::{Line, Track};
 
 /// Copper further away than this from the middle of the cut does not count.
 const FAR: f64 = 10.0;
 /// Of the wave in a vacuum.
 const VACUUM_OHMS: f64 = 376.730_313_668;
+/// Acid takes more from the top of a track than from its foot: half a mil for
+/// copper of 1 oz outside and 0.5 oz inside. A track with straight sides halfway
+/// has the same field, so this is what each side loses.
+const ETCHED_MM: f64 = 0.0127 / 4.0;
 /// How deep the cut is. Nothing changes along the track, so any depth will do.
 const DEPTH: f64 = 0.1;
 
@@ -132,7 +139,51 @@ impl Cut {
                 add(own, Owner::Ground);
             }
         }
-        let track = &stack.copper[place.layer];
+        Self::framed(stack, place.layer, strips, signal)
+    }
+
+    /// A line that is the same all along, with planes and ground that go on
+    /// without an end. The stack has only the layers that it sees, and the
+    /// track of an outer layer is on the front.
+    pub fn of_line(line: &Line) -> Option<(Stack, Self)> {
+        let (stack, layer) = Stack::of_line(line);
+        let Track {
+            width,
+            gap,
+            ground_gap,
+        } = line.track;
+        // The middle is that of the first track, as in a cut across a board.
+        let (left, right) = (-width / 2.0, width / 2.0);
+        let end = gap.map_or(right, |gap| right + gap + width);
+        let strip = |layer, from, to, owner| Strip {
+            layer,
+            from,
+            to,
+            owner,
+        };
+        let mut strips = vec![strip(layer, left, right, Owner::Plus)];
+        if gap.is_some() {
+            strips.push(strip(layer, end - width, end, Owner::Minus));
+        }
+        if let Some(gap) = ground_gap {
+            strips.push(strip(layer, -FAR, left - gap, Owner::Ground));
+            strips.push(strip(layer, end + gap, FAR, Owner::Ground));
+        }
+        let planes = (0..stack.copper.len()).filter(|own| *own != layer);
+        strips.extend(planes.map(|own| strip(own, -FAR, FAR, Owner::Ground)));
+        let cut = Self::framed(&stack, layer, strips, (left, end))?;
+        Some((stack, cut))
+    }
+
+    /// Cuts off what is too far from the signal, which goes from one end to the
+    /// other, to have a say.
+    fn framed(
+        stack: &Stack,
+        layer: usize,
+        mut strips: Vec<Strip>,
+        signal: (f64, f64),
+    ) -> Option<Self> {
+        let track = &stack.copper[layer];
         let signals = strips.iter().filter(|own| own.owner != Owner::Ground);
         let signals: Vec<Strip> = signals.copied().collect();
         let away = strips.iter().filter(|own| own.owner == Owner::Ground);
@@ -158,7 +209,7 @@ impl Cut {
             own.to - own.from > 1e-6
         });
         Some(Self {
-            layer: place.layer,
+            layer,
             strips,
             half,
             gap,
@@ -241,8 +292,30 @@ impl Cut {
         self.width() > place.width * 1.2
     }
 
+    /// The copper that is left of what was drawn.
+    fn etched(&self) -> Self {
+        let mut own = self.clone();
+        for strip in &mut own.strips {
+            if strip.to - strip.from < 8.0 * ETCHED_MM {
+                continue;
+            }
+            // At the end of the cut the copper goes on.
+            if strip.from > -self.half {
+                strip.from += ETCHED_MM;
+            }
+            if strip.to < self.half {
+                strip.to -= ETCHED_MM;
+            }
+        }
+        own
+    }
+
     /// The field with the insulation of the board, and in a vacuum.
     pub fn questions(&self, stack: &Stack) -> [Diffusion; 2] {
+        self.etched().fields(stack)
+    }
+
+    fn fields(&self, stack: &Stack) -> [Diffusion; 2] {
         let track = &stack.copper[self.layer];
         let width = self.width().min(self.between().unwrap_or(f64::INFINITY));
         let fine = (width.min(self.gap) / 20.0).clamp(0.002, 0.006);
@@ -268,8 +341,8 @@ impl Cut {
         let (front, back) = (stack.top(), stack.copper[stack.copper.len() - 1].bottom);
         let mut fixed = vec![front + air, front + MASK_MM, back - MASK_MM, back - air];
         fixed.extend(stack.copper.iter().flat_map(|own| [own.bottom, own.top]));
-        fixed.push(stack.copper[0].bottom + MASK_MM);
-        fixed.push(stack.copper[stack.copper.len() - 1].top - MASK_MM);
+        fixed.push(stack.copper[0].bottom + MASK_BESIDE_MM);
+        fixed.push(stack.copper[stack.copper.len() - 1].top - MASK_BESIDE_MM);
         let z = lines(
             &fixed,
             &sizes(vec![(track.bottom, track.bottom), (track.top, track.top)]),
@@ -350,7 +423,7 @@ impl Cut {
             false => (own.top - z, own.bottom - z),
         };
         let is_near = |own: &Strip| own.from - MASK_MM < x && x < own.to + MASK_MM;
-        let is_mask = foot < MASK_MM || head < MASK_MM && on(outer).any(is_near);
+        let is_mask = foot < MASK_BESIDE_MM || head < MASK_MM && on(outer).any(is_near);
         Ok(if is_mask { stack.mask() } else { AIR })
     }
 
@@ -559,15 +632,17 @@ mod tests {
         let [filled, empty] = cut.questions(&stack);
         let mut kinds: Vec<f64> = filled.bodies.iter().map(|own| own.conductivity).collect();
         kinds.sort_by(f64::total_cmp);
-        assert_eq!(kinds, [1.0, 3.5, 4.0]);
+        assert_eq!(kinds, [1.0, 3.8, 4.0]);
         assert!(empty.bodies.iter().all(|own| own.conductivity == 1.0));
         let holds = |edge| {
             let own = filled.faces.iter().filter(move |face| face.edge == edge);
             own.map(|face| filled.bricks.area(face.brick, face.side))
                 .sum::<f64>()
         };
-        // The track all around: 0.3 and 0.035 mm twice, 0.1 mm deep.
-        assert!((holds(0) - 0.67 * 0.1e-6).abs() < 1e-12, "{}", holds(0));
+        // The track all around: 0.3 mm without what the acid takes, and 0.035 mm,
+        // twice, 0.1 mm deep.
+        let around = 2.0 * (0.3 - 2.0 * ETCHED_MM + 0.035);
+        assert!((holds(0) - around * 0.1e-6).abs() < 1e-12, "{}", holds(0));
         assert_eq!(holds(1), 0.0);
         assert!(holds(2) > 0.2e-6);
         let count = filled.bricks.filled().count();

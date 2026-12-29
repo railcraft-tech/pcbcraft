@@ -46,7 +46,7 @@ Place a 0 Ω resistor where you are unsure. It becomes 33 Ω without a new board
 
 ## Track sizes
 
-Calculated for the stackups named, with 35 µm outer copper and solder mask. **Start values, within about 5 %.** Before ordering, repeat the calculation in the fabricator's calculator with its current stackup. All dimensions in mm.
+Calculated for the stackups named, with 35 µm outer copper and solder mask. **Start values, within about 5 %**, for a first plan. For the board ask `impedance_calculate`, which knows the current stackups of the fabricator: see [From the number to the board](#from-the-number-to-the-board). All dimensions in mm.
 
 **4 layers, 0.21 mm prepreg (one sheet of 7628, εr 4.4)**, the usual low-cost stackup:
 
@@ -124,18 +124,21 @@ On two layers the line works mainly against the ground beside it. That ground mu
 
 - A pair beside ground on four layers is 1 to 6 Ω lower than the tables say when the ground is as close as the pair gap. Keep it at 2 to 3 gaps, or calculate it.
 - Ordered impedance control has a tolerance of about ±10 %. Give such tracks a width that no other net uses, so that the fabricator finds them.
-- Inner layers need other widths, also because they have thinner copper. When their stackup is not in the tables above, calculate them.
+- Inner layers need other widths, also because they have thinner copper. Ask `impedance_calculate` with `layer: "In2.Cu"`.
 - A step in width of 20 % at a pad of 1 to 2 mm length does not matter below about 3 GHz.
 
 ## From the number to the board
 
 *Example: USB 480 Mbps on four layers.*
 
-1. The fabricator's stackup with 7628 prepreg: 0.21 mm, εr 4.4. Enter it in the board setup.
-2. Table: 90 Ω is 0.24 mm wide with 0.15 mm gap. Repeat it in the fabricator's calculator. When it differs by more than 5 %, take its value, and note which εr and which copper thickness it uses.
-3. A net class with this width and gap, assigned to both nets, and a clearance of 0.4 mm to everything else.
-4. At a connector with 0.5 mm pitch the pads fit without a change. Where the pair has to spread, keep it below 2 to 3 mm.
-5. Write into the order: "0.24/0.15 mm on the top layer, reference layer 2, 90 Ω differential ±10 %". Without this line the fabricator may use another prepreg.
+1. **Choose the stackup**: `stackup_list` with `provider: "jlcpcb"` and `layers: 4`. Take the default, or one with `extraFee: false`. Thinner prepreg makes narrower lines: 90 Ω is 0.25 mm wide on JLC04161H-7628 and 0.14 to 0.15 mm on JLC04161H-3313, with 0.15 mm gap.
+2. **Put it into the board** before routing: `stackup_apply` with its name. The board has to be closed in KiCad. For another fabricator enter the sheets of its data sheet in KiCad's board setup.
+3. **Ask for the width**: `impedance_calculate` with `ohms: 90, pair: true, gap: 0.15`. Read `planes`: is that the plane you mean, and is it ground? Pass `ground_gap` when a pour comes closer than twice the height, and `below` or `above` when the next layer has no plane there.
+4. **A net class** with `netClass` of the answer, assigned to both nets, and a clearance of 0.4 mm to everything else: `board_net_classes_add`.
+5. At a connector with 0.5 mm pitch the pads fit without a change. Where the pair has to spread, keep it below 2 to 3 mm.
+6. **Write into the order**: the name of the stackup, and "0.25/0.15 mm on the top layer, reference layer 2, 90 Ω differential ±10 %". The fabricator does not read the stackup from the board file, and may use another prepreg without this line.
+
+**Who calculates is your choice**, in `provider`. `jlcpcb` gives the numbers of that factory's own calculator, so take it for a board that is made there. It needs the network. `elmer` calculates on this computer, for any stackup and any fabricator. They agree within 2 % with the same `epsilon`, but by default `jlcpcb` takes 4.3 for every material and `elmer` the value of each sheet. When one does not answer, say so and ask the other: pcbcraft never does that on its own.
 
 **When no impedance control is ordered**, the values are still nearly right with a stackup that the fabricator names. What moves without notice is the *choice* of prepreg. Order by the name of the stackup.
 
@@ -145,11 +148,11 @@ On two layers the line works mainly against the ground beside it. That ground mu
 
 ## Check it with pcbcraft
 
-- Set the physical stackup in KiCad's board setup. Without it `EMCValidator` assumes 0.2 mm on four layers and 1.6 mm on two, and `board-edge`, `crosstalk`, and `return-path` are judged with that.
+- Set the physical stackup, with `stackup_apply` or in KiCad's board setup. Without it `EMCValidator` assumes 0.2 mm on four layers and 1.6 mm on two, and `board-edge`, `crosstalk`, and `return-path` are judged with that.
 - `stackup` finds two neighbouring layers without a plane. It does not see which plane a fast net refers to.
 - `board_net_classes_add` stores width, pair width, and pair gap for each impedance. `board_rules` shows what holds for a net.
 - `clock-routing` uses the rise time only when `riseTimeNs` is set. Set it to the fastest edge.
-- The impedance as it is routed: `b.impedance("RF")`, or `b.impedance(["USB_P", "USB_N"])` for a pair, in a script. It takes the stackup of the file and the copper around each piece of track, also for sizes that are not in the tables. What a gap in the plane costs is `b.fields`. See the [pcbcraft-fields](../../pcbcraft-fields/SKILL.md) skill. The fabricator's own calculator still has the last word before an order.
+- The impedance as it is routed: `b.impedance("RF")`, or `b.impedance(["USB_P", "USB_N"])` for a pair, in a script. It takes the stackup of the file and the copper around each piece of track, also for sizes that are not in the tables. What a gap in the plane costs is `b.fields`. See the [pcbcraft-fields](../../pcbcraft-fields/SKILL.md) skill.
 
 ## Usual mistakes
 

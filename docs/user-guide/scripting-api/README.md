@@ -28,6 +28,7 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 - [`Transient`](Transient.md): voltages and currents over time: `time`, `signal`, `at`, `crossings`, `energy`, `points`, `chart`.
 - [`chart`](chart.md): draw lines over each other: variants of a circuit, or an impedance over frequency.
 - [`impedance`, `current`, `heat`, `fields`](Board.md) of a `Board`: what happens in the copper of the board. See [Fields on the board](../fields.md).
+- [`impedance_calculate`](tools.md#impedance_calculate): how wide a line has to be, before there is one. [`stackup_list`](tools.md#stackup_list) and [`stackup_apply`](tools.md#stackup_apply) bring the stackup of a factory into the board. See [Stackups and track widths](../stackups.md).
 - [`ghdl_run`](tools.md#ghdl_run): whether chips work together. [`spice_run`](tools.md#spice_run), [`elmer_run`](tools.md#elmer_run), and [`openems_run`](tools.md#openems_run) take an input that you wrote by hand, for what nothing above answers.
 
 ## Types

@@ -30,6 +30,7 @@ Connecting with GitHub Actions you can monitor components availability more freq
 - Updating the board from the schematic without a KiCad window: `pcbcraft kicad update-pcb` adds new parts, exchanges footprints, and corrects values and nets, and KiCad compares the result with the schematic
 - Simulating a piece of a schematic with ngspice, from a script with charts or as a test with limits: the peak when a supply is plugged in, the inrush current, the damping of an input filter. A netlist of your own runs too
 - Calculating fields on the copper of the board, from a script: the impedance of a track or a pair, the voltage drop and the heat of a current, how warm a part gets (with Elmer), and what a gap in the ground plane does to a fast signal (with openEMS). Each answer says what it leaves out
+- The stackups of JLCPCB and its impedance calculator: `pcbcraft stackup apply` writes a stackup into the board, and `pcbcraft impedance` says how wide a track or a pair has to be on it, asked at JLCPCB or calculated with Elmer on your computer
 - Checking with GHDL whether chips work together: `pcbcraft` writes the connections of the schematic as VHDL, and a test finds swapped lines, a wrong bus direction, or an address decoder that answers at the wrong place
 - JLCPCB DFM check made locally as part of a unit test to better prepare board for the order
 - `pcbcraft board setup` raises KiCad design rules to JLCPCB, PCBWay, or a custom JSON profile before fabrication
@@ -67,6 +68,9 @@ pcbcraft board setup jlcpcb
 pcbcraft board setup pcbway
 pcbcraft board setup custom profile.json
 pcbcraft board setup show
+pcbcraft stackup list --provider jlcpcb --layers 4
+pcbcraft stackup apply JLC04161H-7628 --provider jlcpcb
+pcbcraft impedance --provider jlcpcb --ohms 90 --pair --gap 0.15
 pcbcraft board net-classes list
 pcbcraft board net-classes add Power --track-width 0.5mm --clearance 0.2 --pattern "VBUS*"
 pcbcraft board net-classes remove Power

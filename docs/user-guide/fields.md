@@ -4,6 +4,7 @@ What happens in the copper itself: the impedance of a line, the voltage drop of 
 
 | Question | In a [script](scripting.md) | Program | Takes about |
 |---|---|---|---|
+| How wide are 50 Ω or 90 Ω, before anything is routed? | [`impedance_calculate`](stackups.md#impedance) | Elmer, or JLCPCB's server | Seconds |
 | Has this line 50 Ω, this pair 90 Ω? | [`b.impedance`](scripting-api/Board.md#impedancenet-args) | Elmer | Seconds |
 | How much voltage is lost, and how warm does the copper get? | [`b.current`](scripting-api/Board.md#currentnet-args) | Elmer | Seconds to half a minute |
 | How warm does the board get under a part? | [`b.heat`](scripting-api/Board.md#heatparts-args) | Elmer | 10 to 20 s |
@@ -16,7 +17,7 @@ let drop = b.current("+5V", #{ from: "J1", to: #{ "U2": 1.5 } });
 #{ millivolts: drop.drops[0].millivolts, warmer: drop.riseK, leftOut: drop.leftOut }
 ```
 
-Fill the zones, set the physical stackup in the board setup, and save the board first. A proposal is calculated in the same way, before anything changes in KiCad: `d.as_board()` of a [`Draft`](scripting-api/Draft.md).
+Fill the zones, set the physical stackup, and save the board first. [`pcbcraft stackup apply`](stackups.md#stackup-apply) writes the stackup of a factory into the board. A proposal is calculated in the same way, before anything changes in KiCad: `d.as_board()` of a [`Draft`](scripting-api/Draft.md).
 
 ## What the numbers are worth
 
@@ -30,7 +31,7 @@ Fill the zones, set the physical stackup in the board setup, and save the board 
 
 ## The programs
 
-The variables `ELMERSOLVER` and `OPENEMS` name the programs when they are not on the path. ElmerGrid is taken from beside ElmerSolver. A run stops when the time of the script is over. `pcbcraft mcp --no-elmer --no-openems` starts a server that does not use them.
+The variables `ELMERSOLVER` and `OPENEMS` name the programs when they are not on the path. ElmerGrid is taken from beside ElmerSolver. A run stops when the time of the script is over. `pcbcraft mcp --no-elmer --no-openems` starts a server that does not use them. Without Elmer the provider `elmer` of `impedance_calculate` is an error, and `jlcpcb` still works.
 
 ## Inputs of your own
 

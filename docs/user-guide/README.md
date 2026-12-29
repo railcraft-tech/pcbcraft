@@ -12,6 +12,7 @@
 - [Fields on the board](fields.md) — impedance, voltage drop, heat, and fast signals, calculated with Elmer and openEMS
 - [Logic](ghdl.md) — check with GHDL whether the chips of a schematic work together
 - [Board setup](board-setup.md) — raise KiCad rules to a JLCPCB, PCBWay, or custom profile
+- [Stackups and track widths](stackups.md) — the stackups of JLCPCB, into the board, and how wide 50, 90, or 100 Ω is on them
 - [Net classes](net-classes.md) — add, list, and remove KiCad net classes
 - [JLCPCB DFM](jlcpcb.md) — automated review to better prepare for JLCPCB order
 

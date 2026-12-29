@@ -7,7 +7,7 @@ use pcbcraft_domain::field::{places, Cut, Impedance, Place, Stack};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{short, Left, Plate};
+use super::{short, Left, Plate, MASK_AND_SIDES};
 use crate::ports::FieldSolver;
 
 /// How often to look at what is around a track.
@@ -126,10 +126,7 @@ pub fn impedance(
 
     let nets: Vec<&str> = [Some(net), partner].into_iter().flatten().collect();
     let mut gaps = plate.gaps(&stack, &[]);
-    gaps.push(
-        "assumed: solder mask of 0.02 mm with a permittivity of 3.5; tracks with straight sides"
-            .into(),
-    );
+    gaps.push(MASK_AND_SIDES.into());
     gaps.push("vias; and other tracks count as grounded copper".into());
     gaps.push(format!(
         "gaps in the planes that are shorter than {STEP_MM} mm along the track, because they fall between two cuts"
@@ -169,7 +166,12 @@ pub fn impedance(
 
 /// Two fields: with the insulation, and in a vacuum. They do not wait for each
 /// other.
-fn solve(solver: &dyn FieldSolver, stack: &Stack, cut: &Cut, left: Left) -> Result<Impedance> {
+pub(super) fn solve(
+    solver: &dyn FieldSolver,
+    stack: &Stack,
+    cut: &Cut,
+    left: Left,
+) -> Result<Impedance> {
     let questions = cut.questions(stack);
     let limit = left();
     let (filled, empty) = std::thread::scope(|scope| {

@@ -3,12 +3,15 @@
 use thiserror::Error;
 
 use crate::geometry::{BoardFacts, BoardGeometry};
+use crate::stackup::{Line, Sheet, SheetKind, Stackup, StackupError};
 
 /// The relative permittivity of air.
 pub const AIR: f64 = 1.0;
 /// Solder mask on flat copper.
-pub const MASK_MM: f64 = 0.02;
-const MASK_EPSILON: f64 = 3.5;
+pub const MASK_MM: f64 = 0.0152;
+/// On the insulation beside the copper, where it flows together.
+pub const MASK_BESIDE_MM: f64 = 0.0254;
+const MASK_EPSILON: f64 = 3.8;
 /// FR4, when the stackup does not say.
 const FR4_EPSILON: f64 = 4.4;
 const OUTER_MM: f64 = 0.035;
@@ -51,7 +54,7 @@ pub struct Stack {
 pub enum StackError {
     #[error("the board has no copper layers")]
     NoCopper,
-    #[error("the board file has no stackup, so nothing says how far the layers are apart. Set it with board_setup and a fabrication profile, or in KiCad's Board Setup")]
+    #[error("the board file has no stackup, so nothing says how far the layers are apart. Set it with stackup_apply, or in KiCad's Board Setup under Physical Stackup, and save the board")]
     NoStackup,
 }
 
@@ -115,6 +118,59 @@ impl Stack {
             }
         }
         Ok(own)
+    }
+
+    /// The layers that a line sees, and which one it is on.
+    pub(super) fn of_line(line: &Line) -> (Self, usize) {
+        // From the front to the back: cover, line, base.
+        let sides = [line.cover, Some(line.base)];
+        let mut own = Self {
+            copper: Vec::new(),
+            slabs: Vec::new(),
+            assumed: Vec::new(),
+            is_guess: false,
+        };
+        let heights = sides.iter().flatten().map(|side| side.mm);
+        let count = heights.clone().count() + 1;
+        let mut z = heights.sum::<f64>() + count as f64 * line.copper_mm;
+        for index in 0..count {
+            let bottom = z - line.copper_mm;
+            own.copper.push(CopperLayer {
+                name: String::new(),
+                bottom,
+                top: z,
+            });
+            z = bottom;
+            if let Some(side) = sides.iter().flatten().nth(index) {
+                own.slabs.push(Slab {
+                    bottom: z - side.mm,
+                    top: z,
+                    epsilon: side.epsilon,
+                });
+                z -= side.mm;
+            }
+        }
+        (own, count - 2)
+    }
+
+    /// The same as sheets. The file of a board does not always say which of
+    /// them are cores, so they are where most factories have them: below every
+    /// second copper layer.
+    pub fn sheets(&self, name: &str) -> Result<Stackup, StackupError> {
+        let copper = self.copper.iter().map(CopperLayer::thickness).collect();
+        let is_core = |gap: usize| self.slabs.len() == 1 || gap % 2 == 1;
+        let gaps = self.slabs.iter().enumerate().map(|(gap, slab)| {
+            vec![Sheet {
+                kind: match is_core(gap) {
+                    true => SheetKind::Core,
+                    false => SheetKind::Prepreg,
+                },
+                material: "FR4".into(),
+                mm: slab.top - slab.bottom,
+                epsilon: slab.epsilon,
+            }]
+        });
+        Stackup::new(name, copper, gaps.collect())
     }
 
     /// Fails for a stack that is only a guess where the heights decide.

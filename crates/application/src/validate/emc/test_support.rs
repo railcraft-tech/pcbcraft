@@ -1,7 +1,5 @@
 //! Board builders shared by the EMC check tests.
 
-use std::collections::HashMap;
-
 use pcbcraft_domain::geometry::{
     rectangle, BoardFacts, BoardGeometry, ClearanceClass, Dielectric, Outline, PadForm, Point,
     Shape, Source,
@@ -9,6 +7,7 @@ use pcbcraft_domain::geometry::{
 use serde_json::{json, Value};
 
 use super::evaluate;
+use super::model::Design;
 use crate::validate::validator::Line;
 
 pub fn spec_only() -> Value {
@@ -28,7 +27,7 @@ pub fn run(board: &BoardGeometry, spec: &Value) -> Vec<Line> {
 }
 
 pub fn run_with_facts(board: &BoardGeometry, facts: &BoardFacts, spec: &Value) -> Vec<Line> {
-    evaluate(board, facts, &HashMap::new(), spec).unwrap()
+    evaluate(board, facts, &Design::default(), spec).unwrap()
 }
 
 /// A stackup with these dielectric heights, top to bottom, and εr 4.
@@ -50,7 +49,15 @@ pub fn run_with_values(board: &BoardGeometry, values: &[(&str, &str)], spec: &Va
         .iter()
         .map(|(reference, value)| (reference.to_string(), value.to_string()))
         .collect();
-    evaluate(board, &BoardFacts::default(), &values, spec).unwrap()
+    let design = Design {
+        values,
+        ..Design::default()
+    };
+    run_with_design(board, &design, spec)
+}
+
+pub fn run_with_design(board: &BoardGeometry, design: &Design, spec: &Value) -> Vec<Line> {
+    evaluate(board, &BoardFacts::default(), design, spec).unwrap()
 }
 
 pub fn line<'a>(lines: &'a [Line], name: &str) -> &'a Line {

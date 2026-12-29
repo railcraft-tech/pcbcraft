@@ -8,6 +8,8 @@ use pcbcraft_application::ports::{BoardSource, Fabrication, NetGraphSource};
 
 use crate::memo::{Memo, Stamp};
 use pcbcraft_domain::drawing::Side;
+use pcbcraft_domain::footprint::Footprint;
+use pcbcraft_domain::geometry::ClearanceRules;
 use pcbcraft_domain::net::NetGraph;
 use pcbcraft_domain::parts::LCSC_FIELDS;
 use pcbcraft_domain::validate::Violation;
@@ -203,6 +205,22 @@ impl BoardSource for KiCad {
         FACTS.get_or_build(&board, "", || {
             crate::geometry::parse_facts(&read_board(&board)?)
         })
+    }
+
+    fn footprints(&self, project: &Path) -> Result<Arc<Vec<Footprint>>> {
+        static FOOTPRINTS: Memo<Vec<Footprint>> = Memo::new();
+        let board = board_of(project)?;
+        FOOTPRINTS.get_or_build(&board, "", || {
+            crate::geometry::parse_footprints(&read_board(&board)?)
+        })
+    }
+
+    fn rules(&self, project: &Path) -> Result<Option<Arc<ClearanceRules>>> {
+        let resolved = crate::project::resolve(Some(project), None, None)?;
+        let rules = resolved
+            .pro
+            .map(|pro| crate::geometry::load_clearance_rules(&pro));
+        rules.transpose()
     }
 }
 

@@ -83,7 +83,7 @@ Writes `datasheet.md`, `datasheet.pdf`, `images/`, and `extra/` in that director
 
 ## Report JSON
 
-`pcbcraft tests run --format json` prints `ok`, `summary`, `tests`, and `findings`. A finding has `test`, `subtest`, `file`, `severity` (`error` or `warning`), and `message`, and where the test knows them `net`, `otherNet`, `ref`, `pad`, `otherRef`, `sameSide`, `layer`, `at` ([x, y] in mm), `value`, `limit`, and `unit`.
+`pcbcraft tests run --format json` prints `ok`, `summary`, `tests`, and `findings`. A finding has `test`, `subtest`, `file`, `severity` (`error` or `warning`), and `message`, and where the test knows them `net`, `otherNet`, `ref`, `pad`, `otherRef`, `sameSide`, `layer`, `at` ([x, y] in mm), `value`, `limit`, `unit`, and `repair`.
 
 Without `--format json` it prints a text summary. A validator `Report` contains:
 

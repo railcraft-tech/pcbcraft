@@ -3,10 +3,11 @@
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
     boundary_segments, contains, distance, outline_area, outline_window, BoardFacts, BoardGeometry,
-    Curve, FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
+    ClearanceRules, Curve, FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
 };
 
 use super::nets::{is_ground, is_power};
@@ -27,8 +28,18 @@ pub(super) struct Model<'a> {
     pub vias: Vec<Via>,
     /// Plated through-hole pads. They join layers as a via does.
     plated: Vec<Via>,
-    /// Schematic Value by reference. Empty when the schematic was not read.
-    pub values: &'a HashMap<String, String>,
+    pub design: &'a Design,
+}
+
+/// What is known about the project apart from its copper. What could not be
+/// read is empty, and the rules that need it say nothing.
+#[derive(Default)]
+pub struct Design {
+    /// Schematic Value by reference.
+    pub values: HashMap<String, String>,
+    /// Electrical type of a pin in its symbol, such as `input`, by `U1.36`.
+    pub pin_types: HashMap<String, String>,
+    pub rules: Option<Arc<ClearanceRules>>,
 }
 
 pub(super) struct Part {
@@ -102,11 +113,7 @@ pub(super) struct Via {
 }
 
 impl<'a> Model<'a> {
-    pub fn new(
-        board: &'a BoardGeometry,
-        facts: &'a BoardFacts,
-        values: &'a HashMap<String, String>,
-    ) -> Self {
+    pub fn new(board: &'a BoardGeometry, facts: &'a BoardFacts, design: &'a Design) -> Self {
         let names: HashMap<&str, &FootprintName> = board
             .footprints
             .iter()
@@ -194,7 +201,7 @@ impl<'a> Model<'a> {
             zones,
             vias,
             plated,
-            values,
+            design,
         }
     }
 
@@ -597,9 +604,9 @@ mod tests {
             ],
         ));
         board.shapes.push(via("SDA", Point::new(10.0, 10.0)));
-        let values = HashMap::new();
+        let design = Design::default();
         let facts = BoardFacts::default();
-        let model = Model::new(&board, &facts, &values);
+        let model = Model::new(&board, &facts, &design);
         assert_eq!(model.vias.len(), 2);
         assert_eq!(model.vias[0].layers, four_layers());
         assert!((model.vias[0].radius - 0.3).abs() < 1e-9);
@@ -622,9 +629,9 @@ mod tests {
             Point::new(7.54, 5.0),
             &["F.Cu", "B.Cu"],
         ));
-        let values = HashMap::new();
+        let design = Design::default();
         let facts = BoardFacts::default();
-        let model = Model::new(&board, &facts, &values);
+        let model = Model::new(&board, &facts, &design);
         assert_eq!(model.parts[0].pads.len(), 2);
     }
 
@@ -639,9 +646,9 @@ mod tests {
             Point::new(20.0, 50.0),
             Point::new(0.0, 50.0),
         ]));
-        let values = HashMap::new();
+        let design = Design::default();
         let facts = BoardFacts::default();
-        let model = Model::new(&board, &facts, &values);
+        let model = Model::new(&board, &facts, &design);
         assert!((model.board_area().unwrap() - 1800.0).abs() < 1e-6);
     }
 
@@ -726,9 +733,9 @@ mod tests {
         let mut cutout = edge_outline(circle(10.0));
         cutout.inset = false;
         board.shapes.push(cutout);
-        let values = HashMap::new();
+        let design = Design::default();
         let facts = BoardFacts::default();
-        let area = Model::new(&board, &facts, &values).board_area().unwrap();
+        let area = Model::new(&board, &facts, &design).board_area().unwrap();
         let expected = std::f64::consts::PI * (400.0 - 100.0);
         assert!((area - expected).abs() < expected * 0.005, "{area}");
     }
@@ -750,9 +757,9 @@ mod tests {
             Point::new(50.0, 40.0),
             &["F.Cu"],
         ));
-        let values = HashMap::new();
+        let design = Design::default();
         let facts = BoardFacts::default();
-        let model = Model::new(&board, &facts, &values);
+        let model = Model::new(&board, &facts, &design);
         let ground = model.ground_points(2.0);
         assert_eq!(ground.nearest(Point::new(5.0, 5.0)), Some(0.0));
         assert!(ground.nearest(Point::new(50.0, 40.0)).unwrap() > 50.0);
@@ -761,14 +768,14 @@ mod tests {
     #[test]
     fn heights_come_from_the_setting_then_the_stackup_then_a_guess() {
         let board = bare();
-        let values = HashMap::new();
+        let design = Design::default();
         let known = stackup(&[0.1, 1.2, 0.3]);
-        let model = Model::new(&board, &known, &values);
+        let model = Model::new(&board, &known, &design);
         assert_eq!(model.dielectric_mm("F.Cu", None), 0.1);
         assert_eq!(model.dielectric_mm("B.Cu", None), 0.3);
         assert_eq!(model.dielectric_mm("F.Cu", Some(0.5)), 0.5);
         let unknown = BoardFacts::default();
-        let model = Model::new(&board, &unknown, &values);
+        let model = Model::new(&board, &unknown, &design);
         assert_eq!(model.dielectric_mm("F.Cu", None), 1.6);
     }
 }

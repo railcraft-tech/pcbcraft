@@ -26,9 +26,9 @@ Quick is the local checks. ERC, DRC, and the supplier stock check are not in thi
 
 ## Result
 
-Read the command output. Exit code 1 is a failed check. Exit code 2 is a setup error: an unknown group, an empty group, or a missing file. Report failures from the output. A long list is cut there; `--format json` (`format: "json"` over MCP) gives every finding with its place and its numbers.
+Read the command output. Exit code 1 is a failed check. Exit code 2 is a setup error, and no test ran: an unknown group, an empty group, a missing file, or a net name in a test file that the design does not have. The message has the closest names. After a net was renamed, correct the test file. Report failures from the output. A long list is cut there; `--format json` (`format: "json"` over MCP) gives every finding with its place and its numbers.
 
-"no directory tests/pcbcraft" means that the project has no tests. Say so, and offer `pcbcraft tests init defaults`, which adds ERC, DRC, and the stock check. Do not add tests to a project unasked. A change that went through `d.apply()` was still checked by KiCad.
+"no directory tests/pcbcraft" means that the project has no tests. Say so, and offer `pcbcraft tests init defaults`, which adds ERC, DRC, and the stock check. Do not add tests to a project unasked. When the user wants more for a board, `FootprintSync` (an old footprint on the board), `PadMask` (a pad under solder mask), `ThermalVias` (a hot chip), and `JLCPCBDFM` find mistakes that ERC and DRC do not. A change that went through `d.apply()` was still checked by KiCad.
 
 ## Only what your edit changed
 

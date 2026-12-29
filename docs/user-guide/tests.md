@@ -1,6 +1,6 @@
 # Tests
 
-`pcbcraft tests run` runs every JSON file under `tests/pcbcraft/`. `pcbcraft tests run checks` uses another directory. `pcbcraft tests run --name erc-test` runs one file: the path inside that directory, without `.json`. A nested file `electrical/power.json` is named `electrical/power`. `pcbcraft tests run --group quick` runs the files named in that group. Exit code 1 is a failed check. Exit code 2 is a schema or setup error. `--junit-xml report.xml` writes that same run as JUnit XML. The console output stays. A relative path is from the current directory.
+`pcbcraft tests run` runs every JSON file under `tests/pcbcraft/`. `pcbcraft tests run checks` uses another directory. `pcbcraft tests run --name erc-test` runs one file: the path inside that directory, without `.json`. A nested file `electrical/power.json` is named `electrical/power`. `pcbcraft tests run --group quick` runs the files named in that group. Exit code 1 is a failed check. Exit code 2 is a schema or setup error, or a net name in a test file that the design does not have; no test runs then. `--junit-xml report.xml` writes that same run as JUnit XML. The console output stays. A relative path is from the current directory.
 
 ![A passing test run](images/tests.png)
 
@@ -61,9 +61,11 @@ Every finding has `test`, `file`, `severity` (`error` or `warning`), and `messag
 | `sameSide` | whether the two parts are on the same side of the board |
 | `layer` | the copper layer; several are separated by commas |
 | `at` | the place, `[x, y]` in millimetres; on the sheet for ERC |
+| `body` | the rectangle of the part that was measured: `xMin`, `xMax`, `yMin`, `yMax` |
 | `value`, `limit`, `unit` | what was measured, what it is measured against, and the unit of both. A distance to something that does not exist has no `value` |
+| `repair` | how to repair it, as the board is now: a `message`, and the place `at` where something fits. A baseline does not compare it |
 
-`EMCValidator` fills most of them. `JLCPCBDFM` has the values and writes the places in `message`. `RoutingAngles`, `ERCValidator`, and `DRCValidator` give the place. With `--baseline`, `findings` has only the new ones, and `baseline` counts `new`, `known`, and `gone`.
+`EMCValidator` fills most of them. `JLCPCBDFM` has the values, and the place for `body-to-edge` and the gaps between copper; the other places are in `message`. `RoutingAngles`, `ERCValidator`, and `DRCValidator` give the place. With `--baseline`, `findings` has only the new ones, and `baseline` counts `new`, `known`, and `gone`.
 
 In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` returns.
 
@@ -71,13 +73,16 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 
 `pcbcraft tests init defaults` writes `erc-test.json`, `drc-test.json`, and `availability-test.json` when they are missing. The availability file sets `defaultMinimum` to 10. Omitting that field later means 100. One `.kicad_pro` in the current directory is written into `spec.project` as a path relative to the JSON file. Zero or several projects leave `project.kicad_pro` for you to set. It also writes `tests.groups` in `pcbcraft.yaml`, creating the file when it is missing and keeping `skipped` when it is already there. `supplier` lists `availability-test`. `quick` is created empty.
 
-`pcbcraft tests init type ResistorPower power` writes one skeleton. The type and a file name, without an extension, are both required. `tests init defaults` creates only the three files above. Any other type starts from `tests init type`. The new file is added to a group: `PartAvailability` goes to `supplier`, `Enumeration` and `NetNames` go to `schematics` and `quick`, `RoutingAngles` goes to `quick` and `pcb`, and every other type except `ERCValidator` and `DRCValidator` goes to `quick`. ERC and DRC are not added to a group.
+`pcbcraft tests init type ResistorPower power` writes one skeleton. The type and a file name, without an extension, are both required. `tests init defaults` creates only the three files above. Any other type starts from `tests init type`. The new file is added to a group: `PartAvailability` goes to `supplier`, `Enumeration` and `NetNames` go to `schematics` and `quick`, `RoutingAngles`, `FootprintSync`, `PadMask`, and `ThermalVias` go to `quick` and `pcb`, and every other type except `ERCValidator` and `DRCValidator` goes to `quick`. ERC and DRC are not added to a group.
 
 ## Types
 
 - [`ERCValidator`](tests/ERCValidator.md) — KiCad ERC.
 - [`DRCValidator`](tests/DRCValidator.md) — KiCad DRC.
 - [`JLCPCBDFM`](tests/JLCPCBDFM.md) — JLCPCB process limits.
+- [`FootprintSync`](tests/FootprintSync.md) — the footprints on the board against those of the library. Other pad numbers, places, sizes, or holes fail, other drawings and texts warn.
+- [`PadMask`](tests/PadMask.md) — every pad that gets solder is open in the solder mask, and every SMD pad has paste.
+- [`ThermalVias`](tests/ThermalVias.md) — the large pad under a chip has vias to a pour on another layer. `failVias` and `warnVias` are the limits.
 - [`RoutingAngles`](tests/RoutingAngles.md) — track bends. Up to `max` passes, up to `minError` warns, and a sharper bend fails. `nets` overrides `min`, `max`, and `minError` for one net.
 - [`Attributes`](tests/Attributes.md) — mounting holes and fiducials stay out of the BOM, the position file, and the catalogs.
 - [`Enumeration`](tests/Enumeration.md) — every placed symbol has a numbered reference. `R?`, `#PWR?`, and a prefix with no digit fail.

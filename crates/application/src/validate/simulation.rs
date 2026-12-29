@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::chart::labelled;
-use pcbcraft_domain::circuit::{Transient, Unit};
+use pcbcraft_domain::circuit::{Signal, Transient, Unit};
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -135,6 +135,14 @@ impl ValidatorInterface for Simulation {
         )
     }
 
+    fn unknown_names(&self, spec: &Value, ctx: &TestContext<'_>) -> Vec<String> {
+        let Ok(spec) = serde_json::from_value::<Spec>(spec.clone()) else {
+            return Vec::new();
+        };
+        let graph = ctx.graph.load(Path::new(&spec.project));
+        graph.map_or(Vec::new(), |graph| spec.unknown_nets(&graph))
+    }
+
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
         let spec: Spec = serde_json::from_value(spec.clone()).context("spec Simulation")?;
         let graph = ctx.graph.load(Path::new(&spec.project))?;
@@ -159,6 +167,32 @@ impl Spec {
             first.notes = gaps.collect();
         }
         Ok(lines)
+    }
+
+    /// Nets that neither the design nor a part of the test has. A circuit that
+    /// cannot be put together for another reason is left to the run.
+    fn unknown_nets(&self, graph: &NetGraph) -> Vec<String> {
+        let Ok(circuit) = self.circuit(graph) else {
+            return Vec::new();
+        };
+        let is_in_the_design = |name: &str| graph.nets.iter().any(|net| net.name == name);
+        let wrong = |what: String, net: &str| {
+            let error = circuit.known_net(net).err()?;
+            Some(format!("{what}: {error:#}"))
+        };
+        let ground = self.ground.iter().filter(|name| !is_in_the_design(name));
+        let ground = ground.filter_map(|name| wrong("ground".into(), name));
+        let signals = self.expect.iter().flat_map(|(name, expected)| {
+            let nets = match signal_of(&expected.signal) {
+                Ok(Signal::Net(net)) => vec![net],
+                Ok(Signal::Between(one, other)) => vec![one, other],
+                Ok(Signal::Current(_)) | Err(_) => Vec::new(),
+            };
+            nets.into_iter()
+                .filter_map(|net| wrong(format!("expect {name}"), &net))
+                .collect::<Vec<_>>()
+        });
+        ground.chain(signals).collect()
     }
 
     fn circuit(&self, graph: &NetGraph) -> Result<Circuit> {
@@ -390,6 +424,27 @@ mod tests {
         own.schematic.insert("C9".into(), Taken::default());
         let err = own.lines(&graph(), &Ringing).unwrap_err();
         assert!(format!("{err:#}").contains("no part C9"), "{err:#}");
+    }
+
+    #[test]
+    fn a_net_that_nobody_has_is_known_before_the_simulation() {
+        let mut own = spec(json!({
+            "a": { "signal": "VIN", "max": "3V" },
+            "b": { "signal": ["VOUT", "GND"], "max": "3V" },
+            "c": { "signal": "I(wire)", "max": "3A" }
+        }));
+        let unknown = own.unknown_nets(&graph());
+        assert_eq!(unknown.len(), 1, "{unknown:?}");
+        assert!(
+            unknown[0].starts_with("expect b: no net 'VOUT'"),
+            "{unknown:?}"
+        );
+        own.ground = Some("GNDD".into());
+        let unknown = own.unknown_nets(&graph());
+        assert!(
+            unknown[0].starts_with("ground: no net 'GNDD'"),
+            "{unknown:?}"
+        );
     }
 
     #[test]

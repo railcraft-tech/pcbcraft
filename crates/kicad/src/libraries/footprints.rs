@@ -5,13 +5,14 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_application::ports::FootprintLibrary;
+use pcbcraft_application::ports::{FootprintLibrary, InLibrary};
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::schematic::LibFootprint;
 use pcbcraft_domain::search::Wanted;
 
 use super::{Libraries, Library, Table};
 use crate::form::Form;
+use crate::geometry::library_footprint;
 use crate::net::{atom_at, children, head, parse_sexp};
 use crate::sexp_util::child_atom;
 use crate::KiCad;
@@ -28,6 +29,11 @@ impl FootprintLibrary for KiCad {
 
     fn find(&self, project: &Path, words: &str) -> Result<Vec<String>> {
         Libraries::of(project, Table::Footprints)?.footprints(words)
+    }
+
+    fn drawn(&self, project: &Path, ids: &[&str]) -> Result<Vec<InLibrary>> {
+        let libraries = Libraries::of(project, Table::Footprints)?;
+        ids.iter().map(|id| libraries.drawn(id)).collect()
     }
 }
 
@@ -63,6 +69,21 @@ impl Libraries {
         let text = fs::read_to_string(&file);
         let text = text.with_context(|| format!("cannot read {}", file.display()))?;
         Ok(Some((file, text)))
+    }
+
+    fn drawn(&self, id: &str) -> Result<InLibrary> {
+        // The table of KiCad can be there without the libraries it came with.
+        if !matches!(self.find(id)?, (Some(library), _) if library.path.is_dir()) {
+            return Ok(InLibrary::NotInstalled);
+        }
+        let (file, text) = match self.footprint_text(id) {
+            Ok(Some(found)) => found,
+            Ok(None) => return Ok(InLibrary::NotInstalled),
+            Err(missing) => return Ok(InLibrary::Missing(format!("{missing:#}"))),
+        };
+        let footprint = library_footprint(&text, id);
+        let footprint = footprint.with_context(|| format!("cannot read {}", file.display()))?;
+        Ok(InLibrary::Drawn(Box::new(footprint)))
     }
 
     /// The footprints with all of the words in their name. When there is none,
@@ -206,6 +227,28 @@ mod tests {
         // With that table there is no other library.
         let all = libraries(&folder, Some(&folder));
         assert!(error(&all, "Relay:X").starts_with("no footprint library 'Relay'; known: 'SOT'"));
+    }
+
+    #[test]
+    fn a_drawn_footprint_is_there_or_the_reason_why_not() {
+        let folder = project();
+        // With the table for all projects, as a test server has it, no other
+        // library is known. It is still only not installed.
+        for settings in [None, Some(&*folder)] {
+            let own = libraries(&folder, settings);
+            let InLibrary::Drawn(relay) = own.drawn("own:Relay").unwrap() else {
+                panic!("not drawn");
+            };
+            assert_eq!(relay.pads.len(), 5);
+            for id in ["gone:X", "Resistor_SMD:R_0603"] {
+                assert_eq!(own.drawn(id).unwrap(), InLibrary::NotInstalled);
+            }
+            let missing = "no footprint 'SOT-23-6'; did you mean 'SOT-23-5'?";
+            assert_eq!(
+                own.drawn("SOT:SOT-23-6").unwrap(),
+                InLibrary::Missing(missing.into())
+            );
+        }
     }
 
     #[test]

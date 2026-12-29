@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use pcbcraft_domain::geometry::{distance, Point};
+use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::parts::{parse_quantity, Dimension};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -12,7 +13,7 @@ use serde_json::{json, Value};
 use super::classify::prefix_is;
 use super::model::{Model, Pad, Part};
 use super::nets::{is_ground, is_power};
-use super::{finish, number_schema, object_schema};
+use super::{finish, number_schema, object_schema, string_list_schema};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
@@ -27,6 +28,9 @@ pub(super) struct Settings {
     cluster_mm: f64,
     /// A rail needs at least one capacitor of this value or less.
     hf_max_uf: f64,
+    /// Pins that only look at a rail, such as `U1.36`, when the symbol does
+    /// not say so.
+    sense_pins: Vec<String>,
 }
 
 impl Default for Settings {
@@ -38,6 +42,7 @@ impl Default for Settings {
             via_mm: 3.0,
             cluster_mm: 2.0,
             hf_max_uf: 1.0,
+            sense_pins: Vec::new(),
         }
     }
 }
@@ -49,12 +54,13 @@ pub(super) fn schema() -> Value {
         "missingMm": number_schema(),
         "viaMm": number_schema(),
         "clusterMm": { "type": "number", "minimum": 0 },
-        "hfMaxUf": { "type": "number", "exclusiveMinimum": 0 }
+        "hfMaxUf": { "type": "number", "exclusiveMinimum": 0 },
+        "sensePins": string_list_schema()
     }))
 }
 
 pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
-    let mut findings = Vec::new();
+    let mut findings = unknown_pins(model, &settings.sense_pins);
     let caps: Vec<&Part> = model
         .parts
         .iter()
@@ -68,7 +74,8 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         .iter()
         .filter(|part| prefix_is(&part.reference, &["U", "IC"]))
     {
-        for rail in rails_of(ic) {
+        let supplies = supply_pads(model, ic, &settings.sense_pins);
+        for rail in rails_of(&supplies) {
             rails_seen.insert(rail);
             let on_rail: Vec<&Part> = caps
                 .iter()
@@ -85,7 +92,8 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
                 );
                 continue;
             }
-            let pads: Vec<&Pad> = ic.pads.iter().filter(|pad| pad.net == rail).collect();
+            let mut pads = supplies.clone();
+            pads.retain(|pad| pad.net == rail);
             for cluster in clusters(&pads, settings.cluster_mm) {
                 let Some((pad, cap, gap)) = nearest_cap(&cluster, &on_rail, rail) else {
                     continue;
@@ -127,10 +135,44 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     finish("decoupling", findings)
 }
 
-fn rails_of(part: &Part) -> Vec<&str> {
+/// The pads on a rail that take current from it. A pin that the symbol calls an
+/// input only looks at the voltage, like the VBUS pin of a USB controller. A
+/// symbol without any supply pin does not know its pins, so it is not asked.
+fn supply_pads<'p>(model: &Model<'_>, ic: &'p Part, sense_pins: &[String]) -> Vec<&'p Pad> {
+    let kind = |pad: &Pad| {
+        let kind = model.design.pin_types.get(&pin_name(ic, pad))?;
+        kind.split('+').next()
+    };
+    let knows_its_pins = ic.pads.iter().any(|pad| kind(pad) == Some("power_in"));
+    let looks = |pad: &Pad| {
+        knows_its_pins && kind(pad) == Some("input") || sense_pins.contains(&pin_name(ic, pad))
+    };
+    let pads = ic.pads.iter().filter(|pad| is_power(&pad.net));
+    pads.filter(|pad| !looks(pad)).collect()
+}
+
+fn pin_name(part: &Part, pad: &Pad) -> String {
+    let number = pad.number.as_deref().unwrap_or_default();
+    format!("{}.{number}", part.reference)
+}
+
+/// A pin in the settings that is not on the board is a typo.
+fn unknown_pins(model: &Model<'_>, sense_pins: &[String]) -> Vec<Finding> {
+    let parts = model.parts.iter();
+    let names = parts.flat_map(|part| part.pads.iter().map(|pad| pin_name(part, pad)));
+    let names: BTreeSet<String> = names.collect();
+    let known: Vec<&str> = names.iter().map(String::as_str).collect();
+    let wrong = sense_pins.iter().filter(|name| !names.contains(*name));
+    wrong
+        .map(|name| format!("sensePins: {}", unknown("pin", name, &known)))
+        .map(|text| Finding::new(TestStatus::Warning, text))
+        .collect()
+}
+
+fn rails_of<'p>(pads: &[&'p Pad]) -> Vec<&'p str> {
     let mut rails: Vec<&str> = Vec::new();
-    for pad in &part.pads {
-        if is_power(&pad.net) && !rails.contains(&pad.net.as_str()) {
+    for pad in pads {
+        if !rails.contains(&pad.net.as_str()) {
             rails.push(&pad.net);
         }
     }
@@ -261,7 +303,7 @@ fn hf_finding(model: &Model<'_>, caps: &[&Part], rail: &str, hf_max_uf: f64) -> 
     let values: Vec<f64> = caps
         .iter()
         .filter(|cap| cap.pads.iter().any(|pad| pad.net == rail))
-        .filter_map(|cap| farads(model.values.get(&cap.reference)?))
+        .filter_map(|cap| farads(model.design.values.get(&cap.reference)?))
         .collect();
     let smallest_uf = values.into_iter().min_by(f64::total_cmp)? * 1e6;
     if smallest_uf <= hf_max_uf * (1.0 + 1e-9) {
@@ -282,6 +324,7 @@ fn farads(value: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::model::Design;
     use super::super::test_support::*;
     use crate::ports::TestStatus;
     use pcbcraft_domain::geometry::{BoardGeometry, Point};
@@ -343,6 +386,47 @@ mod tests {
         board.shapes.push(pad("U1", "GND", Point::new(11.0, 10.0)));
         let lines = run(&board, &spec_only());
         assert_eq!(line(&lines, "decoupling").status, TestStatus::Passed);
+    }
+
+    #[test]
+    fn a_pin_that_only_looks_at_a_rail_needs_no_capacitor() {
+        // The VBUS pin of a USB controller, far from the capacitors.
+        let mut board = quiet();
+        for (number, net, x) in [
+            ("1", "+3V3", 10.0),
+            ("2", "GND", 11.0),
+            ("36", "USB_VBUS", 14.0),
+        ] {
+            board
+                .shapes
+                .extend(numbered("U1", number, net, Point::new(x, 10.0)));
+        }
+        board.shapes.push(pad("C1", "+3V3", Point::new(10.0, 12.0)));
+        board.shapes.push(pad("C1", "GND", Point::new(11.0, 12.0)));
+        let found = |types: &[(&str, &str)], settings| {
+            let types = types
+                .iter()
+                .map(|(pin, kind)| (pin.to_string(), kind.to_string()));
+            let design = Design {
+                pin_types: types.collect(),
+                ..Design::default()
+            };
+            let lines = run_with_design(&board, &design, &spec_with("decoupling", settings));
+            let found = line(&lines, "decoupling").details.iter();
+            found.map(|found| found.text.clone()).collect::<Vec<_>>()
+        };
+        let lacks = ["U1 has no decoupling capacitor on USB_VBUS"];
+        assert_eq!(found(&[], json!({})), lacks);
+        let types = [("U1.1", "power_in"), ("U1.36", "input")];
+        assert!(found(&types, json!({})).is_empty());
+        // A symbol whose pins are all inputs says nothing about them.
+        let types = [("U1.1", "input"), ("U1.36", "input")];
+        assert_eq!(found(&types, json!({})), lacks);
+        // The setting is for such a symbol.
+        assert!(found(&[], json!({ "sensePins": ["U1.36"] })).is_empty());
+        let typo = found(&types, json!({ "sensePins": ["U1.63"] }));
+        assert_eq!(typo.len(), 2, "{typo:?}");
+        assert!(typo[1].starts_with("sensePins: no pin 'U1.63'"), "{typo:?}");
     }
 
     fn mcu_with_far_pin() -> BoardGeometry {

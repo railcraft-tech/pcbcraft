@@ -651,6 +651,25 @@ fn hidden_footprint_text_draws_no_silk_box() {
 }
 
 #[test]
+fn the_reference_in_a_text_is_as_long_as_what_is_drawn() {
+    let board = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (footprint "X" (layer "F.Cu") (at 0 0)
+            (property "Reference" "Q7" (at 0 -2) (layer "F.SilkS") (hide yes))
+            (fp_text user "${REFERENCE}" (at 0 0 90) (layer "F.Fab") (effects (font (size 0.8 0.8))))
+            (fp_line (start 0 0) (end 1 0) (stroke (width 0.1)) (layer "F.Fab"))))"#,
+    )
+    .unwrap();
+    let [text, line] = of(&board, Source::Graphic)[..] else {
+        panic!("{:?}", board.shapes);
+    };
+    assert!(outline_window(&text.occupied).height() < 2.0, "{text:?}");
+    // Nobody takes it for a line of the part.
+    assert_eq!(text.text_height_mm, Some(0.8));
+    assert_eq!(line.text_height_mm, None);
+}
+
+#[test]
 fn a_text_is_as_high_and_as_wide_as_its_letters() {
     let of = |effects: &str| {
         let board = parse_board(&format!(

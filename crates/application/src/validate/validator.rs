@@ -62,9 +62,9 @@ impl Line {
         let marks = self.marks_warnings && self.status == TestStatus::Failed;
         lines.extend(self.details.iter().take(cap).map(|finding| {
             if marks && finding.status == Some(TestStatus::Warning) {
-                format!("{WARNING_MARK}{}", finding.text)
+                format!("{WARNING_MARK}{}", finding.told())
             } else {
-                finding.text.clone()
+                finding.told()
             }
         }));
         if self.details.len() > cap {
@@ -149,6 +149,13 @@ pub trait ValidatorInterface: Sync {
     fn groups(&self) -> &'static [&'static str] {
         &["quick"]
     }
+    /// What the spec names and the design does not have, one text each. It is a
+    /// mistake in the file, like one against the schema, and not of the design:
+    /// the run stops before any test. A design that cannot be read is left to
+    /// [`Self::run`], which says why.
+    fn unknown_names(&self, _spec: &Value, _ctx: &TestContext<'_>) -> Vec<String> {
+        Vec::new()
+    }
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>>;
 }
 
@@ -202,14 +209,20 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
     use super::emc::EMCValidator;
     use super::enumeration::Enumeration;
     use super::erc::ErcValidator;
+    use super::footprint_sync::FootprintSync;
     use super::jlcpcb_dfm::JLCPCBDFM;
     use super::net_names::NetNames;
+    use super::pad_mask::PadMask;
     use super::routing_angles::RoutingAngles;
     use super::simulation::Simulation;
+    use super::thermal_vias::ThermalVias;
     static ALL: &[&dyn ValidatorInterface] = &[
         &ErcValidator,
         &DrcValidator,
         &JLCPCBDFM,
+        &FootprintSync,
+        &PadMask,
+        &ThermalVias,
         &RoutingAngles,
         &Attributes,
         &Enumeration,

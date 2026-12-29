@@ -120,12 +120,15 @@ Parts, connections, groups, and sub-sheets go into the schematic in the same way
 }
 ```
 
-`DRCValidator` uses the same `spec`. Paths are relative to the JSON file. Exit code 2 means the schema blocked the run. Exit code 1 means a test failed.
+`DRCValidator` uses the same `spec`. Paths are relative to the JSON file. Exit code 2 means that the schema blocked the run, or that a test file names a net that the design does not have. The message has the closest names. Exit code 1 means a test failed.
 
 `pcbcraft tests single-run ERCValidator` reads the spec object from stdin and does not write a file. `project` is relative to the current directory. The MCP tool is `tests_single_run`. Pass the object as `spec`. There is no stdin on the tool.
 
 These types are not created by `tests init defaults`. `tests init type` writes one of them. `Attributes` checks mounting holes and fiducials: `in_bom` and `in_pos_files` must be no, and the LCSC and PCBWay fields must be empty. `Enumeration` checks that every placed symbol, including a power symbol, has a numbered reference. `R?`, `#PWR?`, and a prefix with no digit each fail on their own line. `NetNames` checks that every schematic net has a name. Each net is its own subtest. KiCad's automatic `Net-(…)` fails. An `unconnected-(…)` pin is left out. `RoutingAngles` checks track bends. Up to `max` passes, up to `minError` warns, and a sharper bend fails. Those default to `45deg` and `90deg`. `nets` sets `min`, `max`, and `minError` for one net. One subtest per net, so a skip is `RoutingAngles.GND`. Each one is its own file:
 
+- `FootprintSync` compares the footprints on the board with those of the library. Other pad numbers, places, sizes, or holes fail: the board has an old footprint. `pcbcraft kicad update-pcb --refresh J6 --apply` (MCP `kicad_update_pcb`) takes the one of the library. Other drawings and texts only warn. `ignore` lists parts.
+- `PadMask` checks that every soldered pad is open in the solder mask, and that every SMD pad has paste. `ignore` lists parts and pads, such as `BT1.2`.
+- `ThermalVias` counts the vias in the large pad under a chip that reach a pour on another layer. Below `failVias` (1) it fails, below `warnVias` (4) it warns.
 - `CatalogValue` compares each `R`, `C`, and `L` value on the schematic with the LCSC card, inside the catalog tolerance.
 - `ResistorPower` checks a resistor between two declared rails against its power rating. `powerHeadroom` defaults to 2.
 - `VoltageRating` checks a capacitor, or a resistor that publishes a voltage rating, between two declared rails. `voltageHeadroom` defaults to 2.

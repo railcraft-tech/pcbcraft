@@ -6,15 +6,18 @@ mod electrical;
 mod emc;
 mod enumeration;
 mod erc;
+mod footprint_sync;
 mod init;
 mod jlcpcb_dfm;
 mod net_names;
+mod pad_mask;
 mod report;
 mod routing_angles;
 mod scheduler;
 mod simulation;
 mod skip;
 mod spatial;
+mod thermal_vias;
 mod validator;
 
 pub use availability::PartAvailability;

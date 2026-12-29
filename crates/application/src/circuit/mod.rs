@@ -295,6 +295,11 @@ impl Circuit {
         self.model.nets()
     }
 
+    /// The full name of a net that a part of it is on.
+    pub(crate) fn known_net(&self, name: &str) -> Result<String> {
+        Ok(self.model.known_net(name)?)
+    }
+
     /// What the circuit leaves out, for a person.
     pub fn gaps(&self) -> Vec<String> {
         self.model.gaps()

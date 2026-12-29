@@ -7,6 +7,7 @@
 
 mod bodies;
 mod copper;
+mod edge;
 mod holes;
 mod marking;
 #[cfg(test)]
@@ -16,7 +17,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::fab::{self, Limits};
-use pcbcraft_domain::geometry::{BoardGeometry, Shape};
+use pcbcraft_domain::geometry::{BoardGeometry, Point, Shape, Window};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -30,6 +31,9 @@ use holes::{holes, Owners};
 const SEARCH: f64 = 0.5;
 const CONTACT: f64 = 0.005;
 const OZ_MM: f64 = 0.035;
+/// JLCPCB recommends this between tracks of one net.
+const SAME_NET_WARN_MM: f64 = 0.25;
+const SAME_NET_VIAS: &str = "gap between vias or plated pads of one net";
 /// Site lines kept per subtest; the rest are counted.
 const DETAIL_CAP: usize = 25;
 
@@ -50,6 +54,10 @@ struct Spec {
     inner_copper_oz: Option<f64>,
     #[serde(default, rename = "vCut")]
     v_cut: bool,
+    #[serde(default, rename = "sameNetSpacingMm")]
+    same_net_spacing_mm: Option<f64>,
+    #[serde(default, rename = "sameNetViaSpacingMm")]
+    same_net_via_spacing_mm: Option<f64>,
 }
 
 fn green() -> String {
@@ -106,6 +114,9 @@ impl Band {
             status,
             band: *self,
             label: label(),
+            at: None,
+            reference: None,
+            body: None,
         })
     }
 
@@ -128,6 +139,10 @@ struct Site {
     status: TestStatus,
     band: Band,
     label: String,
+    at: Option<Point>,
+    reference: Option<String>,
+    /// The rectangle of the part that was measured.
+    body: Option<Window>,
 }
 
 impl Site {
@@ -136,7 +151,14 @@ impl Site {
             TestStatus::Failed => self.band.fail_below,
             _ => self.band.warn_below,
         };
-        let found = Finding::new(self.status, self.label);
+        let mut found = Finding::new(self.status, self.label);
+        found.reference = self.reference;
+        if let Some(at) = self.at {
+            found = found.at(at);
+        }
+        if let Some(body) = self.body {
+            found = found.body(body);
+        }
         // Checks that only ask yes or no have a band as wide as the rounding.
         match limit.filter(|limit| *limit > CONTACT) {
             Some(limit) => found.measured(self.distance, limit, self.band.unit.trim()),
@@ -183,6 +205,16 @@ impl ValidatorInterface for JLCPCBDFM {
                 "vCut": {
                     "type": "boolean",
                     "description": "The board edges are V-scored, as in a V-cut panel. Copper to edge then needs 0.4 mm instead of 0.2 mm. KiCad has no standard V-cut marking, so the board file cannot tell. Default false."
+                },
+                "sameNetSpacingMm": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "same-net-spacing fails below this gap between tracks, pads, and pours of one net. Default: the track spacing minimum."
+                },
+                "sameNetViaSpacingMm": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "same-net-via-spacing fails below this gap between the copper of two vias or plated pads of one net. Default: nothing fails, and a gap below the track spacing minimum warns."
                 }
             }),
             &["project"],
@@ -253,9 +285,33 @@ fn report(board: &BoardGeometry, spec: &Spec) -> Result<Vec<Line>> {
         clearance_line(
             "same-net-spacing",
             &hits,
-            |hit| hit.same_net && hit.distance >= CONTACT,
+            |hit| hit.same_net && !hit.is_drilled && hit.distance >= CONTACT,
             |hit| hit.distance,
-            |hit| spacing(hit, "same-net copper", "inner same-net copper", Some(0.25)),
+            |hit| match spec.same_net_spacing_mm {
+                Some(minimum) => {
+                    Band::new("same-net copper", Some(minimum), Some(SAME_NET_WARN_MM))
+                }
+                None => spacing(
+                    hit,
+                    "same-net copper",
+                    "inner same-net copper",
+                    Some(SAME_NET_WARN_MM),
+                ),
+            },
+        ),
+        clearance_line(
+            "same-net-via-spacing",
+            &hits,
+            |hit| hit.same_net && hit.is_drilled && hit.distance >= CONTACT,
+            |hit| hit.distance,
+            |hit| {
+                let floor = if hit.inner {
+                    floors.inner_track_space_mm
+                } else {
+                    floors.track_space_mm
+                };
+                Band::new(SAME_NET_VIAS, spec.same_net_via_spacing_mm, Some(floor))
+            },
         ),
         clearance_line(
             "smd-pad-to-track",

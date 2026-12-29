@@ -43,6 +43,18 @@ impl Skips {
     }
 }
 
+/// Lines that were a part of another one before, and that one.
+const FORMER: &[(&str, &str)] = &[(
+    "JLCPCBDFM.same-net-via-spacing",
+    "JLCPCBDFM.same-net-spacing",
+)];
+
+/// The id that a line had in older files.
+pub(super) fn former(id: &str) -> Option<&'static str> {
+    let mut found = FORMER.iter().filter(|(own, _)| *own == id);
+    found.next().map(|(_, former)| *former)
+}
+
 /// Ids a line answers to. A subtest also answers to the name before the measured suffix.
 pub fn ids(group: &str, name: &str, subtest: bool) -> Vec<String> {
     if subtest {
@@ -51,6 +63,7 @@ pub fn ids(group: &str, name: &str, subtest: bool) -> Vec<String> {
         if head != name {
             ids.push(format!("{group}.{name}"));
         }
+        ids.extend(former(&ids[0]).map(str::to_string));
         ids
     } else {
         vec![format!("{group}.{name}"), format!("{group}: {name}")]
@@ -68,6 +81,15 @@ mod tests {
         let skips = Skips::new(["VoltageRating.C21"]);
         assert!(skips.would_match("VoltageRating", "C21 3.3V", true));
         assert!(!skips.would_match("VoltageRating", "C2 3.3V", true));
+    }
+
+    #[test]
+    fn a_line_that_was_split_off_is_still_skipped_by_the_old_name() {
+        let old = Skips::new(["JLCPCBDFM.same-net-spacing"]);
+        assert!(old.would_match("JLCPCBDFM", "same-net-spacing", true));
+        assert!(old.would_match("JLCPCBDFM", "same-net-via-spacing", true));
+        let new = Skips::new(["JLCPCBDFM.same-net-via-spacing"]);
+        assert!(!new.would_match("JLCPCBDFM", "same-net-spacing", true));
     }
 
     #[test]

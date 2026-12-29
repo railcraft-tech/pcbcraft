@@ -1,4 +1,4 @@
-use pcbcraft_domain::geometry::Point;
+use pcbcraft_domain::geometry::{Point, Window};
 use serde::Serialize;
 
 use super::TestStatus;
@@ -35,6 +35,9 @@ pub struct Finding {
     /// for a schematic check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<[f64; 2]>,
+    /// The rectangle of the part that was measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<Area>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -42,6 +45,29 @@ pub struct Finding {
     /// The unit of `value` and `limit`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repair: Option<Repair>,
+}
+
+/// How a finding can be repaired, as the board is now. It is no part of what
+/// the finding is remembered by, because every edit near it changes it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Repair {
+    #[serde(rename = "message")]
+    pub text: String,
+    /// Where something can go.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 2]>,
+}
+
+/// A rectangle on the board in millimetres, as every command prints one.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Area {
+    pub x_min: f64,
+    pub x_max: f64,
+    pub y_min: f64,
+    pub y_max: f64,
 }
 
 impl Finding {
@@ -91,6 +117,29 @@ impl Finding {
     pub fn at(mut self, point: Point) -> Self {
         self.at = Some([round_mm(point.x), round_mm(point.y)]);
         self
+    }
+
+    pub fn body(mut self, window: Window) -> Self {
+        self.body = Some(Area {
+            x_min: round_mm(window.x_min),
+            x_max: round_mm(window.x_max),
+            y_min: round_mm(window.y_min),
+            y_max: round_mm(window.y_max),
+        });
+        self
+    }
+
+    pub fn repair(mut self, repair: Option<Repair>) -> Self {
+        self.repair = repair;
+        self
+    }
+
+    /// The text for a person.
+    pub fn told(&self) -> String {
+        match &self.repair {
+            Some(repair) => format!("{}; {}", self.text, repair.text),
+            None => self.text.clone(),
+        }
     }
 
     /// What was measured and what it is measured against. A value that is no

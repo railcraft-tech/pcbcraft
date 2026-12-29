@@ -1,13 +1,15 @@
 //! Bends in routed tracks stay near 45 degrees. A right angle warns. A sharper bend fails.
+//! A joint under other copper of its net and a plain branch are no bends.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::geometry::{
-    arc_sweep_degrees, arc_travel, corner_degrees, PieceKind, Point, TrackLayout, TrackPiece,
-    JOIN_MM,
+    arc_sweep_degrees, arc_travel, contains, corner_degrees, distance_to_segment, outline_window,
+    BoardGeometry, Outline, PieceKind, Point, Source, TrackLayout, TrackPiece, Window, JOIN_MM,
 };
+use pcbcraft_domain::names::unknown;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -29,6 +31,10 @@ const DEFAULT_MIN_ERROR: f64 = 90.0;
 const DEFAULT_ARC_MIN_RADIUS_MM: f64 = 0.5;
 /// Without `arcMinRadius`, an arc of at least this many track widths is a smooth turn.
 const ARC_WIDTH_FACTOR: f64 = 2.0;
+/// Where three or more tracks meet, two of them can hardly be further apart than
+/// this when all are drawn in steps of 45 degrees. Only a narrower wedge between
+/// them traps acid.
+const BRANCH_WEDGE_DEG: f64 = 45.0;
 
 pub struct RoutingAngles;
 
@@ -136,11 +142,124 @@ impl ValidatorInterface for RoutingAngles {
         )
     }
 
+    fn unknown_names(&self, spec: &Value, ctx: &TestContext<'_>) -> Vec<String> {
+        let project = spec["project"].as_str().unwrap_or_default();
+        let nets = spec["nets"].as_object();
+        let (Some(nets), Ok(layout)) = (nets, ctx.boards.tracks(Path::new(project))) else {
+            return Vec::new();
+        };
+        unknown_nets(&layout, nets.keys())
+    }
+
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
         let spec: Spec = serde_json::from_value(spec.clone()).context("spec RoutingAngles")?;
         let bands = bands(&spec)?;
-        let layout = ctx.boards.tracks(Path::new(&spec.project))?;
-        Ok(ready_jobs(file_name, lines(file_name, &layout, &bands)))
+        let project = Path::new(&spec.project);
+        let layout = ctx.boards.tracks(project)?;
+        let board = ctx.boards.load(project)?;
+        let copper = Copper::new(&layout, &board);
+        Ok(ready_jobs(file_name, lines(file_name, &copper, &bands)))
+    }
+}
+
+/// The tracks, and the filled copper that they can end in.
+struct Copper<'a> {
+    layout: &'a TrackLayout,
+    fills: Vec<Fill<'a>>,
+}
+
+struct Fill<'a> {
+    net: &'a str,
+    layer: &'a str,
+    outline: &'a Outline,
+    window: Window,
+}
+
+impl<'a> Copper<'a> {
+    fn new(layout: &'a TrackLayout, board: &'a BoardGeometry) -> Self {
+        let zones = board
+            .shapes
+            .iter()
+            .filter(|shape| shape.source == Source::Zone);
+        let fills = zones.filter_map(|zone| {
+            Some(Fill {
+                net: zone.net.as_deref()?,
+                layer: &zone.layer,
+                outline: &zone.occupied,
+                window: outline_window(&zone.occupied),
+            })
+        });
+        Self {
+            layout,
+            fills: fills.collect(),
+        }
+    }
+
+    /// Whether a pad, a via, or a pour of the net lies over the point. The bend
+    /// is then not there on the board.
+    fn covers(&self, net: &str, layer: &str, point: Point) -> bool {
+        let has = |layers: &[String]| layers.iter().any(|own| own == layer);
+        let mut pads = self.layout.pads.iter();
+        let mut vias = self.layout.vias.iter();
+        pads.any(|pad| {
+            let over = |outline: &Outline| contains(outline, point);
+            pad.net == net
+                && has(&pad.layers)
+                && (near(pad.at, point) || pad.outlines.iter().any(over))
+        }) || vias.any(|via| {
+            let gap = (via.at.x - point.x).hypot(via.at.y - point.y);
+            via.net == net && has(&via.layers) && gap <= (via.size / 2.0).max(JOIN_MM)
+        }) || self.fills.iter().any(|fill| {
+            fill.net == net
+                && fill.layer == layer
+                && fill.window.contains_x(point.x)
+                && fill.window.contains_y(point.y)
+                && contains(fill.outline, point)
+        })
+    }
+
+    /// Whether three or more tracks of the net meet at the point. One that
+    /// passes through counts as two.
+    fn is_branch(&self, net: &str, layer: &str, point: Point) -> bool {
+        let own = self.layout.pieces.iter();
+        let own = own.filter(|piece| piece.net == net && piece.layer == layer);
+        let arms = own.map(|piece| match piece.kind {
+            PieceKind::Segment { start, end } | PieceKind::Arc { start, end, .. }
+                if near(start, point) || near(end, point) =>
+            {
+                1
+            }
+            PieceKind::Segment { start, end }
+                if distance_to_segment(point, start, end) <= JOIN_MM =>
+            {
+                2
+            }
+            _ => 0,
+        });
+        arms.sum::<usize>() >= 3
+    }
+
+    /// What a bend of `degrees` at the point counts as. Few bends are sharp, so
+    /// only those are looked at closely.
+    fn judged(
+        &self,
+        net: &str,
+        layer: &str,
+        at: Point,
+        degrees: f64,
+        own: TestStatus,
+    ) -> TestStatus {
+        let is_open = || {
+            let wedge = 180.0 - degrees;
+            // Without a wedge, one track lies on the other.
+            let is_plain = wedge + SLACK_DEG >= BRANCH_WEDGE_DEG || wedge <= SLACK_DEG;
+            !(self.covers(net, layer, at) || is_plain && self.is_branch(net, layer, at))
+        };
+        if own == TestStatus::Passed || is_open() {
+            own
+        } else {
+            TestStatus::Passed
+        }
     }
 }
 
@@ -214,43 +333,19 @@ fn degrees(text: &str) -> Result<f64> {
         .with_context(|| format!("angle '{text}' is not degrees"))
 }
 
-fn lines(file_name: &str, layout: &TrackLayout, bands: &Bands) -> Vec<Line> {
-    let unknown = unknown_nets(layout, bands);
-    let mut lines = routed_lines(file_name, layout, bands);
-    if !unknown.is_empty() {
-        // The board's own lines stay; a passing summary line would hide the typo.
-        lines.retain(|line| line.subtest || line.status != TestStatus::Passed);
-        lines.splice(0..0, unknown);
-    }
-    lines
-}
-
-/// A per-net override naming a net the board does not have fails, with the
-/// closest names: the net it meant is then checked against the default band.
-fn unknown_nets(layout: &TrackLayout, bands: &Bands) -> Vec<Line> {
-    let mut known: Vec<&str> = layout
-        .pieces
-        .iter()
-        .map(|piece| piece.net.as_str())
-        .collect();
-    known.extend(layout.pads.iter().map(|pad| pad.net.as_str()));
-    bands
-        .nets
-        .keys()
-        .filter(|net| !known.contains(&net.as_str()))
-        .map(|net| Line {
-            name: format!("nets.{net}"),
-            subtest: true,
-            status: TestStatus::Failed,
-            details: vec![pcbcraft_domain::names::unknown("net", net, &known).into()],
-            assertions: 1,
-            ..Line::default()
-        })
+/// Nets with limits of their own that the board does not have, with the closest
+/// names: the net that was meant is held to the usual limits.
+fn unknown_nets<'n>(layout: &TrackLayout, nets: impl Iterator<Item = &'n String>) -> Vec<String> {
+    let pieces = layout.pieces.iter().map(|piece| piece.net.as_str());
+    let pads = layout.pads.iter().map(|pad| pad.net.as_str());
+    let known: Vec<&str> = pieces.chain(pads).collect();
+    nets.filter(|net| !known.contains(&net.as_str()))
+        .map(|net| format!("nets: {}", unknown("net", net, &known)))
         .collect()
 }
 
-fn routed_lines(file_name: &str, layout: &TrackLayout, bands: &Bands) -> Vec<Line> {
-    let bends = bends(layout, bands);
+fn lines(file_name: &str, copper: &Copper<'_>, bands: &Bands) -> Vec<Line> {
+    let bends = bends(copper, bands);
     let checked = bends.len();
     let mut offending: Vec<&Bend> = bends
         .iter()
@@ -356,13 +451,14 @@ struct Tip {
     far: Point,
 }
 
-fn bends(layout: &TrackLayout, bands: &Bands) -> Vec<Bend> {
+fn bends(copper: &Copper<'_>, bands: &Bands) -> Vec<Bend> {
+    let layout = copper.layout;
     let ends = Ends::new(layout);
     let mut found = Vec::new();
     let mut tips: Vec<Tip> = Vec::new();
     for (index, piece) in layout.pieces.iter().enumerate() {
         tips.extend(tips_of(index, piece));
-        if let Some(bend) = arc_bend(&ends, bands, index, piece) {
+        if let Some(bend) = arc_bend(copper, &ends, bands, index, piece) {
             found.push(bend);
         }
     }
@@ -401,13 +497,16 @@ fn bends(layout: &TrackLayout, bands: &Bands) -> Vec<Bend> {
             if degrees <= SLACK_DEG {
                 continue;
             }
+            let (net, layer) = (&left_piece.net, &left_piece.layer);
+            let limits = bands.for_net(net);
+            let status = classify(degrees, limits);
             found.push(Bend {
                 net: left_piece.net.clone(),
                 layer: left_piece.layer.clone(),
                 at: a.at,
                 degrees,
-                max: bands.for_net(&left_piece.net).max,
-                status: classify(degrees, bands.for_net(&left_piece.net)),
+                max: limits.max,
+                status: copper.judged(net, layer, a.at, degrees, status),
                 left: symbol(
                     &ends,
                     &left_piece.net,
@@ -474,7 +573,13 @@ fn tips_of(index: usize, piece: &TrackPiece) -> Vec<Tip> {
     }
 }
 
-fn arc_bend(ends: &Ends, bands: &Bands, index: usize, piece: &TrackPiece) -> Option<Bend> {
+fn arc_bend(
+    copper: &Copper<'_>,
+    ends: &Ends,
+    bands: &Bands,
+    index: usize,
+    piece: &TrackPiece,
+) -> Option<Bend> {
     let PieceKind::Arc { start, mid, end } = piece.kind else {
         return None;
     };
@@ -498,7 +603,8 @@ fn arc_bend(ends: &Ends, bands: &Bands, index: usize, piece: &TrackPiece) -> Opt
         status: if smooth {
             TestStatus::Passed
         } else {
-            classify(degrees, limits)
+            let status = classify(degrees, limits);
+            copper.judged(&piece.net, &piece.layer, mid, degrees, status)
         },
         left: symbol(ends, &piece.net, start, &piece.layer, Some(index)),
         right: symbol(ends, &piece.net, end, &piece.layer, Some(index)),
@@ -704,6 +810,18 @@ mod tests {
         }
     }
 
+    /// The lines of a board without pours.
+    fn lines(file_name: &str, layout: &TrackLayout, bands: &Bands) -> Vec<Line> {
+        super::lines(file_name, &alone(layout), bands)
+    }
+
+    fn alone(layout: &TrackLayout) -> Copper<'_> {
+        Copper {
+            layout,
+            fills: Vec::new(),
+        }
+    }
+
     fn layout(pieces: Vec<TrackPiece>, pads: Vec<PadAt>) -> TrackLayout {
         TrackLayout {
             pieces,
@@ -800,6 +918,19 @@ mod tests {
                 .any(|line| line.text.contains("R1") && line.text.contains("U3")),
             "{:?}",
             lines[0].details
+        );
+    }
+
+    #[test]
+    fn limits_for_a_net_that_the_board_does_not_have_are_a_mistake_in_the_file() {
+        let layout = TrackLayout {
+            pads: vec![pad("/VBAT", "R1", (0.0, 0.0))],
+            ..TrackLayout::default()
+        };
+        let nets = ["/VBAT".to_string(), "VBAT".to_string()];
+        assert_eq!(
+            unknown_nets(&layout, nets.iter()),
+            ["nets: no net 'VBAT'; did you mean '/VBAT'?"]
         );
     }
 
@@ -920,6 +1051,88 @@ mod tests {
         );
     }
 
+    /// Two tracks with a wedge of 45 degrees between them, at 1,0.
+    fn sharp() -> Vec<TrackPiece> {
+        vec![
+            segment("GND", (0.0, 0.0), (1.0, 0.0)),
+            segment("GND", (1.0, 0.0), (0.0, 1.0)),
+        ]
+    }
+
+    fn status(copper: &Copper<'_>) -> TestStatus {
+        let lines = super::lines("angles", copper, &defaults());
+        lines.iter().fold(TestStatus::Passed, |status, line| {
+            worse(status, line.status)
+        })
+    }
+
+    #[test]
+    fn a_joint_under_a_pad_or_a_via_of_its_net_is_no_bend() {
+        let around = |net: &str, layer: &str| PadAt {
+            layers: vec![layer.into()],
+            outlines: vec![pcbcraft_domain::geometry::rectangle(
+                Point::new(1.3, 0.0),
+                1.0,
+                1.0,
+            )],
+            ..pad(net, "R1", (1.3, 0.0))
+        };
+        let with = |pads| status(&alone(&layout(sharp(), pads)));
+        assert_eq!(with(vec![]), TestStatus::Failed);
+        assert_eq!(with(vec![around("GND", "F.Cu")]), TestStatus::Passed);
+        assert_eq!(with(vec![around("GND", "B.Cu")]), TestStatus::Failed);
+        assert_eq!(with(vec![around("VCC", "F.Cu")]), TestStatus::Failed);
+
+        let mut board = layout(sharp(), vec![]);
+        board.vias.push(ViaAt {
+            net: "GND".into(),
+            at: Point::new(1.2, 0.0),
+            layers: vec!["F.Cu".into(), "B.Cu".into()],
+            size: 0.6,
+        });
+        assert_eq!(status(&alone(&board)), TestStatus::Passed);
+        board.vias[0].size = 0.3;
+        assert_eq!(status(&alone(&board)), TestStatus::Failed);
+    }
+
+    #[test]
+    fn a_joint_in_a_pour_of_its_net_is_no_bend() {
+        let pour = pcbcraft_domain::geometry::rectangle(Point::new(0.0, 0.0), 4.0, 4.0);
+        let tracks = layout(sharp(), vec![]);
+        let with = |net| Copper {
+            layout: &tracks,
+            fills: vec![Fill {
+                net,
+                layer: "F.Cu",
+                outline: &pour,
+                window: outline_window(&pour),
+            }],
+        };
+        assert_eq!(status(&with("GND")), TestStatus::Passed);
+        assert_eq!(status(&with("VCC")), TestStatus::Failed);
+    }
+
+    #[test]
+    fn a_plain_branch_is_no_bend_and_a_narrow_wedge_in_one_still_fails() {
+        let branch = |arm: (f64, f64)| {
+            let mut tracks = vec![
+                segment("GND", (0.0, 0.0), (1.0, 0.0)),
+                segment("GND", (1.0, 0.0), (2.0, 0.0)),
+            ];
+            tracks.push(segment("GND", (1.0, 0.0), arm));
+            status(&alone(&layout(tracks, vec![])))
+        };
+        assert_eq!(branch((1.0, 1.0)), TestStatus::Passed);
+        assert_eq!(branch((0.0, 1.0)), TestStatus::Passed);
+        assert_eq!(branch((0.0, 0.4)), TestStatus::Failed);
+        // A leftover that lies in the track.
+        assert_eq!(branch((0.5, 0.0)), TestStatus::Passed);
+        // Two tracks that end in the middle of a third one.
+        let mut through = sharp();
+        through.push(segment("GND", (1.0, -1.0), (1.0, 1.0)));
+        assert_eq!(status(&alone(&layout(through, vec![]))), TestStatus::Passed);
+    }
+
     /// The all-pairs endpoint scan `bends` used before the bucket grid.
     fn corners_by_all_pairs(layout: &TrackLayout) -> Vec<(String, f64, f64, f64)> {
         let tips: Vec<Tip> = layout
@@ -977,7 +1190,7 @@ mod tests {
         pieces.push(segment("N1", (-1.0, -8.0), (-0.0005, -8.0)));
         pieces.push(segment("N1", (0.0005, -8.0), (0.0005, -7.0)));
         let board = layout(pieces, vec![]);
-        let bends = bends(&board, &defaults());
+        let bends = bends(&alone(&board), &defaults());
         let got: Vec<(String, f64, f64, f64)> = bends
             .iter()
             .map(|bend| (bend.net.clone(), bend.at.x, bend.at.y, bend.degrees))

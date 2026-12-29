@@ -22,9 +22,9 @@ mod switching_copper;
 mod via_stitching;
 
 #[cfg(test)]
-mod test_support;
+pub(super) mod test_support;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -36,7 +36,7 @@ use serde_json::{json, Map, Value};
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
 use crate::ports::{Finding, TestStatus};
-use model::Model;
+use model::{Design, Model};
 
 const DETAIL_CAP: usize = 12;
 
@@ -186,13 +186,11 @@ pub fn scaffold_checks() -> Value {
     Value::Object(checks)
 }
 
-/// `values` maps a reference to its schematic Value; capacitor values feed the
-/// decoupling check. An empty map skips the value-based part of that check.
 /// `facts` gives the stackup; without it the checks assume usual heights.
 pub fn evaluate(
     board: &BoardGeometry,
     facts: &BoardFacts,
-    values: &HashMap<String, String>,
+    design: &Design,
     spec: &Value,
 ) -> Result<Vec<Line>> {
     let spec: Spec = serde_json::from_value(spec.clone()).context("spec EMCValidator")?;
@@ -201,7 +199,7 @@ pub fn evaluate(
             bail!("unknown EMC check '{name}'");
         }
     }
-    let model = Model::new(board, facts, values);
+    let model = Model::new(board, facts, design);
     let mut lines = Vec::with_capacity(CHECKS.len());
     for check in CHECKS {
         let (enabled, settings) = match spec.checks.get(check.name) {
@@ -262,19 +260,24 @@ impl ValidatorInterface for EMCValidator {
         let board = ctx.boards.load(project)?;
         let facts = ctx.boards.facts(project)?;
         // A project without readable schematics still gets every geometric check.
-        let values = ctx
-            .symbols
-            .symbols(project)
-            .map(|symbols| {
-                symbols
-                    .into_iter()
-                    .map(|symbol| (symbol.reference, symbol.value))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let symbols = ctx.symbols.symbols(project).unwrap_or_default();
+        let values = symbols.into_iter();
+        let footprints = ctx.boards.footprints(project)?;
+        let pins = footprints.iter().flat_map(|part| {
+            let types = part.pads.iter().filter_map(|pad| {
+                let name = format!("{}.{}", part.reference, pad.number);
+                Some((name, pad.pin_type.clone()?))
+            });
+            types.collect::<Vec<_>>()
+        });
+        let design = Design {
+            values: values.map(|part| (part.reference, part.value)).collect(),
+            pin_types: pins.collect(),
+            rules: ctx.boards.rules(project)?,
+        };
         Ok(super::validator::ready_jobs(
             file_name,
-            evaluate(&board, &facts, &values, spec)?,
+            evaluate(&board, &facts, &design, spec)?,
         ))
     }
 }
@@ -385,14 +388,20 @@ mod tests {
             "project": "board.kicad_pro",
             "checks": { "nope": { "enabled": true } }
         });
-        let error =
-            evaluate(&quiet(), &BoardFacts::default(), &HashMap::new(), &unknown).unwrap_err();
+        let error = evaluate(
+            &quiet(),
+            &BoardFacts::default(),
+            &Design::default(),
+            &unknown,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("unknown EMC check 'nope'"));
         let bad = json!({
             "project": "board.kicad_pro",
             "checks": { "crosstalk": { "settings": { "bogus": 1 } } }
         });
-        let error = evaluate(&quiet(), &BoardFacts::default(), &HashMap::new(), &bad).unwrap_err();
+        let error =
+            evaluate(&quiet(), &BoardFacts::default(), &Design::default(), &bad).unwrap_err();
         assert!(
             format!("{error:#}").contains("crosstalk settings"),
             "{error:#}"
@@ -401,8 +410,8 @@ mod tests {
 
     #[test]
     fn every_registered_check_parses_its_default_settings() {
-        let (board, facts, values) = (quiet(), BoardFacts::default(), HashMap::new());
-        let model = Model::new(&board, &facts, &values);
+        let (board, facts, design) = (quiet(), BoardFacts::default(), Design::default());
+        let model = Model::new(&board, &facts, &design);
         for check in CHECKS {
             let found = (check.run)(&model, &Value::Null).unwrap();
             assert_eq!(found.name, check.name);

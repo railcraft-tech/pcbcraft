@@ -183,7 +183,8 @@ pub struct Shape {
     /// Longer axis of an oval drill. A round hole leaves this empty.
     pub drill_length_mm: Option<f64>,
     pub pad_form: Option<PadForm>,
-    /// Silk text height. Stroke graphics leave this empty.
+    /// Height of the letters of a text, on any layer. Other drawings leave this
+    /// empty.
     pub text_height_mm: Option<f64>,
     /// Of the copper of a pad: how pours of its net are tied to it.
     pub relief: Option<Relief>,

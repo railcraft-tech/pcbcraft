@@ -268,6 +268,7 @@ fn execute(
         graph: &kicad,
         cards: &cards,
         boards: &kicad,
+        footprints: &kicad,
         symbols: &kicad,
         simulator: &*simulator,
     };

@@ -4,6 +4,7 @@ mod binary;
 mod cache;
 mod edges;
 mod facts;
+mod footprints;
 mod graphics;
 mod items;
 mod outline;
@@ -14,6 +15,8 @@ mod zones;
 
 pub use cache::{cache_name, load_cached, load_clearance_rules};
 pub use facts::parse_facts;
+pub(crate) use footprints::library_footprint;
+pub use footprints::parse_footprints;
 pub use items::{board_items, load_board_items};
 
 use std::collections::HashMap;

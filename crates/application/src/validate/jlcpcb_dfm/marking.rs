@@ -43,6 +43,7 @@ pub(super) fn silk_height_line(board: &BoardGeometry, minimum: f64) -> Line {
     let sites = board
         .shapes
         .iter()
+        .filter(|shape| shape.layer.ends_with("SilkS"))
         .filter_map(|shape| {
             let height = shape.text_height_mm?;
             band.site(height, || {

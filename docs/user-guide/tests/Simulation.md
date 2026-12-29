@@ -36,7 +36,7 @@ A piece of the circuit over time, calculated by [ngspice](https://ngspice.source
 | `ground` | The net that voltages are counted from, `GND` by default |
 | `expect` | The limits, each with a name without spaces |
 
-A limit has a `signal`, and `min`, `max`, or both, with their unit. The signal is a net, two nets such as `["VIN", "OUT"]`, or a current such as `"I(wire)"`, as in a [`Transient`](../scripting-api/Transient.md). `from` and `to` choose a part of the time.
+A limit has a `signal`, and `min`, `max`, or both, with their unit. The signal is a net, two nets such as `["VIN", "OUT"]`, or a current such as `"I(wire)"`, as in a [`Transient`](../scripting-api/Transient.md). `from` and `to` choose a part of the time. A net that neither the design nor `parts` has is a mistake in the file: the run stops before any test, with exit code 2 and the closest names.
 
 Every limit is a line that starts with its name, so a skip is `Simulation.peak`. A value outside of its limits fails.
 

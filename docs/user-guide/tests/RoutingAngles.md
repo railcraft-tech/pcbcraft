@@ -10,7 +10,12 @@ Comparisons allow 0.5°, so a corner that lands just past 45° or 90° stays in 
 - Above `max`, up to `minError`: warning. The default is `90deg`, so a right angle warns.
 - Above `minError`: fail.
 
-An arc track is a smooth turn and passes whatever its sweep when its radius is at least `arcMinRadius`. Without `arcMinRadius`, it needs twice its own track width, or 0.5 mm when the file gives no width. A tighter arc is one bend of its own sweep. Where an arc meets a segment, that joint counts only when the tangent does not continue the segment. A via, a pad, and a zone fill are not bends. Tracks on different layers do not meet. A via does let the search for the symbols at the two ends change layer.
+An arc track is a smooth turn and passes whatever its sweep when its radius is at least `arcMinRadius`. Without `arcMinRadius`, it needs twice its own track width, or 0.5 mm when the file gives no width. A tighter arc is one bend of its own sweep. Where an arc meets a segment, that joint counts only when the tangent does not continue the segment. Tracks on different layers do not meet. A via does let the search for the symbols at the two ends change layer.
+
+Only a bend in the open counts. These pass at any angle:
+
+- A joint that a pad, a via, or a pour of the same net covers. The bend is not there on the board.
+- A branch, where three or more tracks meet, with at least 45° between two neighbours. Tracks that are drawn in steps of 45° meet like that. A narrower wedge between two of them still fails, because acid stays in it.
 
 `pcbcraft tests init type RoutingAngles angles` writes the file and adds it to `quick` and `pcb`. `tests init defaults` does not create it.
 
@@ -30,7 +35,7 @@ An arc track is a smooth turn and passes whatever its sweep when its radius is a
 }
 ```
 
-`min`, `max`, `minError`, and `arcMinRadius` may be omitted. A bare number of degrees is accepted, and so is `45°`. `arcMinRadius` is millimetres, a bare number or with `mm`. `nets` maps a net name to its own `min`, `max`, `minError`, and `arcMinRadius`. A field left out of a net uses the value from the top of the spec. A net name that is not on the board fails as `nets.NAME`, with the closest names.
+`min`, `max`, `minError`, and `arcMinRadius` may be omitted. A bare number of degrees is accepted, and so is `45°`. `arcMinRadius` is millimetres, a bare number or with `mm`. `nets` maps a net name to its own `min`, `max`, `minError`, and `arcMinRadius`. A field left out of a net uses the value from the top of the spec. A net name that is not on the board is a mistake in the file: the run stops before any test, with exit code 2 and the closest names.
 
 One subtest per net that has a bend outside the pass band. The name is only the net, `RoutingAngles.GND`, so a skip is `RoutingAngles.GND`. The line's status is the worst bend on that net. Each such bend is one detail line: the angle, the layer, the corner in millimetres, the symbols reached by walking the copper both ways, including through a via, and the largest angle that passes on that net. `90deg on F.Cu at 12.70,8.40 between R1 and U3, passes up to 45deg`. An end with no symbol is `(none)`. At most 25 bends are printed per net, then a count of the rest.
 

@@ -1,0 +1,184 @@
+//! A footprint as it is drawn, the same way for one on a board and for one of a
+//! library: as if the part lay on the front, not turned. So the two can be
+//! compared, and a rule can ask what a pad has without knowing the side.
+
+mod compare;
+
+pub use compare::{differences, Differences};
+
+use crate::geometry::{opposite_layer, rotate_point, Point, Window};
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Footprint {
+    /// Empty for one of a library.
+    pub reference: String,
+    /// `Library:Name`.
+    pub id: String,
+    pub place: Placed,
+    pub is_in_bom: bool,
+    pub is_in_position_file: bool,
+    /// Some of its pads join two nets on purpose.
+    pub ties_nets: bool,
+    pub pads: Vec<Pad>,
+    /// What is drawn apart from the pads and the fields of the part.
+    pub drawings: Vec<Drawing>,
+}
+
+/// Where a footprint is on the board.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placed {
+    pub at: Point,
+    /// Degrees, as in the board file.
+    pub turn: f64,
+    pub on_back: bool,
+}
+
+impl Default for Placed {
+    fn default() -> Self {
+        Self {
+            at: Point::new(0.0, 0.0),
+            turn: 0.0,
+            on_back: false,
+        }
+    }
+}
+
+impl Placed {
+    /// A place in the footprint as a place on the board.
+    pub fn on_board(&self, own: Point) -> Point {
+        let y = if self.on_back { -own.y } else { own.y };
+        let turned = rotate_point(Point::new(own.x, y), Point::new(0.0, 0.0), -self.turn);
+        Point::new(turned.x + self.at.x, turned.y + self.at.y)
+    }
+
+    /// The layer of the board that a layer of the footprint lies on.
+    pub fn layer(&self, own: &str) -> String {
+        if self.on_back {
+            opposite_layer(own, &[])
+        } else {
+            own.to_string()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadKind {
+    Smd,
+    /// Soldered by hand or not at all, such as the contacts of a card edge.
+    Contact,
+    Through,
+    /// A hole without copper in it.
+    Hole,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pad {
+    /// Empty for a hole, or for an opening that belongs to another pad.
+    pub number: String,
+    pub kind: PadKind,
+    /// `rect`, `roundrect`, `custom`, ...
+    pub shape: String,
+    pub at: Point,
+    /// Degrees, relative to the footprint.
+    pub turn: f64,
+    pub size: (f64, f64),
+    /// From the hole to the middle of the copper.
+    pub offset: Point,
+    /// Width and height.
+    pub drill: Option<(f64, f64)>,
+    /// The radius of the corners as a part of the shorter side.
+    pub corner: f64,
+    /// As they are written: `F.Cu`, `*.Mask`.
+    pub layers: Vec<String>,
+    /// What a custom pad is put together from.
+    pub parts: Vec<Drawing>,
+    pub net: Option<String>,
+    /// The electrical type of the pin in the symbol, such as `input`.
+    pub pin_type: Option<String>,
+    /// What KiCad knows about its use, such as `heatsink`.
+    pub usage: Option<String>,
+}
+
+impl Pad {
+    /// Whether it lies on a layer such as `F.Mask`, which `*.Mask` also names.
+    pub fn is_on(&self, layer: &str) -> bool {
+        let Some((side, name)) = layer.split_once('.') else {
+            return self.layers.iter().any(|own| own == layer);
+        };
+        self.layers.iter().any(|own| {
+            own.split_once('.').is_some_and(|(own_side, own_name)| {
+                own_name == name
+                    && (own_side == side
+                        || own_side == "*"
+                        || (own_side == "F&B" && matches!(side, "F" | "B")))
+            })
+        })
+    }
+
+    pub fn has_copper(&self) -> bool {
+        self.layers.iter().any(|layer| layer.ends_with(".Cu"))
+    }
+
+    /// The middle of its copper, in the footprint.
+    pub fn middle(&self) -> Point {
+        let offset = rotate_point(self.offset, Point::new(0.0, 0.0), -self.turn);
+        Point::new(self.at.x + offset.x, self.at.y + offset.y)
+    }
+
+    /// The upright rectangle around it, in the footprint.
+    pub fn window(&self) -> Window {
+        let middle = self.middle();
+        let turned = |at: Point| rotate_point(at, Point::new(0.0, 0.0), -self.turn);
+        let (x, y) = (self.size.0 / 2.0, self.size.1 / 2.0);
+        let mut corners = [(x, y), (-x, y), (x, -y), (-x, -y)]
+            .map(|(x, y)| Point::new(x, y))
+            .to_vec();
+        corners.extend(
+            self.parts
+                .iter()
+                .flat_map(|part| part.points.iter().copied()),
+        );
+        let corners = corners.into_iter().map(turned);
+        around(corners.map(|at| Point::new(at.x + middle.x, at.y + middle.y)))
+    }
+}
+
+/// A line, an area, or a text of a footprint.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drawing {
+    /// `line`, `rect`, `circle`, `arc`, `poly`, `text`, ...
+    pub kind: String,
+    pub layer: String,
+    /// The corners. A circle has its middle, a rectangle two corners.
+    pub points: Vec<Point>,
+    /// The width of the line, the radius, the size of the letters.
+    pub sizes: Vec<f64>,
+    pub is_filled: bool,
+    pub text: String,
+}
+
+impl Drawing {
+    /// The upright rectangle around it, in the footprint.
+    pub fn window(&self) -> Window {
+        let radius = match self.kind.as_str() {
+            "circle" => self.sizes.first().copied().unwrap_or(0.0),
+            _ => 0.0,
+        };
+        around(self.points.iter().copied()).grown(radius)
+    }
+}
+
+fn around(points: impl Iterator<Item = Point>) -> Window {
+    let nothing = Window {
+        x_min: f64::INFINITY,
+        x_max: f64::NEG_INFINITY,
+        y_min: f64::INFINITY,
+        y_max: f64::NEG_INFINITY,
+    };
+    points.fold(nothing, |window, at| Window {
+        x_min: window.x_min.min(at.x),
+        x_max: window.x_max.max(at.x),
+        y_min: window.y_min.min(at.y),
+        y_max: window.y_max.max(at.y),
+    })
+}

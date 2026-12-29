@@ -24,4 +24,4 @@ Run `pcbcraft components sync` first. The card must carry resistance, tolerance,
 
 The line starts with the reference, so a skip is `ResistorPower.R1`. No resistor between the declared rails fails the file.
 
-A rail that names no net fails as `rail NAME`, with the closest net names: KiCad writes a local net as `/VBAT`, and a rail written `VBAT` would otherwise match nothing.
+A rail that names no net of the design is a mistake in the file: the run stops before any test, with exit code 2 and the closest names. KiCad writes a local net as `/VBAT`, and a rail written `VBAT` would otherwise match nothing.

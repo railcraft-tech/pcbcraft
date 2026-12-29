@@ -8,6 +8,7 @@ use pcbcraft_domain::electrical::{
     band, divider_span, format_si, parallel_resistance, passive_kind, series_capacitance,
     series_resistance, tau_span, value_within, worst_delta, worst_power, Kind, Span, Tolerance,
 };
+use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net::{Component, NetGraph};
 use pcbcraft_domain::parts::{
     attribute_quantity, parse_quantity, schematic_ohms, tolerance_window, Dimension, PartRecord,
@@ -187,7 +188,7 @@ fn power(
         Err(message) => return Ok(vec![failed_file(file_name, &message)]),
     };
     let board = load_board(&spec.project, graph, cards)?;
-    let mut lines = unknown_rails(&rails, &board);
+    let mut lines = Vec::new();
     for part in board
         .parts
         .iter()
@@ -259,7 +260,7 @@ fn voltage(
         Err(message) => return Ok(vec![failed_file(file_name, &message)]),
     };
     let board = load_board(&spec.project, graph, cards)?;
-    let mut lines = unknown_rails(&rails, &board);
+    let mut lines = Vec::new();
     for part in &board.parts {
         let Some((left, right)) = rail_pair(&part.nets, &rails) else {
             continue;
@@ -330,7 +331,7 @@ fn divider(
         .iter()
         .filter(|part| part.kind == Kind::Resistor)
         .collect();
-    let mut lines = unknown_rails(&rails, &board);
+    let mut lines = Vec::new();
     let mut seen = BTreeSet::new();
     let outputs = divider_outputs(&resistors, &rails);
     for (output, pair) in outputs {
@@ -848,20 +849,22 @@ fn expect_line(name: &str, key: &str, span: Span, expect: &BTreeMap<String, Span
     }
 }
 
-/// A declared rail that names no net fails, with the closest net names: a
-/// rail written `VBAT` for the net `/VBAT` would otherwise skip every part on
-/// it and still pass.
-fn unknown_rails(rails: &BTreeMap<String, Span>, board: &Board) -> Vec<Line> {
-    let nets: Vec<&str> = board.pin_counts.keys().map(String::as_str).collect();
-    rails
-        .keys()
-        .filter(|rail| !board.pin_counts.contains_key(rail.as_str()))
-        .map(|rail| {
-            failed(
-                &format!("rail {rail}"),
-                &pcbcraft_domain::names::unknown("net", rail, &nets),
-            )
-        })
+/// Nets in these maps of the spec that the design does not have, with the
+/// closest names: a rail written `VBAT` for the net `/VBAT` would otherwise
+/// leave out every part on it and still pass.
+fn unknown_nets(spec: &Value, maps: &[&str], graph: &dyn NetGraphSource) -> Vec<String> {
+    let project = spec["project"].as_str().unwrap_or_default();
+    let Ok(graph) = graph.load(Path::new(project)) else {
+        return Vec::new();
+    };
+    let nets: Vec<&str> = graph.nets.iter().map(|net| net.name.as_str()).collect();
+    let names = maps.iter().flat_map(|map| {
+        let own = spec[*map].as_object().into_iter().flatten();
+        own.map(move |(name, _)| (map, name))
+    });
+    let wrong = names.filter(|(_, name)| !nets.contains(&name.as_str()));
+    wrong
+        .map(|(map, name)| format!("{map}: {}", unknown("net", name, &nets)))
         .collect()
 }
 
@@ -1024,6 +1027,7 @@ fn bound_schema() -> Value {
 
 #[cfg(test)]
 mod tests {
+    use super::super::scheduler::tests::NO_FOOTPRINTS;
     use super::super::scheduler::TestContext;
     use super::super::validator::find;
     use super::*;
@@ -1062,6 +1066,24 @@ mod tests {
     }
     const NO_BOARD: NoBoard = NoBoard;
 
+    fn with_context<T>(
+        graph: &FixedGraph,
+        cards: &FixedCards,
+        act: impl FnOnce(&TestContext<'_>) -> T,
+    ) -> T {
+        act(&TestContext {
+            fabrication: &NoFab,
+            used_parts: &NoParts,
+            stock: &NoStock,
+            graph,
+            cards,
+            boards: &NO_BOARD,
+            footprints: &NO_FOOTPRINTS,
+            symbols: &NO_SYMBOLS,
+            simulator: &super::super::scheduler::tests::NoSimulator,
+        })
+    }
+
     fn run(
         type_name: &str,
         file_name: &str,
@@ -1070,24 +1092,13 @@ mod tests {
         cards: &FixedCards,
     ) -> Result<Vec<Line>> {
         let validator = find(type_name).expect(type_name);
-        let fab = NoFab;
-        let parts = NoParts;
-        let stock = NoStock;
-        let ctx = TestContext {
-            fabrication: &fab,
-            used_parts: &parts,
-            stock: &stock,
-            graph,
-            cards,
-            boards: &NO_BOARD,
-            symbols: &NO_SYMBOLS,
-            simulator: &super::super::scheduler::tests::NoSimulator,
-        };
-        validator
-            .run(file_name, spec, &ctx)?
-            .into_iter()
-            .map(|job| (job.run)(&ctx))
-            .collect()
+        with_context(graph, cards, |ctx| {
+            validator
+                .run(file_name, spec, ctx)?
+                .into_iter()
+                .map(|job| (job.run)(ctx))
+                .collect()
+        })
     }
 
     struct NoFab;
@@ -1370,25 +1381,27 @@ mod tests {
     }
 
     #[test]
-    fn a_rail_that_names_no_net_fails_with_the_close_name() {
-        let graph = between("R1", "/VBAT", "GND", "1", "2");
-        let lines = run(
-            "ResistorPower",
-            "power",
-            &json!({
-                "project": "board.kicad_pro",
-                "rails": {
-                    "VBAT": { "min": "3.0V", "max": "4.2V" },
-                    "GND": { "min": "0V", "max": "0V" }
-                }
-            }),
-            &FixedGraph(graph),
-            &FixedCards(vec![card("C10", "10k", "1%", "0.25W", "")]),
-        )
-        .unwrap();
-        assert_eq!(lines[0].name, "rail VBAT");
-        assert_eq!(lines[0].status, crate::ports::TestStatus::Failed);
-        assert_eq!(lines[0].texts(), ["no net 'VBAT'; did you mean '/VBAT'?"]);
+    fn a_net_that_the_design_does_not_have_is_a_mistake_in_the_file() {
+        let graph = FixedGraph(between("R1", "/VBAT", "GND", "1", "2"));
+        let span = json!({ "min": "3.0V", "max": "4.2V" });
+        let spec = json!({
+            "project": "board.kicad_pro",
+            "rails": { "VBAT": span, "GND": { "min": "0V", "max": "0V" } },
+            "expect": { "/VBATT": span, "/VBAT": span }
+        });
+        let cards = FixedCards(Vec::new());
+        with_context(&graph, &cards, |ctx| {
+            let unknown = |name: &str| find(name).unwrap().unknown_names(&spec, ctx);
+            let rail = "rails: no net 'VBAT'; did you mean '/VBAT'?";
+            assert_eq!(unknown("ResistorPower"), [rail]);
+            assert_eq!(unknown("VoltageRating"), [rail]);
+            assert_eq!(
+                unknown("Divider"),
+                [rail, "expect: no net '/VBATT'; did you mean '/VBAT'?"]
+            );
+            // Its keys are parts.
+            assert!(unknown("TimeConstant").is_empty());
+        });
     }
 
     #[test]

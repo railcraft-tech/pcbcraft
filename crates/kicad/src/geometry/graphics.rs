@@ -135,7 +135,17 @@ pub(super) fn graphic(
             }
             // fp_text names its kind first: (fp_text reference "R1" …).
             let text = atom_at(expr, if kind == "fp_text" { 2 } else { 1 }).unwrap_or("");
-            placed_text_box(expr, place, text)
+            // The variable is much longer than what KiCad draws for it.
+            let text = match reference {
+                Some(reference) => text.replace("${REFERENCE}", reference),
+                None => text.to_string(),
+            };
+            let outline = placed_text_box(expr, place, &text);
+            push_graphic(shapes, &layer, reference, width, outline);
+            if let Some(shape) = shapes.last_mut() {
+                shape.text_height_mm = Some(font_size(expr).0);
+            }
+            return Ok(());
         }
         "fp_curve" | "gr_curve" | "fp_ellipse_arc" | "gr_ellipse_arc" => {
             let pieces = if kind.ends_with("curve") {
@@ -437,7 +447,7 @@ fn font_thickness(expr: &SExpr) -> Option<f64> {
 }
 
 /// How high and how wide the letters are.
-fn font_size(expr: &SExpr) -> (f64, f64) {
+pub(super) fn font_size(expr: &SExpr) -> (f64, f64) {
     let size = child(expr, "effects")
         .and_then(|effects| child(effects, "font"))
         .and_then(|font| child(font, "size"));

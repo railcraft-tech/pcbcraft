@@ -7,7 +7,7 @@ use pcbcraft_domain::geometry::{
     window_gap, BoardGeometry, PadForm, Point, Shape, Source,
 };
 
-use super::{is_outer, line_from_sites, pair_name, same_pad, shape_name, Band};
+use super::{is_outer, line_from_sites, pair_name, same_pad, shape_name, Band, Site};
 use super::{CONTACT, SEARCH};
 use crate::validate::spatial::{cells, interior, segment_window, span, Grid};
 use crate::validate::validator::Line;
@@ -19,6 +19,9 @@ pub(super) struct Hit {
     pub distance: f64,
     pub label: String,
     pub same_net: bool,
+    /// Both are vias or plated pads.
+    pub is_drilled: bool,
+    pub at: Point,
     pub smd_to_smd: bool,
     pub smd_to_track: bool,
     pub inner: bool,
@@ -179,6 +182,8 @@ fn hit(a: &Shape, b: &Shape, distance: f64, at: Point) -> Hit {
     let smd = |shape: &Shape| shape.pad_form == Some(PadForm::Smd) && shape.source == Source::Pad;
     let trackish =
         |shape: &Shape| matches!(shape.source, Source::Track | Source::Via | Source::Zone);
+    let drilled =
+        |shape: &Shape| shape.source == Source::Via || shape.pad_form == Some(PadForm::Through);
     let expansion = |shape: &Shape| {
         if shape.pad_form == Some(PadForm::Smd) {
             shape.mask_expansion_mm
@@ -197,6 +202,8 @@ fn hit(a: &Shape, b: &Shape, distance: f64, at: Point) -> Hit {
             at.y
         ),
         same_net,
+        is_drilled: drilled(a) && drilled(b),
+        at,
         smd_to_smd: smd(a) && smd(b),
         smd_to_track: (smd(a) && trackish(b)) || (smd(b) && trackish(a)),
         inner: !is_outer(&a.layer),
@@ -214,7 +221,13 @@ pub(super) fn clearance_line(
     let sites = hits
         .iter()
         .filter(|hit| keep(hit))
-        .filter_map(|hit| band_of(hit).site(distance_of(hit), || hit.label.clone()))
+        .filter_map(|hit| {
+            let site = band_of(hit).site(distance_of(hit), || hit.label.clone())?;
+            Some(Site {
+                at: Some(hit.at),
+                ..site
+            })
+        })
         .collect();
     line_from_sites(name, sites)
 }

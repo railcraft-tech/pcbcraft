@@ -7,8 +7,8 @@ use jsonschema::{Draft, Validator as JsonValidator};
 use serde_json::Value;
 
 use crate::ports::{
-    BoardSource, CircuitSimulator, Fabrication, NetGraphSource, PartCards, PartStock,
-    SchematicSymbols, SuiteHeader, TestLine, TestPrinter, TestStatus, UsedParts,
+    BoardSource, CircuitSimulator, Fabrication, FootprintLibrary, NetGraphSource, PartCards,
+    PartStock, SchematicSymbols, SuiteHeader, TestLine, TestPrinter, TestStatus, UsedParts,
 };
 
 pub struct TestContext<'a> {
@@ -18,6 +18,7 @@ pub struct TestContext<'a> {
     pub graph: &'a dyn NetGraphSource,
     pub cards: &'a dyn PartCards,
     pub boards: &'a dyn BoardSource,
+    pub footprints: &'a dyn FootprintLibrary,
     pub symbols: &'a dyn SchematicSymbols,
     pub simulator: &'a dyn CircuitSimulator,
 }
@@ -74,6 +75,23 @@ pub fn check_schemas(tests: &[LoadedTest]) -> Result<(), ScheduleFailure> {
     }
 }
 
+/// Names in the test files that the design does not have, with the closest
+/// ones. A rail with a typo would leave out every part on it.
+fn check_names(tests: &[LoadedTest], ctx: &TestContext<'_>) -> Result<(), ScheduleFailure> {
+    let errors = tests.iter().flat_map(|test| {
+        let validator = super::validator::find(&test.type_name);
+        let unknown = validator.map(|own| own.unknown_names(&test.spec, ctx));
+        let unknown = unknown.unwrap_or_default().into_iter();
+        unknown.map(|text| format!("{}: {text}", test.name))
+    });
+    let errors: Vec<String> = errors.collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(ScheduleFailure { errors })
+    }
+}
+
 pub fn order(mut tests: Vec<LoadedTest>) -> Vec<LoadedTest> {
     tests.sort_by(|left, right| {
         type_rank(&left.type_name)
@@ -100,7 +118,7 @@ fn type_rank(type_name: &str) -> u8 {
         .iter()
         .position(|name| *name == type_name)
         .map(|index| index as u8)
-        .unwrap_or(19)
+        .unwrap_or(u8::MAX)
 }
 
 fn schema_for(type_name: &str) -> Option<Value> {
@@ -122,7 +140,7 @@ pub fn run_tests_skipping(
     skipped: &[String],
     mut comparison: Option<&mut super::baseline::Comparison>,
 ) -> Result<RunTotals> {
-    if let Err(failure) = check_schemas(&tests) {
+    if let Err(failure) = check_schemas(&tests).and_then(|()| check_names(&tests, ctx)) {
         printer.schema_errors(&failure.errors);
         return Ok(RunTotals {
             blocked: true,
@@ -381,6 +399,21 @@ pub(crate) mod tests {
     }
     const NO_SYMBOLS: NoSymbols = NoSymbols;
 
+    pub(crate) struct NoFootprints;
+    impl FootprintLibrary for NoFootprints {
+        fn footprint(
+            &self,
+            _: &Path,
+            _: &str,
+        ) -> Result<Option<pcbcraft_domain::schematic::LibFootprint>> {
+            Ok(None)
+        }
+        fn find(&self, _: &Path, _: &str) -> Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+    }
+    pub(crate) const NO_FOOTPRINTS: NoFootprints = NoFootprints;
+
     pub(crate) struct NoSimulator;
     impl CircuitSimulator for NoSimulator {
         fn run(&self, _: &str, _: Duration) -> Result<pcbcraft_domain::circuit::RawPlot> {
@@ -402,6 +435,7 @@ pub(crate) mod tests {
             graph,
             cards,
             boards: &NO_BOARD,
+            footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
         }
@@ -541,6 +575,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_net_that_is_not_in_the_design_stops_the_run_before_any_test() {
+        let test = |name: &str, type_name: &str, spec| LoadedTest {
+            name: name.into(),
+            type_name: type_name.into(),
+            spec,
+        };
+        let rails = serde_json::json!({ "VBAT": { "min": "3V", "max": "4V" } });
+        let tests = [
+            test(
+                "erc",
+                "ERCValidator",
+                serde_json::json!({ "project": "a.kicad_pro" }),
+            ),
+            test(
+                "voltage",
+                "VoltageRating",
+                serde_json::json!({ "project": "a.kicad_pro", "rails": rails }),
+            ),
+        ];
+        let fab = FakeFab::quiet();
+        let ctx = context(&fab, &EmptyGraph, &EmptyCards);
+        let errors = check_names(&tests, &ctx).unwrap_err().errors;
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].starts_with("voltage: rails: no net 'VBAT'"),
+            "{errors:?}"
+        );
+
+        let mut printer = MemoryPrinter {
+            groups: Vec::new(),
+            blocked: false,
+        };
+        let totals = run_tests(tests.to_vec(), &ctx, &mut printer).unwrap();
+        assert!(totals.blocked && printer.blocked);
+        assert!(fab.log.borrow().is_empty());
+    }
+
+    #[test]
     fn groups_run_erc_before_drc() {
         let tests = vec![
             LoadedTest {
@@ -631,6 +703,7 @@ pub(crate) mod tests {
             graph: &EmptyGraph,
             cards: &EmptyCards,
             boards: &NO_BOARD,
+            footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
         };
@@ -717,6 +790,7 @@ pub(crate) mod tests {
             graph: &EmptyGraph,
             cards: &EmptyCards,
             boards: &NO_BOARD,
+            footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
         };

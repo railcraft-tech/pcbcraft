@@ -8,6 +8,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::scheduler::stable_label;
+use super::skip::former;
 use super::validator::{worse, Line, WARNING_MARK};
 use crate::ports::TestStatus;
 
@@ -110,16 +111,21 @@ impl Comparison {
         let Some(left) = &mut self.left else {
             return;
         };
-        let known = left.entry(key).or_default();
+        // An older baseline can have them under the name the line had then.
+        let former = former(&key).map(str::to_string);
+        let keys = [Some(key), former];
         let before = line.details.len();
         let own = line.status;
         line.details.retain(|finding| {
             let text = remembered(&finding.text);
-            let at = known.iter().position(|have| have == text);
-            if let Some(at) = at {
-                known.swap_remove(at);
-            }
-            at.is_none()
+            let is_known = keys.iter().flatten().any(|key| {
+                let Some(known) = left.get_mut(key) else {
+                    return false;
+                };
+                let at = known.iter().position(|have| have == text);
+                at.map(|at| known.swap_remove(at)).is_some()
+            });
+            !is_known
         });
         self.counts.known += before - line.details.len();
         self.counts.new += line.details.len();
@@ -281,6 +287,19 @@ mod tests {
         let mut next = line("R1 63 mW", &[(Failed, "too hot")]);
         run.apply("DFM", &mut next);
         assert_eq!(next.status, Passed);
+    }
+
+    #[test]
+    fn findings_of_a_line_that_was_split_off_stay_known() {
+        let older = r#"{"version": 1, "findings": {"JLCPCBDFM.same-net-spacing": ["a", "v"]}}"#;
+        let older = Baseline::parse(older).unwrap();
+        let mut run = Comparison::new(Some(&older));
+        run.apply("JLCPCBDFM", &mut line("same-net-spacing", &[(Failed, "a")]));
+        let mut vias = line("same-net-via-spacing", &[(Warning, "v"), (Warning, "w")]);
+        run.apply("JLCPCBDFM", &mut vias);
+        assert_eq!(vias.texts(), ["w"]);
+        let counts = run.counts().unwrap();
+        assert_eq!((counts.new, counts.known, counts.gone), (1, 2, 0));
     }
 
     #[test]

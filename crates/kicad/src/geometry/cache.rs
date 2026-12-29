@@ -181,7 +181,7 @@ fn temp_beside(path: &Path) -> PathBuf {
 /// 4: pads resolve their net through the board's net table, so every cache
 /// written before that holds net numbers and the wrong netclass clearance.
 /// 5: rotated rectangles, multi-layer keepouts, drill offsets and other parser fixes.
-const CACHE_VERSION: u32 = 14;
+const CACHE_VERSION: u32 = 15;
 
 fn rules_digest(rules: &ClearanceRules) -> String {
     let mut hasher = Sha256::new();

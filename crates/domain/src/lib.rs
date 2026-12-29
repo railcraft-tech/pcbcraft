@@ -11,6 +11,7 @@ pub mod easyeda;
 pub mod electrical;
 pub mod fab;
 pub mod field;
+pub mod footprint;
 pub mod geometry;
 pub mod logic;
 pub mod names;

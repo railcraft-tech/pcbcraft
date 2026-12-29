@@ -95,7 +95,7 @@ Returns an [`Image`](Image.md) of the orthographic 3D view, framed in board mill
 
 ## tests_run
 
-Returns data, because scripts default to `format: "json"`: `ok`, `summary`, `tests`, and `findings`, every one of them with its `test`, `subtest`, `severity`, and `message`, and where known `net`, `ref`, `at`, `value`, `limit`, and `unit`. See [The findings as data](../tests.md#the-findings-as-data).
+Returns data, because scripts default to `format: "json"`: `ok`, `summary`, `tests`, and `findings`, every one of them with its `test`, `subtest`, `severity`, and `message`, and where known `net`, `ref`, `at`, `value`, `limit`, `unit`, and `repair`. See [The findings as data](../tests.md#the-findings-as-data).
 
 A failed test does not throw: `ok` is `false`. A schema or setup error throws a `ToolError` with code 2. With `format: "human"` it returns the text report, and a failed test throws a `ToolError` with code 1 whose `output` is that report.
 

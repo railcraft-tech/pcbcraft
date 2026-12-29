@@ -7,14 +7,14 @@ use pcbcraft_domain::geometry::{
     Window,
 };
 
-use super::{line_from_sites, Band, Spec, CONTACT};
-use crate::validate::spatial::board_box;
+use super::edge::{BoardEdge, Gap};
+use super::{line_from_sites, Band, Site, Spec, CONTACT};
 use crate::validate::validator::Line;
 
 const BODY_EDGE_MM: f64 = 2.5;
 
 pub(super) fn body_edge_line(board: &BoardGeometry, spec: &Spec) -> Line {
-    let Some(board_box) = board_box(board) else {
+    let Some(edge) = BoardEdge::of(board) else {
         return Line::passed("body-to-edge", Vec::new());
     };
     let bodies = bodies(board);
@@ -32,31 +32,49 @@ pub(super) fn body_edge_line(board: &BoardGeometry, spec: &Spec) -> Line {
         if spec.allow_overhang.contains(&body.reference) {
             continue;
         }
-        let gaps = [
-            ("left", body.bounds.x_min - board_box.x_min),
-            ("right", board_box.x_max - body.bounds.x_max),
-            // Y grows downward: the smallest Y is the top edge in pcbnew.
-            ("top", body.bounds.y_min - board_box.y_min),
-            ("bottom", board_box.y_max - body.bounds.y_max),
-        ];
-        for (side, gap) in gaps {
-            let railed = spec.rails.iter().any(|rail| rail == side);
+        for (side, gap) in edge.gaps(&body.outlines, BODY_EDGE_MM) {
+            let is_named = spec.rails.iter().any(|rail| rail == side);
+            let railed = is_named && edge.is_on_rail(side, gap.at, BODY_EDGE_MM);
             let band = if railed {
                 Band::warn("", BODY_EDGE_MM)
             } else {
                 Band::fail("", BODY_EDGE_MM)
             };
-            sites.extend(band.site(gap, || {
-                format!(
-                    "{} {:.3} mm from the {side} edge{}",
-                    body.reference,
-                    gap,
-                    if railed { " (rail on that edge)" } else { "" }
-                )
+            let site = band.site(gap.mm, || body.edge_text(side, gap, railed));
+            sites.extend(site.map(|site| Site {
+                at: Some(gap.at),
+                reference: Some(body.reference.clone()),
+                body: Some(body.bounds),
+                ..site
             }));
         }
     }
     line_from_sites("body-to-edge", sites)
+}
+
+impl Body {
+    /// Where the edge is, and which rectangle was measured: a drawing that does
+    /// not belong to the body is found by it.
+    fn edge_text(&self, side: &str, gap: Gap, railed: bool) -> String {
+        let place = if gap.mm < 0.0 {
+            format!("reaches {:.3} mm past the {side} edge", -gap.mm)
+        } else {
+            format!("{:.3} mm from the {side} edge", gap.mm)
+        };
+        let bounds = self.bounds;
+        format!(
+            "{} {place}{} at {:.2},{:.2}, body {:.2}-{:.2} x {:.2}-{:.2} on {}",
+            self.reference,
+            if railed { " (rail on that edge)" } else { "" },
+            gap.at.x,
+            gap.at.y,
+            bounds.x_min,
+            bounds.x_max,
+            bounds.y_min,
+            bounds.y_max,
+            self.layer,
+        )
+    }
 }
 
 pub(super) fn body_spacing_line(board: &BoardGeometry) -> Line {
@@ -93,10 +111,13 @@ pub(super) fn body_spacing_line(board: &BoardGeometry) -> Line {
     }
     line_from_sites("body-spacing", sites)
 }
+
 struct Body {
     reference: String,
     /// On the back face: its fab or courtyard drawing is on a `B.` layer.
     back: bool,
+    /// The layer it is drawn on.
+    layer: String,
     package: Option<Package>,
     outlines: Vec<Outline>,
     bounds: Window,
@@ -109,6 +130,10 @@ fn bodies(board: &BoardGeometry) -> Vec<Body> {
         let Some(reference) = shape.reference.clone() else {
             continue;
         };
+        // A text is as long as its words, whatever the size of the part.
+        if shape.text_height_mm.is_some() {
+            continue;
+        }
         if shape.layer.ends_with(".Fab") || shape.layer.contains("CrtYd") {
             groups.entry(reference).or_default().push(shape);
         }
@@ -138,6 +163,7 @@ fn bodies(board: &BoardGeometry) -> Vec<Body> {
             }
             Some(Body {
                 back: chosen.iter().all(|shape| shape.layer.starts_with("B.")),
+                layer: chosen[0].layer.clone(),
                 package: names.get(&reference).and_then(|name| package(name)),
                 reference,
                 outlines,

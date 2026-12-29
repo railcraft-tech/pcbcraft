@@ -120,6 +120,8 @@ fn spec() -> Spec {
         outer_copper_oz: None,
         inner_copper_oz: None,
         v_cut: false,
+        same_net_spacing_mm: None,
+        same_net_via_spacing_mm: None,
     }
 }
 
@@ -483,12 +485,18 @@ fn a_nan_distance_does_not_panic_the_report() {
             status: TestStatus::Failed,
             band,
             label: "nan".into(),
+            at: None,
+            reference: None,
+            body: None,
         },
         Site {
             distance: 0.5,
             status: TestStatus::Failed,
             band,
             label: "half".into(),
+            at: None,
+            reference: None,
+            body: None,
         },
     ];
     let line = line_from_sites("x", sites);
@@ -531,4 +539,157 @@ fn a_same_net_gap_filled_by_a_third_track_is_not_a_gap() {
     shapes.push(track("F.Cu", "SIG", at(5.0, 0.0), at(5.25, 0.0)));
     let joined = line(&two_layer(shapes), &spec(), "same-net-spacing");
     assert_eq!(joined.status, TestStatus::Passed, "{joined:?}");
+}
+
+/// A board of 40 x 30 mm with a notch in its bottom edge, from 18 to 22 mm and
+/// 10 mm deep, round corners at the top, and a cut-out in the middle.
+fn notched_board() -> Vec<Shape> {
+    use pcbcraft_domain::geometry::{Curve, PathOutline};
+    let at = Point::new;
+    let arc = |to: Point, mid: Point| Curve::Arc { to, mid };
+    let line = |x: f64, y: f64| Curve::Line { to: at(x, y) };
+    let bow = 5.0 - 5.0 * std::f64::consts::FRAC_1_SQRT_2;
+    let outline = Outline::Path(PathOutline {
+        start: at(5.0, 0.0),
+        segments: vec![
+            line(35.0, 0.0),
+            arc(at(40.0, 5.0), at(40.0 - bow, bow)),
+            line(40.0, 30.0),
+            line(22.0, 30.0),
+            line(22.0, 20.0),
+            line(18.0, 20.0),
+            line(18.0, 30.0),
+            line(0.0, 30.0),
+            line(0.0, 5.0),
+            arc(at(5.0, 0.0), at(bow, bow)),
+        ],
+    });
+    let mut outer = edge(at(0.0, 0.0), 1.0, 1.0);
+    outer.occupied = outline;
+    let mut hole = edge(at(20.0, 10.0), 4.0, 4.0);
+    hole.inset = false;
+    vec![outer, hole]
+}
+
+/// What `body-to-edge` says of one part of 2 x 1 mm.
+fn to_edge(center: Point, spec: &Spec) -> Line {
+    let mut shapes = notched_board();
+    shapes.push(body("Q7", "F.Fab", center));
+    line(&two_layer(shapes), spec, "body-to-edge")
+}
+
+#[test]
+fn a_part_is_measured_to_the_real_outline() {
+    let far = to_edge(Point::new(10.0, 15.0), &spec());
+    assert_eq!(far.status, TestStatus::Passed, "{far:?}");
+    // Beside the cut-out: no machine holds the board there.
+    let hole = to_edge(Point::new(16.0, 10.0), &spec());
+    assert_eq!(hole.status, TestStatus::Passed, "{hole:?}");
+    // 1 mm beside the notch, 13 mm from the box around the board.
+    let notch = to_edge(Point::new(24.0, 25.0), &spec());
+    assert_eq!(notch.status, TestStatus::Failed, "{notch:?}");
+    assert_eq!(notch.details.len(), 1, "{notch:?}");
+    let found = &notch.details[0];
+    assert_eq!(
+        found.text,
+        "Q7 1.000 mm from the left edge at 22.00,24.50, body 23.00-25.00 x 24.50-25.50 on F.Fab"
+    );
+    assert_eq!(found.reference.as_deref(), Some("Q7"));
+    assert_eq!(found.at, Some([22.0, 24.5]));
+    assert_eq!(found.body.unwrap().x_min, 23.0);
+    assert_eq!((found.value, found.limit), (Some(1.0), Some(2.5)));
+}
+
+#[test]
+fn a_round_corner_is_nearer_than_the_box_around_the_board() {
+    // Its corner at 2.6,2.6 is 2.6 mm from both sides of the box.
+    let round = to_edge(Point::new(3.6, 3.1), &spec());
+    assert_eq!(round.status, TestStatus::Failed, "{round:?}");
+    let gap = 5.0 - 2.4 * std::f64::consts::SQRT_2;
+    let nearest = round.details[0].value.unwrap();
+    assert!((nearest - gap).abs() < 0.02, "{nearest} for {gap}");
+}
+
+#[test]
+fn a_part_past_the_edge_says_by_how_much() {
+    let past = to_edge(Point::new(10.0, 30.4), &spec());
+    let found = &past.details[0];
+    assert!(
+        found
+            .text
+            .starts_with("Q7 reaches 0.900 mm past the bottom edge at "),
+        "{found:?}"
+    );
+    assert_eq!(found.value, Some(-0.9));
+    // One that is not on the board at all.
+    let away = to_edge(Point::new(10.0, 50.5), &spec());
+    assert_eq!(away.details[0].value, Some(-21.0), "{away:?}");
+}
+
+#[test]
+fn a_rail_holds_its_side_but_not_a_notch() {
+    let railed = Spec {
+        rails: vec!["bottom".into(), "left".into()],
+        ..spec()
+    };
+    let bottom = to_edge(Point::new(10.0, 28.5), &railed);
+    assert_eq!(bottom.status, TestStatus::Warning, "{bottom:?}");
+    assert!(
+        bottom.texts()[0].contains("(rail on that edge)"),
+        "{bottom:?}"
+    );
+    let notch = to_edge(Point::new(24.0, 25.0), &railed);
+    assert_eq!(notch.status, TestStatus::Failed, "{notch:?}");
+}
+
+#[test]
+fn a_text_is_no_part_of_the_body() {
+    let mut shapes = notched_board();
+    shapes.push(body("Q7", "F.Fab", Point::new(10.0, 25.0)));
+    let mut text = body("Q7", "F.Fab", Point::new(10.0, 25.0));
+    text.occupied = rectangle(Point::new(10.0, 25.0), 1.0, 12.0);
+    text.text_height_mm = Some(1.0);
+    shapes.push(text.clone());
+    let mut other = text;
+    other.reference = Some("Q8".into());
+    shapes.push(other);
+    let board = two_layer(shapes);
+    let edge = line(&board, &spec(), "body-to-edge");
+    assert_eq!(edge.status, TestStatus::Passed, "{edge:?}");
+    let spacing = line(&board, &spec(), "body-spacing");
+    assert_eq!(spacing.status, TestStatus::Passed, "{spacing:?}");
+}
+
+#[test]
+fn vias_of_one_net_have_a_line_and_a_limit_of_their_own() {
+    let via = |x: f64| {
+        let ring = Outline::Circle {
+            center: Point::new(x, 0.0),
+            radius: 0.3,
+        };
+        shape(Source::Via, "F.Cu", Some("GND"), ring)
+    };
+    let at = Point::new;
+    let board = two_layer(vec![
+        via(0.0),
+        via(0.65),
+        track("F.Cu", "GND", at(5.0, 0.0), at(9.0, 0.0)),
+        track("F.Cu", "GND", at(5.0, 0.25), at(9.0, 0.25)),
+    ]);
+    let vias = line(&board, &spec(), "same-net-via-spacing");
+    assert_eq!(vias.status, TestStatus::Warning, "{vias:?}");
+    assert_eq!(vias.details.len(), 1, "{vias:?}");
+    assert_eq!(vias.details[0].at, Some([0.325, 0.0]));
+    let copper = line(&board, &spec(), "same-net-spacing");
+    assert_eq!(copper.status, TestStatus::Failed, "{copper:?}");
+    assert_eq!(copper.details.len(), 1, "{copper:?}");
+
+    let own = Spec {
+        same_net_spacing_mm: Some(0.04),
+        same_net_via_spacing_mm: Some(0.06),
+        ..spec()
+    };
+    let status = |name: &str| line(&board, &own, name).status;
+    assert_eq!(status("same-net-via-spacing"), TestStatus::Failed);
+    assert_eq!(status("same-net-spacing"), TestStatus::Warning);
 }

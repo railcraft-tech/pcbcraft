@@ -690,7 +690,10 @@ fn random(seed: u32, nets: usize) -> Table {
 #[test]
 fn random_boards_are_connected_and_keep_every_rule() {
     for seed in 1..=4 {
-        let mut draft = random(seed, 14).draft();
+        let mut draft = random(seed, 14).with(ClearanceRules {
+            min_connection: 0.15,
+            ..rules()
+        });
         let mut twin = draft.clone();
         let answer = draft.autoroute(&[], &push(), NO_HURRY).unwrap();
         assert_eq!(answer["ok"], true, "seed {seed}: {answer}");
@@ -1081,6 +1084,40 @@ fn only_the_end_that_is_not_used_is_a_tail() {
     assert!(distance(short[1], at(0.0, 0.0)) < 1e-6, "{short:?}");
     // It only touches the side, so the new end would be beside it.
     assert_eq!(points(0.2), []);
+}
+
+#[test]
+fn a_track_that_makes_a_joint_wide_enough_is_missed_when_it_goes() {
+    let mut draft = Table::new(&["F.Cu"])
+        .pad("R1", "SDA", 0.0, 0.0)
+        .with(ClearanceRules {
+            min_connection: 0.15,
+            ..rules()
+        });
+    // The via only touches the side of the pad.
+    let via = Candidate::Via {
+        at: at(0.0, 0.6),
+        diameter: None,
+        drill: None,
+    };
+    let track = Candidate::Track {
+        points: vec![at(0.0, 0.0), at(0.0, 0.6)],
+        layer: "F.Cu".into(),
+        width: None,
+    };
+    let mut add = |piece: &Candidate| {
+        let added = draft.add("SDA", piece, true).unwrap();
+        Piece::Item(added["id"].as_u64().unwrap() as u32)
+    };
+    let (via, track) = (add(&via), add(&track));
+    let job = draft.job(Vec::new(), &push()).unwrap();
+    let grid = grids(draft.board(), &job.kit.pens).remove(0);
+    let mut copper = draft.copper(&job, grid);
+    let joined = copper.joined_beside(track);
+    assert_eq!(joined, [via].into());
+    assert!(copper.necks_of(&joined).is_empty());
+    copper.take(track, &mut []);
+    assert_eq!(copper.necks_of(&joined), [via].into());
 }
 
 #[test]

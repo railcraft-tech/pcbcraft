@@ -149,7 +149,7 @@ impl Router {
     }
 
     /// Take tracks and vias away, with what is left of them that leads
-    /// nowhere. The groups are of a net that keeps all of its own.
+    /// nowhere or is hardly joined. The groups are of a net that keeps all of its own.
     fn push_away(
         &mut self,
         victims: BTreeSet<Piece>,
@@ -167,10 +167,12 @@ impl Router {
                 continue;
             };
             let ends = self.site.copper.ends(piece);
+            let joined = self.site.copper.joined_beside(piece);
             self.site.copper.take(piece, groups);
             self.gone.push(piece);
             self.counts(shapes, false);
-            // What it was connected to may lead nowhere now.
+            // What it was connected to may hang on a neck now, or lead nowhere.
+            open.extend(self.site.copper.necks_of(&joined));
             for (at, layer) in ends {
                 let beside = self.site.copper.touching(at, layer.as_deref(), &net);
                 let pieces = beside

@@ -515,14 +515,16 @@ impl Engine {
                 _ => continue,
             };
             let before = self.now.copper.clone();
+            let joined = before.joined_beside(piece);
             self.now.copper.take(piece, &mut []);
             if let Some(shorter) = shorter {
                 self.now.copper.draft.put(shorter);
             }
             let groups = self.now.copper.groups(net);
             let cuts = parts(&groups, &pads_of(&before.groups(net))).is_some();
+            let necks = !self.now.copper.necks_of(&joined).is_empty();
             // It may be what a pad has beside too few bridges.
-            if cuts || !self.now.copper.hungry(net).is_subset(&before.hungry(net)) {
+            if cuts || necks || !self.now.copper.hungry(net).is_subset(&before.hungry(net)) {
                 self.now.copper = before;
                 stays.insert(piece);
             }
@@ -720,6 +722,10 @@ impl Engine {
         let mark = before.next;
         let mut counted = Vec::new();
         let mut nets: BTreeSet<String> = connects.map(str::to_string).into_iter().collect();
+        let joined = gone
+            .iter()
+            .map(|&piece| self.now.copper.joined_beside(piece));
+        let joined: BTreeSet<Piece> = joined.flatten().collect();
         for piece in gone {
             let shapes = self.now.copper.shapes_of(*piece);
             nets.extend(shapes.first().and_then(|shape| shape.net.clone()));
@@ -734,6 +740,7 @@ impl Engine {
             counted.push((self.now.copper.board().shapes[first..].to_vec(), true));
         }
         fits = fits && self.now.copper.neck_since(mark).is_none();
+        fits = fits && self.now.copper.necks_of(&joined).is_empty();
         let mut held = Vec::new();
         for own in nets {
             let groups = self.now.copper.groups(&own);

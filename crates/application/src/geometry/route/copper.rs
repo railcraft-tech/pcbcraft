@@ -11,7 +11,7 @@ use pcbcraft_domain::geometry::{
 };
 
 use super::super::check::{close, near, place, reach, Candidate, Measure, Placed};
-use super::super::draft::{length, Draft, PadId};
+use super::super::draft::{length, Draft, DraftItem, PadId};
 use super::super::pours::{connected, starved, Fill, Fills, Group, Pads};
 use super::cuts::Poured;
 use super::field::{Drill, Field, Kit, Nets, Pen};
@@ -860,19 +860,47 @@ impl Copper {
     /// The first track or via since `mark` that is joined to copper of its net
     /// by a neck. It can only be told when all of a connection is there.
     pub fn neck_since(&self, mark: u32) -> Option<(&Change, Measure)> {
+        let mut new = self.draft.items.iter().filter(|item| item.id >= mark);
+        new.find_map(|item| Some((&item.change, self.neck_of(item)?)))
+    }
+
+    /// The tracks and vias of the draft that touch a piece and have no neck. It
+    /// may be this piece that makes the place wide enough.
+    pub fn joined_beside(&self, piece: Piece) -> BTreeSet<Piece> {
+        let shapes = self.shapes_of(piece);
+        let beside = shapes.iter().flat_map(|shape| {
+            let net = shape.net.as_deref().unwrap_or_default();
+            let touched = self.touched_by(&shape.occupied, Some(&shape.layer), net);
+            self.things(touched, piece)
+        });
+        let mut beside: BTreeSet<Piece> = beside.flatten().collect();
+        let necks = self.necks_of(&beside);
+        beside.retain(|own| matches!(own, Piece::Item(_)) && !necks.contains(own));
+        beside
+    }
+
+    /// Those of some pieces that are joined by a neck. Of the board's own that
+    /// is not asked.
+    pub fn necks_of(&self, pieces: &BTreeSet<Piece>) -> BTreeSet<Piece> {
+        let items = self.draft.items.iter();
+        let items = items.filter(|item| pieces.contains(&Piece::Item(item.id)));
+        let necks = items.filter(|item| self.neck_of(item).is_some());
+        necks.map(|item| Piece::Item(item.id)).collect()
+    }
+
+    fn neck_of(&self, item: &DraftItem) -> Option<Measure> {
         let (board, rules) = (self.board(), &self.draft.rules);
         if !rules.has_least_connection() {
             return None;
         }
-        let new = self.draft.items.iter().filter(|item| item.id >= mark);
-        new.into_iter().find_map(|item| {
-            let (net, piece) = Candidate::of(&item.change)?;
-            let (placed, ..) = place(board, rules, net, &piece).ok()?;
-            let around = near(board, placed.window(), TOUCH);
-            let owners = self.draft.owners(Some(item.id));
-            let mut necks = placed.necks(board, &around, rules, owners).into_iter();
-            Some((&item.change, necks.next()?))
-        })
+        let (net, piece) = Candidate::of(&item.change)?;
+        let (placed, ..) = place(board, rules, net, &piece).ok()?;
+        let around = near(board, placed.window(), TOUCH);
+        let owners = self.draft.owners(Some(item.id));
+        placed
+            .necks(board, &around, rules, owners)
+            .into_iter()
+            .next()
     }
 }
 

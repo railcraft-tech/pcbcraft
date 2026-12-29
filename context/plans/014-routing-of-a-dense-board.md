@@ -123,18 +123,23 @@ When nets stay open after a plan, the answer of `autoroute` has `crowded`: the p
 
 ## Measurements
 
-Copies of the real boards, all tracks taken away. The computer had other work all the time (30 to 40 processes wanted its 16 cores), so times are rough.
+Copies of the real boards, all tracks taken away.
 
 - **B**, the finished decoder with net classes set to the sizes that it really uses (0.1 mm tracks, 0.3/0.2 mm vias), so there is a solution.
-- **D**, the same decoder with another placement and larger sizes.
-- **C**, `longfred-v1b`, 6 layers.
+- **D**, the same decoder with another placement and larger sizes. Nobody knows a solution.
+- **C**, `longfred-v1b`, 6 layers, 160 nets.
 
 Nets open, and in brackets connections missing:
 
 | Board | Time | Before | Now |
 |---|---|---|---|
-| B | 190 to 230 s | 11 (18) | 8 (9), another run 6 (8) |
-| D | 190 s | 30 (41) | 30 (32) |
+| C | 60 s | 30 (36) | 1 (3), done after 34 s |
+| B | 60 s | 17 (25) | 15 (18) |
+| B | 190 to 230 s, a busy computer | 11 (18) | 8 (9), another run 6 (8) |
+| D | 60 s | 36 (50) | 42 (51) |
+| D | 190 s, a busy computer | 30 (41) | 30 (32) |
+
+On D a minute is not enough for the plan to pay off: the better result is chosen by missing connections, and the number of open nets can be higher then.
 
 In the run on B 41 connections were missing after each net had its turn, 16 after the plan, and 9 at the end. On D it was 66, 47, and 32.
 
@@ -158,6 +163,19 @@ The router from the report is about as good: 45 to 55 nets in conflict after 40 
 | Each for itself | 98.5 mm | 6 | 2 |
 | `bundles` | 89.0 mm | 2 | 0 |
 
+## What KiCad's DRC said about the routed boards
+
+Each routed copy went through `d.verify()`. Four things came up that the own checks of the draft had not seen. None of them is from the plan: the old router did the same.
+
+| KiCad | Cause | Decision |
+|---|---|---|
+| `via_dangling` | A via between two tracks of one layer was kept, because both touch it | A via that joins only one layer goes away |
+| `track_dangling` | The last piece of a track was 5 µm long | No crumbs at the end of a track |
+| `clearance` at J14 of C | Pads of the type `connect` were read as SMD, and a custom rule for SMD pads allowed less | `PadForm::Contact`. KiCad's name for it is "Edge connector", and no rule for SMD pads fits. Everything that is about solder or the side of a pad asks `is_flat`, which is true for both |
+| `unconnected_items` at U1.75 of C | A via touched the side of a pad, a track over both made the place wide enough, and later that track was pushed away | Who takes copper away looks at what was joined beside it: `joined_beside` before, `necks_of` after. In `push_away` such a piece goes too, in `settle` and `prune` the change is not made |
+
+After that C has 1 net open with 3 connections missing, and KiCad names the same three. One `track_dangling` stays: a piece of 0.6 mm between two islands of a pour, where KiCad's fill ends a little earlier than ours. `d.verify()` shows it, and nothing is lost.
+
 ## Phases
 
 | Phase | Content | State |
@@ -165,6 +183,6 @@ The router from the report is about as good: 45 to 55 nets in conflict after 40 
 | 1. Plan of all nets | `Finder`, `Site`, `Planner`, laying a plan, straightening | Done |
 | 2. Wishes | `cost`, `bundles`, `pitch`, `crowded`, `snap`, `fix_corners` | Done |
 | 3. Questions about boards and drafts | the second table | In work |
-| 4. Command line, schematic, tests | the third table | Done, to be merged |
+| 4. Command line, schematic, tests | the third table | Done |
 | 5. Placement | D-3 | In work |
 | 6. Docs, skills, architecture, all tests, trials on both boards | | |

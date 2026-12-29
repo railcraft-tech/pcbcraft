@@ -8,7 +8,7 @@
 CARGO ?= cargo
 PREFIX ?= $(HOME)/.local
 
-.PHONY: all build test test-kicad test-spice test-ghdl test-fields install
+.PHONY: all build test test-kicad test-kicad-window test-kicad-window-11 test-spice test-ghdl test-fields install
 
 all: build
 
@@ -23,6 +23,17 @@ test:
 test-kicad:
 	$(CARGO) test -p pcbcraft --bins --test against_kicad --test fixture_board -- --ignored
 	$(CARGO) test -p pcbcraft-kicad --lib installed_kicad -- --ignored
+
+# Changes a board that is open in KiCad, over its API. Each test starts a KiCad
+# of its own on a screen that nobody sees, with its own settings. Needs KiCad and
+# Xvfb, the X server without a screen.
+test-kicad-window:
+	$(CARGO) test -p pcbcraft --test open_board -- --ignored
+
+# The same with a schematic, which only KiCad 11 can do. While KiCad 10 is
+# installed, PCBCRAFT_EESCHEMA names the eeschema of KiCad 11.
+test-kicad-window-11:
+	$(CARGO) test -p pcbcraft --test open_schematic -- --ignored
 
 # Compares simulated circuits with solutions that are known, and runs the
 # examples, the ready scripts, the test type, and netlists for spice_run. Needs

@@ -44,8 +44,8 @@ impl KicadApi {
         api
     }
 
-    #[cfg(test)]
-    pub(crate) fn at(sockets: Vec<PathBuf>) -> Self {
+    /// The KiCads behind these sockets, and no others.
+    pub fn at(sockets: Vec<PathBuf>) -> Self {
         Self {
             sockets,
             token: String::new(),

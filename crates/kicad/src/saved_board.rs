@@ -200,8 +200,12 @@ fn settle_angles(item: &mut SExpr) {
 }
 
 /// Every rectangle from its least corner to its greatest. KiCad 11 can name
-/// the corners the other way round when it takes a footprint from its API.
+/// the corners the other way round when it takes a footprint from its API. And
+/// in a footprint that is slanted, KiCad makes a polygon of it.
 fn order_corners(item: &mut SExpr) {
+    if let Some(rectangle) = rectangle_of(item) {
+        *item = rectangle;
+    }
     let rectangle = matches!(head(item), Some("fp_rect" | "gr_rect"));
     let SExpr::List(parts) = item else {
         return;
@@ -228,6 +232,38 @@ fn order_corners(item: &mut SExpr) {
             }
         }
     }
+}
+
+/// `(fp_poly (pts ...) ...)` as `(fp_rect (start ...) (end ...) ...)`, when it
+/// goes around a rectangle that is straight in its footprint.
+fn rectangle_of(polygon: &SExpr) -> Option<SExpr> {
+    if head(polygon) != Some("fp_poly") {
+        return None;
+    }
+    let outline = child(polygon, "pts")?;
+    let corners = without_repeats(outline, children(outline));
+    let corners: Vec<Vec<f64>> = corners.into_iter().skip(1).map(numbers).collect();
+    let [a, b, c, d] = &corners[..] else {
+        return None;
+    };
+    let is_corner = |own: &&Vec<f64>| own.len() == 2;
+    let around = |[a, b, c, d]: [&Vec<f64>; 4]| {
+        near(a[1], b[1]) && near(b[0], c[0]) && near(c[1], d[1]) && near(d[0], a[0])
+    };
+    let is_straight =
+        [a, b, c, d].iter().all(is_corner) && (around([a, b, c, d]) || around([b, c, d, a]));
+    if !is_straight {
+        return None;
+    }
+    let word = |text: &str| SExpr::Atom(text.into());
+    let place = |name: &str, corner: &[f64]| {
+        let numbers = corner.iter().map(|own| word(&own.to_string()));
+        SExpr::List([word(name)].into_iter().chain(numbers).collect())
+    };
+    let mut parts = vec![word("fp_rect"), place("start", a), place("end", c)];
+    let rest = children(polygon).iter().skip(1);
+    parts.extend(rest.filter(|part| head(part) != Some("pts")).cloned());
+    Some(SExpr::List(parts))
 }
 
 /// The items only one of two boards has, or has more often, each kind of name
@@ -481,7 +517,6 @@ fn distorted(before: &SExpr, after: &SExpr, motion: &Motion) -> Vec<String> {
     };
     let fits = |one: &SExpr, other: &SExpr| match (head(one), head(other)) {
         _ if !motion.flip => shift.fits(one, other),
-        (Some("fp_rect"), Some("fp_poly")) => true,
         (one, other) => one == other,
     };
     let mut now = named(after);
@@ -514,13 +549,9 @@ struct Shift {
 impl Shift {
     /// Whether an item in the footprint went along and is otherwise the same.
     fn fits(&self, before: &SExpr, after: &SExpr) -> bool {
-        let (before, turn) = match (head(before), head(after)) {
-            // KiCad has no slanted rectangle and makes a polygon of it.
-            (Some("fp_rect"), Some("fp_poly")) => {
-                return (0..8).any(|way| self.fits(&polygon_of(before, way), after));
-            }
+        let (before, turn) = match head(before) {
             // It has no angle.
-            (Some("point"), _) => (self.moved(before), 0.0),
+            Some("point") => (self.moved(before), 0.0),
             _ => (before.clone(), self.turn),
         };
         let place = |item| child(item, "at").map(numbers).unwrap_or_default();
@@ -561,29 +592,6 @@ impl Shift {
 fn corners(item: &SExpr) -> usize {
     let own = usize::from(head(item) == Some("xy"));
     own + children(item).iter().map(corners).sum::<usize>()
-}
-
-/// `(fp_rect (start 0 0) (end 2 1) ...)` as a polygon with the same corners, in
-/// one of the 8 ways to list them.
-fn polygon_of(rectangle: &SExpr, way: usize) -> SExpr {
-    let word = |text: &str| SExpr::Atom(text.into());
-    let corner = |name| {
-        let corner = child(rectangle, name).map(numbers).unwrap_or_default();
-        <[f64; 2]>::try_from(corner).unwrap_or_default()
-    };
-    let ([ax, ay], [bx, by]) = (corner("start"), corner("end"));
-    let mut corners = [[ax, ay], [bx, ay], [bx, by], [ax, by]]
-        .map(|[x, y]| SExpr::List(vec![word("xy"), word(&x.to_string()), word(&y.to_string())]));
-    corners.rotate_left(way % 4);
-    if way >= 4 {
-        corners.reverse();
-    }
-    let outline = [word("pts")].into_iter().chain(corners).collect();
-    let mut parts = vec![word("fp_poly"), SExpr::List(outline)];
-    let rest = children(rectangle).iter().skip(1);
-    let rest = rest.filter(|part| !matches!(head(part), Some("start" | "end")));
-    parts.extend(rest.cloned());
-    SExpr::List(parts)
 }
 
 /// The effects of a text aligned to the other side.
@@ -777,6 +785,15 @@ mod tests {
             KiCad::from_env().differences(PART, &other).unwrap()
         };
         assert_eq!(differences(turned), [""; 0]);
+        // As a part that is slanted has it.
+        let polygon = |corners: &str| {
+            let rest = r#"(fill no) (layer "F.CrtYd") (uuid "c"))"#;
+            differences(&format!("(fp_poly (pts {corners}) {rest}"))
+        };
+        let around = "(xy 1 -0.5) (xy 1 0.5) (xy -1 0.5) (xy -1 -0.5)";
+        assert_eq!(polygon(around), [""; 0]);
+        let crossed = "(xy 1 -0.5) (xy -1 0.5) (xy 1 0.5) (xy -1 -0.5)";
+        assert_eq!(polygon(crossed), ["footprint R1 (without fp_rect)"]);
         assert_eq!(
             differences(&turned.replace("0.5", "0.6")),
             ["footprint R1 (fp_rect: end 1 0.5 → 1 0.6)"]

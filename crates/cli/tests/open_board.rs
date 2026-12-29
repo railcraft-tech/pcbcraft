@@ -1,20 +1,29 @@
-//! pcbcraft against a KiCad that runs. That takes a display and somebody who
-//! opens a board, so it is no part of `make test-kicad`:
+//! pcbcraft against a KiCad that runs. Each test starts one of its own, on a
+//! screen that nobody sees, see `own_kicad`: `make test-kicad-window`.
+//!
+//! `PCBCRAFT_TEST_BOARD` names another board than the one of the fixtures. Its
+//! folder is copied. With `PCBCRAFT_OPEN_BOARD` the tests use a KiCad that has
+//! this board open already, one test after another:
 //!
 //! ```sh
 //! PCBCRAFT_OPEN_BOARD=/tmp/copy.kicad_pcb \
 //!     cargo test -p pcbcraft --test open_board -- --ignored --nocapture
 //! ```
 //!
-//! Every part of that board moves in KiCad and comes back, and so do its
-//! tracks. Nothing is saved, but let it be a copy.
+//! Every part of the board moves in KiCad and comes back, and so do its tracks.
+//! The test of `apply` saves the board, so it always takes the one of the
+//! fixtures, and is left out with `PCBCRAFT_OPEN_BOARD`. Let that be a copy all
+//! the same.
 //!
 //! KiCad 11.0.0-rc1 fails here when the board has a text that is turned
 //! against its part, because it forgets that angle. KiCad has repaired it since.
 
+mod own_kicad;
+
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use pcbcraft_application::geometry::{Draft, MoveTo};
@@ -23,19 +32,52 @@ use pcbcraft_domain::geometry::{outline_window, BoardGeometry, ClearanceRules, P
 use pcbcraft_kicad::geometry::parse_board;
 use pcbcraft_kicad::KiCad;
 use pcbcraft_kicad_api::KicadApi;
+use serde_json::Value;
+
+use own_kicad::{Editor, OwnKicad};
 
 const NOTHING: [String; 0] = [];
 
-/// There is one KiCad, and the tests run at the same time.
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/crosscheck/board.kicad_pcb"
+);
+
+/// For a KiCad that somebody has started: there is one, and the tests run at
+/// the same time.
 static KICAD: Mutex<()> = Mutex::new(());
 
-fn board_file() -> PathBuf {
-    let board = std::env::var("PCBCRAFT_OPEN_BOARD").expect("PCBCRAFT_OPEN_BOARD names a copy");
-    PathBuf::from(board).canonicalize().unwrap()
+/// The KiCad of one test.
+struct Window {
+    file: PathBuf,
+    api: KicadApi,
+    _own: Option<OwnKicad>,
+    _alone: Option<MutexGuard<'static, ()>>,
 }
 
-fn opened() -> Box<dyn OpenBoard> {
-    KicadApi::from_env().open(&board_file()).unwrap()
+impl Window {
+    fn new() -> Self {
+        if let Some(open) = std::env::var_os("PCBCRAFT_OPEN_BOARD") {
+            return Self {
+                file: PathBuf::from(open).canonicalize().unwrap(),
+                api: KicadApi::from_env(),
+                _own: None,
+                _alone: Some(KICAD.lock().unwrap_or_else(PoisonError::into_inner)),
+            };
+        }
+        let file = std::env::var_os("PCBCRAFT_TEST_BOARD").unwrap_or(FIXTURE.into());
+        let own = OwnKicad::open(Editor::Board, Path::new(&file));
+        Self {
+            file: own.file.clone(),
+            api: own.api(),
+            _own: Some(own),
+            _alone: None,
+        }
+    }
+
+    fn board(&self) -> Box<dyn OpenBoard> {
+        self.api.open(&self.file).unwrap()
+    }
 }
 
 /// Every part with a name of its own, by the same way and angle, as KiCad is
@@ -139,11 +181,11 @@ fn same_window(one: &Shape, other: &Shape) -> bool {
 }
 
 #[test]
-#[ignore = "needs KiCad with the board of PCBCRAFT_OPEN_BOARD open"]
+#[ignore = "needs KiCad and Xvfb: make test-kicad-window"]
 fn every_part_goes_where_a_draft_puts_it_and_comes_back() {
-    let _alone = KICAD.lock().unwrap_or_else(PoisonError::into_inner);
+    let window = Window::new();
     let files = KiCad::from_env();
-    let mut open = opened();
+    let mut open = window.board();
     let before = open.text().unwrap();
     let base = Arc::new(parse_board(&before).unwrap());
     let ways = [
@@ -213,11 +255,11 @@ fn every_part_goes_where_a_draft_puts_it_and_comes_back() {
 /// The DRC of `verify` runs on a copy in which pcbcraft has turned the parts
 /// over. KiCad has to do the same with them.
 #[test]
-#[ignore = "needs KiCad with the board of PCBCRAFT_OPEN_BOARD open"]
+#[ignore = "needs KiCad and Xvfb: make test-kicad-window"]
 fn the_copy_that_is_verified_has_the_parts_as_kicad_moves_them() {
-    let _alone = KICAD.lock().unwrap_or_else(PoisonError::into_inner);
+    let window = Window::new();
     let files = KiCad::from_env();
-    let mut open = opened();
+    let mut open = window.board();
     let base = Arc::new(parse_board(&open.text().unwrap()).unwrap());
     let ways = [
         (0.0, true),
@@ -232,7 +274,7 @@ fn the_copy_that_is_verified_has_the_parts_as_kicad_moves_them() {
         // What only KiCad can turn over spoils the copy, and is named.
         let copy = loop {
             let draft = drafted(&base, &moves);
-            match files.drc_with(&board_file(), &draft.items()) {
+            match files.drc_with(&window.file, &draft.items()) {
                 Ok(found) => break found.loaded.unwrap(),
                 Err(err) => {
                     let told = format!("{err:#}");
@@ -270,11 +312,11 @@ fn the_copy_that_is_verified_has_the_parts_as_kicad_moves_them() {
 }
 
 #[test]
-#[ignore = "needs KiCad with the board of PCBCRAFT_OPEN_BOARD open"]
+#[ignore = "needs KiCad and Xvfb: make test-kicad-window"]
 fn every_track_that_a_draft_can_remove_comes_back() {
-    let _alone = KICAD.lock().unwrap_or_else(PoisonError::into_inner);
+    let window = Window::new();
     let files = KiCad::from_env();
-    let mut open = opened();
+    let mut open = window.board();
     let before = open.text().unwrap();
     let copper = parse_board(&before).unwrap().copper;
     let ids: Vec<String> = copper
@@ -302,4 +344,65 @@ fn every_track_that_a_draft_can_remove_comes_back() {
     open.undo().unwrap();
     let left = files.differences(&before, &open.text().unwrap()).unwrap();
     assert_eq!(left, NOTHING, "after KiCad's own undo");
+}
+
+/// What `apply` of a draft says, with this KiCad and no other.
+fn applied(own: &OwnKicad, draft: &str) -> Value {
+    let script = format!("let d = board().draft(); {draft}; d.apply()");
+    let run = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
+        .args(["script", "run", "-e", &script])
+        .current_dir(own.file.parent().unwrap())
+        .env("KICAD_API_SOCKET", &own.socket)
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{told}");
+    serde_json::from_slice(&run.stdout).unwrap()
+}
+
+#[test]
+#[ignore = "needs KiCad and Xvfb: make test-kicad-window"]
+fn apply_saves_a_good_draft_and_takes_back_a_bad_one() {
+    if std::env::var_os("PCBCRAFT_OPEN_BOARD").is_some() {
+        println!("left out: it saves the board");
+        return;
+    }
+    let own = OwnKicad::open(Editor::Board, Path::new(FIXTURE));
+    // Only KiCad's DRC sees that a net is too long.
+    std::fs::write(
+        own.file.with_extension("kicad_dru"),
+        r#"(version 1) (rule "long" (constraint length (max 10mm)) (condition "A.NetName == '/left/OUT'"))"#,
+    )
+    .unwrap();
+    let files = KiCad::from_env();
+    let saved = || std::fs::read_to_string(&own.file).unwrap();
+    let shown = || own.api().open(&own.file).unwrap().text().unwrap();
+    let before = saved();
+    let bad = r#"d.track(#{
+        net: "/left/OUT", layer: "F.Cu",
+        points: [[109.0, 101.0], [109.0, 104.5], [113.0, 104.5]]
+    })"#;
+    let answer = applied(&own, bad);
+    assert_eq!(answer["ok"], false, "{answer:#}");
+    let found = answer["drc"]["appeared"].as_array().unwrap().iter();
+    let mut rules = found.map(|own| own["rule"].as_str().unwrap());
+    assert!(rules.any(|rule| rule == "length_out_of_range"));
+    assert_eq!(answer["takenBack"], true, "{answer:#}");
+    assert_eq!(saved(), before);
+    assert_eq!(files.differences(&before, &shown()).unwrap(), NOTHING);
+
+    let good = r#"d.track(#{
+        net: "/right/OUT", layer: "B.Cu",
+        points: [[121.175, 98.0], [121.175, 96.0], [129.175, 96.0], [129.175, 98.0]]
+    })"#;
+    let answer = applied(&own, good);
+    assert_eq!(answer["ok"], true, "{answer:#}");
+    assert_eq!(answer["saved"], true, "{answer:#}");
+    let after = saved();
+    assert_eq!(files.differences(&after, &shown()).unwrap(), NOTHING);
+    let ids = answer["items"][0]["ids"].as_array().unwrap();
+    assert!(!ids.is_empty());
+    for id in ids {
+        assert!(after.contains(id.as_str().unwrap()), "{id} is not saved");
+    }
 }

@@ -345,7 +345,7 @@ These tests need a real KiCad. Run one at a time with a memory limit (`systemd-r
 - **Schematic files:** untouched parts stay byte for byte, unknown content survives, a lock stops the save, sheets changed in the meantime stop it too, and a crash between two renames is repaired.
 - **The guide and the skills:** their examples are run, those with `// needs: kicad-cli` in `make test-kicad`.
 - **`make test-kicad`** compares with the installed `kicad-cli`. It passes with 10.0.8 and with 11.0.0-rc1, when `KICAD_CLI` names it.
-- **By hand, because it needs a window:** `crates/cli/tests/open_board.rs` and `open_schematic.rs`. Their first lines say how. Run both with KiCad 11.0 when it is released, on a board as it is.
+- **`make test-kicad-window`** starts KiCad on an X server without a screen and runs `crates/cli/tests/open_board.rs`. `make test-kicad-window-11` runs `open_schematic.rs`, with `PCBCRAFT_EESCHEMA` for the editor of KiCad 11. Both passed with 11.0.0-rc1, the first also with 10.0.9. Until 2026-12-29 somebody had to open KiCad for them. Run both with KiCad 11.0 when it is released, on a board as it is.
 
 ## Known limits
 

@@ -1,4 +1,5 @@
-//! What a footprint on the board has in another way than the one of the library.
+//! What a footprint has in another way than the one it was made from: one on
+//! the board and that of the library, or a copy and its original.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,12 +15,11 @@ const SAME_CORNER: f64 = 0.005;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Differences {
-    /// How all pads of the library lie on the board when each is at a wrong
-    /// place, such as "mirrored".
+    /// How all pads lie when each is at a wrong place, such as "mirrored".
     pub whole: Option<String>,
     /// Pads that a part would not fit on, one text each.
     pub pads: Vec<String>,
-    /// The first of these pads, in the footprint on the board.
+    /// The first of these pads, in the footprint that is looked at.
     pub first_pad: Option<(String, Point)>,
     /// What changes only the look, or the solder: one text each.
     pub looks: Vec<String>,
@@ -31,10 +31,34 @@ impl Differences {
     }
 }
 
+/// Where the two footprints are, as the texts say it.
+struct Places {
+    own: &'static str,
+    wanted: &'static str,
+}
+
 /// `board` and `library` are the same footprint, as each of the two has it.
 pub fn differences(board: &Footprint, library: &Footprint) -> Differences {
+    let places = Places {
+        own: "on the board",
+        wanted: "in the library",
+    };
+    compare(board, library, &places)
+}
+
+/// What was changed in a copy of a footprint.
+pub fn changes(copy: &Footprint, original: &Footprint) -> Differences {
+    let places = Places {
+        own: "in the copy",
+        wanted: "in the original",
+    };
+    compare(copy, original, &places)
+}
+
+/// What `one` has in another way than `other`.
+fn compare(one: &Footprint, other: &Footprint, places: &Places) -> Differences {
     let mut found = Differences::default();
-    let pairs = paired(&board.pads, &library.pads, &|at| at);
+    let pairs = paired(&one.pads, &other.pads, &|at| at);
     for (own, wanted) in &pairs {
         match (own, wanted) {
             (Some(own), Some(wanted)) => {
@@ -42,24 +66,24 @@ pub fn differences(board: &Footprint, library: &Footprint) -> Differences {
                 if !fit.is_empty() {
                     found.add_pad(own, format!("{} {}", name(own), fit.join(", ")));
                 }
-                let look = look_of(board, own, wanted);
+                let look = look_of(one, own, wanted, places);
                 if !look.is_empty() {
                     let text = format!("{} {}", name(own), look.join(", "));
                     found.looks.push(text);
                 }
             }
             (Some(own), None) => {
-                found.add_pad(own, format!("{} is not in the library", name(own)));
+                found.add_pad(own, format!("{} is not {}", name(own), places.wanted));
             }
             (None, Some(wanted)) => {
-                let text = format!("{} is missing on the board", name(wanted));
+                let text = format!("{} is missing {}", name(wanted), places.own);
                 found.add_pad(wanted, text);
             }
             (None, None) => {}
         }
     }
-    found.whole = moved_as_a_whole(&board.pads, &library.pads);
-    found.looks.extend(drawings(board, library));
+    found.whole = moved_as_a_whole(&one.pads, &other.pads);
+    found.looks.extend(drawings(one, other, places));
     found
 }
 
@@ -234,7 +258,7 @@ fn lying(own: &Pad, wanted: &Pad) -> Lying {
 }
 
 /// The rounding of the corners, the mask, and the paste.
-fn look_of(board: &Footprint, own: &Pad, wanted: &Pad) -> Vec<String> {
+fn look_of(board: &Footprint, own: &Pad, wanted: &Pad, places: &Places) -> Vec<String> {
     let mut texts = Vec::new();
     // A rounded rectangle with sharp corners is a rectangle.
     let shape = |pad: &Pad| match pad.shape.as_str() {
@@ -250,8 +274,8 @@ fn look_of(board: &Footprint, own: &Pad, wanted: &Pad) -> Vec<String> {
     for layer in ["F.Mask", "B.Mask", "F.Paste", "B.Paste"] {
         let on_board = board.place.layer(layer);
         match (own.is_on(layer), wanted.is_on(layer)) {
-            (true, false) => texts.push(format!("has {on_board}, unlike in the library")),
-            (false, true) => texts.push(format!("has no {on_board}, unlike in the library")),
+            (true, false) => texts.push(format!("has {on_board}, unlike {}", places.wanted)),
+            (false, true) => texts.push(format!("has no {on_board}, unlike {}", places.wanted)),
             _ => {}
         }
     }
@@ -259,7 +283,7 @@ fn look_of(board: &Footprint, own: &Pad, wanted: &Pad) -> Vec<String> {
 }
 
 /// One text for each layer with other drawings.
-fn drawings(board: &Footprint, library: &Footprint) -> Vec<String> {
+fn drawings(board: &Footprint, library: &Footprint, places: &Places) -> Vec<String> {
     let mut layers: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for (drawing, is_on_board) in unmatched(&board.drawings, &library.drawings) {
         let count = layers.entry(&drawing.layer).or_default();
@@ -271,9 +295,11 @@ fn drawings(board: &Footprint, library: &Footprint) -> Vec<String> {
     }
     let texts = layers.into_iter().map(|(layer, (own, wanted))| {
         let layer = board.place.layer(layer);
-        let counts = [(own, "only on the board"), (wanted, "only in the library")];
+        let counts = [(own, places.own), (wanted, places.wanted)];
         let counts = counts.iter().filter(|(count, _)| *count > 0);
-        let counts: Vec<String> = counts.map(|(n, text)| format!("{n} {text}")).collect();
+        let counts: Vec<String> = counts
+            .map(|(n, place)| format!("{n} only {place}"))
+            .collect();
         format!("{layer} has other drawings: {}", counts.join(", "))
     });
     texts.collect()
@@ -503,6 +529,30 @@ mod tests {
                 "pad 2 has other corners",
                 "pad 3 is oval instead of roundrect",
                 "B.SilkS has other drawings: 2 only on the board, 1 only in the library",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_copy_is_told_apart_from_its_original() {
+        let original = joystick();
+        let mut copy = joystick();
+        copy.pads[0].number = "MP".into();
+        copy.pads[1].layers.pop();
+        copy.drawings.pop();
+        let found = changes(&copy, &original);
+        assert_eq!(
+            found.pads,
+            [
+                "pad 1 is missing in the copy",
+                "pad MP is not in the original"
+            ]
+        );
+        assert_eq!(
+            found.looks,
+            [
+                "pad 2 has no F.Paste, unlike in the original",
+                "F.Fab has other drawings: 1 only in the original",
             ]
         );
     }

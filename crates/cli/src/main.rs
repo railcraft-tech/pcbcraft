@@ -7,9 +7,9 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::commands::args::{
     type_list_help, AltArgs, BoardProfile, BoardSetupArgs, CplArgs, DatasheetArgs, DownloadArgs,
-    DrawingArgs, FileArgs, InitTypeArgs, InstallSkillsArgs, NetClassAddArgs, NetClassListArgs,
-    NetClassRemoveArgs, NetDumpArgs, RunArgs, ScriptApiArgs, ScriptListArgs, ScriptRunArgs,
-    SearchArgs, ShowArgs, SingleRunArgs, SyncArgs, TestsDir, TwoDArgs,
+    DrawingArgs, FileArgs, FootprintCompareArgs, InitTypeArgs, InstallSkillsArgs, NetClassAddArgs,
+    NetClassListArgs, NetClassRemoveArgs, NetDumpArgs, RunArgs, ScriptApiArgs, ScriptListArgs,
+    ScriptRunArgs, SearchArgs, ShowArgs, SingleRunArgs, SyncArgs, TestsDir, TwoDArgs,
 };
 use crate::commands::output::{Frontend, Outcome};
 
@@ -62,6 +62,11 @@ enum Command {
     Components {
         #[command(subcommand)]
         kind: ComponentsKind,
+    },
+    /// Footprints of the libraries.
+    Footprint {
+        #[command(subcommand)]
+        kind: FootprintKind,
     },
     /// Net graph.
     Net(NetArgs),
@@ -276,6 +281,12 @@ enum ComponentsKind {
 }
 
 #[derive(Subcommand)]
+enum FootprintKind {
+    /// What was changed in a copy of a footprint: its pads and its drawings.
+    Compare(FootprintCompareArgs),
+}
+
+#[derive(Subcommand)]
 enum TestsKind {
     /// Run the JSON tests.
     Run(RunArgs),
@@ -400,6 +411,9 @@ fn run() -> Result<()> {
         Command::Components { kind } => match kind {
             ComponentsKind::Sync(args) => emit(commands::components::sync(&cwd, &args)),
             ComponentsKind::Show(args) => emit(commands::components::show(&cwd, &args)),
+        },
+        Command::Footprint { kind } => match kind {
+            FootprintKind::Compare(args) => emit(commands::footprint::compare(&cwd, &args)),
         },
         Command::Net(args) => match args.kind {
             NetKind::Dump => emit(commands::net::dump(&cwd, &args.dump)),

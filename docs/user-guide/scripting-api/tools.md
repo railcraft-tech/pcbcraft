@@ -146,6 +146,10 @@ Returns text: the database path and counts. It writes `.pcbcraft/components.sqli
 
 Returns data: one catalog card, or an array of cards. See [parts.md](../parts.md).
 
+## footprint_compare
+
+Returns data: `same`, `copy`, `original`, `pads` (what decides whether the part fits, one text for each pad), `looks` (corners, solder mask, paste, and drawings), and `whole` when all pads were mirrored or turned. See [parts.md](../parts.md#compare-a-footprint-with-its-original).
+
 ## net_dump
 
 Returns data: each net named `name` with `trackWidthsMm`, `routed` (`totalMm`, `layersMm`, `vias`), `pins` (`#{ ref, pin, name }`), and `connections` (`#{ from, to }` pins), because scripts default to `format: "json"`. See [nets.md](../nets.md).

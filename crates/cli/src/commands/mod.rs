@@ -21,6 +21,7 @@ pub mod board;
 pub mod components;
 pub mod elmer;
 pub mod export;
+pub mod footprint;
 pub mod geometry;
 pub mod ghdl;
 pub mod kicad;
@@ -521,6 +522,19 @@ fn registry() -> Vec<Tool> {
                 &["part"],
             ),
             run: |cwd, args: args::ShowArgs| components::show(cwd, &args),
+        },
+        tool! {
+            name: "footprint_compare",
+            description: "Compare a footprint with the one it was made from, both from the libraries of the project and of KiCad: pads that were added, are gone, are elsewhere, or have another size or hole, and other drawings.",
+            input_schema: schema(
+                json!({
+                    "copy": {"type": "string", "description": "The footprint that was changed, as Library:Name."},
+                    "original": {"type": "string", "description": "The one it was made from, as Library:Name."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."}
+                }),
+                &["copy", "original"],
+            ),
+            run: |cwd, args: args::FootprintCompareArgs| footprint::compare(cwd, &args),
         },
         tool! {
             name: "net_dump",

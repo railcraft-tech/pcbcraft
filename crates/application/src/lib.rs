@@ -9,6 +9,7 @@ pub mod circuit;
 pub mod config;
 pub mod export;
 pub mod field;
+pub mod footprint;
 pub mod geometry;
 pub mod live;
 pub mod logic;

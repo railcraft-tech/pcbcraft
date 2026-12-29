@@ -456,6 +456,19 @@ pub struct ShowArgs {
 
 #[derive(Debug, Args, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct FootprintCompareArgs {
+    /// The footprint that was changed, as Library:Name.
+    pub copy: String,
+    /// The one it was made from, as Library:Name.
+    pub original: String,
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file. Its libraries count, and those of KiCad.
+    #[arg(long)]
+    #[serde(default)]
+    pub input: Option<PathBuf>,
+}
+
+#[derive(Debug, Args, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DatasheetArgs {
     /// `lcsc` reads the LCSC product page.
     #[arg(long)]

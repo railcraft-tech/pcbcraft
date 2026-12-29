@@ -73,6 +73,18 @@ EasyEDA refuses an address that asks for many parts in a short time, and the rep
 
 `pcbcraft mcp` exposes this command as `parts_download_model`. `lcsc` is the list of numbers. `library` and `project` are optional paths relative to `cwd`.
 
+## Compare a footprint with its original
+
+A footprint that was copied into the library of the project and changed there can have a mistake that no check sees, because board, library, and schematic agree with each other. `pcbcraft footprint compare` says what was changed, first the copy and then the footprint that it was made from:
+
+```text
+pcbcraft footprint compare own:EC11E_H20mm_Hole Rotary_Encoder:RotaryEncoder_Alps_EC11E-Switch_Vertical_H20mm
+```
+
+`pads` names each pad that is new, gone, or at another place, and those with another size, shape, or hole: `pad MP is at 1.85,11.15 instead of 7.50,-3.10`. `looks` has what does not decide whether the part fits: the corners of a pad, solder mask, paste, and drawings. The places are those of the footprint editor. `whole` says `mirrored` or `turned by 90°` when that explains all pads. With `same: true` there is no difference.
+
+Both names are `Library:Name`, from the libraries that KiCad knows for the project. The exit code is 0 for different footprints too, because a copy is changed on purpose. The MCP tool is `footprint_compare`. The test [`FootprintSync`](tests/FootprintSync.md) compares the board with its libraries in the same way.
+
 ## Download a datasheet
 
 `pcbcraft parts download-datasheet --supplier lcsc C55266 --output-dir=datasheets/C55266` reads the LCSC product page and writes into that directory. It does not add a part-number subdirectory. `--supplier` accepts `lcsc`. The part number is `C` plus digits; letter case does not matter.

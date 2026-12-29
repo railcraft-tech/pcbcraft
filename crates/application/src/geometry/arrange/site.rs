@@ -12,7 +12,7 @@ use pcbcraft_domain::geometry::{
     Window,
 };
 
-use super::super::check::{reach, Placed};
+use super::super::check::{caught, reach, Placed};
 use super::super::draft::{yard_clash, yard_overlap, Draft, PadId};
 
 /// Courtyards that are not boxes stay this much apart, which is no overlap by
@@ -33,8 +33,8 @@ pub(super) struct Part {
     ways: Vec<(f64, bool)>,
     /// Which of them it may have. It can lie in another one now.
     pub allowed: Range<usize>,
-    /// Its courtyards, copper, and holes for each of these, as if it was at
-    /// zero.
+    /// Its courtyards, rule areas, copper, and holes for each of these, as if
+    /// it was at zero.
     shapes: Vec<Vec<Shape>>,
     /// The same shapes on the board.
     own: Vec<usize>,
@@ -131,7 +131,7 @@ fn is_pad(shape: &Shape, pad: &PadId) -> bool {
 
 /// Whether the check of a move looks at a shape.
 fn counts(shape: &Shape) -> bool {
-    shape.source == Source::Courtyard || Placed::of_part(shape).is_some()
+    matches!(shape.source, Source::Courtyard | Source::Keepout) || Placed::of_shape(shape).is_some()
 }
 
 /// What stays, with the parts that may move.
@@ -145,10 +145,10 @@ pub(super) struct Site<'a> {
     reach: f64,
 }
 
-/// A courtyard, some copper, or a hole of a part that is at zero.
+/// A courtyard, a rule area, some copper, or a hole of a part that is at zero.
 struct Thing<'a> {
     shape: &'a Shape,
-    /// `None` for a courtyard.
+    /// `None` for a courtyard and a rule area.
     placed: Option<Placed<'a>>,
     around: Around,
 }
@@ -202,14 +202,14 @@ impl<'a> Site<'a> {
         }
         let thing = |shape: &'a Shape| Thing {
             shape,
-            placed: Placed::of_part(shape),
+            placed: Placed::of_shape(shape),
             around: site.around(shape),
         };
         let things = |shapes: &'a Vec<Shape>| {
             let shapes = shapes.iter();
-            let shapes = shapes.filter(|own| own.source == Source::Courtyard || !by_yard);
+            let shapes = shapes.filter(|own| Placed::of_shape(own).is_none() || !by_yard);
             let mut things: Vec<Thing> = shapes.map(thing).collect();
-            // Courtyards are the quickest to say no.
+            // Courtyards and rule areas are the quickest to say no.
             things.sort_by_key(|thing| thing.placed.is_some());
             things
         };
@@ -231,9 +231,9 @@ impl<'a> Site<'a> {
             window: outline_window(&shape.occupied),
             is_box: is_yard && is_square(&shape.occupied) && cover(&shape.occupied).is_empty(),
             layers: self.layers(shape),
-            most: match is_yard {
-                true => 0.0,
-                false => shape.clearance_mm.max(hole).max(rules.custom_reach()),
+            most: match shape.source {
+                Source::Courtyard | Source::Keepout => 0.0,
+                _ => shape.clearance_mm.max(hole).max(rules.custom_reach()),
             },
         }
     }
@@ -248,7 +248,7 @@ impl<'a> Site<'a> {
             | Source::Graphic
             | Source::Hole
             | Source::Keepout => {
-                if shape.source != Source::Graphic || Placed::of_part(shape).is_some() {
+                if shape.source != Source::Graphic || Placed::of_shape(shape).is_some() {
                     let around = self.around(shape);
                     self.still
                         .keep((index, around), around.window.grown(self.reach));
@@ -355,9 +355,15 @@ impl<'a> Site<'a> {
         let is_kept_out = shapes
             .iter()
             .any(|own| self.rules.is_kept_out_of_yards(own));
-        match shapes.map(|own| own.source == Source::Courtyard) {
-            [false, true] | [true, false] if !is_kept_out => Gap::NONE,
-            [true, _] | [_, true] => {
+        match shapes.map(|own| own.source) {
+            [Source::Keepout, _] => self.gap_to_area(other, one),
+            [_, Source::Keepout] => self.gap_to_area(one, other),
+            [Source::Courtyard, other] | [other, Source::Courtyard]
+                if other != Source::Courtyard && !is_kept_out =>
+            {
+                Gap::NONE
+            }
+            [Source::Courtyard, _] | [_, Source::Courtyard] => {
                 // The depth of an overlap is measured along the edges.
                 let along = one.is_square || other.is_square;
                 let overlap = yard_overlap(shapes[0], shapes[1]) - 3.0 * ROUNDING;
@@ -366,14 +372,26 @@ impl<'a> Site<'a> {
                     boxes: APART,
                 }
             }
-            [false, false] => {
-                let placed = Placed::of_part(shapes[0]).expect("it has copper or a hole");
+            _ => {
+                let placed = Placed::of_shape(shapes[0]).expect("it has copper or a hole");
                 let gap = placed.wanted(self.board, self.rules, other.shape);
                 gap.map_or(Gap::NONE, |gap| Gap {
                     windows: gap,
                     boxes: gap,
                 })
             }
+        }
+    }
+
+    /// How far the copper or the hole of a part stays from a rule area.
+    fn gap_to_area(&self, one: Kind, area: Kind) -> Gap {
+        let [one, area] = [one, area].map(|kind| &self.board.shapes[kind.shape]);
+        match Placed::of_shape(one).is_some_and(|one| one.forbidden_in(area)) {
+            true => Gap {
+                windows: APART,
+                boxes: APART,
+            },
+            false => Gap::NONE,
         }
     }
 }
@@ -408,8 +426,9 @@ impl Kinds {
     fn of(&mut self, (index, shape): (usize, &Shape), each: bool) -> usize {
         let is_yard = shape.source == Source::Courtyard;
         let is_square = is_yard && is_square(&shape.occupied);
-        let key = match (is_yard, each) {
-            (true, _) => format!("{:?} {is_square}", shape.width),
+        let is_area = shape.source == Source::Keepout;
+        let key = match (is_yard || is_area, each) {
+            (true, _) => format!("{:?} {:?} {is_square}", shape.clearance_class, shape.width),
             // A custom rule can be about any pad.
             (false, true) => index.to_string(),
             (false, false) => format!(
@@ -448,12 +467,14 @@ impl Site<'_> {
             gap.clamp(LEAST, MOST)
         };
         let there = OnceCell::new();
-        let clashes = |other: &Shape| {
-            let there = there.get_or_init(|| shifted(&thing.shape.occupied, at));
-            yard_clash(self.rules, thing.shape, there, other).is_some()
-        };
+        let there = || there.get_or_init(|| shifted(thing.shape, at));
+        let clashes =
+            |other: &Shape| yard_clash(self.rules, thing.shape, &there().occupied, other).is_some();
         let Some(placed) = &thing.placed else {
             let broken = near.into_iter().filter(|(index, still)| {
+                if thing.shape.source == Source::Keepout {
+                    return caught(self.board, there(), &[*index]).next().is_some();
+                }
                 let other = &self.board.shapes[*index];
                 if around.is_box && still.is_box {
                     let overlap = -apart(around.window, still.window);
@@ -483,8 +504,12 @@ impl Site<'_> {
     }
 }
 
-fn shifted(outline: &Outline, by: Point) -> Outline {
-    map_outline(outline, |point| Point::new(point.x + by.x, point.y + by.y))
+fn shifted(shape: &Shape, by: Point) -> Shape {
+    let shift = |point: Point| Point::new(point.x + by.x, point.y + by.y);
+    Shape {
+        occupied: map_outline(&shape.occupied, shift),
+        ..shape.clone()
+    }
 }
 
 /// In millimetres.

@@ -348,7 +348,10 @@ pub fn symbol_view<'a>(
         .iter()
         .filter(|shape| shape.reference.as_deref() == Some(reference))
         .collect();
-    let window = pcbcraft_domain::geometry::occupied_window(&shapes)
+    // A rule area reaches far beyond the part it belongs to.
+    let mut body = shapes.clone();
+    body.retain(|shape| shape.source != Source::Keepout);
+    let window = pcbcraft_domain::geometry::occupied_window(&body)
         .ok_or_else(|| board.no_symbol(reference))?;
     Ok((window, shapes))
 }

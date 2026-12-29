@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 use super::areas::zone_json;
 use super::attempt::{Attempt, Block};
 use super::check::{
-    check_among, close, measure_json, near, place, reach, violations_json, Candidate, Measure,
-    Owners, Placed,
+    caught, check_among, close, measure_json, near, place, reach, violations_json, Candidate,
+    Measure, Owners, Placed,
 };
 use super::dump::round_mm;
 use super::own_rules::Own;
@@ -683,7 +683,7 @@ impl Draft {
         // A pad has a shape on each of its layers, and one for its hole.
         let mut by_pad: BTreeMap<&str, Vec<Measure>> = BTreeMap::new();
         for shape in &shapes {
-            let Some(placed) = Placed::of_part(shape) else {
+            let Some(placed) = Placed::of_shape(shape) else {
                 continue;
             };
             let window = placed.window();
@@ -706,6 +706,9 @@ impl Draft {
             .entry("")
             .or_default()
             .extend(self.courtyards(reference, &shapes, &among));
+        let areas = shapes.iter().filter(|own| own.source == Source::Keepout);
+        let caught = areas.flat_map(|area| caught(board, area, &among));
+        by_pad.entry("").or_default().extend(caught);
         for (pad, measures) in by_pad {
             for mut violation in violations_json(board, measures.clone(), owners) {
                 if !pad.is_empty() {
@@ -1407,7 +1410,9 @@ pub(super) mod tests {
     use super::super::attempt::{AttemptOptions, Interrupted};
     use super::super::check::tests::{board, rules, shape};
     use super::*;
-    use pcbcraft_domain::geometry::{apply_clearance, rectangle, CopperItem, NamedArea, PadForm};
+    use pcbcraft_domain::geometry::{
+        apply_clearance, rectangle, ClearanceClass, CopperItem, NamedArea, PadForm,
+    };
 
     pub(crate) fn at(x: f64, y: f64) -> Point {
         Point::new(x, y)
@@ -1736,6 +1741,83 @@ pub(super) mod tests {
         draft.undo();
         assert_eq!(draft.items_json()[1]["at"], json!([-5.0, 5.0]));
         assert!(draft.move_part("R9", MoveTo::default(), false).is_err());
+    }
+
+    #[test]
+    fn a_rule_area_of_a_part_goes_where_the_part_goes() {
+        let mut board = BoardGeometry::clone(draft().base());
+        // Over a part of its own pad too, which counts nowhere.
+        let around = rectangle(at(-5.5, 7.0), 2.0, 4.0);
+        let mut area = shape(Source::Keepout, "F.Cu", None, around);
+        if let ClearanceClass::Keepout(forbids) = &mut area.clearance_class {
+            forbids.pads = true;
+        }
+        area.reference = Some("R1".into());
+        board.shapes.push(area);
+        let base = Draft::new(Arc::new(board), Arc::new(rules()));
+        let area = |draft: &Draft| {
+            let mut shapes = draft.part_shapes("R1");
+            let area = shapes.find(|shape| shape.source == Source::Keepout);
+            let area = area.expect("R1 has one");
+            (area.layer.clone(), outline_window(&area.occupied).center())
+        };
+        let broken = |answer: &Value| -> Vec<Value> {
+            let list = answer["violations"].as_array().unwrap().iter();
+            let keys = ["rule", "source", "ref", "net"];
+            list.map(|entry| keys.iter().map(|key| entry[key].clone()).collect())
+                .collect()
+        };
+        let through = |draft: &Draft| {
+            let (layer, middle) = area(draft);
+            let points = [(middle.x - 1.5, middle.y), (middle.x + 1.5, middle.y)];
+            draft.clone().add("GND", &track(&layer, &points), false)
+        };
+        let inside = json!(["keepout", "keepout", "R1", null]);
+        assert!(broken(&through(&base).unwrap()).contains(&inside));
+
+        for (to, layer, middle) in [
+            (MoveTo::at(at(-5.0, -5.0)), "F.Cu", at(-5.5, -3.0)),
+            (
+                MoveTo::at(at(5.0, -5.0)).rotated(90.0),
+                "F.Cu",
+                at(7.0, -4.5),
+            ),
+            (
+                MoveTo {
+                    back: Some(true),
+                    ..MoveTo::at(at(-5.0, -5.0))
+                },
+                "B.Cu",
+                at(-5.5, -7.0),
+            ),
+        ] {
+            let mut draft = base.clone();
+            let answer = draft.move_part("R1", to, false).unwrap();
+            assert_eq!(answer["ok"], true, "{answer}");
+            let now = area(&draft);
+            assert_eq!(now.0, layer);
+            assert!(distance(now.1, middle) < 1e-9, "{now:?} is not {middle:?}");
+            assert_eq!(
+                broken(&through(&draft).unwrap()),
+                std::slice::from_ref(&inside)
+            );
+            // Nothing is left where it was.
+            let old = track("F.Cu", &[(-7.0, 8.0), (-4.5, 8.0)]);
+            assert_eq!(draft.add("GND", &old, false).unwrap()["ok"], true);
+        }
+
+        // It may not come down on a track, but on the other face it may.
+        let mut draft = base.clone();
+        let onto = MoveTo::at(at(-5.0, -3.0));
+        let answer = draft.move_part("R1", onto, false).unwrap();
+        let caught = json!(["keepout", "track", null, "SDA"]);
+        assert_eq!(broken(&answer), [caught], "{answer}");
+        let back = MoveTo {
+            back: Some(true),
+            ..MoveTo::at(at(-5.0, 1.9))
+        };
+        let answer = draft.move_part("R1", back, false).unwrap();
+        assert_eq!(answer["ok"], true, "{answer}");
     }
 
     #[test]

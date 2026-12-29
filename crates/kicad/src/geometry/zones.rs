@@ -10,8 +10,11 @@ use super::{make_shape, net_of};
 use crate::net::{atom_at, children, head, SExpr};
 use crate::sexp_util::{child, child_atom, child_number, item_id, layer_tokens, pts_outline};
 
+/// `reference` is the part that a rule area belongs to. It moves with it, while
+/// copper is filled anew.
 pub(super) fn zone_shapes(
     expr: &SExpr,
+    reference: Option<&str>,
     copper: &[String],
     nets: &HashMap<String, String>,
 ) -> Vec<Shape> {
@@ -24,7 +27,7 @@ pub(super) fn zone_shapes(
                 shapes.push(make_shape(
                     Source::Keepout,
                     layer.clone(),
-                    None,
+                    reference.map(str::to_string),
                     None,
                     net.clone(),
                     None,

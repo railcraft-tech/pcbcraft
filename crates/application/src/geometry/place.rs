@@ -104,8 +104,9 @@ impl Draft {
     /// The shorter side of a part. Two places closer than this would be the
     /// same answer.
     fn least_side(&self, reference: &str) -> f64 {
-        let shapes: Vec<&Shape> = self.part_shapes(reference).collect();
-        let window = occupied_window(&shapes);
+        let shapes = self.part_shapes(reference);
+        let body = shapes.filter(|shape| shape.source != Source::Keepout);
+        let window = occupied_window(&body.collect::<Vec<_>>());
         window.map_or(0.0, |window| window.width().min(window.height()))
     }
 }
@@ -161,7 +162,7 @@ impl<'a> Body<'a> {
             let outline = map_outline(&shape.occupied, motion);
             let moved = shape.with_outlines(outline, shape.clearance.clone());
             let clashes = draft.courtyards(self.reference, &[&moved], &self.among);
-            let placed = Placed::of_part(&moved);
+            let placed = Placed::of_shape(&moved);
             clashes.is_empty()
                 && placed.is_none_or(|placed| {
                     placed.fits(draft.board(), &self.among, draft.rules(), self.reach)

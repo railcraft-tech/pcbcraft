@@ -77,7 +77,7 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
             Some("arc") => shapes.extend(tracks::track_arc(item, &nets)?),
             Some("via") => shapes.extend(tracks::via_shapes(item, &copper, &nets)?),
             Some("zone") => {
-                shapes.extend(zones::zone_shapes(item, &copper, &nets));
+                shapes.extend(zones::zone_shapes(item, None, &copper, &nets));
                 pours.extend(zones::pour(item, &copper, &nets));
                 areas.extend(zones::named_area(item, &copper));
             }
@@ -326,7 +326,10 @@ fn footprint(
                 shapes.extend(pad);
             }
             Some("property") => silk_property(item, place, &reference, shapes),
-            Some("zone") => shapes.extend(zones::zone_shapes(item, copper, nets)),
+            Some("zone") => {
+                let part = reference.as_deref();
+                shapes.extend(zones::zone_shapes(item, part, copper, nets));
+            }
             Some(kind) if kind.starts_with("fp_") => {
                 graphic(item, place, shapes, edge_lines, reference.as_deref())?;
             }

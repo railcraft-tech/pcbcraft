@@ -552,11 +552,14 @@ impl Draft {
 
 #[cfg(test)]
 mod tests {
+    use super::super::check::tests::shape;
     use super::super::custom::tests::{least, with};
     use super::super::draft::tests::{at, draft, with_hole};
     use super::*;
     use pcbcraft_domain::geometry::arrange::Dice;
-    use pcbcraft_domain::geometry::{ClearanceRules, Placement, Point, Quantity};
+    use pcbcraft_domain::geometry::{
+        rectangle, BoardGeometry, ClearanceClass, ClearanceRules, Placement, Point, Quantity,
+    };
     use std::sync::Arc;
 
     fn movable(reference: &str) -> Movable {
@@ -757,14 +760,35 @@ mod tests {
 
     #[test]
     fn what_the_quick_check_takes_the_check_of_a_move_takes_too() {
+        is_the_quick_check_right(&draft());
+    }
+
+    #[test]
+    fn the_quick_check_knows_the_rule_areas_that_move_with_a_part() {
         let draft = draft();
+        let mut board = BoardGeometry::clone(draft.board());
+        let mut area = shape(
+            Source::Keepout,
+            "F.Cu",
+            None,
+            rectangle(at(-5.0, 6.0), 1.5, 1.0),
+        );
+        if let ClearanceClass::Keepout(forbids) = &mut area.clearance_class {
+            (forbids.pads, forbids.tracks) = (true, true);
+        }
+        area.reference = Some("R1".into());
+        board.shapes.push(area);
+        is_the_quick_check_right(&Draft::new(Arc::new(board), draft.rules.clone()));
+    }
+
+    fn is_the_quick_check_right(draft: &Draft) {
         let mut options = options(&["R1", "R2"]);
         for part in &mut options.parts {
             part.rotations = vec![0.0, 30.0, 90.0];
             part.sides = Sides::Any;
         }
         let parts = draft.crew(&options.parts).unwrap();
-        let site = Site::new(&draft, &parts);
+        let site = Site::new(draft, &parts);
         let (poses, gaps) = site.poses();
         let pieces = draft.pieces(&parts, poses, &options.parts).unwrap();
         let plan = Plan {

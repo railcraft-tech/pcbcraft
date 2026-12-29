@@ -1157,8 +1157,10 @@ impl<'a> Site<'a> {
 
     /// Whether a shape stays where it is when things around the pad move.
     fn stays(&self, shape: &Shape) -> bool {
-        matches!(shape.source, Source::Edge | Source::Keepout)
-            || (self.part.is_some() && shape.reference.as_deref() == self.part)
+        match shape.reference.as_deref() {
+            Some(part) => self.part == Some(part),
+            None => matches!(shape.source, Source::Edge | Source::Keepout),
+        }
     }
 
     /// With `around_fixed` there is no way through what stays.
@@ -1820,13 +1822,14 @@ mod tests {
 
     #[test]
     fn a_rule_area_blocks_what_it_forbids() {
-        let area = |tracks: bool, vias: bool| {
+        let area = |tracks: bool, vias: bool, part: Option<&str>| {
             let mut area = shape(
                 Source::Keepout,
                 "F.Cu",
                 None,
                 rectangle(at(0.0, 0.0), 4.0, 4.0),
             );
+            area.reference = part.map(str::to_string);
             area.clearance_class = ClearanceClass::Keepout(Forbids {
                 tracks,
                 vias,
@@ -1836,14 +1839,18 @@ mod tests {
             });
             escape(&board(vec![area]), &with_via_in_pad())
         };
-        let answer = area(true, false);
+        let answer = area(true, false, None);
         assert_eq!(answer["layers"], json!([]));
         assert_eq!(answer["viaInPad"], true);
-        assert_eq!(area(false, true)["layers"], json!(["F.Cu"]));
-        let answer = area(true, true);
+        assert_eq!(area(false, true, None)["layers"], json!(["F.Cu"]));
+        let answer = area(true, true, None);
         assert_eq!(answer["ok"], false);
         assert_eq!(answer["blocked"][0]["fixed"], true);
         assert_eq!(answer["blocked"][0]["violations"][0]["source"], "keepout");
+        // That of another part goes away with it.
+        let answer = area(true, true, Some("U9"));
+        assert_eq!(answer["blocked"][0]["fixed"], false);
+        assert_eq!(answer["blocked"][0]["violations"][0]["ref"], "U9");
     }
 
     #[test]

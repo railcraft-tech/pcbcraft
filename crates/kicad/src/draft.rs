@@ -310,7 +310,10 @@ mod tests {
         (property "Note" "not (at 9 9) here" (at 0 0 45) (layer "F.Fab"))
         (fp_rect (start -1.5 -0.7) (end 1.5 0.7) (stroke (width 0.05)) (layer "F.CrtYd"))
         (pad "1" smd rect (at -0.8 0 45) (size 0.8 0.95) (layers "F.Cu") (net 2 "A \"b\""))
-        (pad "2" thru_hole oval (at 0.8 0.3 45) (size 1.6 0.95) (drill 0.5) (layers "*.Cu") (net 1 "GND")))
+        (pad "2" thru_hole oval (at 0.8 0.3 45) (size 1.6 0.95) (drill 0.5) (layers "*.Cu") (net 1 "GND"))
+        (zone (net 0) (net_name "") (layers "F.Cu") (hatch edge 0.5)
+          (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
+          (polygon (pts (xy 28 31) (xy 33 31) (xy 33 34)))))
       (segment (start 40 40) (end 45 40) (width 0.2) (layer "F.Cu") (net 1 "GND") (tstamp old-1))
       (arc (start 45 40) (mid 46 41) (end 45 42) (width 0.2) (layer "F.Cu") (net 1 "GND") (tstamp old-2))
       (via (at 45 42) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1 "GND") (tstamp old-3))
@@ -464,6 +467,7 @@ mod tests {
                         && shape.layer == other.layer
                         && shape.net == other.net
                         && shape.pad == other.pad
+                        && shape.reference == other.reference
                         && [
                             a.x_min - b.x_min,
                             a.x_max - b.x_max,

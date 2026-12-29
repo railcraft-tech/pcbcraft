@@ -246,7 +246,8 @@ impl Body {
 }
 
 fn measured(board: &BoardGeometry, reference: &str) -> Result<Body, GeometryError> {
-    let (_, shapes) = symbol_view(board, reference)?;
+    let (_, mut shapes) = symbol_view(board, reference)?;
+    shapes.retain(|shape| shape.source != Source::Keepout);
     let face = symbol_face(&shapes);
     let side = shapes
         .iter()
@@ -339,8 +340,14 @@ fn nanometres(value: f64) -> i64 {
     (value * 1_000_000.0).round() as i64
 }
 
+/// The part that a shape is a piece of. A rule area only belongs to one.
+fn part_of(shape: &Shape) -> Option<&String> {
+    let part = shape.reference.as_ref();
+    part.filter(|_| shape.source != Source::Keepout)
+}
+
 fn object_key(shape: &Shape, index: usize) -> Key {
-    if let Some(reference) = &shape.reference {
+    if let Some(reference) = part_of(shape) {
         return Key::Footprint(reference.clone());
     }
     let net = shape.net.clone().unwrap_or_default();
@@ -361,7 +368,10 @@ fn label(shape: &Shape, key: &Key) -> String {
     match key {
         Key::Footprint(reference) => reference.clone(),
         Key::Edge => "board edge".into(),
-        Key::Keepout(..) => "keepout".into(),
+        Key::Keepout(..) => match &shape.reference {
+            Some(part) => format!("keepout of {part}"),
+            None => "keepout".into(),
+        },
         _ => match shape.net.as_deref() {
             Some(net) if !net.is_empty() => net.to_string(),
             _ => "(no net)".into(),
@@ -460,13 +470,13 @@ fn neighbours(
             source: shape.source,
             layer: shape.layer.clone(),
             side,
-            reference: shape.reference.clone(),
+            reference: part_of(shape).cloned(),
             pad: shape.pad.clone(),
             net: shape.net.clone(),
             gap_mm: round_mm(separation.distance.max(0.0)),
             at: separation.at,
             overlapping: separation.distance <= CONTACT,
-            pair_member: shape.reference.as_deref() == Some(other),
+            pair_member: part_of(shape).is_some_and(|part| part == other),
         };
         found
             .entry(key)

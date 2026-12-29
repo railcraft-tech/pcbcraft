@@ -177,7 +177,7 @@ A place in `blocked` has:
 | `missingMm` | How much farther away the worst object would have to be. In a gap both sides are that much too close |
 | `fitsWidth` | The width of a track that would fit through, or `()`. It is mostly right to 0.01 mm, but where narrow places lie side by side it can be 0.1 mm off, so ask again with that `width` before you count on it |
 | `violations` | The objects there, as `.check` lists them, the worst first |
-| `fixed` | The part's own pads, the board edge, or a rule area close it, so moving other things does not help. The best way on which something can move is then another entry |
+| `fixed` | The part's own pads and rule areas, the board edge, or a rule area of the board close it, so moving other things does not help. The best way on which something can move is then another entry |
 
 `b.escape("U1")` asks for every pad of a part. The answer has `ok`, `closed`, the number of pads that cannot be left, `alone`, the number of pads that need no connection because they have no net or are the only one of it, and `pads` with the answers, without the exact tracks and vias.
 

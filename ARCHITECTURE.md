@@ -104,7 +104,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 - `verify` reads the real fills from the copy that KiCad saved.
 - `application::geometry::escape` says whether a pad can be left by a track or a via of its net. `domain::geometry::ways` finds the ways for a round pen between `Wall`s that it keeps away from, without nets or names: a `Floor` is the open cells of a `Grid` on one layer, and `Floor::squeeze` measures places that are too tight for the grid to tell. When there is no way, `Spread` finds the one on which least is missing. `Net::wall` in `escape` turns the rules of `check` into distances for that search. Every way and via in an answer has passed `Placed::fits`, the check itself.
 - `application::geometry::nearest` sorts the copper of a net by its distance from a point. `Draft::stitch` (`geometry/stitch.rs`) uses it to connect a via that it adds at the nearest free place. Both are for scripts only, like `escape`.
-- A rule area is a `Source::Keepout` whose `ClearanceClass::Keepout` says what it forbids: tracks, vias, pads, pours, or parts.
+- A rule area is a `Source::Keepout` whose `ClearanceClass::Keepout` says what it forbids: tracks, vias, pads, pours, or parts. One in a footprint has the `reference` of its part, so `Draft::place_part` moves and turns it over with the pads, and `check::caught` finds what it comes down on. It is no body of the part: `symbol_view`, `symbol_face`, and the distances between parts leave it out.
 - `board unrouted` takes the missing connections from KiCad's DRC and names their ends with `kicad::geometry::board_items`, a map from uuid to pad, track, via, or zone.
 
 ## Pictures of the board

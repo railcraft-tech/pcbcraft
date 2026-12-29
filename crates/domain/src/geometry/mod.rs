@@ -627,6 +627,11 @@ impl Face {
 /// `B.*` layer and no `F.*` layer means the back. Copper on both sides,
 /// as on a through-hole pad, stays on the front unless the courtyard says so.
 pub fn symbol_face(shapes: &[&Shape]) -> Face {
+    // A rule area can be on the other face, or on both.
+    let shapes: Vec<_> = shapes
+        .iter()
+        .filter(|shape| shape.source != Source::Keepout)
+        .collect();
     let courtyard_back = shapes.iter().any(|shape| is_courtyard(&shape.layer, 'B'));
     let courtyard_front = shapes.iter().any(|shape| is_courtyard(&shape.layer, 'F'));
     if courtyard_back && !courtyard_front {

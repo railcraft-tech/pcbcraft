@@ -190,7 +190,7 @@ fn temp_beside(path: &Path) -> PathBuf {
 /// 4: pads resolve their net through the board's net table, so every cache
 /// written before that holds net numbers and the wrong netclass clearance.
 /// 5: rotated rectangles, multi-layer keepouts, drill offsets and other parser fixes.
-const CACHE_VERSION: u32 = 17;
+const CACHE_VERSION: u32 = 18;
 
 /// What the halos of a cached board follow from. The custom rules are not in
 /// them: they are asked for each pair of things.

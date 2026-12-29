@@ -6,7 +6,7 @@ use std::sync::Arc;
 use pcbcraft_domain::geometry::{
     boundary_gap, contact, contains, filled_separation, map_outline, outline_window, stadium,
     window_gap, BoardGeometry, Change, ClearanceClass, ClearanceRules, GeometryError, Item,
-    Outline, Point, Quantity, Shape, Source, Window,
+    ItemKind, Outline, PadForm, Point, Quantity, Shape, Source, Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
@@ -405,9 +405,9 @@ impl<'a> Placed<'a> {
         }
     }
 
-    /// A pad or a hole of a part, as it lies on the board. `None` for shapes
-    /// no copper rule is about.
-    pub(super) fn of_part(shape: &'a Shape) -> Option<Self> {
+    /// What is on the board already, such as a pad or a hole of a part. `None`
+    /// for shapes no copper rule is about.
+    pub(super) fn of_shape(shape: &'a Shape) -> Option<Self> {
         let copper = matches!(shape.clearance_class, ClearanceClass::Copper { .. });
         if !copper && shape.source != Source::Hole {
             return None;
@@ -497,14 +497,14 @@ impl<'a> Placed<'a> {
     }
 
     /// Whether a rule area is about what this is.
-    fn forbidden_in(&self, area: &Shape) -> bool {
+    pub(super) fn forbidden_in(&self, area: &Shape) -> bool {
         let ClearanceClass::Keepout(forbids) = area.clearance_class else {
             return false;
         };
-        match (self.part, &self.drill) {
-            (Some(_), _) => forbids.pads || forbids.parts,
-            (None, Some(_)) => forbids.vias,
-            (None, None) => forbids.tracks,
+        match self.item.kind {
+            ItemKind::Track => forbids.tracks,
+            ItemKind::Via => forbids.vias,
+            _ => self.part.is_some() && (forbids.pads || forbids.parts),
         }
     }
 
@@ -622,22 +622,30 @@ impl<'a> Placed<'a> {
                 let usual = (custom, rules.min_hole_to_hole);
                 out.extend(self.measure(what, drill, (index, None), usual));
             }
-            Source::Keepout if self.forbidden_in(shape) && self.on_layer(shape) => {
-                match self.gap(&shape.occupied) {
-                    Some((gap, at)) if gap <= SLACK => out.push(Measure {
-                        rule: "keepout",
-                        gap: 0.0,
-                        required: 0.0,
-                        at: Some(at),
-                        other: Some(index),
-                        custom: None,
-                    }),
-                    _ => {}
-                }
-            }
+            Source::Keepout => out.extend(self.kept_out(shape, index)),
             Source::Edge => out.extend(self.to_edge(custom, index)),
             _ => {}
         }
+    }
+
+    /// Whether it lies in a rule area that is about it. `other` is what the
+    /// broken rule is shown at.
+    fn kept_out(&self, area: &Shape, other: usize) -> Option<Measure> {
+        if !self.forbidden_in(area) || !self.on_layer(area) {
+            return None;
+        }
+        let mut gaps = self
+            .body()
+            .map(|piece| filled_separation(piece, &area.occupied));
+        let inside = gaps.find(|gap| gap.distance <= SLACK)?;
+        Some(Measure {
+            rule: "keepout",
+            gap: 0.0,
+            required: 0.0,
+            at: Some(inside.at),
+            other: Some(other),
+            custom: None,
+        })
     }
 
     fn to_edge(&self, custom: &Custom, index: usize) -> Vec<Measure> {
@@ -837,6 +845,23 @@ fn is_inside(outline: &Outline, at: Point) -> bool {
 
 fn middle(outline: &Outline) -> Point {
     outline_window(outline).center()
+}
+
+/// What lies in a rule area of a part and may not, without the part itself:
+/// whatever its own pads break there they break at every place.
+pub(super) fn caught<'a>(
+    board: &'a BoardGeometry,
+    area: &'a Shape,
+    among: &'a [usize],
+) -> impl Iterator<Item = Measure> + 'a {
+    let others = among.iter().filter_map(|&index| {
+        let shape = &board.shapes[index];
+        // The hole of a via or a pad with copper would be the same thing twice.
+        let is_ring = shape.source == Source::Hole && shape.pad_form != Some(PadForm::NonPlated);
+        let counts = shape.reference != area.reference && !is_ring;
+        Some((index, Placed::of_shape(shape).filter(|_| counts)?))
+    });
+    others.filter_map(|(index, placed)| placed.kept_out(area, index))
 }
 
 /// The largest distance any rule asks for. Nothing farther away matters.
@@ -1224,7 +1249,7 @@ pub(super) mod tests {
             pad
         };
         let (small, large) = (placed(0.16), placed(0.18));
-        let gap = |one: &Shape, other: &Shape| Placed::of_part(one).unwrap().clearance_to(other);
+        let gap = |one: &Shape, other: &Shape| Placed::of_shape(one).unwrap().clearance_to(other);
         assert_eq!(gap(&small, &large), 0.18);
         assert_eq!(gap(&large, &small), 0.18);
         let mut plain = pad();

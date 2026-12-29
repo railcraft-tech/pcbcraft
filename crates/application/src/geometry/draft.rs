@@ -32,6 +32,7 @@ const MARGIN_REACH: f64 = 1.0;
 const TOUCH: f64 = 1e-6;
 /// Courtyards may overlap this much: rounding in the board file.
 const YARD_TOUCH: f64 = 1e-3;
+const HOLE_IN_YARD: &str = "hole-in-courtyard";
 /// Groups of pads, and pads in one group, that a summary names.
 const NAMED: usize = 12;
 
@@ -713,39 +714,32 @@ impl Draft {
         check
     }
 
-    /// Courtyards of other parts that overlap this one's.
+    /// Courtyards of other parts that overlap this one's, and holes in the
+    /// courtyard of the other part.
     pub(super) fn courtyards(
         &self,
         reference: &str,
         shapes: &[&Shape],
         among: &[usize],
     ) -> Vec<Measure> {
-        let mut found = Vec::new();
-        for yard in shapes
+        let others = among
             .iter()
-            .filter(|shape| shape.source == Source::Courtyard)
-        {
-            for &index in among {
-                let other = &self.board.shapes[index];
-                if other.source != Source::Courtyard
-                    || other.layer != yard.layer
-                    || other.reference.as_deref() == Some(reference)
-                {
-                    continue;
-                }
-                if let Some(at) = yards_overlap(yard, &yard.occupied, other) {
-                    found.push(Measure {
-                        rule: "courtyard-overlap",
-                        gap: 0.0,
-                        required: 0.0,
-                        at: Some(at),
-                        other: Some(index),
-                        custom: None,
-                    });
-                }
-            }
-        }
-        found
+            .map(|&index| (index, &self.board.shapes[index]));
+        let others = others.filter(|(_, other)| other.reference.as_deref() != Some(reference));
+        let found = others.flat_map(|(index, other)| {
+            shapes.iter().filter_map(move |own| {
+                let (rule, at) = yard_clash(&self.rules, own, &own.occupied, other)?;
+                Some(Measure {
+                    rule,
+                    gap: 0.0,
+                    required: 0.0,
+                    at: Some(at),
+                    other: Some(index),
+                    custom: None,
+                })
+            })
+        });
+        found.collect()
     }
 
     /// Every rule between one change and the rest of the board and the draft.
@@ -1304,20 +1298,35 @@ impl Draft {
     }
 }
 
-/// How far two courtyards may be in each other. KiCad compares the middle of
-/// the drawn lines, and parts may touch there. The outlines here include half
-/// of each line.
+/// How far two courtyards may be in each other, or a hole in one. KiCad
+/// compares the middle of the drawn lines, and parts may touch there. The
+/// outlines here include half of each line.
 pub(super) fn yard_overlap(one: &Shape, other: &Shape) -> f64 {
-    (one.width.unwrap_or(0.0) + other.width.unwrap_or(0.0)) / 2.0 + YARD_TOUCH
+    let yards = [one, other].into_iter();
+    let yards = yards.filter(|shape| shape.source == Source::Courtyard);
+    let lines: f64 = yards.filter_map(|yard| yard.width).sum();
+    lines / 2.0 + YARD_TOUCH
 }
 
-/// Where a courtyard that lies at an outline overlaps another one, when it
-/// does.
-pub(super) fn yards_overlap(yard: &Shape, there: &Outline, other: &Shape) -> Option<Point> {
+/// The rule about courtyards that a shape would break beside another one if it
+/// was at an outline, and where.
+pub(super) fn yard_clash(
+    rules: &ClearanceRules,
+    own: &Shape,
+    there: &Outline,
+    other: &Shape,
+) -> Option<(&'static str, Point)> {
+    let is_yard = |shape: &Shape| shape.source == Source::Courtyard;
+    let rule = match (is_yard(own), is_yard(other)) {
+        (true, true) if own.layer == other.layer => "courtyard-overlap",
+        (true, false) if rules.is_kept_out_of_yards(other) => HOLE_IN_YARD,
+        (false, true) if rules.is_kept_out_of_yards(own) => HOLE_IN_YARD,
+        _ => return None,
+    };
     let gap = filled_separation(there, &other.occupied);
     let is_apart = gap.distance > TOUCH;
-    let overlaps = !is_apart && overlap_depth(there, &other.occupied) > yard_overlap(yard, other);
-    overlaps.then_some(gap.at)
+    let overlaps = !is_apart && overlap_depth(there, &other.occupied) > yard_overlap(own, other);
+    overlaps.then_some((rule, gap.at))
 }
 
 /// The pads of a net that copper connects, group by group, the largest first.
@@ -1392,7 +1401,7 @@ pub(super) mod tests {
     use super::super::attempt::{AttemptOptions, Interrupted};
     use super::super::check::tests::{board, rules, shape};
     use super::*;
-    use pcbcraft_domain::geometry::{apply_clearance, rectangle, CopperItem, NamedArea};
+    use pcbcraft_domain::geometry::{apply_clearance, rectangle, CopperItem, NamedArea, PadForm};
 
     pub(crate) fn at(x: f64, y: f64) -> Point {
         Point::new(x, y)
@@ -1467,6 +1476,48 @@ pub(super) mod tests {
         }
         apply_clearance(&mut board, &rules());
         Draft::new(Arc::new(board), Arc::new(rules()))
+    }
+
+    /// The same with a plated hole of R1 far outside of its courtyard, at
+    /// (-6.5, 7.5), which the courtyards of other parts may keep out.
+    pub(crate) fn with_hole(is_kept_out: bool) -> Draft {
+        let draft = draft();
+        let mut board = (**draft.board()).clone();
+        let outline = Outline::Circle {
+            center: at(-6.5, 7.5),
+            radius: 0.2,
+        };
+        let mut hole = shape(Source::Hole, "drill", None, outline);
+        hole.reference = Some("R1".into());
+        hole.pad_form = Some(PadForm::Through);
+        board.shapes.push(hole);
+        let rules = ClearanceRules {
+            no_plated_hole_in_yard: is_kept_out,
+            ..rules()
+        };
+        Draft::new(Arc::new(board), Arc::new(rules))
+    }
+
+    #[test]
+    fn a_courtyard_keeps_holes_of_other_parts_out_when_that_is_a_rule() {
+        // R2 over the hole, and R1 with its hole into the courtyard of R2.
+        for (part, to) in [("R2", at(-6.5, 7.5)), ("R1", at(1.5, 2.5))] {
+            let moved = |is_kept_out| {
+                let mut draft = with_hole(is_kept_out);
+                draft.move_part(part, MoveTo::at(to), false).unwrap()
+            };
+            let free = moved(false);
+            assert_eq!(free["ok"], true, "{free}");
+            let refused = moved(true);
+            let broken = refused["violations"].as_array().unwrap();
+            assert_eq!(broken.len(), 1, "{refused}");
+            assert_eq!(broken[0]["rule"], "hole-in-courtyard");
+        }
+        let rules = with_hole(true).rules.clone();
+        let mut hole = with_hole(true).board().shapes.last().unwrap().clone();
+        assert!(rules.is_kept_out_of_yards(&hole));
+        hole.pad_form = Some(PadForm::NonPlated);
+        assert!(!rules.is_kept_out_of_yards(&hole));
     }
 
     #[test]

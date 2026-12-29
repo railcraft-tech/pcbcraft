@@ -13,7 +13,7 @@ use pcbcraft_domain::geometry::{
 };
 
 use super::super::check::{reach, Placed};
-use super::super::draft::{yard_overlap, yards_overlap, Draft, PadId};
+use super::super::draft::{yard_clash, yard_overlap, Draft, PadId};
 
 /// Courtyards that are not boxes stay this much apart, which is no overlap by
 /// the check of a move either.
@@ -332,7 +332,11 @@ impl<'a> Site<'a> {
 
     fn layers(&self, shape: &Shape) -> u64 {
         if shape.source == Source::Hole {
-            return self.all_copper();
+            let yards = match self.rules.is_kept_out_of_yards(shape) {
+                true => 0b11 << OTHERS,
+                false => 0,
+            };
+            return self.all_copper() | yards;
         }
         match self
             .board
@@ -348,8 +352,12 @@ impl<'a> Site<'a> {
     /// How far two kinds of shapes stay apart by the check of a move.
     fn gap(&self, one: Kind, other: Kind) -> Gap {
         let shapes = [one, other].map(|kind| &self.board.shapes[kind.shape]);
+        let is_kept_out = shapes
+            .iter()
+            .any(|own| self.rules.is_kept_out_of_yards(own));
         match shapes.map(|own| own.source == Source::Courtyard) {
-            [true, true] => {
+            [false, true] | [true, false] if !is_kept_out => Gap::NONE,
+            [true, _] | [_, true] => {
                 // The depth of an overlap is measured along the edges.
                 let along = one.is_square || other.is_square;
                 let overlap = yard_overlap(shapes[0], shapes[1]) - 3.0 * ROUNDING;
@@ -366,7 +374,6 @@ impl<'a> Site<'a> {
                     boxes: gap,
                 })
             }
-            _ => Gap::NONE,
         }
     }
 }
@@ -406,8 +413,8 @@ impl Kinds {
             // A custom rule can be about any pad.
             (false, true) => index.to_string(),
             (false, false) => format!(
-                "{:?} {:?} {:?} {}",
-                shape.source, shape.net, shape.own_clearance_mm, shape.clearance_mm
+                "{:?} {:?} {:?} {:?} {}",
+                shape.source, shape.pad_form, shape.net, shape.own_clearance_mm, shape.clearance_mm
             ),
         };
         *self.known.entry(key).or_insert_with(|| {
@@ -440,16 +447,19 @@ impl Site<'_> {
             let gap = around.most.max(still.most) - apart(around.window, still.window);
             gap.clamp(LEAST, MOST)
         };
+        let there = OnceCell::new();
+        let clashes = |other: &Shape| {
+            let there = there.get_or_init(|| shifted(&thing.shape.occupied, at));
+            yard_clash(self.rules, thing.shape, there, other).is_some()
+        };
         let Some(placed) = &thing.placed else {
-            let there = OnceCell::new();
             let broken = near.into_iter().filter(|(index, still)| {
                 let other = &self.board.shapes[*index];
                 if around.is_box && still.is_box {
                     let overlap = -apart(around.window, still.window);
                     return overlap > yard_overlap(thing.shape, other) - 3.0 * ROUNDING;
                 }
-                let there = there.get_or_init(|| shifted(&thing.shape.occupied, at));
-                yards_overlap(thing.shape, there, other).is_some()
+                clashes(other)
             });
             return broken.map(|(_, still)| short(still)).sum();
         };
@@ -457,12 +467,18 @@ impl Site<'_> {
         if near.is_empty() && self.rules.custom.rules.is_empty() {
             return 0.0;
         }
-        let there = placed.shifted(at);
-        let fits = |among: &[usize]| there.fits(self.board, among, self.rules, self.reach);
+        let placed = placed.shifted(at);
+        let fits = |among: &[usize]| placed.fits(self.board, among, self.rules, self.reach);
         if !fits(&[]) {
             return MOST;
         }
-        let broken = near.into_iter().filter(|(index, _)| !fits(&[*index]));
+        let broken = near.into_iter().filter(|(index, _)| {
+            let other = &self.board.shapes[*index];
+            match other.source == Source::Courtyard {
+                true => clashes(other),
+                false => !fits(&[*index]),
+            }
+        });
         broken.map(|(_, still)| short(still)).sum()
     }
 }

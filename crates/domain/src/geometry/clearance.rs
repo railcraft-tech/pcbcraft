@@ -80,6 +80,10 @@ pub struct ClearanceRules {
     /// How wide the connection of two pieces of copper has to be. Zero does
     /// not measure it.
     pub min_connection: f64,
+    /// Whether a plated hole of a part breaks a rule in the courtyard of
+    /// another one, and a hole without copper.
+    pub no_plated_hole_in_yard: bool,
+    pub no_plain_hole_in_yard: bool,
     pub classes: Vec<NetClass>,
     pub patterns: Vec<NetPattern>,
     /// Net name to class, set on single nets rather than by a pattern.
@@ -100,6 +104,17 @@ pub struct NetRule {
 }
 
 impl ClearanceRules {
+    /// Whether a shape is a hole that the courtyards of other parts keep out.
+    pub fn is_kept_out_of_yards(&self, shape: &Shape) -> bool {
+        let is_hole = shape.source == Source::Hole && shape.reference.is_some();
+        is_hole
+            && match shape.pad_form {
+                Some(PadForm::Through) => self.no_plated_hole_in_yard,
+                Some(PadForm::NonPlated) => self.no_plain_hole_in_yard,
+                _ => false,
+            }
+    }
+
     pub fn for_net(&self, net: Option<&str>) -> f64 {
         self.net_rule(net).clearance
     }

@@ -141,8 +141,13 @@ pub fn read_all_rules(project: &str, custom: Option<&str>) -> Result<ClearanceRu
 
 /// Whether the project says that a broken rule does not matter.
 fn is_ignored(project: &Value, rule: &str) -> bool {
-    let severities = project.pointer("/board/design_settings/rule_severities");
-    severities.is_some_and(|own| own[rule] == "ignore")
+    severity(project, rule) == Some("ignore")
+}
+
+/// `None` leaves it to KiCad, which ignores some rules then.
+fn severity<'a>(project: &'a Value, rule: &str) -> Option<&'a str> {
+    let severities = project.pointer("/board/design_settings/rule_severities")?;
+    severities[rule].as_str()
 }
 
 pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
@@ -225,6 +230,8 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
             true => 0.0,
             false => number("min_connection", 0.0),
         },
+        no_plated_hole_in_yard: severity(&value, "pth_inside_courtyard") == Some("error"),
+        no_plain_hole_in_yard: severity(&value, "npth_inside_courtyard") == Some("error"),
         min_hole_to_hole: number("min_hole_to_hole", 0.0),
         min_track_width: number("min_track_width", 0.0),
         min_via_diameter: number("min_via_diameter", 0.0),

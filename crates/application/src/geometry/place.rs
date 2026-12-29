@@ -160,14 +160,12 @@ impl<'a> Body<'a> {
         self.shapes.iter().all(|shape| {
             let outline = map_outline(&shape.occupied, motion);
             let moved = shape.with_outlines(outline, shape.clearance.clone());
-            if shape.source == Source::Courtyard {
-                let overlaps = draft.courtyards(self.reference, &[&moved], &self.among);
-                return overlaps.is_empty();
-            }
+            let clashes = draft.courtyards(self.reference, &[&moved], &self.among);
             let placed = Placed::of_part(&moved);
-            placed.is_none_or(|placed| {
-                placed.fits(draft.board(), &self.among, draft.rules(), self.reach)
-            })
+            clashes.is_empty()
+                && placed.is_none_or(|placed| {
+                    placed.fits(draft.board(), &self.among, draft.rules(), self.reach)
+                })
         })
     }
 }

@@ -160,6 +160,24 @@ fn blocked(board: &BoardGeometry, x: f64, y: f64) -> bool {
 }
 
 #[test]
+fn holes_are_kept_out_of_courtyards_only_where_that_is_an_error() {
+    let kept_out = |severities: &str| {
+        let project = format!(
+            r#"{{"board": {{"design_settings": {{"rules": {{"min_clearance": 0.1}}, "rule_severities": {{{severities}}}}}}}}}"#
+        );
+        let rules = read_clearance_rules(&project).unwrap();
+        (rules.no_plated_hole_in_yard, rules.no_plain_hole_in_yard)
+    };
+    assert_eq!(kept_out(""), (false, false), "KiCad ignores it then");
+    assert_eq!(
+        kept_out(r#""pth_inside_courtyard": "error""#),
+        (true, false)
+    );
+    let other = r#""pth_inside_courtyard": "warning", "npth_inside_courtyard": "error""#;
+    assert_eq!(kept_out(other), (false, true));
+}
+
+#[test]
 fn the_least_connection_width_counts_unless_the_project_ignores_it() {
     let project = |severity: &str| {
         format!(

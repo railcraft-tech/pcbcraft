@@ -553,7 +553,7 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use super::super::custom::tests::{least, with};
-    use super::super::draft::tests::{at, draft};
+    use super::super::draft::tests::{at, draft, with_hole};
     use super::*;
     use pcbcraft_domain::geometry::arrange::Dice;
     use pcbcraft_domain::geometry::{ClearanceRules, Placement, Point, Quantity};
@@ -643,6 +643,31 @@ mod tests {
         options.parts[0].sides = Sides::Back;
         arranged(&mut draft, &options);
         assert!(place(&draft, "R2").back);
+    }
+
+    #[test]
+    fn holes_stay_out_of_courtyards_when_that_is_a_rule() {
+        let wishes = [("R2", Point::new(-6.5, 7.5)), ("R1", Point::new(1.5, 2.5))];
+        let missed = |parts: &[(&str, Point)], is_kept_out: bool| {
+            let mut options = options(&parts.iter().map(|own| own.0).collect::<Vec<_>>());
+            options.parts[0].rotations = vec![0.0];
+            options.wishes = parts
+                .iter()
+                .map(|own| near(own.0, None, own.1, 0.0))
+                .collect();
+            let answer = arranged(&mut with_hole(is_kept_out), &options);
+            assert_eq!(answer["ok"], true, "{answer}");
+            answer["wishes"][0]["distanceMm"].as_f64().unwrap()
+        };
+        for wish in wishes {
+            assert_eq!(missed(&[wish], false), 0.0, "{wish:?}");
+            let missed = missed(&[wish], true);
+            assert!(missed > 0.85 && missed < 1.0, "{wish:?} {missed}");
+        }
+        // Both of them move.
+        let both = [("R1", Point::new(1.5, 2.5)), ("R2", Point::new(0.0, 5.0))];
+        assert_eq!(missed(&both, false), 0.0);
+        missed(&both, true);
     }
 
     #[test]

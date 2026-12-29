@@ -188,6 +188,8 @@ A copy of B with 186 parts, all tracks taken away, then `autoroute` with 300 s, 
 
 It brings parts without a good place to one that is as good as that by hand. It does not clearly make a finished placement easier to route: three runs of the same placement differ by 8 as well. Of 33 capacitors 21 were at most 2 mm from their pin, and 32 with a wish for each. KiCad's DRC found no error of courtyards or gaps, but 5 of silkscreen at the edge of the board, which `arrange` does not look at.
 
+On C 133 resistors and capacitors within 2 mm took 20 s, and 116 of them moved. KiCad's DRC found one error: a plated hole of a diode in the courtyard of a resistor. KiCad ignores that unless the project says otherwise, C does, and no check of ours knew it, for a single move either. Now it is the rule `hole-in-courtyard` (`yard_clash`), which `move`, `find_place`, and `arrange` share, and only where the project makes it an error.
+
 ## What KiCad's DRC said about the routed boards
 
 Each routed copy went through `d.verify()`. Five things came up that the own checks of the draft had not seen. None of them is from the plan: the old router did the same.

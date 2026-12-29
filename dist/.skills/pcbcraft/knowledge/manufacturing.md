@@ -142,7 +142,7 @@ Moisture-sensitive parts (modules, QFN, LEDs) have a time limit after the bag is
 
 ## Check it with pcbcraft
 
-- `board_setup`, then `DRCValidator`. `JLCPCBDFM` with `annular-ring`, `mask-bridge`, `copper-to-edge`, `body-to-edge`, `body-spacing`, `silk-width`, and others.
+- `board_setup`, then `DRCValidator`. `JLCPCBDFM` with `annular-ring`, `mask-bridge`, `copper-to-edge`, `body-to-edge`, `body-spacing`, `silk-width`, and others. `assembly-size` says when a small board with parts on both sides needs a panel or rails. A part whose own footprint breaks a limit goes into `checks: #{ "smd-pad-spacing": #{ allow: ["U4"] } }`, not the whole check into `tests.skipped`.
 - `PadMask`: a soldered pad without an opening in the solder mask, an SMD pad without paste. KiCad's DRC and the fabricator say nothing about them.
 - `Attributes` (holes and fiducials not in the BOM), `Enumeration`, `PartAvailability`.
 - `export_bom`, `export_cpl`, `export_gerbers`, `export_drawing`. `export_2d` for a look at both sides.

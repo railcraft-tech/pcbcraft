@@ -34,7 +34,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::scheduler::TestContext;
-use super::validator::{spec_schema, Job, Line, ValidatorInterface};
+use super::validator::{checks_schema, spec_schema, Job, Line, ValidatorInterface};
 use crate::ports::{Finding, TestStatus};
 use model::{Design, Model};
 
@@ -227,28 +227,25 @@ impl ValidatorInterface for EMCValidator {
     }
 
     fn schema(&self) -> Value {
-        let mut checks = Map::new();
-        for check in CHECKS {
-            checks.insert(
-                check.name.to_string(),
-                json!({
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                        "enabled": { "type": "boolean" },
-                        "settings": (check.schema)()
-                    }
-                }),
-            );
-        }
+        let names: Vec<&str> = CHECKS.iter().map(|check| check.name).collect();
+        let schema_of = |name: &str| {
+            let check = CHECKS.iter().find(|check| check.name == name);
+            check.map(|check| (check.schema)())
+        };
+        let checks = checks_schema(&names, |name| {
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "enabled": { "type": "boolean" },
+                    "settings": schema_of(name)
+                }
+            })
+        });
         spec_schema(
             json!({
                 "project": { "type": "string", "minLength": 1 },
-                "checks": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": Value::Object(checks)
-                }
+                "checks": checks
             }),
             &["project"],
         )

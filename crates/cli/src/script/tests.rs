@@ -27,6 +27,17 @@ fn board() -> ScratchDir {
     copy_of(FIXTURE)
 }
 
+/// Its via has 0.08 mm of copper around the hole. JLCPCB wants 0.10 mm.
+fn board_with_a_thin_via() -> ScratchDir {
+    let dir = board();
+    let path = dir.join("board.kicad_pcb");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let old = "(via (at 26 22) (size 0.6)";
+    assert!(text.contains(old));
+    std::fs::write(&path, text.replace(old, "(via (at 26 22) (size 0.38)")).unwrap();
+    dir
+}
+
 /// Four layers with a stackup, a pair, two lines of 50 ohms, a supply through
 /// vias, and a mistake: a track in the ground plane, across the way of CLK.
 fn lines() -> ScratchDir {
@@ -1063,12 +1074,12 @@ fn deep_recursion_within_the_limits_does_not_overflow_a_small_caller_stack() {
 
 #[test]
 fn a_failed_test_run_is_an_answer_with_its_findings() {
-    let dir = board();
+    let dir = board_with_a_thin_via();
     let outcome = script(
         &dir,
         r#"
         let run = tests_single_run(#{ type_name: "JLCPCBDFM", spec: #{ project: "board.kicad_pro" } });
-        #{ ok: run.ok, rings: run.findings.filter(|f| f.subtest == "annular-ring") }
+        #{ ok: run.ok, vias: run.findings.filter(|f| f.subtest == "via-diameter") }
         "#,
     );
     assert!(
@@ -1079,13 +1090,13 @@ fn a_failed_test_run_is_an_answer_with_its_findings() {
     let items = emitted(outcome);
     let run = data(&items[0]);
     assert_eq!(run["ok"], false);
-    let ring = &run["rings"][0];
-    assert_eq!(ring["test"], "JLCPCBDFM");
-    assert_eq!(ring["severity"], "error");
-    assert_eq!(ring["unit"], "mm");
+    let via = &run["vias"][0];
+    assert_eq!(via["test"], "JLCPCBDFM");
+    assert_eq!(via["severity"], "error");
+    assert_eq!(via["unit"], "mm");
     assert!(
-        ring["value"].as_f64().unwrap() < ring["limit"].as_f64().unwrap(),
-        "{ring}"
+        via["value"].as_f64().unwrap() < via["limit"].as_f64().unwrap(),
+        "{via}"
     );
 }
 
@@ -1112,7 +1123,7 @@ fn a_test_run_that_cannot_start_throws() {
 
 #[test]
 fn a_failed_test_run_reports_through_the_tool_error() {
-    let dir = board();
+    let dir = board_with_a_thin_via();
     let items = emitted(script(
         &dir,
         r#"
@@ -1128,11 +1139,11 @@ fn a_failed_test_run_reports_through_the_tool_error() {
     let error = data(&items[0]);
     assert_eq!(error["code"], 1);
     assert!(
-        error["output"].as_str().unwrap().contains("annular-ring"),
+        error["output"].as_str().unwrap().contains("via-diameter"),
         "{error}"
     );
     assert!(
-        error["message"].as_str().unwrap().contains("annular-ring"),
+        error["message"].as_str().unwrap().contains("via-diameter"),
         "{error}"
     );
 }

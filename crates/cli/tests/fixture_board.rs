@@ -33,6 +33,17 @@ impl Board {
         Self(dir)
     }
 
+    /// Its via has 0.08 mm of copper around the hole. JLCPCB wants 0.10 mm.
+    fn with_a_thin_via(name: &str) -> Self {
+        let board = Self::new(name);
+        let path = board.0.join("board.kicad_pcb");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let old = "(via (at 26 22) (size 0.6)";
+        assert!(text.contains(old));
+        std::fs::write(&path, text.replace(old, "(via (at 26 22) (size 0.38)")).unwrap();
+        board
+    }
+
     fn run(&self, args: &[&str], stdin: Option<&str>) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
             .args(args)
@@ -162,8 +173,8 @@ fn the_dump_lists_every_kind_of_blocking_shape() {
 }
 
 #[test]
-fn jlcpcb_dfm_fails_only_the_thin_via_ring() {
-    let board = Board::new("dfm");
+fn jlcpcb_dfm_fails_only_the_thin_via() {
+    let board = Board::with_a_thin_via("dfm");
     let output = board.run(
         &["tests", "single-run", "JLCPCBDFM"],
         Some(r#"{"project":"board.kicad_pro"}"#),
@@ -172,9 +183,9 @@ fn jlcpcb_dfm_fails_only_the_thin_via_ring() {
     assert_eq!(output.status.code(), Some(1), "{text}");
     let failed: Vec<&str> = text.lines().filter(|line| line.starts_with('✗')).collect();
     assert_eq!(failed.len(), 1, "{text}");
-    assert!(failed[0].contains("JLCPCBDFM.annular-ring"), "{text}");
+    assert!(failed[0].contains("JLCPCBDFM.via-diameter"), "{text}");
     assert!(
-        text.contains("hole 0.150 mm annular at 26.00,22.00"),
+        text.contains("0.080 mm above the 0.300 mm hole at 26.00,22.00"),
         "{text}"
     );
 }
@@ -356,7 +367,7 @@ fn net_classes_say_which_nets_they_catch_and_which_class_wins() {
 
 #[test]
 fn a_test_run_as_json_has_the_findings_and_the_exit_code() {
-    let board = Board::new("tests-json");
+    let board = Board::with_a_thin_via("tests-json");
     let output = board.run(
         &["tests", "single-run", "JLCPCBDFM", "--format", "json"],
         Some(r#"{"project":"board.kicad_pro"}"#),
@@ -371,8 +382,8 @@ fn a_test_run_as_json_has_the_findings_and_the_exit_code() {
         .filter(|finding| finding["severity"] == "error")
         .collect();
     assert_eq!(failed.len(), 1, "{run}");
-    assert_eq!(failed[0]["subtest"], "annular-ring");
-    assert!(close(&failed[0]["value"], 0.15), "{run}");
+    assert_eq!(failed[0]["subtest"], "via-diameter");
+    assert!(close(&failed[0]["value"], 0.08), "{run}");
 
     // A spec that is refused leaves stdout to the data.
     let output = board.run(
@@ -684,7 +695,7 @@ fn board_rules_name_the_class_behind_each_length() {
 
 #[test]
 fn a_baseline_leaves_only_what_an_edit_added() {
-    let board = Board::new("baseline");
+    let board = Board::with_a_thin_via("baseline");
     let spec = r#"{"project": "board.kicad_pro"}"#;
     let run = |args: &[&str]| {
         let mut all = vec!["tests", "single-run", "JLCPCBDFM"];
@@ -700,7 +711,7 @@ fn a_baseline_leaves_only_what_an_edit_added() {
     assert!(text.contains("save_baseline writes one"), "{text}");
 
     let (code, text) = run(&["--save-baseline", "dfm.json"]);
-    assert_eq!(code, Some(1), "the fixture has a thin via ring: {text}");
+    assert_eq!(code, Some(1), "the board has a thin via: {text}");
     assert!(text.contains("dfm.json"), "{text}");
     let (code, text) = run(&["--baseline", "dfm.json"]);
     assert_eq!(code, Some(0), "{text}");
@@ -713,7 +724,7 @@ fn a_baseline_leaves_only_what_an_edit_added() {
     let old = "(via (at 26 22)";
     assert!(text.contains(old));
     let new = format!(
-        "(via (at 26.4 22) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net 1))\n  {old}"
+        "(via (at 26.4 22) (size 0.5) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net 1))\n  {old}"
     );
     std::fs::write(&path, text.replace(old, &new)).unwrap();
     let (code, text) = run(&["--baseline", "dfm.json"]);

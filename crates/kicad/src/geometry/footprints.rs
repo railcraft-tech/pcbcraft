@@ -66,6 +66,7 @@ impl Reader {
             place: self.place,
             is_in_bom: !attributes.contains(&"exclude_from_bom"),
             is_in_position_file: !attributes.contains(&"exclude_from_pos_files"),
+            is_unfitted: attributes.contains(&"dnp"),
             is_soldered: attributes
                 .iter()
                 .any(|own| ["smd", "through_hole"].contains(own)),

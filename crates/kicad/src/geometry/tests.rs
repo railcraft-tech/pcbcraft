@@ -1,7 +1,7 @@
 use pcbcraft_domain::geometry::{
-    apply_clearance, contains, outline_window, parse_window, point_blocked, shape_meets_window,
-    BoardGeometry, ClearanceClass, ClearanceRules, Curve, Hold, IslandRule, Outline, PadForm,
-    PadLink, Point, Relief, Shape, Source,
+    apply_clearance, contains, filled_separation, outline_window, parse_window, point_blocked,
+    shape_meets_window, BoardGeometry, ClearanceClass, ClearanceRules, Curve, Hold, IslandRule,
+    Outline, PadForm, PadLink, Point, Relief, Shape, Source,
 };
 
 use super::{parse_board, parse_tracks, read_all_rules, read_clearance_rules};
@@ -965,6 +965,72 @@ fn the_line_around_a_custom_pad_is_copper() {
     for (found, wanted) in edges.iter().zip([5.005, 6.05, 8.6]) {
         assert!((found - wanted).abs() < 1e-9, "{edges:?}");
     }
+}
+
+#[test]
+fn a_hole_in_the_opening_of_a_ring_is_beside_the_copper() {
+    let board = parse_board(
+        r#"(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+        (footprint "Hole" (layer "F.Cu") (at 50 50 90)
+            (property "Reference" "H3" (at 0 0) (layer "F.Fab"))
+            (pad "" np_thru_hole circle (at 0 0 90) (size 6.5 6.5) (drill 6.5) (layers "*.Cu"))
+            (pad "1" smd custom (at 4.575 0 90) (size 1 1) (layers "F.Cu") (options (anchor circle))
+                (primitives (gr_circle (center -4.575 0) (end 0 0) (width 1.85) (fill no))))))"#,
+    )
+    .unwrap();
+    let hole = &of(&board, Source::Hole)[0].occupied;
+    let pads = of(&board, Source::Pad).into_iter();
+    let gaps = pads.map(|pad| filled_separation(hole, &pad.occupied).distance);
+    let nearest = gaps.fold(f64::INFINITY, f64::min);
+    assert!((nearest - 0.4).abs() < 1e-6, "{nearest}");
+}
+
+#[test]
+fn a_ring_around_the_drill_of_its_own_pad_is_whole() {
+    let board = parse_board(
+        r#"(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+        (footprint "U" (layer "F.Cu") (at 5 5)
+            (property "Reference" "U1" (at 0 0) (layer "F.Fab"))
+            (pad "1" thru_hole custom (at 0 0) (size 1 1) (drill 1) (layers "F.Cu") (options (anchor circle))
+                (primitives (gr_circle (center 0 0) (end 0.75 0) (width 0.5) (fill no))))))"#,
+    )
+    .unwrap();
+    let pads = of(&board, Source::Pad);
+    assert!(pads.iter().any(|pad| matches!(
+        pad.occupied,
+        Outline::Circle { radius, .. } if (radius - 1.0).abs() < 1e-9
+    )));
+}
+
+#[test]
+fn a_shape_without_a_fill_is_only_its_line() {
+    let middle = Point::new(10.0, 10.0);
+    let holds_the_middle = |shape: &str, layer: &str| {
+        let text = format!(
+            r#"(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+            (footprint "TP" (layer "F.Cu") (at 10 10 45)
+                (property "Reference" "TP1" (at 0 0) (layer "F.Fab"))
+                ({shape} (layer "{layer}"))))"#
+        );
+        let board = parse_board(&text).unwrap();
+        assert!(!board.shapes.is_empty(), "{shape}");
+        let mut shapes = board.shapes.iter();
+        shapes.any(|shape| contains(&shape.occupied, middle))
+    };
+    let line = "(stroke (width 0.15) (type solid))";
+    let circle = format!("fp_circle (center 0 0) (end 1 0) {line}");
+    let rectangle = format!("fp_rect (start -1 -1) (end 1 1) {line}");
+    let polygon = format!("fp_poly (pts (xy -1 -1) (xy 1 -1) (xy 0 2)) {line}");
+    let all = [&circle, &rectangle, &polygon];
+    for shape in all {
+        assert!(!holds_the_middle(&format!("{shape} (fill no)"), "F.SilkS"));
+        assert!(holds_the_middle(&format!("{shape} (fill yes)"), "F.SilkS"));
+        // It stands for the body and for the place that the part needs.
+        assert!(holds_the_middle(&format!("{shape} (fill no)"), "F.Fab"));
+    }
+    // Files from before KiCad 6 say nothing about it.
+    assert!(!holds_the_middle(&circle, "F.SilkS"));
+    assert!(holds_the_middle(&polygon, "F.SilkS"));
 }
 
 #[test]

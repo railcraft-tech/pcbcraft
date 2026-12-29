@@ -21,6 +21,9 @@ use crate::saved::SavedFile;
 use crate::saved_board::is_same_item;
 use crate::sexp_util::{child, child_atom, child_number, is_locked, item_id, size_of, xy_child};
 
+/// Boards of KiCad 10 have a later date as their format.
+const KICAD_10: f64 = 20_250_101.0;
+
 pub(crate) const COPPER: [&str; 3] = ["segment", "arc", "via"];
 
 pub(crate) struct ClosedBoard {
@@ -46,6 +49,17 @@ struct Unsaved {
 impl ClosedBoard {
     pub fn open(kicad: &KiCad, board: &Path) -> Result<Self> {
         let file = read(board)?;
+        // Its answer about the zones would have another format than the board.
+        // Without kicad-cli the first check says that it is missing.
+        let format = format_of(&file, Form::first(&file));
+        let is_old = format.is_some_and(|format| format < KICAD_10);
+        if is_old && kicad.cli.version().is_ok_and(|(major, _)| major >= 10) {
+            bail!(
+                "{} is from KiCad 9 or older. Save the board once in KiCad, or run \
+                 `kicad-cli pcb upgrade` on it",
+                board.display()
+            );
+        }
         let unsaved: Option<Unsaved> = record::load(&unsaved_of(board))?;
         // On another file the change is not there any more.
         let unsaved = unsaved.filter(|own| own.file == digest(&file));
@@ -311,11 +325,7 @@ fn form_of(copper: &Copper, net: &str, free: bool) -> String {
 /// that it gave the copper there.
 pub(crate) fn filled_as_in(text: &str, filled: &str) -> Result<String> {
     let (root, other) = (Form::first(text), Form::first(filled));
-    let format = |text: &str, root: Option<Form>| -> Option<f64> {
-        let version = root?.child(text, "version")?;
-        version.numbers(text).first().copied()
-    };
-    if let (Some(own), Some(now)) = (format(text, root), format(filled, other)) {
+    if let (Some(own), Some(now)) = (format_of(text, root), format_of(filled, other)) {
         ensure!(
             own == now,
             "the file has the format {own}, and kicad-cli writes {now}. Save the board once in \
@@ -324,6 +334,7 @@ pub(crate) fn filled_as_in(text: &str, filled: &str) -> Result<String> {
     }
     let mut now = items_by_id(filled)?;
     let mut edits = Edits::default();
+    let mut paired = BTreeSet::new();
     for (id, form) in items_by_id(text)? {
         let Some(new) = now.remove(&id) else {
             continue;
@@ -333,7 +344,10 @@ pub(crate) fn filled_as_in(text: &str, filled: &str) -> Result<String> {
             net.map(|net| parse_sexp(net.text(text))).transpose()
         };
         let is_new = match form.head(text) {
-            "zone" => form.text(text) != new.text(filled),
+            "zone" => {
+                paired.insert(form.start);
+                form.text(text) != new.text(filled)
+            }
             kind if COPPER.contains(&kind) => net(text, form)? != net(filled, new)?,
             _ => false,
         };
@@ -341,7 +355,41 @@ pub(crate) fn filled_as_in(text: &str, filled: &str) -> Result<String> {
             edits.replace(form, new.text(filled));
         }
     }
+    // Teardrops are zones without an id, and KiCad makes them anew. The pours
+    // keep away from the new ones, so none of the old ones may stay.
+    let zones = |text: &str, root: Option<Form>| {
+        let forms = root.map_or_else(Vec::new, |root| root.children(text));
+        let zones = forms.into_iter().filter(|form| form.head(text) == "zone");
+        zones.collect::<Vec<_>>()
+    };
+    let own = zones(text, root);
+    let mut made: Vec<&str> = zones(filled, other)
+        .into_iter()
+        .filter(|zone| match id_of(filled, *zone) {
+            Some(id) => now.contains_key(&id),
+            None => true,
+        })
+        .map(|zone| zone.text(filled))
+        .collect();
+    for zone in own.iter().filter(|zone| !paired.contains(&zone.start)) {
+        match made.iter().position(|new| *new == zone.text(text)) {
+            Some(same) => drop(made.remove(same)),
+            None => edits.remove(text, *zone),
+        }
+    }
+    let last = own.last().copied();
+    let last = last.or_else(|| root?.children(text).last().copied());
+    if let Some(last) = last {
+        for zone in made {
+            edits.insert(last.end, format!("\n\t{zone}"));
+        }
+    }
     Ok(edits.made_in(text))
+}
+
+fn format_of(text: &str, root: Option<Form>) -> Option<f64> {
+    let version = root?.child(text, "version")?;
+    version.numbers(text).first().copied()
 }
 
 /// The things of a board that have an id.
@@ -349,13 +397,16 @@ pub(crate) fn items_by_id(text: &str) -> Result<HashMap<String, Form>> {
     let root = Form::first(text).context("the board file has no content")?;
     let mut items = HashMap::new();
     for form in root.children(text) {
-        let id = form.child(text, "uuid");
-        if let Some(id) = id.or_else(|| form.child(text, "tstamp")) {
-            let id = parse_sexp(id.text(text))?;
-            items.extend(atom_at(&id, 1).map(|id| (id.to_string(), form)));
-        }
+        items.extend(id_of(text, form).map(|id| (id, form)));
     }
     Ok(items)
+}
+
+fn id_of(text: &str, form: Form) -> Option<String> {
+    let id = form.child(text, "uuid");
+    let id = id.or_else(|| form.child(text, "tstamp"))?;
+    let id = parse_sexp(id.text(text)).ok()?;
+    atom_at(&id, 1).map(str::to_string)
 }
 
 /// The names of the nets by their numbers, which files before KiCad 10 have.
@@ -627,6 +678,23 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), other);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_board_of_kicad_9_is_refused_before_anything_is_done() {
+        let dir = ScratchDir::new("closed-old");
+        let board = dir.join("radio.kicad_pcb");
+        fs::write(&board, BOARD.replace("20260206", "20241229")).unwrap();
+        let bin = dir.join("kicad-cli");
+        let open = |version: &str| {
+            crate::scratch::write_program(&bin, &format!("#!/bin/sh\necho {version}\n"));
+            let cli = crate::KiCadCli::at(bin.clone());
+            ClosedBoard::open(&KiCad { cli }, &board).map(|_| ())
+        };
+        open("9.0.4").unwrap();
+        let refused = open("10.0.8").unwrap_err().to_string();
+        assert!(refused.contains("pcb upgrade"), "{refused}");
+    }
+
     #[test]
     fn only_the_zones_come_from_the_filled_copy() {
         let filled = BOARD
@@ -636,6 +704,19 @@ mod tests {
         let text = filled_as_in(BOARD, &filled).unwrap();
         let expected = BOARD.replace("\t\t(polygon", "\t\t(fill yes)\n\t\t(polygon");
         assert_eq!(text, expected);
+        // Teardrops have no id. The ones of the copy replace those of the board.
+        let teardrop =
+            |at: u8| format!("\n\t(zone\n\t\t(attr (teardrop (type padvia)))\n\t\t(at {at})\n\t)");
+        let with = |drops: &[u8]| {
+            let drops: String = drops.iter().map(|at| teardrop(*at)).collect();
+            format!(
+                "{}{drops}\n)\n",
+                BOARD.trim_end().strip_suffix(')').unwrap().trim_end()
+            )
+        };
+        for (own, new) in [(&[1, 2][..], &[2, 3][..]), (&[], &[1]), (&[1], &[])] {
+            assert_eq!(filled_as_in(&with(own), &with(new)).unwrap(), with(new));
+        }
         // Copper that KiCad gave another net is taken over, to be seen.
         let other = BOARD.replacen("(net \"GND\")", "(net \"SDA\")", 1);
         assert_eq!(filled_as_in(BOARD, &other).unwrap(), other);

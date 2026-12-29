@@ -631,7 +631,15 @@ impl State {
             for key in ["symbol", "area", "pins"] {
                 answer[key] = part[key].clone();
             }
-            let Exchanged { gone, new, renamed } = exchanged;
+            let Exchanged {
+                gone,
+                new,
+                renamed,
+                renumbered,
+                retyped,
+                is_changed,
+            } = exchanged;
+            answer["isChanged"] = json!(is_changed);
             let gone = gone
                 .iter()
                 .map(|(pin, net)| json!({"pin": pin, "net": net}));
@@ -640,6 +648,13 @@ impl State {
             let renamed = renamed.iter();
             let renamed = renamed.map(|(pin, was, is)| json!({"pin": pin, "was": was, "is": is}));
             answer["renamedPins"] = renamed.collect();
+            let renumbered = renumbered.iter();
+            let renumbered = renumbered.map(|(was, is)| json!({"was": was, "is": is}));
+            answer["renumberedPins"] = renumbered.collect();
+            let retyped = retyped
+                .iter()
+                .map(|(pin, was, is)| json!({"pin": pin, "was": was.as_str(), "is": is.as_str()}));
+            answer["retypedPins"] = retyped.collect();
         }
         Ok(Taken {
             crowd,

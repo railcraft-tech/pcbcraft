@@ -571,6 +571,14 @@ fn a_part_gets_what_is_new_in_its_symbol() {
     assert_eq!(only_in(&before, after), ["(length 1.27)"; 2]);
     assert_eq!(only_in(after, &before), ["(length 0.635)"; 2]);
 
+    // Only the drawing is new.
+    let filled = resistor("R", 1.27).replace("(type none)", "(type background)");
+    library(&main, &[filled]);
+    let written = changed(&main, exchanged(&main, "own:R"));
+    let filled = &written["demo.kicad_sch"];
+    assert_eq!(only_in(filled, &before), ["(type background)"]);
+    library(&main, &[resistor("R", 0.635)]);
+
     // Another part still needs the symbol as it was.
     let second = PART.replace("\"part\"", "\"other\"").replace("R1", "R2");
     let second = second

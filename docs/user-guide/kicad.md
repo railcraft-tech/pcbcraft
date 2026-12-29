@@ -230,7 +230,7 @@ In a script and over MCP it is `kicad_update_pcb`, with the same options: `kicad
 | `--apply` | Write the board |
 | `--refresh REF,REF` | Take the footprint of these parts from the library anew, for example after it was corrected there |
 | `--by-reference` | A part whose symbol is gone belongs to the new symbol with the same reference. For a part that was deleted in the schematic and drawn again |
-| `--delete-extra` | Delete the parts that the schematic does not have. Locked ones stay, and those that are marked as not in the schematic |
+| `--delete-extra` | Delete the parts that the schematic does not have. Locked ones stay, and those that are marked as not in the schematic. When the board has a part of the schematic more than once, all of them stay, and a note names it |
 
 A part of the board belongs to the symbol that KiCad noted in it, so a new reference is a change and not a new part. What follows the schematic: reference, value, fields, footprint, the sheet, the marks *do not populate*, *exclude from BOM* and *exclude from position files*, and the net of every pad. A sheet that was last saved before KiCad 10 cannot say *exclude from position files*, so that mark stays as the board has it.
 

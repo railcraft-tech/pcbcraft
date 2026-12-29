@@ -359,6 +359,9 @@ impl Plan {
 
     /// A page by its name, `/Power/`, the last part of it, or its file.
     pub fn page(&self, name: &str) -> Fallible<usize> {
+        if name.trim().is_empty() {
+            refuse!("a sheet has no empty name. The main sheet is \"/\"")
+        }
         let pages = self.schematic.pages.iter().enumerate();
         let wanted = name.trim_matches('/');
         let named = |page: &str| {

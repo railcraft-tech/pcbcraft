@@ -129,6 +129,7 @@ impl Draft {
             "gone": gone.collect::<Vec<_>>(),
             "goneWarnings": by_rule,
             "wrong": wrong.iter().map(Wrong::json).collect::<Vec<_>>(),
+            "renamedNets": renamed(&before.nets, &after.nets),
             "total": total(violations(before), violations(&after)),
         });
         Ok(Verdict { confirmed, answer })
@@ -167,6 +168,24 @@ impl Basis {
         let found = Findings::of(&**self.trial(files, main)?)?;
         Ok(self.findings.get_or_init(|| found))
     }
+}
+
+/// Nets that have another name in KiCad now. The names that KiCad makes up from a
+/// pin change with every part, and nobody relies on them.
+fn renamed(before: &[TrialNet], after: &[TrialNet]) -> Vec<Value> {
+    let is_made_up = |name: &str| name.starts_with("Net-(") || name.starts_with("unconnected-(");
+    let names: BTreeSet<&str> = after.iter().map(|net| net.name.as_str()).collect();
+    let nets = after.iter();
+    let nets = nets.flat_map(|net| net.pins.iter().map(|pin| (pin, net.name.as_str())));
+    let net_of: HashMap<&Pin, &str> = nets.collect();
+    let lost = before.iter();
+    let lost = lost.filter(|net| !is_made_up(&net.name) && !names.contains(net.name.as_str()));
+    let renamed = lost.filter_map(|net| {
+        let to = net.pins.iter().filter_map(|pin| net_of.get(pin).copied());
+        let to: BTreeSet<&str> = to.collect();
+        (!to.is_empty()).then(|| json!({"was": net.name, "is": to}))
+    });
+    renamed.collect()
 }
 
 /// A connection of KiCad that is not that of the plan.
@@ -249,17 +268,28 @@ fn wrong(plan: &Plan, nets: &[TrialNet]) -> Vec<Wrong> {
 struct Keyed<'a> {
     finding: &'a ErcFinding,
     net: Option<String>,
+    parts: Option<String>,
 }
 
-/// The nets at the pins of a schematic, by the page and the place.
 struct Keys {
+    /// The nets at the pins of a schematic, by the page and the place.
     nets: HashMap<(String, Spot), String>,
+    /// The references of its symbols, by the page and the id.
+    parts: HashMap<(String, String), String>,
 }
 
 impl Keys {
     fn of(schematic: &Schematic) -> Self {
         let found = Nets::of(schematic);
         let mut nets = HashMap::new();
+        let symbols = schematic.pages.iter().flat_map(|page| {
+            let symbols = schematic.sheets[page.sheet].symbols.iter();
+            symbols.map(|own| {
+                let reference = own.reference(&page.path).to_string();
+                ((page.name.clone(), own.id.clone()), reference)
+            })
+        });
+        let parts = symbols.collect();
         for cluster in &found.clusters {
             let Some(net) = cluster.net else { continue };
             let page = &schematic.pages[cluster.page];
@@ -272,11 +302,11 @@ impl Keys {
                 }
             }
         }
-        Self { nets }
+        Self { nets, parts }
     }
 
-    /// KiCad names one pin of a net that something is wrong with, and not always
-    /// the same one.
+    /// KiCad names one pin of a net that something is wrong with, or one unit of a
+    /// part, and not always the same one.
     fn keyed<'a>(&self, findings: &'a [ErcFinding]) -> Vec<Keyed<'a>> {
         let keyed = findings.iter().map(|finding| {
             let items = finding.violation.items.iter();
@@ -290,7 +320,21 @@ impl Keys {
                 let nets: Vec<String> = nets.into_iter().collect();
                 format!("{} {}", finding.violation.kind, nets.join(" "))
             });
-            Keyed { finding, net }
+            let parts = finding.violation.items.iter().map(|item| {
+                let id = item.uuid.clone()?;
+                self.parts.get(&(finding.sheet.clone(), id)).cloned()
+            });
+            let parts: Option<BTreeSet<String>> = parts.collect();
+            let parts = parts.filter(|parts| !parts.is_empty());
+            let parts = parts.map(|parts| {
+                let parts: Vec<String> = parts.into_iter().collect();
+                format!("{} {}", finding.violation.kind, parts.join(" "))
+            });
+            Keyed {
+                finding,
+                net,
+                parts,
+            }
         });
         keyed.collect()
     }
@@ -309,7 +353,8 @@ fn changes<'a>(old: Vec<Keyed<'a>>, new: Vec<Keyed<'a>>) -> (Vec<Keyed<'a>>, Vec
             by_place(&own.finding.violation)?
         ))
     });
-    unmatched(old, new, |own| own.net.clone())
+    let (old, new) = unmatched(old, new, |own| own.net.clone());
+    unmatched(old, new, |own| own.parts.clone())
 }
 
 fn spot_of(item: &ViolationItem) -> Option<Spot> {
@@ -332,4 +377,55 @@ fn finding_json(finding: &ErcFinding, set_place: impl Fn(&mut Value, Spot)) -> V
         "sheet": finding.sheet,
         "items": items.collect::<Vec<_>>(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::finding;
+    use super::*;
+
+    #[test]
+    fn a_net_with_another_name_is_named() {
+        let net = |name: &str, pins: &[&str]| TrialNet {
+            name: name.into(),
+            pins: pins
+                .iter()
+                .map(|part| (part.to_string(), "1".to_string()))
+                .collect(),
+        };
+        let before = [
+            net("/CH1/OUT", &["R1", "R2"]),
+            net("Net-(R3-Pad1)", &["R3"]),
+            net("GND", &["C1", "C2"]),
+            net("/GONE", &["C9"]),
+        ];
+        // C2 went to another net, which is no other name for GND.
+        let after = [
+            net("/OUT", &["R1", "R2", "R4"]),
+            net("/IN", &["R3", "C2"]),
+            net("GND", &["C1"]),
+        ];
+        let expected = json!({"was": "/CH1/OUT", "is": ["/OUT"]});
+        assert_eq!(renamed(&before, &after), [expected]);
+    }
+
+    #[test]
+    fn a_finding_about_a_part_is_the_same_at_another_unit() {
+        let old = [finding(
+            "missing_power_pin",
+            "u2-a",
+            Spot::from_mm(87.0, 84.0),
+        )];
+        let new = |id: &str| [finding("missing_power_pin", id, Spot::from_mm(87.0, 63.0))];
+        let part = |id: &str, part: &str| (("/".to_string(), id.to_string()), part.to_string());
+        let parts = [part("u2-a", "U2"), part("u2-b", "U2"), part("u3", "U3")];
+        let keys = Keys {
+            nets: HashMap::new(),
+            parts: parts.into(),
+        };
+        let appeared = |new: &[ErcFinding]| changes(keys.keyed(&old), keys.keyed(new)).1.len();
+        assert_eq!(appeared(&new("u2-b")), 0);
+        assert_eq!(appeared(&new("u3")), 1);
+        assert_eq!(appeared(&new("wire")), 1);
+    }
 }

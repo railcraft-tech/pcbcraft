@@ -26,6 +26,12 @@ pub struct Exchanged {
     pub new: Vec<String>,
     /// Pins with another name: the number now, and both names.
     pub renamed: Vec<(String, String, String)>,
+    /// Pins with another number, before and now.
+    pub renumbered: Vec<(String, String)>,
+    /// Pins of another type: the number now, and both types.
+    pub retyped: Vec<(String, PinKind, PinKind)>,
+    /// Whether anything of it is new.
+    pub is_changed: bool,
 }
 
 impl Plan {
@@ -80,6 +86,7 @@ impl Plan {
         if old.lib_id == lib.id && old.lib.is_like(lib) {
             return Ok(Vec::new());
         }
+        answer.is_changed = true;
         let unit = old.unit_on(self.path(first));
         let is_here = |pin: &LibPin| pin.portion.is_in(unit, old.style);
         let mut pairs = pairs(&old.lib, lib, by);
@@ -115,6 +122,14 @@ impl Plan {
                 let [was, is_now] = names;
                 answer.renamed.push((is.number.clone(), was, is_now));
             }
+            if is.number != pin.number {
+                let numbers = (pin.number.clone(), is.number.clone());
+                answer.renumbered.push(numbers);
+            }
+            if is.kind != pin.kind {
+                let own = (is.number.clone(), pin.kind, is.kind);
+                answer.retyped.push(own);
+            }
         }
         let known: BTreeSet<usize> = pairs.values().copied().collect();
         let new = lib.pins.iter().enumerate();
@@ -125,6 +140,7 @@ impl Plan {
             && old.lib.body(unit, old.style) == lib.body(unit, old.style);
         answer.new.extend(new);
 
+        let near = self.crowd(old, place, &joined);
         let Some(lifted) = self.lift(place, id, &cut) else {
             refuse!("the symbol {} is gone", old.lib_id)
         };
@@ -147,7 +163,13 @@ impl Plan {
             self.fresh.insert(id.to_string());
         }
         self.check_pins(&symbol, place, &joined)?;
-        Ok(self.crowd(&symbol, place, &joined))
+        // What stood as near to the old symbol is not in the way of the new one.
+        let mut crowd = self.crowd(&symbol, place, &joined);
+        crowd.retain(|own| {
+            let mut near = near.iter();
+            !near.any(|was| was.what == own.what && was.gap <= own.gap)
+        });
+        Ok(crowd)
     }
 
     /// Tells the nets which pins stand for those of a symbol now. The nets of pins

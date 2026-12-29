@@ -91,7 +91,7 @@ A new sheet with its box on the main one, or one that is there already. The next
 | `all_sheets` | `true` writes `rev`, `date`, `company`, and `comments` on every sheet of the project |
 | `description` | What the sheet is for, in one line of at most 60 characters. It stands below the box and moves with it |
 | `parent` | The sheet that gets the box, when it is not the main one |
-| `at` | The upper left corner of the box. Without it, the box stands beside the one that it shares the most nets with, so that straight lines join them. It moves the box of a sheet that is there, with its connections |
+| `at` | The upper left corner of the box. Without it, the box stands beside the one that it shares the most nets with, so that straight lines join them. It moves the box of a sheet that is there, with its connections. A box with a pin for a bus, such as `D[0..7]`, can only be moved in KiCad |
 | `size` | Width and height of the box, in steps. It gets larger when its pins need more room |
 | `pins` | Where the pins of the box are, from top to bottom: `#{ left: ["VIN"], right: ["SDA", "SCL"] }`. Pins that it does not name stay on their side, below these |
 | `paper` | `"A3"`, or `"A4 portrait"`. Without it, the smallest of A4 to A0 with room for everything |
@@ -173,7 +173,7 @@ Other `value`, `footprint`, `fields`, `dnp`, `in_bom`, or `in_pos`, for all unit
 | `pins_by` | How pins belong together: `"number"`, the usual way, or `"name"`. Pins that find no other this way are tried the other way |
 | `force` | Also when the new symbol is too near to something |
 
-The answer adds `symbol`, `area`, `pins`, `gonePins`, an array of `pin` and the `net` that it was on, `newPins`, the numbers of pins that the old symbol did not have, and `renamedPins` with `pin`, `was`, and `is`. New pins are open until something connects them. Lines at pins that are where they were stay, and the others are drawn anew.
+The answer adds `symbol`, `area`, `pins`, `gonePins`, an array of `pin` and the `net` that it was on, `newPins`, the numbers of pins that the old symbol did not have, and `renamedPins`, `renumberedPins`, and `retypedPins` with `was` and `is`, the first and the last also with `pin`. A pin that has the type `no_connect` now can be on no net, so give its net away with `disconnect`. `isChanged` is `false` when nothing was new. New pins are open until something connects them. Lines at pins that are where they were stay, and the others are drawn anew.
 
 ### .refresh_symbol(reference, args)
 
@@ -186,6 +186,7 @@ let d = s.draft();
 for part in s.parts {
     if part.symbol != "Project:AP2112" { continue; }
     let answer = d.refresh_symbol(part.ref);
+    if !answer.ok { print(`${part.ref}: ${answer.violations}`); continue; }
     if !answer.gonePins.is_empty() { print(`${part.ref} lost ${answer.gonePins}`); }
 }
 d.report()
@@ -357,6 +358,7 @@ Let KiCad check the draft on a copy of the project, and compare it with the proj
 | `gone` | Errors that the draft solves, in the same form |
 | `goneWarnings` | How many warnings of each rule are gone |
 | `wrong` | Pins that KiCad's netlist connects differently than the draft, or does not have. KiCad 11 leaves out a pin for which the footprint has no pad |
+| `renamedNets` | Nets that have another name in KiCad than before: `was`, and `is`, an array. Names such as `Net-(R1-Pad1)`, which KiCad makes up, are left out. A label that is new or gone can change a name, also when no step asked for it. Net classes and rules by the old name do not fit any more, and `kicad update-pcb` gives the copper the new one |
 | `total` | All findings, `before` and `after`, and `rules`, how many there are of each rule after it |
 
 It needs `kicad-cli` and takes a second on a small project, and 8 seconds on one with 2 MB of sheets. `apply` does the same check, so run `verify` when the answer decides something before that.

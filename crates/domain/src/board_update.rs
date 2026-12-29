@@ -189,6 +189,8 @@ pub enum Problem {
     SameReference,
     /// Nothing on the board has this reference.
     NotThere,
+    /// The board has several parts of this symbol.
+    Twice,
 }
 
 impl BoardUpdate {
@@ -235,11 +237,24 @@ pub fn compare(wanted: &[WantedPart], board: &PlacedBoard, wishes: &Wishes) -> B
         }
     }
     let kept: BTreeSet<usize> = pairs.values().copied().collect();
+    let symbols = wanted
+        .iter()
+        .flat_map(|part| part.paths.iter().map(move |path| (path.as_str(), part)));
+    let symbols: BTreeMap<&str, &WantedPart> = symbols.collect();
     for (index, part) in board.parts.iter().enumerate() {
         if kept.contains(&index) || part.is_board_only {
             continue;
         }
-        let is_deleted = wishes.delete_extra && !part.is_locked;
+        // Which of two parts of a symbol is too many only a person knows.
+        let path = part.path.as_deref();
+        let twin = path.and_then(|path| symbols.get(path));
+        if let Some(twin) = twin {
+            let problem = (twin.reference.clone(), Problem::Twice);
+            if !update.problems.contains(&problem) {
+                update.problems.push(problem);
+            }
+        }
+        let is_deleted = wishes.delete_extra && !part.is_locked && twin.is_none();
         let same = |new: &usize| wanted[*new].reference == part.reference;
         if !is_deleted && update.add.iter().any(same) {
             let problem = (part.reference.clone(), Problem::SameReference);
@@ -639,6 +654,25 @@ mod tests {
             "it is locked"
         );
         assert!(deleted[1].is_deleted);
+    }
+
+    #[test]
+    fn a_copy_of_a_part_is_named_and_stays() {
+        let board = board(vec![placed("R1", &[]), placed("R1", &[])], &[]);
+        let wishes = Wishes {
+            delete_extra: true,
+            ..Wishes::default()
+        };
+        let update = compare(&[wanted("R1", &[])], &board, &wishes);
+        assert_eq!(update.problems, [("R1".to_string(), Problem::Twice)]);
+        assert_eq!(
+            update.extra,
+            [Extra {
+                placed: 1,
+                is_deleted: false
+            }]
+        );
+        assert!(update.is_empty());
     }
 
     #[test]

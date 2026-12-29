@@ -1,6 +1,6 @@
 //! The boxes of sheets and their pins.
 
-use super::super::{Label, Placed};
+use super::super::{Bus, Label, Placed};
 use super::*;
 
 impl Plan {
@@ -110,6 +110,15 @@ impl Plan {
         change: impl FnOnce(&mut SheetBox),
     ) -> Fallible<()> {
         let (id, from, index) = self.box_of(page)?;
+        let aliases = &self.schematic.aliases;
+        let mut pins = self.content(from).boxes[index].pins.iter();
+        if let Some(bus) = pins.find(|pin| Bus::parse(&pin.name, aliases).is_some()) {
+            refuse!(
+                "the box of {} has the pin {} for a bus, and pcbcraft draws no buses. Change this box in KiCad",
+                self.schematic.pages[page].name,
+                shown(&bus.name)
+            )
+        }
         let path = self.path(self.first_page(self.sheet_of(from))).to_string();
         let content = self.content_mut(from);
         let mut own = content.boxes.remove(index);

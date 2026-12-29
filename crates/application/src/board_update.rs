@@ -25,8 +25,10 @@ const PARITY: [&str; 6] = [
     "footprint_symbol_mismatch",
     "footprint_symbol_field_mismatch",
 ];
+/// A pad has another net than its pin, or a pin has no pad.
+const PIN_OR_NET: &str = "net_conflict";
 /// Those that an update always settles.
-const SETTLED: [&str; 2] = ["missing_footprint", "net_conflict"];
+const SETTLED: [&str; 2] = ["missing_footprint", PIN_OR_NET];
 
 /// A project whose board follows its schematic. The paths have their links
 /// resolved.
@@ -52,6 +54,22 @@ struct Plan {
     placed: PlacedBoard,
     update: BoardUpdate,
     footprints: BTreeMap<String, FoundFootprint>,
+}
+
+struct PinsWithoutPad {
+    reference: String,
+    note: String,
+    /// The update puts this footprint on the board.
+    is_new: bool,
+}
+
+/// Whether the words of KiCad about a thing, in any language, name a part.
+fn is_named(what: &str, reference: &str) -> bool {
+    let is_end = |c: Option<char>| !c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    what.match_indices(reference).any(|(at, _)| {
+        let after = &what[at + reference.len()..];
+        is_end(what[..at].chars().next_back()) && is_end(after.chars().next())
+    })
 }
 
 pub fn update(desk: &Desk, request: &Request) -> Result<Value> {
@@ -128,14 +146,17 @@ fn save(desk: &Desk, plan: &Plan, made: &UpdatedBoard, answer: &mut Value) -> Re
     };
     answer["drc"] = difference(&before, &after);
     // What the board had before and still has is in `parity` and in the notes.
-    let new = answer["drc"]["appeared"].as_array();
-    let new = new
-        .into_iter()
-        .flatten()
-        .filter_map(|own| own["rule"].as_str());
-    let is_wrong = new.into_iter().any(|rule| SETTLED.contains(&rule));
-    let is_explained = plan.pins_without_pad().iter().any(|(_, is_new)| *is_new);
-    if is_wrong && !is_explained {
+    let new = answer["drc"]["appeared"].as_array().into_iter().flatten();
+    let without_pad = plan.pins_without_pad();
+    let is_explained = |own: &Value| {
+        let items = own["items"].as_array().into_iter().flatten();
+        let mut items = items.filter_map(|item| item["what"].as_str());
+        let mut parts = without_pad.iter().filter(|part| part.is_new);
+        own["rule"] == PIN_OR_NET
+            && items.any(|what| parts.any(|part| is_named(what, &part.reference)))
+    };
+    let mut wrong = new.filter(|own| SETTLED.iter().any(|rule| own["rule"] == *rule));
+    if wrong.any(|own| !is_explained(own)) {
         answer["ok"] = json!(false);
         answer["problems"] = json!([
             "KiCad says that the board still does not follow the schematic, see parity. Nothing \
@@ -198,7 +219,7 @@ impl Plan {
         }
         for (reference, problem) in &self.update.problems {
             match problem {
-                Problem::NoFootprint => {}
+                Problem::NoFootprint | Problem::Twice => {}
                 Problem::SameReference => found.push(format!(
                     "{reference}: the board has a {reference} that is from another symbol. When \
                      it is the same part, drawn again, use by_reference. When it is an old one, \
@@ -226,13 +247,19 @@ impl Plan {
     fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
         for (reference, problem) in &self.update.problems {
-            if *problem == Problem::NoFootprint {
-                notes.push(format!(
+            match problem {
+                Problem::NoFootprint => notes.push(format!(
                     "{reference} names no footprint, so it does not come to the board"
-                ));
+                )),
+                Problem::Twice => notes.push(format!(
+                    "the board has the part of the symbol {reference} more than once. Delete the \
+                     ones that are too many, because only one of them follows the schematic"
+                )),
+                Problem::SameReference | Problem::NotThere => {}
             }
         }
-        notes.extend(self.pins_without_pad().into_iter().map(|(note, _)| note));
+        let without_pad = self.pins_without_pad().into_iter();
+        notes.extend(without_pad.map(|part| part.note));
         for net in self.update.nets.iter().filter(|net| !net.others.is_empty()) {
             notes.push(format!(
                 "the pads of {} are on {} and {} now. Its copper goes to {}, so it has to be cut",
@@ -248,9 +275,8 @@ impl Plan {
         notes
     }
 
-    /// Pins that no pad of their footprint belongs to, for each part, and whether
-    /// the update puts this footprint on the board.
-    fn pins_without_pad(&self) -> Vec<(String, bool)> {
+    /// The parts with pins that no pad of their footprint belongs to.
+    fn pins_without_pad(&self) -> Vec<PinsWithoutPad> {
         let mut found = Vec::new();
         let exchanged = self.update.parts.iter().filter(|part| part.is_exchanged);
         let exchanged: BTreeSet<usize> = exchanged.map(|part| part.wanted).collect();
@@ -279,7 +305,11 @@ impl Plan {
                     part.footprint,
                     pins.join(", ")
                 );
-                found.push((note, placed.is_none()));
+                found.push(PinsWithoutPad {
+                    reference: part.reference.clone(),
+                    note,
+                    is_new: placed.is_none(),
+                });
             }
         }
         found
@@ -362,7 +392,7 @@ mod tests {
     use std::sync::Mutex;
 
     use pcbcraft_domain::board_update::{PadNet, PlacedPart};
-    use pcbcraft_domain::validate::Severity;
+    use pcbcraft_domain::validate::{Severity, ViolationItem};
 
     use super::*;
     use crate::ports::{Definition, Edit, OpenBoard, SavedState, WaitingChange};
@@ -377,7 +407,7 @@ mod tests {
         is_only_on_board: bool,
         /// What KiCad finds in every board.
         finds: Option<&'static str>,
-        /// Only when the board has this part.
+        /// About this part, and only when the board has it.
         finds_from: &'static str,
         is_locked: bool,
         waits: bool,
@@ -494,7 +524,12 @@ mod tests {
                 severity: Severity::Error,
                 kind: kind.into(),
                 description: "wrong".into(),
-                items: Vec::new(),
+                items: vec![ViolationItem {
+                    description: format!("Pad 7 [GND] of {} on F.Cu", self.finds_from),
+                    uuid: None,
+                    x_mm: None,
+                    y_mm: None,
+                }],
             });
             Ok((found.into_iter().collect(), text.to_string()))
         }
@@ -635,12 +670,24 @@ mod tests {
     }
 
     #[test]
+    fn a_note_about_one_part_does_not_excuse_another() {
+        let mut project = Project::new("R1", &["R1", "R2", "R20"]);
+        project.wanted[1].pads.insert("7".into(), PadNet::default());
+        (project.finds, project.finds_from) = (Some("net_conflict"), "R20");
+        assert!(problem(&project.update(|_| {}).unwrap()).contains("see parity"));
+        assert_eq!(project.has(), "R1");
+        (project.finds, project.finds_from) = (Some("missing_footprint"), "R2");
+        assert!(problem(&project.update(|_| {}).unwrap()).contains("see parity"));
+    }
+
+    #[test]
     fn what_needs_a_person_is_a_note() {
         let mut project = Project::new("R1 R9", &["R1", "R2", "TP1"]);
         project.wanted[1].pads.insert("7".into(), PadNet::default());
         project.wanted[2].footprint.clear();
         // KiCad complains about the pin, and the note says why.
         project.finds = Some("net_conflict");
+        project.finds_from = "R2";
         let answer = project.update(|_| {}).unwrap();
         assert_eq!(answer["saved"], true, "{answer}");
         assert_eq!(

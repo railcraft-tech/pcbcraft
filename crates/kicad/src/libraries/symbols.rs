@@ -11,7 +11,7 @@ use pcbcraft_domain::schematic::LibSymbol;
 use pcbcraft_domain::search::Wanted;
 
 use super::{Libraries, Library, Table};
-use crate::form::Form;
+use crate::form::{Edits, Form};
 use crate::layout::quoted;
 use crate::net::parse_sexp;
 use crate::schematic::lib_symbol;
@@ -41,7 +41,7 @@ impl Libraries {
         let missing = || format!("the library of {id} is at {}", library.path.display());
         let mut names = Vec::new();
         for file in library.files(EXTENSION).with_context(missing)? {
-            let text = fs::read_to_string(&file).with_context(missing)?;
+            let text = with_empty_texts(fs::read_to_string(&file).with_context(missing)?);
             if let Some(definition) = resolved(&text, name)? {
                 return Ok(renamed(&definition, name, id));
             }
@@ -109,6 +109,39 @@ fn symbols(text: &str) -> impl Iterator<Item = (String, Form)> + '_ {
 fn property_text(symbol: &str, name: &str) -> Option<String> {
     let start = symbol.find(&format!("(property \"{name}\""))?;
     Form::at(symbol, start)?.string(symbol, 1)
+}
+
+/// Since this format an empty text is `""`. Before, `~` stood for it.
+const EMPTY_TEXTS: f64 = 20_250_318.0;
+
+/// A library with the empty texts that a sheet of KiCad 10 has. There a pin named
+/// `~` would have this name, and so would its net.
+fn with_empty_texts(text: String) -> String {
+    let Some(root) = Form::first(&text) else {
+        return text;
+    };
+    let format = root.child(&text, "version");
+    let format = format.and_then(|own| own.numbers(&text).first().copied());
+    if format.is_none_or(|format| format >= EMPTY_TEXTS) || !text.contains("\"~\"") {
+        return text;
+    }
+    let mut edits = Edits::default();
+    let mut left = root.children(&text);
+    while let Some(form) = left.pop() {
+        let place = match form.head(&text) {
+            "symbol" | "pin" => {
+                left.extend(form.children(&text));
+                continue;
+            }
+            "property" => 1,
+            "name" | "number" => 0,
+            _ => continue,
+        };
+        if form.string(&text, place).as_deref() == Some("~") {
+            edits.replace_span(form.string_span(&text, place).unwrap_or_default(), "\"\"");
+        }
+    }
+    edits.made_in(&text)
 }
 
 /// The definition with all that it takes over from the symbols it extends.
@@ -269,6 +302,28 @@ mod tests {
         assert!(text.starts_with("(symbol \"own:LDO_3V3_A\""), "{text}");
         assert!(text.contains("(symbol \"LDO_3V3_A_1_1\""), "{text}");
         assert!(!text.contains("extends"), "{text}");
+    }
+
+    #[test]
+    fn an_older_library_says_nothing_as_kicad_10_does() {
+        let pin = "(pin input line (at 0 0 0) (length 2) (name \"~\") (number \"1\"))";
+        let own = |format: u32| {
+            let text = format!(
+                "(kicad_symbol_lib (version {format}) (symbol \"R\" \
+                 (property \"Datasheet\" \"~\" (at 0 0 0)) (property \"~\" \"a~\" (at 0 0 0)) \
+                 (symbol \"R_1_1\" (text \"~\" (at 0 0 0)) {pin})))"
+            );
+            let folder = project();
+            fs::write(folder.join("own.kicad_sym"), text).unwrap();
+            let libraries = Libraries::with(&folder, None, Table::Symbols).unwrap();
+            libraries.definition("own:R").unwrap()
+        };
+        let new = own(20251024);
+        assert_eq!(new.matches("\"~\"").count(), 4);
+        let converted = new
+            .replace("(name \"~\")", "(name \"\")")
+            .replace("\"Datasheet\" \"~\"", "\"Datasheet\" \"\"");
+        assert_eq!(own(20241209), converted);
     }
 
     #[test]

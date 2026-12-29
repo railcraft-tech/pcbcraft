@@ -111,6 +111,92 @@ fn a_symbol_that_is_the_same_changes_nothing() {
 }
 
 #[test]
+fn a_supply_symbol_at_a_pin_is_not_in_the_way_of_the_new_symbol() {
+    let mut schematic = old();
+    let main = &mut schematic.sheets[0];
+    let pin = main.symbols[0].pins().next().unwrap().at;
+    main.wires.retain(|own| !own.ends.contains(&pin));
+    main.labels.retain(|own| own.at != pin);
+    let Sign::Supply(ground) = ground_symbol("GND") else {
+        unreachable!()
+    };
+    main.symbols.push(ground.moved(pin));
+    let reference = main.symbols[0].reference("/main").to_string();
+    let mut lib = (*main.symbols[0].lib).clone();
+    lib.fields.push(field("Datasheet", "https://new"));
+    let mut plan = Plan::new(schematic);
+    let answer = exchange(&mut plan, &reference, lib.clone(), PinMatch::Number);
+    assert!(answer.is_changed);
+    // A body that grows over it is.
+    let grown = lib.strokes[0].area.grown(at(4, 4).x);
+    lib.strokes[0].area = grown;
+    let near = plan.exchange(&reference, &Arc::new(lib), PinMatch::Number, false);
+    assert!(near.unwrap().is_err());
+}
+
+#[test]
+fn pins_with_another_number_or_type_are_named() {
+    let lib = LibSymbol {
+        fields: fields("U"),
+        ..part(
+            "Lib:OTHER",
+            &["1:VIN:power_in", "9:EN:no_connect", "3:FB:input"],
+            &["4:SW:output", "5:BOOT", "6:PG"],
+        )
+    };
+    let answer = exchange(&mut wired(), "U1", lib, PinMatch::Name);
+    assert_eq!(answer.renumbered, [("2".to_string(), "9".to_string())]);
+    let retyped: Vec<_> = answer.retyped.iter().map(|own| (&*own.0, own.2)).collect();
+    assert!(retyped.contains(&("9", PinKind::NoConnect)), "{retyped:?}");
+}
+
+#[test]
+fn another_unit_on_a_sheet_that_is_shown_twice_is_of_the_same_parts() {
+    let mut two = part("Lib:DUAL", &["1", "2"], &["3", "4"]);
+    for (pin, unit) in two.pins.iter_mut().zip([1, 2, 1, 2]) {
+        pin.portion.unit = unit;
+    }
+    let mut schematic = twice();
+    let own = &mut schematic.sheets[1].symbols[0];
+    (own.lib_id, own.lib) = (two.id.clone(), Arc::new(two.clone()));
+    // Either of its names will do.
+    for name in ["R1", "R2"] {
+        let mut plan = Plan::new(schematic.clone());
+        let unit = NewSymbol {
+            unit: 2,
+            ..new(name, two.clone(), at(50, 30))
+        };
+        let id = plan.place(unit, Place::Sheet(1), false).unwrap().unwrap();
+        let sheet = &plan.draw().schematic.sheets[1];
+        let own = sheet.symbols.iter().find(|own| own.id == id).unwrap();
+        let names: Vec<&str> = own.uses.iter().map(|own| own.reference.as_str()).collect();
+        assert_eq!(names, ["R1", "R2"]);
+        assert_eq!(own.field("Reference"), Some("R1"));
+    }
+}
+
+#[test]
+fn a_box_with_a_bus_is_left_alone() {
+    let mut schematic = old();
+    let pins = [("D[0..7]", at(60, 60))];
+    schematic.sheets[0].boxes.push(sheet_box("Ram", &pins));
+    let below = Sheet {
+        file: "ram.kicad_sch".to_string(),
+        ..Sheet::default()
+    };
+    let mut plan = Plan::new(project(schematic.sheets.remove(0), vec![below]));
+    let error = plan.move_box(1, at(80, 60)).unwrap_err().to_string();
+    assert!(error.contains("D[0..7] for a bus"), "{error}");
+}
+
+#[test]
+fn the_main_sheet_is_not_the_one_without_a_name() {
+    let plan = Plan::new(old());
+    assert_eq!(plan.page("/").unwrap(), 0);
+    assert!(plan.page("").is_err());
+}
+
+#[test]
 fn fields_that_somebody_wrote_stay_with_another_symbol() {
     let mut plan = wired();
     let mut lib = chip();
@@ -184,6 +270,24 @@ fn what_no_part_is_connected_to_is_swept_away() {
     assert_eq!(plan.sweep(0).len(), 2);
     assert_eq!(plan.sweepings(0), []);
     assert!(plan.draw().schematic == old());
+}
+
+#[test]
+fn what_is_left_when_something_was_swept_away_goes_too() {
+    // A label for the sheet above, and one with its name in another group.
+    let mut schematic = grouped();
+    let main = &mut schematic.sheets[0];
+    let frames = main.notes.iter().filter(|own| own.kind == NoteKind::Frame);
+    let corners: Vec<Spot> = frames.map(|own| own.area.min).collect();
+    for (kind, corner) in [LabelKind::Sheet, LabelKind::Local]
+        .into_iter()
+        .zip(corners)
+    {
+        main.labels.push(label(kind, "LOST", corner + at(1, 3)));
+    }
+    let mut plan = Plan::new(schematic);
+    assert_eq!(plan.sweep(0).len(), 2);
+    assert_eq!(plan.sweepings(0), []);
 }
 
 #[test]

@@ -264,13 +264,13 @@ fn indented(forms: &str, depth: usize) -> String {
 }
 
 /// The name and the value of a property.
-fn property(text: &str, form: Form) -> Result<(String, String)> {
+pub(super) fn property(text: &str, form: Form) -> Result<(String, String)> {
     let item = parse_sexp(form.text(text))?;
     let word = |index| atom_at(&item, index).unwrap_or_default().to_string();
     Ok((word(1), word(2)))
 }
 
-fn set_property(text: &str, form: Form, value: &str, edits: &mut Edits) {
+pub(super) fn set_property(text: &str, form: Form, value: &str, edits: &mut Edits) {
     // The name of the filters has no quotes, those of fields have.
     if let Some(span) = form.string_span(text, 1) {
         edits.replace_span(span, quoted(value));

@@ -250,7 +250,9 @@ fn a_footprint_is_found_in_a_library_or_on_the_board() {
     fs::write(folder.join("fp-lib-table"), table).unwrap();
     let ids = ["own:R", "own:R2", "own:R3", "gone:X"].into();
     let board = folder.join("a.kicad_pcb");
-    let found = KiCad::from_env().footprints(&board, BOARD, &ids).unwrap();
+    let wiring = "(property \"Wiring\" \"to J1\" (at 0 0) (layer \"F.Fab\"))";
+    let text = BOARD.replacen("(pad \"1\"", &format!("{wiring}\n\t\t(pad \"1\""), 1);
+    let found = KiCad::from_env().footprints(&board, &text, &ids).unwrap();
     let pads = |own: &Definition| own.pads.iter().cloned().collect::<String>();
     let FoundFootprint::Library(own) = &found["own:R2"] else {
         panic!("{found:?}");
@@ -265,6 +267,8 @@ fn a_footprint_is_found_in_a_library_or_on_the_board() {
         "{}",
         own.text
     );
+    // What its symbol says is not of the footprint.
+    assert!(!own.text.contains("Wiring"), "{}", own.text);
     assert!(matches!(&found["own:R3"], FoundFootprint::Missing(why) if why.contains("older")));
     assert!(matches!(&found["gone:X"], FoundFootprint::Missing(_)));
 }

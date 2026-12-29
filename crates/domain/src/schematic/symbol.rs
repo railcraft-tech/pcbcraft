@@ -14,6 +14,9 @@ pub struct LibSymbol {
     pub pins: Vec<LibPin>,
     /// What is drawn: the extent of each line, arc, and text.
     pub strokes: Vec<Stroke>,
+    /// Stands for the rest of the drawing, such as fills and the shapes of pins, to
+    /// tell a symbol that was drawn anew from the one before.
+    pub look: u64,
     /// Reference, value, footprint, and the rest, with their usual places.
     pub fields: Vec<Field>,
     /// Pin names are inside the body, this far from the pin. 0 puts them over

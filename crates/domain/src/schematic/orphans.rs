@@ -52,6 +52,11 @@ impl Sheet {
             names.contains(&text)
                 || others.any(|label| label.kind != LabelKind::Rule && label.text == text)
         };
+        // A pin that is connected to nothing in its part joins no mark on it.
+        let is_at_a_part = |at: Spot| {
+            let mut parts = self.symbols.iter().filter(|own| own.lib.power.is_none());
+            parts.any(|own| own.pins_of(own.unit_on(path)).any(|pin| pin.at == at))
+        };
         let is_orphan = |index: usize, items: &[Item]| {
             let mut found = BTreeSet::new();
             let mut has_source = false;
@@ -79,6 +84,9 @@ impl Sheet {
                         if label.kind != LabelKind::Rule {
                             found.insert((label.kind == LabelKind::Global, shown(&label.text)));
                         }
+                    }
+                    Item::NoConnect(own) if is_at_a_part(self.no_connects[*own].at) => {
+                        return false;
                     }
                     Item::Wire(_) | Item::Junction(_) | Item::NoConnect(_) => {}
                 }
@@ -203,6 +211,19 @@ mod tests {
         // The box of a sheet counts like a part.
         sheet.boxes.push(sheet_box("Sub", &[("LX", at(40, 10))]));
         assert_eq!(left(&sheet), [1, 2, 2]);
+    }
+
+    #[test]
+    fn a_mark_on_a_pin_that_is_connected_to_nothing_stays() {
+        let chip = part("Lib:U", &["1"], &["2:NC:no_connect"]);
+        let mut sheet = Sheet {
+            symbols: vec![symbol("U1", "U", &chip, at(10, 10))],
+            no_connects: vec![junction(at(12, 10))],
+            ..Sheet::default()
+        };
+        assert_eq!(sheet.orphans("", &[]), []);
+        sheet.no_connects[0].at = at(14, 10);
+        assert_eq!(sheet.orphans("", &[]).len(), 1);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! The definition of a symbol, as a library has it and as sheets keep it.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use pcbcraft_domain::schematic::{
     units, Align, Area, Field, LibPin, LibSymbol, PinKind, Portion, Power, Spot, Stroke, Style, Way,
 };
@@ -34,6 +36,7 @@ pub(crate) fn lib_symbol(expr: &SExpr, id: &str) -> LibSymbol {
         }),
         ..LibSymbol::default()
     };
+    let mut look = DefaultHasher::new();
     for item in children(expr) {
         match head(item) {
             Some("property") => lib.fields.extend(field(item, true)),
@@ -41,12 +44,41 @@ pub(crate) fn lib_symbol(expr: &SExpr, id: &str) -> LibSymbol {
                 let portion = portion(atom_at(item, 1).unwrap_or_default());
                 for item in children(item) {
                     draw(item, portion, &mut lib);
+                    look_of(item, &mut look);
                 }
             }
-            _ => draw(item, Portion::default(), &mut lib),
+            _ => {
+                draw(item, Portion::default(), &mut lib);
+                look_of(item, &mut look);
+            }
         }
     }
+    lib.look = look.finish();
     lib
+}
+
+/// What is drawn, but for what [`LibSymbol`] has already.
+fn look_of(item: &SExpr, look: &mut DefaultHasher) {
+    fn whole(item: &SExpr, look: &mut DefaultHasher) {
+        match item {
+            // Different programs write 2.540 and 2.54.
+            SExpr::Atom(word) => match word.parse::<f64>() {
+                Ok(number) => (number + 0.0).to_bits().hash(look),
+                Err(_) => word.hash(look),
+            },
+            SExpr::List(items) => {
+                items.len().hash(look);
+                items.iter().for_each(|item| whole(item, look));
+            }
+        }
+    }
+    match head(item) {
+        Some("pin") => atom_at(item, 2).hash(look),
+        Some(
+            "arc" | "bezier" | "circle" | "polyline" | "rectangle" | "text" | "text_box" | "image",
+        ) => whole(item, look),
+        _ => {}
+    }
 }
 
 /// `R_1_2` is unit 1 in body style 2.

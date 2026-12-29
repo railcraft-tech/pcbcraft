@@ -225,7 +225,25 @@ fn copy_from(text: &str, board: &crate::net::SExpr, id: &str) -> Result<Option<S
         back: false,
     };
     // One that only KiCad can turn is no source.
-    Ok(moved(text, form.text(text), home).ok())
+    let moved = moved(text, form.text(text), home).ok();
+    moved.map(|own| without_fields(&own)).transpose()
+}
+
+/// A footprint without what the symbol of its part says.
+fn without_fields(text: &str) -> Result<String> {
+    let root = Form::first(text).context("the footprint has no content")?;
+    let mut edits = Edits::default();
+    for child in root.children(text) {
+        if child.head(text) != "property" {
+            continue;
+        }
+        match footprint::property(text, child)?.0.as_str() {
+            "Reference" | "Value" => {}
+            "Datasheet" | "Description" => footprint::set_property(text, child, "", &mut edits),
+            _ => edits.remove(text, child),
+        }
+    }
+    Ok(edits.made_in(text))
 }
 
 /// A small board with the layers of a large one and a single part.

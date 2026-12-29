@@ -112,6 +112,18 @@ impl Plan {
     /// no label on the sheet below belongs to. Says what it was.
     pub fn sweep(&mut self, sheet: usize) -> Vec<Swept> {
         let mut found = Vec::new();
+        // A label can be the only one that another was left for.
+        loop {
+            let new = self.sweep_once(sheet);
+            if new.is_empty() {
+                return found;
+            }
+            found.extend(new);
+        }
+    }
+
+    fn sweep_once(&mut self, sheet: usize) -> Vec<Swept> {
+        let mut found = Vec::new();
         while let Some((port, name, at)) = self.port_without_label(sheet) {
             self.take_port(&port);
             found.push(Swept {

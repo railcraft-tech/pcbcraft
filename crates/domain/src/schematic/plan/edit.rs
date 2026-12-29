@@ -230,7 +230,8 @@ impl Plan {
         if new.unit == 0 || new.unit > units {
             refuse!("{} has the units 1 to {units}", new.lib.id)
         }
-        for other in self.part(&reference).unwrap_or_default() {
+        let placed = self.part(&reference).unwrap_or_default();
+        for other in &placed {
             let unit = other.symbol.unit_on(self.path(other.page));
             if other.symbol.lib_id != new.lib.id || unit == new.unit {
                 refuse!(
@@ -240,13 +241,20 @@ impl Plan {
                 )
             }
         }
+        // On a sheet that is used several times, a part has another reference on
+        // each page, and all of its units have the same.
+        let known = |page: usize| {
+            let mut uses = placed.iter().flat_map(|own| &own.symbol.uses);
+            let own = uses.find(|own| own.path == self.path(page))?;
+            Some(own.reference.clone())
+        };
         let mut uses: Vec<Use> = Vec::new();
         let mut taken = vec![reference.clone()];
         for page in self.pages_of(self.sheet_of(place)) {
-            let own = if uses.is_empty() {
-                reference.clone()
-            } else {
-                self.numbered(&format!("{prefix}?"), &taken)
+            let own = match known(page) {
+                Some(known) => known,
+                None if uses.is_empty() => reference.clone(),
+                None => self.numbered(&format!("{prefix}?"), &taken),
             };
             taken.push(own.clone());
             uses.push(Use {
@@ -261,7 +269,8 @@ impl Plan {
             ..Symbol::new(id.clone(), new.lib, new.at, new.turn, new.unit)
         };
         new.marks.put_on(&mut symbol);
-        symbol.set("Reference", &reference);
+        let first = symbol.uses.first().map(|own| own.reference.clone());
+        symbol.set("Reference", first.as_deref().unwrap_or(&reference));
         for (name, value) in &new.fields {
             symbol.set(name, value);
         }

@@ -92,6 +92,29 @@ pub struct ClearanceRules {
     pub custom: CustomRules,
 }
 
+impl NetClass {
+    pub fn length(&self, field: &str) -> Option<f64> {
+        match field {
+            "clearance" => self.clearance,
+            "track_width" => self.track_width,
+            "via_diameter" => self.via_diameter,
+            "via_drill" => self.via_drill,
+            _ => None,
+        }
+    }
+
+    pub fn set_length(&mut self, field: &str, mm: f64) {
+        let slot = match field {
+            "clearance" => &mut self.clearance,
+            "track_width" => &mut self.track_width,
+            "via_diameter" => &mut self.via_diameter,
+            "via_drill" => &mut self.via_drill,
+            _ => return,
+        };
+        *slot = Some(mm);
+    }
+}
+
 /// What the net classes say about one net.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NetRule {

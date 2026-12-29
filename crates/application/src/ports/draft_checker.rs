@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use pcbcraft_domain::geometry::BoardGeometry;
+use pcbcraft_domain::geometry::{BoardGeometry, OwnRules};
 use pcbcraft_domain::validate::Violation;
 
 use crate::geometry::DraftItem;
@@ -10,8 +10,14 @@ use crate::geometry::DraftItem;
 /// files stay as they are: the changes go into a copy.
 pub trait DraftChecker: Sync {
     /// The DRC findings of `board` with `items` applied, or of the board as it
-    /// is when there are none.
-    fn drc_with(&self, board: &Path, items: &[&DraftItem]) -> anyhow::Result<DraftFindings>;
+    /// is when there are none. The rules are those of the project but for the
+    /// ones in `own`.
+    fn drc_with(
+        &self,
+        board: &Path,
+        items: &[&DraftItem],
+        own: &OwnRules,
+    ) -> anyhow::Result<DraftFindings>;
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

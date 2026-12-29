@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use pcbcraft_application::geometry::DraftItem;
 use pcbcraft_application::ports::{DraftChecker, DraftFindings};
-use pcbcraft_domain::geometry::{footprint_motion, Change, Placement, Point};
+use pcbcraft_domain::geometry::{footprint_motion, Change, OwnRules, Placement, Point};
 
 use crate::fabrication::{KiCad, Zones};
 use crate::form::{Edits, Form};
@@ -18,11 +18,16 @@ use crate::new_zone::zone_form;
 use crate::turn_over::{copper_layers, Turn};
 
 impl DraftChecker for KiCad {
-    fn drc_with(&self, board: &Path, items: &[&DraftItem]) -> Result<DraftFindings> {
+    fn drc_with(
+        &self,
+        board: &Path,
+        items: &[&DraftItem],
+        own: &OwnRules,
+    ) -> Result<DraftFindings> {
         let text =
             std::fs::read_to_string(board).with_context(|| format!("read {}", board.display()))?;
         let (text, changes) = board_with(&text, items)?;
-        let (violations, loaded) = self.drc_of_copy(board, &text, Zones::RefillAndSave)?;
+        let (violations, loaded) = self.drc_of_copy(board, &text, Zones::RefillAndSave, own)?;
         Ok(DraftFindings {
             violations,
             changes,

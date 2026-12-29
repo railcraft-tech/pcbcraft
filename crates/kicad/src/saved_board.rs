@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use pcbcraft_application::ports::{Edit, Motion, OpenBoard, SavedBoard, SavedState};
-use pcbcraft_domain::geometry::{rotate_point, Point};
+use pcbcraft_domain::geometry::{rotate_point, OwnRules, Point};
 use pcbcraft_domain::validate::Violation;
 
 use crate::board_text::{board_sexp, moved};
@@ -14,6 +14,7 @@ use crate::closed_board::ClosedBoard;
 use crate::draft::uuids_within;
 use crate::fabrication::{KiCad, Zones};
 use crate::net::{atom_at, children, head, parse_sexp, SExpr};
+use crate::own_rules::project_with;
 use crate::saved::SavedFile;
 use crate::scratch::{copy_library_tables, ScratchDir};
 use crate::sexp_util::{child, child_atom, item_id as uuid};
@@ -87,18 +88,21 @@ impl SavedBoard for KiCad {
         } else {
             Zones::AsFilled
         };
-        Ok(self.drc_of_copy(board, text, zones)?.0)
+        Ok(self
+            .drc_of_copy(board, text, zones, &OwnRules::default())?
+            .0)
     }
 }
 
 impl KiCad {
-    /// The DRC of a text under the rules beside `board`, and the text of the
-    /// copy afterwards.
+    /// The DRC of a text under the rules beside `board`, but for those in
+    /// `own`, and the text of the copy afterwards.
     pub(crate) fn drc_of_copy(
         &self,
         board: &Path,
         text: &str,
         zones: Zones,
+        own: &OwnRules,
     ) -> Result<(Vec<Violation>, String)> {
         let dir = ScratchDir::new("drc-copy");
         let copy = dir.join("board.kicad_pcb");
@@ -110,6 +114,12 @@ impl KiCad {
                 std::fs::copy(&rules, copy.with_extension(extension))
                     .with_context(|| format!("copy {}", rules.display()))?;
             }
+        }
+        if !own.is_empty() {
+            let project = copy.with_extension("kicad_pro");
+            let text =
+                std::fs::read_to_string(&project).context("the board has no project file")?;
+            std::fs::write(&project, project_with(&text, own)?)?;
         }
         // It compares the footprints with those of the libraries.
         copy_library_tables(board.parent().unwrap_or(Path::new("")), &dir)?;

@@ -285,7 +285,7 @@ mod tests {
         board
             .pours
             .push(pour("VCC", rectangle(at(0.0, 0.0), 19.0, 19.0)));
-        Draft::new(Arc::new(board), Arc::new(base.rules().clone()))
+        Draft::new(Arc::new(board), Arc::clone(base.rules()))
     }
 
     #[test]

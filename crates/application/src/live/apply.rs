@@ -36,14 +36,27 @@ pub struct Proposal<'a> {
 /// Bring the draft into KiCad and end it: saved when KiCad's DRC is no worse
 /// than before, otherwise as `on_errors` says. An error means that nothing was
 /// changed. What happened after the change was made is in the answer.
+///
+/// A draft with rules of its own has to keep those of the project too. Its own
+/// ones are not written anywhere.
 pub fn apply(desk: &mut Desk, proposal: &Proposal) -> Result<Value> {
     let draft = proposal.draft;
-    ensure!(!draft.is_empty(), "the draft has no changes to apply");
+    let own_rules = draft.own_rules_text();
+    if draft.is_empty() {
+        let own = own_rules.map(|text| format!(". {text}"));
+        bail!(
+            "the draft has no changes to apply{}",
+            own.unwrap_or_default()
+        );
+    }
     let before = desk.ready()?;
     let steps = steps(desk, draft)?;
     check_names(desk, &steps)?;
     let summary = draft.summary(None)?;
-    let broken = broken_rules(&summary);
+    let mut broken = broken_rules(&summary);
+    if let Some(draft) = draft.by_project_rules().filter(|_| broken.is_empty()) {
+        broken = broken_rules(&draft.summary(None)?);
+    }
     let name = proposal
         .name
         .map_or_else(|| name_of(&steps), str::to_string);
@@ -62,6 +75,9 @@ pub fn apply(desk: &mut Desk, proposal: &Proposal) -> Result<Value> {
         "violations": broken,
         "opens": summary["opens"],
     });
+    if let Some(text) = own_rules {
+        answer["rules"] = json!(text);
+    }
     if !broken.is_empty() && !proposal.force {
         answer["problem"] = json!(
             "The draft breaks rules, so KiCad was not asked. Change the draft, or send it with \

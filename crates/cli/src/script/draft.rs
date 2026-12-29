@@ -7,7 +7,7 @@ use anyhow::Context;
 pub use pcbcraft_application::geometry::Draft as Model;
 use pcbcraft_application::geometry::{
     point_from_json, AttemptOptions, Candidate, DraftPicture, Face, Interrupted, MoveTo, Selection,
-    StitchOptions, Stop,
+    StitchOptions, Stop, OWN_RULES,
 };
 use pcbcraft_application::live::draft_of;
 use pcbcraft_domain::geometry::{GeometryError, Locks, TrackAngle};
@@ -29,6 +29,28 @@ pub struct Draft {
     model: Model,
     /// What KiCad said about the draft as it is now, when it was asked.
     verified: Option<bool>,
+}
+
+/// What a new draft starts with.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DraftArgs {
+    #[serde(default)]
+    pub items: Vec<Value>,
+    /// Those that are not as in the project.
+    #[serde(default)]
+    pub rules: serde_json::Map<String, Value>,
+}
+
+impl DraftArgs {
+    /// All of it as one list. What `rules` says goes before what the items have.
+    fn changes(self) -> Vec<Value> {
+        let mut changes = self.items;
+        let mut rules = self.rules;
+        rules.insert("kind".into(), OWN_RULES.into());
+        changes.push(rules.into());
+        changes
+    }
 }
 
 #[derive(Deserialize)]
@@ -359,9 +381,14 @@ pub fn register(registrar: &mut Registrar) {
         },
     );
     registrar.method("Draft", "report", |draft: &mut Draft| draft.model.report());
-    registrar.method("Draft", "as_board", |draft: &mut Draft| {
-        draft.board.with_draft(&draft.model)
-    });
+    registrar.method(
+        "Draft",
+        "as_board",
+        |draft: &mut Draft| -> Fallible<Board> {
+            let board = draft.board.with_draft(&draft.model);
+            board.map_err(|err| thrown("Draft.as_board", format!("{err:#}")))
+        },
+    );
     registrar.method("Draft", "apply", |draft: &mut Draft| {
         draft.apply(Map::new())
     });
@@ -429,12 +456,11 @@ fn track_angle(value: Option<&Value>) -> anyhow::Result<TrackAngle> {
 }
 
 impl Draft {
-    /// With the changes that `items` of a draft gave.
-    pub(super) fn new(board: Board, items: Array) -> anyhow::Result<Self> {
+    /// With the changes that `items` of a draft gave, and rules of its own.
+    pub(super) fn new(board: Board, args: DraftArgs) -> anyhow::Result<Self> {
         let loaded = board.loaded();
         let (base, rules) = (Arc::clone(&loaded.board), Arc::clone(&loaded.rules));
-        let items: Vec<Value> = board.list(items)?;
-        let model = draft_of(base, rules, &items)?;
+        let model = draft_of(base, rules, &args.changes())?;
         Ok(Self {
             board,
             model,
@@ -644,7 +670,7 @@ impl Draft {
                     );
                 }
             }
-            self.board.with_draft(&self.model).draw(
+            self.board.with_draft(&self.model)?.draw(
                 std::mem::take(&mut args),
                 Some(DraftPicture {
                     draft: &self.model,

@@ -23,7 +23,7 @@ use crate::commands::kicad;
 use crate::commands::output::{Outcome, ScratchDir};
 
 use super::api::Registrar;
-use super::draft::{self, Draft};
+use super::draft::{self, Draft, DraftArgs};
 use super::{arrange, convert, fields, place, tools, Clock, Fallible, Session};
 
 /// The board as it was when the script opened it. Copies share it.
@@ -201,10 +201,18 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
     registrar.method("Board", "unrouted", |board: &mut Board| board.unrouted());
     fields::register(registrar);
     registrar.method("Board", "draft", |board: &mut Board| {
-        board.draft(Array::new())
+        board.draft(|_| Ok(DraftArgs::default()))
     });
     registrar.method("Board", "draft", |board: &mut Board, items: Array| {
-        board.draft(items)
+        board.draft(|board| {
+            Ok(DraftArgs {
+                items: board.list(items)?,
+                ..DraftArgs::default()
+            })
+        })
+    });
+    registrar.method("Board", "draft", |board: &mut Board, args: Map| {
+        board.draft(|board| board.read(args.into()))
     });
     register_shape(registrar);
 }
@@ -321,9 +329,9 @@ impl Board {
     }
 
     /// The same project with the model of a draft in place of the board.
-    pub(super) fn with_draft(&self, draft: &draft::Model) -> Self {
-        let loaded = self.0.loaded.with_board(draft.as_board());
-        Self::new(&self.0.session, loaded, true)
+    pub(super) fn with_draft(&self, draft: &draft::Model) -> anyhow::Result<Self> {
+        let loaded = self.0.loaded.with_draft(draft)?;
+        Ok(Self::new(&self.0.session, loaded, true))
     }
 
     /// The share that is left of some seconds from now on, or of the time of
@@ -342,14 +350,16 @@ impl Board {
         }
     }
 
-    fn draft(&self, items: Array) -> Fallible<Draft> {
+    fn draft(&self, args: impl FnOnce(&Self) -> anyhow::Result<DraftArgs>) -> Fallible<Draft> {
         if self.0.drafted {
             return Err(thrown(
                 "Board.draft",
                 "this board is a draft already; copy the draft instead: let other = d;",
             ));
         }
-        Draft::new(self.clone(), items).map_err(|err| thrown("Board.draft", format!("{err:#}")))
+        args(self)
+            .and_then(|args| Draft::new(self.clone(), args))
+            .map_err(|err| thrown("Board.draft", format!("{err:#}")))
     }
 
     pub(super) fn scratch(&self) -> &ScratchDir {

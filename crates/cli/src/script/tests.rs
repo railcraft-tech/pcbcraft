@@ -1980,6 +1980,35 @@ fn a_draft_starts_from_the_items_of_another() {
 }
 
 #[test]
+fn a_draft_can_have_rules_that_the_project_does_not_have() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let strict = b.draft(#{ rules: #{ min_hole_clearance: 0.5, classes: #{ Default: #{ track_width: 0.3 } } } });
+        // Both are 0.3 mm from the hole.
+        let via = #{ net: "GND", at: [22.55, 23], diameter: 0.6, drill: 0.3 };
+        emit([b.draft().via(via).ok, true]);
+        let violation = strict.via(via).violations[0];
+        emit([[violation.rule, violation.requiredMm], ["hole-clearance", 0.5]]);
+        // Questions and rules of the board with the draft on it are by them too.
+        let own = strict.as_board();
+        emit([own.rules("GND").minimums.hole_clearance, 0.5]);
+        emit([own.rules("GND").rules.track_width, #{ mm: 0.3, from: "Default" }]);
+        emit([own.check(#{ net: "GND", via: via.at, diameter: 0.6, drill: 0.3 }).ok, false]);
+        emit([b.rules("GND").minimums.hole_clearance, 0.25]);
+        // They go on with the items, and the last word is that of the argument.
+        let items = strict.items();
+        emit([b.draft(items).summary().ownRules, strict.summary().ownRules]);
+        let other = b.draft(#{ items: items, rules: #{ min_hole_clearance: 0.4 } });
+        emit([other.summary().ownRules.map(|own| own.mm), [0.4, 0.3]]);
+        "#,
+        8,
+    );
+}
+
+#[test]
 fn a_draft_is_drawn_where_it_changes_the_board() {
     let dir = board();
     let items = emitted(script(
@@ -2045,6 +2074,18 @@ fn a_draft_member_fails_like_a_tool() {
         (
             r#"d.arrange(#{ parts: [#{ ref: "R1", near: [1, 1] }] })"#,
             "parts: unknown field `near`",
+        ),
+        (
+            r#"board().draft(#{ rules: #{ hole_clearance: 0.2 } })"#,
+            "no rule 'hole_clearance'; did you mean 'min_hole_clearance'?",
+        ),
+        (
+            r#"board().draft(#{ rule: #{ min_clearance: 0.2 } })"#,
+            "unknown field `rule`",
+        ),
+        (
+            r#"board().draft(#{ rules: #{ classes: #{ Defalt: #{ clearance: 0.2 } } } })"#,
+            "did you mean 'Default'?",
         ),
         (
             r#"board().draft([#{ kind: "via", net: "sig", at: [1, 1] }])"#,

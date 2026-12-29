@@ -131,7 +131,7 @@ fn classes_array(text: &str) -> Result<(usize, usize)> {
     }
 }
 
-fn upsert_text(text: &mut String, class: &NetClass) -> Result<()> {
+pub(crate) fn upsert_text(text: &mut String, class: &NetClass) -> Result<()> {
     let array = classes_array(text)?;
     if class_object(text, CLASSES, &class.name)?.is_none() {
         let mut fields: Vec<(String, String)> = class

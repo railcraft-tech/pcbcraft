@@ -752,12 +752,19 @@ impl Loaded {
         })
     }
 
-    /// The same files with another model of the board, such as a draft's.
-    pub fn with_board(&self, board: Arc<BoardGeometry>) -> Self {
-        Self {
-            board,
+    /// The same files with the board and the rules of a draft.
+    pub fn with_draft(&self, draft: &Draft) -> Result<Self> {
+        let own = draft.own_rules();
+        let classes = match own.is_empty() {
+            true => self.classes.clone(),
+            false => OnceCell::from(own.over_classes(self.classes()?)),
+        };
+        Ok(Self {
+            board: draft.as_board(),
+            rules: Arc::clone(draft.rules()),
+            classes,
             ..self.clone()
-        }
+        })
     }
 
     /// Whether the board has custom rules.

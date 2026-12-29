@@ -465,6 +465,7 @@ Every change with its exact place, in millimetres, for whoever edits the board:
 - `kind: "unroute"` has `nets`, `tracks`, `vias`, `lengthMm`, and `ids`, the ids of everything it takes away
 - `kind: "zone"` has `net`, `layers`, `points`, `priority`, `name`, `clearance`, `minWidth`, and `pads`
 - `kind: "keepout"` has `layers`, `points`, and `temporary: true`. It is not for the board
+- `kind: "rules"` comes first, and only in a draft with [rules of its own](Board.md#draftitems): those rules as `b.draft` takes them, without an `id`. It is not for the board either
 
 ### .summary(net)
 
@@ -483,6 +484,7 @@ What the draft adds up to for one net. `d.summary()` is about the whole draft: `
 | `opens` | The net is in more pieces than on the board, also with the pours filled again, because the draft took a track away, moved a pad, or cut a pour. KiCad counts that as a missing connection more, so `apply` would take the draft back |
 | `untilFilled` | The net is in more pieces only as the pours are now, for example when a pad was moved to a new via into a plane. Filled again, the pours connect it, and `verify` and `apply` fill them |
 | `verified` | What the last `verify` said: `true`, `false`, or `()` when it did not run since the last change |
+| `ownRules` | The rules that the draft has instead of those of the project: `rule`, `mm`, `projectMm`, and `class` for one of a net class. Missing when there are none, so `ok` is about the rules of the project |
 
 `ok` means that the rules pcbcraft knows are kept. It is not a passed DRC, and it does not look at `opens`.
 
@@ -527,6 +529,7 @@ Let KiCad check the draft. It runs the DRC on a temporary copy of the board with
 | `pours` | The pours as KiCad filled them, with the keys of [`refill()`](#refill) |
 | `appeared`, `gone` | Findings that only one of the two has: `rule`, `severity`, `message`, and the objects, with `change`, the number of the change |
 | `unrouted`, `total` | Missing connections and all findings, `before` and `after`. When more connections are missing, `unrouted.appeared` lists the new ones. `total.rules` says how many findings there are of each rule after the change |
+| `ownRules` | As in `summary()`, when the draft has [rules of its own](Board.md#draftitems). KiCad then checks the draft by them, and the board without it by those of the project. So `appeared` also has the places where old copper breaks them, without a `change`, and `ok` means that there is no new error by them on the whole board |
 
 This is the only check that knows every rule in `.kicad_dru`, also those under `unreadRules`, solder mask bridges, and the pours as KiCad fills them. It needs `kicad-cli` and takes seconds, 12 to 16 on a dense six-layer board and about 7 for the next draft of the same `Board`. Run it once per finished draft, not in a loop. A part that goes to the other side is turned over in the copy the way KiCad does it. For one with a text box, a picture, a barcode, or pads that differ from layer to layer `verify` ends with an error, and only `apply` can check it.
 
@@ -555,5 +558,7 @@ All keys of the argument can be left out:
 | `dry_run` | Check everything up to KiCad's nets, and change nothing |
 
 It returns `ok`, `applied`, `confirmed`, `saved`, `takenBack`, `kept`, `savesTo` (`"KiCad"` or `"file"`), `problem`, `items`, `violations`, `opens`, and `drc`, which has `errors`, `appeared`, `gone`, `unrouted`, `netChanged`, and `total`. [Moving a draft into KiCad](../kicad.md#moving-a-draft-into-kicad) says what each one means. A board that is open in KiCad may not have unsaved edits there, and KiCad's API has to be on: see [KiCad](../kicad.md). When the board is not ready, `apply` throws an error and nothing has changed.
+
+A draft with [rules of its own](Board.md#draftitems) has to keep those of the project as well, because KiCad checks the board by them. The rules of the project stay as they are, and `rules` in the answer says in one line which ones differ. To keep a new rule, set it in KiCad under Board Setup, or that of a class with `board_net_classes_add`.
 
 `apply` runs the same DRC as `verify`, on the board as KiCad has it. Run `verify` first when the answer decides whether to apply at all, or when the user should see a checked proposal. In one script the DRC of the board without the draft then runs only once.

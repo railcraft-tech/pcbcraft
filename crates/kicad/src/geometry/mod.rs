@@ -24,14 +24,15 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::geometry::{
-    BoardGeometry, ClearanceClass, ClearanceRules, CustomRule, CustomRules, FootprintName, Outline,
-    Point, Quantity, Shape, Source, TrackLayout, FILLED_LENGTHS,
+    BoardGeometry, ClearanceClass, ClearanceRules, CustomRule, CustomRules, FootprintName, Minimum,
+    Outline, Point, Quantity, Shape, Source, TrackLayout, FILLED_LENGTHS,
 };
 use serde_json::Value;
 
 use crate::board_text::board_sexp;
 use crate::custom_rules::read_custom_rules;
 use crate::net::{atom_at, children, head, SExpr};
+use crate::own_rules::key_of;
 use crate::sexp_util::{
     at_pair, child, child_atom, child_number, descendant_number, is_locked, layer_thickness,
     property, stroke_width, xy_child,
@@ -156,11 +157,12 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
         .pointer("/board/design_settings/rules")
         .context("board design rules are missing")?;
     let min_clearance = rules
-        .get("min_clearance")
+        .get(key_of(Minimum::Clearance))
         .and_then(Value::as_f64)
         .context("min_clearance is missing")?;
     let number =
         |key: &str, fallback: f64| rules.get(key).and_then(Value::as_f64).unwrap_or(fallback);
+    let least = |minimum, fallback| number(key_of(minimum), fallback);
     let mut classes = Vec::new();
     let mut custom = CustomRules::default();
     if let Some(list) = value
@@ -232,14 +234,14 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
         },
         no_plated_hole_in_yard: severity(&value, "pth_inside_courtyard") == Some("error"),
         no_plain_hole_in_yard: severity(&value, "npth_inside_courtyard") == Some("error"),
-        min_hole_to_hole: number("min_hole_to_hole", 0.0),
-        min_track_width: number("min_track_width", 0.0),
-        min_via_diameter: number("min_via_diameter", 0.0),
-        min_via_drill: number("min_through_hole_diameter", 0.0),
-        min_via_annular_width: number("min_via_annular_width", 0.0),
+        min_hole_to_hole: least(Minimum::HoleToHole, 0.0),
+        min_track_width: least(Minimum::TrackWidth, 0.0),
+        min_via_diameter: least(Minimum::ViaDiameter, 0.0),
+        min_via_drill: least(Minimum::ViaDrill, 0.0),
+        min_via_annular_width: least(Minimum::AnnularWidth, 0.0),
         assignments,
-        min_hole_clearance: number("min_hole_clearance", min_clearance),
-        min_copper_edge_clearance: number("min_copper_edge_clearance", min_clearance),
+        min_hole_clearance: least(Minimum::HoleClearance, min_clearance),
+        min_copper_edge_clearance: least(Minimum::EdgeClearance, min_clearance),
         classes,
         patterns,
         custom,

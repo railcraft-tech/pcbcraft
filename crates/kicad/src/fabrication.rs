@@ -613,7 +613,12 @@ mod tests {
         let board = dir.join("radio.kicad_pcb");
         std::fs::write(&board, "(kicad_pcb)").unwrap();
         kicad.drc(&board).unwrap();
-        let copy = kicad.drc_of_copy(&board, "(kicad_pcb)", Zones::RefillAndSave);
+        let copy = kicad.drc_of_copy(
+            &board,
+            "(kicad_pcb)",
+            Zones::RefillAndSave,
+            &Default::default(),
+        );
         copy.unwrap();
         let calls = std::fs::read_to_string(&calls).unwrap();
         let has_all: Vec<bool> = calls

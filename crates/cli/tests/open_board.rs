@@ -274,7 +274,7 @@ fn the_copy_that_is_verified_has_the_parts_as_kicad_moves_them() {
         // What only KiCad can turn over spoils the copy, and is named.
         let copy = loop {
             let draft = drafted(&base, &moves);
-            match files.drc_with(&window.file, &draft.items()) {
+            match files.drc_with(&window.file, &draft.items(), &draft.own_rules()) {
                 Ok(found) => break found.loaded.unwrap(),
                 Err(err) => {
                     let told = format!("{err:#}");

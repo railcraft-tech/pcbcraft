@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use pcbcraft_domain::geometry::ClearanceRules;
+use pcbcraft_domain::geometry::{ClearanceRules, Minimum};
 use pcbcraft_domain::net_class::{format_mm, NetClassRef, NetClassTable, RefKind, LENGTH_FIELDS};
 use serde_json::{json, Map, Value};
 
@@ -59,16 +59,7 @@ pub fn net_rules(
         })
         .cloned()
         .collect();
-    let minimums = vec![
-        ("clearance", rules.min_clearance),
-        ("track_width", rules.min_track_width),
-        ("via_diameter", rules.min_via_diameter),
-        ("via_drill", rules.min_via_drill),
-        ("annular_width", rules.min_via_annular_width),
-        ("hole_clearance", rules.min_hole_clearance),
-        ("hole_to_hole", rules.min_hole_to_hole),
-        ("edge_clearance", rules.min_copper_edge_clearance),
-    ];
+    let minimums = Minimum::ALL.map(|own| (own.name(), own.of(rules)));
     let mut lengths = Vec::new();
     for field in LENGTH_FIELDS {
         let set = classes
@@ -104,7 +95,7 @@ pub fn net_rules(
         classes,
         matched,
         lengths,
-        minimums,
+        minimums: minimums.to_vec(),
         custom: custom_net_rules(rules, layers, net),
     }
 }

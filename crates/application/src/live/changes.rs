@@ -4,14 +4,15 @@ use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::geometry::{
-    BoardGeometry, ClearanceRules, GeometryError, Hold, Locks, Point, TrackAngle,
+    BoardGeometry, ClearanceRules, GeometryError, Hold, Locks, OwnRules, Point, TrackAngle,
 };
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::geometry::{
-    pad_link, point_from_json, Candidate, Draft, Face, MoveTo, Selection, ZoneOptions, UNLOCK,
+    pad_link, point_from_json, read_own_rules, Candidate, Draft, Face, MoveTo, Selection,
+    ZoneOptions, OWN_RULES, UNLOCK,
 };
 
 /// One entry as `Draft.items` gives it. Sizes that are left out come from the
@@ -91,15 +92,22 @@ enum Entry {
 }
 
 /// The draft with all of `changes` on it, also those that break a rule: its
-/// summary says which. A change without an `id` gets its place in the list.
+/// summary says which. A change without an `id` gets its place in the list, where
+/// entries with the rules of the draft do not count.
 pub fn draft_of(
     base: Arc<BoardGeometry>,
     rules: Arc<ClearanceRules>,
     changes: &[Value],
 ) -> Result<Draft> {
-    let mut draft = Draft::new(base, rules);
+    let of_rules = |change: &&Value| change["kind"] == OWN_RULES;
+    let (own, changes): (Vec<_>, Vec<_>) = changes.iter().partition(of_rules);
+    let mut own_rules = OwnRules::default();
+    for own in own {
+        read_own_rules(&mut own_rules, own)?;
+    }
+    let mut draft = Draft::with_rules(base, rules, own_rules)?;
     let mut used = Vec::new();
-    for (index, change) in changes.iter().enumerate() {
+    for (index, change) in changes.into_iter().enumerate() {
         let place = index as u32 + 1;
         let entry = Entry::deserialize(change).with_context(|| format!("change {place}"))?;
         let id = entry.id().unwrap_or(place);
@@ -316,6 +324,29 @@ mod tests {
         let again = again(&draft.items_json()).unwrap();
         assert_eq!(again.items(), draft.items());
         assert_eq!(again.board(), draft.board());
+    }
+
+    #[test]
+    fn the_rules_of_a_draft_are_an_entry_that_has_no_number() {
+        let track =
+            json!({"kind": "track", "net": "GND", "layer": "F.Cu", "points": [[-8, -4], [8, -4]]});
+        let rules = json!({"kind": "rules", "min_hole_clearance": 0.4,
+            "classes": {"Default": {"clearance": 0.33}}});
+        let draft = again(&[rules.clone(), track]).unwrap();
+        assert_eq!(draft.items()[0].id, 1);
+        assert_eq!(draft.items_json()[0], rules);
+        let twin = again(&draft.items_json()).unwrap();
+        assert_eq!(twin.items_json(), draft.items_json());
+        assert_eq!(twin.board(), draft.board());
+        assert_eq!(draft.rules().min_hole_clearance, 0.4);
+        let wrong = |rules: Value| format!("{:#}", again(&[rules]).unwrap_err());
+        let typo = wrong(json!({"kind": "rules", "hole_clearance": 0.4}));
+        assert!(
+            typo.contains("did you mean 'min_hole_clearance'?"),
+            "{typo}"
+        );
+        let text = wrong(json!({"kind": "rules", "min_clearance": "0.4"}));
+        assert!(text.contains("min_clearance"), "{text}");
     }
 
     #[test]

@@ -321,3 +321,21 @@ write_text("route.json", #{ items: d.items() }.to_json());
 let again = board().draft(parse_json(read_text("route.json")).items);
 again.summary().ok
 ```
+
+`b.draft(#{ rules, items })` starts one with other rules than the project has, to see what a stricter or a looser one would do. Both keys can be left out, and the files of the project stay as they are.
+
+```rhai
+let b = board();
+let d = b.draft(#{ rules: #{
+    min_hole_clearance: 0.3,                                    // a minimum of the board
+    classes: #{ Default: #{ clearance: 0.2, track_width: 0.25 } },
+} });
+for own in d.summary().ownRules { print(`${own.rule}: ${own.mm} mm, not ${own.projectMm}`); }
+d.as_board().rules("SIG").minimums.hole_clearance               // 0.3
+```
+
+- The minimums are those of `b.rules(net).minimums` with `min_` before the name: `min_clearance`, `min_track_width`, `min_via_diameter`, `min_via_drill`, `min_annular_width`, `min_hole_clearance`, `min_hole_to_hole`, and `min_edge_clearance`.
+- `classes` sets `clearance`, `track_width`, `via_diameter`, and `via_drill` of net classes that the project has.
+- All of the draft goes by them: its checks, the router, `d.as_board()`, and the copy that KiCad checks for `d.verify()`. A [custom rule](../geometry.md#custom-rules) still wins over them, as it does in KiCad.
+- Without any change on the draft, `verify()` lists every place where the board as it is breaks them.
+- `d.apply()` writes copper and no rules: see [there](Draft.md#applyargs).

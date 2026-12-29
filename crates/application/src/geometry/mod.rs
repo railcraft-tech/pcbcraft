@@ -16,6 +16,7 @@ mod free;
 mod guides;
 mod nearest;
 mod occupied;
+mod own_rules;
 mod place;
 mod pours;
 mod route;
@@ -47,6 +48,8 @@ pub use free::{free_json, Fit, FreeOptions};
 pub use guides::{grid, Guides};
 pub use nearest::{nearest_json, NearestOptions};
 pub use occupied::{occupied_json, OccupiedOptions};
+pub(crate) use own_rules::read_own_rules;
+pub use own_rules::KIND as OWN_RULES;
 pub use place::PlaceOptions;
 pub use route::{Avoid, Costs, Cuts, Pitch, RouteEnd, RouteOptions};
 pub use shapes::{

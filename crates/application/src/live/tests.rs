@@ -837,6 +837,50 @@ fn a_removed_track_can_be_drawn_again() {
     assert_eq!(answer["saved"], true, "{answer}");
 }
 
+/// The copper goes to the board, and the rules it was planned with do not.
+#[test]
+fn a_draft_with_rules_of_its_own_has_to_keep_those_of_the_project_too() {
+    let planned = |rules: Value, diameter: f64| {
+        let changes = [
+            rules,
+            json!({"kind": "via", "net": "GND", "at": [8, -4], "diameter": diameter, "drill": 0.2}),
+        ];
+        let board = Arc::clone(samples::draft().board());
+        draft_of(board, Arc::new(samples::rules()), &changes).unwrap()
+    };
+    let strict = planned(json!({"kind": "rules", "min_hole_clearance": 0.4}), 0.6);
+    let world = World::new();
+    let answer = world.apply(&strict, |_| {}).unwrap();
+    assert_eq!(answer["saved"], true, "{answer}");
+    let text = answer["rules"].as_str().unwrap();
+    assert!(
+        text.contains("min_hole_clearance 0.4 mm, 0.25 mm in the project"),
+        "{text}"
+    );
+
+    let loose = planned(json!({"kind": "rules", "min_via_diameter": 0.3}), 0.4);
+    assert_eq!(loose.summary(None).unwrap()["ok"], true);
+    let world = World::new();
+    let answer = world.apply(&loose, |_| {}).unwrap();
+    assert_eq!(
+        (&answer["ok"], &answer["applied"]),
+        (&json!(false), &json!(false)),
+        "{answer}"
+    );
+    assert_eq!(answer["violations"][0]["rule"], "via-diameter", "{answer}");
+
+    let only_rules = [json!({"kind": "rules", "min_hole_clearance": 0.4})];
+    let board = Arc::clone(samples::draft().board());
+    let draft = draft_of(board, Arc::new(samples::rules()), &only_rules).unwrap();
+    let err = World::new().apply(&draft, |_| {}).unwrap_err().to_string();
+    assert!(
+        err.contains("no changes to apply. The rules of the project stay as they are"),
+        "{err}"
+    );
+    let empty = World::new().apply(&samples::draft(), |_| {}).unwrap_err();
+    assert_eq!(empty.to_string(), "the draft has no changes to apply");
+}
+
 /// Consent to the lock of the file is on the draft. One that is only in KiCad
 /// is a surprise.
 #[test]

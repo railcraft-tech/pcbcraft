@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use pcbcraft_application::ports::{Copper, Edit, Form as Shape, Motion, OpenBoard, Original, Part};
-use pcbcraft_domain::geometry::{Placement, Point};
+use pcbcraft_domain::geometry::{OwnRules, Placement, Point};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -206,7 +206,10 @@ impl OpenBoard for ClosedBoard {
     /// `kicad-cli` fills them in a copy.
     fn refill_zones(&mut self) -> Result<()> {
         let zones = Zones::RefillAndSave;
-        let (_, filled) = self.kicad.drc_of_copy(&self.board, &self.text, zones)?;
+        let own = OwnRules::default();
+        let (_, filled) = self
+            .kicad
+            .drc_of_copy(&self.board, &self.text, zones, &own)?;
         self.set(filled_as_in(&self.text, &filled)?)
     }
 

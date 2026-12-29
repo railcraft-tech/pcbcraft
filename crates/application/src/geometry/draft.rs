@@ -22,6 +22,7 @@ use super::check::{
     Owners, Placed,
 };
 use super::dump::round_mm;
+use super::own_rules::Own;
 use super::pours::Fills;
 use super::unroute::copper_json;
 
@@ -142,6 +143,8 @@ pub struct Draft {
     /// The pours of the base and of the board, filled when they are asked for.
     pub(super) base_fills: Arc<OnceLock<Fills>>,
     pub(super) fills: OnceLock<Arc<Fills>>,
+    /// Other rules than those of the project, when it has some.
+    pub(super) own: Option<Arc<Own>>,
 }
 
 /// Whether a net is in more pieces than on the board.
@@ -170,6 +173,7 @@ impl Draft {
             block: None,
             base_fills: Arc::default(),
             fills: OnceLock::new(),
+            own: None,
         }
     }
 
@@ -782,6 +786,7 @@ impl Draft {
             self.base.known_net(net)?;
             let mut value = self.net_summary(net);
             value["unit"] = json!("mm");
+            self.name_own_rules(&mut value);
             return Ok(value);
         }
         let mut names: Vec<&str> = Vec::new();
@@ -868,6 +873,7 @@ impl Draft {
             "parts": parts,
         });
         self.name_unread_rules(&mut answer, self.items.iter());
+        self.name_own_rules(&mut answer);
         Ok(answer)
     }
 
@@ -1105,12 +1111,11 @@ impl Draft {
         value
     }
 
-    /// Every change with exact coordinates, for whoever edits the board.
+    /// Every change with exact coordinates, for whoever edits the board, and
+    /// before them the rules that the draft has of its own.
     pub fn items_json(&self) -> Vec<Value> {
-        self.items()
-            .into_iter()
-            .map(|item| self.item_json(item))
-            .collect()
+        let changes = self.items().into_iter().map(|item| self.item_json(item));
+        self.own_rules_item().into_iter().chain(changes).collect()
     }
 
     fn item_json(&self, item: &DraftItem) -> Value {
@@ -1279,7 +1284,8 @@ impl Draft {
         &self.base
     }
 
-    pub(super) fn rules(&self) -> &ClearanceRules {
+    /// Those that every change is checked by.
+    pub fn rules(&self) -> &Arc<ClearanceRules> {
         &self.rules
     }
 

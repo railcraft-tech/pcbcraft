@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{bail, Result};
-use pcbcraft_domain::geometry::Change;
+use pcbcraft_domain::geometry::{Change, OwnRules};
 use pcbcraft_domain::validate::{Severity, Violation, ViolationItem};
 use serde_json::{json, Value};
 
@@ -23,6 +23,9 @@ use crate::ports::{DraftChecker, DraftFindings};
 /// rule of its own. So `ok` needs the rules pcbcraft checks as well, and every
 /// new track and via with the net it was given. It is for `apply` too, so no
 /// part may be stuck.
+///
+/// The rules of its own that a draft may have hold for the draft, and those of the
+/// project for the board. So what the board breaks under the new rules is new too.
 pub fn verify(
     checker: &dyn DraftChecker,
     board: &Path,
@@ -30,15 +33,16 @@ pub fn verify(
     before: Option<&DraftFindings>,
 ) -> Result<(DraftFindings, Value)> {
     let items: Vec<&DraftItem> = draft.items();
-    if items.is_empty() {
+    let own = draft.own_rules();
+    if items.is_empty() && own.is_empty() {
         bail!("the draft has no changes to check");
     }
     let (before, after) = match before {
-        Some(before) => (Ok(before.clone()), checker.drc_with(board, &items)),
+        Some(before) => (Ok(before.clone()), checker.drc_with(board, &items, &own)),
         // Two runs of several seconds each, on two copies.
         None => std::thread::scope(|scope| {
-            let plain = scope.spawn(|| checker.drc_with(board, &[]));
-            let after = checker.drc_with(board, &items);
+            let plain = scope.spawn(|| checker.drc_with(board, &[], &OwnRules::default()));
+            let after = checker.drc_with(board, &items, &own);
             let before = plain
                 .join()
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("the DRC of the board crashed")));
@@ -54,6 +58,7 @@ pub fn verify(
     answer["ok"] = json!(kept && changed.is_empty() && stuck.is_empty() && answer["ok"] == true);
     answer["stuck"] = json!(stuck);
     answer["netChanged"] = json!(changed);
+    draft.name_own_rules(&mut answer);
     if let (Some(old), Some(new)) = (&before.loaded, &after.loaded) {
         answer["pours"] = json!(pieces_json(&saved_pieces(new), &saved_pieces(old)));
     }
@@ -338,7 +343,7 @@ mod tests {
     struct Renames;
 
     impl DraftChecker for Renames {
-        fn drc_with(&self, _: &Path, items: &[&DraftItem]) -> Result<DraftFindings> {
+        fn drc_with(&self, _: &Path, items: &[&DraftItem], _: &OwnRules) -> Result<DraftFindings> {
             use super::super::draft::tests::draft;
             let mut loaded = draft().as_board().as_ref().clone();
             let mut changes = BTreeMap::new();
@@ -382,7 +387,7 @@ mod tests {
     struct Silent;
 
     impl DraftChecker for Silent {
-        fn drc_with(&self, _: &Path, _: &[&DraftItem]) -> Result<DraftFindings> {
+        fn drc_with(&self, _: &Path, _: &[&DraftItem], _: &OwnRules) -> Result<DraftFindings> {
             Ok(DraftFindings::default())
         }
     }
@@ -413,6 +418,34 @@ mod tests {
         assert_eq!(stuck("R2", 0.0), (group, entry));
         assert_eq!(stuck("R1", 90.0), (Value::Null, json!([])));
         assert_eq!(stuck("R1", 45.0).0, json!(Snag::TextBox.as_str()));
+    }
+
+    /// KiCad that finds one place too close as soon as a rule is stricter.
+    struct Strict;
+
+    impl DraftChecker for Strict {
+        fn drc_with(&self, _: &Path, _: &[&DraftItem], own: &OwnRules) -> Result<DraftFindings> {
+            let found = finding("hole_clearance", Severity::Error, &[("Via", "old", 1.0)]);
+            Ok(DraftFindings {
+                violations: own.minimums().iter().map(|_| found.clone()).collect(),
+                ..DraftFindings::default()
+            })
+        }
+    }
+
+    #[test]
+    fn a_draft_with_other_rules_is_checked_by_them_and_the_board_by_those_of_the_project() {
+        let plain = super::super::draft::tests::draft();
+        let mut own = OwnRules::default();
+        own.set("min_hole_clearance", 0.4).unwrap();
+        let board = std::sync::Arc::clone(plain.board());
+        let draft = Draft::with_rules(board, std::sync::Arc::clone(plain.rules()), own).unwrap();
+        // It has no changes, but something to ask.
+        let answer = verify(&Strict, Path::new("b"), &draft, None).unwrap().1;
+        assert_eq!(answer["ok"], false, "{answer}");
+        assert_eq!(answer["appeared"][0]["rule"], "hole_clearance");
+        assert_eq!(answer["ownRules"][0]["mm"], 0.4);
+        assert_eq!(answer["total"]["before"], 0);
     }
 
     #[test]

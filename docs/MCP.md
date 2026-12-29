@@ -32,6 +32,8 @@ A name that matches nothing (a net, a footprint reference, a layer, a test, a te
 
 `stackup_list` and `stackup_apply` are `pcbcraft stackup list|apply`, and `impedance_calculate` is `pcbcraft impedance`. `provider` is required: `jlcpcb` asks JLCPCB over the network, `elmer` calculates on this computer, and neither stands in for the other. Only the numbers of a cross-section are sent. `stackup_apply` writes the board file and refuses a board that KiCad has open. `epsilon` takes a number or `"material"`. See [Stackups and track widths](user-guide/stackups.md).
 
+`panel_make` is `pcbcraft panel make`: several copies of the board in one piece, as a KiCad board of its own in the folder `panel`. The board itself is only read. `rows` and `columns` are required. When KiCad finds an error in the panel that the board does not have, nothing is written and the exit code is 1, with the answer. Pass the project of the panel to `export_gerbers`, `export_bom`, and `export_cpl`. See [Panels](user-guide/panels.md).
+
 `parts_search` is `pcbcraft parts search`. The CLI reads a JSON attribute object from stdin or from the `params` file. The tool takes that object as `attributes`. `param` is the list of `key=value` entries, the same as repeating `-p`.
 
 `parts_download_model` is `pcbcraft parts download-model`. `lcsc` is the list of LCSC numbers. `library` and `project` are optional paths relative to `cwd`.

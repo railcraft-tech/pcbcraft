@@ -1,8 +1,10 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_application::export::{correct_position, jlcpcb_bom, mechanical_page};
+use pcbcraft_application::export::{
+    bom_of_copies, copies, correct_panel, correct_position, jlcpcb_bom, mechanical_page,
+};
 use pcbcraft_application::geometry::{symbol_view, Guides};
 use pcbcraft_application::ports::{BoardSource, Fabrication, RotationDb};
 use pcbcraft_domain::drawing::Side;
@@ -10,10 +12,12 @@ use pcbcraft_domain::geometry::{
     board_window, parse_millimetres, render_frame, square_around, symbol_face, Face,
     KICAD_WHOLE_BOARD_MARGIN,
 };
+use pcbcraft_domain::project::Project;
 use pcbcraft_kicad::board_setup::{loose_rules, LooseRules};
 use pcbcraft_kicad::dxf::parse_outline;
 use pcbcraft_kicad::excellon;
 use pcbcraft_kicad::gerbers::zip_bytes;
+use pcbcraft_kicad::panel::{self, PanelOrigin};
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::rotation_db::{read_overlay, CachedRotationDb};
 use pcbcraft_kicad::saved::SavedFile;
@@ -47,6 +51,50 @@ pub fn two_d(cwd: &Path, args: &TwoDArgs) -> Outcome {
     Outcome::from_result(two_d_result(cwd, args))
 }
 
+/// The project of a panel has no schematic. Its board has one.
+struct OfPanel {
+    origin: PanelOrigin,
+    /// `B1`, `B2`, and so on.
+    copies: Vec<String>,
+}
+
+fn of_panel(project: &Project) -> Result<Option<OfPanel>> {
+    let Some(board) = &project.board else {
+        return Ok(None);
+    };
+    let Some(origin) = panel::origin(board) else {
+        return Ok(None);
+    };
+    let geometry = KiCad::from_env().load(board)?;
+    let parts = geometry.footprints.iter();
+    let copies = copies(parts.map(|part| part.reference.as_str()));
+    Ok(Some(OfPanel { origin, copies }))
+}
+
+/// Files of an old panel are of an old board.
+fn panel_note(board: &Path) -> String {
+    match panel::origin(board) {
+        Some(origin) if origin.is_outdated => format!(
+            "this panel is of an older {}. Make it again with `pcbcraft panel make` and the same arguments\n",
+            origin.board.display()
+        ),
+        _ => String::new(),
+    }
+}
+
+/// The schematic with the parts of a project. `named` is the one that the caller
+/// asked for.
+fn schematic_of(project: &Project, of: Option<&OfPanel>, named: bool) -> Result<PathBuf> {
+    let own = project.schematic.clone();
+    let schematic = match of.filter(|_| !named) {
+        Some(of) => Some(of.origin.board.with_extension("kicad_sch")),
+        None => own,
+    };
+    let schematic = schematic.context("no schematic")?;
+    require_file(&schematic, "schematic")?;
+    Ok(schematic)
+}
+
 fn bom_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let project = resolve_in(
         cwd,
@@ -54,18 +102,23 @@ fn bom_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
         args.schematic.as_deref(),
         args.board.as_deref(),
     )?;
-    let schematic = project.schematic.as_ref().context("no schematic")?;
-    require_file(schematic, "schematic")?;
-    let saved = SavedFile::of(schematic);
+    let of_panel = of_panel(&project)?;
+    let schematic = schematic_of(&project, of_panel.as_ref(), args.schematic.is_some())?;
+    let saved = SavedFile::of(&schematic);
     let dir = ScratchDir::new("bom");
     let temp = dir.join("bom.csv");
-    KiCad::from_env().export_bom(schematic, &temp)?;
-    let bom = jlcpcb_bom(&fs::read_to_string(&temp)?)?;
+    KiCad::from_env().export_bom(&schematic, &temp)?;
+    let mut bom = jlcpcb_bom(&fs::read_to_string(&temp)?)?;
+    let mut whose = "";
+    if let Some(of) = &of_panel {
+        bom.csv = bom_of_copies(&bom.csv, &of.copies)?;
+        whose = " of each board";
+    }
     let note = if bom.without_number.is_empty() {
         String::new()
     } else {
         format!(
-            "{} parts have no LCSC number (field {}): {}\n",
+            "{} parts{whose} have no LCSC number (field {}): {}\n",
             bom.without_number.len(),
             pcbcraft_domain::parts::LCSC_FIELDS.join(", "),
             bom.without_number.join(" ")
@@ -77,6 +130,8 @@ fn bom_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
         format!("{}-bom.csv", project.stem()),
         bom.csv,
     );
+    let old = project.board.as_deref().map(panel_note);
+    let note = old.unwrap_or_default() + note.as_str();
     Ok(file.after(&note).about([saved]))
 }
 
@@ -100,6 +155,7 @@ fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
         format!("{}-pos.csv", project.stem()),
         text,
     )
+    .after(&panel_note(board))
     .about([saved]))
 }
 
@@ -108,6 +164,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
     let input_is_csv = input
         .as_ref()
         .is_some_and(|path| path.extension().and_then(|ext| ext.to_str()) == Some("csv"));
+    let (mut is_panel, mut old_panel) = (false, String::new());
     let (pos_text, bom_text, stem, files) = if input_is_csv {
         let path = input.as_ref().unwrap();
         let bom = args
@@ -130,10 +187,12 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
             args.schematic.as_deref(),
             args.board.as_deref(),
         )?;
-        let schematic = project.schematic.as_ref().context("no schematic")?;
+        let of_panel = of_panel(&project)?;
+        let schematic = &schematic_of(&project, of_panel.as_ref(), args.schematic.is_some())?;
         let board = project.board.as_ref().context("no board")?;
-        require_file(schematic, "schematic")?;
         require_file(board, "board")?;
+        is_panel = of_panel.is_some();
+        old_panel = panel_note(board);
         let files = vec![SavedFile::of(schematic), SavedFile::of(board)];
         let dir = ScratchDir::new("cpl");
         let kicad = KiCad::from_env();
@@ -163,7 +222,11 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
     for path in &args.corrections {
         extras.push(read_overlay(&place(cwd, path))?);
     }
-    let produced = correct_position(
+    let correct = match is_panel {
+        true => correct_panel,
+        false => correct_position,
+    };
+    let produced = correct(
         &pos_text,
         bom_text.as_deref(),
         &database,
@@ -171,9 +234,9 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
         &extras,
     )?;
     let report = if args.quiet {
-        ""
+        old_panel
     } else {
-        produced.report.as_str()
+        old_panel + produced.report.as_str()
     };
     if args.dry_run {
         let note = Outcome::note(format!("{report}Not writing (dry-run).\n"));
@@ -185,7 +248,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
         format!("{stem}-cpl.csv"),
         produced.csv,
     );
-    Ok(file.after(report).about(files))
+    Ok(file.after(&report).about(files))
 }
 
 fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
@@ -206,7 +269,8 @@ fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let name = format!("{}-gerbers.zip", project.stem());
     let target = Target::of(cwd, args.output.as_deref(), &name);
     let file = Outcome::file(name, MediaType::Zip, bytes, target);
-    Ok(file.after(&rules_note(board)).about([saved]))
+    let note = panel_note(board) + rules_note(board).as_str();
+    Ok(file.after(&note).about([saved]))
 }
 
 /// The last moment to hear that DRC was silent about what cannot be made.

@@ -1,0 +1,322 @@
+//! Where the copies and the rails are.
+
+use super::{Copy, Cut, PanelError, Rails, Side, Wishes, BITE_PITCH_MM, FIDUCIAL_MASK_MM};
+use crate::geometry::{outline_window, rectangle, round_rect, Outline, Point, Rim, Window};
+
+/// Inner corners of a frame, as a cutter of 2 mm leaves them.
+const CORNER_MM: f64 = 1.0;
+/// From the end of a rail to the middle of a tooling hole, and of a fiducial.
+const TOOLING_IN_MM: f64 = 3.0;
+const FIDUCIAL_IN_MM: f64 = 8.0;
+/// From the edge of the panel to the middle of a fiducial, at least. JLCPCB asks
+/// for it.
+const FIDUCIAL_EDGE_MM: f64 = 3.85;
+const MOST: usize = 400;
+const SAME_MM: f64 = 1e-4;
+
+/// A rail, or the frame, by its outlines.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rail {
+    /// What the tabs of the boards beside it end at.
+    pub facing: Outline,
+    /// The other side of a frame.
+    pub outside: Option<Outline>,
+}
+
+/// The copies and the rails, before anything is cut.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    pub wishes: Wishes,
+    /// Of the board in its own file.
+    pub board: Window,
+    pub copies: Vec<Copy>,
+    /// Around the copies, without the gap and the rails.
+    pub grid: Window,
+    pub window: Window,
+}
+
+impl Layout {
+    /// `outline` is that of the board. The first copy stays where the board is.
+    pub fn new(outline: &Outline, wishes: Wishes) -> Result<Self, PanelError> {
+        let count = wishes.rows.saturating_mul(wishes.columns);
+        if count < 2 && (count == 0 || wishes.rails == Rails::None) {
+            return Err(PanelError::TooFew);
+        }
+        if count > MOST {
+            return Err(PanelError::TooMany(count));
+        }
+        let wishes = Wishes {
+            gap_mm: match wishes.cut {
+                Cut::Tabs => wishes.gap_mm,
+                Cut::VCut => 0.0,
+            },
+            ..wishes
+        };
+        let is_length = |mm: f64| mm.is_finite() && mm > 0.0;
+        if wishes.cut == Cut::Tabs && !is_length(wishes.gap_mm) {
+            return Err(PanelError::BadLength("the gap"));
+        }
+        if wishes.rails != Rails::None && !is_length(wishes.rail_mm) {
+            return Err(PanelError::BadLength("the width of the rails"));
+        }
+        let is_wide = wishes.tab_mm.is_finite() && wishes.tab_mm >= 2.0 * BITE_PITCH_MM - 1e-9;
+        if wishes.cut == Cut::Tabs && !is_wide {
+            let tab_mm = wishes.tab_mm;
+            return Err(PanelError::NarrowTab { tab_mm });
+        }
+        let board = outline_window(outline);
+        let board = Window {
+            x_min: whole_nm(board.x_min),
+            x_max: whole_nm(board.x_max),
+            y_min: whole_nm(board.y_min),
+            y_max: whole_nm(board.y_max),
+        };
+        let step = Point::new(
+            board.width() + wishes.gap_mm,
+            board.height() + wishes.gap_mm,
+        );
+        let places =
+            (0..wishes.rows).flat_map(|row| (0..wishes.columns).map(move |own| (row, own)));
+        let copies = places.enumerate().map(|(index, (row, column))| Copy {
+            number: index + 1,
+            row,
+            column,
+            by: Point::new(
+                whole_nm(step.x * column as f64),
+                whole_nm(step.y * row as f64),
+            ),
+        });
+        let grid = Window {
+            x_max: board.x_max + step.x * (wishes.columns - 1) as f64,
+            y_max: board.y_max + step.y * (wishes.rows - 1) as f64,
+            ..board
+        };
+        let wide = |side| {
+            let has_rail = wishes.rails.has(side);
+            let rail = wishes.gap_mm + wishes.rail_mm;
+            if has_rail {
+                rail
+            } else {
+                0.0
+            }
+        };
+        let window = Window {
+            x_min: grid.x_min - wide(Side::Left),
+            x_max: grid.x_max + wide(Side::Right),
+            y_min: grid.y_min - wide(Side::Top),
+            y_max: grid.y_max + wide(Side::Bottom),
+        };
+        Ok(Self {
+            wishes,
+            board,
+            copies: copies.collect(),
+            grid,
+            window,
+        })
+    }
+
+    pub fn outer(&self) -> Outline {
+        rectangle(
+            self.window.center(),
+            self.window.width(),
+            self.window.height(),
+        )
+    }
+
+    pub(super) fn copy_at(&self, row: usize, column: usize) -> usize {
+        row * self.wishes.columns + column
+    }
+
+    /// What is beside a copy on a side: the index of another copy, or a rail.
+    pub(super) fn beside(&self, copy: &Copy, side: Side) -> Option<Beside> {
+        let Wishes { rows, columns, .. } = self.wishes;
+        let (row, column) = (copy.row, copy.column);
+        let next = match side {
+            Side::Top => row.checked_sub(1).map(|row| (row, column)),
+            Side::Bottom => (row + 1 < rows).then_some((row + 1, column)),
+            Side::Left => column.checked_sub(1).map(|column| (row, column)),
+            Side::Right => (column + 1 < columns).then_some((row, column + 1)),
+        };
+        match next {
+            Some((row, column)) => Some(Beside::Copy(self.copy_at(row, column))),
+            None if self.wishes.rails.has(side) => Some(Beside::Rail(self.rail_at(side))),
+            None => None,
+        }
+    }
+
+    /// Whether a board of this panel is held at a side at all.
+    pub fn is_held(&self, side: Side) -> bool {
+        let mut copies = self.copies.iter();
+        copies.any(|copy| self.beside(copy, side).is_some())
+    }
+
+    fn rail_at(&self, side: Side) -> usize {
+        let is_second = matches!(side, Side::Bottom | Side::Right);
+        usize::from(self.wishes.rails != Rails::Frame && is_second)
+    }
+
+    /// Those of a panel with tabs. With V-cuts they are one with the boards.
+    pub fn rails(&self) -> Vec<Rail> {
+        let inner = self.grid.grown(self.wishes.gap_mm);
+        let strip = |window: Window| Rail {
+            facing: rectangle(window.center(), window.width(), window.height()),
+            outside: None,
+        };
+        let outer = self.window;
+        match self.wishes.rails {
+            Rails::None => Vec::new(),
+            Rails::Frame => vec![Rail {
+                facing: round_rect(
+                    inner.center(),
+                    inner.width(),
+                    inner.height(),
+                    CORNER_MM.min(self.wishes.gap_mm),
+                    0.0,
+                ),
+                outside: Some(self.outer()),
+            }],
+            Rails::TopBottom => vec![
+                strip(Window {
+                    y_max: inner.y_min,
+                    ..outer
+                }),
+                strip(Window {
+                    y_min: inner.y_max,
+                    ..outer
+                }),
+            ],
+            Rails::LeftRight => vec![
+                strip(Window {
+                    x_max: inner.x_min,
+                    ..outer
+                }),
+                strip(Window {
+                    x_min: inner.x_max,
+                    ..outer
+                }),
+            ],
+        }
+    }
+
+    /// From edge to edge of the panel, those from left to right first.
+    pub(super) fn v_cuts(&self) -> Vec<(Point, Point)> {
+        if self.wishes.cut != Cut::VCut {
+            return Vec::new();
+        }
+        let lines = |count: usize, size: f64, start: f64, (first, last): (Side, Side)| {
+            let has = move |index: usize| match index {
+                0 => self.wishes.rails.has(first),
+                index if index == count => self.wishes.rails.has(last),
+                _ => true,
+            };
+            let lines = (0..=count).filter(move |index| has(*index));
+            lines.map(move |index| start + size * index as f64)
+        };
+        let (board, all) = (self.board, self.window);
+        let level = lines(
+            self.wishes.rows,
+            board.height(),
+            board.y_min,
+            (Side::Top, Side::Bottom),
+        );
+        let upright = lines(
+            self.wishes.columns,
+            board.width(),
+            board.x_min,
+            (Side::Left, Side::Right),
+        );
+        let level = level.map(|y| (Point::new(all.x_min, y), Point::new(all.x_max, y)));
+        let upright = upright.map(|x| (Point::new(x, all.y_min), Point::new(x, all.y_max)));
+        level.chain(upright).collect()
+    }
+
+    /// The two sides with the marks. A frame has them at the top and the bottom.
+    fn marked(&self) -> Option<[Side; 2]> {
+        let sides = match self.wishes.rails {
+            Rails::None => return None,
+            Rails::Frame | Rails::TopBottom => [Side::Top, Side::Bottom],
+            Rails::LeftRight => [Side::Left, Side::Right],
+        };
+        let (from, to) = sides[0].span(self.window);
+        let is_long = to - from >= 2.0 * FIDUCIAL_IN_MM + FIDUCIAL_MASK_MM;
+        (self.wishes.marks && is_long).then_some(sides)
+    }
+
+    /// A place in the rail on a side, so far from the edge of the panel and so
+    /// far from the start or the end of the rail.
+    fn in_rail(&self, side: Side, from_edge: f64, from_end: f64, is_start: bool) -> Point {
+        let (from, to) = side.span(self.window);
+        let along = if is_start {
+            from + from_end
+        } else {
+            to - from_end
+        };
+        side.place(self.window, along, -from_edge)
+    }
+
+    /// Three of them, so that a panel that lies the wrong way around is noticed.
+    /// None when the rail is too narrow for them.
+    pub fn fiducials(&self) -> Vec<Point> {
+        let has_room = self.wishes.rail_mm >= FIDUCIAL_EDGE_MM + FIDUCIAL_MASK_MM / 2.0 - 1e-9;
+        let Some([one, other]) = self.marked().filter(|_| has_room) else {
+            return Vec::new();
+        };
+        [(one, true), (one, false), (other, true)]
+            .map(|(side, is_start)| self.in_rail(side, FIDUCIAL_EDGE_MM, FIDUCIAL_IN_MM, is_start))
+            .to_vec()
+    }
+
+    /// One at each corner, in the middle of the rail.
+    pub fn tooling(&self) -> Vec<Point> {
+        let has_room = self.wishes.rail_mm >= super::TOOLING_MM + 1.0;
+        let sides = self.marked().filter(|_| has_room);
+        let sides = sides.into_iter().flatten();
+        let ends = sides.flat_map(|side| [(side, true), (side, false)]);
+        ends.map(|(side, is_start)| {
+            self.in_rail(side, self.wishes.rail_mm / 2.0, TOOLING_IN_MM, is_start)
+        })
+        .collect()
+    }
+}
+
+/// KiCad counts in nanometres. When a copy is moved by whole ones, everything in
+/// it is rounded as on the board.
+fn whole_nm(mm: f64) -> f64 {
+    (mm * 1e6).round() / 1e6
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Beside {
+    Copy(usize),
+    Rail(usize),
+}
+
+/// Whether V-cuts can go along all sides of an outline.
+pub(super) fn is_rectangle(rim: &Rim) -> Result<(), PanelError> {
+    let mut windows = rim.pieces().iter().map(|piece| piece.window());
+    let first = windows.next().ok_or(PanelError::NoRectangle("is empty"))?;
+    let around = windows.fold(first, |one, other| Window {
+        x_min: one.x_min.min(other.x_min),
+        x_max: one.x_max.max(other.x_max),
+        y_min: one.y_min.min(other.y_min),
+        y_max: one.y_max.max(other.y_max),
+    });
+    for piece in rim.pieces() {
+        if piece.mid.is_some() {
+            return Err(PanelError::NoRectangle("has round corners or sides"));
+        }
+        let own = piece.window();
+        let lies_on =
+            |a: f64, b: f64, side: f64| (a - side).abs() < SAME_MM && (b - side).abs() < SAME_MM;
+        let is_side = lies_on(own.x_min, own.x_max, around.x_min)
+            || lies_on(own.x_min, own.x_max, around.x_max)
+            || lies_on(own.y_min, own.y_max, around.y_min)
+            || lies_on(own.y_min, own.y_max, around.y_max);
+        if !is_side {
+            return Err(PanelError::NoRectangle(
+                "has other sides than four straight ones",
+            ));
+        }
+    }
+    Ok(())
+}

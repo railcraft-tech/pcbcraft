@@ -130,7 +130,8 @@ pub(crate) fn read(board: &Path) -> Result<String> {
     std::fs::read_to_string(board).with_context(|| format!("read {}", board.display()))
 }
 
-fn digest(text: &str) -> String {
+/// The SHA-256 of a file.
+pub(crate) fn digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text))
 }
 

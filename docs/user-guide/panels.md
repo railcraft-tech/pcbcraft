@@ -1,0 +1,92 @@
+# Panels
+
+A panel is several copies of a board in one piece. A machine places the parts on all of them in one go, and then they are broken apart. `pcbcraft panel make` makes one from your board:
+
+```sh
+pcbcraft panel make board.kicad_pro --rows 2 --columns 2
+pcbcraft export gerbers panel/board-panel.kicad_pro
+pcbcraft export bom panel/board-panel.kicad_pro
+pcbcraft export cpl panel/board-panel.kicad_pro --local corrections.yaml
+```
+
+![Four boards in a frame, held by tabs with rows of holes](images/panel.png)
+
+The MCP tool, and the function in a [script](scripting.md), is `panel_make`. Its arguments use the flag names with underscores.
+
+## Do you need one?
+
+**Not for a rectangular board at JLCPCB.** Order it as *Panel by JLCPCB* with the files of the one board: JLCPCB copies it, adds rails of 5 mm, and cuts V-cuts.
+
+Make a panel of your own when:
+
+- the board is not a rectangle, or has round corners,
+- you want tabs. JLCPCB's economic assembly takes no V-cuts,
+- the fabricator does not make panels, or you want to know beforehand where the tabs are.
+
+## Tabs or V-cuts
+
+| | `--cut tabs` (default) | `--cut v-cut` |
+|---|---|---|
+| Between the boards | A milled gap of 2 mm, with bridges that have a row of small holes | Nothing. The boards touch, and a line is scored from both sides |
+| Outline | Any | Only a rectangle with sharp corners |
+| After breaking | Small rough spots at the tabs | A straight, slightly rough edge |
+| Size at JLCPCB | | 70 to 475 mm on each side |
+
+## Flags
+
+| Flag | Meaning |
+|---|---|
+| `--rows`, `--columns` | How many boards from top to bottom, and from left to right |
+| `--cut` | `tabs` or `v-cut` |
+| `--gap` | Between two boards and to the rails, in millimetres. 2 by default |
+| `--rails` | Strips along the edge by which a machine holds the panel: `frame`, `top-bottom`, `left-right`, or `none`. `frame` by default, with V-cuts `top-bottom` |
+| `--rail-width` | 5 mm by default |
+| `--tab-width` | 5 mm by default, which is five holes |
+| `--tab-sides` | `auto`, `all`, `top-bottom`, or `left-right`. `auto` takes two sides of a board up to 30 mm, and all four of a larger one |
+| `--marks false` | No fiducials and no tooling holes in the rails |
+| `--fab` | Whose limits the answer compares the panel with: `jlcpcb` or `pcbway` |
+| `--output` | The board file of the panel. `panel/<board>-panel.kicad_pcb` beside the board by default |
+| `--on-errors keep` | Write the panel even if KiCad finds new errors in it |
+| `--dry-run` | Check everything and write nothing |
+
+## Where the tabs go
+
+pcbcraft looks for places by itself, the same ones on every copy. A tab is at least 3 mm away from parts and 5 mm from capacitors, because breaking bends the board. When a side has no such place, the tab goes where the parts are farthest, and `notes` names those that are near. Where a tab would touch copper, a hole, or a part there is none, and `notes` says what is in the way.
+
+A board that cannot be held is refused with the reasons. Then try other `--tab-sides`, a narrower `--tab-width`, or move what is in the way.
+
+## The answer
+
+| Key | Meaning |
+|---|---|
+| `ok` | `false` when KiCad finds an error that the board does not have. Then nothing is written, and the exit code is 1 |
+| `written` | Whether the files are there |
+| `sizeMm`, `copies` | The size of the panel, and how far each copy is from the board (`by`, in millimetres) |
+| `tabs` | How many tabs and holes, how far the holes reach into the board, and the tabs of one board (`onEachBoard`) with the nearest part |
+| `vCuts` | The number of V-cuts |
+| `marks` | The number of fiducials and tooling holes |
+| `fabricator.breaks` | Limits of the fabricator that the panel does not keep. The panel is written all the same |
+| `fabricator.overEdge` | Parts that reach over an edge with something beside it, and how far |
+| `drc` | What KiCad finds in the panel. `new` lists only what your board does not have, and in which copies |
+| `notes` | Parts near a tab, sides with fewer tabs, and missing fiducials |
+| `leftOut` | Custom rules that could not be taken over |
+| `next` | The commands for the files of the order |
+
+## What is in the panel
+
+The panel is a KiCad project of its own. Open it, look at it, measure in it, but do not edit it: the next `panel make` writes it anew. **After a change of the board make the panel again.** The exports say so when the panel is older than the board. The board file is only read.
+
+- **Nets** are called `B2/GND` and **parts** `R1_B2` in the second copy. The silkscreen still says `R1`.
+- **Pours are frozen**: their copper is a plain shape, so KiCad does not fill them again across the gap.
+- **V-cuts** are on a layer named `V-Cut`. `pcbcraft export gerbers` puts them into the file of the outline with the word `V-CUT` beside each line, as JLCPCB asks for it. An export from KiCad's own window leaves them out of that file. A line that you draw yourself on a layer with this name gets there as well, on any board.
+- **BOM and CPL** list the parts of all copies. `corrections.yaml` stays as it is: `R1` holds for every copy. The BOM comes from the schematic of the board, so the panel has none.
+- The holes at the tabs reach a little into the board, so that nothing sticks out after breaking. Where copper is too near, they reach in less, or not at all.
+
+## Before you order
+
+1. Run your tests on the board. The panel is only compared with it.
+2. Say in the order that the files are a panel already, and enter its rows, its columns, and the size of the whole panel. *Panel By JLCPCB* is something else: there JLCPCB copies the files itself, and would copy the panel.
+3. Look at the preview: all copies, the gaps, and the V-cuts.
+4. With assembly look at the parts of **every** copy. JLCPCB does not write whether it wants the CPL of the whole panel or of one board. pcbcraft exports the whole panel. Files for one board come from the project of the board.
+
+A panel holds copies of one board, all the same way up. Several designs in one panel, and copies that are turned, are not possible.

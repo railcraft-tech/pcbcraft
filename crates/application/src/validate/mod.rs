@@ -25,6 +25,7 @@ pub use baseline::{Baseline, BaselineCounts, Comparison};
 pub use drc::DrcValidator;
 pub use erc::ErcValidator;
 pub use init::{relative_path, write_one, write_scaffold};
+pub(crate) use jlcpcb_dfm::body_shapes;
 pub use jlcpcb_dfm::{evaluate, JLCPCBDFM};
 pub use report::RunReport;
 pub use scheduler::{

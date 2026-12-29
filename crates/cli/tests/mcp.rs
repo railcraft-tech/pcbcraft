@@ -42,6 +42,7 @@ fn the_server_lists_every_command_and_rejects_an_empty_test_directory() {
         "stackup_list",
         "stackup_apply",
         "impedance_calculate",
+        "panel_make",
         "export_bom",
         "export_pos",
         "export_cpl",

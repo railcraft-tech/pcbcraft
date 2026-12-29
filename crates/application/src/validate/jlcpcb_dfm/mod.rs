@@ -13,6 +13,8 @@ mod marking;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use bodies::body_shapes;
+
 use std::path::Path;
 
 use anyhow::{Context, Result};

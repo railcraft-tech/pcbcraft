@@ -83,6 +83,11 @@ enum Command {
     /// How wide a track has to be for an impedance, or which one a width has.
     /// For the tracks that are on the board use `impedance` in a script.
     Impedance(Box<commands::stackup::ImpedanceArgs>),
+    /// Several copies of the board in one piece.
+    Panel {
+        #[command(subcommand)]
+        kind: PanelKind,
+    },
     /// Changes of the board and the schematic, in a running KiCad or in the files.
     Kicad {
         #[command(subcommand)]
@@ -128,6 +133,12 @@ enum StackupKind {
     List(commands::stackup::StackupListArgs),
     /// Write one into the board file.
     Apply(commands::stackup::StackupApplyArgs),
+}
+
+#[derive(Subcommand)]
+enum PanelKind {
+    /// Write a panel as a KiCad board of its own, checked against the board.
+    Make(commands::panel::PanelMakeArgs),
 }
 
 #[derive(Subcommand)]
@@ -452,6 +463,9 @@ fn run() -> Result<()> {
             }
             ScriptKind::List(args) => emit(commands::script::list(&cwd, &args)),
             ScriptKind::Api(args) => emit(commands::script::api(&cwd, &args)),
+        },
+        Command::Panel { kind } => match kind {
+            PanelKind::Make(args) => emit(commands::panel::make(&cwd, &args)),
         },
         Command::Stackup { kind } => match kind {
             StackupKind::List(args) => emit(commands::stackup::list(&cwd, &args)),

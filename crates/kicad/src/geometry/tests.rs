@@ -229,6 +229,18 @@ fn zero_edge_clearance_still_leaves_the_board_free() {
 }
 
 #[test]
+fn a_rectangle_with_a_radius_has_round_corners() {
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_rect (start 0 0) (end 50 50) (radius 5) (stroke (width 0.05)) (layer "Edge.Cuts")))"#,
+        0.5,
+    );
+    assert!(blocked(&board, 0.9, 0.9));
+    assert!(!blocked(&board, 0.9, 5.0));
+    assert!(!blocked(&board, 2.5, 2.5));
+}
+
+#[test]
 fn an_arc_track_is_a_ring_sector_not_a_disk() {
     let board = parsed(
         r#"(kicad_pcb (layers (0 "F.Cu" signal))

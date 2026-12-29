@@ -1,0 +1,373 @@
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use pcbcraft_domain::fab;
+use pcbcraft_domain::geometry::{
+    polygon, rectangle, BoardGeometry, ClearanceClass, Outline, Shape, Source,
+};
+use pcbcraft_domain::validate::ViolationItem;
+
+use super::*;
+use crate::ports::{MadePanel, Origin, PanelSource};
+
+fn shape(source: Source, layer: &str, part: Option<&str>, outline: Outline) -> Shape {
+    Shape {
+        source,
+        layer: layer.into(),
+        reference: part.map(str::to_string),
+        pad: None,
+        pad_nth: 0,
+        net: None,
+        width: None,
+        blocks: true,
+        clearance_class: ClearanceClass::None,
+        clearance_mm: 0.0,
+        mask_expansion_mm: 0.0,
+        drill_length_mm: None,
+        pad_form: None,
+        text_height_mm: None,
+        relief: None,
+        own_clearance_mm: None,
+        inset: source == Source::Edge,
+        inward: false,
+        clearance: outline.clone(),
+        occupied: outline,
+    }
+}
+
+fn part(name: &str, x: f64, y: f64, size: f64) -> Shape {
+    let outline = rectangle(Point::new(x, y), size, size);
+    shape(Source::Graphic, "F.Fab", Some(name), outline)
+}
+
+fn copper(x: f64, y: f64, size: f64) -> Shape {
+    let outline = rectangle(Point::new(x, y), size, size);
+    shape(Source::Track, "F.Cu", None, outline)
+}
+
+/// 0 to `width`, 0 to `height`.
+fn board(width: f64, height: f64, mut shapes: Vec<Shape>) -> BoardGeometry {
+    let outline = rectangle(Point::new(width / 2.0, height / 2.0), width, height);
+    shapes.push(shape(Source::Edge, "Edge.Cuts", None, outline));
+    BoardGeometry { shapes, ..empty() }
+}
+
+fn empty() -> BoardGeometry {
+    BoardGeometry {
+        copper_layers: vec!["F.Cu".into(), "B.Cu".into()],
+        shapes: Vec::new(),
+        outer_copper_mm: None,
+        inner_copper_mm: None,
+        footprints: Vec::new(),
+        copper: Vec::new(),
+        pours: Vec::new(),
+        areas: Vec::new(),
+        windows: Default::default(),
+    }
+}
+
+/// An adapter that has the DRC in memory.
+struct Fake {
+    board: BoardGeometry,
+    on_board: Vec<Violation>,
+    on_panel: Vec<Violation>,
+    origins: HashMap<String, Origin>,
+    written: AtomicUsize,
+}
+
+impl PanelFiles for Fake {
+    fn source(&self, board: &Path) -> Result<PanelSource> {
+        Ok(PanelSource {
+            board: board.into(),
+            file: String::new(),
+            text: String::new(),
+            geometry: Arc::new(self.board.clone()),
+            rules: None,
+            thickness_mm: Some(1.6),
+            violations: self.on_board.clone(),
+            edges: HashSet::from(["edge".to_string()]),
+            nets: ["n1", "n2", "n3"]
+                .map(|id| (id.into(), "GND".into()))
+                .into(),
+        })
+    }
+
+    fn may_write(&self, _: &Path) -> Result<()> {
+        Ok(())
+    }
+
+    fn make(&self, _: &PanelSource, _: &Panel, _: &Path) -> Result<MadePanel> {
+        Ok(MadePanel {
+            board: String::new(),
+            project: String::new(),
+            rules: None,
+            violations: self.on_panel.clone(),
+            origins: self.origins.clone(),
+            left_out: Vec::new(),
+        })
+    }
+
+    fn write(&self, output: &Path, _: &MadePanel) -> Result<Vec<PathBuf>> {
+        self.written.fetch_add(1, Ordering::Relaxed);
+        Ok(vec![output.into()])
+    }
+}
+
+fn fake(board: BoardGeometry) -> Fake {
+    Fake {
+        board,
+        on_board: Vec::new(),
+        on_panel: Vec::new(),
+        origins: HashMap::new(),
+        written: AtomicUsize::new(0),
+    }
+}
+
+fn wishes(rows: usize, columns: usize, cut: Cut, rails: Rails) -> Wishes {
+    Wishes {
+        rows,
+        columns,
+        cut,
+        gap_mm: 2.0,
+        rails,
+        rail_mm: 5.0,
+        tab_mm: 5.0,
+        marks: true,
+    }
+}
+
+fn asked(files: &Fake, wishes: Wishes, sides: TabSides) -> Result<(Value, bool)> {
+    let fab = fab::jlcpcb();
+    make(
+        files,
+        &Request {
+            board: Path::new("b.kicad_pcb"),
+            output: Path::new("panel/b-panel.kicad_pcb"),
+            wishes,
+            sides,
+            fab: &fab,
+            keeps_errors: false,
+            is_trial: false,
+        },
+    )
+}
+
+fn at(answer: &Value, side: &str) -> Vec<f64> {
+    let own = answer["tabs"]["onEachBoard"][side].as_array();
+    let own = own.into_iter().flatten();
+    own.map(|tab| tab["at"].as_f64().unwrap()).collect()
+}
+
+#[test]
+fn tabs_keep_away_from_parts_and_most_of_all_from_capacitors() {
+    let of = |shapes| {
+        let files = fake(board(40.0, 40.0, shapes));
+        asked(
+            &files,
+            wishes(2, 2, Cut::Tabs, Rails::Frame),
+            TabSides::Auto,
+        )
+        .unwrap()
+        .0
+    };
+    let free = of(vec![]);
+    assert_eq!(at(&free, "top"), [20.0]);
+    assert_eq!(at(&free, "left"), [20.0]);
+    assert_eq!(free["tabs"]["holesIntoBoardMm"], 0.3);
+    let resistor = of(vec![part("R1", 20.0, 2.0, 2.0)]);
+    let capacitor = of(vec![part("C1", 20.0, 2.0, 2.0)]);
+    let away = |answer: &Value| (at(answer, "top")[0] - 20.0).abs();
+    assert!(away(&resistor) >= 5.0, "{resistor}");
+    assert!(away(&capacitor) > away(&resistor), "{capacitor}");
+    let near = &capacitor["tabs"]["onEachBoard"]["top"][0]["nearest"];
+    assert_eq!(near["part"], "C1");
+    // The same place on both sides, so what is at the bottom counts at the top.
+    let below = of(vec![part("J1", 20.0, 39.0, 6.0)]);
+    assert!(away(&below) > 5.0, "{below}");
+    assert_eq!(at(&below, "top"), at(&below, "bottom"));
+    assert_eq!(below["fabricator"]["overEdge"][0]["part"], "J1");
+    assert_eq!(below["fabricator"]["overEdge"][0]["mm"], 2.0);
+}
+
+#[test]
+fn holes_go_into_the_board_as_far_as_copper_lets_them() {
+    let of = |gap: f64| {
+        let track = rectangle(Point::new(20.0, gap + 0.1), 38.0, 0.2);
+        let shapes = vec![shape(Source::Track, "F.Cu", None, track)];
+        let files = fake(board(40.0, 40.0, shapes));
+        asked(
+            &files,
+            wishes(1, 2, Cut::Tabs, Rails::Frame),
+            TabSides::TopBottom,
+        )
+    };
+    assert_eq!(of(1.0).unwrap().0["tabs"]["holesIntoBoardMm"], 0.3);
+    assert_eq!(of(0.4).unwrap().0["tabs"]["holesIntoBoardMm"], 0.2);
+    let error = of(0.15).unwrap_err().to_string();
+    assert!(error.contains("copper at the edge"), "{error}");
+}
+
+#[test]
+fn an_edge_that_steps_back_is_looked_at_where_it_is() {
+    // The left half ends 12 mm before the right one, and has copper up to there.
+    let corners = [
+        (0.0, 0.0),
+        (50.0, 0.0),
+        (50.0, 40.0),
+        (25.0, 40.0),
+        (25.0, 28.0),
+        (0.0, 28.0),
+    ];
+    let outline = polygon(&corners.map(|(x, y)| Point::new(x, y)));
+    let pour = rectangle(Point::new(12.0, 14.0), 20.0, 27.9);
+    let shapes = vec![
+        shape(Source::Edge, "Edge.Cuts", None, outline),
+        shape(Source::Zone, "B.Cu", None, pour),
+    ];
+    let files = fake(BoardGeometry { shapes, ..empty() });
+    let row = wishes(1, 2, Cut::Tabs, Rails::Frame);
+    let (answer, _) = asked(&files, row, TabSides::TopBottom).unwrap();
+    assert!(at(&answer, "bottom")[0] > 27.0, "{answer}");
+}
+
+#[test]
+fn sides_without_room_are_left_out_and_said() {
+    // A plug along the whole left side.
+    let plug = rectangle(Point::new(0.0, 25.0), 6.0, 50.0);
+    let shapes = vec![shape(Source::Graphic, "F.Fab", Some("J1"), plug)];
+    let files = fake(board(50.0, 50.0, shapes));
+    let all = wishes(2, 1, Cut::Tabs, Rails::Frame);
+    let (answer, _) = asked(&files, all, TabSides::Auto).unwrap();
+    assert_eq!(at(&answer, "left").len(), 0);
+    assert_eq!(at(&answer, "top").len(), 1);
+    let notes = answer["notes"].to_string();
+    assert!(notes.contains("left") && notes.contains("J1"), "{notes}");
+    let error = asked(&files, all, TabSides::LeftRight).unwrap_err();
+    assert!(error.to_string().contains("J1"), "{error}");
+    // A row without rails is held by the left and right sides alone.
+    let row = wishes(1, 2, Cut::Tabs, Rails::None);
+    assert!(asked(&files, row, TabSides::Auto).is_err());
+}
+
+#[test]
+fn a_small_board_is_held_by_two_sides_and_a_long_one_by_more_tabs() {
+    let small = fake(board(20.0, 25.0, Vec::new()));
+    let (answer, _) = asked(
+        &small,
+        wishes(2, 2, Cut::Tabs, Rails::Frame),
+        TabSides::Auto,
+    )
+    .unwrap();
+    let sides = answer["tabs"]["onEachBoard"].as_object().unwrap();
+    assert_eq!(sides.len(), 2, "{answer}");
+    // Without rails two sides leave the rows apart.
+    let (answer, _) = asked(&small, wishes(2, 2, Cut::Tabs, Rails::None), TabSides::Auto).unwrap();
+    assert_eq!(answer["tabs"]["onEachBoard"].as_object().unwrap().len(), 4);
+    let long = fake(board(120.0, 20.0, Vec::new()));
+    let (answer, _) = asked(&long, wishes(2, 1, Cut::Tabs, Rails::Frame), TabSides::Auto).unwrap();
+    assert_eq!(at(&answer, "top"), [20.0, 60.0, 100.0]);
+}
+
+#[test]
+fn v_cuts_say_what_is_too_close_to_them() {
+    let shapes = vec![
+        copper(20.0, 0.3, 0.2),
+        copper(20.0, 20.0, 1.0),
+        part("R1", 39.0, 20.0, 1.0),
+    ];
+    let files = fake(board(40.0, 40.0, shapes));
+    let (answer, _) = asked(
+        &files,
+        wishes(1, 2, Cut::VCut, Rails::TopBottom),
+        TabSides::Auto,
+    )
+    .unwrap();
+    assert_eq!(answer["vCuts"], 3);
+    let breaks = answer["fabricator"]["breaks"].to_string();
+    assert!(breaks.contains("1 pieces of copper"), "{breaks}");
+    assert!(
+        breaks.contains("R1") && breaks.contains("80 x 50"),
+        "{breaks}"
+    );
+}
+
+fn violation(kind: &str, severity: Severity, ids: &[&str], x: f64) -> Violation {
+    let items = ids.iter().map(|id| ViolationItem {
+        description: format!("Thing {id}"),
+        uuid: Some((*id).into()),
+        x_mm: Some(x),
+        y_mm: Some(1.0),
+    });
+    Violation {
+        check: "drc".into(),
+        severity,
+        kind: kind.into(),
+        description: format!("{kind} is broken"),
+        items: items.collect(),
+    }
+}
+
+#[test]
+fn only_what_the_board_does_not_have_is_new() {
+    let mut files = fake(board(20.0, 20.0, Vec::new()));
+    let of = |number, id: &str| Origin::Copy {
+        number,
+        id: id.into(),
+    };
+    files.origins = HashMap::from([
+        ("a1".into(), of(1, "a")),
+        ("a2".into(), of(2, "a")),
+        ("b1".into(), of(1, "b")),
+        ("b2".into(), of(2, "b")),
+        ("e1".into(), Origin::Edge),
+        ("e2".into(), Origin::Edge),
+    ]);
+    let error = Severity::Error;
+    files.on_board = vec![
+        violation("clearance", error, &["a", "b"], 5.0),
+        violation("silk_edge_clearance", error, &["edge", "a"], 5.0),
+        violation("shorting", error, &["tear"], 5.0),
+    ];
+    files.on_panel = vec![
+        violation("clearance", error, &["b1", "a1"], 5.0),
+        violation("clearance", error, &["a2", "b2"], 27.0),
+        violation("silk_edge_clearance", error, &["e1", "a1"], 5.0),
+        violation("silk_edge_clearance", error, &["e2", "a1"], 5.0),
+        violation("text", Severity::Warning, &["a1"], 5.0),
+        violation("text", Severity::Warning, &["a2"], 27.0),
+    ];
+    let row = wishes(1, 2, Cut::Tabs, Rails::Frame);
+    let (answer, is_good) = asked(&files, row, TabSides::Auto).unwrap();
+    assert!(is_good && answer["written"] == true, "{answer}");
+    let new = answer["drc"]["new"].as_array().unwrap();
+    assert_eq!(new.len(), 1);
+    assert_eq!(new[0]["copies"], json!(["B1", "B2"]));
+    assert_eq!(files.written.load(Ordering::Relaxed), 1);
+    // Two copies too close, and the same rule twice where the board has it once.
+    files.on_panel = vec![
+        violation("clearance", error, &["a1", "b2"], 5.0),
+        violation("clearance", error, &["a1", "b1"], 5.0),
+        violation("clearance", error, &["a1", "b1"], 5.0),
+    ];
+    let (answer, is_good) = asked(&files, row, TabSides::Auto).unwrap();
+    assert!(!is_good && answer["written"] == false, "{answer}");
+    assert_eq!(answer["drc"]["errors"], 2);
+    assert!(answer["why"].is_string());
+    assert_eq!(files.written.load(Ordering::Relaxed), 1);
+    // KiCad names other ends of the same missing connection each time.
+    files.origins = ["n1", "n2", "n3"].map(|id| (id.into(), of(1, id))).into();
+    files.on_board = vec![violation("unconnected_items", error, &["n1", "n2"], 1.0)];
+    files.on_panel = vec![violation("unconnected_items", error, &["n3", "n1"], 2.0)];
+    let (answer, _) = asked(&files, row, TabSides::Auto).unwrap();
+    assert_eq!(answer["drc"]["errors"], 0, "{answer}");
+    files
+        .on_panel
+        .push(violation("unconnected_items", error, &["n2", "n3"], 3.0));
+    let (answer, _) = asked(&files, row, TabSides::Auto).unwrap();
+    assert_eq!(answer["drc"]["errors"], 1, "{answer}");
+    files.on_board = vec![violation("invalid_outline", error, &[], 0.0)];
+    let refused = asked(&files, row, TabSides::Auto).unwrap_err();
+    assert!(refused.to_string().contains("not closed"), "{refused}");
+}

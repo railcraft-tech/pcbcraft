@@ -12,6 +12,8 @@
 
 A note says when the rules in Board Setup allow less than the fabricator makes, for example holes that touch, because DRC then passes a board that the fabricator refuses. See [Rules that are too loose](board-setup.md#rules-that-are-too-loose).
 
+A layer that is named `V-Cut` in the board is plotted into the file of the outline, with the lines and texts on it, because JLCPCB looks for V-cuts there. All exports also take the project of a [panel](panels.md), and say when the board has changed since it was made.
+
 ## JLCPCB order files
 
 ```text

@@ -31,6 +31,7 @@ pub mod mcp;
 pub mod net;
 pub mod openems;
 pub mod output;
+pub mod panel;
 pub mod parts;
 pub mod programs;
 pub mod providers;
@@ -341,6 +342,31 @@ fn registry() -> Vec<Tool> {
                 &["provider"],
             ),
             run: |cwd, args: stackup::ImpedanceArgs| stackup::impedance(cwd, &args),
+        },
+        tool! {
+            name: "panel_make",
+            description: "Make a panel: rows x columns copies of the board in one piece, with rails, fiducials, tooling holes, and tabs with rows of holes (cut: tabs) or V-cuts, as a KiCad board of its own beside the board, which is only read. First ask whether one is needed: JLCPCB makes panels of rectangular boards itself from the files of one board. A panel of your own is for other outlines, for tabs, which its economic assembly asks for, and for other fabricators. The tabs go where no part, copper, or hole is near, at the same places on every copy. Nets are called B2/GND and parts R1_B2 in the panel, the silkscreen stays, and pours are frozen as they are on the board. drc.new is what KiCad's DRC finds on the panel and not on the board, with the copies it is on; with a new error nothing is written unless on_errors is keep. fabricator.breaks names limits that the panel does not keep, overEdge the parts that reach over an edge with something beside it. Then run the commands in next: the exports work on the project of the panel. After a change of the board make the panel anew with the same arguments, and never edit it.",
+            input_schema: schema(
+                json!({
+                    "rows": {"type": "integer", "minimum": 1, "description": "Boards from top to bottom."},
+                    "columns": {"type": "integer", "minimum": 1, "description": "Boards from left to right."},
+                    "cut": {"type": "string", "enum": ["tabs", "v-cut"], "description": "How the boards come apart. tabs (default): milled around, held by tabs with rows of holes. v-cut: scored in straight lines, only for rectangular boards with sharp corners."},
+                    "gap": {"type": "number", "description": "Between two boards and to the rails, in millimetres. Defaults to 2. With V-cuts there is none."},
+                    "rails": {"type": "string", "enum": ["frame", "top-bottom", "left-right", "none"], "description": "Where the rails are. Defaults to frame with tabs, and to top-bottom with V-cuts."},
+                    "rail_width": {"type": "number", "description": "Width of the rails in millimetres. Defaults to 5."},
+                    "tab_width": {"type": "number", "description": "Width of a tab in millimetres. Defaults to 5, which is five holes."},
+                    "tab_sides": {"type": "string", "enum": ["auto", "all", "top-bottom", "left-right"], "description": "The sides of a board that have tabs. auto (default) takes two sides for a board up to 30 mm when they hold everything, and all four for a larger one."},
+                    "marks": {"type": "boolean", "description": "Put three fiducials and four tooling holes into the rails. Defaults to true."},
+                    "fab": {"type": "string", "enum": ["jlcpcb", "pcbway"], "description": "Whose limits the answer compares the panel with. Defaults to jlcpcb."},
+                    "output": {"type": "string", "description": "The .kicad_pcb file of the panel. Defaults to panel/<board>-panel.kicad_pcb beside the board. A file that is no panel of pcbcraft is never written over."},
+                    "on_errors": {"type": "string", "enum": ["refuse", "keep"], "description": "What to do when the DRC finds errors that the board does not have. refuse (default) writes nothing."},
+                    "dry_run": {"type": "boolean", "description": "Check everything and write nothing."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &["rows", "columns"],
+            ),
+            run: |cwd, args: panel::PanelMakeArgs| panel::make(cwd, &args),
         },
         tool! {
             name: "export_bom",

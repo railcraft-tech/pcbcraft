@@ -29,6 +29,7 @@ pub static GUIDE: &[Page] = pages![
     "kicad.md",
     "net-classes.md",
     "nets.md",
+    "panels.md",
     "parts.md",
     "scripting.md",
     "spice.md",

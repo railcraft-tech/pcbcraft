@@ -47,6 +47,29 @@ pub struct FabProfile {
     /// Smallest drill on a one-layer board, where every hole is non-plated.
     #[serde(default)]
     pub single_layer_drill_mm: Option<f64>,
+    #[serde(default)]
+    pub panel: Option<PanelLimits>,
+}
+
+/// For several copies of a board in one piece.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PanelLimits {
+    /// Smallest gap between two boards that are held by tabs.
+    #[serde(default)]
+    pub gap_mm: Option<f64>,
+    /// Shortest and longest side of a panel with V-cuts.
+    #[serde(default)]
+    pub v_cut_side_mm: Option<(f64, f64)>,
+    /// Thinnest board that can have V-cuts.
+    #[serde(default)]
+    pub v_cut_thickness_mm: Option<f64>,
+    /// Between two V-cuts beside each other.
+    #[serde(default)]
+    pub v_cut_spacing_mm: Option<f64>,
+    /// From a V-cut to a part.
+    #[serde(default)]
+    pub v_cut_to_part_mm: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -462,6 +485,7 @@ struct BuiltIn {
     plated_slot_multilayer: Option<f64>,
     npth_slot: f64,
     single_layer_drill: Option<f64>,
+    panel: PanelLimits,
 }
 
 const JLCPCB_COLORS: &[&str] = &["green", "red", "yellow", "blue", "purple"];
@@ -598,6 +622,13 @@ const JLCPCB: BuiltIn = BuiltIn {
     plated_slot_multilayer: Some(0.35),
     npth_slot: 1.0,
     single_layer_drill: Some(0.30),
+    panel: PanelLimits {
+        gap_mm: Some(1.2),
+        v_cut_side_mm: Some((70.0, 475.0)),
+        v_cut_thickness_mm: Some(0.6),
+        v_cut_spacing_mm: Some(2.0),
+        v_cut_to_part_mm: Some(1.0),
+    },
 };
 
 const PCBWAY: BuiltIn = BuiltIn {
@@ -664,7 +695,7 @@ const PCBWAY: BuiltIn = BuiltIn {
         pth_inner_mm: 0.15,
     },
     copper_to_edge: 0.20,
-    copper_to_vcut: None,
+    copper_to_vcut: Some(0.40),
     smd: &[],
     silk: SilkLimits {
         stroke_mm: 0.15,
@@ -675,6 +706,13 @@ const PCBWAY: BuiltIn = BuiltIn {
     plated_slot_multilayer: None,
     npth_slot: 0.80,
     single_layer_drill: None,
+    panel: PanelLimits {
+        gap_mm: Some(1.6),
+        v_cut_side_mm: None,
+        v_cut_thickness_mm: Some(0.6),
+        v_cut_spacing_mm: None,
+        v_cut_to_part_mm: None,
+    },
 };
 
 fn jlcpcb_mask() -> Vec<MaskBand> {
@@ -748,6 +786,7 @@ fn profile(built: BuiltIn) -> FabProfile {
         plated_slot_multilayer_mm: built.plated_slot_multilayer,
         npth_slot_mm: Some(built.npth_slot),
         single_layer_drill_mm: built.single_layer_drill,
+        panel: Some(built.panel),
     };
     profile.mask = if built.name == "jlcpcb" {
         jlcpcb_mask()

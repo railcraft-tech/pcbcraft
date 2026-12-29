@@ -18,6 +18,7 @@ pub mod names;
 pub mod net;
 pub mod net_class;
 pub mod overlay;
+pub mod panel;
 pub mod parts;
 pub mod project;
 pub mod schematic;

@@ -6,6 +6,7 @@
 mod api;
 mod board;
 mod circuit;
+mod compare;
 mod convert;
 mod draft;
 mod draft_areas;
@@ -97,6 +98,7 @@ pub fn run(cwd: &Path, request: Request) -> Outcome {
 fn run_here(cwd: &Path, request: Request, cancel: Option<Arc<AtomicBool>>) -> Outcome {
     // This thread has none yet, and the programs that a script starts ask here.
     CANCEL.with(|cell| cell.borrow_mut().clone_from(&cancel));
+    let is_compared = compare::are_needed(&request.args, &request.source);
     let args = match rhai::serde::to_dynamic(serde_json::Value::Object(request.args)) {
         Ok(args) => args,
         Err(err) => return Outcome::error(2, format!("pcbcraft: script: ARGS: {err}\n")),
@@ -109,7 +111,8 @@ fn run_here(cwd: &Path, request: Request, cancel: Option<Arc<AtomicBool>>) -> Ou
         clock,
     ));
     let outcome = {
-        let engine = engine::build(&session, &request.limits, &request.imports, cancel);
+        let mut engine = engine::build(&session, &request.limits, &request.imports, cancel);
+        engine.set_fast_operators(!is_compared);
         match engine.compile(&request.source) {
             Err(err) => {
                 let hint = reserved_word_hint(err.err_type());

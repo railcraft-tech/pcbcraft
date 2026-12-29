@@ -37,7 +37,7 @@ Projects can name scripts under `scripts` in `pcbcraft.yaml`. `script_list` list
 - A failed tool throws a `ToolError` map (`tool`, `code`, `message`). Catch it with `try { ... } catch (err) { ... }` when failure is an answer. Failed tests do not throw: `tests_run()` and `tests_single_run()` return `ok`, `summary`, `tests`, and `findings`, so check `ok`.
 - `emit(value)` and the last expression are returned: a string as text, maps and arrays as JSON, an `Image` as a picture.
 - Coordinates are board millimetres, with Y downward, as in `geometry_dump`. Image drawing methods take the same points.
-- Arguments: `arg: ["net=VBUS"]` over MCP, `--arg net=VBUS` on the CLI, read as `ARGS.net`.
+- Arguments: `arg: ["net=VBUS"]` over MCP, `--arg net=VBUS` on the CLI, read as `ARGS.net`. `save=1` is the number 1 and `all=true` a boolean, so compare without quotes: `ARGS.save == 1`.
 - A function given to `map` or `filter` cannot use the variable the line starts from: not `b.parts.map(|p| b.part(p.ref))`, but `let parts = b.parts; parts.map(|p| b.part(p.ref))`, or a `for` loop.
 - Some words are reserved and cannot follow a dot, `package` for example: write `hit["package"]`.
 - Rhai has no tuple destructuring. `array.reduce(|acc, x| ..., initial)` needs its initial value. `try` / `catch` is a statement, not an expression.

@@ -12,6 +12,8 @@ The `key=value` arguments of the run, as a map: `--arg net=VBUS` on the CLI, `ar
 let net = ARGS.net ?? "GND";
 ```
 
+A number is never equal to a text, and neither is a boolean: after `--arg save=1`, `ARGS.save == 1` is true and `ARGS.save == "1"` is false. A comparison with `==`, `!=`, or `contains` that fails only for this reason is noted, with its line. A `switch` is not, and a comparison in an imported file may not be. For a text that looks like a number pass `--arg 'save="1"'`, or read either way with `` `${ARGS.save}` == "1" ``.
+
 ## cwd
 
 `cwd()` returns the project directory the script runs in, as a string. Tools and file functions already resolve relative paths from it.

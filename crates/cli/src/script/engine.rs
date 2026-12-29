@@ -15,7 +15,7 @@ type SharedModule = Shared<rhai::Module>;
 
 use super::api::Registrar;
 use super::{
-    board, circuit, draft, helpers, schematic, schematic_draft, tools, values, Session,
+    board, circuit, compare, draft, helpers, schematic, schematic_draft, tools, values, Session,
     DEFAULT_TIMEOUT,
 };
 
@@ -121,5 +121,6 @@ pub fn build(
     schematic::register(&mut registrar, session);
     schematic_draft::register(&mut registrar);
     circuit::register(&mut registrar, session);
+    compare::register(&mut registrar, session);
     engine
 }

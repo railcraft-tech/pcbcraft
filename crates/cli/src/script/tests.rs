@@ -5,7 +5,7 @@ use std::sync::Arc;
 use rhai::Dynamic;
 use serde_json::json;
 
-use super::api::{function_name, Kind, EXPOSED, INDEX};
+use super::api::{function_name, Kind, EXPOSED, INDEX, OPERATORS};
 use super::{convert, run, signatures, Clock, Limits, Request, Session, DEFAULT_TIMEOUT};
 use crate::commands::output::{
     Artifact, Frontend, MediaType, Outcome, Product, ScratchDir, Target,
@@ -115,7 +115,8 @@ fn the_engine_exposes_exactly_the_allowlist() {
         .iter()
         .map(|signature| function_name(signature).to_string())
         .collect();
-    let mut expected = BTreeSet::new();
+    let operators = OPERATORS.iter().map(|name| name.to_string());
+    let mut expected: BTreeSet<String> = operators.collect();
     for entry in EXPOSED {
         match entry.kind {
             Kind::Function => {
@@ -436,6 +437,53 @@ fn a_reserved_word_says_how_to_write_it() {
     // What the message and the page recommend works.
     let quoted = r##"let m = #{ "go": 1, "package": 2 }; m["go"] + m["package"]"##;
     assert_eq!(data(&emitted(script(&dir, quoted))[0]), &json!(3));
+}
+
+#[test]
+fn a_number_beside_a_text_that_looks_the_same_is_noted() {
+    let dir = board();
+    let run_with = |source: &str, args: serde_json::Value| {
+        let serde_json::Value::Object(args) = args else {
+            panic!("arguments are a map");
+        };
+        let request = Request {
+            source: source.into(),
+            imports: dir.to_path_buf(),
+            args,
+            limits: Limits::default(),
+            output_dir: None,
+            frontend: Frontend::Mcp,
+        };
+        let outcome = run(&dir, request);
+        let notes = outcome.notes.clone();
+        (data(&emitted(outcome)[0]).clone(), notes)
+    };
+    let source = r#"
+        let save = ARGS.save ?? "0";
+        let found = [];
+        for i in 0..3 { found.push(save == "1"); }
+        found.push(save != "1");
+        found.push(["1"].contains(save));
+        found + [save == 1, save == "auto"]
+    "#;
+    let (found, notes) = run_with(source, json!({"save": 1}));
+    // The answers are those of Rhai.
+    assert_eq!(
+        found,
+        json!([false, false, false, true, false, true, false])
+    );
+    let lines: Vec<&str> = notes.lines().map(|line| &line[..7]).collect();
+    assert_eq!(lines, ["line 4:", "line 5:", "line 6:"], "{notes}");
+    assert!(
+        notes.contains(r#"the number 1 is not equal to the text "1""#),
+        "{notes}"
+    );
+    assert!(!notes.contains("auto"), "{notes}");
+    let (found, notes) = run_with(source, json!({"save": "1"}));
+    assert_eq!(found, json!([true, true, true, false, true, false, false]));
+    assert_eq!(notes, "");
+    let (_, notes) = run_with(r#"ARGS.all == "true""#, json!({"all": true}));
+    assert!(notes.contains("the boolean true"), "{notes}");
 }
 
 /// The page lists every word that Rhai refuses after a dot, and only those.

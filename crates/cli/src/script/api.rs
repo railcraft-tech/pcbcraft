@@ -130,6 +130,10 @@ pub const PACKAGES: &[&str] = &[
     "MoreStringPackage",
 ];
 
+/// Operators that say more than those of Rhai. They are described with the
+/// language.
+pub const OPERATORS: &[&str] = &["==", "!="];
+
 pub static EXPOSED: &[Exposed] = &[
     Exposed {
         name: "tools",
@@ -586,6 +590,25 @@ impl<'e> Registrar<'e> {
         FuncRegistration::new(name)
             .with_comments([format!("/// {}", entry.summary)])
             .register_into_engine(self.engine, func);
+    }
+
+    /// An operator for two types that Rhai has none for.
+    pub fn operator<
+        A: 'static,
+        const N: usize,
+        const X: bool,
+        R: Clone + 'static,
+        const F: bool,
+    >(
+        &mut self,
+        name: &'static str,
+        func: impl RhaiNativeFunc<A, N, X, R, F> + 'static,
+    ) {
+        assert!(
+            OPERATORS.contains(&name),
+            "'{name}' is not a listed operator"
+        );
+        FuncRegistration::new(name).register_into_engine(self.engine, func);
     }
 
     /// One registry tool. `name` must be a member of `tools`.

@@ -183,6 +183,48 @@ A place in `blocked` has:
 
 On `d.as_board()` it says whether a pad is still open with a draft on the board, for example after a part has moved.
 
+### .via_places(args)
+
+How many places for a via each pad has, over the whole board in one go. With parts on both sides these run out before the layers do, so ask while you compare placements, before you route. It takes about half a second for 500 pads.
+
+```rhai
+let b = board();
+let now = b.via_places(#{ tracks: false });
+print(`${now.total.none} of ${now.total.pads} pads have no place, ${now.total.one} have one`);
+for pad in now.pads.filter(|pad| pad.places < 2) {
+    print(`${pad.ref}.${pad.pad} ${pad.net} on ${pad.layer} at ${pad.at}`);
+}
+let d = b.draft();
+d.move("R1", #{ at: [21, 17] });
+d.via_places(#{ tracks: false }).total      // the same with the part somewhere else
+```
+
+A place is where a via of the net is legal and a track of the net gets to it from the pad on the layer of the pad, with everything that is on the board. The middle of the via is at most `distance` from the edge of the pad, and the track does not go farther away than that either. Places count from the pad outwards, and one counts only when it is so far from those before it that vias of different nets could be in both. So `places: 2` means that two vias fit at once, the one of the pad and one of somebody else, and `places: 1` that the pad needs this one for itself. Every pad is counted alone: two pads can have the same place.
+
+The sizes and distances are those that `d.route` uses. A via does not touch pads that are soldered, also not its own, and pours of other nets are not in the way, because KiCad refills them. A way or a place that is tighter than a step of the grid, 0.025 mm on a small board, can be missed. For the exact answer about one pad, and for what is in its way, ask `b.escape`, which also takes a via that overlaps the edge of its pad.
+
+| Option | Meaning |
+|---|---|
+| `parts`, `nets` | One name or several. Without them all pads |
+| `tracks` | `false` leaves all tracks and vias out, so that only the placement counts. Use it to compare placements of a board that is routed, or partly routed. The default is `true` |
+| `distance` | How far from the pad a via may be, 1 mm by default |
+| `width`, `via` | The track width, and `#{ diameter, drill }` of the via. Without them the narrowest track that the board allows, or that of the net class when the board has no minimum, and the via of the net class |
+| `via_in_pad` | `true` when a via may be in a pad. The default is `false` |
+| `limit` | How many pads the answer lists, 20 by default |
+
+The answer has `total`, with the number of `pads` that were asked and of those with `none`, `one`, `two`, or `more` places. `pads` lists them, those with the fewest places first: `ref`, `pad`, `net`, `layer`, `at`, `places`, and `vias`, the first three places. `notAsked` counts the pads that need no via:
+
+| Key | Meaning |
+|---|---|
+| `alone` | The pad is the only one of its net |
+| `through` | It has a plated hole itself |
+| `connected` | Tracks, vias, and pours join all pads of the net, as the pours would be filled now |
+| `withVia` | Its copper reaches a via or a plated hole, so it has left its layer. It may still wait for a track on another layer |
+
+With `tracks: false` nothing counts as `connected` or `withVia`. The number of pads then stays the same whatever is routed.
+
+`b.picture(#{ via_places: true, layer: "F.Cu" })` colours the pads: red without a place, orange with one, yellow with two, and blue with more. It draws the places of those with one or two, and a ring around the small red ones. Give one `layer`, because the pads of two sides cover each other. Instead of `true` it takes a map with the options above.
+
 ### .nearest(net, point)
 
 The nearest pads, tracks, vias, and pours of a net, as an array with the nearest first. Each has `source`, `net`, `layers`, `ref` and `pad` for a pad, `id` for a track or via of the board, `distanceMm` from the point to its copper, and `at`, the place where a track from the point would end: on the middle line of a track, in the middle of a pad or via, and a little inside the edge of a pour.
@@ -205,7 +247,7 @@ The distance between two footprints and what is around them, as `geometry_get_di
 
 ### .picture(args)
 
-The geometry picture as an [`Image`](Image.md), with the keys of `geometry_dump`: `b.picture(#{ window: b.part("U1").window, layer: "F.Cu", labels: true })`. It is drawn at the size a reply has, up to 2048 px, or `width` pixels wide. For a larger file use `geometry_dump(#{ format: "png" })`.
+The geometry picture as an [`Image`](Image.md), with the keys of `geometry_dump`: `b.picture(#{ window: b.part("U1").window, layer: "F.Cu", labels: true })`. It is drawn at the size a reply has, up to 2048 px, or `width` pixels wide. For a larger file use `geometry_dump(#{ format: "png" })`. `via_places` colours the pads by [how many places for a via](#via_placesargs) they have.
 
 ### .unrouted()
 

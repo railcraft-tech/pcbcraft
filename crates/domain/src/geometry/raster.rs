@@ -62,6 +62,51 @@ impl Grid {
         Some(row * self.columns + column)
     }
 
+    /// The cells beside one, and whether they touch it with a corner only.
+    #[inline]
+    pub fn around(&self, cell: usize, each: &mut impl FnMut(usize, bool)) {
+        let column = cell % self.columns;
+        let (left, right) = (column > 0, column + 1 < self.columns);
+        let mut row = |cell: usize, middle: bool| {
+            if left {
+                each(cell - 1, !middle);
+            }
+            if !middle {
+                each(cell, false);
+            }
+            if right {
+                each(cell + 1, !middle);
+            }
+        };
+        row(cell, true);
+        if cell >= self.columns {
+            row(cell - self.columns, false);
+        }
+        if cell + self.columns < self.len() {
+            row(cell + self.columns, false);
+        }
+    }
+
+    /// The cells that can be reached from some, those with the fewest steps
+    /// first. `enters` says yes to a cell that is open, and only once.
+    pub fn reached(
+        &self,
+        from: impl IntoIterator<Item = usize>,
+        mut enters: impl FnMut(usize) -> bool,
+    ) -> Vec<usize> {
+        let mut cells: Vec<usize> = from.into_iter().filter(|&cell| enters(cell)).collect();
+        let mut done = 0;
+        while let Some(&cell) = cells.get(done) {
+            done += 1;
+            self.around(cell, &mut |next, _| {
+                if enters(next) {
+                    cells.push(next);
+                }
+            });
+        }
+        cells
+    }
+
     pub fn window(&self) -> Window {
         // Between two multiples of the step there is no point, but a place.
         let last = |count: usize| count.max(1) as f64 - 1.0;
@@ -579,5 +624,19 @@ mod tests {
         (narrow.x_min, narrow.x_max) = (0.02, 0.08);
         let none = Grid::over(narrow, 0.1);
         assert!(none.is_empty() && none.window().x_min <= none.window().x_max);
+    }
+
+    #[test]
+    fn what_can_be_reached_goes_around_a_wall_and_not_through_the_edge() {
+        let grid = Grid::over(window(0.0, 4.0), 1.0);
+        // The middle column is closed but for its last row.
+        let mut open: Vec<bool> = (0..grid.len())
+            .map(|cell| cell % 5 != 2 || cell / 5 == 4)
+            .collect();
+        let cells = grid.reached([0], |cell| std::mem::take(&mut open[cell]));
+        assert_eq!((cells.len(), cells[0]), (21, 0));
+        let place = |cell: usize| cells.iter().position(|own| *own == cell).unwrap();
+        assert!(place(1) < place(20) && place(20) < place(4));
+        assert!(grid.reached([12], |cell| cell == 0).is_empty());
     }
 }

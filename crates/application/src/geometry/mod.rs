@@ -27,6 +27,7 @@ mod summary;
 mod unroute;
 mod unrouted;
 mod verify;
+mod via_places;
 
 pub use areas::{pad_link, ZoneOptions};
 pub use arrange::{ArrangeOptions, Movable, NearWish, Sides};
@@ -62,6 +63,7 @@ pub use unroute::Selection;
 pub use unrouted::{unrouted_json, BoardItem};
 pub use verify::verify;
 pub(crate) use verify::{by_place, by_uuid, difference, total, unmatched, violation_json};
+pub use via_places::{ViaPlaceOptions, ViaPlaces};
 
 /// Boards for the tests of other modules.
 #[cfg(test)]

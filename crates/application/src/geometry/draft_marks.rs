@@ -10,6 +10,7 @@ use pcbcraft_domain::overlay::{Length, Mark, MarkShape, Rgba, Style};
 
 use super::draft::Draft;
 use super::dump::round_mm;
+use super::via_places::ViaPlaces;
 
 const FADE: f64 = 0.6;
 pub(super) const BROKEN: Rgba = Rgba(255, 45, 32, 255);
@@ -35,6 +36,8 @@ pub struct DraftPicture<'a> {
     pub draft: &'a Draft,
     /// Show the attempts that are not on the draft too.
     pub attempts: bool,
+    /// Colour the pads by how many places for a via they have.
+    pub via_places: Option<&'a ViaPlaces>,
 }
 
 impl DraftPicture<'_> {
@@ -51,6 +54,12 @@ impl DraftPicture<'_> {
         let rest = own.split_off(own.len().min(1));
         own.append(&mut marks);
         own.extend(rest);
+        if let Some(places) = self.via_places {
+            if own.is_empty() {
+                own.push(fade(frame));
+            }
+            own.extend(places.marks(frame, layers));
+        }
         own
     }
 }
@@ -362,7 +371,7 @@ pub(super) fn outline(outline: &Outline, style: Style) -> Mark {
     }
 }
 
-fn solid(color: Rgba, opacity: f64) -> Style {
+pub(super) fn solid(color: Rgba, opacity: f64) -> Style {
     Style {
         color,
         width: Length::Px(0.5),

@@ -283,6 +283,10 @@ if !found.places.is_empty() { d.move("R1", #{ at: found.places[0].at }); }
 d.summary().parts
 ```
 
+### .via_places(args)
+
+How many places for a via each pad has with the draft on the board, as [`b.via_places`](Board.md#via_placesargs) says it. Move parts, ask with `tracks: false`, and compare `total` with that of the board.
+
 ### .move_all(moves, args)
 
 Move several footprints at once, all or none. Only the places where they end are checked, so two parts can change places:
@@ -512,6 +516,8 @@ It is an estimate by the settings of the zones: priority, clearance, least width
 ### .picture(args)
 
 An [`Image`](Image.md) of the proposal: the board faded, new copper in a strong colour per layer, moved parts with an arrow from their old place, new zones as outlines with their net, removed tracks and keepouts as dashed outlines, and broken rules in red. It shows the part of the board with the changes. `around: "SIG"` or `around: "U1"` shows one net or part, and the other keys are those of `geometry_dump`: `window`, `layer`, `labels`, `grid`, `width`.
+
+`via_places: true` colours the pads by how many places for a via they have, as [`b.picture`](Board.md#via_placesargs) does.
 
 `attempts: true` adds the attempts that are not on the draft: those that fit as thin lines, each in its own colour with its name, and those that do not as dashed lines, red where they were blocked. It draws the 24 best and names 8.
 

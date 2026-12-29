@@ -58,6 +58,7 @@ For anything that asks the board more than one question, start with `let b = boa
 | A place for a part of the board, with its pads | `b.find_place("R1", #{ near: [20, 20], rotation: [0, 90] })`, on a draft `d.find_place(...)` |
 | Better places for many parts at once | `d.arrange(#{ parts: ["C1", "R4"], within: 3 })` on a draft, see below |
 | Whether a pad can be left at all, and what closes it | `b.escape("U1", 5)`, `b.escape("U1")` for all pads |
+| Which pads of the whole board have no or few places for a via, to compare placements | `b.via_places(#{ tracks: false })`, `d.via_places(...)`, `b.picture(#{ via_places: true })` |
 | The nearest copper of a net | `b.nearest("GND", [20, 20])[0].at` |
 | What is at a point | `b.is_occupied([20, 20], #{ layer: "F.Cu" })` |
 | Distance between parts | `b.distance("C1", "U1")` |
@@ -119,7 +120,7 @@ What the router should know beyond the rules of the board, for this run only (al
 
 A distance or a pour in the way of a net is in `missing` as the rule `spacing` or `pour`. Then ask for less, or route that net without the wish.
 
-Before a placement is final, ask `d.as_board().escape("U1")` for each dense part, because no router gets out of a closed pad. Then a quick `d.autoroute(#{ time: 30 })` on a copy (`let trial = d;`) shows whether the rest can be routed, and compares two placements by how many nets stay open.
+With parts on both sides, compare `d.via_places(#{ tracks: false }).total` of each placement first: pads with `none` or `one` place for a via cost the most later. Before a placement is final, ask `d.as_board().escape("U1")` for each dense part, because no router gets out of a closed pad. Then a quick `d.autoroute(#{ time: 30 })` on a copy (`let trial = d;`) shows whether the rest can be routed, and compares two placements by how many nets stay open.
 
 ### Ways of your own
 

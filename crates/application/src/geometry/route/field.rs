@@ -2,6 +2,8 @@
 //! a track or a via. The distances are those of `check`, which has the last
 //! word on whatever is found here.
 
+mod cells;
+
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;

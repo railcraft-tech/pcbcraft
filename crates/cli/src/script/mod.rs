@@ -21,6 +21,7 @@ mod schematic;
 mod schematic_draft;
 mod tools;
 mod values;
+mod via_places;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;

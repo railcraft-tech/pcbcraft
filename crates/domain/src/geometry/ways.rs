@@ -576,7 +576,7 @@ impl Floor {
     #[inline]
     fn beside(&self, node: usize, each: &mut impl FnMut(usize, u32)) {
         if self.joints.is_empty() {
-            return around(&self.grid, node, &mut |next, diagonal| {
+            return self.grid.around(node, &mut |next, diagonal| {
                 if !self.closed[next] {
                     each(next, PRICE[usize::from(diagonal)]);
                 }
@@ -592,7 +592,7 @@ impl Floor {
             let links = joint.cells.iter();
             return links.for_each(|&link| each(link.0, price(joint, link)));
         }
-        around(&self.grid, node, &mut |next, diagonal| {
+        self.grid.around(node, &mut |next, diagonal| {
             if !self.closed[next] {
                 each(next, PRICE[usize::from(diagonal)]);
             }
@@ -935,7 +935,7 @@ impl Spread {
                     waiting.push(Reverse((key(sum, longer), next)));
                 }
             };
-            around(grid, cell, &mut |next, diagonal| {
+            grid.around(cell, &mut |next, diagonal| {
                 visit(next, PRICE[usize::from(diagonal)])
             });
             for link in links.iter().filter(|link| link.contains(&cell)) {
@@ -959,31 +959,6 @@ impl Spread {
         self.way(to)
             .max_by(|one, other| self.missing[*one].total_cmp(&self.missing[*other]))
             .expect("a way has a cell")
-    }
-}
-
-/// The cells beside one, and whether they touch it with a corner only.
-#[inline]
-fn around(grid: &Grid, cell: usize, each: &mut impl FnMut(usize, bool)) {
-    let column = cell % grid.columns;
-    let (left, right) = (column > 0, column + 1 < grid.columns);
-    let mut row = |cell: usize, middle: bool| {
-        if left {
-            each(cell - 1, !middle);
-        }
-        if !middle {
-            each(cell, false);
-        }
-        if right {
-            each(cell + 1, !middle);
-        }
-    };
-    row(cell, true);
-    if cell >= grid.columns {
-        row(cell - grid.columns, false);
-    }
-    if cell + grid.columns < grid.len() {
-        row(cell + grid.columns, false);
     }
 }
 

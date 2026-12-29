@@ -1,7 +1,5 @@
 //! `find_place` of a board and of a draft: where a part fits with its own pads.
 
-use std::sync::Arc;
-
 use pcbcraft_application::geometry::{
     point_from_json, Draft as Model, Face, FreeOptions, PlaceOptions,
 };
@@ -81,9 +79,8 @@ pub fn register(registrar: &mut Registrar) {
 }
 
 fn on_board(board: &Board, reference: &str, args: Map) -> Fallible<Dynamic> {
-    let loaded = board.loaded();
-    let model = Model::new(Arc::clone(&loaded.board), Arc::clone(&loaded.rules));
-    told("Board.find_place", find((board, &model), reference, args))
+    let on = (board, &board.model());
+    told("Board.find_place", find(on, reference, args))
 }
 
 fn on_draft(draft: &Draft, reference: &str, args: Map) -> Fallible<Dynamic> {

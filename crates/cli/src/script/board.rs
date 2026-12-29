@@ -24,7 +24,7 @@ use crate::commands::output::{Outcome, ScratchDir};
 
 use super::api::Registrar;
 use super::draft::{self, Draft, DraftArgs};
-use super::{arrange, convert, fields, place, tools, Clock, Fallible, Session};
+use super::{arrange, convert, fields, place, tools, via_places, Clock, Fallible, Session};
 
 /// The board as it was when the script opened it. Copies share it.
 #[derive(Clone)]
@@ -58,6 +58,14 @@ impl Names {
             Self::Many(names) => names,
         }
     }
+}
+
+/// `#{ diameter: 0.6, drill: 0.3 }`. What is left out comes from the net class.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ViaSize {
+    pub diameter: Option<f64>,
+    pub drill: Option<f64>,
 }
 
 /// One shape of a board. Its outlines become maps only when they are read.
@@ -128,6 +136,7 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
     });
     place::register(registrar);
     arrange::register(registrar);
+    via_places::register(registrar);
     registrar.method("Board", "escape", |board: &mut Board, reference: &str| {
         board.escape(reference, None, Map::new())
     });
@@ -379,6 +388,12 @@ impl Board {
         &self.0.loaded
     }
 
+    /// A draft without changes, for what a board and a draft are both asked.
+    pub(super) fn model(&self) -> draft::Model {
+        let loaded = self.loaded();
+        draft::Model::new(Arc::clone(&loaded.board), Arc::clone(&loaded.rules))
+    }
+
     pub(super) fn geometry(&self) -> &Arc<BoardGeometry> {
         &self.0.loaded.board
     }
@@ -517,12 +532,6 @@ impl Board {
             layers: Option<Names>,
             distance: Option<f64>,
         }
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct ViaSize {
-            diameter: Option<f64>,
-            drill: Option<f64>,
-        }
         self.answer("escape", || {
             let keys: Keys = self.read(args.into())?;
             let via: ViaSize = serde_json::from_value(keys.via.into())?;
@@ -601,6 +610,7 @@ impl Board {
         if args.contains_key("format") {
             anyhow::bail!("a picture is always a PNG; leave out format");
         }
+        let asked = args.remove("via_places");
         args.insert("format".into(), "png".into());
         args.entry("output".into()).or_insert("inline".into());
         let mut args: commands::DumpArgs =
@@ -610,6 +620,20 @@ impl Board {
             (Some(text), _) => Some(parse_window(&text)?),
             (None, Some(shown)) => shown.draft.window(None, shown.attempts)?,
             (None, None) => None,
+        };
+        let own = self.model();
+        let model = draft.map_or(&own, |shown| shown.draft);
+        let places = match asked {
+            Some(asked) => via_places::for_picture(self, model, asked)?,
+            None => None,
+        };
+        let draft = match &places {
+            Some(places) => Some(DraftPicture {
+                draft: model,
+                attempts: draft.is_some_and(|shown| shown.attempts),
+                via_places: Some(places),
+            }),
+            None => draft,
         };
         let Outcome { product, .. } =
             commands::dump(session.cwd(), &self.0.loaded, window, args, draft)?;

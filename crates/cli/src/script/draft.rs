@@ -675,6 +675,7 @@ impl Draft {
                 Some(DraftPicture {
                     draft: &self.model,
                     attempts,
+                    via_places: None,
                 }),
             )
         };

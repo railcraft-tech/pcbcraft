@@ -181,7 +181,7 @@ fn pads_of_net<'a>(
 }
 
 /// Whether a net has no more than one pad, so nothing to connect.
-fn is_alone(board: &BoardGeometry, net: &str) -> bool {
+pub(super) fn is_alone(board: &BoardGeometry, net: &str) -> bool {
     let pads = board.shapes.iter().filter(|shape| {
         shape.source == Source::Pad && shape.net.as_deref() == Some(net) && shape.pad.is_some()
     });

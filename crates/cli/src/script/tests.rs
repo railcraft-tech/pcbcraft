@@ -2009,6 +2009,38 @@ fn a_draft_can_have_rules_that_the_project_does_not_have() {
 }
 
 #[test]
+fn a_board_and_a_draft_say_how_many_places_for_a_via_a_pad_has() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let sizes = #{ width: 0.2, via: #{ diameter: 0.6, drill: 0.3 } };
+        let bare = sizes + #{ tracks: false };
+        let before = b.via_places(bare);
+        emit([before.total.pads > 0 && before.pads.len() == before.total.pads, true]);
+        emit([b.via_places(bare + #{ limit: 1 }).pads, [before.pads[0]]]);
+        let d = b.draft();
+        emit([d.via_places(bare), before]);
+        d.move("R1", #{ at: [22, 17], force: true });
+        let after = d.via_places(bare);
+        emit([after == before, false]);
+        emit([d.as_board().via_places(bare), after]);
+        // A larger via has no more places than a small one.
+        let large = b.via_places(bare + #{ via: #{ diameter: 1.2, drill: 0.6 } });
+        emit([large.pads[0].places <= before.pads[0].places, true]);
+        // In a picture it takes the same options, or true.
+        emit([b.picture(#{ width: 400, via_places: bare }).width, 400]);
+        emit([d.picture(#{ width: 400, via_places: sizes }).width, 400]);
+        let wrong = "";
+        try { b.picture(#{ via_places: "R1" }); } catch(err) { wrong = `${err}`; }
+        emit([wrong.contains("a map with the keys"), true]);
+        "#,
+        9,
+    );
+}
+
+#[test]
 fn a_draft_is_drawn_where_it_changes_the_board() {
     let dir = board();
     let items = emitted(script(

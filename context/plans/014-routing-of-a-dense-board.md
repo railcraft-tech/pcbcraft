@@ -30,15 +30,15 @@ Each point is checked against the code before anything is changed.
 
 | # | Report | Decision |
 |---|---|---|
-| D-2 | Which pads have no place for a via? | A question over the whole board, with a picture |
-| D-4 | Try another rule without changing the project | `b.draft(#{ rules: … })`, also for `verify` |
+| D-2 | Which pads have no place for a via? | `b.via_places` and `d.via_places` over the whole board, and `picture(#{ via_places: true })`: [below](#places-for-vias) |
+| D-4 | Try another rule without changing the project | `b.draft(#{ rules: … })`, also for `verify`: [below](#rules-to-try) |
 | D-3 | Place many parts at once with a goal and limits | Tried, and it stays, for parts that have no good place yet: [`d.arrange`](#many-parts-at-once) |
 | D-5 | Change equivalent pins with each other | **Not now.** Which pins are equivalent is known to the firmware, and the change goes through schematic, board, and code. It needs a decision of its own |
-| D-8 | Compare two boards | An example script, because a script opens several boards already |
-| L-X4 | Where is a pour too narrow? KiCad names a corner of the zone | `necks` with the place, in `d.refill()`, `verify`, and `apply` |
-| L-X5 | A picture of several layers with a colour for each net | Options of `picture` |
-| L-Y2 | `stitch` puts the via into an island that the pad is not connected to | `from` a pad |
-| — | A keepout area in a footprint stays where it was when the part moves in a draft | To be checked, and repaired |
+| D-8 | Compare two boards | The ready script `compare-boards.rhai`, because a script opens several boards already: vias and track length of each net, places for vias, and the way from supply pins to capacitors. The resistance of a supply is not in it, `b.current` calculates that |
+| L-X4 | Where is a pour too narrow? KiCad names a corner of the zone | `necks` with the place in `d.refill()`, and `at` in `verify` and `apply`: [below](#narrow-pours) |
+| L-X5 | A picture of several layers with a colour for each net | `picture(#{ layers, color: "net", before })`. Before and after both show the pours as they are estimated, or the two could not be compared. `--color net` for `geometry dump` too |
+| L-Y2 | `stitch` puts the via into an island that the pad is not connected to | `d.stitch(#{ from: "C19.2" })`, and `joins` in the answer. On C without its GND vias 45 pads were cut off, and 1 after it. On B it was 120 and 55, and the rest have no legal place |
+| — | A keepout area in a footprint stays where it was when the part moves in a draft | True. The area has the `reference` of its part now, moves and turns over with it, and `arrange` sees it. Filled zones in a footprint stay, KiCad fills them again |
 
 ### Command line, schematic, and tests
 
@@ -128,6 +128,23 @@ When nets stay open after a plan, the answer of `autoroute` has `crowded`: the p
 - **The same draft gives the same result**: fixed seeds, and a fixed number of runs beside each other.
 - **One more thing to judge by**, such as room for vias, is one more entry in `goals`.
 
+### Places for vias
+
+`via_places` counts for each pad the places for a via that a track can get to, over the whole board: 0.6 s for the 522 pads of B, where 89 have none and 72 one. It takes the open cells from the router (`NetCells`), so a distance is written once, and `check` confirms each place. `b.escape` stays the exact question for one pad.
+
+It is no goal of `arrange`. A count of the whole board takes half a second, and `arrange` tries half a million moves in that time. The way is to arrange, count, and compare.
+
+### Rules to try
+
+The shapes of a board carry distances that follow from the rules, so a draft with rules of its own works them out on its own copy. `verify` checks the draft by them, and the board without it by those of the project. `apply` writes copper and never a rule, so the draft has to keep the rules of the project too. The project files stay as they are, which was the point of the report.
+
+### Narrow pours
+
+KiCad's DRC says how narrow a pour is, and names a corner of the zone. Two ways, because there are two questions:
+
+- **Before KiCad is asked**, `d.refill().necks` draws the copper again on a fine grid where the estimate says that it could be narrow. It misses places. With a limit of 0.2 mm it found 2 of 2 on C. On B, compared with KiCad, it missed 8 and named 6 that KiCad lets pass. On boards with random copper about a third was missed, within 0.005 mm of the limit or very thin.
+- **After KiCad's DRC**, `verify` and `apply` look for the two corners that are as far apart as the message says. In 609 of 638 cases that was the place, and otherwise another one of the same width.
+
 ### One struct for the arguments
 
 `d.route` and `d.autoroute` take the same dozen of wishes. They now share `RouteArgs` in `script/routing.rs`, and a key that only the other one has is refused with a sentence that says where it belongs. Serde's `flatten` would do it too, but then an unknown key no longer gets the list of known ones, which is what an agent needs.
@@ -211,7 +228,7 @@ After that KiCad misses the same connections as the router: 14 in 11 nets on B, 
 |---|---|---|
 | 1. Plan of all nets | `Finder`, `Site`, `Planner`, laying a plan, straightening | Done |
 | 2. Wishes | `cost`, `bundles`, `pitch`, `crowded`, `snap`, `fix_corners` | Done |
-| 3. Questions about boards and drafts | the second table | In work |
+| 3. Questions about boards and drafts | the second table | Done |
 | 4. Command line, schematic, tests | the third table | Done |
 | 5. Placement | D-3 | Done |
 | 6. Docs, skills, architecture, all tests, trials on both boards | | |

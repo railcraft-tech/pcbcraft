@@ -130,7 +130,7 @@ When nets stay open after a plan, the answer of `autoroute` has `crowded`: the p
 
 ### Places for vias
 
-`via_places` counts for each pad the places for a via that a track can get to, over the whole board: 0.6 s for the 522 pads of B, where 89 have none and 72 one. It takes the open cells from the router (`NetCells`), so a distance is written once, and `check` confirms each place. `b.escape` stays the exact question for one pad.
+`via_places` counts for each pad the places for a via that a track can get to, over the whole board: 0.2 to 0.6 s for the 522 pads of the decoder. With its own net classes 89 have none and 72 one, with the small vias of B 22 and 31. It takes the open cells from the router (`NetCells`), so a distance is written once, and `check` confirms each place. `b.escape` stays the exact question for one pad.
 
 It is no goal of `arrange`. A count of the whole board takes half a second, and `arrange` tries half a million moves in that time. The way is to arrange, count, and compare.
 
@@ -161,13 +161,13 @@ Nets open, and in brackets connections missing:
 
 | Board | Time | Before | Now |
 |---|---|---|---|
-| C | 60 s | 30 (36) | 1 (3), done after 34 to 44 s |
-| B | 60 s | 17 (25) | 11 (14), before the repairs [below](#what-kicads-drc-said-about-the-routed-boards) 15 (18) |
+| C | 60 s | 30 (36) | 1 (3), done after 24 s, or 34 to 44 s on a busy computer |
+| B | 60 s | 17 (25) | 7 (8), on a busy computer 11 (14), before the repairs [below](#what-kicads-drc-said-about-the-routed-boards) 15 (18) |
 | B | 190 to 230 s, a busy computer | 11 (18) | 8 (9), another run 6 (8) |
 | D | 60 s | 33 (48), another run 36 (50) | 30 (36), before the repairs 42 (51) |
 | D | 180 to 190 s | 30 (41) | 26 (30), before the repairs 30 (32) |
 
-How much of the last step is from the repairs is not certain: a run that the clock ends differs from the next one, and each was measured once. It is likely, because a via that is not really connected, or that leads nowhere, is in the way of others. The better result is chosen by missing connections.
+How much of the last step is from the repairs is not certain: a run that the clock ends differs from the next one, and most were measured once. It is likely, because a via that is not really connected, or that leads nowhere, is in the way of others. The better result is chosen by missing connections.
 
 In the run on B 41 connections were missing after each net had its turn, 16 after the plan, and 9 at the end. On D it was 66, 47, and 32.
 
@@ -220,7 +220,7 @@ Each routed copy went through `d.verify()`. Five things came up that the own che
 
 | `unconnected_items` at C311.2 and C313.2 of B | A via exactly at the side of a pad, 0 mm apart, counted as connected. This board has no `connection_width`, so nobody asked for necks | `is_joined` in the domain: copper is connected when it reaches into the other, not when it only touches it. `joined_copper`, the router, and the lists of a draft ask this one function |
 
-After that KiCad misses the same connections as the router: 14 in 11 nets on B, 3 in 1 net on C, both after 60 s. One `track_dangling` stays: a piece of 0.6 mm between two islands of a pour, where KiCad's fill ends a little earlier than ours. `d.verify()` shows it, and nothing is lost.
+After that KiCad misses as many connections as the router says: 14 and 8 in two runs on B, 3 on C. One `track_dangling` stays: a piece of 0.6 mm between two islands of a pour, where KiCad's fill ends a little earlier than ours. `d.verify()` shows it, and nothing is lost.
 
 ## Phases
 
@@ -231,4 +231,11 @@ After that KiCad misses the same connections as the router: 14 in 11 nets on B, 
 | 3. Questions about boards and drafts | the second table | Done |
 | 4. Command line, schematic, tests | the third table | Done |
 | 5. Placement | D-3 | Done |
-| 6. Docs, skills, architecture, all tests, trials on both boards | | |
+| 6. Docs, skills, architecture, all tests, trials on both boards | Workspace, KiCad 10 with and without a window, KiCad 11 with a schematic, ngspice, GHDL, Elmer, openEMS | Done |
+
+## What is left
+
+- **Two or three connections of GND on C** are islands of a pour that the router finds no way to. It names them, and a person has to make room.
+- **B is not finished by itself in a minute.** What stays open is in `open` and `crowded`. More time helps.
+- **Pours are an estimate.** At their edges KiCad's fill can differ by a hair, so `d.verify()` has the last word.
+- **`find_place` asks for the rule areas of a part only in its last check.** The answer is right, and slower than it could be.

@@ -364,8 +364,8 @@ Take tracks and vias of the board away, to route a connection anew or to make ro
 |---|---|
 | `"SIG"` | All tracks and vias of a net |
 | `#{ at: [21, 24] }` | The stretch at this point, from one pad or branch to the next, over vias. `net` and `layer` say which one where tracks cross |
-| `#{ pad: "R1.2" }` | The stretches that end at this pad |
-| `#{ part: "R1" }` | The stretches that end at the pads of this part |
+| `#{ pad: "R1.2" }` | The stretches that end at this pad, and those of any other net that lie on it. A pad that got a new net from the schematic still has the tracks of the old one |
+| `#{ part: "R1" }` | The same for all pads of this part |
 | `#{ ids: [...] }` | Exactly these, by their ids in KiCad. A [`Shape`](Shape.md#id) of a track or via has its `id` |
 
 `locked: true` beside one of these keys takes those that are locked as well.
@@ -382,7 +382,7 @@ emit(d.summary().opens);                               // ["SIG"], which needs a
 #{ tracks: old.tracks, vias: old.vias, lengthMm: old.lengthMm }
 ```
 
-The answer has `added`, `id`, `nets`, `tracks`, `vias`, and `lengthMm`. `added` is false when there is nothing left to take away. `stays` sums up what belongs to the choice and stays on the board, one entry for each net and reason: `net`, `why`, `tracks`, `vias`, `lengthMm`, `at`, the place of one of them, and all their `ids`. `why` is `locked`, `part of a length tuning pattern`, or `in a group`. Only a lock gives way to `locked: true`: KiCad deletes a whole pattern with any piece of it, and cannot put a track back into its group.
+The answer has `added`, `id`, `nets`, `tracks`, `vias`, and `lengthMm`. `added` is false when there is nothing left to take away. `otherNets` has the nets of the copper that was on a pad of another net. `stays` sums up what belongs to the choice and stays on the board, one entry for each net and reason: `net`, `why`, `tracks`, `vias`, `lengthMm`, `at`, the place of one of them, and all their `ids`. `why` is `locked`, `part of a length tuning pattern`, or `in a group`. Only a lock gives way to `locked: true`: KiCad deletes a whole pattern with any piece of it, and cannot put a track back into its group.
 
 For copper that the draft itself added use `remove`.
 

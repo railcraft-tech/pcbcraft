@@ -74,6 +74,7 @@ impl Draft {
         let copper = &self.base.copper;
         let mut answer = copper_json(&self.base, &picked.items);
         answer["stays"] = self.stays_json(&picked.stays);
+        answer["otherNets"] = json!(copper_nets(&self.base, &picked.foreign));
         let ids = picked.items.iter().map(|&item| copper[item].id.clone());
         let ids: Vec<String> = ids.collect();
         let id = (!ids.is_empty()).then(|| self.put(Change::Unroute { ids }));
@@ -273,6 +274,26 @@ mod tests {
         assert_eq!(draft.summary(None).unwrap()["ok"], false);
         draft.undo();
         assert_eq!(**draft.board(), *start);
+    }
+
+    #[test]
+    fn copper_on_a_pad_says_that_it_is_of_another_net() {
+        let mut draft = draft();
+        let base = Arc::make_mut(&mut draft.base);
+        let mut shapes = base.shapes.iter_mut();
+        let pad =
+            shapes.find(|shape| shape.source == Source::Pad && shape.net.as_deref() == Some("SDA"));
+        let pad = pad.unwrap();
+        pad.net = Some("GND".into());
+        let [part, number] = [&pad.reference, &pad.pad].map(|name| name.as_deref().unwrap());
+        let name = format!("{part}.{number}");
+        let selection: Selection = serde_json::from_value(json!({ "pad": name })).unwrap();
+        let pick = selection.pick().unwrap();
+        let answer = draft.unroute(pick, Locks::Keep).unwrap();
+        assert_eq!(answer["tracks"], 1, "{answer}");
+        assert_eq!(answer["otherNets"], json!(["SDA"]));
+        let other = draft.unroute(Pick::Net("SDA"), Locks::Keep).unwrap();
+        assert_eq!(other["otherNets"], json!([]));
     }
 
     #[test]

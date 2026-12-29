@@ -17,6 +17,7 @@ pub use cache::{cache_name, load_cached, load_clearance_rules};
 pub use facts::parse_facts;
 pub(crate) use footprints::library_footprint;
 pub use footprints::parse_footprints;
+pub(crate) use graphics::hidden;
 pub use items::{board_items, load_board_items};
 pub(crate) use tracks::holds;
 

@@ -254,7 +254,7 @@ A part of the board belongs to the symbol that KiCad noted in it, so a new refer
 The fields of the symbol win over those of the footprint, also when they are empty: that is how KiCad's parity check compares them. A field that only the footprint has stays.
 
 - New parts stand in rows below the board, sheet by sheet. Place them with a [draft](scripting-api/Draft.md) afterwards.
-- A part with another footprint keeps its place, side, angle, and lock. Its reference and value keep their place too when the footprint is only taken anew.
+- A part with another footprint keeps its place, side, angle, and lock. A reference or value that was hidden stays hidden. Both keep their place too when the footprint is only taken anew.
 - Tracks, vias, and zones of a net that only got a new name go along. When its pads went to several nets, `notes` says that the copper has to be cut.
 - Footprints come from the libraries that KiCad knows for the project. When a library is not installed, a part of the board with the same footprint is the source, and `from` says `board`.
 

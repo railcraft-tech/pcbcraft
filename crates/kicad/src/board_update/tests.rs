@@ -3,6 +3,7 @@ use std::fs;
 use pcbcraft_domain::board_update::{compare, Wishes};
 
 use super::*;
+use crate::geometry::hidden;
 
 const BOARD: &str = "(kicad_pcb
 \t(version 20260206)
@@ -382,6 +383,44 @@ fn the_installed_kicad_finds_a_track_in_the_keepout_of_an_updated_part() {
     };
     let id = found.items[0].uuid.as_deref();
     assert_eq!(id, Some("aaaaaaaa-0000-4000-8000-000000000001"));
+}
+
+#[test]
+fn a_text_that_nobody_sees_stays_so_with_another_footprint() {
+    let seen = |board: &str, footprint: &str| -> Vec<(String, bool)> {
+        let own = definition(footprint.to_string()).unwrap();
+        let footprints = [("own:R2".to_string(), FoundFootprint::Library(own))].into();
+        let parts = [wanted("R1", "own:R2", ["A", ""])];
+        let placed = placed_board(board).unwrap();
+        let update = compare(&parts, &placed, &Wishes::default());
+        let made = KiCad::from_env().updated(board, &parts, &placed, &update, &footprints);
+        let made = board_sexp(&made.unwrap().text).unwrap();
+        let part = crate::sexp_util::child(&made, "footprint").unwrap();
+        let texts = children(part).iter();
+        let texts = texts.filter(|item| crate::net::head(item) == Some("property"));
+        let texts = texts.map(|text| {
+            let name = crate::net::atom_at(text, 1).unwrap().to_string();
+            (name, !hidden(text))
+        });
+        texts.take(2).collect()
+    };
+    let expected = |reference, value| {
+        let texts = [("Reference", reference), ("Value", value)];
+        texts.map(|(name, is_seen)| (name.to_string(), is_seen))
+    };
+    assert_eq!(seen(BOARD, LIBRARY), expected(true, true));
+    let unseen = BOARD.replacen(
+        "(layer \"B.SilkS\")",
+        "(layer \"B.SilkS\")\n\t\t\t(hide yes)",
+        1,
+    );
+    assert_eq!(seen(&unseen, LIBRARY), expected(false, true));
+    // What somebody shows on the board is still seen.
+    let library = LIBRARY
+        .replacen("(layer \"F.Fab\")", "(layer \"F.Fab\") (hide yes)", 1)
+        .replacen("(font (size 1 1))", "(font (size 1 1)) (hide yes)", 1);
+    assert_eq!(seen(BOARD, &library), expected(true, true));
+    assert_eq!(seen(&unseen, &library), expected(false, true));
 }
 
 #[test]

@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::placed::FILTERS;
 use crate::draft::{board_points, mm};
 use crate::form::{Edits, Form};
+use crate::geometry::hidden;
 use crate::layout::{laid_out, quoted};
 use crate::net::{atom_at, parse_sexp};
 use crate::sexp_util::gets_id;
@@ -365,8 +366,9 @@ fn attributes_of(words: &[&str], marks: Marks) -> String {
 }
 
 /// A part that is made anew at the same place, with the fields that only the old
-/// one has. When it is the same footprint, the texts are also where a person put
-/// them and look as they did.
+/// one has. Whoever hid a text does not want to see it, so that stays. When it is
+/// the same footprint, the texts are also where a person put them and look as they
+/// did. In another one, the old place means nothing.
 pub(super) fn with_texts_of(new: &str, old: &str, is_same: bool) -> Result<String> {
     let (root, before) = (Form::first(new), Form::first(old));
     let (Some(root), Some(before)) = (root, before) else {
@@ -396,11 +398,33 @@ pub(super) fn with_texts_of(new: &str, old: &str, is_same: bool) -> Result<Strin
                 let text = own.made_in(&old[..child.end]);
                 edits.replace(*form, text[child.start..].to_string());
             }
-            Some(_) => {}
+            Some((form, _)) => {
+                let is_hidden = hidden(&parse_sexp(child.text(old))?);
+                set_hidden(new, *form, is_hidden, &mut edits)?;
+            }
             None => edits.insert(last, format!("\n\t\t{}", child.text(old))),
         }
     }
     Ok(edits.made_in(new))
+}
+
+/// Hides or shows a field, when it is not so already.
+fn set_hidden(text: &str, field: Form, is_hidden: bool, edits: &mut Edits) -> Result<()> {
+    if hidden(&parse_sexp(field.text(text))?) == is_hidden {
+        return Ok(());
+    }
+    if is_hidden {
+        let layer = field.child(text, "layer").context("a field has no layer")?;
+        edits.insert(layer.end, "\n\t\t\t(hide yes)");
+        return Ok(());
+    }
+    let effects = field.child(text, "effects");
+    for owner in [Some(field), effects].into_iter().flatten() {
+        if let Some(mark) = owner.child(text, "hide") {
+            edits.remove(text, mark);
+        }
+    }
+    Ok(())
 }
 
 /// Every id in a library is there in each part that is made from it, so a part

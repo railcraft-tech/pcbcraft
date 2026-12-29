@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
+mod cache;
 mod easyeda;
 mod http;
 mod jlcpcb;
 mod lcsc;
 mod pcbway;
 mod stock;
+mod unique;
 
 pub use easyeda::EasyedaClient;
 pub use jlcpcb::Jlcpcb;

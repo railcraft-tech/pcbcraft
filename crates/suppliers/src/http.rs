@@ -100,7 +100,8 @@ pub fn read_body(response: ureq::Response) -> std::io::Result<Vec<u8>> {
     unpacked(bytes)
 }
 
-fn unpacked(bytes: Vec<u8>) -> std::io::Result<Vec<u8>> {
+/// The content of gzip, and everything else as it is.
+pub fn unpacked(bytes: Vec<u8>) -> std::io::Result<Vec<u8>> {
     if !bytes.starts_with(&[0x1f, 0x8b]) {
         return Ok(bytes);
     }

@@ -9,7 +9,7 @@ use pcbcraft_application::field::FieldCalculator;
 use pcbcraft_application::ports::{ImpedanceCalculator, StackupCatalog};
 use pcbcraft_domain::names::unknown;
 use pcbcraft_kicad::rotation_db::cache_dir;
-use pcbcraft_suppliers::Jlcpcb;
+use pcbcraft_suppliers::{EasyedaClient, Jlcpcb};
 
 use super::output::ScratchDir;
 use super::programs;
@@ -35,6 +35,11 @@ pub fn calculator_names() -> PossibleValuesParser {
 
 fn jlcpcb(refresh: bool) -> Jlcpcb {
     Jlcpcb::new(cache_dir(None).join(JLCPCB), refresh)
+}
+
+/// The drawings of parts. Nobody else has them, so there is no list.
+pub fn easyeda() -> EasyedaClient {
+    EasyedaClient::new(cache_dir(None).join("easyeda"))
 }
 
 /// The stackups of a factory. With `refresh` it is asked again, and answers of

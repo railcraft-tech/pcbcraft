@@ -15,6 +15,7 @@ use tungstenite::{Message, WebSocket};
 use super::ask;
 use super::lines::Request;
 use crate::http::CLIENT;
+use crate::unique::unique;
 
 const HOST: &str = "tools.jlc.com";
 const CALCULATE: &str = "jlcTools/impedance/calc";
@@ -55,7 +56,7 @@ impl Socket {
     }
 
     fn open_at(address: SocketAddr) -> Result<Self> {
-        let name = super::unique();
+        let name = unique();
         let url = format!("wss://{HOST}/jlcTools/webSocket/{name}");
         let mut request = url.into_client_request()?;
         let headers = request.headers_mut();
@@ -191,7 +192,7 @@ fn round<W: Wire>(
     let mut waiting: Vec<(String, usize)> = Vec::new();
     for (index, request) in requests.iter().enumerate() {
         if found[index].is_none() {
-            let id = super::unique();
+            let id = unique();
             wire.send(request, &id)?;
             waiting.push((id, index));
         }

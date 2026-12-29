@@ -203,7 +203,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
   - the net graph cache
   - `components.sqlite3`
   - downloaded EasyEDA libraries
-- What does not depend on a project lies in the cache of the user, `~/.cache/pcbcraft`: the rotation database, and in `jlcpcb/` the answers of JLCPCB about stackups (7 days) and impedances (30 days), one file for each question. `refresh` asks again.
+- What does not depend on a project lies in the cache of the user, `~/.cache/pcbcraft`: the rotation database, and in `jlcpcb/` the answers of JLCPCB about stackups (7 days) and impedances (30 days), one file for each question. `refresh` asks again. `easyeda/` has the drawings of EasyEDA in the same form (30 days), because it refuses an address that asks for a whole board at once.
 - A per-process `Memo` in `kicad` keeps parsed boards, board facts, clearance rules, track layouts, and board items for repeated calls within one process. A changed board is built once, under a per-key lock, however many calls ask at the same time. A cache write that fails (read-only checkout, full disk) is ignored: the cache only saves time.
 - `KiCad::unconnected` answers from the last DRC of the process while the board, `.kicad_pro`, and `.kicad_dru` are unchanged. Only missing connections are kept. Every other DRC and ERC finding, and every render, can depend on symbol, footprint, or 3D model libraries, whose changes pcbcraft does not see, so those always run `kicad-cli`.
 - `kicad-cli` output and the files written beside a cache before a rename carry a per-call counter (`kicad::scratch`). Parallel MCP calls never share files, and scratch directories are removed afterwards.

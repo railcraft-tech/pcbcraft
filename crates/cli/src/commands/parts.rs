@@ -11,10 +11,11 @@ use pcbcraft_domain::parts::{
     ProductAttributes,
 };
 use pcbcraft_kicad::EasyedaLibrary;
-use pcbcraft_suppliers::{EasyedaClient, LcscCatalog, LcscDatasheets, PcbwayCatalog};
+use pcbcraft_suppliers::{LcscCatalog, LcscDatasheets, PcbwayCatalog};
 
 use super::args::{AltArgs, DatasheetArgs, DownloadArgs, OutputFormat, SearchArgs};
 use super::output::{place, Outcome};
+use super::providers;
 use crate::show_part;
 
 pub fn alternatives(cwd: &Path, args: &AltArgs) -> Outcome {
@@ -254,7 +255,7 @@ fn download_result(cwd: &Path, args: &DownloadArgs, color: bool) -> Result<Outco
         anchor,
         table,
     };
-    let report = download_models(&job, &EasyedaClient, &EasyedaLibrary);
+    let report = download_models(&job, &providers::easyeda(), &EasyedaLibrary);
     let failed = report
         .parts
         .iter()

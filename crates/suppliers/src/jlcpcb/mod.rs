@@ -1,24 +1,27 @@
 //! The stackups of JLCPCB, and its calculator for impedances. Both are what the
 //! page <https://jlcpcb.com/pcb-impedance-calculator> asks its server.
 
-mod cache;
 mod calculator;
 mod catalog;
 mod lines;
 mod socket;
 
 use std::cell::RefCell;
-use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
+use crate::cache::{Cache, Kept, DAY};
 use crate::http::post_json;
-use cache::{Cache, Kept, TABLES};
 use socket::Socket;
 
 const SERVER: &str = "https://jlcpcb.com/api/";
+/// How long stackups and tables are kept.
+const TABLES: Duration = Duration::from_secs(7 * DAY.as_secs());
+/// How long the impedance of one cross-section is kept.
+const CALCULATIONS: Duration = Duration::from_secs(30 * DAY.as_secs());
 
 pub struct Jlcpcb {
     cache: Cache,
@@ -68,21 +71,6 @@ fn opened(mut whole: Value) -> Result<Value> {
     Ok(whole[name].take())
 }
 
-/// A name that nobody else has.
-fn unique() -> String {
-    let random = || RandomState::new().build_hasher().finish();
-    let (a, b) = (random(), random());
-    // The form of a UUID of version 4.
-    format!(
-        "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
-        a >> 32,
-        (a >> 16) & 0xffff,
-        a & 0xfff,
-        0x8000 | (b >> 48) & 0x3fff,
-        b & 0xffff_ffff_ffff
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,13 +84,5 @@ mod tests {
         let err = opened(json!({"code": 500, "message": "busy"})).unwrap_err();
         assert_eq!(err.to_string(), "busy");
         assert!(opened(json!({"hello": 1})).is_err());
-    }
-
-    #[test]
-    fn a_name_has_the_form_of_a_uuid() {
-        let own = unique();
-        let lengths: Vec<usize> = own.split('-').map(str::len).collect();
-        assert_eq!(lengths, [8, 4, 4, 4, 12]);
-        assert_ne!(own, unique());
     }
 }

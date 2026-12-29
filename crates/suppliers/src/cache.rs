@@ -1,19 +1,21 @@
-//! Answers of the server that are kept for some days.
+//! Answers of a server that are kept for some days.
 
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde_json::{json, Value};
 
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-/// Stackups and tables.
-pub const TABLES: Duration = Duration::from_secs(7 * DAY.as_secs());
-/// The impedance of one cross-section.
-pub const CALCULATIONS: Duration = Duration::from_secs(30 * DAY.as_secs());
+use crate::http::unpacked;
+use crate::unique::unique;
+
+pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub struct Cache {
     pub dir: PathBuf,
@@ -32,15 +34,15 @@ impl Cache {
     fn path(&self, question: &Value) -> PathBuf {
         let mut hasher = DefaultHasher::new();
         question.to_string().hash(&mut hasher);
-        self.dir.join(format!("{:016x}.json", hasher.finish()))
+        self.dir.join(format!("{:016x}.json.gz", hasher.finish()))
     }
 
     pub fn get(&self, question: &Value, age: Duration) -> Option<Kept> {
         if self.refresh {
             return None;
         }
-        let text = fs::read_to_string(self.path(question)).ok()?;
-        let mut own: Value = serde_json::from_str(&text).ok()?;
+        let text = unpacked(fs::read(self.path(question)).ok()?).ok()?;
+        let mut own: Value = serde_json::from_slice(&text).ok()?;
         let asked = UNIX_EPOCH + Duration::from_secs(own["asked"].as_u64()?);
         // A file from the future comes from a clock that was wrong.
         let is_fresh = asked.elapsed().is_ok_and(|own| own < age);
@@ -59,9 +61,9 @@ impl Cache {
             "answer": answer,
         });
         let path = self.path(question);
-        let temp = path.with_extension(format!("{}.tmp", super::unique()));
+        let temp = path.with_extension(format!("{}.tmp", unique()));
         let written = fs::create_dir_all(&self.dir)
-            .and_then(|()| fs::write(&temp, own.to_string()))
+            .and_then(|()| fs::write(&temp, packed(&own.to_string())?))
             .and_then(|()| fs::rename(&temp, &path));
         if written.is_err() {
             let _ = fs::remove_file(&temp);
@@ -87,6 +89,13 @@ impl Cache {
     }
 }
 
+/// The model of one part is a text of some megabytes, and a tenth of it packed.
+fn packed(text: &str) -> io::Result<Vec<u8>> {
+    let mut own = GzEncoder::new(Vec::new(), Compression::default());
+    own.write_all(text.as_bytes())?;
+    own.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use anyhow::bail;
@@ -95,7 +104,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_kept_until_it_is_old_or_asked_for_again() {
-        let dir = std::env::temp_dir().join(format!("pcbcraft-cache-{}", super::super::unique()));
+        let dir = std::env::temp_dir().join(format!("pcbcraft-cache-{}", unique()));
         let mut own = Cache {
             dir: dir.clone(),
             refresh: false,

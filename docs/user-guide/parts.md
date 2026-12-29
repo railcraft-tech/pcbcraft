@@ -84,7 +84,7 @@ The footprint has the pads, the silkscreen, the body outline on `F.Fab`, and a c
 
 Footprints saved by pcbcraft before 2026-12-22 are mirrored, so most parts with more than two pads have their pins in the wrong order. Download them again, and check every board that uses one.
 
-EasyEDA refuses an address that asks for many parts in a short time, and the report then says HTTP 403. Wait a few minutes and ask for fewer numbers at a time.
+EasyEDA refuses an address that asks for many parts in a short time, and the report then says HTTP 403. What came before that is saved. Run the same command again after a few minutes: the answers of EasyEDA are kept for 30 days in `~/.cache/pcbcraft/easyeda`, so it goes on where it was refused. Delete that directory to ask for everything anew.
 
 `--library` chooses the parent directory of the two library folders. `--project board.kicad_pro` registers the footprint library in that project's `fp-lib-table`. Without `--project`, the report prints the library entry to paste into the table. EasyEDA Pro footprints are not converted.
 

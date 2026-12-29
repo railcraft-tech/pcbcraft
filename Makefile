@@ -8,7 +8,7 @@
 CARGO ?= cargo
 PREFIX ?= $(HOME)/.local
 
-.PHONY: all build test test-kicad test-kicad-window test-kicad-window-11 test-spice test-ghdl test-fields test-online install
+.PHONY: all build test test-kicad test-kicad-window test-kicad-window-11 test-spice test-ghdl test-fields test-online test-bridge-online notices install
 
 all: build
 
@@ -26,7 +26,8 @@ test-kicad:
 
 # Changes a board that is open in KiCad, over its API. Each test starts a KiCad
 # of its own on a screen that nobody sees, with its own settings. Needs KiCad and
-# Xvfb, the X server without a screen.
+# Xvfb, the X server without a screen. PCBCRAFT_KICAD_BRIDGE names a bridge that
+# is not released yet.
 test-kicad-window:
 	$(CARGO) test -p pcbcraft --test open_board -- --ignored
 
@@ -58,6 +59,16 @@ test-fields:
 # something. No other test needs the network. Run it by hand, and not often.
 test-online:
 	$(CARGO) test -p pcbcraft-suppliers --test jlcpcb -- --ignored
+
+# Downloads the bridge that this pcbcraft names in crates/kicad-client/release.
+# Run it after changing that version.
+test-bridge-online:
+	$(CARGO) test -p pcbcraft-kicad-client on_github -- --ignored
+
+# The licences of all libraries, as CI puts them into an archive. Fails on one that
+# about.toml does not allow. Needs cargo-about.
+notices:
+	$(CARGO) about generate --fail --locked -m crates/cli/Cargo.toml -c about.toml about.hbs > target/THIRD-PARTY-NOTICES
 
 install:
 	$(CARGO) build --release -p pcbcraft

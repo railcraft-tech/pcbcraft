@@ -4,7 +4,7 @@ members = [
     "crates/domain",
     "crates/application",
     "crates/kicad",
-    "crates/kicad-api",
+    "crates/kicad-client",
     "crates/suppliers",
     "crates/render",
     "crates/simulators",
@@ -13,7 +13,7 @@ members = [
 
 [workspace.package]
 edition = "2021"
-license = "GPL-3.0-only"
+license = "PolyForm-Noncommercial-1.0.0 OR LicenseRef-pcbcraft-Commercial"
 publish = false
 version = "0.1.0"
 

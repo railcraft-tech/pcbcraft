@@ -1,0 +1,16 @@
+pcbcraft contains the libraries below. Each keeps its own licence.
+
+They are used unchanged. The source code of each is at the address beside it, and
+at https://crates.io/crates/<name>/<version>.
+
+{{#each licenses}}
+================================================================================
+{{{name}}} ({{{id}}})
+
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} - {{{crate.repository}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

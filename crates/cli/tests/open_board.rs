@@ -31,7 +31,7 @@ use pcbcraft_application::ports::{BoardEditor, DraftChecker, Edit, Motion, OpenB
 use pcbcraft_domain::geometry::{outline_window, BoardGeometry, ClearanceRules, Point, Shape};
 use pcbcraft_kicad::geometry::parse_board;
 use pcbcraft_kicad::KiCad;
-use pcbcraft_kicad_api::KicadApi;
+use pcbcraft_kicad_client::KicadApi;
 use serde_json::Value;
 
 use own_kicad::{Editor, OwnKicad};

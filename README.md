@@ -25,7 +25,7 @@ Connecting with GitHub Actions you can monitor components availability more freq
 - Distance between two parts with their surroundings - `pcbcraft geometry get-distance-between R1 R2` reports the edge-to-edge gap, the centre-to-centre distance, and every object within a radius of either part, grouped by board side
 - Exporting to JLCPCB with correcting positions and rotations in CPL file (KiCad by default exports positions that are wrongly interpreted by JLCPCB and needs to be corrected). Partially the positions are corrected automatically, the rest you can adjust with a YAML file
 - Integrated MCP
-- Changing a board: a script plans tracks, vias, and moved parts and checks them in milliseconds, and `pcbcraft kicad apply` moves the finished change into the KiCad that has the board open, or into the file when none has, and KiCad's DRC confirms it
+- Changing a board: a script plans tracks, vias, and moved parts and checks them in milliseconds, and `pcbcraft kicad apply` moves the finished change into the KiCad that has the board open, or into the file when none has, and KiCad's DRC confirms it. The program that talks to an open KiCad, [`pcbcraft-kicad-bridge`](https://github.com/railcraft-tech/pcbcraft-kicad-bridge), is in the release archives, and is downloaded when it is missing
 - Drawing schematics: a script says which parts there are and what is connected, `pcbcraft` draws readable sheets, and `pcbcraft kicad schematic-apply` saves them after KiCad has checked a copy
 - Updating the board from the schematic without a KiCad window: `pcbcraft kicad update-pcb` adds new parts, exchanges footprints, and corrects values and nets, and KiCad compares the result with the schematic
 - Simulating a piece of a schematic with ngspice, from a script with charts or as a test with limits: the peak when a supply is plugged in, the inrush current, the damping of an input filter. A netlist of your own runs too
@@ -120,10 +120,18 @@ In the project, `.mcp.json`:
 ## Notice
 
 This project has no any connections with JLCPCB, PCBWay or LCSC, it cannot be considered as affiliated or official.
-The integrations are made using public API as part of an Open Source project.
+The integrations are made using public API.
 
-This is an Open Source project, it cannot guarantee you anything. We do our best in our spare time.
+pcbcraft comes without any warranty, it cannot guarantee you anything. We do our best.
 
 ## License
 
-pcbcraft is released under the [GNU General Public License v3.0](LICENSE.md).
+The source code of pcbcraft is public (source-available):
+
+- **Noncommercial use is free** under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+- **Commercial use is free for companies of up to 50 people with a revenue of up to PLN 2,000,000 a year**, except for work on scale models, model railways, their electronics (DCC command stations, decoders, and the like), and toys.
+- **Other commercial use needs a license** from [railcraft.tech/products/pcbcraft](https://railcraft.tech/products/pcbcraft). Any company can try pcbcraft for 30 days first.
+
+[COMMERCIAL.md](COMMERCIAL.md) says who needs which. Your boards and production files are yours in both cases.
+
+The release archives also have [`pcbcraft-kicad-bridge`](https://github.com/railcraft-tech/pcbcraft-kicad-bridge), a separate program under GPL-3.0-or-later. Its licence and the place of its source code are beside it.

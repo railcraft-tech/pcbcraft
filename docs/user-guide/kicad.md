@@ -17,6 +17,20 @@ A board that is open in KiCad needs it. A board that is not open and the schemat
 
 It works with KiCad 10 and 11 on Linux and macOS. KiCad 11 is not released yet, and was tested as 11.0.0-rc1. A board with a scaled footprint, which is new in KiCad 11, cannot be read yet. pcbcraft finds KiCad through its socket in the `kicad` directory of the temporary directory. `KICAD_API_SOCKET` names another one.
 
+### The KiCad bridge
+
+pcbcraft talks to an open KiCad through a small program, [`pcbcraft-kicad-bridge`](https://github.com/railcraft-tech/pcbcraft-kicad-bridge). It is free software with a licence of its own, GPL-3.0-or-later. There is nothing to set up:
+
+- The archives of pcbcraft have it beside `pcbcraft`. Keep the two in one directory.
+- When it is missing or has another version, pcbcraft downloads the right one from GitHub into `~/.local/bin/pcbcraft-kicad-bridge`, compares its checksum, and says so on stderr. This happens once, and only when KiCad is running with its API on.
+
+| Variable | What it does |
+|---|---|
+| `PCBCRAFT_NO_DOWNLOAD=1` | pcbcraft downloads no bridge, and says where to get it |
+| `PCBCRAFT_KICAD_BRIDGE` | The path of the bridge to use, for example one that you built |
+
+Without a bridge a board that is open in KiCad is not changed. A board that nobody has open does not need it.
+
 ### Is the board ready
 
 `pcbcraft kicad status` says whether changes can go into the board now. It changes nothing.

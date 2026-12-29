@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Railcraft.tech Damian Kęska
+# SPDX-License-Identifier: MIT
 """Turn datasheet.pdf in the working directory into markdown on stdout.
 
 Images are written under images/. The first stdout line is `pages N`.

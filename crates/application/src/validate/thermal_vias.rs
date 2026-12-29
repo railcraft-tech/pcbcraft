@@ -237,7 +237,7 @@ fn is_under_the_chip(pad: &Shape, pads: &[&Shape]) -> bool {
     });
     let own = outline_window(&pad.occupied);
     let middle = around.map(|window| window.center());
-    pins.iter().all(|pin| is_small(&pin))
+    pins.iter().all(is_small)
         && middle.is_some_and(|at| own.contains_x(at.x) && own.contains_y(at.y))
 }
 

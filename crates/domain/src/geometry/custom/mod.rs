@@ -190,8 +190,11 @@ pub struct CustomRules {
 #[derive(Default)]
 struct Known {
     classes: RwLock<HashMap<Option<String>, Arc<[String]>>>,
-    demands: RwLock<HashMap<u64, Vec<(OwnItem, Arc<Demands>)>>>,
+    /// By the hash of the item. Items with the same hash are in one list.
+    demands: RwLock<HashMap<u64, Vec<KnownDemands>>>,
 }
+
+type KnownDemands = (OwnItem, Arc<Demands>);
 
 /// An [`Item`] to keep.
 #[derive(Debug, PartialEq)]

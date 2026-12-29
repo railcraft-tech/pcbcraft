@@ -32,7 +32,7 @@ Each point is checked against the code before anything is changed.
 |---|---|---|
 | D-2 | Which pads have no place for a via? | A question over the whole board, with a picture |
 | D-4 | Try another rule without changing the project | `b.draft(#{ rules: … })`, also for `verify` |
-| D-3 | Place many parts at once with a goal and limits | To be tried. It stays only when the results are good |
+| D-3 | Place many parts at once with a goal and limits | Tried, and it stays, for parts that have no good place yet: [`d.arrange`](#many-parts-at-once) |
 | D-5 | Change equivalent pins with each other | **Not now.** Which pins are equivalent is known to the firmware, and the change goes through schematic, board, and code. It needs a decision of its own |
 | D-8 | Compare two boards | An example script, because a script opens several boards already |
 | L-X4 | Where is a pour too narrow? KiCad names a corner of the zone | `necks` with the place, in `d.refill()`, `verify`, and `apply` |
@@ -117,6 +117,17 @@ When nets stay open after a plan, the answer of `autoroute` has `crowded`: the p
 
 `d.fix_corners` and `snap` are in `geometry/corners.rs`, not in the router: they repair tracks that are there, and need only `check`. The bends themselves (`cut_ways`, `bend_degrees`) are domain. What `fix_corners` repairs is what the test `RoutingAngles` reports.
 
+### Many parts at once
+
+`d.arrange(#{ parts, wishes, weights })` is simulated annealing in two halves. `domain::geometry::arrange` moves boxes with pins and knows no nets and no rules. `application::geometry::arrange` makes the boxes from the board and has the parts moved by `move_parts` in the end.
+
+- **The gaps come from the check of a move**, so no rule is written a second time. A part that breaks one after all goes back to where it was.
+- **Parts may lie on each other for a while.** That gets dearer from move to move, and for two parts that cannot agree dearer still. Without this a few overlaps were always left.
+- **A net with a pour over half of the board costs nothing**, because it is connected everywhere. `weights` can say otherwise.
+- **What was asked for and not reached is in the answer**, as `wishes` and `outside`. It is no violation.
+- **The same draft gives the same result**: fixed seeds, and a fixed number of runs beside each other.
+- **One more thing to judge by**, such as room for vias, is one more entry in `goals`.
+
 ### One struct for the arguments
 
 `d.route` and `d.autoroute` take the same dozen of wishes. They now share `RouteArgs` in `script/routing.rs`, and a key that only the other one has is refused with a sentence that says where it belongs. Serde's `flatten` would do it too, but then an unknown key no longer gets the list of known ones, which is what an agent needs.
@@ -163,6 +174,20 @@ The router from the report is about as good: 45 to 55 nets in conflict after 40 
 | Each for itself | 98.5 mm | 6 | 2 |
 | `bundles` | 89.0 mm | 2 | 0 |
 
+### Placement
+
+A copy of B with 186 parts, all tracks taken away, then `autoroute` with 300 s, all of them out of time on a busy computer, and with the router before the repairs below:
+
+| Placement | `arrange` | Length of the connections | Violations | Connections missing |
+|---|---|---|---|---|
+| By hand | | 943 mm (123 parts), 1032 mm (160 parts) | 10 parts | 55, 61, 63 |
+| `arrange`, 123 parts | 13 s | 877 mm | 0 | 63 |
+| Shaken by 3 mm, `arrange`, 123 parts | 22 s | 1113 → 882 mm | 327 → 0 | 58 |
+| `arrange`, 160 parts | 13 to 18 s | 887 to 908 mm | 0 | 52, 53 |
+| Shaken by 3 mm, `arrange`, 160 parts | 26 s | 1300 → 881 to 887 mm | 413 → 0 | 45, 55 |
+
+It brings parts without a good place to one that is as good as that by hand. It does not clearly make a finished placement easier to route: three runs of the same placement differ by 8 as well. Of 33 capacitors 21 were at most 2 mm from their pin, and 32 with a wish for each. KiCad's DRC found no error of courtyards or gaps, but 5 of silkscreen at the edge of the board, which `arrange` does not look at.
+
 ## What KiCad's DRC said about the routed boards
 
 Each routed copy went through `d.verify()`. Five things came up that the own checks of the draft had not seen. None of them is from the plan: the old router did the same.
@@ -186,5 +211,5 @@ After that KiCad misses the same connections as the router: 14 in 11 nets on B, 
 | 2. Wishes | `cost`, `bundles`, `pitch`, `crowded`, `snap`, `fix_corners` | Done |
 | 3. Questions about boards and drafts | the second table | In work |
 | 4. Command line, schematic, tests | the third table | Done |
-| 5. Placement | D-3 | In work |
+| 5. Placement | D-3 | Done |
 | 6. Docs, skills, architecture, all tests, trials on both boards | | |

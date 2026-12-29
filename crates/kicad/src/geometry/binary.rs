@@ -9,12 +9,14 @@ use std::collections::HashMap;
 
 use pcbcraft_domain::geometry::{
     BoardGeometry, ClearanceClass, CopperItem, Curve, FootprintName, Forbids, Hold, IslandRule,
-    NamedArea, Outline, PadForm, PadLink, PathOutline, Point, Pour, Relief, Shape, Snag, Source,
+    NamedArea, Outline, PadForm, PadLink, PathOutline, Point, Pour, Print, Relief, Shape, Snag,
+    Source, Text,
 };
+use pcbcraft_domain::schematic::Align;
 
 const MAGIC: &[u8; 4] = b"PCBG";
 /// Bump when the layout below changes.
-const FORMAT: u8 = 11;
+const FORMAT: u8 = 12;
 
 const SOURCES: [Source; 9] = [
     Source::Track,
@@ -41,6 +43,8 @@ const PAD_LINKS: [PadLink; 4] = [
     PadLink::ThermalThrough,
     PadLink::None,
 ];
+
+const ALIGNS: [Align; 3] = [Align::Start, Align::Centre, Align::End];
 
 const FLAG_BLOCKS: u8 = 1;
 const FLAG_INSET: u8 = 2;
@@ -99,6 +103,8 @@ pub fn encode(board: &BoardGeometry) -> Vec<u8> {
         area.layers.iter().for_each(|layer| writer.string(layer));
         writer.outline(&area.outline);
     }
+    writer.varint(board.prints.len() as u64);
+    board.prints.iter().for_each(|print| writer.print(print));
     writer.finish()
 }
 
@@ -146,6 +152,7 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
         let layers = reader.list(1, |reader| reader.string())?;
         Some(NamedArea::new(name, layers, reader.outline()?).of_part(part))
     })?;
+    let prints = reader.list(6, |reader| reader.print(shapes.len()))?;
     reader.done()?;
     Some(BoardGeometry {
         copper_layers,
@@ -156,6 +163,7 @@ pub fn decode(bytes: &[u8]) -> Option<BoardGeometry> {
         copper,
         pours,
         areas,
+        prints,
         windows: Default::default(),
     })
 }
@@ -336,6 +344,31 @@ impl Writer {
         }
     }
 
+    fn print(&mut self, print: &Print) {
+        self.string(&print.id);
+        self.string(&print.layer);
+        self.opt_string(print.part.as_deref());
+        self.u8(u8::from(print.locked));
+        self.varint(print.shapes.start as u64);
+        self.varint(print.shapes.len() as u64);
+        self.u8(u8::from(print.text.is_some()));
+        if let Some(text) = &print.text {
+            self.string(&text.words);
+            self.opt_string(text.field.as_deref());
+            self.point(text.at);
+            self.f64(text.rotation);
+            self.f64(text.height);
+            self.f64(text.width);
+            self.opt_f64(text.stroke);
+            for own in [text.across, text.down] {
+                let align = ALIGNS.iter().position(|align| *align == own);
+                self.u8(align.unwrap_or(1) as u8);
+            }
+            self.u8(u8::from(text.is_mirrored));
+            self.u8(u8::from(text.is_hidden));
+        }
+    }
+
     fn outline(&mut self, outline: &Outline) {
         match outline {
             Outline::Circle { center, radius } => {
@@ -497,6 +530,40 @@ impl<'a> Reader<'a> {
                 2 => IslandRule::RemoveBelow(self.f64()?),
                 _ => return None,
             },
+        })
+    }
+
+    /// `shapes` is how many the board has.
+    fn print(&mut self, shapes: usize) -> Option<Print> {
+        let id = self.string()?;
+        let layer = self.string()?;
+        let part = self.opt_string()?;
+        let locked = self.u8()? != 0;
+        let first = usize::try_from(self.varint()?).ok()?;
+        let end = first.checked_add(usize::try_from(self.varint()?).ok()?)?;
+        let text = match self.u8()? {
+            0 => None,
+            _ => Some(Text {
+                words: self.string()?,
+                field: self.opt_string()?,
+                at: self.point()?,
+                rotation: self.f64()?,
+                height: self.f64()?,
+                width: self.f64()?,
+                stroke: self.opt_f64()?,
+                across: *ALIGNS.get(usize::from(self.u8()?))?,
+                down: *ALIGNS.get(usize::from(self.u8()?))?,
+                is_mirrored: self.u8()? != 0,
+                is_hidden: self.u8()? != 0,
+            }),
+        };
+        Some(Print {
+            id,
+            layer,
+            part,
+            locked,
+            shapes: (end <= shapes).then_some(first..end)?,
+            text,
         })
     }
 

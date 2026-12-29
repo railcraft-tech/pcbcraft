@@ -95,18 +95,18 @@ impl Desk<'_> {
         let gone = self.open.altered(&change.removed)?;
         match change.removed.len() - gone.len() {
             0 => {}
-            back => missing.push(format!("{back} of the removed tracks and vias")),
+            back => missing.push(format!("{back} of what was removed")),
         }
-        for zone in &change.zones {
-            let there = match &zone.after {
+        for own in &change.added {
+            let there = match &own.after {
                 Some(after) => self.open.altered(std::slice::from_ref(after))?.is_empty(),
                 None => !self
                     .open
-                    .originals(std::slice::from_ref(&zone.id))?
+                    .originals(std::slice::from_ref(&own.id))?
                     .is_empty(),
             };
             if !there {
-                missing.push(format!("zone of {}", zone.net));
+                missing.push(own.name.clone());
             }
         }
         for part in &change.moved {
@@ -129,11 +129,11 @@ impl Desk<'_> {
         Ok(copper.iter().filter(|one| !now.contains(one)).collect())
     }
 
-    /// Remember how the new zones look now.
-    fn see_zones(&mut self, change: &mut WaitingChange) -> Result<()> {
-        for zone in &mut change.zones {
-            let now = self.open.originals(std::slice::from_ref(&zone.id))?;
-            zone.after = now.into_iter().next();
+    /// Remember how what is new looks now.
+    fn see_added(&mut self, change: &mut WaitingChange) -> Result<()> {
+        for own in &mut change.added {
+            let now = self.open.originals(std::slice::from_ref(&own.id))?;
+            own.after = now.into_iter().next();
         }
         Ok(())
     }
@@ -145,7 +145,7 @@ impl Desk<'_> {
             return self.waiting.clear(self.board);
         }
         let copper = change.copper.iter().map(|one| &one.id);
-        let added = copper.chain(change.zones.iter().map(|zone| &zone.id));
+        let added = copper.chain(change.added.iter().map(|own| &own.id));
         let added = added.map(|id| Edit::Delete(id.clone()));
         let before = change.moved.iter().map(|part| &part.before);
         let before = before.chain(&change.removed);

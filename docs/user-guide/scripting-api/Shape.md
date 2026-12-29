@@ -40,7 +40,7 @@ The net name, or `()`.
 
 ### .id
 
-KiCad's id of a track or via, or `()`. All shapes of a via have the same one. [`d.unroute(#{ ids: [...] })`](Draft.md#unroutewhat) takes away exactly these tracks and vias. What a draft adds has no id.
+KiCad's id of a track, a via, a text, or a line of the board, or `()`. All shapes of a via have the same one. [`d.unroute(#{ ids: [...] })`](Draft.md#unroutewhat) takes away exactly these tracks and vias, and [`d.erase`](Draft.md#eraseids) these texts and lines. What a draft adds has no id.
 
 ### .ends
 

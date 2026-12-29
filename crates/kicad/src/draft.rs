@@ -7,7 +7,9 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use pcbcraft_application::geometry::DraftItem;
 use pcbcraft_application::ports::{DraftChecker, DraftFindings};
-use pcbcraft_domain::geometry::{footprint_motion, Change, OwnRules, Placement, Point};
+use pcbcraft_domain::geometry::{
+    footprint_motion, Change, OwnRules, Placement, Point, PrintChange,
+};
 
 use crate::fabrication::{KiCad, Zones};
 use crate::form::{Edits, Form};
@@ -15,6 +17,7 @@ use crate::geometry::parse_board;
 use crate::layout::quoted;
 use crate::net::{atom_at, parse_sexp};
 use crate::new_zone::zone_form;
+use crate::print::{print_form, restyled};
 use crate::turn_over::{copper_layers, Turn};
 
 impl DraftChecker for KiCad {
@@ -39,6 +42,12 @@ impl DraftChecker for KiCad {
 /// The text of a board file with every change of a draft in it, and the change
 /// behind each uuid that was added or moved.
 fn board_with(text: &str, items: &[&DraftItem]) -> Result<(String, BTreeMap<String, u32>)> {
+    // Before anything moves, so that a text goes along with its part.
+    let looks = items.iter().filter_map(|item| match &item.change {
+        Change::Print(PrintChange::Restyle { id, look }) => Some((id.as_str(), look)),
+        _ => None,
+    });
+    let text = &restyled(text, &looks.collect::<Vec<_>>())?;
     let root = Form::first(text).context("the board file has no content")?;
     let mut nets: HashMap<String, String> = HashMap::new();
     let mut footprints: Vec<(String, Form)> = Vec::new();
@@ -57,7 +66,8 @@ fn board_with(text: &str, items: &[&DraftItem]) -> Result<(String, BTreeMap<Stri
                     footprints.push((reference, form));
                 }
             }
-            "segment" | "arc" | "via" => {
+            "segment" | "arc" | "via" | "gr_text" | "gr_line" | "gr_rect" | "gr_circle"
+            | "gr_arc" | "gr_poly" | "gr_curve" | "gr_text_box" => {
                 routed.extend(uuids(form.text(text)).map(|uuid| (uuid, form)));
             }
             _ => {}
@@ -77,13 +87,16 @@ fn board_with(text: &str, items: &[&DraftItem]) -> Result<(String, BTreeMap<Stri
                     .with_context(|| format!("move {reference}"))?;
                 changes.extend(uuids(form.text(text)).map(|uuid| (uuid, item.id)));
             }
-            Change::Unroute { ids } => {
+            Change::Unroute { ids } | Change::Print(PrintChange::Erase { ids }) => {
                 for id in ids {
                     let form = routed
                         .get(id)
-                        .with_context(|| format!("the board file has no track or via {id}"))?;
+                        .with_context(|| format!("the board file has nothing with the id {id}"))?;
                     edits.replace(*form, "");
                 }
+            }
+            Change::Print(PrintChange::Restyle { id, .. }) => {
+                changes.insert(id.clone(), item.id);
             }
             // It is not for the board.
             Change::Keepout { .. } => {}
@@ -168,7 +181,16 @@ fn copper(id: u32, change: &Change, nets: &HashMap<String, String>, out: &mut St
             let form = zone_form(&draft_uuid(id, 0), zone, &net);
             out.push_str(&format!("\t{form}\n"));
         }
-        Change::Move { .. } | Change::Unroute { .. } | Change::Keepout { .. } => {}
+        Change::Print(PrintChange::Add(print)) => {
+            for (piece, print) in print.pieces().iter().enumerate() {
+                let form = print_form(&draft_uuid(id, piece), print);
+                out.push_str(&format!("\t{form}\n"));
+            }
+        }
+        Change::Move { .. }
+        | Change::Unroute { .. }
+        | Change::Keepout { .. }
+        | Change::Print(_) => {}
     }
 }
 

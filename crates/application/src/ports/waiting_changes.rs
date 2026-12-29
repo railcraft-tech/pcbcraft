@@ -17,12 +17,12 @@ pub struct WaitingChange {
     pub name: String,
     /// The tracks and vias it added.
     pub copper: Vec<Copper>,
-    /// The tracks and vias it took away.
+    /// The tracks, vias, texts, and lines it took away.
     pub removed: Vec<Original>,
     pub moved: Vec<Moved>,
-    /// The zones it added.
-    #[serde(default)]
-    pub zones: Vec<NewZone>,
+    /// The zones, texts, and lines it added.
+    #[serde(default, alias = "zones")]
+    pub added: Vec<Added>,
     /// The text of the open board that KiCad's DRC was asked about. Missing
     /// when it did not come to that.
     pub checked: Option<String>,
@@ -36,7 +36,7 @@ impl WaitingChange {
             copper: Vec::new(),
             removed: Vec::new(),
             moved: Vec::new(),
-            zones: Vec::new(),
+            added: Vec::new(),
             checked: Some(text.into()),
         }
     }
@@ -45,20 +45,22 @@ impl WaitingChange {
         self.copper.is_empty()
             && self.removed.is_empty()
             && self.moved.is_empty()
-            && self.zones.is_empty()
+            && self.added.is_empty()
     }
 }
 
-/// A zone that a change added.
+/// Something other than copper that a change added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewZone {
+pub struct Added {
     pub id: String,
-    pub net: String,
+    /// `zone of GND`, for a person.
+    #[serde(alias = "net")]
+    pub name: String,
     /// As it was last seen. Missing when the answer to the change was lost.
     pub after: Option<Original>,
 }
 
-/// A footprint before and after the change.
+/// A footprint, or a text of the board, before and after the change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moved {
     pub reference: String,

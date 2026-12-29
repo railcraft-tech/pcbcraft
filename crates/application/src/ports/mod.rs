@@ -57,4 +57,4 @@ pub use stackup::{FoundWidth, ImpedanceCalculator, LineQuestion, Offers, Stackup
 pub use supply::{PartStock, UsedPart, UsedParts};
 pub use symbol_library::{SymbolEntry, SymbolLibrary};
 pub use test_printer::{BrokenFile, RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus};
-pub use waiting_changes::{Moved, NewZone, WaitingChange, WaitingChanges};
+pub use waiting_changes::{Added, Moved, WaitingChange, WaitingChanges};

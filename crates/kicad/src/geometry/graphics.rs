@@ -1,18 +1,21 @@
 //! Lines, shapes, and text on any layer, and courtyards drawn from them.
 
+use std::ops::Range;
+
 use anyhow::Result;
 use pcbcraft_domain::geometry::{
-    offset_outline, polygon, rectangle, rotate_point, stadium, ClearanceClass, Outline, Point,
-    Shape, Source,
+    is_print_layer, offset_outline, polygon, rotate_point, stadium, ClearanceClass, Outline, Point,
+    Print, Shape, Source, Text,
 };
-use pcbcraft_domain::schematic::{mm, units, Align, Style};
+use pcbcraft_domain::schematic::Align;
 
 use super::edges::{chain_segments, loop_outline, stroke, EdgeSeg};
 use super::make_shape;
-use super::outline::{arc_copper, dist, rotate_outline, translate_outline, Place};
+use super::outline::{arc_copper, dist, Place};
 use crate::net::{atom_at, children, head, SExpr};
 use crate::sexp_util::{
-    at_pair, child, child_atom, child_number, number_at, pts_outline, stroke_width, xy_child,
+    at_pair, child, child_atom, child_number, is_locked, item_id, number_at, pts_outline,
+    stroke_width, xy_child,
 };
 
 /// One courtyard line or arc of a footprint, already placed on the board.
@@ -133,17 +136,19 @@ pub(super) fn graphic(
             if hidden(expr) {
                 return Ok(());
             }
-            // fp_text names its kind first: (fp_text reference "R1" …).
-            let text = atom_at(expr, if kind == "fp_text" { 2 } else { 1 }).unwrap_or("");
-            // The variable is much longer than what KiCad draws for it.
-            let text = match reference {
-                Some(reference) => text.replace("${REFERENCE}", reference),
-                None => text.to_string(),
-            };
-            let outline = placed_text_box(expr, place, &text);
-            push_graphic(shapes, &layer, reference, width, outline);
+            let text = words_of(expr, reference);
+            let text = text_of(expr, place, text);
+            // On copper it would be the width of a track.
+            let pen = text.stroke.filter(|_| layer.ends_with("SilkS"));
+            push_graphic(
+                shapes,
+                &layer,
+                reference,
+                pen.unwrap_or(0.0),
+                text.outline(),
+            );
             if let Some(shape) = shapes.last_mut() {
-                shape.text_height_mm = Some(font_size(expr).0);
+                shape.text_height_mm = Some(text.height);
             }
             return Ok(());
         }
@@ -362,29 +367,41 @@ pub(super) fn silk_property(
     if !layer.ends_with("SilkS") || hidden(expr) {
         return;
     }
-    let text = atom_at(expr, 2).unwrap_or("");
-    let (height, _) = font_size(expr);
+    let text = text_of(expr, place, words_of(expr, None));
     let mut shape = make_shape(
         Source::Graphic,
         layer.to_string(),
         reference.clone(),
         None,
         None,
-        font_thickness(expr),
+        text.stroke,
         false,
         ClearanceClass::None,
         false,
-        placed_text_box(expr, place, text),
+        text.outline(),
     );
-    shape.text_height_mm = Some(height);
+    shape.text_height_mm = Some(text.height);
     shapes.push(shape);
 }
 
-/// The box around the letters of a text on the board. The angle in
+/// What a text says. The name of the variable is much longer than what KiCad
+/// draws for it.
+fn words_of(expr: &SExpr, reference: Option<&str>) -> String {
+    // `(fp_text user "R1" …)` and `(property "Reference" "R1" …)` name their
+    // kind first.
+    let index = if head(expr) == Some("gr_text") { 1 } else { 2 };
+    let words = atom_at(expr, index).unwrap_or("");
+    match reference {
+        Some(reference) => words.replace("${REFERENCE}", reference),
+        None => words.to_string(),
+    }
+}
+
+/// A text of the board, or of a footprint at `place`. The angle in
 /// `(at x y angle)` is absolute, footprint rotation included, so only the
 /// position goes through `place`.
-fn placed_text_box(expr: &SExpr, place: Place, text: &str) -> Outline {
-    let (at, angle) = at_pair(child(expr, "at")).unwrap_or((Point::new(0.0, 0.0), 0.0));
+fn text_of(expr: &SExpr, place: Place, words: String) -> Text {
+    let (at, rotation) = at_pair(child(expr, "at")).unwrap_or((Point::new(0.0, 0.0), 0.0));
     let (height, width) = font_size(expr);
     let justify = child(expr, "effects").and_then(|effects| child(effects, "justify"));
     let is = |word: &str| {
@@ -398,30 +415,49 @@ fn placed_text_box(expr: &SExpr, place: Place, text: &str) -> Outline {
         (_, true) => Align::End,
         _ => Align::Centre,
     };
-    let style = Style {
-        size: units(height),
-        ..Style::aligned(align("left", "right"), align("top", "bottom"))
+    let field = match (head(expr), atom_at(expr, 1)) {
+        (Some("property"), Some(name)) => Some(name.to_string()),
+        (Some("fp_text"), Some("reference")) => Some("Reference".into()),
+        (Some("fp_text"), Some("value")) => Some("Value".into()),
+        _ => None,
     };
-    let ink = style.ink(text);
-    // Around the anchor when the text is centred on it: KiCad turns a text that
-    // would stand on its head by 180 degrees.
-    let sides = |least: i64, most: i64, align: Align| match align {
-        Align::Centre => (-most.max(-least), most.max(-least)),
-        _ => (least, most),
+    Text {
+        words,
+        field,
+        at: place.map_point(at),
+        rotation,
+        height,
+        width,
+        stroke: font_thickness(expr),
+        across: align("left", "right"),
+        down: align("top", "bottom"),
+        is_mirrored: is("mirror"),
+        is_hidden: hidden(expr),
+    }
+}
+
+/// A text or a line that is printed, with the shapes it was read as. The lines
+/// of footprints are left out.
+pub(super) fn print_of(
+    expr: &SExpr,
+    place: Place,
+    part: Option<&str>,
+    shapes: Range<usize>,
+) -> Option<Print> {
+    let layer = child_atom(expr, "layer").filter(|layer| is_print_layer(layer))?;
+    let is_text = match head(expr)? {
+        "gr_text" | "fp_text" | "property" => true,
+        kind if kind.starts_with("gr_") => false,
+        _ => return None,
     };
-    let (left, right) = sides(ink.min.x, ink.max.x, style.across);
-    let (top, bottom) = sides(ink.min.y, ink.max.y, style.down);
-    // The measure is for letters as wide as high, with a pen of an eighth.
-    let across = width / height * if is("mirror") { -1.0 } else { 1.0 };
-    let pen = font_thickness(expr).map_or(0.0, |pen| (pen - mm(style.pen())).max(0.0));
-    let middle = Point::new(mm(left + right) / 2.0 * across, mm(top + bottom) / 2.0);
-    let local = rectangle(
-        middle,
-        mm(right - left) * across.abs() + pen,
-        mm(bottom - top) + pen,
-    );
-    let turned = rotate_outline(local, -angle);
-    translate_outline(turned, place.map_point(at))
+    Some(Print {
+        id: item_id(expr)?.to_string(),
+        layer: layer.to_string(),
+        part: part.map(str::to_string),
+        locked: is_locked(expr),
+        shapes,
+        text: is_text.then(|| text_of(expr, place, words_of(expr, part))),
+    })
 }
 
 /// KiCad 8 writes `(hide yes)`; older files put a bare `hide` on the text or in

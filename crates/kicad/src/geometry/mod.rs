@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use anyhow::{Context, Result};
 use pcbcraft_domain::geometry::{
     BoardGeometry, ClearanceClass, ClearanceRules, CustomRule, CustomRules, FootprintName, Minimum,
-    Outline, Point, Quantity, Shape, Source, TrackLayout, FILLED_LENGTHS,
+    Outline, Point, Print, Quantity, Shape, Source, TrackLayout, FILLED_LENGTHS,
 };
 use serde_json::Value;
 
@@ -38,7 +38,7 @@ use crate::sexp_util::{
     property, stroke_width, xy_child,
 };
 use edges::{chain_edge, mark_cutouts, EdgeSeg};
-use graphics::{courtyard_loops, graphic, silk_property, YardSeg};
+use graphics::{courtyard_loops, graphic, print_of, silk_property, YardSeg};
 use outline::Place;
 
 pub fn parse_board(text: &str) -> Result<BoardGeometry> {
@@ -52,6 +52,7 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
     let mut copper_items = Vec::new();
     let mut pours = Vec::new();
     let mut areas = Vec::new();
+    let mut prints = Vec::new();
     let mut edge_lines: Vec<EdgeSeg> = Vec::new();
     let holds = tracks::holds(&expr);
     for item in children(&expr).iter().skip(1) {
@@ -66,6 +67,7 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
                     &mut shapes,
                     &mut footprints,
                     &mut edge_lines,
+                    &mut prints,
                 )?;
                 let zones = children(item).iter();
                 let zones = zones.filter(|own| head(own) == Some("zone"));
@@ -83,6 +85,7 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
             }
             Some(name) if name.starts_with("gr_") => {
                 graphic(item, Place::identity(), &mut shapes, &mut edge_lines, None)?;
+                prints.extend(print_of(item, Place::identity(), None, first..shapes.len()));
             }
             _ => {}
         }
@@ -102,6 +105,7 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
         copper: copper_items,
         pours,
         areas,
+        prints,
         windows: Default::default(),
     })
 }
@@ -248,6 +252,7 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn footprint(
     expr: &SExpr,
     copper: &[String],
@@ -256,6 +261,7 @@ fn footprint(
     shapes: &mut Vec<Shape>,
     footprints: &mut Vec<FootprintName>,
     edge_lines: &mut Vec<EdgeSeg>,
+    prints: &mut Vec<Print>,
 ) -> Result<()> {
     let (at, rot) = at_pair(child(expr, "at")).unwrap_or((Point::new(0.0, 0.0), 0.0));
     // A footprint saved on the board already has its flip baked into pad coordinates,
@@ -283,6 +289,7 @@ fn footprint(
     let mut yard: Vec<YardSeg> = Vec::new();
     let mut numbers: HashMap<&str, u16> = HashMap::new();
     for item in children(expr).iter().skip(1) {
+        let first = shapes.len();
         match head(item) {
             Some(kind @ ("fp_line" | "fp_arc"))
                 if child_atom(item, "layer").is_some_and(|l| l.contains("CrtYd")) =>
@@ -335,6 +342,8 @@ fn footprint(
             }
             _ => {}
         }
+        let part = reference.as_deref();
+        prints.extend(print_of(item, place, part, first..shapes.len()));
     }
     courtyard_loops(yard, &reference, shapes);
     Ok(())

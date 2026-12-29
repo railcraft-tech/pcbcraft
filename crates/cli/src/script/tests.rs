@@ -1916,6 +1916,38 @@ fn a_draft_has_keepouts_of_its_own_and_new_zones() {
 }
 
 #[test]
+fn a_draft_prints_moves_hides_and_erases_texts() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r##"
+        let b = board();
+        let own = b.texts(#{ ref: "R1" });
+        emit([own.map(|text| [text.field, text.text, text.hidden]), [["Reference", "R1", false], ["Value", "10k", true]]]);
+        let d = b.draft();
+        let note = d.text("SIG", #{ at: [30, 27], height: 0.8, stroke: 0.12, align: "left" });
+        emit([[note.added, note.covers, note.layer], [true, [], "F.SilkS"]]);
+        d.line(#{ points: [[30, 28], [32, 28], [32, 29]] });
+        let hidden = d.set_text("R1.Reference", #{ hidden: true });
+        emit([[hidden.textId, hidden.hidden], [own[0].textId, true]]);
+        let after = d.as_board();
+        emit([after.texts(#{ hidden: true, layer: "F.SilkS" }).map(|text| text.ref), ["R1"]]);
+        let at = b.pad("R2", 1).at;
+        let covered = d.set_text("R2.Reference", #{ at: at }).covers;
+        emit([covered.filter(|one| one.what == "pad")[0].pad, "1"]);
+        emit([b.draft(d.items()).items() == d.items(), true]);
+        d.undo();
+        d.undo();
+        emit([d.summary().prints.map(|one| one.kind), ["text", "line"]]);
+        let refused = "";
+        try { d.erase(own[0].textId); } catch (err) { refused = err.message; }
+        emit([refused.contains("Hide it with set_text"), true]);
+        "##,
+        8,
+    );
+}
+
+#[test]
 fn a_run_of_the_router_has_wishes_of_its_own() {
     let dir = board();
     assert_pairs(

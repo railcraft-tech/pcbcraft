@@ -136,9 +136,10 @@ The use case compares both lists, whichever of them is exported: parts that are 
 
 ## Texts of the silkscreen
 
-- `b.texts` lists what is written: id, text, layer, place, size, whether it is seen, and the part that it belongs to.
-- `d.text(…)`, `d.line(…)` add. `d.move_text(id, …)` and `d.hide("F1", "Reference")` with `d.show(…)` change. `d.delete` takes the id of a line or a text that belongs to no part.
-- They go the way of the other changes of a draft: a picture, `report()`, `apply` to an open KiCad or to the file, and the check that only this has changed.
+- `b.texts(filter)` lists what is written: id, text, layer, place, size, box, whether it is hidden, and the part and the field that it belongs to.
+- `d.text(words, #{ at, … })` and `d.line(#{ points, … })` add. `d.set_text("F1.Reference", #{ at, rotation, height, stroke, hidden })` changes one, by its name or its id. `d.erase(ids)` takes texts and lines that belong to no part.
+- They go the way of the other changes of a draft: a picture, `items()`, `undo`, `verify`, and `apply` with the check that only this has changed. `apply` writes them **only to a board that is not open**, like zones.
+- What is printed breaks no rule, so nothing is refused. `covers` names the pads, holes, and texts that lie there. `coversPrint` says the same of a part that moves, and of a free place that `find_free` returns.
 
 ## Vias of ground beside signals
 
@@ -160,3 +161,12 @@ Work is divided between three agents and me. Each has a branch from `feedback-3`
 ## Decisions on the way
 
 Written down as they are made.
+
+**Texts of the silkscreen (L-X10, D-16, L-Y36)**
+
+- One method `set_text` instead of `move_text`, `hide`, and `show`: they differ in one argument only, and a text often changes its place and its size together.
+- The words of a text cannot be changed. A reference and a value come from the schematic, and a free text is one `erase` and one `text`.
+- A board that is open in KiCad is refused. The bridge does not know texts, and it is a program of its own with a release of its own. Putting it there is worth it when somebody asks for it.
+- `Restyle` keeps the place of a text of a part as it is while the part lies where the board file has it. So a move and a change of its text can come in any order, and `undo` of one leaves the other alone.
+- The shape of a text was worked out in `crates/kicad` while it read the file. A draft needs the same for a new text, so it is in `domain::geometry::print` now, once.
+- Tried on a copy of the longfred board: moved, turned, shrunk, shown, added on the back, framed, and erased, in one `apply` of 20 s. The file changed in these places only, and the new warnings of KiCad's DRC were the overlaps that `covers` had named.

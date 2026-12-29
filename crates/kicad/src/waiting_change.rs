@@ -35,7 +35,7 @@ fn record_of(board: &Path) -> PathBuf {
 mod tests {
     use std::fs;
 
-    use pcbcraft_application::ports::{Copper, Form, Moved, NewZone, Original};
+    use pcbcraft_application::ports::{Added, Copper, Form, Moved, Original};
 
     use super::*;
     use crate::scratch::ScratchDir;
@@ -70,9 +70,9 @@ mod tests {
                 },
                 after: None,
             }],
-            zones: vec![NewZone {
+            added: vec![Added {
                 id: "d".into(),
-                net: "GND".into(),
+                name: "zone of GND".into(),
                 after: None,
             }],
             checked: None,

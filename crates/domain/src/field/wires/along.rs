@@ -294,6 +294,7 @@ impl Wires<'_> {
             copper: Vec::new(),
             pours: Vec::new(),
             areas: Vec::new(),
+            prints: Vec::new(),
             shapes: Vec::new(),
             windows: Default::default(),
             footprints: self.board.footprints.clone(),

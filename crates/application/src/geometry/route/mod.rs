@@ -533,7 +533,10 @@ impl Draft {
                 }
                 Change::Via { .. } => vias += 1,
                 Change::Unroute { ids } => moved.extend(self.nets_of(ids)),
-                Change::Move { .. } | Change::Keepout { .. } | Change::Zone(_) => {}
+                Change::Move { .. }
+                | Change::Keepout { .. }
+                | Change::Zone(_)
+                | Change::Print(_) => {}
             }
         }
         let widths = widths.into_iter();

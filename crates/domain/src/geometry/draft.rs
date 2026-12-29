@@ -33,6 +33,8 @@ pub enum Change {
     },
     /// A new copper zone. What it is filled with is not known before it is.
     Zone(Box<Pour>),
+    /// Something printed: new, different, or gone.
+    Print(PrintChange),
 }
 
 const NO_ROOM: Forbids = Forbids {
@@ -56,7 +58,7 @@ pub struct Placement {
 impl Change {
     /// The copper, holes, and areas this change adds, with their clearance
     /// outlines. A moved footprint adds nothing: its shapes are on the board
-    /// already. Neither does a zone that is not filled.
+    /// already. Neither does a zone that is not filled, or a text that changes.
     pub fn shapes(&self, copper_layers: &[String], rules: &ClearanceRules) -> Vec<Shape> {
         let shapes = match self {
             Self::Track {
@@ -98,7 +100,8 @@ impl Change {
                     .map(|layer| Shape::area(Source::Keepout, layer, polygon(points)))
                     .collect()
             }
-            Self::Move { .. } | Self::Unroute { .. } | Self::Zone(_) => Vec::new(),
+            Self::Print(PrintChange::Add(new)) => new.shapes(),
+            Self::Move { .. } | Self::Unroute { .. } | Self::Zone(_) | Self::Print(_) => Vec::new(),
         };
         let mut added = BoardGeometry {
             copper_layers: Vec::new(),
@@ -109,6 +112,7 @@ impl Change {
             copper: Vec::new(),
             pours: Vec::new(),
             areas: Vec::new(),
+            prints: Vec::new(),
             windows: WindowCache::default(),
         };
         apply_clearance(&mut added, rules);
@@ -160,7 +164,7 @@ impl Shape {
     }
 
     /// An area that is no copper. A keepout forbids what [`NO_ROOM`] says.
-    fn area(source: Source, layer: &str, outline: Outline) -> Self {
+    pub(super) fn area(source: Source, layer: &str, outline: Outline) -> Self {
         let mut area = Self::copper(source, layer, "", 0.0, outline);
         (area.net, area.width) = (None, None);
         area.clearance_class = match source {
@@ -285,6 +289,7 @@ impl BoardGeometry {
             copper: Vec::new(),
             pours: self.pours.clone(),
             areas: self.areas.clone(),
+            prints: self.prints_without_blanks(),
             windows: WindowCache::default(),
             copper_layers: self.copper_layers.clone(),
             outer_copper_mm: self.outer_copper_mm,
@@ -294,6 +299,20 @@ impl BoardGeometry {
         let shapes = self.shapes.iter().filter(|shape| !shape.is_blank());
         board.shapes.extend(shapes.cloned());
         board
+    }
+
+    /// What is printed, with the indexes that its shapes get there.
+    fn prints_without_blanks(&self) -> Vec<Print> {
+        let mut kept = Vec::with_capacity(self.shapes.len() + 1);
+        kept.push(0);
+        for shape in &self.shapes {
+            kept.push(kept[kept.len() - 1] + usize::from(!shape.is_blank()));
+        }
+        let prints = self.prints.iter().map(|print| Print {
+            shapes: kept[print.shapes.start]..kept[print.shapes.end],
+            ..print.clone()
+        });
+        prints.collect()
     }
 
     pub fn has_blanks(&self) -> bool {
@@ -431,6 +450,7 @@ mod tests {
             copper: Vec::new(),
             pours: Vec::new(),
             areas: Vec::new(),
+            prints: Vec::new(),
             windows: Default::default(),
         };
         let rules = ClearanceRules {

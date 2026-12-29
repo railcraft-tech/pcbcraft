@@ -193,7 +193,7 @@ Returns data: `ok`, `violations`, `connects`, `cutsPours`, the sizes used under 
 
 ## geometry_find_free
 
-Returns data: `free`, the places that fit, nearest first, each with `at` and `distanceMm`, and with `size` also `crosses`, the tracks and vias there. See [geometry.md](../geometry.md#may-i-put-this-here).
+Returns data: `free`, the places that fit, nearest first, each with `at` and `distanceMm`, and with `size` also `crosses`, the tracks and vias there, and `coversPrint`, the texts and lines of the silkscreen there. See [geometry.md](../geometry.md#may-i-put-this-here).
 
 ## geometry_get_distance_between
 

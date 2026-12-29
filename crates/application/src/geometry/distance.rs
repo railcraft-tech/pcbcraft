@@ -978,6 +978,7 @@ mod tests {
             copper: Vec::new(),
             pours: Vec::new(),
             areas: Vec::new(),
+            prints: Vec::new(),
             windows: Default::default(),
             copper_layers: vec![
                 "F.Cu".into(),

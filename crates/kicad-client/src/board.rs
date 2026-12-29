@@ -142,6 +142,9 @@ fn edit_json(edit: &Edit) -> Result<Value> {
         }
         // What takes a zone back exactly was never tried with KiCad.
         Edit::AddZone { .. } => bail!("zones are only added to a board file"),
+        Edit::AddPrint { .. } | Edit::Restyle { .. } => {
+            bail!("texts and lines are only changed in a board file")
+        }
         Edit::Delete(id) => json!({"delete": id}),
         Edit::Move(motion) => json!({"move": {
             "id": motion.id,

@@ -2,7 +2,7 @@
 
 [Scripting API](README.md)
 
-The board with a proposal on it: new tracks, vias, and copper zones, moved parts, and old tracks taken away. Every new piece is checked against the board and against everything proposed before it, which `check` of a [`Board`](Board.md) cannot do. Use it to work out a route or a placement, to compare options, and to show the user a proposal.
+The board with a proposal on it: new tracks, vias, and copper zones, moved parts, texts on the silkscreen, and old tracks taken away. Every new piece is checked against the board and against everything proposed before it, which `check` of a [`Board`](Board.md) cannot do. Use it to work out a route or a placement, to compare options, and to show the user a proposal.
 
 A draft is a guide and a picture. It never writes to a KiCad file. Whoever edits the board works from `d.items()`. A draft that a script emits becomes that list.
 
@@ -273,11 +273,61 @@ let filled = d.summary().zones[0].filled[0];
 
 `apply` writes a zone only to [a board that is not open](../kicad.md#a-board-that-is-not-open). When KiCad has the board open, it refuses the draft: close the board there and apply again, or draw the zone by hand.
 
+### .text(words, args)
+
+Print a text on the board, for example the name of a signal beside its test point: `#{ at, layer, rotation, height, stroke, align }`. Only `at` has to be there.
+
+| Argument | Meaning |
+|---|---|
+| `at` | Where the text is. Its middle in height is there, and across what `align` says |
+| `layer` | `"F.SilkS"` without it. Also `"B.SilkS"`, where the text is mirrored as it has to be, the fab layers, and layers for notes such as `"Cmts.User"` |
+| `rotation` | In degrees |
+| `height`, `stroke` | Of the letters, in mm. 1 and 0.15 without them |
+| `align` | `"left"`, `"center"`, or `"right"`. The middle without it |
+
+A text breaks no rule, so it is always added. `covers` in the answer lists what it would be printed on: pads, holes, and other texts and lines, each with `what`, `ref`, `pad`, `text`, and `at`. A fabricator cuts the print off where a pad is, and two texts on each other cannot be read. So look for a place where `covers` is empty:
+
+```rhai
+let b = board();
+let d = b.draft();
+let pad = b.pad("R1", 1).at;
+for dy in [-3, 3, -5, 5] {
+    let name = d.text("SIG", #{ at: [pad[0], pad[1] + dy], height: 0.8, stroke: 0.12 });
+    if name.covers.is_empty() { break; }
+    d.undo();
+}
+d.items()
+```
+
+`apply` changes texts and lines only on [a board that is not open](../kicad.md#a-board-that-is-not-open), like [zones](#zoneargs).
+
+### .line(args)
+
+Print straight lines through two or more points: `#{ points, layer, width }`. The layers and `covers` are those of `text`, and the width is 0.15 mm without it. The first point once more at the end closes a frame.
+
+### .set_text(which, args)
+
+Change a text of the board: `#{ at, rotation, height, stroke, hidden }`. What is left out stays as it is. `which` is `"R1.Reference"`, or a `textId` of [`b.texts`](Board.md#textsfilter). The place and the rotation are those on the board, not those in the footprint. The answer has `covers` too.
+
+```rhai
+let d = board().draft();
+d.set_text("R1.Reference", #{ hidden: true });
+let moved = d.set_text("R2.Reference", #{ at: [30, 25], rotation: 90 });
+emit(moved.covers);
+d.picture()
+```
+
+A text of a part goes along when the part moves, whichever of the two comes first in the draft. The words stay: a reference and a value come from the schematic.
+
+### .erase(ids)
+
+Take texts and lines away that belong to no part, by one id or a list of them. The ids of texts are in `b.texts()`. Those of lines have the shapes: `b.shapes(#{ source: "graphic", layer: "F.SilkS" })`. A text of a part is hidden with `set_text` instead.
+
 ### .move(reference, args)
 
 Move a footprint: `#{ at, rotation, side, locked, force }`. What is left out stays as it is. The rotation is in degrees, as KiCad shows it. `side` is `"front"` or `"back"`. A part that changes it is turned over about its own position, as with the flip command of KiCad.
 
-Its pads and holes are checked like copper, and its courtyard may touch others but not overlap them (`courtyard-overlap`). When the project makes KiCad's checks "PTH inside courtyard" and "NPTH inside courtyard" errors, no hole of a part may be in the courtyard of another one either (`hole-in-courtyard`). `ownPad` in a violation is the pad of the moved part. A rule area in the footprint, such as the keepout of an antenna, goes with the part and to the other side with it. What it forbids and what lies there already is a violation `keepout`, with the track, via, or pad that is in it. `looseTracks` lists the tracks and vias that no longer reach their pad: they stay where they are. `stuck` is `()`, or says why KiCad's API cannot make this move: see [Moving parts](../kicad.md#moving-parts). The move stays in the draft, to plan with it, but `apply` refuses it. Then the user has to move the part by hand.
+Its pads and holes are checked like copper, and its courtyard may touch others but not overlap them (`courtyard-overlap`). When the project makes KiCad's checks "PTH inside courtyard" and "NPTH inside courtyard" errors, no hole of a part may be in the courtyard of another one either (`hole-in-courtyard`). `ownPad` in a violation is the pad of the moved part. A rule area in the footprint, such as the keepout of an antenna, goes with the part and to the other side with it. What it forbids and what lies there already is a violation `keepout`, with the track, via, or pad that is in it. `looseTracks` lists the tracks and vias that no longer reach their pad: they stay where they are. `coversPrint` lists the texts and lines of others that the part would lie on, as in [`text`](#textwords-args). They break no rule. `stuck` is `()`, or says why KiCad's API cannot make this move: see [Moving parts](../kicad.md#moving-parts). The move stays in the draft, to plan with it, but `apply` refuses it. Then the user has to move the part by hand.
 
 Moves are checked one after another. So first move the part that is in the way, and then the one that takes its place. A later move of the same part replaces the earlier one.
 
@@ -478,12 +528,16 @@ Every change with its exact place, in millimetres, for whoever edits the board:
 - `kind: "move"` has `ref`, `at`, `rotation`, `side`, and `from`, the three as the board has them
 - `kind: "unroute"` has `nets`, `tracks`, `vias`, `lengthMm`, and `ids`, the ids of everything it takes away
 - `kind: "zone"` has `net`, `layers`, `points`, `priority`, `name`, `clearance`, `minWidth`, and `pads`
+- `kind: "text"` has `text`, `layer`, `at`, `rotation`, `height`, `stroke`, `align`, and `window`
+- `kind: "line"` has `layer`, `width`, and `points`
+- `kind: "set_text"` has `textId`, `ref`, `field`, `text`, and what changes. These come last, because a part takes its texts along
+- `kind: "erase"` has `ids`
 - `kind: "keepout"` has `layers`, `points`, and `temporary: true`. It is not for the board
 - `kind: "rules"` comes first, and only in a draft with [rules of its own](Board.md#draftitems): those rules as `b.draft` takes them, without an `id`. It is not for the board either
 
 ### .summary(net)
 
-What the draft adds up to for one net. `d.summary()` is about the whole draft: `ok`, `violations`, `looseEnds`, and `freeVias` of everything in it, `lengthMm`, `vias`, the names of the nets it `opens`, this table for every net under `nets`, and the moved parts under `parts`. It also says what happens to the pours, from [`refill()`](#refill): `pours` lists those that the draft divides into more islands, and `cutOff` the nets with the `pads` that lose their connection by that. Both are empty when the pours stay whole. `starved` lists, net by net, the pads that keep fewer thermal bridges to their pour than the board rules ask for (two, unless the board says otherwise). KiCad's DRC reports those as an error (`starved_thermal`). A short track from the pad into its pour counts as a bridge. `zones` has an entry for each new zone: `change`, `net`, `priority`, and `filled`, with `layer`, `islands`, and `areaMm2` for each layer. No islands means that nothing of it is left, for example because another zone goes first.
+What the draft adds up to for one net. `d.summary()` is about the whole draft: `ok`, `violations`, `looseEnds`, and `freeVias` of everything in it, `lengthMm`, `vias`, the names of the nets it `opens`, this table for every net under `nets`, and the moved parts under `parts`. It also says what happens to the pours, from [`refill()`](#refill): `pours` lists those that the draft divides into more islands, and `cutOff` the nets with the `pads` that lose their connection by that. Both are empty when the pours stay whole. `starved` lists, net by net, the pads that keep fewer thermal bridges to their pour than the board rules ask for (two, unless the board says otherwise). KiCad's DRC reports those as an error (`starved_thermal`). A short track from the pad into its pour counts as a bridge. `zones` has an entry for each new zone: `change`, `net`, `priority`, and `filled`, with `layer`, `islands`, and `areaMm2` for each layer. No islands means that nothing of it is left, for example because another zone goes first. `prints` has an entry for each change of a text or a line, with what it `covers` as everything is now.
 
 | Key | Meaning |
 |---|---|

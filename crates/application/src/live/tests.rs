@@ -198,6 +198,14 @@ impl Scene {
                 id: id.clone(),
                 data: format!("zone of {}", zone.net.as_deref().unwrap_or_default()),
             }),
+            Edit::AddPrint { id, print } => self.tracks.push(Original {
+                id: id.clone(),
+                data: format!("print {print:?}"),
+            }),
+            Edit::Restyle { id, look } => {
+                let own = self.tracks.iter_mut().find(|one| one.id == *id);
+                own.unwrap().data = format!("look {look:?}");
+            }
             Edit::Delete(id) => {
                 self.copper.retain(|one| one.id != *id);
                 self.tracks.retain(|one| one.id != *id);
@@ -1071,7 +1079,7 @@ fn removed_tracks_go_in_the_same_step_and_come_back() {
     keep(&worse);
     worse.state().open.tracks = Scene::start().tracks[..1].to_vec();
     let edited = worse.resolve(Decision::TakeBack).unwrap_err().to_string();
-    assert!(edited.contains("1 of the removed tracks"), "{edited}");
+    assert!(edited.contains("1 of what was removed"), "{edited}");
 
     // KiCad has another board than the file that the draft is about.
     let other = World::with(|state| {

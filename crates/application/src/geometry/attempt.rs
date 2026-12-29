@@ -288,7 +288,10 @@ impl Draft {
                 match &item.change {
                     Change::Track { points, .. } => total += length(points),
                     Change::Via { .. } => vias += 1,
-                    Change::Move { .. } | Change::Keepout { .. } | Change::Zone(_) => {}
+                    Change::Move { .. }
+                    | Change::Keepout { .. }
+                    | Change::Zone(_)
+                    | Change::Print(_) => {}
                     Change::Unroute { ids } => opens.extend(self.nets_of(ids)),
                 }
                 let measures = self.measures(item).0;
@@ -460,6 +463,7 @@ impl Draft {
             }
             Change::Keepout { layers, points } => self.keepout(layers, points),
             Change::Zone(pour) => Ok(self.add_zone(Pour::clone(pour))),
+            Change::Print(change) => Ok(self.put_print(change.clone())),
             Change::Unroute { ids } => {
                 // What an other change took away since is gone either way.
                 let gone = self.gone();
@@ -678,6 +682,7 @@ impl Draft {
                     Change::Move { reference, .. } => format!("move of {reference}"),
                     Change::Unroute { .. } => "removed tracks".into(),
                     Change::Keepout { .. } => "keepout".into(),
+                    Change::Print(_) => "text".into(),
                     Change::Zone(pour) => {
                         format!("zone of {}", pour.net.as_deref().unwrap_or("no net"))
                     }

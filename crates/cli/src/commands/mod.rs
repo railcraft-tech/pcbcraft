@@ -710,7 +710,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "geometry_find_free",
-            description: "The nearest places to a point where a via of a net, or a part of a given size, fits. For a via (net) every rule of geometry_check holds there. For a part (size) its courtyard clears the courtyards, pads, holes, and keepouts of that face and stays inside the board; tracks and vias under it do not count against a place, since they can be routed again, and crosses lists them with their net. For a part that is on the board, find_place in a script checks its own pads too. free is sorted by distance and empty when nothing fits within radius. Millimetres in board coordinates, Y downward.",
+            description: "The nearest places to a point where a via of a net, or a part of a given size, fits. For a via (net) every rule of geometry_check holds there. For a part (size) its courtyard clears the courtyards, pads, holes, and keepouts of that face and stays inside the board; tracks and vias under it do not count against a place, since they can be routed again, and crosses lists them with their net; coversPrint lists the silkscreen there. For a part that is on the board, find_place in a script checks its own pads too. free is sorted by distance and empty when nothing fits within radius. Millimetres in board coordinates, Y downward.",
             input_schema: schema(
                 json!({
                     "near": {"type": "string", "description": "Where to look around, as \"X,Y\"."},

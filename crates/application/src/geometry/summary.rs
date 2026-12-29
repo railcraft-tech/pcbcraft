@@ -159,6 +159,7 @@ mod tests {
             copper: Vec::new(),
             pours: Vec::new(),
             areas: Vec::new(),
+            prints: Vec::new(),
             windows: Default::default(),
         };
         let summary = board_summary(&board);

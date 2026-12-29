@@ -55,7 +55,14 @@ impl SavedBoard for KiCad {
     }
 
     fn side_effects(&self, before: &str, after: &str, edits: &[Edit]) -> Result<Vec<String>> {
-        let (before, after) = (read(before)?, read(after)?);
+        let (mut before, mut after) = (read(before)?, read(after)?);
+        let restyled = edits
+            .iter()
+            .filter(|edit| matches!(edit, Edit::Restyle { .. }));
+        let restyled: HashSet<&str> = restyled.map(Edit::id).collect();
+        for board in [&mut before, &mut after] {
+            leave_out_texts(board, &restyled);
+        }
         let ids: HashSet<&str> = edits.iter().map(Edit::id).collect();
         let mut found = differences(&before, &after, |item| {
             uuid(item).is_some_and(|id| ids.contains(id))
@@ -130,6 +137,21 @@ impl KiCad {
         copy_library_tables(board.parent().unwrap_or(Path::new("")), &dir)?;
         let found = self.run_drc(&copy, zones, true)?;
         Ok((found, std::fs::read_to_string(&copy)?))
+    }
+}
+
+/// Takes texts with these ids out of the footprints that have them.
+fn leave_out_texts(board: &mut SExpr, ids: &HashSet<&str>) {
+    let SExpr::List(items) = board else {
+        return;
+    };
+    let parts = items
+        .iter_mut()
+        .filter(|item| head(item) == Some("footprint"));
+    for part in parts.filter(|_| !ids.is_empty()) {
+        if let SExpr::List(children) = part {
+            children.retain(|child| !uuid(child).is_some_and(|id| ids.contains(id)));
+        }
     }
 }
 

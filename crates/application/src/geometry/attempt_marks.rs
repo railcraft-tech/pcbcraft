@@ -114,6 +114,12 @@ impl Draft {
                 let removed = self.removed_outlines(change, &|_| true).into_iter();
                 removed.map(|own| outline(own, dashed(OLD_PLACE))).collect()
             }
+            Change::Print(_) => {
+                let printed = change.shapes(&[], self.rules()).into_iter();
+                printed
+                    .map(|own| outline(&own.occupied, style.clone()))
+                    .collect()
+            }
             Change::Move { reference, to } => {
                 let base = self.base();
                 let Some(home) = base
@@ -148,7 +154,7 @@ fn middle(change: &Change) -> Option<Point> {
         Change::Move { to, .. } => Some(to.at),
         Change::Keepout { points, .. } => points.first().copied(),
         Change::Zone(pour) => Some(outline_window(&pour.outline).center()),
-        Change::Unroute { .. } => None,
+        Change::Unroute { .. } | Change::Print(_) => None,
     }
 }
 

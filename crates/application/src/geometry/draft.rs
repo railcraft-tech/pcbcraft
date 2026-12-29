@@ -9,7 +9,7 @@ use pcbcraft_domain::geometry::{
     distance, filled_separation, footprint_motion, is_joined, joined_copper, map_outline,
     occupied_window, opposite_layer, outline_window, overlap_depth, track_paths, BoardGeometry,
     Change, ClearanceRules, FootprintName, GeometryError, Locks, Outline, Placement, Point, Pour,
-    Shape, Source, TrackAngle, Window,
+    PrintChange, Shape, Source, TrackAngle, Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde::Deserialize;
@@ -24,6 +24,7 @@ use super::check::{
 use super::dump::round_mm;
 use super::own_rules::Own;
 use super::pours::Fills;
+use super::prints;
 use super::unroute::copper_json;
 
 /// Gaps this much wider than the rules ask for still count as the smallest
@@ -134,7 +135,7 @@ pub struct Draft {
     /// follows them.
     pub(super) board: Arc<BoardGeometry>,
     /// The change each shape past the base belongs to.
-    owners: Vec<u32>,
+    pub(super) owners: Vec<u32>,
     pub(super) items: Vec<DraftItem>,
     pub(super) next: u32,
     pub(super) attempts: Vec<Attempt>,
@@ -344,14 +345,21 @@ impl Draft {
                 let pour = Pour::clone(pour);
                 self.board_mut().pours.push(pour);
             }
-            Change::Track { .. } | Change::Via { .. } | Change::Keepout { .. } => {}
+            Change::Track { .. }
+            | Change::Via { .. }
+            | Change::Keepout { .. }
+            | Change::Print(_) => {}
         }
+        let is_print = matches!(change, Change::Print(_));
         let shapes = change.shapes(&self.base.copper_layers, &self.rules);
         let id = self.remember(change);
         self.owners.extend(shapes.iter().map(|_| id));
         if !shapes.is_empty() {
             let board = self.board_mut();
             shapes.into_iter().for_each(|shape| board.push_shape(shape));
+        }
+        if is_print {
+            self.settle_prints();
         }
         id
     }
@@ -431,6 +439,7 @@ impl Draft {
                 "cutsPours": checked.pours,
                 "looseTracks": self.loose(&one.reference, &one.attached),
                 "stuck": self.stuck(&one.reference, one.to),
+                "coversPrint": self.prints_below(&one.reference),
                 "id": null,
             }));
         }
@@ -552,6 +561,7 @@ impl Draft {
                 *own = area.moved(home, to, &base.copper_layers);
             }
         }
+        self.move_prints(reference, home, to);
     }
 
     pub(super) fn part_shapes<'a>(&'a self, reference: &'a str) -> impl Iterator<Item = &'a Shape> {
@@ -660,11 +670,14 @@ impl Draft {
         let board = self.board_mut();
         own.iter().for_each(|own| board.remove_shape(first + own));
         self.owners.retain(|owner| *owner != id);
+        if let Change::Print(change) = &removed.change {
+            self.restore_prints(change);
+        }
         Ok(())
     }
 
     /// Where the board file has a part.
-    fn home(&self, reference: &str) -> Placement {
+    pub(super) fn home(&self, reference: &str) -> Placement {
         let mut parts = self.base.footprints.iter();
         let part = parts.find(|part| part.reference == reference);
         part.expect("the part is on the board").placement()
@@ -819,12 +832,13 @@ impl Draft {
                     value["violations"] = json!(violations);
                     value["cutsPours"] = json!(pours);
                     value["stuck"] = json!(self.stuck(reference, *to));
+                    value["coversPrint"] = json!(self.prints_below(reference));
                     parts.push(value);
                 }
                 Change::Zone(pour) => {
                     names.extend(pour.net.as_deref().filter(|net| !names.contains(net)));
                 }
-                Change::Keepout { .. } => {}
+                Change::Keepout { .. } | Change::Print(_) => {}
             }
         }
         let nets: Vec<Value> = names.iter().map(|net| self.net_summary(net)).collect();
@@ -872,6 +886,7 @@ impl Draft {
             "cutOff": cut_off,
             "starved": self.starved_json(),
             "zones": self.zones_json(),
+            "prints": self.prints_json(),
             "nets": nets,
             "parts": parts,
         });
@@ -1116,8 +1131,14 @@ impl Draft {
 
     /// Every change with exact coordinates, for whoever edits the board, and
     /// before them the rules that the draft has of its own.
+    /// Texts that change come last: their places are those they have now, where
+    /// their parts have been moved to.
     pub fn items_json(&self) -> Vec<Value> {
-        let changes = self.items().into_iter().map(|item| self.item_json(item));
+        let is_text =
+            |item: &&DraftItem| matches!(item.change, Change::Print(PrintChange::Restyle { .. }));
+        let (texts, others): (Vec<_>, Vec<_>) = self.items().into_iter().partition(is_text);
+        let changes = others.into_iter().chain(texts);
+        let changes = changes.map(|item| self.item_json(item));
         self.own_rules_item().into_iter().chain(changes).collect()
     }
 
@@ -1180,6 +1201,7 @@ impl Draft {
                 "temporary": true,
             }),
             Change::Zone(pour) => zone_json(pour),
+            Change::Print(change) => prints::change_json(self, change),
             Change::Unroute { ids } => {
                 let own = ids.iter().map(String::as_str).collect();
                 let mut value = copper_json(&self.base, &self.copper_of(&own));

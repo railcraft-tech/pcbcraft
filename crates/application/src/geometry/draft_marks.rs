@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use pcbcraft_domain::geometry::{
-    distance, occupied_window, outline_window, Change, Outline, PixelFrame, Point, Shape, Source,
+    distance, occupied_window, outline_window, Change, Outline, PixelFrame, Point, PrintChange,
+    Shape, Source,
 };
 use pcbcraft_domain::overlay::{Length, Mark, MarkShape, Rgba, Style};
 
@@ -131,6 +132,9 @@ impl Draft {
                         areas_marks(&area, copper, frame, &mut marks);
                     }
                 }
+                Change::Print(change) => {
+                    self.print_marks(item.id, change, (frame, &shown), &mut marks);
+                }
                 Change::Track { .. } => {}
             }
         }
@@ -143,6 +147,30 @@ impl Draft {
         let removed = self.removed_words();
         legend(frame, copper, &lengths, drilled, removed, &mut marks);
         marks
+    }
+
+    /// Where a text or a line was, dashed, and where it is, with its words on a
+    /// tag, because the picture below has it as it was.
+    fn print_marks(
+        &self,
+        id: u32,
+        change: &PrintChange,
+        (frame, shown): (&PixelFrame, &dyn Fn(&str) -> bool),
+        marks: &mut Vec<Mark>,
+    ) {
+        let (old, new) = self.print_shapes(id, change);
+        for old in old.iter().filter(|shape| shown(&shape.layer)) {
+            marks.push(outline(&old.occupied, solid(WHITE, 0.85)));
+            marks.push(outline(&old.occupied, dashed(OLD_PLACE)));
+        }
+        for (new, words) in new.iter().filter(|(shape, _)| shown(&shape.layer)) {
+            marks.push(outline(&new.occupied, stroke(FRONT, 2.0)));
+            if let Some(words) = words {
+                let window = outline_window(&new.occupied);
+                let (x, y) = frame.to_px(Point::new(window.x_min, window.y_min));
+                marks.push(tag(frame, x, y - text_px(frame) * 1.9, words, FRONT));
+            }
+        }
     }
 
     fn marks_of_broken(&self, frame: &PixelFrame, layers: Option<&[String]>) -> Vec<Mark> {

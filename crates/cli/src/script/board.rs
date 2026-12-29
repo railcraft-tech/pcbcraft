@@ -25,7 +25,7 @@ use crate::commands::output::{Outcome, ScratchDir};
 
 use super::api::Registrar;
 use super::draft::{self, Draft, DraftArgs};
-use super::{arrange, convert, fields, place, tools, via_places, Clock, Fallible, Session};
+use super::{arrange, convert, fields, place, prints, tools, via_places, Clock, Fallible, Session};
 
 /// The board as it was when the script opened it. Copies share it.
 #[derive(Clone)]
@@ -138,6 +138,7 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
     place::register(registrar);
     arrange::register(registrar);
     via_places::register(registrar);
+    prints::register(registrar);
     registrar.method("Board", "escape", |board: &mut Board, reference: &str| {
         board.escape(reference, None, Map::new())
     });
@@ -246,8 +247,10 @@ fn register_shape(registrar: &mut Registrar) {
         text(&shape.get().net)
     });
     registrar.getter("Shape", "id", |shape: &mut Shape| {
-        let item = shape.copper();
-        item.map_or(Dynamic::UNIT, |item| item.id.clone().into())
+        let copper = shape.copper().map(|item| &item.id);
+        let print = || Some(&shape.board.print_with(shape.index)?.id);
+        let id = copper.or_else(print);
+        id.map_or(Dynamic::UNIT, |id| id.clone().into())
     });
     registrar.getter("Shape", "ends", |shape: &mut Shape| -> Fallible<Dynamic> {
         match shape.copper() {

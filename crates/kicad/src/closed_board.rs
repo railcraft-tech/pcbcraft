@@ -17,6 +17,7 @@ use crate::form::{Edits, Form};
 use crate::layout::{laid_out, quoted};
 use crate::net::{atom_at, children, head, parse_sexp, SExpr};
 use crate::new_zone::zone_form;
+use crate::print::{print_form, restyled};
 use crate::record;
 use crate::saved::SavedFile;
 use crate::saved_board::is_same_item;
@@ -261,6 +262,12 @@ pub(crate) fn replace(board: &Path, old: &str, new: &str) -> Result<PathBuf> {
 
 /// The text of a board with every edit in it.
 fn changed(text: &str, edits: &[Edit]) -> Result<String> {
+    // Before anything moves, so that a text goes along with its part.
+    let looks = edits.iter().filter_map(|edit| match edit {
+        Edit::Restyle { id, look } => Some((id.as_str(), look)),
+        _ => None,
+    });
+    let text = &restyled(text, &looks.collect::<Vec<_>>())?;
     let root = Form::first(text).context("the board file has no content")?;
     let items = items_by_id(text)?;
     let find = |id: &str| {
@@ -292,6 +299,11 @@ fn changed(text: &str, edits: &[Edit]) -> Result<String> {
                 let new = laid_out(&zone_form(id, zone, &net), 1);
                 made.insert(end, format!("\n\t{new}"));
             }
+            Edit::AddPrint { id, print } => {
+                let new = laid_out(&print_form(id, print), 1);
+                made.insert(end, format!("\n\t{new}"));
+            }
+            Edit::Restyle { .. } => {}
             Edit::Delete(id) => made.remove(text, find(id)?),
             Edit::Move(motion) => {
                 let form = find(&motion.id)?;
@@ -438,7 +450,7 @@ pub(crate) fn items_by_id(text: &str) -> Result<HashMap<String, Form>> {
     Ok(items)
 }
 
-fn id_of(text: &str, form: Form) -> Option<String> {
+pub(crate) fn id_of(text: &str, form: Form) -> Option<String> {
     let id = form.child(text, "uuid");
     let id = id.or_else(|| form.child(text, "tstamp"))?;
     let id = parse_sexp(id.text(text)).ok()?;

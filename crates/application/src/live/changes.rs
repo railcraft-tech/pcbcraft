@@ -11,8 +11,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::geometry::{
-    pad_link, point_from_json, read_own_rules, Candidate, Draft, Face, MoveTo, Selection,
-    ZoneOptions, OWN_RULES, UNLOCK,
+    pad_link, point_from_json, read_own_rules, Candidate, Draft, Face, MoveTo, Selection, TextLook,
+    TextOptions, ZoneOptions, OWN_RULES, UNLOCK,
 };
 
 /// One entry as `Draft.items` gives it. Sizes that are left out come from the
@@ -68,6 +68,46 @@ enum Entry {
         points: Vec<Value>,
         #[serde(default)]
         temporary: bool,
+    },
+    Text {
+        id: Option<u32>,
+        text: String,
+        at: Value,
+        layer: Option<String>,
+        rotation: Option<f64>,
+        height: Option<f64>,
+        stroke: Option<f64>,
+        align: Option<String>,
+        #[serde(rename = "window")]
+        _window: Option<IgnoredAny>,
+    },
+    Line {
+        id: Option<u32>,
+        points: Vec<Value>,
+        layer: Option<String>,
+        width: Option<f64>,
+    },
+    #[serde(rename = "set_text")]
+    SetText {
+        id: Option<u32>,
+        /// Its id, or `R1.Reference`.
+        #[serde(rename = "textId")]
+        text_id: String,
+        at: Option<Value>,
+        rotation: Option<f64>,
+        height: Option<f64>,
+        stroke: Option<f64>,
+        hidden: Option<bool>,
+        #[serde(rename = "ref")]
+        _ref: Option<IgnoredAny>,
+        #[serde(rename = "field")]
+        _field: Option<IgnoredAny>,
+        #[serde(rename = "text")]
+        _text: Option<IgnoredAny>,
+    },
+    Erase {
+        id: Option<u32>,
+        ids: Vec<String>,
     },
     /// The keys of a [`Selection`], and what `Draft.items` adds to `ids`.
     Unroute {
@@ -132,6 +172,10 @@ impl Entry {
             | Self::Move { id, .. }
             | Self::Zone { id, .. }
             | Self::Keepout { id, .. }
+            | Self::Text { id, .. }
+            | Self::Line { id, .. }
+            | Self::SetText { id, .. }
+            | Self::Erase { id, .. }
             | Self::Unroute { id, .. } => *id,
         }
     }
@@ -210,6 +254,54 @@ impl Entry {
             } => {
                 ensure!(*temporary, STAYS);
                 draft.keepout(layers, &points_of(points)?)?;
+            }
+            Self::Text {
+                text,
+                at,
+                layer,
+                rotation,
+                height,
+                stroke,
+                align,
+                ..
+            } => {
+                let options = TextOptions {
+                    layer: layer.clone(),
+                    rotation: *rotation,
+                    height: *height,
+                    stroke: *stroke,
+                    align: align.clone(),
+                };
+                draft.print_text(text, point_from_json(at)?, &options)?;
+            }
+            Self::Line {
+                points,
+                layer,
+                width,
+                ..
+            } => {
+                draft.print_line(&points_of(points)?, layer.as_deref(), *width)?;
+            }
+            Self::SetText {
+                text_id,
+                at,
+                rotation,
+                height,
+                stroke,
+                hidden,
+                ..
+            } => {
+                let look = TextLook {
+                    at: at.clone(),
+                    rotation: *rotation,
+                    height: *height,
+                    stroke: *stroke,
+                    hidden: *hidden,
+                };
+                draft.restyle(text_id, look.restyle()?)?;
+            }
+            Self::Erase { ids, .. } => {
+                draft.erase(ids)?;
             }
             Self::Unroute {
                 net,

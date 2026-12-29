@@ -84,6 +84,19 @@ for track in b.shapes(#{ source: "track", net: "SIG" }) {
 }
 ```
 
+### .texts(filter)
+
+The texts of the board and of its parts, also those that are hidden: references, values, notes, and names of signals. `b.texts()` returns all of them. The filter takes `layer`, `ref`, and `hidden`.
+
+```rhai
+let b = board();
+for text in b.texts(#{ layer: "F.SilkS", hidden: false }) {
+    print(`${text.ref} ${text.field}: "${text.text}" at ${text.at}, ${text.height} mm high`);
+}
+```
+
+Each is a map with `text`, `textId`, KiCad's id, `layer`, `at`, `rotation`, `height`, `stroke`, `align`, `hidden`, `locked`, and `window`, the box around its words. A text of a part has `ref`, and `field` when it is one, such as `Reference`. The box is worked out from the usual width of KiCad's letters, so it is not exact. To change a text, see [`d.set_text`](Draft.md#set_textwhich-args).
+
 ## Questions
 
 ### .rules(net)
@@ -98,7 +111,7 @@ Whether a new via or track may go somewhere on the board as it is. For several p
 
 The nearest places where a via or a part fits. The keys of `geometry_find_free`: `#{ near: [20, 20], net: "SIG" }` or `#{ near: [20, 20], size: [3, 2], side: "back", ignore: "R1" }`.
 
-With `size` it looks for a box, the courtyard of a part that has no pads yet. Tracks and vias do not make a place less free: `crosses` lists those in the box, by `source` and `net`. For a part of the board use `find_place`.
+With `size` it looks for a box, the courtyard of a part that has no pads yet. Tracks and vias do not make a place less free: `crosses` lists those in the box, by `source` and `net`, and `coversPrint` the texts and lines of the silkscreen there, as `covers` of [`d.text`](Draft.md#textwords-args) does. For a part of the board use `find_place`.
 
 ### .find_place(reference, args)
 

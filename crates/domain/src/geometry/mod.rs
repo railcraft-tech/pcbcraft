@@ -17,6 +17,7 @@ mod offset;
 mod own_rules;
 mod patches;
 mod pour;
+mod print;
 mod raster;
 pub use area::NamedArea;
 pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
@@ -35,6 +36,7 @@ use offset::offset_path;
 pub use offset::outline_area;
 pub use own_rules::{Minimum, OwnRule, OwnRules};
 pub use pour::{Forbids, IslandRule, PadLink, Pour, Relief};
+pub use print::{is_print_layer, NewPrint, Print, PrintChange, Restyle, Text};
 pub use raster::Grid;
 mod routing;
 mod separation;
@@ -319,6 +321,8 @@ pub struct BoardGeometry {
     pub pours: Vec<Pour>,
     /// The zones and rule areas with a name, those of parts too.
     pub areas: Vec<NamedArea>,
+    /// The texts and lines beside the copper.
+    pub prints: Vec<Print>,
     /// Filled on first use by [`BoardGeometry::shape_windows`]. Leave it at
     /// `Default::default()`; [`apply_clearance`] clears it.
     pub windows: WindowCache,
@@ -1823,6 +1827,7 @@ mod tests {
             copper: Vec::new(),
             pours: Vec::new(),
             areas: Vec::new(),
+            prints: Vec::new(),
             windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());
@@ -1868,6 +1873,7 @@ mod tests {
             copper: Vec::new(),
             pours: Vec::new(),
             areas: Vec::new(),
+            prints: Vec::new(),
             windows: Default::default(),
         };
         let unfilled = board.clone();
@@ -1937,6 +1943,7 @@ mod tests {
             copper: Vec::new(),
             pours: Vec::new(),
             areas: Vec::new(),
+            prints: Vec::new(),
             windows: Default::default(),
         };
         apply_clearance(&mut board, &rules());

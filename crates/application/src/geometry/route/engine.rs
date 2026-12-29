@@ -481,7 +481,10 @@ impl Engine {
                     let own = self.start.copper.draft.nets_of(ids).into_iter();
                     nets.extend(own.map(str::to_string));
                 }
-                Change::Move { .. } | Change::Keepout { .. } | Change::Zone(_) => {}
+                Change::Move { .. }
+                | Change::Keepout { .. }
+                | Change::Zone(_)
+                | Change::Print(_) => {}
             }
         }
         for net in nets {

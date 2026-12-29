@@ -21,6 +21,7 @@ mod occupied;
 mod own_rules;
 mod place;
 mod pours;
+mod prints;
 mod route;
 mod shapes;
 mod sheet;
@@ -57,6 +58,7 @@ pub use occupied::{occupied_json, OccupiedOptions};
 pub(crate) use own_rules::read_own_rules;
 pub use own_rules::KIND as OWN_RULES;
 pub use place::PlaceOptions;
+pub use prints::{texts, TextFilter, TextLook, TextOptions};
 pub use route::{Avoid, Costs, Cuts, Pitch, RouteEnd, RouteOptions};
 pub use shapes::{
     centre_json, find_pad, net_pads, outline_map, select_shapes, shape_map, window_json,

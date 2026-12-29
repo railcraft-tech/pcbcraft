@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use pcbcraft_domain::geometry::{Change, Locks, Point, Pour};
+use pcbcraft_domain::geometry::{Change, Locks, NewPrint, Point, Pour, PrintChange, Restyle};
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::validate::Violation;
 use serde_json::{json, Value};
@@ -13,9 +13,7 @@ use uuid::Uuid;
 
 use super::{described, listed, Desk, OnErrors};
 use crate::geometry::{difference, is_too_narrow, Draft, UNLOCK};
-use crate::ports::{
-    Copper, DraftFindings, Edit, Form, Motion, Moved, NewZone, Part, WaitingChange,
-};
+use crate::ports::{Added, Copper, DraftFindings, Edit, Form, Motion, Moved, Part, WaitingChange};
 
 /// A draft on its way into KiCad.
 #[derive(Debug)]
@@ -201,7 +199,7 @@ fn draw(desk: &mut Desk, change: &mut WaitingChange, edits: &[Edit], before: &st
     let mut wrong = desk.files.side_effects(before, &now, edits)?;
     wrong.extend(desk.changed(&change.copper)?.into_iter().map(described));
     if wrong.is_empty() {
-        desk.see_zones(change)?;
+        desk.see_added(change)?;
         let ids = change.moved.iter().map(|part| part.before.id.clone());
         let ids: Vec<String> = ids.collect();
         let mut now = desk.open.originals(&ids)?;
@@ -273,7 +271,7 @@ fn confirm(
         loaded: filled.map(|text| files.geometry(text)).transpose()?,
     };
     // Filling them can write them in another way.
-    desk.see_zones(change)?;
+    desk.see_added(change)?;
     desk.waiting.store(board, change)?;
     let changed = desk.changed(&change.copper)?.into_iter().map(described);
     let mut answer = difference(&before?, &after);
@@ -305,6 +303,24 @@ enum Step {
         /// Some are locked, and go because the user agreed.
         locked: bool,
     },
+    /// A text, or one straight line.
+    Print {
+        id: String,
+        print: Box<NewPrint>,
+    },
+    Restyle {
+        id: String,
+        /// The item of the board that has the text: its part, or the text
+        /// itself.
+        owner: String,
+        /// That item for a person.
+        name: String,
+        look: Restyle,
+    },
+    /// Texts and lines.
+    Erase {
+        ids: Vec<String>,
+    },
 }
 
 impl Step {
@@ -313,7 +329,11 @@ impl Step {
             Self::Draw { copper, free } => vec![Edit::Add { copper, free }],
             Self::Move { motion, .. } => vec![Edit::Move(motion)],
             Self::AddZone { id, zone } => vec![Edit::AddZone { id, zone }],
-            Self::Remove { ids, .. } => ids.into_iter().map(Edit::Delete).collect(),
+            Self::Print { id, print } => vec![Edit::AddPrint { id, print }],
+            Self::Restyle { id, look, .. } => vec![Edit::Restyle { id, look }],
+            Self::Remove { ids, .. } | Self::Erase { ids } => {
+                ids.into_iter().map(Edit::Delete).collect()
+            }
         }
     }
 }
@@ -324,7 +344,8 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
     let point = |at: &Point| [nm(at.x), nm(at.y)];
     let items = draft.items();
     let mut changes = items.iter().map(|item| &item.change);
-    let parts = if changes.any(|change| matches!(change, Change::Move { .. })) {
+    let needs_parts = |change| matches!(change, &Change::Move { .. } | &Change::Print(_));
+    let parts = if changes.any(needs_parts) {
         desk.open.parts()?
     } else {
         Vec::new()
@@ -411,15 +432,16 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
                 steps.push((item.id, step));
             }
             Change::Zone(zone) => {
-                ensure!(
-                    !desk.open.is_in_kicad(),
-                    "change {}: pcbcraft adds zones only to the file of a board that is not open. \
-                     Close the board in KiCad and apply again, or draw the zone there",
-                    item.id
-                );
+                only_in_file(desk, item.id, "adds zones", "draw the zone")?;
                 let id = Uuid::new_v4().to_string();
                 let zone = zone.clone();
                 steps.push((item.id, Step::AddZone { id, zone }));
+            }
+            Change::Print(change) => {
+                only_in_file(desk, item.id, "changes texts and lines", "do it")?;
+                let made = print_steps(draft, change, &parts);
+                let made = made.with_context(|| format!("change {}", item.id))?;
+                steps.extend(made.into_iter().map(|step| (item.id, step)));
             }
             // It is only for the draft.
             Change::Keepout { .. } => {}
@@ -432,6 +454,54 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
     );
     ensure!(!steps.is_empty(), "the tracks of the draft have no length");
     Ok(steps)
+}
+
+/// Refuses what only the file of a board can get, because the bridge to an open
+/// KiCad does not know it.
+fn only_in_file(desk: &Desk, change: u32, does: &str, instead: &str) -> Result<()> {
+    ensure!(
+        !desk.open.is_in_kicad(),
+        "change {change}: pcbcraft {does} only in the file of a board that is not open. Close the \
+         board in KiCad and apply again, or {instead} there"
+    );
+    Ok(())
+}
+
+fn print_steps(draft: &Draft, change: &PrintChange, parts: &[Part]) -> Result<Vec<Step>> {
+    let new_id = || Uuid::new_v4().to_string();
+    Ok(match change {
+        PrintChange::Add(print) => {
+            let pieces = print.pieces().into_iter();
+            let pieces = pieces.map(|piece| Step::Print {
+                id: new_id(),
+                print: Box::new(piece),
+            });
+            pieces.collect()
+        }
+        PrintChange::Restyle { id, look } => {
+            let print = draft.print_of_board(id)?;
+            let (owner, name) = match &print.part {
+                Some(reference) => {
+                    let mut named = parts.iter().filter(|part| part.reference == *reference);
+                    let part = named
+                        .next()
+                        .with_context(|| format!("there is no {reference}"))?;
+                    (part.id.clone(), reference.clone())
+                }
+                None => {
+                    let words = print.text.as_ref().map(|text| text.words.as_str());
+                    (id.clone(), format!("text {}", words.unwrap_or_default()))
+                }
+            };
+            vec![Step::Restyle {
+                id: id.clone(),
+                owner,
+                name,
+                look: *look,
+            }]
+        }
+        PrintChange::Erase { ids } => vec![Step::Erase { ids: ids.clone() }],
+    })
 }
 
 /// `locks` is about the lock that the board file has. One that came later, in
@@ -454,9 +524,11 @@ fn owners(desk: &Desk, before: &str, steps: &[(u32, Step)]) -> Result<BTreeMap<S
     for (change, step) in steps {
         let ids = match step {
             Step::Draw { copper, .. } => vec![copper.id.clone()],
-            Step::AddZone { id, .. } => vec![id.clone()],
+            Step::AddZone { id, .. } | Step::Print { id, .. } | Step::Restyle { id, .. } => {
+                vec![id.clone()]
+            }
             Step::Move { motion, .. } => desk.files.ids_within(before, &motion.id)?,
-            Step::Remove { .. } => Vec::new(),
+            Step::Remove { .. } | Step::Erase { .. } => Vec::new(),
         };
         owners.extend(ids.into_iter().map(|id| (id, *change)));
     }
@@ -470,35 +542,46 @@ fn waiting(desk: &mut Desk, name: String, steps: &[(u32, Step)]) -> Result<Waiti
         copper: Vec::new(),
         removed: Vec::new(),
         moved: Vec::new(),
-        zones: Vec::new(),
+        added: Vec::new(),
         checked: None,
     };
     for (_, step) in steps {
         match step {
             Step::Draw { copper, .. } => change.copper.push(copper.clone()),
-            Step::AddZone { id, zone } => change.zones.push(NewZone {
-                id: id.clone(),
-                net: zone.net.clone().unwrap_or_default(),
-                after: None,
-            }),
+            Step::AddZone { id, zone } => {
+                let net = zone.net.as_deref().unwrap_or_default();
+                change.added.push(added(id, format!("zone of {net}")));
+            }
+            Step::Print { id, print } => {
+                change.added.push(added(id, print_name(print).to_string()));
+            }
             Step::Move {
-                reference, motion, ..
+                reference: name,
+                motion: Motion { id, .. },
+                ..
+            }
+            | Step::Restyle {
+                owner: id, name, ..
             } => {
-                let now = desk.open.originals(std::slice::from_ref(&motion.id))?;
+                // A part can move, and have several texts that change.
+                if change.moved.iter().any(|own| own.before.id == *id) {
+                    continue;
+                }
+                let now = desk.open.originals(std::slice::from_ref(id))?;
                 change.moved.push(Moved {
-                    reference: reference.clone(),
+                    reference: name.clone(),
                     before: now
                         .into_iter()
                         .next()
-                        .with_context(|| format!("KiCad does not have {reference} any more"))?,
+                        .with_context(|| format!("KiCad does not have {name} any more"))?,
                     after: None,
                 });
             }
-            Step::Remove { ids, .. } => {
+            Step::Remove { ids, .. } | Step::Erase { ids } => {
                 let now = desk.open.originals(ids)?;
                 ensure!(
                     now.len() == ids.len(),
-                    "KiCad has only {} of the {} tracks and vias to remove",
+                    "KiCad has only {} of the {} items to remove",
                     now.len(),
                     ids.len()
                 );
@@ -507,6 +590,22 @@ fn waiting(desk: &mut Desk, name: String, steps: &[(u32, Step)]) -> Result<Waiti
         }
     }
     Ok(change)
+}
+
+fn added(id: &str, name: String) -> Added {
+    Added {
+        id: id.into(),
+        name,
+        after: None,
+    }
+}
+
+/// What the entry of a new text or line is called.
+fn print_name(print: &NewPrint) -> &'static str {
+    match print {
+        NewPrint::Text { .. } => "text",
+        NewPrint::Line { .. } => "line",
+    }
 }
 
 /// KiCad makes a new net for a name it does not know, and takes the same track
@@ -579,7 +678,7 @@ fn joins_nets(broken: &Value) -> bool {
 /// `GND, SDA: 3 tracks, 1 via, 5 removed, R12 moved`.
 fn name_of(steps: &[(u32, Step)]) -> String {
     let (mut nets, mut parts) = (Vec::new(), Vec::new());
-    let (mut tracks, mut vias, mut zones, mut removed) = (0, 0, 0, 0);
+    let (mut tracks, mut vias, mut zones, mut prints, mut removed) = (0, 0, 0, 0, 0);
     for (_, step) in steps {
         match step {
             Step::Draw { copper, .. } => {
@@ -594,6 +693,8 @@ fn name_of(steps: &[(u32, Step)]) -> String {
                 nets.extend(zone.net.clone());
                 zones += 1;
             }
+            Step::Print { .. } | Step::Restyle { .. } => prints += 1,
+            Step::Erase { ids } => removed += ids.len(),
             Step::Remove { nets: own, ids, .. } => {
                 nets.extend(own.iter().cloned());
                 removed += ids.len();
@@ -602,7 +703,13 @@ fn name_of(steps: &[(u32, Step)]) -> String {
     }
     nets.sort_unstable();
     nets.dedup();
-    let mut done: Vec<String> = [(tracks, "track"), (vias, "via"), (zones, "zone")]
+    let counted = [
+        (tracks, "track"),
+        (vias, "via"),
+        (zones, "zone"),
+        (prints, "print change"),
+    ];
+    let mut done: Vec<String> = counted
         .into_iter()
         .filter(|(count, _)| *count > 0)
         .map(|(count, what)| format!("{count} {what}{}", if count == 1 { "" } else { "s" }))
@@ -625,7 +732,7 @@ fn name_of(steps: &[(u32, Step)]) -> String {
 fn items_json(steps: &[(u32, Step)]) -> Vec<Value> {
     let mut items: Vec<Value> = Vec::new();
     for (change, step) in steps {
-        let piece = match step {
+        let (kind, net, id) = match step {
             Step::Move {
                 reference,
                 motion,
@@ -659,23 +766,42 @@ fn items_json(steps: &[(u32, Step)]) -> Vec<Value> {
                 }));
                 continue;
             }
-            Step::Draw { copper, .. } => copper,
+            Step::Restyle { id, name, .. } => {
+                items.push(json!({
+                    "change": change,
+                    "kind": "set_text",
+                    "of": name,
+                    "ids": [id],
+                }));
+                continue;
+            }
+            Step::Erase { ids } => {
+                items.push(json!({
+                    "change": change,
+                    "kind": "erase",
+                    "removed": ids.len(),
+                }));
+                continue;
+            }
+            Step::Print { id, print } => (print_name(print), None, id),
+            Step::Draw { copper, .. } => {
+                let kind = match copper.form {
+                    Form::Track { .. } => "track",
+                    Form::Via { .. } => "via",
+                };
+                (kind, Some(&copper.net), &copper.id)
+            }
         };
         let known = items.iter_mut().find(|item| item["change"] == *change);
         if let Some(ids) = known.and_then(|item| item["ids"].as_array_mut()) {
-            ids.push(json!(piece.id));
+            ids.push(json!(id));
             continue;
         }
-        let kind = match piece.form {
-            Form::Track { .. } => "track",
-            Form::Via { .. } => "via",
-        };
-        items.push(json!({
-            "change": change,
-            "kind": kind,
-            "net": piece.net,
-            "ids": [piece.id],
-        }));
+        let mut item = json!({"change": change, "kind": kind, "ids": [id]});
+        if let Some(net) = net {
+            item["net"] = json!(net);
+        }
+        items.push(item);
     }
     items
 }

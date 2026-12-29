@@ -16,6 +16,7 @@ mod fields;
 mod guide;
 mod helpers;
 mod place;
+mod prints;
 mod routing;
 mod schematic;
 mod schematic_draft;

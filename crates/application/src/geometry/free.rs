@@ -10,6 +10,7 @@ use super::check::{near, place, reach, Candidate};
 use super::custom::{forbidden_json, name_unread, Custom};
 use super::draft::point_json;
 use super::dump::round_mm;
+use super::prints::prints_under;
 
 /// What has to fit.
 #[derive(Debug, Clone, PartialEq)]
@@ -88,7 +89,7 @@ pub fn free_json(
     let mut told = json!({});
     // A part moves tracks and vias away, so they do not close a place. The
     // answer names them.
-    let mut crossed: Option<Crossed> = None;
+    let mut crossed: Option<Crossed<'_>> = None;
     // Two answers closer than the thing itself would be the same answer.
     let apart;
     match fit {
@@ -149,6 +150,7 @@ pub fn free_json(
             crossed = Some(Crossed {
                 size: (*width, *height),
                 back: *back,
+                ignore,
             });
             let blockers: Vec<(&Shape, Window)> = board
                 .shapes
@@ -194,6 +196,7 @@ pub fn free_json(
             });
             if let Some(crossed) = &crossed {
                 place["crosses"] = json!(crossed.at(board, *at));
+                place["coversPrint"] = json!(crossed.prints_at(board, *at));
             }
             place
         })
@@ -206,13 +209,14 @@ pub fn free_json(
     Ok(told)
 }
 
-/// A part whose place may have tracks and vias in it.
-struct Crossed {
+/// A part whose place may have tracks, vias, and texts in it.
+struct Crossed<'a> {
     size: (f64, f64),
     back: bool,
+    ignore: &'a [String],
 }
 
-impl Crossed {
+impl Crossed<'_> {
     /// The tracks on its face and the vias that a place for it has in it, once
     /// for each net.
     fn at(&self, board: &BoardGeometry, at: Point) -> Vec<Value> {
@@ -233,6 +237,13 @@ impl Crossed {
             }
         }
         found
+    }
+
+    /// What is printed in a place for it. The part would hide it.
+    fn prints_at(&self, board: &BoardGeometry, at: Point) -> Vec<Value> {
+        let layer = if self.back { "B.CrtYd" } else { "F.CrtYd" };
+        let body = rectangle(at, self.size.0, self.size.1);
+        prints_under(board, [(layer, &body)], self.ignore)
     }
 }
 

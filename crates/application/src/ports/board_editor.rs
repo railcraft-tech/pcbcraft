@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use pcbcraft_domain::geometry::Pour;
+use pcbcraft_domain::geometry::{NewPrint, Pour, Restyle};
 use serde::{Deserialize, Serialize};
 
 /// Boards that are open in a running KiCad.
@@ -77,6 +77,16 @@ pub enum Edit {
         id: String,
         zone: Box<Pour>,
     },
+    /// Print a text, or one straight line, with this id.
+    AddPrint {
+        id: String,
+        print: Box<NewPrint>,
+    },
+    /// Change the text with this id, before anything moves.
+    Restyle {
+        id: String,
+        look: Restyle,
+    },
     /// Delete the item with this id.
     Delete(String),
     Move(Motion),
@@ -88,7 +98,7 @@ impl Edit {
     pub fn id(&self) -> &str {
         match self {
             Self::Add { copper, .. } => &copper.id,
-            Self::AddZone { id, .. } => id,
+            Self::AddZone { id, .. } | Self::AddPrint { id, .. } | Self::Restyle { id, .. } => id,
             Self::Delete(id) => id,
             Self::Move(motion) => &motion.id,
             Self::Restore(original) => &original.id,

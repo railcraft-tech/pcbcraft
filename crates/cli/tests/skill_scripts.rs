@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 const SCRIPTS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -283,6 +283,58 @@ fn cap_loops_measures_pin_to_capacitor_and_back_and_counts_vias() {
     assert_eq!(report["exposedPad"]["vias"], 4);
     let error = board.run("cap-loops", &["chip=U1", "nets=[\"5V\",\"GND\"]"]);
     assert!(error.unwrap_err().contains("U1 has no pin on 5V"));
+}
+
+#[test]
+fn compare_boards_lists_what_differs_between_boards_and_drafts() {
+    let base = Board::new("compare", &Extra::default());
+    let more = Extra {
+        footprint: track("RF", (25.0, 35.0), (28.0, 35.0), 0.4) + &ground_via(50.0, 30.0),
+        nets: String::new(),
+    };
+    std::fs::write(base.dir.join("other.kicad_pcb"), board(&more)).unwrap();
+    // Only one of the two projects says how wide a track is.
+    let rules = std::fs::read_to_string(RULES).unwrap();
+    std::fs::write(base.dir.join("other.kicad_pro"), &rules).unwrap();
+    let sizes = r#""track_width": 0.2, "via_diameter": 0.6, "via_drill": 0.3, "priority""#;
+    let rules = rules.replace("\"priority\"", sizes);
+    std::fs::write(base.dir.join("board.kicad_pro"), rules).unwrap();
+    let boards = "boards=[\"board.kicad_pcb\",\"other.kicad_pcb\"]";
+    // C1 goes away from the chip, so that C2 is the nearest one.
+    let draft = r#"drafts={"away":[{"kind":"move","ref":"C1","at":[52,20]}]}"#;
+    let report = base.json("compare-boards", &[boards, draft]);
+    assert_eq!(
+        report["columns"],
+        json!(["board.kicad_pcb", "other.kicad_pcb", "away"])
+    );
+    let nets = &report["nets"];
+    assert_eq!(nets["differ"], 2, "{report}");
+    assert_eq!(
+        nets["rows"][0],
+        json!({"net": "RF", "vias": [0, 0, 0], "lengthMm": [20.0, 23.0, 20.0]})
+    );
+    assert_eq!(nets["rows"][1]["net"], "GND");
+    assert_eq!(nets["rows"][1]["vias"], json!([18, 19, 18]));
+    let pins = &report["supplyPins"];
+    assert_eq!(
+        pins["rows"],
+        json!([{
+            "pin": "U1.1", "net": "VIN", "mm": [1.0, 1.0, 4.5], "capacitor": ["C1", "C1", "C2"]
+        }])
+    );
+    let totals = &report["totals"];
+    assert_eq!(totals[1]["lengthMm"], 63.0, "{report}");
+    assert_eq!(totals[2]["capacitorMm"], json!({"mean": 4.5, "most": 4.5}));
+    assert_eq!(totals[0]["viaPlaces"]["pads"], 8, "{report}");
+    let problem = totals[1]["viaPlaces"]["problem"].as_str().unwrap();
+    assert!(problem.contains("no track width is given"), "{problem}");
+
+    let only = base.json("compare-boards", &[boards, "nets=GND"]);
+    assert_eq!(only["nets"]["differ"], 1, "{only}");
+    let alone = base
+        .run("compare-boards", &["boards=board.kicad_pcb"])
+        .unwrap_err();
+    assert!(alone.contains("pass two files in boards"), "{alone}");
 }
 
 /// A chip whose footprint brings its own thermal vias and a pad for them on the

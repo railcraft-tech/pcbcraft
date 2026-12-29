@@ -121,7 +121,7 @@ What the router should know beyond the rules of the board, for this run only (al
 
 A distance or a pour in the way of a net is in `missing` as the rule `spacing` or `pour`. Then ask for less, or route that net without the wish.
 
-With parts on both sides, compare `d.via_places(#{ tracks: false }).total` of each placement first: pads with `none` or `one` place for a via cost the most later. Before a placement is final, ask `d.as_board().escape("U1")` for each dense part, because no router gets out of a closed pad. Then a quick `d.autoroute(#{ time: 30 })` on a copy (`let trial = d;`) shows whether the rest can be routed, and compares two placements by how many nets stay open.
+With parts on both sides, compare `d.via_places(#{ tracks: false }).total` of each placement first: pads with `none` or `one` place for a via cost the most later. Before a placement is final, ask `d.as_board().escape("U1")` for each dense part, because no router gets out of a closed pad. Then a quick `d.autoroute(#{ time: 30 })` on a copy (`let trial = d;`) shows whether the rest can be routed, and compares two placements by how many nets stay open. `scripts/compare-boards.rhai` of the pcbcraft skill puts boards and drafts side by side: vias, track length, places for vias, and the way from supply pins to capacitors.
 
 ### Ways of your own
 

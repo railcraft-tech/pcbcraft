@@ -53,6 +53,7 @@ They measure what no test covers. The last three simulate a few parts of the sch
 |---|---|---|
 | Does a track cross a gap in the plane beside it, and how far must the return current go around? | [scripts/plane-gaps.rhai](scripts/plane-gaps.rhai) | Nothing, or `net` |
 | How long is the way from a chip's pins to each capacitor and back? How many vias are there, and in the exposed pad? | [scripts/cap-loops.rhai](scripts/cap-loops.rhai) | `chip` |
+| What differs between two boards, or between the board and a draft: vias and track length of each net, places left for vias, way from each supply pin to its capacitor? | [scripts/compare-boards.rhai](scripts/compare-boards.rhai) | `boards` or `drafts` |
 | Is a 50 Ω line even: ground beside it, via spacing, width? | [scripts/rf-line.rhai](scripts/rf-line.rhai) | `net` |
 | Do the nets of a decoder connector fit its pin table, and is it mirrored? | [scripts/decoder-pins.rhai](scripts/decoder-pins.rhai) | `ref`, `type` |
 | How high does the voltage go when the supply is plugged in, and would an electrolytic capacitor help? | [scripts/hot-plug.rhai](scripts/hot-plug.rhai) | `net`, `volts` |

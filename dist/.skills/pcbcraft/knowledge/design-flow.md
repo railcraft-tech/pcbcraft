@@ -134,7 +134,7 @@ For each finding give the place, what happens because of it, and the smallest ch
 
 - `board_setup` sets the limits of the fabricator, `board_net_classes_add` the widths. Do both before routing.
 - `board_summary` gives the parts, the outline, and the nets for a review. `board_unrouted` lists what is missing.
-- For what the tests do not measure there are scripts: [plane-gaps](../scripts/plane-gaps.rhai), [cap-loops](../scripts/cap-loops.rhai), [rf-line](../scripts/rf-line.rhai), [decoder-pins](../scripts/decoder-pins.rhai). Run them with `script_run`.
+- For what the tests do not measure there are scripts: [plane-gaps](../scripts/plane-gaps.rhai), [cap-loops](../scripts/cap-loops.rhai), [compare-boards](../scripts/compare-boards.rhai), [rf-line](../scripts/rf-line.rhai), [decoder-pins](../scripts/decoder-pins.rhai). Run them with `script_run`.
 - `tests_init_defaults` writes the basic tests. `ERCValidator`, `DRCValidator`, `EMCValidator`, and `JLCPCBDFM` cover the mechanical part of the review list.
 - Not measured: pinouts against the datasheet, heat, currents, and anything about the case. Say so in the review.
 

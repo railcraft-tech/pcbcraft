@@ -503,6 +503,8 @@ fn share<T: Sync, R: Send>(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::super::field::grids;
     use super::super::tests::{assert_sound, push, Table};
     use super::super::Wanted;
@@ -565,5 +567,12 @@ mod tests {
         assert_eq!(crowd.layer.as_deref(), Some("F.Cu"));
         assert_eq!(crowd.nets, BTreeSet::from(["A".into(), "B".into()]));
         assert!(distance(crowd.at, Point::new(0.0, 0.0)) < 1.0, "{crowd:?}");
+        // There is no way for both, so each look at the clock costs some time.
+        let looks = AtomicU32::new(0);
+        let left = || 1.0 - 0.001 * f64::from(looks.fetch_add(1, Ordering::Relaxed));
+        let mut draft = wall(&[0.0]).draft();
+        let answer = draft.autoroute(&[], &push(), &left).unwrap();
+        assert_eq!(answer["open"].as_array().unwrap().len(), 1, "{answer}");
+        assert_eq!(answer["crowded"][0]["nets"], json!(["A", "B"]), "{answer}");
     }
 }

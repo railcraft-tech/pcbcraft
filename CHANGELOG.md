@@ -2,9 +2,9 @@
 
 What changes for whoever uses pcbcraft, newest first. There are no numbered releases yet, so a section is the day on which something came to `main`. Why something is as it is stands in [context/plans](context/plans).
 
-## Unreleased
+## 2026-12-30
 
-Built after [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
+Built after [plan 019](context/plans/019-what-was-left-open.md) and [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
 
 ### Added
 
@@ -28,22 +28,6 @@ Built after [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
 - [`export evidence`](docs/user-guide/evidence.md) runs the tests and writes a page and JSON for the documentation of a product: what failed, what has no result, what was skipped or left out, and what is in order, with values and limits, the SHA-256 of the files, and the versions of the programs. The skill `pcbcraft-evidence` says how to get there and what the record must not claim.
 - `product.documents` in `pcbcraft.yaml` names what only a laboratory or a document can show, for that record.
 - `tests run --format json` has in `held` each value that a simulated test measured inside its limit, and in `line` the whole printed line.
-
-### Changed
-
-- A test that could not find anything out is never saved in a baseline, and a baseline never makes it pass. Before, a run without ngspice turned green when its baseline was made without ngspice too.
-- With `product.ports`, `EMCValidator.io-filtering` asks only the ports for a filter, and a connector inside the product is left alone.
-- `tests init` keeps the comments, blank lines, and order of `pcbcraft.yaml`.
-- Each line of `Simulation` notes what the circuit does not know, and not only the first.
-- `Simulation` warns when the time ends while a signal is still on its way to its limit, or still beyond the level of `longest`. Before, such a line passed.
-- A diode and a coil that carry tens of amperes no longer end a simulation with "Timestep too small". A diode in a simulation has up to 5 mΩ in series for that, inside the voltage that it was given.
-
-## 2026-12-30
-
-Built after [plan 019](context/plans/019-what-was-left-open.md).
-
-### Added
-
 - `d.improve()` connects what `d.autoroute` left open: it clears narrow places, moves small parts beside them, and routes again. What it took apart goes back to its place where it can, and is as wide as before where it cannot.
 - `d.route`, `d.autoroute`, and `d.improve` name in `shorter` the nets that have less track than before, because a second way of a supply may be gone.
 - `d.widen(#{ net, to })`: wider tracks for a net as far as there is room, and what is in the way where there is none.
@@ -80,6 +64,12 @@ Built after [plan 019](context/plans/019-what-was-left-open.md).
 
 ### Changed
 
+- A test that could not find anything out is never saved in a baseline, and a baseline never makes it pass. Before, a run without ngspice turned green when its baseline was made without ngspice too.
+- With `product.ports`, `EMCValidator.io-filtering` asks only the ports for a filter, and a connector inside the product is left alone.
+- `tests init` keeps the comments, blank lines, and order of `pcbcraft.yaml`.
+- Each line of `Simulation` notes what the circuit does not know, and not only the first.
+- `Simulation` warns when the time ends while a signal is still on its way to its limit, or still beyond the level of `longest`. Before, such a line passed.
+- A diode and a coil that carry tens of amperes no longer end a simulation with "Timestep too small". A diode in a simulation has up to 5 mΩ in series for that, inside the voltage that it was given.
 - A net called `P3V3` or `N12V` is a supply for `EMCValidator` and every other check.
 - `PartAvailability` no longer asks for parts that are not fitted or not in the bill of materials.
 - `b.impedance`, `b.current`, and `b.heat` are much faster on boards with large pours.

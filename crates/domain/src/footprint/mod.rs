@@ -17,6 +17,8 @@ pub struct Footprint {
     pub place: Placed,
     pub is_in_bom: bool,
     pub is_in_position_file: bool,
+    /// Marked "do not populate".
+    pub is_unfitted: bool,
     /// Its type says that it is soldered: SMD or through-hole, and not another.
     pub is_soldered: bool,
     /// Some of its pads join two nets on purpose.
@@ -24,6 +26,14 @@ pub struct Footprint {
     pub pads: Vec<Pad>,
     /// What is drawn apart from the pads and the fields of the part.
     pub drawings: Vec<Drawing>,
+}
+
+impl Footprint {
+    /// Whether the machine of an assembly places it. This is what the position
+    /// file of KiCad has without the parts that are not fitted.
+    pub fn is_placed(&self) -> bool {
+        self.is_in_position_file && !self.is_unfitted
+    }
 }
 
 /// Where a footprint is on the board.

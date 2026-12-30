@@ -48,7 +48,9 @@ JLCPCB and PCBWay are built in. `custom` reads a JSON file with the same fields.
 
 `name` is written into the custom rules as `pcbcraft acme …`. Running the command again replaces every rule whose name starts with `pcbcraft `, including a previous fabricator, and leaves the other rules in `.kicad_dru` as they were.
 
-The command writes `.kicad_pro`, `.kicad_dru`, and the solder-mask lines in the board's `(setup …)`. It is the only pcbcraft command that edits those files. After writing, it copies the three files and asks `kicad-cli pcb drc` to load the copy. Ordinary DRC violations are not a failure. If the board does not load, or KiCad ignores the project rules or the custom rules, the three files are restored from the command's own backup and the command exits with code 1. Reload the board in KiCad afterwards. An open KiCad will overwrite the files when it saves.
+The rule for the distance of silkscreen (`toPadMm`) looks at other print and at openings of the solder mask. Print above a filled area that the mask covers is no finding.
+
+The command writes `.kicad_pro`, `.kicad_dru`, and the solder-mask lines in the board's `(setup …)`. A profile that needs no custom rule makes no `.kicad_dru`. Before anything is written, `kicad-cli pcb drc` has to load a copy of the three files. Ordinary DRC violations are not a failure. If the board does not load, or KiCad ignores the project rules or the custom rules, the files stay as they were and the command exits with code 1. Reload the board in KiCad afterwards. An open KiCad will overwrite the files when it saves.
 
 A second run that finds the floors already in place changes nothing.
 

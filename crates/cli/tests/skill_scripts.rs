@@ -267,6 +267,93 @@ fn plane_gaps_finds_the_track_over_the_slot_and_the_way_around_it() {
     assert_eq!(none["findings"], 0, "{none}");
 }
 
+/// The board with four layers and the net WHOLE on In2.Cu too, 0.1 mm above the
+/// ground on the back with its slot and 1.2 mm below the ground on In1.Cu.
+fn between_two_planes(name: &str, other_side: &str) -> Board {
+    let line = track("WHOLE", (10.0, 10.0), (30.0, 10.0), 0.2).replace("F.Cu", "In2.Cu");
+    let extra = Extra {
+        footprint: line + other_side,
+        nets: String::new(),
+    };
+    let result = Board::new(name, &extra);
+    let copper = |name: &str| format!("(layer \"{name}\" (type \"copper\") (thickness 0.035))");
+    let between = |name: &str, thickness: f64| {
+        format!("(layer \"{name}\" (type \"core\") (thickness {thickness}) (epsilon_r 4.4))")
+    };
+    let stackup = [
+        copper("F.Cu"),
+        between("dielectric 1", 0.1),
+        copper("In1.Cu"),
+        between("dielectric 2", 1.2),
+        copper("In2.Cu"),
+        between("dielectric 3", 0.1),
+        copper("B.Cu"),
+    ];
+    let text = board(&extra)
+        .replace(
+            "(31 \"B.Cu\" signal)",
+            "(1 \"In1.Cu\" signal) (2 \"In2.Cu\" signal) (31 \"B.Cu\" signal)",
+        )
+        .replace(
+            "(setup ",
+            &format!("(setup (stackup {}) ", stackup.concat()),
+        );
+    std::fs::write(result.dir.join("board.kicad_pcb"), text).unwrap();
+    result
+}
+
+#[test]
+fn plane_gaps_warns_when_the_plane_on_the_other_side_is_whole_at_the_gap() {
+    // Whole, apart from the hole of a via in the middle of the gap.
+    let whole = [
+        (0.5, 0.5),
+        (20.0, 0.5),
+        (20.0, 9.6),
+        (19.6, 9.6),
+        (19.6, 10.4),
+        (20.4, 10.4),
+        (20.4, 9.6),
+        (20.0, 9.6),
+        (20.0, 0.5),
+        (59.5, 0.5),
+        (59.5, 39.5),
+        (0.5, 39.5),
+    ];
+    let board = between_two_planes("other-side", &ground("In1.Cu", &whole));
+    let report = board.json("plane-gaps", &["net=WHOLE", "reach=3"]);
+    assert_eq!(report["findings"], 1, "{report}");
+    assert_eq!(report["warnings"], 1, "{report}");
+    let gap = &report["worst"][0];
+    assert_eq!(gap["status"], "warning", "{gap}");
+    assert_eq!(gap["plane"], json!(["B.Cu"]), "{gap}");
+    assert_eq!(gap["alsoOver"], "In1.Cu", "{gap}");
+    assert_eq!(
+        gap["finding"],
+        "no way around the gap within 3.0 mm, but In1.Cu (GND) on the other side is whole there"
+    );
+}
+
+#[test]
+fn plane_gaps_fails_when_the_plane_on_the_other_side_has_a_gap_there_too() {
+    // Its slot is beside the middle of the other one, over an end of the gap.
+    let slotted = [
+        (0.5, 0.5),
+        (20.2, 0.5),
+        (20.2, 14.0),
+        (20.8, 14.0),
+        (20.8, 0.5),
+        (59.5, 0.5),
+        (59.5, 39.5),
+        (0.5, 39.5),
+    ];
+    let board = between_two_planes("both-sides", &ground("In1.Cu", &slotted));
+    let report = board.json("plane-gaps", &["net=WHOLE", "reach=3"]);
+    assert_eq!(report["warnings"], 0, "{report}");
+    let gap = &report["worst"][0];
+    assert_eq!(gap["status"], "failed", "{gap}");
+    assert_eq!(gap["finding"], "no way around the gap within 3.0 mm");
+}
+
 #[test]
 fn cap_loops_measures_pin_to_capacitor_and_back_and_counts_vias() {
     let board = Board::new("loops", &Extra::default());

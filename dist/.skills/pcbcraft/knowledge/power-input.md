@@ -110,7 +110,7 @@ Needed when the supply cable is longer than about 3 m, when a mains adapter is s
 ## Check it with pcbcraft
 
 - `geometry_get_distance_between`: clamp to connector, filter to connector.
-- `esd-path`: distance of a clamp and its ground vias. `io-filtering`: whether a connector has a filter or clamp at all.
+- `esd-path`: distance of a clamp and its way to ground in mm. It does not judge the order of parts on a supply. `io-filtering`: whether a connector has a filter or clamp at all.
 - `VoltageRating` with the *highest* voltage of the rail, not the nominal one.
 - `Divider` for enable and undervoltage thresholds, `TimeConstant` for soft start.
 - [hot-plug](../scripts/hot-plug.rhai): the peak when the supply is plugged in, with and without a damping capacitor. [inrush](../scripts/inrush.rhai): the current, I²t for the fuse, and the energy in the MOSFET of a soft start. [filter-damping](../scripts/filter-damping.rhai): whether the filter stays well below the input impedance of the converter. They simulate and need ngspice. Give them the capacitance under voltage: with less of it the peak is higher.

@@ -124,11 +124,16 @@ fn spec() -> Spec {
         v_cut: false,
         same_net_spacing_mm: None,
         same_net_via_spacing_mm: None,
+        checks: BTreeMap::new(),
     }
 }
 
 fn line(board: &BoardGeometry, spec: &Spec, name: &str) -> Line {
-    report(board, spec)
+    line_with(board, &[], spec, name)
+}
+
+fn line_with(board: &BoardGeometry, parts: &[Footprint], spec: &Spec, name: &str) -> Line {
+    report(board, parts, spec)
         .unwrap()
         .into_iter()
         .find(|line| line.name == name)
@@ -142,7 +147,7 @@ fn smd_pads_closer_than_0_15_mm_fail() {
     let mut board = board(&["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"], vec![left, right]);
     board.inner_copper_mm = Some(0.015);
     board.footprints = vec![FootprintName::named("U4", "XDFN")];
-    let lines = report(&board, &spec()).unwrap();
+    let lines = report(&board, &[], &spec()).unwrap();
     let spacing = lines
         .iter()
         .find(|line| line.name == "smd-pad-spacing")
@@ -479,7 +484,7 @@ fn a_via_hole_near_another_net_fails_in_one_pass() {
         &["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"],
         vec![via_copper, via_hole, near, inner],
     );
-    let lines = report(&board, &spec()).unwrap();
+    let lines = report(&board, &[], &spec()).unwrap();
     let find = |name: &str| lines.iter().find(|line| line.name == name).unwrap();
     let outer = find("via-hole-to-copper");
     assert_eq!(outer.status, TestStatus::Failed, "{outer:?}");
@@ -491,7 +496,6 @@ fn a_via_hole_near_another_net_fails_in_one_pass() {
         .printed()
         .iter()
         .any(|detail| detail.contains("In1.Cu")));
-    assert_eq!(find("annular-ring").status, TestStatus::Warning);
     assert_eq!(find("via-diameter").status, TestStatus::Passed);
 }
 
@@ -640,7 +644,7 @@ fn a_nan_distance_does_not_panic_the_report() {
             band,
             label: "nan".into(),
             at: None,
-            reference: None,
+            parts: Vec::new(),
             body: None,
         },
         Site {
@@ -649,7 +653,7 @@ fn a_nan_distance_does_not_panic_the_report() {
             band,
             label: "half".into(),
             at: None,
-            reference: None,
+            parts: Vec::new(),
             body: None,
         },
     ];
@@ -846,4 +850,227 @@ fn vias_of_one_net_have_a_line_and_a_limit_of_their_own() {
     let status = |name: &str| line(&board, &own, name).status;
     assert_eq!(status("same-net-via-spacing"), TestStatus::Failed);
     assert_eq!(status("same-net-spacing"), TestStatus::Warning);
+}
+
+#[test]
+fn the_names_of_the_checks_are_those_of_the_report() {
+    let lines = report(&two_layer(Vec::new()), &[], &spec()).unwrap();
+    let names: Vec<&str> = lines.iter().map(|line| line.name.as_str()).collect();
+    assert_eq!(names, CHECKS);
+}
+
+#[test]
+fn the_ring_of_a_via_is_no_ring_of_a_pad() {
+    // A via of 0.30 mm with a hole of 0.20 mm: right for JLCPCB, although its
+    // ring of 0.05 mm is too thin for a pad.
+    let via = |diameter: f64| {
+        let [ring, hole] = tht(
+            "",
+            Point::new(0.0, 0.0),
+            diameter / 2.0,
+            Point::new(0.0, 0.0),
+            0.2,
+        );
+        let bare = |shape: Shape| Shape {
+            reference: None,
+            pad: None,
+            pad_form: None,
+            ..shape
+        };
+        vec![
+            Shape {
+                source: Source::Via,
+                ..bare(ring)
+            },
+            bare(hole),
+        ]
+    };
+    let status = |shapes: Vec<Shape>, name| line(&two_layer(shapes), &spec(), name).status;
+    assert_eq!(status(via(0.30), "annular-ring"), TestStatus::Passed);
+    assert_eq!(status(via(0.30), "via-diameter"), TestStatus::Warning);
+    assert_eq!(status(via(0.25), "via-diameter"), TestStatus::Failed);
+    let pad = tht("J1", Point::new(0.0, 0.0), 0.15, Point::new(0.0, 0.0), 0.2);
+    assert_eq!(status(pad.to_vec(), "annular-ring"), TestStatus::Failed);
+}
+
+fn allowing(check: &str, parts: &[&str]) -> Spec {
+    let allow = parts.iter().map(|part| part.to_string()).collect();
+    Spec {
+        checks: BTreeMap::from([(check.to_string(), CheckSettings { allow })]),
+        ..spec()
+    }
+}
+
+#[test]
+fn an_allowed_part_is_left_out_of_one_check_and_only_for_itself() {
+    let at = Point::new;
+    let own = [
+        pad("U4", "1", "+3V3", at(0.0, 0.0)),
+        pad("U4", "5", "GND", at(0.63, 0.0)),
+    ];
+    let allowed = allowing("smd-pad-spacing", &["U4"]);
+    let quiet = line(&two_layer(own.to_vec()), &allowed, "smd-pad-spacing");
+    assert_eq!(quiet.status, TestStatus::Passed, "{quiet:?}");
+    assert_eq!(quiet.notes, ["1 allowed for U4"]);
+    let other = allowing("mask-bridge", &["U4"]);
+    let loud = line(&two_layer(own.to_vec()), &other, "smd-pad-spacing");
+    assert_eq!(loud.status, TestStatus::Failed, "{loud:?}");
+    // Another part too close to U4 is not what was allowed.
+    let mut shapes = own.to_vec();
+    shapes.push(pad("R1", "1", "SIG", at(0.0, 0.53)));
+    let near = line(&two_layer(shapes.clone()), &allowed, "smd-pad-spacing");
+    assert_eq!(near.status, TestStatus::Failed, "{near:?}");
+    assert_eq!(near.details.len(), 1, "{near:?}");
+    let found = &near.details[0];
+    let parts = [found.reference.as_deref(), found.other_ref.as_deref()];
+    assert_eq!(parts, [Some("U4"), Some("R1")]);
+    let both = allowing("smd-pad-spacing", &["U4", "R1"]);
+    let both = line(&two_layer(shapes), &both, "smd-pad-spacing");
+    assert_eq!(both.status, TestStatus::Passed, "{both:?}");
+}
+
+#[test]
+fn an_allowed_part_that_is_not_on_the_board_is_a_mistake() {
+    let mut board = two_layer(Vec::new());
+    board.footprints = vec![FootprintName::named("U4", "XDFN")];
+    let good = allowing("npth-to-copper", &["U4"]);
+    assert_eq!(not_on_the_board(&board, &good), Vec::<String>::new());
+    let wrong = not_on_the_board(&board, &allowing("npth-to-copper", &["U44"]));
+    assert_eq!(wrong.len(), 1, "{wrong:?}");
+    assert!(
+        wrong[0].starts_with("checks.npth-to-copper.allow: "),
+        "{wrong:?}"
+    );
+    assert!(wrong[0].contains("U44"), "{wrong:?}");
+}
+
+#[test]
+fn the_schema_knows_the_checks_that_can_allow_a_part() {
+    let schema = JLCPCBDFM.schema();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let with = |checks: Value| json!({ "project": "board.kicad_pro", "checks": checks });
+    let good = with(json!({ "smd-pad-spacing": { "allow": ["U4"] } }));
+    assert!(validator.is_valid(&good));
+    let typo = with(json!({ "smd-pad-spaces": { "allow": ["U4"] } }));
+    assert!(!validator.is_valid(&typo));
+}
+
+fn part(reference: &str, on_back: bool) -> Footprint {
+    let mut part = Footprint {
+        reference: reference.into(),
+        is_in_position_file: true,
+        ..Footprint::default()
+    };
+    part.place.on_back = on_back;
+    part
+}
+
+#[test]
+fn a_part_that_no_machine_places_only_warns_at_the_edge() {
+    let mut shapes = notched_board();
+    shapes.push(body("Q7", "F.Fab", Point::new(10.0, 28.5)));
+    let board = two_layer(shapes);
+    let edge = |parts: &[Footprint]| line_with(&board, parts, &spec(), "body-to-edge");
+    let placed = part("Q7", false);
+    assert_eq!(
+        edge(std::slice::from_ref(&placed)).status,
+        TestStatus::Failed
+    );
+    let left_out = Footprint {
+        is_in_position_file: false,
+        ..placed.clone()
+    };
+    let found = edge(std::slice::from_ref(&left_out));
+    assert_eq!(found.status, TestStatus::Warning, "{found:?}");
+    assert!(
+        found.texts()[0].contains("(not in the position file)"),
+        "{found:?}"
+    );
+    let unfitted = Footprint {
+        is_unfitted: true,
+        ..placed.clone()
+    };
+    assert_eq!(edge(&[unfitted]).status, TestStatus::Warning);
+    // Another part with the same reference is placed.
+    assert_eq!(edge(&[left_out, placed]).status, TestStatus::Failed);
+}
+
+#[test]
+fn a_small_board_with_parts_on_both_sides_is_too_small_for_its_assembly() {
+    let sized = |width: f64, height: f64, layers: &[&str]| {
+        let outline = edge(Point::new(50.0, 50.0), width, height);
+        board(layers, vec![outline])
+    };
+    let size = |board: &BoardGeometry, parts: &[Footprint]| {
+        line_with(board, parts, &spec(), "assembly-size")
+    };
+    let two = ["F.Cu", "B.Cu"];
+    let both = [part("U1", false), part("C1", true)];
+    let small = size(&sized(30.0, 16.0, &two), &both);
+    assert_eq!(small.status, TestStatus::Warning, "{small:?}");
+    assert!(
+        small.texts()[0].starts_with("30.00 x 16.00 mm with parts on both sides (1 front, 1 back)"),
+        "{small:?}"
+    );
+    assert_eq!(small.details[0].limit, Some(70.0));
+    let long = size(&sized(100.0, 60.0, &two), &both);
+    assert_eq!(long.status, TestStatus::Warning, "{long:?}");
+    let large = size(&sized(70.0, 70.0, &two), &both);
+    assert_eq!(large.status, TestStatus::Passed, "{large:?}");
+    // Economic assembly takes a small board with parts on one side.
+    let one_side = size(&sized(30.0, 16.0, &two), &both[..1]);
+    assert_eq!(one_side.status, TestStatus::Passed, "{one_side:?}");
+    let by_hand = Footprint {
+        is_in_position_file: false,
+        ..both[1].clone()
+    };
+    let machine = size(&sized(30.0, 16.0, &two), &[both[0].clone(), by_hand]);
+    assert_eq!(machine.status, TestStatus::Passed, "{machine:?}");
+    let layers = [
+        "F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "In5.Cu", "In6.Cu", "B.Cu",
+    ];
+    let eight = size(&sized(30.0, 16.0, &layers), &both[..1]);
+    assert_eq!(eight.status, TestStatus::Warning, "{eight:?}");
+    let bare = size(&sized(30.0, 16.0, &layers), &[]);
+    assert_eq!(bare.status, TestStatus::Passed, "{bare:?}");
+}
+
+fn silk(occupied: Outline) -> Shape {
+    Shape {
+        reference: Some("TP1".into()),
+        width: Some(0.1),
+        clearance_class: ClearanceClass::None,
+        ..shape(Source::Graphic, "F.SilkS", None, occupied)
+    }
+}
+
+#[test]
+fn a_thin_line_in_several_pieces_is_one_finding() {
+    let at = Point::new;
+    let corner = [
+        silk(stadium(at(0.0, 0.0), at(5.0, 0.0), 0.1)),
+        silk(stadium(at(5.0, 0.0), at(5.0, 5.0), 0.1)),
+        silk(stadium(at(9.0, 0.0), at(9.0, 5.0), 0.1)),
+    ];
+    let thin = line(&two_layer(corner.to_vec()), &spec(), "silk-width");
+    assert_eq!(thin.details.len(), 2, "{thin:?}");
+    // Both lines of the corner are near this pad, and one of them is nearer.
+    let mut shapes = corner.to_vec();
+    shapes.push(pad("R1", "1", "SIG", at(4.62, 0.35)));
+    let near = line(&two_layer(shapes), &spec(), "silk-to-pad");
+    assert_eq!(near.details.len(), 1, "{near:?}");
+    assert_eq!(near.details[0].value, Some(0.08), "{near:?}");
+}
+
+#[test]
+fn a_text_says_that_its_box_was_measured() {
+    let mut text = silk(rectangle(Point::new(0.0, 0.4), 3.0, 1.0));
+    text.text_height_mm = Some(1.0);
+    let pad = pad("R1", "1", "SIG", Point::new(0.0, 0.0));
+    let near = line(&two_layer(vec![text, pad]), &spec(), "silk-to-pad");
+    assert_eq!(near.status, TestStatus::Warning, "{near:?}");
+    assert!(
+        near.texts()[0].starts_with("TP1 silk text (the box around it) 0.000 mm from R1.1"),
+        "{near:?}"
+    );
 }

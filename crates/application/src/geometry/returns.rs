@@ -19,7 +19,7 @@ use super::planes::covered;
 use super::stitch::{StitchOptions, StitchTo};
 
 /// A copper layer at least this full of ground or power pour is a plane.
-const PLANE_FILL: f64 = 0.25;
+pub(crate) const PLANE_FILL: f64 = 0.25;
 /// Copper this near to a via touches it.
 const TOUCH_MM: f64 = 0.01;
 /// How near a via of ground has to be when nobody says it.

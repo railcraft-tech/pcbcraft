@@ -642,6 +642,7 @@ mod tests {
         use pcbcraft_application::validate::find_validator;
         let subtests = text_of("emc/SKILL.md");
         let dfm_checks = concat!(
+            include_str!("../../../application/src/validate/jlcpcb_dfm/assembly.rs"),
             include_str!("../../../application/src/validate/jlcpcb_dfm/bodies.rs"),
             include_str!("../../../application/src/validate/jlcpcb_dfm/copper.rs"),
             include_str!("../../../application/src/validate/jlcpcb_dfm/holes.rs"),

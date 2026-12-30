@@ -23,14 +23,15 @@ pub(super) struct Edited<'a> {
 }
 
 /// Runs DRC on a scratch copy of the edited files, before the real ones are
-/// touched. Three things must show up in the report: the raised project track
-/// width, an unconditional custom rule, and a custom rule gated on the same
-/// NPTH condition the profile emits, hit by an added NPTH pad.
+/// touched. The raised project track width and an unconditional custom rule
+/// must show up in the report. When the rules have the NPTH condition, a rule
+/// with it must too, hit by an added NPTH pad.
 pub(super) fn probe(edited: &Edited<'_>, kicad_bin: &Path) -> Result<()> {
-    probe_with(edited, kicad_bin, NPTH_PAD)
+    let condition = edited.dru.contains(NPTH_PAD).then_some(NPTH_PAD);
+    probe_with(edited, kicad_bin, condition)
 }
 
-fn probe_with(edited: &Edited<'_>, kicad_bin: &Path, condition: &str) -> Result<()> {
+fn probe_with(edited: &Edited<'_>, kicad_bin: &Path, condition: Option<&str>) -> Result<()> {
     let dir = crate::scratch::ScratchDir::new("board-setup-probe");
     let stem = edited.stem;
     let pro = dir.join(format!("{stem}.kicad_pro"));
@@ -56,18 +57,7 @@ fn probe_with(edited: &Edited<'_>, kicad_bin: &Path, condition: &str) -> Result<
     )?;
     fs::write(&pro, pro_text)?;
 
-    let mut dru_text = edited.dru.to_string();
-    if !dru_text.ends_with('\n') {
-        dru_text.push('\n');
-    }
-    // KiCad stops after 199 violations of one kind, so the two rules must not
-    // be of one kind: the unconditional one uses that up on a real board.
-    // KiCad 11 no longer takes the bare word `false`.
-    dru_text.push_str(&format!(
-        "(rule \"{CANARY}\"\n  (constraint hole_size (min 900mm))\n)\n\
-         (rule \"{CONDITION_CANARY}\"\n  (constraint assertion \"1 == 0\")\n  (condition \"{condition}\")\n)\n"
-    ));
-    fs::write(&dru, dru_text)?;
+    fs::write(&dru, with_canaries(edited.dru, condition))?;
 
     let mut board_text = edited.board.to_string();
     if !board_text.contains("(segment") && !board_text.contains("(arc") {
@@ -101,10 +91,33 @@ fn probe_with(edited: &Edited<'_>, kicad_bin: &Path, condition: &str) -> Result<
     if !text.contains(CANARY) || !track_seen {
         bail!("kicad-cli did not apply the project rules or the custom rules\n{stderr}");
     }
-    if !text.contains(CONDITION_CANARY) {
+    if let Some(condition) = condition.filter(|_| !text.contains(CONDITION_CANARY)) {
         bail!("kicad-cli loaded the custom rules but the condition {condition:?} matched no NPTH pad, so the profile's NPTH rules would never fire\n{stderr}");
     }
     Ok(())
+}
+
+/// The rules with the ones that must fire on the scratch copy.
+fn with_canaries(rules: &str, condition: Option<&str>) -> String {
+    let mut out = match rules {
+        "" => "(version 1)".to_string(),
+        rules => rules.to_string(),
+    };
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "(rule \"{CANARY}\"\n  (constraint hole_size (min 900mm))\n)\n"
+    ));
+    // KiCad stops after 199 violations of one kind, so the two rules must not
+    // be of one kind: the unconditional one uses that up on a real board.
+    // KiCad 11 no longer takes the bare word `false`.
+    if let Some(condition) = condition {
+        out.push_str(&format!(
+            "(rule \"{CONDITION_CANARY}\"\n  (constraint assertion \"1 == 0\")\n  (condition \"{condition}\")\n)\n"
+        ));
+    }
+    out
 }
 
 const PROBE_SEGMENT: &str =
@@ -158,7 +171,7 @@ impl Backup {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixtures::{sample_pro, two_layer};
+    use super::super::fixtures::{sample_pro, tracks_only, two_layer};
     use super::super::profile::edit_rules;
     use super::*;
 
@@ -257,10 +270,92 @@ mod tests {
         let result = probe_with(
             &edited(&texts),
             &kicad,
-            "A.Type == 'Pad' && A.Pad_Type == 'NPTH'",
+            Some("A.Type == 'Pad' && A.Pad_Type == 'NPTH'"),
         );
         let _ = fs::remove_dir_all(&dir);
         let err = result.unwrap_err();
         assert!(err.to_string().contains("matched no NPTH pad"), "{err:#}");
+    }
+
+    #[test]
+    #[ignore = "runs the installed kicad-cli, about 15 s of CPU each"]
+    fn installed_kicad_loads_a_project_that_gets_no_rules_file() {
+        let Some(kicad) = installed_kicad() else {
+            return;
+        };
+        let (dir, pro, board, dru) = project("no-rules");
+        let mut texts = read_all(&pro, &board, &dru);
+        texts[2] = edit_rules("", &tracks_only()).0;
+        let result = probe(&edited(&texts), &kicad);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(texts[2], "");
+        result.unwrap();
+    }
+
+    /// One text lies above a filled area, one above a pad, and two on each other.
+    const PRINTED_BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (general (thickness 1.6))
+  (paper "A4")
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (36 "B.SilkS" user)
+    (37 "F.SilkS" user)
+    (38 "B.Mask" user)
+    (39 "F.Mask" user)
+    (44 "Edge.Cuts" user))
+  (setup (pad_to_mask_clearance 0))
+  (net 0 "")
+  (net 1 "GND")
+  (gr_rect (start 0 0) (end 60 30) (stroke (width 0.05) (type default)) (fill none) (layer "Edge.Cuts"))
+  (gr_text "POUR" (at 10 10) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (gr_text "PAD" (at 30 10) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (gr_text "UPPER" (at 45 10) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (gr_text "LOWER" (at 45 10.4) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (footprint "own:R" (layer "F.Cu") (at 30 10)
+    (pad "1" smd rect (at 0 0) (size 2 2) (layers "F.Cu" "F.Mask") (net 1 "GND")))
+  (zone (net 1) (net_name "GND") (layer "F.Cu") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25)
+    (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))
+    (polygon (pts (xy 2 2) (xy 25 2) (xy 25 28) (xy 2 28)))
+    (filled_polygon (layer "F.Cu") (pts (xy 2 2) (xy 25 2) (xy 25 28) (xy 2 28))))
+)
+"#;
+
+    #[test]
+    #[ignore = "runs the installed kicad-cli, about 15 s of CPU each"]
+    fn installed_kicad_names_print_on_a_pad_and_on_print_but_not_on_a_pour() {
+        let Some(kicad) = installed_kicad() else {
+            return;
+        };
+        let (dir, _, board, _) = project("print");
+        fs::write(&board, PRINTED_BOARD).unwrap();
+        let report = dir.join("drc.json");
+        let output = std::process::Command::new(&kicad)
+            .args([
+                "pcb",
+                "drc",
+                "--format",
+                "json",
+                "--severity-all",
+                "--output",
+            ])
+            .args([&report, &board])
+            .output()
+            .unwrap();
+        let text = fs::read_to_string(&report).unwrap_or_default();
+        let _ = fs::remove_dir_all(&dir);
+        let found: serde_json::Value = serde_json::from_str(&text)
+            .unwrap_or_else(|err| panic!("{err}: {}", String::from_utf8_lossy(&output.stderr)));
+        let printed: Vec<String> = found["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|violation| violation["type"].as_str().unwrap().starts_with("silk_"))
+            .map(ToString::to_string)
+            .collect();
+        let names = |word: &str| printed.iter().any(|violation| violation.contains(word));
+        assert!(names("'PAD'"), "{printed:#?}");
+        assert!(names("'UPPER'") && names("'LOWER'"), "{printed:#?}");
+        assert!(!names("'POUR'"), "{printed:#?}");
     }
 }

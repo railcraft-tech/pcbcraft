@@ -65,7 +65,9 @@ pub(crate) use planes::{board_area, covered};
 pub use pours::Refilled;
 pub use prints::{texts, TextFilter, TextLook, TextOptions};
 pub use returns::BesideOptions;
-pub(crate) use returns::{ground_net, ground_points, is_signal, lonely, Lonely, Planes, NEAR_MM};
+pub(crate) use returns::{
+    ground_net, ground_points, is_signal, lonely, Lonely, Planes, NEAR_MM, PLANE_FILL,
+};
 pub use route::{Avoid, Costs, Cuts, Pitch, RouteEnd, RouteOptions};
 pub use shapes::{
     centre_json, find_pad, net_pads, outline_map, select_shapes, shape_map, window_json,

@@ -1,6 +1,6 @@
 //! Component bodies: distance to the board edge and to each other.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use pcbcraft_domain::geometry::{
     filled_separation, outline_window, window_gap, BoardGeometry, FootprintName, Outline, Shape,
@@ -8,14 +8,16 @@ use pcbcraft_domain::geometry::{
 };
 
 use super::edge::{BoardEdge, Gap};
-use super::{line_from_sites, Band, Site, Spec, CONTACT};
-use crate::validate::validator::Line;
+use super::{Band, Check, Site, Spec, CONTACT};
 
 const BODY_EDGE_MM: f64 = 2.5;
 
-pub(super) fn body_edge_line(board: &BoardGeometry, spec: &Spec) -> Line {
+/// A part closer to an edge than the machine that places the parts can hold the
+/// board. One that no machine places is only named: somebody still has to solder
+/// it there.
+pub(super) fn body_edge_line(board: &BoardGeometry, by_hand: &HashSet<&str>, spec: &Spec) -> Check {
     let Some(edge) = BoardEdge::of(board) else {
-        return Line::passed("body-to-edge", Vec::new());
+        return Check::new("body-to-edge", Vec::new());
     };
     let bodies = bodies(board);
     let mut sites = Vec::new();
@@ -25,7 +27,9 @@ pub(super) fn body_edge_line(board: &BoardGeometry, spec: &Spec) -> Line {
     for name in &spec.allow_overhang {
         if !references.contains(&name.as_str()) {
             let message = pcbcraft_domain::names::unknown("footprint", name, &references);
-            sites.extend(Band::warn("", 0.0).site(-1.0, || format!("allowOverhang: {message}")));
+            sites.extend(
+                Band::warn("", 0.0).site(-1.0, &[], || format!("allowOverhang: {message}")),
+            );
         }
     }
     for body in bodies {
@@ -34,28 +38,33 @@ pub(super) fn body_edge_line(board: &BoardGeometry, spec: &Spec) -> Line {
         }
         for (side, gap) in edge.gaps(&body.outlines, BODY_EDGE_MM) {
             let is_named = spec.rails.iter().any(|rail| rail == side);
-            let railed = is_named && edge.is_on_rail(side, gap.at, BODY_EDGE_MM);
-            let band = if railed {
-                Band::warn("", BODY_EDGE_MM)
+            let excuse = if by_hand.contains(body.reference.as_str()) {
+                Some("not in the position file")
+            } else if is_named && edge.is_on_rail(side, gap.at, BODY_EDGE_MM) {
+                Some("rail on that edge")
             } else {
-                Band::fail("", BODY_EDGE_MM)
+                None
             };
-            let site = band.site(gap.mm, || body.edge_text(side, gap, railed));
+            let band = match excuse {
+                Some(_) => Band::warn("", BODY_EDGE_MM),
+                None => Band::fail("", BODY_EDGE_MM),
+            };
+            let site = band.site(gap.mm, &[], || body.edge_text(side, gap, excuse));
             sites.extend(site.map(|site| Site {
                 at: Some(gap.at),
-                reference: Some(body.reference.clone()),
+                parts: vec![body.reference.clone()],
                 body: Some(body.bounds),
                 ..site
             }));
         }
     }
-    line_from_sites("body-to-edge", sites)
+    Check::new("body-to-edge", sites)
 }
 
 impl Body {
     /// Where the edge is, and which rectangle was measured: a drawing that does
     /// not belong to the body is found by it.
-    fn edge_text(&self, side: &str, gap: Gap, railed: bool) -> String {
+    fn edge_text(&self, side: &str, gap: Gap, excuse: Option<&str>) -> String {
         let place = if gap.mm < 0.0 {
             format!("reaches {:.3} mm past the {side} edge", -gap.mm)
         } else {
@@ -65,7 +74,7 @@ impl Body {
         format!(
             "{} {place}{} at {:.2},{:.2}, body {:.2}-{:.2} x {:.2}-{:.2} on {}",
             self.reference,
-            if railed { " (rail on that edge)" } else { "" },
+            excuse.map_or(String::new(), |excuse| format!(" ({excuse})")),
             gap.at.x,
             gap.at.y,
             bounds.x_min,
@@ -77,7 +86,7 @@ impl Body {
     }
 }
 
-pub(super) fn body_spacing_line(board: &BoardGeometry) -> Line {
+pub(super) fn body_spacing_line(board: &BoardGeometry) -> Check {
     let bodies = bodies(board);
     let mut sites = Vec::new();
     for (index, body) in bodies.iter().enumerate() {
@@ -86,6 +95,10 @@ pub(super) fn body_spacing_line(board: &BoardGeometry) -> Line {
             if body.back != other.back || window_gap(body.bounds, other.bounds) > 2.0 {
                 continue;
             }
+            let both = |site: Site| Site {
+                parts: vec![body.reference.clone(), other.reference.clone()],
+                ..site
+            };
             let mut best = f64::INFINITY;
             for left in &body.outlines {
                 for right in &other.outlines {
@@ -93,23 +106,25 @@ pub(super) fn body_spacing_line(board: &BoardGeometry) -> Line {
                 }
             }
             if best < CONTACT {
-                sites.extend(Band::fail("", CONTACT).site(0.0, || {
+                let site = Band::fail("", CONTACT).site(0.0, &[], || {
                     format!("{} overlaps {}", body.reference, other.reference)
-                }));
+                });
+                sites.extend(site.map(both));
                 continue;
             }
             let Some(limit) = package_gap(body.package, other.package) else {
                 continue;
             };
-            sites.extend(Band::warn("", limit).site(best, || {
+            let site = Band::warn("", limit).site(best, &[], || {
                 format!(
                     "{} to {} {:.3} mm, recommended {:.2} mm",
                     body.reference, other.reference, best, limit
                 )
-            }));
+            });
+            sites.extend(site.map(both));
         }
     }
-    line_from_sites("body-spacing", sites)
+    Check::new("body-spacing", sites)
 }
 
 struct Body {

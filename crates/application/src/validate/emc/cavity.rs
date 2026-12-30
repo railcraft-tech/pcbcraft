@@ -6,11 +6,10 @@ use serde_json::{json, Value};
 
 use super::model::Model;
 use super::{finish, object_schema, pass};
+use crate::geometry::PLANE_FILL;
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
-/// A layer at least this full of ground or power pour is a plane.
-const PLANE_FILL: f64 = 0.25;
 /// FR-4, when neither the settings nor the stackup say.
 const EPSILON_R: f64 = 4.4;
 

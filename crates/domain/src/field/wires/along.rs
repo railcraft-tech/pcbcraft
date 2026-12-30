@@ -37,10 +37,10 @@ pub struct Part {
 
 /// A step on the way: the wire, whether against its direction, and how far from
 /// the start it begins.
-struct Step {
-    wire: usize,
-    is_back: bool,
-    start: f64,
+pub(super) struct Step {
+    pub(super) wire: usize,
+    pub(super) is_back: bool,
+    pub(super) start: f64,
 }
 
 /// A track that ends here.
@@ -70,7 +70,7 @@ impl Wires<'_> {
     }
 
     /// The shortest way from the middle of a pad to one of another terminal.
-    fn way(&self, from: &Terminal, to: &Terminal) -> Option<(Vec<Step>, f64)> {
+    pub(super) fn way(&self, from: &Terminal, to: &Terminal) -> Option<(Vec<Step>, f64)> {
         let mut near: Vec<Vec<(usize, usize, f64)>> = vec![Vec::new(); self.nodes];
         for (index, wire) in self.wires.iter().enumerate() {
             let mm = length(&wire.way);

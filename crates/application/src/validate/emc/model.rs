@@ -9,9 +9,10 @@ use pcbcraft_domain::geometry::{
     boundary_segments, distance, outline_area, outline_window, BoardFacts, BoardGeometry,
     ClearanceRules, Curve, FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
 };
+use pcbcraft_domain::parts::{parse_quantity, Dimension};
 
 use super::nets::{is_ground, is_power};
-use crate::geometry::{board_area, covered};
+use crate::geometry::{board_area, covered, PLANE_FILL};
 use crate::validate::spatial::{PointGrid, Segments};
 
 pub(super) struct Model<'a> {
@@ -233,6 +234,48 @@ impl<'a> Model<'a> {
         )
     }
 
+    /// How deep the nearest ground plane lies below an outer layer, through the
+    /// insulation. Without a ground plane the next layer counts.
+    pub fn ground_depth(&self, outer: &str) -> f64 {
+        let mut grounds = self.ground_planes(PLANE_FILL);
+        let mut gaps = self.gaps();
+        if outer == "B.Cu" {
+            grounds.reverse();
+            gaps.reverse();
+        }
+        let nearest = grounds.iter().skip(1).position(|is_ground| *is_ground);
+        gaps.iter().take(nearest.unwrap_or(0) + 1).sum()
+    }
+
+    /// The insulation between each copper layer and the next, front to back.
+    fn gaps(&self) -> Vec<f64> {
+        let known = &self.facts.dielectrics;
+        let count = self.board.copper_layers.len().saturating_sub(1);
+        if known.len() == count {
+            return known.iter().map(|own| own.thickness_mm).collect();
+        }
+        let outer = self.dielectric_mm("F.Cu", None);
+        let mut gaps = vec![outer; count];
+        if let [_, inner @ .., _] = gaps.as_mut_slice() {
+            // What is left of a board of 1.6 mm.
+            let each = (1.6 - 2.0 * outer) / inner.len().max(1) as f64;
+            inner.fill(each);
+        }
+        gaps
+    }
+
+    /// The capacitance by the Value in the schematic, which may name more behind
+    /// it: `1uF 50V`.
+    pub fn farads(&self, capacitor: &Part) -> Option<f64> {
+        let value = self.design.values.get(&capacitor.reference)?;
+        let first = value.split_whitespace().next()?;
+        let mut read = [value, first].into_iter().filter_map(|text| {
+            let quantity = parse_quantity(text).ok()?;
+            (quantity.dimension == Dimension::Farad).then_some(quantity.si)
+        });
+        read.next()
+    }
+
     /// Whether a ground or power pour covers at least `fill` of the board, for
     /// each copper layer. All false without a board outline.
     pub fn planes(&self, fill: f64) -> Vec<bool> {
@@ -342,7 +385,7 @@ fn union_window(so_far: Option<Window>, next: Window) -> Window {
     }
 }
 
-fn shape_center(shape: &Shape) -> Point {
+pub(super) fn shape_center(shape: &Shape) -> Point {
     match &shape.occupied {
         Outline::Circle { center, .. } => *center,
         outline => outline_window(outline).center(),
@@ -713,6 +756,25 @@ mod tests {
         let ground = model.ground_points(2.0);
         assert_eq!(ground.nearest(Point::new(5.0, 5.0)), Some(0.0));
         assert!(ground.nearest(Point::new(50.0, 40.0)).unwrap() > 50.0);
+    }
+
+    #[test]
+    fn the_ground_plane_can_lie_below_other_layers() {
+        let mut board = bare();
+        board.copper_layers = four_layers();
+        let design = Design::default();
+        let known = stackup(&[0.1, 1.2, 0.3]);
+        // Ground is only on the back.
+        let model = Model::new(&board, &known, &design);
+        assert!((model.ground_depth("F.Cu") - 1.6).abs() < 1e-9);
+        let unknown = BoardFacts::default();
+        let model = Model::new(&board, &unknown, &design);
+        assert!((model.ground_depth("F.Cu") - 1.6).abs() < 1e-9);
+        let inner = zone("GND", "In2.Cu", Point::new(50.0, 40.0), 100.0, 80.0);
+        board.shapes.push(inner);
+        let model = Model::new(&board, &known, &design);
+        assert!((model.ground_depth("F.Cu") - 1.3).abs() < 1e-9);
+        assert!((model.ground_depth("B.Cu") - 0.3).abs() < 1e-9);
     }
 
     #[test]

@@ -130,7 +130,7 @@ Each file is one check. Change `spec`. Paths inside it are relative to the JSON 
 }
 ```
 
-`pcbcraft.yaml` in the current directory names lines that stay in the report and do not fail the run. The id is the type, a dot, and the line, for example `VoltageRating.C21`.
+`pcbcraft.yaml` in the current directory names lines that stay in the report and do not fail the run. The id is the type, a dot, and the line, for example `VoltageRating.C21`. A run without `--name` and `--group` names each entry that fits no line.
 
 ```yaml
 tests:

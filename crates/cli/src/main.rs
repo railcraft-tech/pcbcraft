@@ -419,7 +419,10 @@ fn run() -> Result<()> {
         Command::Parts { kind } => match kind {
             PartsKind::Alternatives(args) => emit(commands::parts::alternatives(&cwd, &args)),
             PartsKind::Search(mut args) => {
-                commands::parts::read_piped_attributes(&mut args, piped_stdin()?)?;
+                commands::parts::read_piped_attributes(&mut args, piped_stdin)?;
+                if args.stdin_json.is_none() && has_unread_input() {
+                    eprintln!("the standard input was not read: pass - to take the product attributes from it");
+                }
                 emit(commands::parts::search(&cwd, &args))
             }
             PartsKind::DownloadModel(args) => emit(commands::parts::download(&cwd, &args, color)),
@@ -513,6 +516,20 @@ fn piped_stdin() -> Result<Option<String>> {
     let mut text = String::new();
     io::stdin().read_to_string(&mut text)?;
     Ok(Some(text))
+}
+
+/// Whether something waits on the standard input. It never waits for it.
+#[cfg(unix)]
+fn has_unread_input() -> bool {
+    let mut bytes: libc::c_int = 0;
+    // SAFETY: the call writes one integer to `bytes`, which outlives it.
+    let answer = unsafe { libc::ioctl(libc::STDIN_FILENO, libc::FIONREAD, &mut bytes) };
+    answer == 0 && bytes > 0 && !io::stdin().is_terminal()
+}
+
+#[cfg(not(unix))]
+fn has_unread_input() -> bool {
+    false
 }
 
 fn emit(outcome: Outcome) -> Result<()> {
@@ -663,7 +680,7 @@ mod tests {
     #[test]
     fn omitted_render_fields_match_the_flag_defaults() {
         let args: crate::commands::args::TwoDArgs = serde_json::from_str("{}").unwrap();
-        assert_eq!(args.side, "front");
+        assert_eq!(args.side, None);
         assert_eq!(args.width, 1024);
         assert!(args.symbol.is_none());
     }

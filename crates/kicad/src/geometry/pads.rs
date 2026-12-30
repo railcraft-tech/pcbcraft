@@ -8,6 +8,7 @@ use pcbcraft_domain::geometry::{
     PadLink, Point, Relief, Shape, Source,
 };
 
+use super::graphics::{border, is_hollow};
 use super::outline::{dist, rotate_outline, translate_outline, Place};
 use super::zones::pad_link;
 use super::{listed_copper, make_shape, net_of};
@@ -214,13 +215,22 @@ fn custom_primitives(expr: &SExpr) -> Result<Vec<Outline>> {
     let Some(primitives) = child(expr, "primitives") else {
         return Ok(Vec::new());
     };
+    // The drill takes the middle of its own ring, so that is no opening.
+    let is_around_the_drill = |center: Point| {
+        Drill::read(expr)
+            .is_some_and(|drill| dist(center, shape_offset(expr)) < drill.narrow() / 2.0)
+    };
     let mut outlines = Vec::new();
     for item in children(primitives).iter().skip(1) {
         // The line around a shape is copper too.
         let rim = stroke_width(item).unwrap_or(0.0) / 2.0;
         match head(item) {
             Some("gr_poly") => {
-                outlines.extend(pts_outline(item).map(|shape| offset_outline(&shape, rim)));
+                let shape = pts_outline(item);
+                outlines.extend(shape.iter().flat_map(|shape| match is_hollow(item) {
+                    true => border(shape, 2.0 * rim),
+                    false => vec![offset_outline(shape, rim)],
+                }));
             }
             Some("gr_line") => {
                 if let (Some(start), Some(end)) = (xy_child(item, "start"), xy_child(item, "end")) {
@@ -233,10 +243,16 @@ fn custom_primitives(expr: &SExpr) -> Result<Vec<Outline>> {
             Some("gr_circle") => {
                 if let (Some(center), Some(end)) = (xy_child(item, "center"), xy_child(item, "end"))
                 {
-                    outlines.push(Outline::Circle {
-                        center,
-                        radius: dist(center, end) + rim,
-                    });
+                    let radius = dist(center, end);
+                    match is_hollow(item) && !is_around_the_drill(center) {
+                        true => {
+                            outlines.extend(border(&Outline::Circle { center, radius }, 2.0 * rim))
+                        }
+                        false => outlines.push(Outline::Circle {
+                            center,
+                            radius: radius + rim,
+                        }),
+                    }
                 }
             }
             Some(other) => bail!("unknown custom pad primitive '{other}'"),

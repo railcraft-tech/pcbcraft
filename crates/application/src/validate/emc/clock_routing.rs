@@ -1,15 +1,15 @@
 //! Clock nets: total length, distance from connectors they do not serve, and
-//! share of the route on outer layers.
+//! what lies on an outer layer without a whole plane below it.
 
 use std::collections::BTreeMap;
 
-use pcbcraft_domain::geometry::{segment_distance, Point};
+use pcbcraft_domain::geometry::{distance, segment_distance, Point};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::classify::is_connector;
-use super::model::{Model, Part, Track};
-use super::nets::{is_outer, net_has_token};
+use super::model::{Model, Part, Track, Zone};
+use super::nets::{is_ground, is_outer, is_power, net_has_token};
 use super::{finish, lambda_mm, number_schema, object_schema, string_list_schema, tokens};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
@@ -18,6 +18,14 @@ use crate::validate::validator::Line;
 /// shorter side of the board, and at most [`CONNECTOR_MM`].
 const CONNECTOR_SHARE: f64 = 0.2;
 const CONNECTOR_MM: f64 = 10.0;
+
+/// Steps along a track, to see what lies below it.
+const STEP_MM: f64 = 0.1;
+/// Around its own vias and pads a clock has no plane below it, because they go
+/// through a hole in the plane. So wide is that hole beside the copper.
+const HOLE_IN_PLANE_MM: f64 = 0.3;
+/// Less than this without a plane is the corner of a hole in it, and no gap.
+const NO_GAP_MM: f64 = 0.3;
 
 /// Speed of light in mm/ns.
 const C_MM_PER_NS: f64 = 299.792_458;
@@ -77,11 +85,31 @@ pub(super) fn clock_tokens() -> Vec<String> {
 #[derive(Default)]
 struct Clock<'a> {
     length: f64,
-    outer: f64,
+    /// What lies on each outer layer.
+    outer: BTreeMap<&'a str, Outside<'a>>,
     /// The longest track, one on an outer layer before any other.
     longest: Option<&'a Track>,
     /// Per connector, the closest pass and its place.
     passes: BTreeMap<&'a str, (f64, Point)>,
+}
+
+/// The part of a clock that is on one outer layer.
+#[derive(Default)]
+struct Outside<'a> {
+    length: f64,
+    /// What a plane should lie below: all but the ends at vias and pads.
+    open: f64,
+    /// How much of that is above the pour of each net on the next layer.
+    above: BTreeMap<&'a str, f64>,
+}
+
+impl Outside<'_> {
+    /// How much has no plane below it. The plane is the net that lies below most
+    /// of it: from one net to another the return current finds no way.
+    fn bare(&self) -> f64 {
+        let whole = self.above.values().copied().fold(0.0, f64::max);
+        self.open - whole
+    }
 }
 
 pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
@@ -122,16 +150,70 @@ fn clocks<'a>(
         .iter()
         .filter(|part| is_connector(part))
         .collect();
+    let planes: Vec<(&str, Vec<&Zone>)> = ["F.Cu", "B.Cu"]
+        .map(|layer| (layer, pours_below(model, layer)))
+        .into();
     let mut found: BTreeMap<&str, Clock> = BTreeMap::new();
     for track in &model.tracks {
-        if net_has_token(&track.net, &settings.nets) {
-            found
-                .entry(&track.net)
-                .or_default()
-                .add(track, &connectors, reach);
+        if !net_has_token(&track.net, &settings.nets) {
+            continue;
+        }
+        let clock = found.entry(&track.net).or_default();
+        clock.add(track, &connectors, reach);
+        if let Some((layer, pours)) = planes.iter().find(|(layer, _)| *layer == track.layer) {
+            let outside = clock.outer.entry(*layer).or_default();
+            outside.add(track, pours, model);
         }
     }
     found
+}
+
+/// The ground and supply pours on the layer next to an outer one.
+fn pours_below<'a>(model: &'a Model<'_>, outer: &str) -> Vec<&'a Zone<'a>> {
+    let layers = &model.board.copper_layers;
+    let next = match outer {
+        "F.Cu" => layers.get(1),
+        _ => layers.iter().rev().nth(1),
+    };
+    let zones = model.zones.iter();
+    let own = zones.filter(|zone| Some(&zone.layer) == next);
+    own.filter(|zone| is_ground(&zone.net) || is_power(&zone.net))
+        .collect()
+}
+
+impl<'a> Outside<'a> {
+    fn add(&mut self, track: &Track, pours: &[&'a Zone<'a>], model: &Model<'_>) {
+        self.length += track.length;
+        let own_holes: Vec<(Point, f64)> = model
+            .barrels()
+            .filter(|barrel| barrel.net == track.net)
+            .map(|barrel| (barrel.at, barrel.radius + HOLE_IN_PLANE_MM))
+            .collect();
+        let steps = (track.length / STEP_MM).ceil().max(1.0) as usize;
+        let each = track.length / steps as f64;
+        for step in 0..steps {
+            let share = (step as f64 + 0.5) / steps as f64;
+            let at = Point::new(
+                track.a.x + (track.b.x - track.a.x) * share,
+                track.a.y + (track.b.y - track.a.y) * share,
+            );
+            if own_holes
+                .iter()
+                .any(|(hole, reach)| distance(*hole, at) < *reach)
+            {
+                continue;
+            }
+            self.open += each;
+            let is_below = |zone: &&&Zone| {
+                zone.window.contains_x(at.x)
+                    && zone.window.contains_y(at.y)
+                    && zone.segments().contains(at)
+            };
+            if let Some(zone) = pours.iter().find(is_below) {
+                *self.above.entry(&zone.net).or_default() += each;
+            }
+        }
+    }
 }
 
 /// What a clock is measured against.
@@ -145,9 +227,6 @@ struct Limits {
 impl<'a> Clock<'a> {
     fn add(&mut self, track: &'a Track, connectors: &[&'a Part], reach: f64) {
         self.length += track.length;
-        if is_outer(&track.layer) {
-            self.outer += track.length;
-        }
         let rank = |track: &Track| (is_outer(&track.layer), track.length);
         if self
             .longest
@@ -196,10 +275,16 @@ impl<'a> Clock<'a> {
             );
             found.push(along(text, self.length, limits.length, "mm"));
         }
-        let share = self.outer / self.length.max(1e-6);
-        if let Some(limit) = limits.outer.filter(|limit| share + 1e-9 > *limit) {
-            let text = format!("has {:.0}% of its length on an outer layer", share * 100.0);
-            found.push(along(text, share * 100.0, limit * 100.0, "%"));
+        let outer: f64 = self.outer.values().map(|own| own.length).sum();
+        let bare: f64 = self.outer.values().map(Outside::bare).sum();
+        let share = outer / self.length.max(1e-6);
+        let is_outside = limits.outer.is_some_and(|limit| share + 1e-9 > limit);
+        if is_outside && bare > NO_GAP_MM {
+            let text = format!(
+                "has {:.0}% of its length on an outer layer, {bare:.1} mm of it without a whole plane below",
+                share * 100.0
+            );
+            found.push(along(text, bare, NO_GAP_MM, "mm"));
         }
         let text: Vec<&str> = found.iter().map(|finding| finding.text.as_str()).collect();
         let text = format!("{net} {}", text.join("; "));
@@ -367,13 +452,53 @@ mod tests {
         let found = line(&lines, "clock-routing");
         assert_eq!(
             found.texts(),
-            ["SPI_CLK passes 3.0 mm from J2, under 10.0 mm, near 50.00,21.50 (and near J1); is 120.0 mm of clock routing, past 100.0 mm; has 100% of its length on an outer layer"]
+            ["SPI_CLK passes 3.0 mm from J2, under 10.0 mm, near 50.00,21.50 (and near J1); is 120.0 mm of clock routing, past 100.0 mm; has 100% of its length on an outer layer, 120.0 mm of it without a whole plane below"]
         );
         let worst = &found.details[0];
         assert_eq!(worst.net.as_deref(), Some("SPI_CLK"));
         assert_eq!(worst.reference.as_deref(), Some("J2"));
         assert_eq!(worst.at, Some([50.0, 21.5]));
         assert_eq!((worst.value, worst.limit), (Some(3.0), Some(10.0)));
+    }
+
+    /// A clock on the front of four layers, 60 mm long, with a hole at its end.
+    fn above(planes: Vec<Shape>) -> Vec<String> {
+        let mut board = clock(60.0);
+        board.copper_layers = four_layers();
+        board.shapes.extend(through_via(
+            "SPI_CLK",
+            Point::new(62.0, 20.0),
+            &four_layers(),
+        ));
+        board.shapes.extend(planes);
+        let lines = run(&board, &spec_only());
+        let texts = line(&lines, "clock-routing").texts();
+        texts.into_iter().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn a_clock_on_the_outside_is_good_above_a_whole_plane() {
+        let whole = zone("GND", "In1.Cu", Point::new(50.0, 40.0), 100.0, 80.0);
+        assert!(above(vec![whole]).is_empty());
+        // The hole that its own via makes in the plane is no gap.
+        let up_to_the_via = zone("GND", "In1.Cu", Point::new(30.6, 40.0), 61.8, 80.0);
+        assert!(above(vec![up_to_the_via]).is_empty());
+    }
+
+    #[test]
+    fn a_clock_on_the_outside_above_a_slot_or_two_planes_is_a_warning() {
+        let half =
+            |net: &str, x: f64, width: f64| zone(net, "In1.Cu", Point::new(x, 40.0), width, 80.0);
+        let slot = above(vec![half("GND", 15.0, 30.0), half("GND", 66.0, 68.0)]);
+        assert_eq!(
+            slot,
+            ["SPI_CLK has 100% of its length on an outer layer, 2.0 mm of it without a whole plane below"]
+        );
+        let two = above(vec![half("GND", 25.0, 50.0), half("+3V3", 75.0, 50.0)]);
+        assert!(two[0].contains("11.4 mm of it"), "{two:?}");
+        // A plane of another layer is no plane below.
+        let deep = zone("GND", "In2.Cu", Point::new(50.0, 40.0), 100.0, 80.0);
+        assert!(above(vec![deep])[0].contains("mm of it without"));
     }
 
     #[test]

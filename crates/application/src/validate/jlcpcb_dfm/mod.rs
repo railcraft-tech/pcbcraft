@@ -5,6 +5,7 @@
 //! as a capability minimum, has no warning band. Silk and package-spacing
 //! numbers are warnings: the board is still fabricated.
 
+mod assembly;
 mod bodies;
 mod copper;
 mod edge;
@@ -13,16 +14,19 @@ mod marking;
 #[cfg(test)]
 mod tests;
 
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::fab::{self, Limits};
+use pcbcraft_domain::footprint::Footprint;
 use pcbcraft_domain::geometry::{BoardGeometry, Point, Shape, Window};
+use pcbcraft_domain::names::unknown;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::scheduler::TestContext;
-use super::validator::{spec_schema, worse, Job, Line, ValidatorInterface};
+use super::validator::{checks_schema, spec_schema, worse, Job, Line, ValidatorInterface};
 use crate::ports::{Finding, TestStatus};
 
 use copper::{clearance_line, Copper, EdgeBands, Hit};
@@ -36,6 +40,42 @@ const SAME_NET_WARN_MM: f64 = 0.25;
 const SAME_NET_VIAS: &str = "gap between vias or plated pads of one net";
 /// Site lines kept per subtest; the rest are counted.
 const DETAIL_CAP: usize = 25;
+
+/// Every subtest, in the order of the report.
+const CHECKS: [&str; 32] = [
+    "different-net-spacing",
+    "same-net-spacing",
+    "same-net-via-spacing",
+    "smd-pad-to-track",
+    "smd-pad-spacing",
+    "mask-bridge",
+    "mask-to-trace",
+    "annular-ring",
+    "via-diameter",
+    "plated-hole",
+    "via-hole-to-copper",
+    "pth-to-copper",
+    "npth-to-copper",
+    "inner-via-hole-to-copper",
+    "inner-pth-to-copper",
+    "copper-to-edge",
+    "npth-diameter",
+    "npth-annular",
+    "plated-slot",
+    "npth-slot",
+    "slot-length",
+    "castellated-hole",
+    "via-hole-spacing",
+    "pth-hole-spacing",
+    "silk-width",
+    "silk-height",
+    "silk-to-pad",
+    "smd-pad-size",
+    "hole-in-smd-pad",
+    "body-to-edge",
+    "body-spacing",
+    "assembly-size",
+];
 
 pub struct JLCPCBDFM;
 
@@ -58,6 +98,15 @@ struct Spec {
     same_net_spacing_mm: Option<f64>,
     #[serde(default, rename = "sameNetViaSpacingMm")]
     same_net_via_spacing_mm: Option<f64>,
+    #[serde(default)]
+    checks: BTreeMap<String, CheckSettings>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct CheckSettings {
+    /// Parts that the check says nothing about.
+    #[serde(default)]
+    allow: BTreeSet<String>,
 }
 
 fn green() -> String {
@@ -106,8 +155,8 @@ impl Band {
         }
     }
 
-    /// A finding when `value` is under this band, else `None`.
-    fn site(&self, value: f64, label: impl FnOnce() -> String) -> Option<Site> {
+    /// A finding about these shapes when `value` is under this band, else `None`.
+    fn site(&self, value: f64, about: &[&Shape], label: impl FnOnce() -> String) -> Option<Site> {
         let status = self.status(value);
         (status != TestStatus::Passed).then(|| Site {
             distance: value,
@@ -115,7 +164,7 @@ impl Band {
             band: *self,
             label: label(),
             at: None,
-            reference: None,
+            parts: parts_of(about),
             body: None,
         })
     }
@@ -140,7 +189,9 @@ struct Site {
     band: Band,
     label: String,
     at: Option<Point>,
-    reference: Option<String>,
+    /// The parts that it is about: one or two, and none for a track, a via, or a
+    /// pour alone.
+    parts: Vec<String>,
     /// The rectangle of the part that was measured.
     body: Option<Window>,
 }
@@ -152,7 +203,8 @@ impl Site {
             _ => self.band.warn_below,
         };
         let mut found = Finding::new(self.status, self.label);
-        found.reference = self.reference;
+        let mut parts = self.parts.into_iter();
+        (found.reference, found.other_ref) = (parts.next(), parts.next());
         if let Some(at) = self.at {
             found = found.at(at);
         }
@@ -167,9 +219,47 @@ impl Site {
     }
 }
 
-pub fn evaluate(board: &BoardGeometry, spec: &Value) -> Result<Vec<Line>> {
-    let spec: Spec = serde_json::from_value(spec.clone()).context("spec JLCPCBDFM")?;
-    report(board, &spec)
+/// The parts that shapes belong to, each once.
+fn parts_of(shapes: &[&Shape]) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for reference in shapes.iter().filter_map(|shape| shape.reference.as_ref()) {
+        if !parts.contains(reference) {
+            parts.push(reference.clone());
+        }
+    }
+    parts
+}
+
+/// What one subtest found.
+struct Check {
+    name: &'static str,
+    sites: Vec<Site>,
+}
+
+impl Check {
+    fn new(name: &'static str, sites: Vec<Site>) -> Self {
+        Self { name, sites }
+    }
+
+    /// The line of the report, without the findings that are only about allowed
+    /// parts. One between an allowed part and another stays: nobody allowed that.
+    fn line(self, allowed: &BTreeSet<String>) -> Line {
+        let is_allowed = |site: &Site| {
+            !site.parts.is_empty() && site.parts.iter().all(|part| allowed.contains(part))
+        };
+        let (left_out, sites): (Vec<_>, Vec<_>) = self.sites.into_iter().partition(is_allowed);
+        let mut line = line_from_sites(self.name, sites);
+        if !left_out.is_empty() {
+            let parts: BTreeSet<&str> = left_out
+                .iter()
+                .flat_map(|site| site.parts.iter().map(String::as_str))
+                .collect();
+            let parts: Vec<&str> = parts.into_iter().collect();
+            let note = format!("{} allowed for {}", left_out.len(), parts.join(", "));
+            line.notes.push(note);
+        }
+        line
+    }
 }
 
 impl ValidatorInterface for JLCPCBDFM {
@@ -215,18 +305,43 @@ impl ValidatorInterface for JLCPCBDFM {
                     "type": "number",
                     "minimum": 0,
                     "description": "same-net-via-spacing fails below this gap between the copper of two vias or plated pads of one net. Default: nothing fails, and a gap below the track spacing minimum warns."
-                }
+                },
+                "checks": checks_schema(&CHECKS, |_| json!({
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "allow": {
+                            "type": "array",
+                            "items": { "type": "string", "minLength": 1 },
+                            "description": "Parts that this check says nothing about, such as [\"U4\"]. A finding between two parts is left out only when both are listed."
+                        }
+                    }
+                }))
             }),
             &["project"],
         )
     }
 
+    /// A part in `allow` that is not on the board: the one it meant would fail,
+    /// or the finding that it was for is long repaired.
+    fn unknown_names(&self, spec: &Value, ctx: &TestContext<'_>) -> Vec<String> {
+        let Ok(spec) = serde_json::from_value::<Spec>(spec.clone()) else {
+            return Vec::new();
+        };
+        let Ok(board) = ctx.boards.load(Path::new(&spec.project)) else {
+            return Vec::new();
+        };
+        not_on_the_board(&board, &spec)
+    }
+
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
         let parsed: Spec = serde_json::from_value(spec.clone()).context("spec JLCPCBDFM")?;
-        let board = ctx.boards.load(Path::new(&parsed.project))?;
+        let project = Path::new(&parsed.project);
+        let board = ctx.boards.load(project)?;
+        let parts = ctx.boards.footprints(project)?;
         Ok(super::validator::ready_jobs(
             file_name,
-            report(&board, &parsed)?,
+            report(&board, &parts, &parsed)?,
         ))
     }
 }
@@ -248,7 +363,41 @@ fn floors(board: &BoardGeometry, spec: &Spec) -> Result<Limits> {
     )
 }
 
-fn report(board: &BoardGeometry, spec: &Spec) -> Result<Vec<Line>> {
+fn not_on_the_board(board: &BoardGeometry, spec: &Spec) -> Vec<String> {
+    let footprints = board.footprints.iter();
+    let references: Vec<&str> = footprints.map(|part| part.reference.as_str()).collect();
+    let mut problems = Vec::new();
+    for (check, settings) in &spec.checks {
+        let allowed = settings.allow.iter();
+        let missing = allowed.filter(|part| !references.contains(&part.as_str()));
+        problems.extend(missing.map(|part| {
+            let message = unknown("footprint", part, &references);
+            format!("checks.{check}.allow: {message}")
+        }));
+    }
+    problems
+}
+
+/// The references that no machine places. One that two parts share, and one of
+/// them is placed, is not among them.
+fn placed_by_hand(parts: &[Footprint]) -> HashSet<&str> {
+    let (placed, others): (Vec<_>, Vec<_>) = parts.iter().partition(|part| part.is_placed());
+    let placed: HashSet<&str> = placed.iter().map(|part| part.reference.as_str()).collect();
+    let others = others.into_iter().map(|part| part.reference.as_str());
+    others.filter(|own| !placed.contains(own)).collect()
+}
+
+fn report(board: &BoardGeometry, parts: &[Footprint], spec: &Spec) -> Result<Vec<Line>> {
+    let nothing = BTreeSet::new();
+    let checks = checks(board, parts, spec)?.into_iter();
+    let lines = checks.map(|check| {
+        let settings = spec.checks.get(check.name);
+        check.line(settings.map_or(&nothing, |own| &own.allow))
+    });
+    Ok(lines.collect())
+}
+
+fn checks(board: &BoardGeometry, parts: &[Footprint], spec: &Spec) -> Result<Vec<Check>> {
     let floors = floors(board, spec)?;
     let pad_track_min = floors.smd_pad_to_track_mm.unwrap_or(floors.track_space_mm);
     let mask_bridge = floors.mask_bridge_mm.unwrap_or(0.10);
@@ -432,8 +581,10 @@ fn report(board: &BoardGeometry, spec: &Spec) -> Result<Vec<Line>> {
     ));
     lines.push(marking::pad_size_line(board));
     lines.push(marking::hole_in_pad_line(board, &holes));
-    lines.push(bodies::body_edge_line(board, spec));
+    let by_hand = placed_by_hand(parts);
+    lines.push(bodies::body_edge_line(board, &by_hand, spec));
     lines.push(bodies::body_spacing_line(board));
+    lines.push(assembly::assembly_size_check(board, parts));
     Ok(lines)
 }
 

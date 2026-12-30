@@ -54,6 +54,10 @@ pub fn add_param(attributes: &mut ProductAttributes, text: &str) -> Result<(), A
 }
 
 impl ProductAttributes {
+    pub fn is_empty(&self) -> bool {
+        self.package.is_empty() && self.manufacturer.is_empty() && self.attributes.is_empty()
+    }
+
     pub fn add(&mut self, key: &str, values: Vec<String>) -> Result<(), AttrError> {
         let key = key.trim();
         if key.is_empty() {

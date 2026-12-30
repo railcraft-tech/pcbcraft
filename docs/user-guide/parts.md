@@ -28,11 +28,13 @@ An LCSC `package` matches with a prefix or a detail added: `0805` finds `R0805`,
 
 `pcbcraft parts search --supplier jlcpcb --query resistor` searches the JLCPCB assembly catalog. Part numbers in the JSON array are LCSC codes.
 
-Product attributes are a JSON object. Pass the file as the last argument, pipe it on stdin, or repeat `-p key=value`. A list of values for one key is OR. Different keys are AND. `-p` adds to the object.
+`--query C45783` asks for that one part. The answer is this part, also when it is out of stock or an extended one, and never one with a similar number. A number that the catalog does not have is an error.
+
+Product attributes are a JSON object. Pass the file as the last argument, pass `-` there to read the standard input, or repeat `-p key=value`. A list of values for one key is OR. Different keys are AND. `-p` adds to the object.
 
 ```text
-pcbcraft parts search --supplier jlcpcb --query resistor < params.json
 pcbcraft parts search --supplier jlcpcb --query resistor params.json
+pcbcraft parts search --supplier jlcpcb --query resistor - < params.json
 pcbcraft parts search --supplier jlcpcb --query resistor -p package=0805 -p Resistance=10kΩ -p Tolerance=±1%
 ```
 
@@ -44,6 +46,8 @@ pcbcraft parts search --supplier jlcpcb --query resistor -p package=0805 -p Resi
   "Tolerance": ["±1%", "±5%"]
 }
 ```
+
+Without `-` the standard input is not read, because a program that calls pcbcraft may keep it open for ever. When something waits there, the search says that it was not read.
 
 `package` and `manufacturer` filter those catalog fields. Every other key is a product attribute. The name and the value are the catalog's own spelling, the same strings `components show` prints. `10kΩ` is not `10k` or `10000`.
 

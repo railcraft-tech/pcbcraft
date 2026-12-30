@@ -16,6 +16,11 @@ use super::{format_mm, Change};
 const PTH_PAD: &str = "A.Type == 'Pad' && A.Pad_Type == 'Through-hole'";
 pub(super) const NPTH_PAD: &str = "A.Type == 'Pad' && A.Pad_Type == 'NPTH, mechanical'";
 
+const SILK: &str = "A.Layer == 'F.SilkS' || A.Layer == 'B.SilkS'";
+// A condition for A only would also hold print above copper that the solder
+// mask covers, such as a filled area, and print goes there on every board.
+const SILK_BESIDE_SILK_OR_MASK_OPENING: &str = "(A.Layer == 'F.SilkS' && (B.Layer == 'F.SilkS' || B.existsOnLayer('F.Mask'))) || (A.Layer == 'B.SilkS' && (B.Layer == 'B.SilkS' || B.existsOnLayer('B.Mask')))";
+
 pub(super) fn edit_project(text: &str, limits: &Limits) -> Result<(String, Vec<Change>)> {
     let mut text = text.to_string();
     let mut changes = Vec::new();
@@ -323,7 +328,13 @@ pub(super) fn edit_board(text: &str, limits: &Limits) -> Result<(String, Vec<Cha
     Ok((text, changes))
 }
 
+/// The rules file with the rules of the profile. It stays empty when it was
+/// and the profile has none.
 pub(super) fn edit_rules(text: &str, limits: &Limits) -> (String, bool) {
+    let block = design_rules(limits);
+    if text.is_empty() && block.is_empty() {
+        return (String::new(), false);
+    }
     let pieces = split_forms(text);
     let mut kept = String::new();
     let mut dropped_gap = false;
@@ -357,7 +368,6 @@ pub(super) fn edit_rules(text: &str, limits: &Limits) -> (String, bool) {
     if !kept.ends_with('\n') {
         kept.push('\n');
     }
-    let block = design_rules(limits);
     kept.push_str(&block);
     let changed = kept != text;
     (kept, changed)
@@ -458,14 +468,13 @@ pub(super) fn design_rules(limits: &Limits) -> String {
             ));
         }
     }
-    let silk = "A.Layer == 'F.SilkS' || A.Layer == 'B.SilkS'";
     if let Some(height) = limits.silk_height_mm {
         out.push_str(&rule(
             name,
             "silk height",
             Some("warning"),
             &format!("text_height (min {}mm)", format_mm(height)),
-            Some(silk),
+            Some(SILK),
         ));
     }
     if let Some(stroke) = limits.silk_stroke_mm {
@@ -476,7 +485,7 @@ pub(super) fn design_rules(limits: &Limits) -> String {
             "silk thickness",
             Some("warning"),
             &format!("text_thickness (min {}mm)", format_mm(stroke)),
-            Some(silk),
+            Some(SILK),
         ));
     }
     if let Some(gap) = limits.silk_to_pad_mm {
@@ -485,7 +494,7 @@ pub(super) fn design_rules(limits: &Limits) -> String {
             "silk clearance",
             Some("warning"),
             &format!("silk_clearance (min {}mm)", format_mm(gap)),
-            Some(silk),
+            Some(SILK_BESIDE_SILK_OR_MASK_OPENING),
         ));
     }
     out
@@ -676,6 +685,16 @@ mod tests {
             rules.contains(&format!("(condition \"{NPTH_PAD}\")")),
             "{rules}"
         );
+    }
+
+    #[test]
+    fn silk_keeps_away_from_silk_and_from_openings_of_the_mask_only() {
+        let rules = design_rules(&two_layer());
+        let rule = rules.split("silk clearance").nth(1).unwrap();
+        assert!(rule.contains("B.existsOnLayer('F.Mask')"), "{rule}");
+        assert!(rule.contains("B.existsOnLayer('B.Mask')"), "{rule}");
+        assert!(rule.contains("B.Layer == 'F.SilkS'"), "{rule}");
+        assert!(rule.contains("B.Layer == 'B.SilkS'"), "{rule}");
     }
 
     #[test]

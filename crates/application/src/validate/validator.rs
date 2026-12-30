@@ -1,7 +1,7 @@
 //! One implementation per test type.
 
 use anyhow::Result;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::ports::{Finding, TestStatus};
 
@@ -174,6 +174,19 @@ pub fn spec_schema(properties: Value, required: &[&str]) -> Value {
         "additionalProperties": false,
         "required": required,
         "properties": properties
+    })
+}
+
+/// The schema of `checks` in a spec: settings for single checks, by their name.
+pub(super) fn checks_schema(names: &[&str], settings: impl Fn(&str) -> Value) -> Value {
+    let checks = names.iter();
+    let checks: Map<String, Value> = checks
+        .map(|name| (name.to_string(), settings(name)))
+        .collect();
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": checks
     })
 }
 

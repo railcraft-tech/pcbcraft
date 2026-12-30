@@ -337,7 +337,7 @@ fn format_mm(value: f64) -> String {
 
 #[cfg(test)]
 pub(crate) mod fixtures {
-    use pcbcraft_domain::fab::{jlcpcb, limits, Limits};
+    use pcbcraft_domain::fab::{from_json, jlcpcb, limits, Limits};
 
     pub(crate) fn sample_pro() -> String {
         r#"{
@@ -399,11 +399,21 @@ pub(crate) mod fixtures {
     pub(crate) fn two_layer() -> Limits {
         limits(&jlcpcb(), 2, 0.035, "green").unwrap()
     }
+
+    /// The least that a profile of the user may hold.
+    pub(crate) fn tracks_only() -> Limits {
+        let profile = from_json(
+            r#"{ "name": "acme", "tracks": [
+                { "minLayers": 1, "maxLayers": 2, "minOz": 1, "widthMm": 0.1, "spaceMm": 0.1 }
+            ] }"#,
+        );
+        limits(&profile.unwrap(), 2, 0.035, "green").unwrap()
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fixtures::{sample_board, sample_pro, two_layer};
+    use super::fixtures::{sample_board, sample_pro, tracks_only, two_layer};
     use super::*;
 
     #[test]
@@ -533,8 +543,36 @@ exit 0
             format!("{err:#}").contains("matched no NPTH pad"),
             "{err:#}"
         );
+        assert!(!format!("{err:#}").contains("violations"), "{err:#}");
         assert_eq!(fs::read_to_string(&pro).unwrap(), sample_pro());
         assert!(!dir.join("radio.kicad_dru").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_profile_without_a_rule_for_holes_asks_for_none_and_leaves_no_empty_rules_file() {
+        let dir = crate::scratch::ScratchDir::new("setup-tracks-only");
+        let pro = dir.join("radio.kicad_pro");
+        let board = dir.join("radio.kicad_pcb");
+        fs::write(&pro, sample_pro()).unwrap();
+        fs::write(&board, sample_board()).unwrap();
+        let script = dir.join("kicad-cli");
+        crate::scratch::write_program(
+            &script,
+            r#"#!/bin/sh
+out=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--output" ]; then out=$arg; fi
+  prev=$arg
+done
+printf '%s\n' '{"violations":[{"description":"pcbcraft-load-check 20,0000 mm"}]}' > "$out"
+exit 0
+"#,
+        );
+        let done = apply(&pro, &board, &tracks_only(), &script).unwrap();
+        assert!(done.contains("raised"), "{done}");
+        assert!(!done.contains("wrote"), "{done}");
+        assert!(!dir.join("radio.kicad_dru").exists());
     }
 }

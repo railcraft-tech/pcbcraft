@@ -167,10 +167,10 @@ Write level, frequency, polarisation, and cable position for every step, and und
 ## Check it with pcbcraft
 
 - `EMCValidator` with all subtests before each order. Set `riseTimeNs` and the stackup.
-- `io-filtering` accepts 25 mm: aim at 10. `esd-path` accepts 15 mm: aim at 5.
+- `io-filtering` accepts 25 mm: aim at 10. `esd-path` accepts 15 mm: aim at 5. It also measures the way of the clamp to ground and whether something branches off before the clamp.
 - `ground-plane`, `via-stitching`, `board-edge`, `return-path`, `crosstalk`, `clock-routing` belong to this file.
 - [plane-gaps](../scripts/plane-gaps.rhai) for tracks over a gap in their plane.
-- Not checked: cables, case, values of filters, order of the parts along the line. A clean result is not a passed test.
+- Not checked: cables, case, values of filters, order of filter parts along the line. A clean result is not a passed test.
 
 ## Usual mistakes
 

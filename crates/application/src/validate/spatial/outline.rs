@@ -260,24 +260,6 @@ impl PointGrid {
         }
         best.is_finite().then_some(best)
     }
-
-    /// How many points lie within `radius` (inclusive, with a small tolerance).
-    pub(crate) fn count_within(&self, point: Point, radius: f64) -> usize {
-        let span = (radius / self.cell).ceil() as i64;
-        let (cx, cy) = self.key(point);
-        let mut count = 0;
-        for dx in -span..=span {
-            for dy in -span..=span {
-                if let Some(points) = self.cells.get(&(cx + dx, cy + dy)) {
-                    count += points
-                        .iter()
-                        .filter(|other| distance(**other, point) <= radius + 1e-6)
-                        .count();
-                }
-            }
-        }
-        count
-    }
 }
 
 #[cfg(test)]
@@ -334,7 +316,6 @@ mod tests {
         );
         let found = grid.nearest(Point::new(30.0, 0.0)).unwrap();
         assert!((found - 65.0_f64.sqrt()).abs() < 1e-9, "{found}");
-        assert_eq!(grid.count_within(Point::new(0.0, 0.0), 12.8), 2);
         assert_eq!(PointGrid::new([], 2.0).nearest(Point::new(0.0, 0.0)), None);
     }
 }

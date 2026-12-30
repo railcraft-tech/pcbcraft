@@ -7,10 +7,9 @@ use pcbcraft_domain::geometry::{
     window_gap, BoardGeometry, PadForm, Point, Shape, Source,
 };
 
-use super::{is_outer, line_from_sites, pair_name, same_pad, shape_name, Band, Site};
+use super::{is_outer, pair_name, parts_of, same_pad, shape_name, Band, Check, Site};
 use super::{CONTACT, SEARCH};
 use crate::validate::spatial::{cells, interior, segment_window, span, Grid};
-use crate::validate::validator::Line;
 
 /// Zones wider than this are compared edge by edge instead of through the cells.
 const LARGE_ZONE_MM: f64 = 8.0;
@@ -18,6 +17,7 @@ const LARGE_ZONE_MM: f64 = 8.0;
 pub(super) struct Hit {
     pub distance: f64,
     pub label: String,
+    pub parts: Vec<String>,
     pub same_net: bool,
     /// Both are vias or plated pads.
     pub is_drilled: bool,
@@ -202,6 +202,7 @@ fn hit(a: &Shape, b: &Shape, distance: f64, at: Point) -> Hit {
             at.x,
             at.y
         ),
+        parts: parts_of(&[a, b]),
         same_net,
         is_drilled: drilled(a) && drilled(b),
         at,
@@ -213,24 +214,25 @@ fn hit(a: &Shape, b: &Shape, distance: f64, at: Point) -> Hit {
 }
 
 pub(super) fn clearance_line(
-    name: &str,
+    name: &'static str,
     hits: &[Hit],
     keep: impl Fn(&Hit) -> bool,
     distance_of: impl Fn(&Hit) -> f64,
     band_of: impl Fn(&Hit) -> Band,
-) -> Line {
+) -> Check {
     let sites = hits
         .iter()
         .filter(|hit| keep(hit))
         .filter_map(|hit| {
-            let site = band_of(hit).site(distance_of(hit), || hit.label.clone())?;
+            let site = band_of(hit).site(distance_of(hit), &[], || hit.label.clone())?;
             Some(Site {
                 at: Some(hit.at),
+                parts: hit.parts.clone(),
                 ..site
             })
         })
         .collect();
-    line_from_sites(name, sites)
+    Check::new(name, sites)
 }
 
 /// How near copper may come to the edges of a board.
@@ -248,7 +250,7 @@ pub(super) fn copper_edge_line(
     board: &BoardGeometry,
     castellated: &HashSet<(String, String)>,
     bands: EdgeBands,
-) -> Line {
+) -> Check {
     let edges = board
         .shapes
         .iter()
@@ -257,10 +259,10 @@ pub(super) fn copper_edge_line(
     let mut sites = Vec::new();
     if outlines.is_empty() {
         let missing = Band::fail("", CONTACT);
-        sites.extend(missing.site(0.0, || {
+        sites.extend(missing.site(0.0, &[], || {
             "Edge.Cuts has no closed outline, so nothing was measured to the board edge".into()
         }));
-        return line_from_sites("copper-to-edge", sites);
+        return Check::new("copper-to-edge", sites);
     }
     let cutouts: Vec<_> = cutouts
         .into_iter()
@@ -285,7 +287,7 @@ pub(super) fn copper_edge_line(
             None
         };
         if let Some((band, how)) = lost {
-            sites.extend(band.site(0.0, || {
+            sites.extend(band.site(0.0, &[shape], || {
                 let name = shape_name(shape);
                 format!("{name} {how} at {:.2},{:.2}", point.x, point.y)
             }));
@@ -293,7 +295,7 @@ pub(super) fn copper_edge_line(
         }
         let mut measure = |band: Band, edge: &Shape, what: &str| {
             let gap = boundary_gap(&shape.occupied, &edge.occupied);
-            sites.extend(band.site(gap.distance, || {
+            sites.extend(band.site(gap.distance, &[shape], || {
                 format!(
                     "{} {:.3} mm from {what} at {:.2},{:.2}",
                     shape_name(shape),
@@ -313,7 +315,7 @@ pub(super) fn copper_edge_line(
             }
         }
     }
-    line_from_sites("copper-to-edge", sites)
+    Check::new("copper-to-edge", sites)
 }
 
 fn castellated_pad(shape: &Shape, castellated: &HashSet<(String, String)>) -> bool {

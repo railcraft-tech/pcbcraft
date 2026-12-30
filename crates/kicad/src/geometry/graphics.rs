@@ -4,8 +4,8 @@ use std::ops::Range;
 
 use anyhow::Result;
 use pcbcraft_domain::geometry::{
-    is_print_layer, offset_outline, polygon, rotate_point, stadium, ClearanceClass, Outline, Point,
-    Print, Shape, Source, Text,
+    is_print_layer, offset_outline, polygon, rotate_point, stadium, ClearanceClass, Curve, Outline,
+    Point, Print, Shape, Source, Text,
 };
 use pcbcraft_domain::schematic::Align;
 
@@ -83,6 +83,10 @@ pub(super) fn graphic(
                 shapes.push(edge_outline(layer, width, outline));
                 return Ok(());
             }
+            if has_nothing_inside(expr, &layer) {
+                push_border(shapes, &layer, reference, width, &outline);
+                return Ok(());
+            }
             grown(outline)
         }
         "fp_poly" | "gr_poly" | "fp_ellipse" | "gr_ellipse" => {
@@ -99,6 +103,10 @@ pub(super) fn graphic(
                 shapes.push(edge_outline(layer, width, outline));
                 return Ok(());
             }
+            if has_nothing_inside(expr, &layer) {
+                push_border(shapes, &layer, reference, width, &outline);
+                return Ok(());
+            }
             grown(outline)
         }
         "fp_circle" | "gr_circle" => {
@@ -108,6 +116,11 @@ pub(super) fn graphic(
             };
             let center = place.map_point(center);
             let mut radius = dist(center, place.map_point(end));
+            if has_nothing_inside(expr, &layer) {
+                let line = Outline::Circle { center, radius };
+                push_border(shapes, &layer, reference, width, &line);
+                return Ok(());
+            }
             // The board is cut along the centreline, like every other Edge.Cuts piece.
             if width > 0.0 && !edge {
                 radius += width / 2.0;
@@ -179,6 +192,66 @@ pub(super) fn graphic(
     };
     push_graphic(shapes, &layer, reference, width, outline);
     Ok(())
+}
+
+/// Whether only the line around a closed shape is on the board. The drawing of a
+/// body and a courtyard stand for the area inside them, and the edge of the
+/// board is a cut, so those keep it.
+fn has_nothing_inside(expr: &SExpr, layer: &str) -> bool {
+    let stands_for_an_area =
+        layer.contains("CrtYd") || layer.ends_with(".Fab") || layer == "Edge.Cuts";
+    !stands_for_an_area && is_hollow(expr)
+}
+
+/// Whether a closed shape is drawn without a fill. Before KiCad 6 no file said
+/// so: polygons had one, and everything else that has a line did not.
+pub(super) fn is_hollow(expr: &SExpr) -> bool {
+    match child_atom(expr, "fill") {
+        Some(fill) => matches!(fill, "no" | "none"),
+        None => {
+            let is_polygon = head(expr).is_some_and(|kind| kind.ends_with("_poly"));
+            !is_polygon && stroke_width(expr).is_some_and(|width| width > 0.0)
+        }
+    }
+}
+
+/// The line around a closed shape, piece by piece.
+pub(super) fn border(outline: &Outline, width: f64) -> Vec<Outline> {
+    let pieces: Vec<EdgeSeg> = match outline {
+        Outline::Circle { center, radius } => {
+            let at = |x: f64, y: f64| Point::new(center.x + radius * x, center.y + radius * y);
+            let (right, left) = (at(1.0, 0.0), at(-1.0, 0.0));
+            vec![
+                (right, left, Some(at(0.0, 1.0))),
+                (left, right, Some(at(0.0, -1.0))),
+            ]
+        }
+        Outline::Path(path) => {
+            let mut from = path.start;
+            let pieces = path.segments.iter().map(|curve| {
+                let (to, mid) = match curve {
+                    Curve::Line { to } => (*to, None),
+                    Curve::Arc { to, mid } => (*to, Some(*mid)),
+                };
+                (std::mem::replace(&mut from, to), to, mid)
+            });
+            pieces.collect()
+        }
+    };
+    let pieces = pieces.into_iter();
+    pieces.map(|piece| stroke(piece, width.max(0.05))).collect()
+}
+
+fn push_border(
+    shapes: &mut Vec<Shape>,
+    layer: &str,
+    reference: Option<&str>,
+    width: f64,
+    outline: &Outline,
+) {
+    for piece in border(outline, width) {
+        push_graphic(shapes, layer, reference, width, piece);
+    }
 }
 
 /// Pieces a bezier is drawn with. KiCad itself flattens to a similar count.

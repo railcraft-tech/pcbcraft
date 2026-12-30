@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use pcbcraft_domain::geometry::{
-    stadium_axis, AskedLengths, Change, GeometryError, Item, Nowhere, Outline, Quantity, Source,
+    stadium_axis, AskedLengths, BoardGeometry, Change, CopperItem, GeometryError, Item, Nowhere,
+    Outline, Quantity, Source,
 };
 
 use super::super::check::{has_ring, size};
@@ -15,13 +16,58 @@ use super::RouteOptions;
 
 /// The copper that a net has: millimetres of track for each width, and how
 /// many vias of each diameter and drill. The sizes are in nanometres.
-#[derive(Default)]
-struct Used {
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct Used {
     tracks: BTreeMap<u64, f64>,
     vias: BTreeMap<(u64, u64), usize>,
 }
 
 impl Used {
+    fn add_track(&mut self, width: f64, length: f64) {
+        *self.tracks.entry(nanometres(width)).or_default() += length;
+    }
+
+    fn add_via(&mut self, diameter: f64, drill: f64) {
+        let sizes = (nanometres(diameter), nanometres(drill));
+        *self.vias.entry(sizes).or_default() += 1;
+    }
+
+    /// A track or via of the board file.
+    pub fn add_copper(&mut self, base: &BoardGeometry, item: &CopperItem) {
+        let radius = |outline: &Outline| match outline {
+            Outline::Circle { radius, .. } => Some(*radius),
+            Outline::Path(path) => stadium_axis(path).map(|axis| axis.2),
+        };
+        let shapes = &base.shapes[item.shapes.clone()];
+        let track = shapes.first().filter(|own| own.source == Source::Track);
+        if let Some(track) = track {
+            let straight = radius(&track.occupied).map(|own| 2.0 * own);
+            if let Some(width) = straight.or(track.width) {
+                self.add_track(width, item.length_mm);
+            }
+        } else if shapes.len() > 1 {
+            let of = |hole: bool| {
+                let mut own = shapes.iter();
+                let own = own.find(|shape| (shape.source == Source::Hole) == hole);
+                own.and_then(|shape| radius(&shape.occupied))
+            };
+            if let Some((copper, hole)) = of(false).zip(of(true)) {
+                self.add_via(2.0 * copper, 2.0 * hole);
+            }
+        }
+    }
+
+    /// A track or via of a draft.
+    pub fn add_change(&mut self, change: &Change) {
+        match change {
+            Change::Track { width, points, .. } => self.add_track(*width, length(points)),
+            Change::Via {
+                diameter, drill, ..
+            } => self.add_via(*diameter, *drill),
+            _ => {}
+        }
+    }
+
     /// The diameter and the drill of most of its vias.
     fn usual_via(&self) -> Option<(f64, f64)> {
         let vias = self.vias.iter().filter(|own| own.0 .1 < own.0 .0);
@@ -174,39 +220,48 @@ impl Draft {
             all.entry(net).or_default();
         }
         for (net, used) in all {
-            let rule = self.rules.net_rule(Some(net));
-            let asker = kit.asker(&self.rules, &self.base.copper_layers, net);
-            let longest = used.tracks.iter();
-            let longest = longest.max_by(|one, other| one.1.total_cmp(other.1));
-            let width = longest.map(|own| millimetres(*own.0));
-            let width = width.or(rule.track_width).or(options.width);
-            let Some(width) = width else {
-                // Vias alone, and nothing says what a track would be.
-                continue;
-            };
-            let mut widths = vec![width];
-            let least = used.tracks.keys().next().map(|own| millimetres(*own));
-            widths.extend(least.filter(|least| *least < width));
-            let pens = kit.pens_of(net, &widths, (rule.clearance, asker));
-            let via = used
-                .usual_via()
-                .or(rule.via_diameter.zip(rule.via_drill))
-                .or(options.diameter.zip(options.drill));
-            let banned = self.rules.demands(&Item::via(net)).ban(&Nowhere).is_some();
-            let via = via.filter(|_| !options.no_vias && !banned);
-            let drills = via.map(|(diameter, drill)| Drill {
-                diameter,
-                drill,
-                clearance: rule.clearance,
-                in_pad: options.via_in_pad,
-                asker,
-                apart: None,
-            });
-            let drills = drills.map_or_else(Vec::new, |drill| kit.drills_of(net, drill));
-            let only = self.closed(net);
-            nets.push((net.to_string(), Tools { pens, drills, only }));
+            let tools = self.tools_as(net, &used, options, kit);
+            nets.extend(tools.map(|tools| (net.to_string(), tools)));
         }
         nets
+    }
+
+    /// What to make copper of a net with, so that it is like this. None when it
+    /// has vias alone, and nothing says what a track would be.
+    pub(super) fn tools_as(
+        &self,
+        net: &str,
+        used: &Used,
+        options: &RouteOptions,
+        kit: &mut Kit,
+    ) -> Option<Tools> {
+        let rule = self.rules.net_rule(Some(net));
+        let asker = kit.asker(&self.rules, &self.base.copper_layers, net);
+        let longest = used.tracks.iter();
+        let longest = longest.max_by(|one, other| one.1.total_cmp(other.1));
+        let width = longest.map(|own| millimetres(*own.0));
+        let width = width.or(rule.track_width).or(options.width)?;
+        let mut widths = vec![width];
+        let least = used.tracks.keys().next().map(|own| millimetres(*own));
+        widths.extend(least.filter(|least| *least < width));
+        let pens = kit.pens_of(net, &widths, (rule.clearance, asker));
+        let via = used
+            .usual_via()
+            .or(rule.via_diameter.zip(rule.via_drill))
+            .or(options.diameter.zip(options.drill));
+        let banned = self.rules.demands(&Item::via(net)).ban(&Nowhere).is_some();
+        let via = via.filter(|_| !options.no_vias && !banned);
+        let drills = via.map(|(diameter, drill)| Drill {
+            diameter,
+            drill,
+            clearance: rule.clearance,
+            in_pad: options.via_in_pad,
+            asker,
+            apart: None,
+        });
+        let drills = drills.map_or_else(Vec::new, |drill| kit.drills_of(net, drill));
+        let only = self.closed(net);
+        Some(Tools { pens, drills, only })
     }
 
     /// The via that a net gets beside others: that of its net class, or else the
@@ -243,48 +298,11 @@ impl Draft {
             let Some(net) = base.copper_net(index).filter(|_| !gone.contains(&index)) else {
                 continue;
             };
-            let used = nets.entry(net).or_default();
-            let mut shapes = base.shapes[item.shapes.clone()].iter();
-            let radius = |outline: &Outline| match outline {
-                Outline::Circle { radius, .. } => Some(*radius),
-                Outline::Path(path) => stadium_axis(path).map(|axis| axis.2),
-            };
-            let first = shapes.next().filter(|shape| shape.source == Source::Track);
-            if let Some(radius) = first.and_then(|shape| radius(&shape.occupied)) {
-                let own = used.tracks.entry(nanometres(2.0 * radius)).or_default();
-                *own += item.length_mm;
-            } else if item.shapes.len() > 1 {
-                let own = &base.shapes[item.shapes.clone()];
-                let of = |hole: bool| {
-                    let mut own = own.iter();
-                    own.find(|shape| (shape.source == Source::Hole) == hole)
-                        .and_then(|shape| radius(&shape.occupied))
-                };
-                if let Some((copper, hole)) = of(false).zip(of(true)) {
-                    let sizes = (nanometres(2.0 * copper), nanometres(2.0 * hole));
-                    *used.vias.entry(sizes).or_default() += 1;
-                }
-            }
+            nets.entry(net).or_default().add_copper(base, item);
         }
         for item in &self.items {
-            match &item.change {
-                Change::Track {
-                    net, width, points, ..
-                } => {
-                    let used = nets.entry(net).or_default();
-                    *used.tracks.entry(nanometres(*width)).or_default() += length(points);
-                }
-                Change::Via {
-                    net,
-                    diameter,
-                    drill,
-                    ..
-                } => {
-                    let sizes = (nanometres(*diameter), nanometres(*drill));
-                    let used = nets.entry(net).or_default();
-                    *used.vias.entry(sizes).or_default() += 1;
-                }
-                _ => {}
+            if let Change::Track { net, .. } | Change::Via { net, .. } = &item.change {
+                nets.entry(net).or_default().add_change(&item.change);
             }
         }
         nets

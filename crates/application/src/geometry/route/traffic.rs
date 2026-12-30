@@ -1,6 +1,7 @@
 //! What is in the way but can be moved: tracks and vias. Unlike walls they
 //! come and go while the search works.
 
+use pcbcraft_domain::geometry::maze::Owner;
 use pcbcraft_domain::geometry::Shape;
 
 use super::super::draft::Draft;
@@ -28,13 +29,13 @@ const COUNT_BITS: u32 = 10;
 
 /// What one thing of a net adds to a cell. The number is mixed well, so that
 /// the marks of two nets do not add up to twice that of a third.
-fn mark(net: u32) -> u32 {
-    let mixed = net.wrapping_mul(0x9E37_79B1);
+fn mark(net: Owner) -> u32 {
+    let mixed = u32::from(net).wrapping_mul(0x9E37_79B1);
     let mixed = (mixed ^ mixed >> 15).wrapping_mul(0x85EB_CA6B);
     (mixed ^ mixed >> 13) << COUNT_BITS | 1
 }
 
-fn is_busy(cell: u32, net: u32) -> bool {
+fn is_busy(cell: u32, net: Owner) -> bool {
     if cell == 0 {
         return false;
     }
@@ -72,7 +73,7 @@ impl Traffic {
         self.count_lanes(scene, shapes, there);
         let (grid, rules, nets) = (scene.grid(), &draft.rules, &scene.nets);
         let (kit, asked) = (&scene.kit, (&**draft.board(), &**rules));
-        let stamp = |cells: &mut [u32], owner: Option<u32>| {
+        let stamp = |cells: &mut [u32], owner: Option<Owner>| {
             let own = mark(owner.unwrap_or_default());
             for cell in cells {
                 *cell = if there {
@@ -112,11 +113,11 @@ impl Traffic {
     }
 
     /// Whether something of another net is in the way of a pen.
-    pub fn on(&self, pen: usize, layer: usize, cell: usize, net: u32) -> bool {
+    pub fn on(&self, pen: usize, layer: usize, cell: usize, net: Owner) -> bool {
         is_busy(self.tracks[pen][layer][cell], net)
     }
 
-    pub fn at_via(&self, drill: usize, cell: usize, net: u32) -> bool {
+    pub fn at_via(&self, drill: usize, cell: usize, net: Owner) -> bool {
         is_busy(self.vias[drill][cell], net)
     }
 }

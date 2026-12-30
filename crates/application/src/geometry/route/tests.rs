@@ -54,16 +54,27 @@ impl Table {
     }
 
     pub(in super::super) fn track(
-        mut self,
+        self,
         net: &str,
         layer: &str,
         from: (f64, f64),
         to: (f64, f64),
     ) -> Self {
+        self.wide_track(net, layer, 0.25, from, to)
+    }
+
+    pub(super) fn wide_track(
+        mut self,
+        net: &str,
+        layer: &str,
+        width: f64,
+        from: (f64, f64),
+        to: (f64, f64),
+    ) -> Self {
         let ends = [at(from.0, from.1), at(to.0, to.1)];
-        let line = stadium(ends[0], ends[1], 0.25);
+        let line = stadium(ends[0], ends[1], width);
         let mut line = shape(Source::Track, layer, Some(net), line);
-        line.width = Some(0.25);
+        line.width = Some(width);
         self.copper(vec![line], ends);
         self
     }
@@ -1339,9 +1350,7 @@ fn router(table: Table, options: &RouteOptions) -> Router {
     let draft = table.draft();
     let wanted = Wanted {
         net: "SDA".into(),
-        whole: Vec::new(),
-        from: None,
-        to: None,
+        ..Wanted::default()
     };
     let job = draft.job(vec![wanted], options).unwrap();
     let grid = grids(draft.board(), &job.kit.pens).remove(0);

@@ -10,23 +10,27 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use pcbcraft_domain::geometry::{contains, distance, outline_window, Change, Point, Shape};
+use pcbcraft_domain::geometry::maze::{Owner, Search};
+use pcbcraft_domain::geometry::{contains, distance, outline_window, Change, Grid, Point, Shape};
 
 use super::super::draft::Draft;
 use super::super::pours::{Group, Pads};
 use super::copper::{plane, Copper, Scene, Use};
+use super::field::Kit;
 use super::find::Finder;
 use super::pieces::Piece;
 use super::plan::{Crowded, Plan, Planned, Planner};
 use super::router::{Outcome, Router};
 use super::site::Site;
+use super::sizes::Used;
 use super::traffic::Place;
 use super::RouteEnd;
 
 /// How many connections may be made anew for one, at first and at most.
 const FIRST_BUDGET: usize = 8;
 const LAST_BUDGET: usize = 80;
-/// How many are tried at the same time, and the memory they may take.
+/// How many are tried at the same time, and the memory that one run may take for
+/// its searches.
 const TRIES: usize = 6;
 pub(super) const BYTES: usize = 1_500_000_000;
 
@@ -52,7 +56,7 @@ pub(super) type Left<'a> = &'a (dyn Fn() -> f64 + Sync);
 pub(super) type InTime<'a> = &'a (dyn Fn() -> bool + Sync);
 
 /// A net to connect.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct Wanted {
     pub net: String,
     /// Pads that have to be connected with each other, set by set.
@@ -60,6 +64,9 @@ pub(super) struct Wanted {
     /// Two places to connect instead of the whole net.
     pub from: Option<RouteEnd>,
     pub to: Option<RouteEnd>,
+    /// The copper that was taken away of it, to make it again with the same
+    /// sizes. Without it they come from the options and the net class.
+    pub had: Option<Used>,
 }
 
 pub(super) struct Engine {
@@ -163,6 +170,7 @@ impl Wanted {
             whole: vec![pads.chain([plane()]).collect()],
             from: None,
             to: None,
+            had: None,
         }
     }
 
@@ -200,7 +208,7 @@ impl Engine {
             .iter()
             .map(|own| held[&own.net].len().max(2) - 1)
             .sum();
-        let tries = tries.min(TRIES).min(BYTES / bytes(scene)).max(1);
+        let tries = tries.min(TRIES).min(scene.bytes / bytes(scene)).max(1);
         let start = State { copper, held };
         Self {
             whole: start.clone(),
@@ -391,8 +399,7 @@ impl Engine {
                 cut.push(Wanted {
                     net: net.clone(),
                     whole: whole.clone(),
-                    from: None,
-                    to: None,
+                    ..Wanted::default()
                 });
             }
         }
@@ -765,15 +772,22 @@ impl Engine {
 }
 
 fn routers(count: usize, copper: &Copper) -> Vec<Router> {
-    let site = Site::new(copper.clone());
-    (0..count).map(|_| Router::new(site.clone())).collect()
+    // Not one more than there are: what a site counts is large.
+    let sites = std::iter::repeat_n(Site::new(copper.clone()), count);
+    sites.map(Router::new).collect()
 }
 
 /// The memory a router takes.
 fn bytes(scene: &Scene) -> usize {
     let layers = scene.field.layers.len();
-    let sizes = layers * scene.kit.pens.len() + scene.kit.drills.len();
-    scene.grid().len() * (4 * sizes + 2 * layers) + Finder::bytes(scene)
+    let cell = 4 * scene.kit.sizes(layers) + 2 * layers;
+    scene.grid().len() * cell + Finder::bytes(scene)
+}
+
+/// The memory that a scene with one router takes on a grid.
+pub(super) fn bytes_alone(grid: &Grid, layers: usize, kit: &Kit) -> usize {
+    let cell = (size_of::<Owner>() + 4) * kit.sizes(layers) + 2 * layers;
+    grid.len() * (cell + Search::BYTES * layers)
 }
 
 /// Make one connection, and make those again that it breaks.

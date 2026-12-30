@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use pcbcraft_domain::geometry::maze::Owner;
 use pcbcraft_domain::geometry::{GeometryError, Outline};
 
 use super::super::super::draft::Draft;
@@ -21,7 +22,7 @@ pub(in crate::geometry) struct NetCells {
 }
 
 struct Own {
-    number: u32,
+    number: Owner,
     /// The place of the pen in the field on each of its layers. None where the
     /// rules allow no track.
     pens: Vec<Option<usize>>,

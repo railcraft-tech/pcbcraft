@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pcbcraft_domain::geometry::{is_joined, Change, CopperItem, Point, Source};
 
-use super::super::check::close;
+use super::super::check::{close, near, reach, Placed};
 use super::super::draft::Draft;
+use super::sizes::Used;
 
 /// Copper this close touches.
 const TOUCH: f64 = 1e-6;
@@ -129,7 +130,87 @@ impl Movable {
     }
 }
 
+/// A track or via that was taken away.
+#[derive(Debug, Clone)]
+pub(super) struct Lifted {
+    pub net: String,
+    /// As [`Draft::ends_of`] has them.
+    pub ends: Vec<(Point, Option<String>)>,
+    /// None for one of the board file, with its first shape.
+    change: Result<usize, Change>,
+}
+
+impl Lifted {
+    /// How long a track is. None for a via.
+    pub fn add_to(&self, used: &mut Used, draft: &Draft) {
+        match &self.change {
+            Ok(first) => used.add_copper(draft.base(), draft.copper_from(*first)),
+            Err(change) => used.add_change(change),
+        }
+    }
+}
+
 impl Draft {
+    /// Take a piece away in a way that [`Self::lay_back`] can undo. None when it
+    /// is on no net.
+    pub(super) fn lift_piece(&mut self, piece: Piece) -> Option<Lifted> {
+        let first = self.shapes_of(piece).into_iter().next()?;
+        let net = self.board().shapes[first].net.clone()?;
+        let ends = self.ends_of(piece);
+        let change = match piece {
+            Piece::Base(first) => Ok(first),
+            Piece::Item(id) => {
+                let item = self.items.iter().find(|item| item.id == id);
+                Err(item?.change.clone())
+            }
+        };
+        self.take(piece);
+        Some(Lifted { net, ends, change })
+    }
+
+    /// Put a piece back to its place, unless something new breaks a rule there.
+    pub(super) fn lay_back(&mut self, own: &Lifted) -> bool {
+        let piece = match &own.change {
+            Ok(first) => {
+                let id = &self.copper_from(*first).id;
+                let is_it = |change: &Change| matches!(change, Change::Unroute { ids } if ids[..] == [id.clone()]);
+                let item = self.items.iter().find(|item| is_it(&item.change));
+                let Some(item) = item.map(|item| item.id) else {
+                    return false;
+                };
+                self.remove(item).expect("it was found");
+                Piece::Base(*first)
+            }
+            Err(change) => Piece::Item(self.put(change.clone())),
+        };
+        let fits = !self.is_in_the_way(piece);
+        if !fits {
+            self.take(piece);
+        }
+        fits
+    }
+
+    /// Whether a piece breaks a rule together with a change of the draft or a part
+    /// that was moved. What the board had before does not count.
+    fn is_in_the_way(&self, piece: Piece) -> bool {
+        let (board, base) = (self.board(), self.base());
+        let owners = self.owners(match piece {
+            Piece::Base(_) => None,
+            Piece::Item(id) => Some(id),
+        });
+        let is_new = |index: usize| base.shapes.get(index) != Some(&board.shapes[index]);
+        let reach = reach(board, &self.rules);
+        self.shapes_of(piece).into_iter().any(|index| {
+            let Some(placed) = Placed::of_shape(&board.shapes[index]) else {
+                return false;
+            };
+            let around = near(board, placed.window(), reach);
+            let measures = placed.measures(board, &around, &self.rules, owners);
+            let mut broken = measures.iter().filter(|own| own.broken());
+            broken.any(|own| own.other.is_some_and(is_new))
+        })
+    }
+
     /// The track or via of the board file with this first shape.
     pub(super) fn copper_from(&self, first: usize) -> &CopperItem {
         let item = self.base().copper_with(first);

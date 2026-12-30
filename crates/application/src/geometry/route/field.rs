@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use pcbcraft_domain::geometry::maze::Walls;
+use pcbcraft_domain::geometry::maze::{Owner, Walls};
 use pcbcraft_domain::geometry::{
     outline_window, BoardGeometry, ClearanceClass, ClearanceRules, Demands, Grid, Item, Outline,
     PadForm, Quantity, Shape, Source, Window,
@@ -68,6 +68,12 @@ pub(super) struct Kit {
 }
 
 impl Kit {
+    /// How many lists of cells there are, one for each pen on each layer and for
+    /// each drill.
+    pub fn sizes(&self, layers: usize) -> usize {
+        layers * self.pens.len() + self.drills.len()
+    }
+
     /// The asker for a net, or none when no custom rule wants other gaps or
     /// closes some places.
     pub fn asker(&mut self, rules: &ClearanceRules, layers: &[String], net: &str) -> Option<usize> {
@@ -169,19 +175,21 @@ impl Kit {
 
 /// The nets by number, for [`Walls`], and how far they keep from each other.
 pub(super) struct Nets {
-    numbers: HashMap<String, u32>,
+    numbers: HashMap<String, Owner>,
     spacing: Spacing,
 }
 
 /// Copper and holes without a net. They are in everybody's way.
-const NOBODY: u32 = 1;
+const NOBODY: Owner = 1;
 
 impl Nets {
+    /// Nets past the last number are in everybody's way.
     pub fn of(board: &BoardGeometry, spacing: &Spacing) -> Self {
         let mut numbers = HashMap::new();
+        let mut free = NOBODY + 1..=Walls::LAST_OWNER;
         for net in board.shapes.iter().filter_map(|shape| shape.net.as_ref()) {
             if !numbers.contains_key(net) {
-                numbers.insert(net.clone(), NOBODY + 1 + numbers.len() as u32);
+                numbers.insert(net.clone(), free.next().unwrap_or(NOBODY));
             }
         }
         Self {
@@ -190,7 +198,7 @@ impl Nets {
         }
     }
 
-    pub fn number(&self, net: Option<&str>) -> u32 {
+    pub fn number(&self, net: Option<&str>) -> Owner {
         net.and_then(|net| self.numbers.get(net))
             .copied()
             .unwrap_or(NOBODY)
@@ -208,7 +216,7 @@ pub(super) struct Away {
     /// The way is inside of the shape, not outside.
     inside: bool,
     /// The number of its net, or nothing when nobody can make room.
-    pub owner: Option<u32>,
+    pub owner: Option<Owner>,
 }
 
 impl Away {
@@ -299,7 +307,7 @@ impl Drill {
         };
         let (half, hole) = (self.diameter / 2.0, self.drill / 2.0);
         let owner = Some(nets.number(shape.net.as_deref()));
-        let near = |reach: f64, owner: Option<u32>| Away {
+        let near = |reach: f64, owner: Option<Owner>| Away {
             reach,
             inside: false,
             owner,

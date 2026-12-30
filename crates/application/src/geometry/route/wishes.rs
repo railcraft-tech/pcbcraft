@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use pcbcraft_domain::geometry::maze::CELL;
+use pcbcraft_domain::geometry::maze::{Owner, CELL};
 use pcbcraft_domain::geometry::{
     distance, stadium_axis, BoardGeometry, GeometryError, Grid, NetPattern, Outline, Point, Shape,
     Source,
@@ -231,7 +231,7 @@ fn band(pitch: f64, step: f64) -> (f64, f64) {
 pub(super) struct Lanes {
     /// For each bundle the layer and cell of each such place, with how often
     /// each net asks for it.
-    places: Vec<HashMap<(usize, usize), BTreeMap<u32, u32>>>,
+    places: Vec<HashMap<(usize, usize), BTreeMap<Owner, u32>>>,
 }
 
 impl Lanes {
@@ -246,7 +246,7 @@ impl Lanes {
         &mut self,
         (bundles, grid, layers): (&Bundles, &Grid, &[String]),
         shape: &Shape,
-        net: u32,
+        net: Owner,
         there: bool,
     ) {
         let bundle = shape.net.as_ref().and_then(|net| bundles.of_net(net));
@@ -282,13 +282,13 @@ impl Lanes {
     }
 
     /// Whether another net of the bundle runs beside this place.
-    fn has(&self, bundle: usize, place: (usize, usize), net: u32) -> bool {
+    fn has(&self, bundle: usize, place: (usize, usize), net: Owner) -> bool {
         let nets = self.places[bundle].get(&place);
         nets.is_some_and(|nets| nets.keys().any(|own| *own != net))
     }
 
     /// How much dearer a place is for a net of a bundle, in percent.
-    pub fn price(&self, bundle: usize, place: (usize, usize), net: u32) -> u32 {
+    pub fn price(&self, bundle: usize, place: (usize, usize), net: Owner) -> u32 {
         if self.has(bundle, place, net) {
             100
         } else {

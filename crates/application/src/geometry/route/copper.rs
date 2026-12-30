@@ -14,6 +14,7 @@ use super::super::check::{least_gap, near, place, reach, Candidate, Measure, Pla
 use super::super::draft::{length, Draft, DraftItem, PadId};
 use super::super::pours::{connected, starved, Fill, Fills, Group, Pads};
 use super::cuts::Poured;
+use super::engine::BYTES;
 use super::field::{Drill, Field, Kit, Nets, Pen};
 use super::pieces::{Movable, Piece};
 use super::returns::Grounds;
@@ -82,6 +83,8 @@ pub(super) struct Scene {
     pub grounds: Option<Grounds>,
     /// The largest distance any rule asks for.
     pub reach: f64,
+    /// The memory that searches may take.
+    pub bytes: usize,
     /// Layers past those for tracks, where only pours are.
     planes: Vec<String>,
 }
@@ -133,6 +136,7 @@ impl Scene {
             nets,
             movable,
             planes,
+            bytes: BYTES,
         }
     }
 

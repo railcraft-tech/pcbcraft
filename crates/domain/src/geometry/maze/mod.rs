@@ -8,4 +8,4 @@ mod walls;
 
 pub use line::{elbows, through, tighten, Leg, Way};
 pub use search::{Areas, Ground, Prices, Search, CELL};
-pub use walls::Walls;
+pub use walls::{Owner, Walls};

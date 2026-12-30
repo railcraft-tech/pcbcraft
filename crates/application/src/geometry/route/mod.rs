@@ -17,6 +17,7 @@ mod router;
 mod site;
 mod sizes;
 mod spacing;
+mod told;
 mod traffic;
 mod wishes;
 
@@ -34,7 +35,7 @@ pub use self::improve::ImproveOptions;
 pub use self::wishes::{Avoid, Costs, Pitch};
 
 use self::copper::{Copper, Scene, Tools};
-use self::engine::{Engine, Left, Wanted};
+use self::engine::{Engine, Left, Wanted, BYTES};
 use self::field::{grids, Kit};
 use self::lay::Broken;
 use self::pieces::{Movable, Stay};
@@ -45,8 +46,7 @@ use self::spacing::Spacing;
 use self::wishes::Bundles;
 use super::check::violations_json;
 use super::custom::{forbidden, name_unread};
-use super::draft::{length, pads_of, point_json, Draft};
-use super::dump::round_mm;
+use super::draft::{pads_of, point_json, Draft};
 use super::pours::{Group, Pads};
 
 /// An inner layer that is covered this much by a pour is a plane.
@@ -105,6 +105,8 @@ struct Job {
     kit: Kit,
     tools: BTreeMap<String, Tools>,
     movable: Movable,
+    /// The memory that searches may take.
+    bytes: usize,
 }
 
 /// Why a net is still open: the cheapest way through copper of others.
@@ -139,7 +141,8 @@ impl Draft {
         let before = (self.clone(), pieces(self));
         let first = self.next;
         let but_for_why = || ((left() - WHY) / (1.0 - WHY)).max(0.0);
-        let (in_time, _) = self.connect_all(vec![wanted.clone()], options, &but_for_why)?;
+        let (in_time, _) =
+            self.connect_all(vec![wanted.clone()], options, (&but_for_why, BYTES))?;
         let returns = self.finish_returns(&[net.to_string()], options, first)?;
         let now = pieces(self);
         let mut answer = self.finished(before.0, first, now > 1);
@@ -186,7 +189,7 @@ impl Draft {
         let wanted: Vec<Wanted> = wanted
             .map(|net| Wanted::all_of(net, &self.groups(net)))
             .collect();
-        let (in_time, crowded) = self.connect_all(wanted.clone(), options, left)?;
+        let (in_time, crowded) = self.connect_all(wanted.clone(), options, (left, BYTES))?;
         let named: Vec<String> = nets.iter().cloned().collect();
         let returns = self.finish_returns(&named, options, first)?;
         let now = pieces(self);
@@ -245,15 +248,18 @@ impl Draft {
     }
 
     /// Whether there was time for it all, and the places that too many nets
-    /// want.
+    /// want. `bytes` is the memory that searches may take.
     fn connect_all(
         &mut self,
         wanted: Vec<Wanted>,
         options: &RouteOptions,
-        left: Left,
+        (left, bytes): (Left, usize),
     ) -> Result<(bool, Vec<Crowded>), GeometryError> {
         let first = self.next;
-        let job = self.job(wanted, options)?;
+        let job = Job {
+            bytes,
+            ..self.job(wanted, options)?
+        };
         // What pours connect now has to stay connected.
         let poured = self.board().pours.iter();
         let poured = poured.filter_map(|pour| pour.net.as_ref());
@@ -294,7 +300,8 @@ impl Draft {
 
     fn copper(&self, job: &Job, grid: Grid) -> Copper {
         let with = (job.kit.clone(), job.tools.clone());
-        let scene = Scene::new(self, with, &job.layers, grid, job.movable.clone());
+        let mut scene = Scene::new(self, with, &job.layers, grid, job.movable.clone());
+        scene.bytes = job.bytes;
         Copper::new(scene, self.clone())
     }
 
@@ -316,7 +323,13 @@ impl Draft {
         };
         let mut tools = BTreeMap::new();
         for own in &wanted {
-            tools.insert(own.net.clone(), self.tools(&own.net, options, &mut kit)?);
+            let had = own.had.as_ref();
+            let had = had.and_then(|had| self.tools_as(&own.net, had, options, &mut kit));
+            let own_tools = match had {
+                Some(tools) => tools,
+                None => self.tools(&own.net, options, &mut kit)?,
+            };
+            tools.insert(own.net.clone(), own_tools);
         }
         kit.returns = self.returns(options, &mut kit)?;
         let vias_of = kit.returns.as_ref().map(|own| own.net.clone());
@@ -344,6 +357,7 @@ impl Draft {
             kit,
             tools,
             movable,
+            bytes: BYTES,
         })
     }
 
@@ -387,10 +401,10 @@ impl Draft {
     fn finished(&mut self, before: Self, first: u32, open: bool) -> Value {
         if open && self.in_attempt() {
             *self = before;
-            return self.routed_json(&[], first);
+            return self.since(&[], first).json();
         }
         self.as_one_step(first);
-        self.routed_json(&before.items, first)
+        self.since(&before.items, first).json()
     }
 
     fn refuse_first(&mut self, reason: Option<Reason>) {
@@ -546,50 +560,6 @@ impl Draft {
             });
         }
         Ok((answers, first))
-    }
-
-    /// What was added since a change, and what is no longer there.
-    fn routed_json(&self, before: &[super::draft::DraftItem], first: u32) -> Value {
-        let own = || self.items.iter().filter(|item| item.id >= first);
-        let (mut total, mut vias) = (0.0, 0);
-        let mut widths: BTreeMap<String, f64> = BTreeMap::new();
-        let mut moved: BTreeSet<&str> = BTreeSet::new();
-        for item in own() {
-            match &item.change {
-                Change::Track { points, width, .. } => {
-                    total += length(points);
-                    *widths.entry(width.to_string()).or_default() += length(points);
-                }
-                Change::Via { .. } => vias += 1,
-                Change::Unroute { ids } => moved.extend(self.nets_of(ids)),
-                Change::Move { .. }
-                | Change::Keepout { .. }
-                | Change::Zone(_)
-                | Change::Print(_) => {}
-            }
-        }
-        let widths = widths.into_iter();
-        let widths: BTreeMap<_, _> = widths
-            .map(|(width, length)| (width, round_mm(length)))
-            .collect();
-        let still = |id: u32| self.items.iter().any(|item| item.id == id);
-        let dropped = before.iter().filter(|item| !still(item.id));
-        let dropped: Vec<u32> = dropped.map(|item| item.id).collect();
-        for item in before.iter().filter(|item| dropped.contains(&item.id)) {
-            if let Change::Track { net, .. } | Change::Via { net, .. } = &item.change {
-                moved.insert(net);
-            }
-        }
-        json!({
-            "unit": "mm",
-            "lengthMm": round_mm(total),
-            "vias": vias,
-            "widthsMm": widths,
-            "added": own().next().is_some(),
-            "ids": own().map(|item| item.id).collect::<Vec<_>>(),
-            "moved": moved,
-            "dropped": dropped,
-        })
     }
 }
 

@@ -21,7 +21,7 @@ The exit code is 2 then, also when a check of another file failed, because nobod
 
 ## A test without a result
 
-A test can need a program besides KiCad: `Simulation`, `FrequencyResponse`, and `PortImmunity` need ngspice, and `Logic` needs GHDL. When it is not there, or something else goes wrong, such as a part that does not exist or a supplier that does not answer, the test fails, but it says nothing about the board. The end of the run names these tests and what to do:
+A test can need a program besides KiCad: `Simulation`, `FrequencyResponse`, and `PortImmunity` need ngspice, and `Logic` needs GHDL. When it is not there, or something else goes wrong, such as a part that does not exist or a supplier that does not answer, or a trace that does not show enough, the test fails, but it says nothing about the board. The end of the run names these tests and what to do:
 
 ```text
 No result, because there is no program ngspice: Simulation: hold-up, Simulation: hot-plug
@@ -77,7 +77,7 @@ EOF
 }
 ```
 
-`ok` is false when a test failed or a file could not run; warnings do not change it. A test [without a result](#a-test-without-a-result) has `noResult: true`, `summary.withoutResult` counts them, and `missing` lists each missing `program` with a `hint` how to get it and its `tests`. `broken` lists those files, each with its `problems`, and is missing when there are none. `tests` has one entry per printed line. Its `status` is `passed`, `failed`, `warning`, or `skipped`, and `notes` holds what the test says besides its findings, such as what it could not check. The terminal shows the notes under the line, also when it passes. `subtest` is the name `tests.skipped` takes; a line about the whole file has none. `file` is the test file, or the type for a single run.
+`ok` is false when a test failed or a file could not run; warnings do not change it. A test [without a result](#a-test-without-a-result) has `noResult: true`, `summary.withoutResult` counts them, and `missing` lists each missing `program` with a `hint` how to get it and its `tests`. `broken` lists those files, each with its `problems`, and is missing when there are none. `tests` has one entry per printed line. Its `status` is `passed`, `failed`, `warning`, or `skipped`, and `notes` holds what the test says besides its findings, such as what it could not check. The terminal shows the notes under the line, also when it passes. `line` is the whole line when it says more than the name, usually what was measured: `peak VIN 0 V to 12 V`. The simulated tests also list in `held` each value that is inside its limit: `{ "what": "VIN", "value": 12.0, "max": 25.0, "unit": "V" }`, with `min` or `max`. `subtest` is the name `tests.skipped` takes; a line about the whole file has none. `file` is the test file, or the type for a single run.
 
 Every finding has `test`, `file`, `severity` (`error` or `warning`), and `message`. The rest is there when the test knows it:
 
@@ -130,6 +130,7 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 - [`Simulation`](tests/Simulation.md) — a few parts over time, calculated by ngspice. `expect` maps a name to a signal and its limits, the longest time beyond a level, or the energy of a part. Needs the program ngspice.
 - [`FrequencyResponse`](tests/FrequencyResponse.md) — a few parts over frequency, calculated by ngspice: an impedance, a gain, or what a filter changes. Finds a filter that makes the noise worse at its resonance. Needs the program ngspice.
 - [`PortImmunity`](tests/PortImmunity.md) — what a dip of the supply, a discharge, a surge, or a burst at a connector does behind its clamp and its filter, calculated by ngspice. Needs the program ngspice.
+- [`SpectrumLimits`](tests/SpectrumLimits.md) — a trace of an analyser, an EMI receiver, or a simulation in a CSV file, against a limit line that you give with its source. Says where the margin is smallest, and what the trace does not show.
 - [`Logic`](tests/Logic.md) — whether chips work together: tests in VHDL on the connections of the schematic, run by GHDL. `benches` has one or more of them, each a line. Needs the program GHDL.
 - [`RadioIntegration`](tests/RadioIntegration.md) — copper in the area of an antenna on any layer, and the radiated power of each antenna under [`product.radio`](product.md) against limits that you give.
 - [`EMCValidator`](tests/EMCValidator.md) — geometric EMC risk screen. The [product](product.md) says which connectors lead outside. `checks` turns each subtest on or off and overrides its defaults.

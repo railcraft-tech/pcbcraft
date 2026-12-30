@@ -1,11 +1,10 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use anyhow::{bail, ensure, Result};
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::stackup::{Build, Offer, Stackup};
 use serde_json::{json, Value};
 
 use super::millimetres;
+use crate::calendar::day;
 use crate::ports::StackupCatalog;
 
 /// Somebody who makes boards, and what users call them.
@@ -158,28 +157,9 @@ pub fn named(factory: Factory, name: &str, board: Option<Build>) -> Result<Offer
     bail!("{}", unknown(&what, name, &all))
 }
 
-/// `2026-12-29`, in universal time.
-fn day(time: SystemTime) -> String {
-    let seconds = time.duration_since(UNIX_EPOCH);
-    let days = seconds.map_or(0, |own| own.as_secs() / 86_400);
-    // Years begin in March here, so that the odd day comes last. An era has 400
-    // years, and the first one began before 1970.
-    let days = days + 719_468;
-    let (era, day) = (days / 146_097, days % 146_097);
-    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let date = day - (153 * month + 2) / 5 + 1;
-    let (year, month) = match month {
-        0..=9 => (year, month + 3),
-        _ => (year + 1, month - 9),
-    };
-    format!("{:04}-{month:02}-{date:02}", era * 400 + year)
-}
-
 #[cfg(test)]
 pub(super) mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use pcbcraft_domain::stackup::{Sheet, SheetKind};
 
@@ -331,14 +311,5 @@ pub(super) mod tests {
         assert!(told.contains("thick"), "{told}");
         let told = named(MILL, "other", None).unwrap_err().to_string();
         assert!(told.contains("stackup_list"), "{told}");
-    }
-
-    #[test]
-    fn days_are_those_of_the_calendar() {
-        let at = |days: u64| day(UNIX_EPOCH + Duration::from_secs(days * 86_400 + 5));
-        assert_eq!(at(0), "1970-01-01");
-        assert_eq!(at(11_016), "2000-02-29");
-        assert_eq!(at(11_017), "2000-03-01");
-        assert_eq!(at(20_819), "2027-01-01");
     }
 }

@@ -9,8 +9,8 @@ use clap::ValueEnum;
 
 use self::args::{
     BoardProfile, OutputFormat, ALTERNATIVES_FORMATS, DISTANCE_FORMATS, DUMP_FORMATS,
-    NET_CLASS_FORMATS, NET_DUMP_FORMATS, SCRIPT_API_FORMATS, SCRIPT_LIST_FORMATS, SPICE_FORMATS,
-    TESTS_FORMATS,
+    EVIDENCE_FORMATS, NET_CLASS_FORMATS, NET_DUMP_FORMATS, SCRIPT_API_FORMATS, SCRIPT_LIST_FORMATS,
+    SPICE_FORMATS, TESTS_FORMATS,
 };
 use self::geometry::GeometryKind;
 use self::output::Outcome;
@@ -21,6 +21,7 @@ pub mod board;
 pub(crate) mod board_picture;
 pub mod components;
 pub mod elmer;
+pub mod evidence;
 pub mod export;
 pub mod footprint;
 pub mod geometry;
@@ -425,6 +426,21 @@ fn registry() -> Vec<Tool> {
             description: "Write Gerbers and drill files into a zip.",
             input_schema: schema(in_variant.clone(), &[]),
             run: |cwd, args: args::FileArgs| export::gerbers(cwd, &args),
+        },
+        tool! {
+            name: "export_evidence",
+            description: "Run the tests and write down what came out, for the user's own technical documentation: every test that failed, warned, was skipped, has no result, or found nothing, with values and limits, the names and SHA-256 of the files, the versions of the programs, and the time. Writes a page (Markdown) and the same as data (JSON), from one run. Exit code 0 means that the record is written, also when tests failed: read the counts in the notes. It is no proof that a product meets a law or a standard; never call it one. The skill pcbcraft-evidence says how to use it.",
+            input_schema: schema(
+                json!({
+                    "directory": {"type": "string", "description": "Directory of JSON files. Defaults to tests/pcbcraft."},
+                    "name": {"type": "string", "description": "One test file, without an extension. The record names the others as not run."},
+                    "group": {"type": "string", "description": "Only the files named under tests.groups in pcbcraft.yaml. Not together with name. The record names the others as not run."},
+                    "output": {"type": "string", "description": "Where the record goes, relative to cwd and without an ending. Defaults to <project>-evidence, which gives <project>-evidence.md and <project>-evidence.json. With .md or .json at the end only that file is written. - and inline return the page, or the data with format json."},
+                    "format": format_property(EVIDENCE_FORMATS, "human writes only the page, json only the data. Omit it for both.")
+                }),
+                &[],
+            ),
+            run: |cwd, args: args::EvidenceArgs| evidence::export(cwd, &args),
         },
         tool! {
             name: "export_drawing",

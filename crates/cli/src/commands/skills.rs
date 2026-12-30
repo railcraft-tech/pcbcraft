@@ -245,6 +245,10 @@ mod tests {
         assert!(bundled.contains(&"lcsc/SKILL.md"), "{bundled:?}");
         assert!(bundled.contains(&"emc/SKILL.md"), "{bundled:?}");
         assert!(
+            bundled.contains(&"pcbcraft-evidence/SKILL.md"),
+            "{bundled:?}"
+        );
+        assert!(
             bundled.contains(&"pcbcraft-scripting/SKILL.md"),
             "{bundled:?}"
         );

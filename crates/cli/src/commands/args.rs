@@ -34,6 +34,7 @@ pub const TESTS_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::
 pub const SCRIPT_LIST_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 pub const SPICE_FORMATS: &[OutputFormat] = &[OutputFormat::Json, OutputFormat::Png];
 pub const SCRIPT_API_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
+pub const EVIDENCE_FORMATS: &[OutputFormat] = &[OutputFormat::Human, OutputFormat::Json];
 
 impl OutputFormat {
     pub fn name(self) -> &'static str {
@@ -106,6 +107,10 @@ pub fn script_api_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat
 
 pub fn spice_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
     OutputFormat::restricted(d, SPICE_FORMATS)
+}
+
+pub fn evidence_format<'de, D: Deserializer<'de>>(d: D) -> Result<Option<OutputFormat>, D::Error> {
+    OutputFormat::restricted(d, EVIDENCE_FORMATS).map(Some)
 }
 
 /// A list, or its only value without the brackets.
@@ -354,6 +359,27 @@ pub struct RunArgs {
     #[arg(long, value_parser = OutputFormat::parser(TESTS_FORMATS), default_value = "human")]
     #[serde(deserialize_with = "tests_format")]
     pub format: OutputFormat,
+}
+
+#[derive(Debug, Args, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct EvidenceArgs {
+    /// Directory of JSON files. Defaults to tests/pcbcraft.
+    pub directory: Option<PathBuf>,
+    /// Run one test file. The name has no extension.
+    #[arg(long, conflicts_with = "group")]
+    pub name: Option<String>,
+    /// Run the files named under tests.groups in pcbcraft.yaml.
+    #[arg(long, conflicts_with = "name")]
+    pub group: Option<String>,
+    /// Where the record goes, without an ending. With `.md` or `.json` at the end
+    /// only that file is written [default: `<project>-evidence`].
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// `human` writes only the page, `json` only the data [default: both].
+    #[arg(long, value_parser = OutputFormat::parser(EVIDENCE_FORMATS))]
+    #[serde(deserialize_with = "evidence_format")]
+    pub format: Option<OutputFormat>,
 }
 
 #[derive(Debug, Args, Deserialize, Default)]

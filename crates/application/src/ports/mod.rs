@@ -30,6 +30,7 @@ mod stackup;
 mod supply;
 mod symbol_library;
 mod test_printer;
+mod text_files;
 mod waiting_changes;
 
 pub use board::BoardSource;
@@ -45,7 +46,7 @@ pub use drawing_renderer::DrawingRenderer;
 pub use easyeda::{CadDocument, EasyedaCad, FootprintStore, SavedFootprint};
 pub use fabrication::Fabrication;
 pub use field_solver::{FieldSolver, RawCase, RawFile, RawFiles, RawProgram, WaveRun, WaveSolver};
-pub use finding::{Finding, Repair};
+pub use finding::{Finding, Held, Limit, Repair};
 pub use footprint_exporter::{Exported, FootprintExporter, PartFootprint, ProjectLibrary};
 pub use footprint_library::{FootprintLibrary, InLibrary};
 pub use logic_simulator::{LogicJob, LogicLog, LogicSimulator, RunStopped};
@@ -69,4 +70,5 @@ pub use symbol_library::{SymbolEntry, SymbolLibrary};
 pub use test_printer::{
     BrokenFile, RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus, Unanswered,
 };
+pub use text_files::TextFiles;
 pub use waiting_changes::{Added, Moved, WaitingChange, WaitingChanges};

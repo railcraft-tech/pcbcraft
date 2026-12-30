@@ -10,9 +10,9 @@ use serde_json::Value;
 
 use super::{is_band, line, told, told_band};
 use crate::circuit::arguments::amount;
-use crate::ports::{Finding, TestStatus};
+use crate::ports::{Finding, Limit, TestStatus};
 use crate::product::Radio;
-use crate::validate::limits::{beyond, is_above, told as told_beside};
+use crate::validate::limits::{beyond, is_above, told as told_beside, within};
 use crate::validate::validator::Line;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -99,6 +99,7 @@ pub(super) fn radiated(radios: &[Radio], limits: &[RadiatedLimit]) -> Result<Lin
             .to_string(),
     ];
     let mut findings = Vec::new();
+    let mut held = Vec::new();
     for radio in radios {
         let [power, gain, loss] = match numbers(radio) {
             Ok(own) => own,
@@ -146,10 +147,16 @@ pub(super) fn radiated(radios: &[Radio], limits: &[RadiatedLimit]) -> Result<Lin
                 );
                 let finding = beyond(text, own, *max, Unit::DecibelMilliwatt);
                 findings.push(finding.part(&radio.part));
+            } else {
+                let what = format!("the radiated power of {}", told(radio));
+                held.push(within(&what, own, Limit::Max(*max), Unit::DecibelMilliwatt));
             }
         }
     }
-    Ok(line("radiated-power", notes, findings))
+    Ok(Line {
+        held,
+        ..line("radiated-power", notes, findings)
+    })
 }
 
 struct Exposure<'a> {
@@ -202,6 +209,7 @@ pub(super) fn exposure(radios: &[Radio], limits: &[ExposureLimit]) -> Result<Lin
         notes.push("each entry alone; what sends at the same time adds up".into());
     }
     let mut findings = Vec::new();
+    let mut held = Vec::new();
     for radio in radios {
         let Ok([power, gain, loss]) = numbers(radio) else {
             let text = "the radiated power is not known, so no distance is either";
@@ -249,10 +257,17 @@ pub(super) fn exposure(radios: &[Radio], limits: &[ExposureLimit]) -> Result<Lin
                 );
                 let finding = Finding::new(TestStatus::Failed, text).part(&radio.part);
                 findings.push(finding.measured(reached * 1e3, distance * 1e3, "mm"));
+            } else {
+                let what = format!("where the field of {} is below {max}", told(radio));
+                let limit = Limit::Max(*distance);
+                held.push(within(&what, reached.max(near), limit, Unit::Metre));
             }
         }
     }
-    Ok(line("exposure-distance", notes, findings))
+    Ok(Line {
+        held,
+        ..line("exposure-distance", notes, findings)
+    })
 }
 
 #[cfg(test)]
@@ -295,8 +310,13 @@ mod tests {
             good.notes[1],
             "U1 at 2.4 GHz: 17 dBm + 2 dBi - 1 dB = 18 dBm, 2 dB below 20 dBm (EN 300 328)"
         );
+        assert_eq!(
+            serde_json::to_value(&good.held).unwrap(),
+            json!([{ "what": "the radiated power of U1 at 2.4 GHz", "value": 18.0, "max": 20.0, "unit": "dBm" }])
+        );
         let bad = radiated_by(&[radio(Some(5.0))], "2.4GHz");
         assert_eq!(bad.status, TestStatus::Failed);
+        assert_eq!(bad.held, []);
         assert_eq!(
             bad.texts(),
             [

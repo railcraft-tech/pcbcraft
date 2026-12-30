@@ -21,6 +21,10 @@ Built after [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
 - `c.disturb(nets, args)` in scripts, and the ready script `port-events`, for the same disturbances.
 - The ready scripts `emi-filter`, for what an input filter does to the noise on the cable, and `pdn`, for the impedance of a supply and its dip after a jump of the current.
 - `c.without(names)` in scripts: the same circuit without a filter.
+- The test [`SpectrumLimits`](docs/user-guide/tests/SpectrumLimits.md): the CSV file of an analyser, an EMI receiver, or a simulation against a limit line that you give with its source. It adds the factors of probe, cable, and limiter, says where the margin is smallest and which converter a peak fits, and has no result where the detector, the bandwidth, or a gap between the points could hide something.
+- [`export evidence`](docs/user-guide/evidence.md) runs the tests and writes a page and JSON for the documentation of a product: what failed, what has no result, what was skipped or left out, and what is in order, with values and limits, the SHA-256 of the files, and the versions of the programs. The skill `pcbcraft-evidence` says how to get there and what the record must not claim.
+- `product.documents` in `pcbcraft.yaml` names what only a laboratory or a document can show, for that record.
+- `tests run --format json` has in `held` each value that a simulated test measured inside its limit, and in `line` the whole printed line.
 
 ### Changed
 

@@ -1,9 +1,10 @@
 //! One implementation per test type.
 
 use anyhow::Result;
+use jsonschema::{Draft, Validator as JsonValidator};
 use serde_json::{json, Map, Value};
 
-use crate::ports::{Finding, TestStatus};
+use crate::ports::{Finding, Held, TestStatus};
 
 use super::scheduler::TestContext;
 
@@ -18,6 +19,8 @@ pub struct Line {
     /// compares them all and the data of a run lists them all, so nothing is
     /// left out here.
     pub details: Vec<Finding>,
+    /// What is inside its limits. The data of a run has it, and nothing prints it.
+    pub held: Vec<Held>,
     /// Findings printed; the rest are counted. `None` prints all of them.
     pub cap: Option<usize>,
     /// Print which findings of a failed line only warn.
@@ -33,6 +36,7 @@ impl Default for Line {
             status: TestStatus::Passed,
             notes: Vec::new(),
             details: Vec::new(),
+            held: Vec::new(),
             cap: None,
             marks_warnings: false,
             assertions: 1,
@@ -198,6 +202,13 @@ pub fn spec_schema(properties: Value, required: &[&str]) -> Value {
     })
 }
 
+/// The schema as a run checks it. The tests of a type ask the same, because each
+/// draft leaves out in silence the words that it does not know.
+pub(crate) fn compiled(schema: &Value) -> Result<JsonValidator> {
+    let mut options = JsonValidator::options();
+    Ok(options.with_draft(Draft::Draft202012).build(schema)?)
+}
+
 /// The schema of `checks` in a spec: settings for single checks, by their name.
 pub(super) fn checks_schema(names: &[&str], settings: impl Fn(&str) -> Value) -> Value {
     let checks = names.iter();
@@ -257,6 +268,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
     use super::radio_integration::RadioIntegration;
     use super::routing_angles::RoutingAngles;
     use super::simulation::Simulation;
+    use super::spectrum_limits::SpectrumLimits;
     use super::thermal_vias::ThermalVias;
     static ALL: &[&dyn ValidatorInterface] = &[
         &ErcValidator,
@@ -284,6 +296,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
         &Simulation,
         &FrequencyResponse,
         &PortImmunity,
+        &SpectrumLimits,
         &Logic,
         &EMCValidator,
         &RadioIntegration,

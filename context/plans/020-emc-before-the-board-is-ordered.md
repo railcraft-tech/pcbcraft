@@ -24,8 +24,8 @@ Each stage can be used by itself. It ends with its tests, the user guide, the sk
 | 2. The product and its ports | `product.ports` and `product.frequencies` in `pcbcraft.yaml`, read by `EMCValidator`. The check `port-protection`: each pin that leaves the product has a clamp or a filter, or is named as bare | A project without `product` gives the same output but for a note. A bare pin beside a protected one is found | 2026-12-30, installed |
 | 3. Filters and supplies | The test `FrequencyResponse`: an impedance or a transfer stays below a limit from one frequency to another. `Simulation` gets the longest time beyond a level, and energy. The scripts `emi-filter` and `pdn` | The experiments 1 and 4 of the review give the same numbers as tests. Without the damping branch the filter test fails near 340 kHz | 2026-12-30, installed |
 | 4. Disturbances at a port | The test `PortImmunity` with `dip`, `esd`, `surge`, and `burst`, and a script for each. The inductance of the return comes from the layout, by `b.inductance` | The experiments 2, 3, 5, and 6 are repeated. Each generator is tested open and shorted before it meets a circuit | 2026-12-30, installed |
-| 5. Measured traces | The test `SpectrumLimits`: a CSV file of an analyser or a simulation against a limit line with its source. `harmonic-limits` uses the same comparison | A peak trace against a quasi-peak limit is refused, and so is a band without points. `harmonic-limits` gives its old output | open |
-| 6. Evidence | `pcbcraft export evidence` for the results of a run, and the skill `pcbcraft-evidence` | Failed, passed, skipped, and missing results are all in the file. No missing value becomes a zero | open |
+| 5. Measured traces | The test `SpectrumLimits`: a CSV file of an analyser or a simulation against a limit line with its source. `harmonic-limits` uses the same comparison | A peak trace that is above a limit for quasi-peak has no result, and neither has a band without points. A peak trace below that limit passes, for the reason [below](#measured-traces). `harmonic-limits` gives its old output | 2026-12-30, installed |
+| 6. Evidence | `pcbcraft export evidence` for the results of a run, and the skill `pcbcraft-evidence` | Failed, passed, skipped, and missing results are all in the file. No missing value becomes a zero | 2026-12-30, installed |
 | 7. RED | `product.radio` and the test `RadioIntegration`: the keep-out of the antenna on every layer, the radiated power by mode and antenna, and the distance for exposure. What only documents can show goes into the export | The table of plan 018 is repeated: 18 dBm passes, 21 dBm fails, an unknown gain warns and gives no number | 2026-12-30, on its branch |
 
 Stage 5 comes before RED, because the power density, the bandwidth, and the unwanted emissions of a transmitter are traces against a limit too.
@@ -54,7 +54,7 @@ Stage 5 comes before RED, because the power density, the bandwidth, and the unwa
 
 ### The product and its ports
 
-- `ports` and `frequencies` are all of `product` so far. Both have readers: ports in `port-protection`, `io-filtering`, `esd-path`, and `clock-routing`, frequencies in the four checks that know clocks.
+- `ports` and `frequencies` were all of `product` at this stage. Both have readers: ports in `port-protection`, `io-filtering`, `esd-path`, and `clock-routing`, frequencies in the four checks that know clocks.
 - **Without `ports` the new check judges nothing.** On a copy of longfred-v1b 14 parts are called like a connector, and six of them are inside the product. Guessing would have failed those. The note names the parts that could be ports, so an agent finds the key.
 - **Every pin is followed to the first chip**, through up to three parts that let a pulse through. A clamp or a filter on the way ends the search, and so does 1 µF to ground, the limit that `esd-path` already has, or a resistor with a capacitor behind it. What counts as a chip is every part that is not passive, a contact, or mechanical, so an unknown letter is asked about instead of passed over.
 - Nothing before a chip fails, and a resistor alone warns: 1 kΩ limits the current of a pulse, but a small one sparks over.
@@ -84,6 +84,40 @@ Stage 5 comes before RED, because the power density, the bandwidth, and the unwa
 - There is one script, `port-events`, and not one for each event: they differ only in the generator, and `c.disturb` has all four.
 - **Not built: a note for a port that no test looks at.** A test knows only its own file, and in a run of a group the others are missing, so the note would be wrong there. `port-protection` looks at every named port without a file.
 - A dip pulls the port down. A supply that is unplugged leaves it open, which is easier for the circuit. The guide says how to describe that with a diode.
+
+### Measured traces
+
+- **A peak trace is not refused at a limit for quasi-peak, it is answered as far as it goes.** The plan wanted to refuse it. But the usual way in a laboratory is a quick scan with the peak detector first, and quasi-peak only where that is too high, because peak never reads less. To refuse would take away the one good answer that a designer with a cheap analyser can get. So below the limit passes, and above it has no result, with the frequency and what to measure there. The other way round, an average trace above a limit for quasi-peak fails, and below it has no result. Quasi-peak and RMS say nothing about each other.
+- **What is open has no result, and is no warning.** A warning would leave the run green, and a failure could get into a baseline. No result does neither, since stage 1.
+- **Another bandwidth counts with 20·log₁₀ of the ratio**, the most that it changes, for short pulses. A steady tone reads the same in both. 10 kHz for 9 kHz is 0.9 dB, and 100 kHz for 120 kHz is 1.6 dB. So analysers without the filters of CISPR are of use. Two tones at the edge of a filter can differ by some tenths of a decibel more, because filters have different shapes.
+- **Points may be half a bandwidth apart**, the usual step of a receiver. Where they are farther apart, or a band has none, there is no result. An analyser shows some hundred points and would never keep to that, so `swept` says that each point is the highest value on the way to the next one. It is accepted for the peak detector alone. Where such a way touches two limits or leaves the limit, the lower one has to be kept, and only what is above the higher one fails.
+- A band narrower than the step passed at first, because no point was in it and the points around it were close enough. Now each band needs a point.
+- `harmonics_of` looks only at multiples of a frequency, for a list of harmonics such as those of the mains current. There a harmonic without a point has no result.
+- **`limits` are bands and nothing else.** Two levels at the ends of a band make a slope, two bands that meet make a step, and what lies between two bands has no limit. At a step the lower one counts, as 47 CFR 15.107 says.
+- **`gives` is there so that a forgotten factor is found.** A voltage behind a current probe is no current. Without `gives` the test refuses to compare the two, and `gives` without a factor is a mistake in the file.
+- What a CSV file leaves unclear is an error and no guess: a third column with numbers, or a unit in its header that is not the one of the test. Of two points with the same frequency the higher one counts.
+- **A peak is named after a source only when that means something.** With a wide filter or a low frequency some harmonic fits everywhere. A name comes only when a peak anywhere would have fitted by chance in at most one case of five.
+- The example in the guide is the American rule, 47 CFR 15.107(a), because anybody can read it. The numbers of CISPR 32 were not found in a public source, so they are not there.
+- `harmonic-limits` uses `Band::smallest_margin` of `domain::spectrum`. The old and the new code gave the same bytes for 4000 made-up inputs.
+- A test file is read through the new port `TextFiles`, because analysers write UTF-16 and Latin-1 too.
+- **Not built: a list of final values beside a scan.** A laboratory scans with peak and then measures quasi-peak at six frequencies. The test wants a whole trace with the right detector before it turns green. Two files for one limit would be the next step, when somebody has such a list.
+- Not built either: limits in watts, V/m, and dB alone, such as S11 of an antenna.
+- **Found on the way: rules between two keys did nothing in a run.** The scheduler read the schemas as draft 7, which does not know `dependentRequired` and `dependentSchemas` and says nothing about it. So `FrequencyResponse` took a `source` without a `gain`. The unit tests used a newer draft and saw no mistake. Now both ask `validator::compiled`, with draft 2020-12.
+- With `export evidence` merged first, a passing line has the level that is closest to its limit in `held`, and the CSV files are among the files with a SHA-256.
+
+### Evidence
+
+- **The export runs the tests itself, once, in the way of `tests run`.** A saved report of `tests run --format json` does not say which files it is about, when it was made, and with which programs. Hashes that are taken later could belong to another state of the board. So the JSON of the export is what somebody keeps, and there is no second way in.
+- The page and the data come from the same run, so both are written by default. An ending or `--format` asks for one of them.
+- Exit code 0 means that the record is written, also when tests failed. `tests run` judges, and an export that fails with the tests would keep people from recording failures. A file that changed during the run gives 1, because then nobody knows what the results are about.
+- **The record knows no test type.** It takes the lines and findings as they are. For values of passed tests, which nobody had as data, a line got `held`. `Simulation`, `FrequencyResponse`, and `PortImmunity` fill it, and `limits::within` is there for the next one.
+- The page counts "without a result" apart from "failed", and `run.summary.failed` in the data counts both, as `tests run` does. Changing that would break whoever reads the data today.
+- The project, its rules, all sheets, the board, the test files, `pcbcraft.yaml`, and every other file that a spec names get a SHA-256. Libraries do not: KiCad copies what it uses into the sheets and the board.
+- The version of pcbcraft is the same for every build so far, so the program has a SHA-256 too.
+- **`product.documents` is the only new key**, a name and maybe a file. What only a laboratory or a paper can show, such as R08 to R16, is one line there. pcbcraft reads none of these files and says so.
+- Not taken from the proposal: states of a review and names of reviewers, modes and scenarios, versions of firmware, margins as a verdict, identifiers for each result, a list of standards, and the draft of a second program that writes the report. Nothing here reads them, and some of them would look like a judgement that nobody made. A PDF is not there either: the PDF writer of pcbcraft draws the page of `export drawing` and sets no text, and every viewer of Markdown prints.
+- No sentence of the page has the words "compliant", "CE", or "passed" of its own, and a test holds that. Names and messages from the design stand as they are.
+- The skill links the text of the directives and says when it was read. Which of them apply is a decision of the manufacturer.
 
 ### RED
 

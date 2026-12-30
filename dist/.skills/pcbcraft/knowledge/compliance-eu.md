@@ -146,6 +146,7 @@ United Kingdom: UKCA, with CE still accepted for many products. USA: FCC part 15
 
 - `EMCValidator` as a risk screen. Its result is not evidence of conformity and must not be named as such in the file.
 - `export_bom`, `export_drawing`, and `components_show` deliver papers for the technical file.
+- `export_evidence` writes down which tests ran on which files, with values, limits, and gaps, for the design calculations in the file. It is no test report of a laboratory: [pcbcraft-evidence](../../pcbcraft-evidence/SKILL.md).
 - `PartAvailability` does not say whether a part is RoHS conformant.
 
 ## Usual mistakes

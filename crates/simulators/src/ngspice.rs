@@ -46,6 +46,11 @@ impl Ngspice {
         self.program.ensure_installed()
     }
 
+    /// `None` when it does not say it.
+    pub fn version(&self) -> Option<String> {
+        self.program.version(&self.scratch)
+    }
+
     fn output(
         &self,
         netlist: &str,

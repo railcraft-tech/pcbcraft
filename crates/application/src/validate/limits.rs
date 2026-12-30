@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::validator::Line;
 use crate::circuit::arguments::amount;
 use crate::circuit::short;
-use crate::ports::{Finding, TestStatus};
+use crate::ports::{Finding, Held, Limit, TestStatus};
 
 /// `min`, `max`, or both, as the file of a test has them.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -37,9 +37,11 @@ pub(super) fn limit_schema(units: &[Unit]) -> Value {
 fn pattern(unit: Unit) -> String {
     let either_case = |ending: &str| {
         let letters = ending.chars();
-        let letters = letters.map(|own| match own.is_ascii_alphabetic() {
-            true => format!("[{}{own}]", own.to_ascii_uppercase()),
-            false => own.to_string(),
+        let letters = letters.map(|own| match own {
+            // The two ways to write the sign, and the letter that stands for it.
+            'u' => "[Uu\u{b5}\u{3bc}]".to_string(),
+            own if own.is_ascii_alphabetic() => format!("[{}{own}]", own.to_ascii_uppercase()),
+            own => own.to_string(),
         });
         letters.collect::<String>()
     };
@@ -71,6 +73,20 @@ pub(super) fn beyond(text: String, value: f64, limit: f64, unit: Unit) -> Findin
         limit: Some(short(limit)),
         unit: Some(unit.symbol()),
         ..Finding::new(TestStatus::Failed, text)
+    }
+}
+
+/// `what` is a value on the right side of its limit.
+pub(super) fn within(what: &str, value: f64, limit: Limit, unit: Unit) -> Held {
+    let limit = match limit {
+        Limit::Min(own) => Limit::Min(short(own)),
+        Limit::Max(own) => Limit::Max(short(own)),
+    };
+    Held {
+        what: what.into(),
+        value: short(value),
+        limit,
+        unit: unit.symbol(),
     }
 }
 
@@ -118,6 +134,12 @@ impl Limits {
             too_high.map(|max| finding(highest, max, "above")),
             too_low.map(|min| finding(lowest, min, "below")),
         ];
+        let held = [
+            max.filter(|_| too_high.is_none())
+                .map(|max| within(what, highest.value, Limit::Max(max), unit)),
+            min.filter(|_| too_low.is_none())
+                .map(|min| within(what, lowest.value, Limit::Min(min), unit)),
+        ];
         let [from, to] = own.map(|own| labelled(own.value, unit.symbol()));
         let range = match lowest.value == highest.value {
             true => to,
@@ -125,24 +147,25 @@ impl Limits {
         };
         let findings: Vec<Finding> = findings.into_iter().flatten().collect();
         let count = findings.len();
-        Ok(Line::from_findings(
-            &format!("{name} {range}"),
-            findings,
-            count,
-        ))
+        Ok(Line {
+            held: held.into_iter().flatten().collect(),
+            ..Line::from_findings(&format!("{name} {range}"), findings, count)
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use pcbcraft_domain::spectrum::LevelUnit;
     use serde_json::json;
 
+    use super::super::validator::compiled;
     use super::*;
 
     #[test]
     fn a_limit_needs_a_unit_that_fits() {
         let is_right = |units: &[Unit], text: &str| {
-            let schema = jsonschema::validator_for(&limit_schema(units)).unwrap();
+            let schema = compiled(&limit_schema(units)).unwrap();
             schema.is_valid(&json!(text))
         };
         for (units, text, wanted) in [
@@ -159,6 +182,9 @@ mod tests {
             (&[Unit::WattPerSquareMetre], "10 W/m²", true),
             (&[Unit::WattPerSquareMetre], "10W/m2", true),
             (&[Unit::WattPerSquareMetre], "10W", false),
+            (&LevelUnit::UNITS, "56dBµV", true),
+            (&LevelUnit::UNITS, "56 dBuV/m", true),
+            (&LevelUnit::UNITS, "56dB", false),
         ] {
             assert_eq!(is_right(units, text), wanted, "{text}");
         }
@@ -175,5 +201,19 @@ mod tests {
         let line = line.unwrap();
         assert_eq!(line.name, "clamp D1 takes 20 mJ");
         assert_eq!(line.texts(), ["the energy in D1 is 20 mJ, above 10 mJ"]);
+        assert_eq!(line.held, []);
+    }
+
+    #[test]
+    fn what_is_inside_its_limit_is_said_with_the_limit() {
+        let limits = json!({ "min": "4.5V", "max": "25V" });
+        let limits: Limits = serde_json::from_value(limits).unwrap();
+        let own = [4.0, 24.0].map(|value| Reading { value, at: None });
+        let line = limits.line("rail VIN", "VIN", Unit::Volt, own).unwrap();
+        assert_eq!(line.texts(), ["VIN is 4 V, below 4.5 V"]);
+        assert_eq!(
+            serde_json::to_value(&line.held).unwrap(),
+            json!([{ "what": "VIN", "value": 24.0, "max": 25.0, "unit": "V" }])
+        );
     }
 }

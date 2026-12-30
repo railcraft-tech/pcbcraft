@@ -70,7 +70,7 @@ The case, the battery, the display, and the screws near the antenna are not in t
 
 ## What only documents show
 
-No test asks for these, because all that it could see is whether a file exists. Look for them before you order:
+No test asks for these, because all that it could see is whether a file exists. Look for them before you order, and name them under [`product.documents`](../evidence.md#what-no-test-can-show), so that `export evidence` says which are still missing:
 
 - The declaration of conformity of the module, for its exact type and hardware, and the test reports behind it.
 - Which antennas the module was tested with: their type, and the highest gain. Another antenna can be below the limit for the power and still not be covered by the report.

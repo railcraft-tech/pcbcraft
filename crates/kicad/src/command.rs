@@ -39,10 +39,15 @@ impl KiCadCli {
         }
     }
 
+    /// As it says it, such as `10.0.9`.
+    pub fn full_version(&self) -> Result<String> {
+        Ok(self.run(&["version".to_string()])?.trim().to_string())
+    }
+
     /// The first two numbers, such as 10 and 0.
     pub fn version(&self) -> Result<(u32, u32)> {
-        let text = self.run(&["version".to_string()])?;
-        let mut numbers = text.trim().split('.').map(str::parse);
+        let text = self.full_version()?;
+        let mut numbers = text.split('.').map(str::parse);
         match (numbers.next(), numbers.next()) {
             (Some(Ok(major)), Some(Ok(minor))) => Ok((major, minor)),
             _ => bail!("{} names no version: {text}", self.bin.display()),

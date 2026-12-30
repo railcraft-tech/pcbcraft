@@ -88,6 +88,23 @@ impl Program {
         folders.any(|dir| is_file(&dir.join(&self.bin)))
     }
 
+    /// What it calls itself when it is asked, such as `6.1.0`.
+    pub fn version(&self, scratch: &Path) -> Option<String> {
+        let dir = folder(scratch).ok()?;
+        let (_, text) = self
+            .run(&Start {
+                args: vec!["--version".into()],
+                variables: &[],
+                dir: &dir,
+                log: &dir.join("log"),
+                results: &[],
+                limit: Duration::from_secs(10),
+                instead: "look at the program",
+            })
+            .ok()?;
+        first_number(&text)
+    }
+
     /// Runs it to its end. The text is all that it printed.
     pub fn run(&self, start: &Start) -> Result<(ExitStatus, String)> {
         self.run_watched(start, &mut || ())
@@ -151,6 +168,15 @@ impl Program {
             pause = (pause * 2).min(Duration::from_millis(20));
         }
     }
+}
+
+/// The first number of a text with all its dots. Every program puts its version
+/// before the first other number, each in words of its own.
+fn first_number(text: &str) -> Option<String> {
+    let from = &text[text.find(|own: char| own.is_ascii_digit())?..];
+    let end = from.find(|own: char| !own.is_ascii_digit() && own != '.');
+    let own = from[..end.unwrap_or(from.len())].trim_end_matches('.');
+    Some(own.to_string())
 }
 
 /// Why a run has to be stopped.
@@ -322,6 +348,23 @@ pub mod tests {
             limit,
             instead: "ask for less",
         }
+    }
+
+    #[test]
+    fn a_program_says_its_version_in_its_own_words() {
+        let dir = Dir::new("version");
+        let says = |text: &str| {
+            let program = plays(&dir, "ngspice", &format!("echo '{text}'"));
+            program.version(dir.path())
+        };
+        let of = |text: &str| says(text).unwrap_or_default();
+        assert_eq!(
+            of("******\n** ngspice-47 : Circuit level simulation program"),
+            "47"
+        );
+        assert_eq!(of("GHDL 6.1.0 (6.0.0.r794) [Dunoon edition]"), "6.1.0");
+        assert_eq!(of("ELMER SOLVER (v 26.2) STARTED AT: 2026/12/30"), "26.2");
+        assert_eq!(says("no idea"), None);
     }
 
     #[test]

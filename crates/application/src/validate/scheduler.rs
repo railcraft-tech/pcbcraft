@@ -5,16 +5,17 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use jsonschema::error::ValidationErrorKind;
-use jsonschema::{Draft, ValidationError, Validator as JsonValidator};
+use jsonschema::ValidationError;
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net::NetGraph;
 use serde_json::{json, Value};
 
+use super::validator::compiled;
 use crate::ports::{
     BoardSource, BrokenFile, CircuitSimulator, EasyedaCad, Fabrication, FieldSolver, Finding,
     FootprintLibrary, LogicSimulator, NetGraphSource, NoResult, PartCards, PartStock,
     PlacementSource, ProgramMissing, SchematicFiles, SchematicSymbols, SolidSource, SuiteHeader,
-    TestLine, TestPrinter, TestStatus, Unanswered, UsedParts,
+    TestLine, TestPrinter, TestStatus, TextFiles, Unanswered, UsedParts,
 };
 use crate::product::Product;
 
@@ -40,6 +41,8 @@ pub struct TestContext<'a> {
     pub corrections: Option<&'a Path>,
     pub drawings: &'a dyn EasyedaCad,
     pub solids: &'a dyn SolidSource,
+    /// Traces and factors that a test names.
+    pub files: &'a dyn TextFiles,
     /// What `pcbcraft.yaml` says of the product.
     pub product: &'a Product,
 }
@@ -93,12 +96,9 @@ pub fn schema_problems(test: &LoadedTest) -> Vec<String> {
     let Some(schema) = schema_for(&test.type_name) else {
         return vec![unknown("test type", &test.type_name, known_types())];
     };
-    let options = JsonValidator::options()
-        .with_draft(Draft::Draft7)
-        .build(&schema);
-    match options {
-        Ok(compiled) => {
-            let errors = compiled.iter_errors(&test.spec);
+    match compiled(&schema) {
+        Ok(rules) => {
+            let errors = rules.iter_errors(&test.spec);
             errors.flat_map(|own| described(&own, &schema)).collect()
         }
         Err(err) => vec![format!("schema: {err}")],
@@ -306,6 +306,7 @@ fn record(
         item.line.details.clear();
         item.line.notes.clear();
         item.line.findings.clear();
+        item.line.held.clear();
         item.failed = false;
         item.assertions = 0;
     }
@@ -369,6 +370,7 @@ fn finished_line(group: &str, file: &str, line: super::validator::Line) -> Finis
             duration: Duration::ZERO,
             notes: line.notes,
             findings: line.details,
+            held: line.held,
         },
         assertions: line.assertions,
         failed,
@@ -387,6 +389,7 @@ fn skipped_line(group: &str, file: &str, name: &str, subtest: bool) -> FinishedT
             details: Vec::new(),
             notes: Vec::new(),
             findings: Vec::new(),
+            held: Vec::new(),
         },
         assertions: 0,
         failed: false,
@@ -538,6 +541,7 @@ pub(crate) mod tests {
         ports: None,
         frequencies: BTreeMap::new(),
         radio: Vec::new(),
+        documents: BTreeMap::new(),
     };
 
     pub(crate) fn no_elmer() -> ProgramMissing {
@@ -604,6 +608,13 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) struct NoFiles;
+    impl TextFiles for NoFiles {
+        fn read(&self, _: &Path) -> Result<String> {
+            anyhow::bail!("no files here")
+        }
+    }
+
     pub(crate) struct NoAssembly;
     impl PlacementSource for NoAssembly {
         fn placement_files(
@@ -652,6 +663,7 @@ pub(crate) mod tests {
             corrections: None,
             drawings: &NoAssembly,
             solids: &NoSolids,
+            files: &NoFiles,
             product: &NO_PRODUCT,
         }
     }
@@ -748,10 +760,7 @@ pub(crate) mod tests {
     fn every_starter_file_passes_its_own_schema() {
         for validator in super::super::validator::validators() {
             let spec = validator.scaffold("board.kicad_pro");
-            let schema = JsonValidator::options()
-                .with_draft(Draft::Draft7)
-                .build(&validator.schema())
-                .unwrap();
+            let schema = compiled(&validator.schema()).unwrap();
             assert!(schema.is_valid(&spec), "{}: {spec}", validator.type_name());
         }
     }
@@ -766,6 +775,27 @@ pub(crate) mod tests {
         for type_name in known_types() {
             assert!(schema_for(type_name).is_some(), "{type_name}");
         }
+    }
+
+    #[test]
+    fn a_rule_between_two_keys_holds_in_a_run() {
+        let limit = |more: (&str, Value)| {
+            let mut own = serde_json::json!({ "from": "1kHz", "to": "1MHz", "max": "3Ω" });
+            own["impedance"] = "VIN".into();
+            own[more.0] = more.1;
+            let expect = serde_json::json!({ "a": own });
+            schema_problems(&LoadedTest {
+                name: "filter".into(),
+                type_name: "FrequencyResponse".into(),
+                spec: serde_json::json!({ "project": "board.kicad_pro", "expect": expect }),
+            })
+        };
+        assert_eq!(
+            limit(("harmonics_of", "50kHz".into())),
+            Vec::<String>::new()
+        );
+        let problems = limit(("source", "noise".into()));
+        assert!(problems[0].contains("gain"), "{problems:?}");
     }
 
     #[test]
@@ -1005,6 +1035,7 @@ pub(crate) mod tests {
             corrections: None,
             drawings: &NoAssembly,
             solids: &NoSolids,
+            files: &NoFiles,
             product: &NO_PRODUCT,
         };
         let tests = vec![
@@ -1098,6 +1129,7 @@ pub(crate) mod tests {
             corrections: None,
             drawings: &NoAssembly,
             solids: &NoSolids,
+            files: &NoFiles,
             product: &NO_PRODUCT,
         };
         let tests = vec![LoadedTest {

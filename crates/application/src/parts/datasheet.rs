@@ -6,7 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::parts::lcsc_number;
-use sha2::{Digest, Sha256};
+
+use crate::digest::sha256_hex;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductCard {
@@ -301,10 +302,6 @@ fn cell(text: &str) -> String {
 
 fn one_line(text: &str) -> String {
     text.replace(['\n', '\r'], " ")
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 
 fn check_image_links(markdown: &str, dir: &Path) -> Result<()> {

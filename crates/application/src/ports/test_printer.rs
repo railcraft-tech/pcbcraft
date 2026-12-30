@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::{Finding, NoResult, ProgramMissing};
+use super::{Finding, Held, NoResult, ProgramMissing};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -35,6 +35,8 @@ pub struct TestLine {
     pub notes: Vec<String>,
     /// Every finding, worst first, also those `details` leaves out.
     pub findings: Vec<Finding>,
+    /// What is inside its limits, as far as the test says it as data.
+    pub held: Vec<Held>,
 }
 
 impl TestLine {

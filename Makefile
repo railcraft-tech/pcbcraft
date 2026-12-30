@@ -40,7 +40,7 @@ test-kicad-window-11:
 # examples, the ready scripts, the test type, and netlists for spice_run. Needs
 # the program ngspice, and kicad-cli for the test type.
 test-spice:
-	$(CARGO) test -p pcbcraft --bins --test skill_scripts --test simulation --test spice ngspice -- --ignored
+	$(CARGO) test -p pcbcraft --bins --test skill_scripts --test simulation --test evidence --test spice ngspice -- --ignored
 
 # Tests in VHDL on the connections of a schematic, with mistakes that they have
 # to find, and the examples. Needs the program GHDL.

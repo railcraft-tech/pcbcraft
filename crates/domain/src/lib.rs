@@ -25,6 +25,7 @@ pub mod radio;
 pub mod schematic;
 pub mod search;
 pub mod solid;
+pub mod spectrum;
 pub mod stack;
 pub mod stackup;
 pub mod validate;

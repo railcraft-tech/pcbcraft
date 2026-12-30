@@ -7,13 +7,13 @@ use pcbcraft_application::config::Config;
 use pcbcraft_application::ports::{BrokenFile, ProgramMissing, RunSummary, TestPrinter};
 use pcbcraft_application::validate::{
     known_types, order, relative_path, run_tests_skipping, schema_problems, write_one,
-    write_scaffold, Baseline, Comparison, LoadedTest, RunReport, TestContext,
+    write_scaffold, Baseline, Comparison, LoadedTest, RunReport, RunTotals, TestContext,
 };
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::validate::TestFile;
 use pcbcraft_kicad::project::resolve_in;
 use pcbcraft_kicad::saved::SavedFile;
-use pcbcraft_kicad::{KiCad, ProjectCards};
+use pcbcraft_kicad::{KiCad, ProjectCards, ProjectFiles};
 use pcbcraft_suppliers::LiveStock;
 
 use super::args::{InitTypeArgs, OutputFormat, RunArgs, SingleRunArgs, TestsDir};
@@ -52,100 +52,116 @@ pub fn read_piped_spec(args: &mut SingleRunArgs, piped: Option<String>) -> Resul
     Ok(())
 }
 
+/// Which tests somebody asks for.
+#[derive(Clone, Copy)]
+pub struct Asking<'a> {
+    pub directory: Option<&'a Path>,
+    pub name: Option<&'a str>,
+    pub group: Option<&'a str>,
+}
+
+/// The files of the tests that somebody asks for, by the names of the tests.
+pub struct Selection {
+    pub files: Vec<(String, PathBuf)>,
+    /// The other tests in the same folder.
+    pub left_out: Vec<String>,
+}
+
+impl Asking<'_> {
+    pub fn directory(&self, cwd: &Path) -> PathBuf {
+        test_dir(cwd, self.directory)
+    }
+
+    /// The error is a mistake in the question, or that there is nothing to run.
+    pub fn select(&self, cwd: &Path, config: &Config) -> Result<Selection, String> {
+        if self.name.is_some() && self.group.is_some() {
+            return Err("pass name or group, not both\n".into());
+        }
+        let directory = self.directory(cwd);
+        if !directory.is_dir() {
+            return Err(format!("no directory {}\n", directory.display()));
+        }
+        let mut files = Vec::new();
+        collect_json(&directory, &directory, &mut files)
+            .map_err(|err| format!("pcbcraft: {err:#}\n"))?;
+        let known: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
+        let names: Vec<&str> = known.iter().map(String::as_str).collect();
+        if let Some(name) = self.name {
+            let wanted = keep_named(&mut files, name);
+            if files.is_empty() {
+                return Err(format!("{}\n", unknown("test", &wanted, &names)));
+            }
+        } else if let Some(group) = self.group {
+            let Some(own) = config.groups.get(group) else {
+                let groups: Vec<&str> = config.groups.keys().map(String::as_str).collect();
+                return Err(format!("{}\n", unknown("test group", group, &groups)));
+            };
+            if own.is_empty() {
+                return Err(format!("no test in group '{group}'\n"));
+            }
+            let missing = keep_grouped(&mut files, own);
+            if !missing.is_empty() {
+                let missing = missing.iter();
+                let lines = missing
+                    .map(|name| format!("group '{group}': {}\n", unknown("test", name, &names)));
+                return Err(lines.collect());
+            }
+        } else if files.is_empty() {
+            return Err(format!("no JSON files in {}\n", directory.display()));
+        }
+        let is_left_out = |name: &String| !files.iter().any(|(own, _)| own == name);
+        let left_out = known.iter().filter(|name| is_left_out(name)).cloned();
+        Ok(Selection {
+            left_out: left_out.collect(),
+            files,
+        })
+    }
+}
+
+impl Selection {
+    /// The tests, with the files that they name found from where they are, and the
+    /// files that are no tests.
+    pub fn load(&self) -> Result<(Vec<LoadedTest>, Vec<BrokenFile>)> {
+        let mut tests = Vec::new();
+        let mut broken = Vec::new();
+        for (name, path) in &self.files {
+            let text = fs::read_to_string(path)?;
+            match serde_json::from_str::<TestFile>(&text) {
+                Ok(file) => {
+                    let mut spec = file.spec;
+                    absolutize(path, &mut spec);
+                    tests.push(LoadedTest {
+                        name: name.clone(),
+                        type_name: file.type_name,
+                        spec,
+                    });
+                }
+                Err(err) => broken.push(unreadable(name.clone(), &err)),
+            }
+        }
+        Ok((tests, broken))
+    }
+}
+
 fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<Outcome> {
-    if args.name.is_some() && args.group.is_some() {
-        return Ok(noted(
-            cwd,
-            args,
-            Outcome::error(2, "pass name or group, not both\n".to_string()),
-        ));
-    }
-    let directory = test_dir(cwd, args.directory.as_deref());
-    if !directory.is_dir() {
-        return Ok(noted(
-            cwd,
-            args,
-            Outcome::error(2, format!("no directory {}\n", directory.display())),
-        ));
-    }
+    let setup = |message: String| Ok(noted(cwd, args, Outcome::error(2, message)));
     let config = match super::load_config(cwd) {
         Ok(config) => config,
-        Err(err) => {
-            return Ok(noted(
-                cwd,
-                args,
-                Outcome::error(2, format!("pcbcraft: {err:#}\n")),
-            ));
-        }
+        Err(err) => return setup(format!("pcbcraft: {err:#}\n")),
     };
-    let mut files = Vec::new();
-    collect_json(&directory, &directory, &mut files)?;
-    let known: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
-    let known: Vec<&str> = known.iter().map(String::as_str).collect();
-    if let Some(name) = &args.name {
-        let wanted = keep_named(&mut files, name);
-        if files.is_empty() {
-            return Ok(noted(
-                cwd,
-                args,
-                Outcome::error(2, format!("{}\n", unknown("test", &wanted, &known))),
-            ));
-        }
-    } else if let Some(group) = &args.group {
-        let Some(names) = config.groups.get(group) else {
-            let groups: Vec<&str> = config.groups.keys().map(String::as_str).collect();
-            return Ok(noted(
-                cwd,
-                args,
-                Outcome::error(2, format!("{}\n", unknown("test group", group, &groups))),
-            ));
-        };
-        if names.is_empty() {
-            return Ok(noted(
-                cwd,
-                args,
-                Outcome::error(2, format!("no test in group '{group}'\n")),
-            ));
-        }
-        let missing = keep_grouped(&mut files, names);
-        if !missing.is_empty() {
-            let mut message = String::new();
-            for name in missing {
-                message.push_str(&format!(
-                    "group '{group}': {}\n",
-                    unknown("test", &name, &known)
-                ));
-            }
-            return Ok(noted(cwd, args, Outcome::error(2, message)));
-        }
-    } else if files.is_empty() {
-        return Ok(noted(
-            cwd,
-            args,
-            Outcome::error(2, format!("no JSON files in {}\n", directory.display())),
-        ));
-    }
-    let mut tests = Vec::new();
-    let mut broken = Vec::new();
-    for (name, path) in files {
-        let text = fs::read_to_string(&path)?;
-        match serde_json::from_str::<TestFile>(&text) {
-            Ok(file) => {
-                let mut spec = file.spec;
-                absolutize(&path, &mut spec);
-                tests.push(LoadedTest {
-                    name,
-                    type_name: file.type_name,
-                    spec,
-                });
-            }
-            Err(err) => broken.push(unreadable(name, &err)),
-        }
-    }
+    let asking = Asking {
+        directory: args.directory.as_deref(),
+        name: args.name.as_deref(),
+        group: args.group.as_deref(),
+    };
+    let selection = match asking.select(cwd, &config) {
+        Ok(selection) => selection,
+        Err(message) => return setup(message),
+    };
     execute(
         cwd,
         args.junit_xml.as_deref(),
-        (tests, broken),
+        selection.load()?,
         color,
         Settings {
             config: &config,
@@ -268,45 +284,11 @@ fn execute(
     let mut comparison = Comparison::new(known.as_ref());
     let mut stdout = Vec::new();
     let mut printer = Capture::new(ConsolePrinter::new(&mut stdout, color));
-    let kicad = KiCad::from_env();
-    let stock = LiveStock::default();
-    let cards = ProjectCards;
-    let scratch = ScratchDir::new("tests");
-    let simulator = programs::circuit_simulator(&scratch);
-    let elmer = programs::installed_elmer(&scratch);
-    let logic = programs::logic_simulator(&scratch);
-    let drawings = providers::easyeda();
-    let corrections = settings.config.export.corrections.as_ref();
-    let corrections = corrections.map(|path| place(cwd, path));
-    let ctx = TestContext {
-        fabrication: &kicad,
-        used_parts: &kicad,
-        stock: &stock,
-        graph: &kicad,
-        variant: None,
-        cards: &cards,
-        boards: &kicad,
-        footprints: &kicad,
-        symbols: &kicad,
-        schematics: &kicad,
-        simulator: &*simulator,
-        field_solver: match &elmer {
-            Ok(elmer) => Ok(elmer),
-            Err(missing) => Err(missing.clone()),
-        },
-        logic: &*logic,
-        placements: &kicad,
-        corrections: corrections.as_deref(),
-        drawings: &drawings,
-        solids: &kicad,
-        product: &settings.config.product,
-    };
-    let totals = run_tests_skipping(
-        tests,
-        broken,
-        &ctx,
+    let totals = run_all(
+        cwd,
+        (tests, broken),
+        settings.config,
         &mut printer,
-        &settings.config.skipped,
         Some(&mut comparison),
     )?;
     if !totals.is_blocked() {
@@ -395,6 +377,51 @@ fn execute(
     Ok(attach_junit(cwd, junit, &report, output).about(files))
 }
 
+/// Runs tests with everything that they can ask on this computer.
+pub fn run_all(
+    cwd: &Path,
+    (tests, broken): (Vec<LoadedTest>, Vec<BrokenFile>),
+    config: &Config,
+    printer: &mut dyn TestPrinter,
+    comparison: Option<&mut Comparison>,
+) -> Result<RunTotals> {
+    let kicad = KiCad::from_env();
+    let stock = LiveStock::default();
+    let cards = ProjectCards;
+    let scratch = ScratchDir::new("tests");
+    let simulator = programs::circuit_simulator(&scratch);
+    let elmer = programs::installed_elmer(&scratch);
+    let logic = programs::logic_simulator(&scratch);
+    let drawings = providers::easyeda();
+    let corrections = config.export.corrections.as_ref();
+    let corrections = corrections.map(|path| place(cwd, path));
+    let ctx = TestContext {
+        fabrication: &kicad,
+        used_parts: &kicad,
+        stock: &stock,
+        graph: &kicad,
+        variant: None,
+        cards: &cards,
+        boards: &kicad,
+        footprints: &kicad,
+        symbols: &kicad,
+        schematics: &kicad,
+        simulator: &*simulator,
+        field_solver: match &elmer {
+            Ok(elmer) => Ok(elmer),
+            Err(missing) => Err(missing.clone()),
+        },
+        logic: &*logic,
+        placements: &kicad,
+        corrections: corrections.as_deref(),
+        drawings: &drawings,
+        solids: &kicad,
+        files: &ProjectFiles,
+        product: &config.product,
+    };
+    run_tests_skipping(tests, broken, &ctx, printer, &config.skipped, comparison)
+}
+
 /// A run in which no file could run. Its errors are no test data, so with `json` they
 /// go where every other error goes.
 fn blocked(errors: String, format: OutputFormat) -> Outcome {
@@ -405,7 +432,7 @@ fn blocked(errors: String, format: OutputFormat) -> Outcome {
 }
 
 /// The schematic and board of every project under test, as they are now.
-fn project_files(cwd: &Path, tests: &[LoadedTest]) -> Vec<SavedFile> {
+pub fn project_files(cwd: &Path, tests: &[LoadedTest]) -> Vec<SavedFile> {
     // The other boards of a stack are under test as well.
     let specs = tests.iter().flat_map(|test| {
         let boards = test.spec.get("boards").and_then(|own| own.as_array());
@@ -648,26 +675,51 @@ fn absolutize(json_path: &Path, spec: &mut serde_json::Value) {
 /// The files that a spec can name.
 fn absolutize_paths(base: &Path, spec: &mut serde_json::Value) {
     // An absolute path stays as it is.
-    let absolute = |own: &mut serde_json::Value| {
+    for own in files_named(spec) {
         if let Some(path) = own.as_str().map(|path| base.join(path)) {
             *own = path.display().to_string().into();
         }
-    };
-    for key in ["project", "local"] {
-        spec.get_mut(key).into_iter().for_each(absolute);
     }
-    let models = spec.get_mut("models").and_then(|own| own.as_array_mut());
-    models.into_iter().flatten().for_each(absolute);
-    for (list, key) in [("cases", "step"), ("boards", "project")] {
-        let items = spec.get_mut(list).and_then(|own| own.as_array_mut());
-        let items = items.into_iter().flatten();
-        items.filter_map(|own| own.get_mut(key)).for_each(absolute);
+}
+
+/// The places in a spec where a file can stand.
+pub fn files_named(spec: &mut serde_json::Value) -> Vec<&mut serde_json::Value> {
+    let mut found = Vec::new();
+    for (key, value) in spec.as_object_mut().into_iter().flatten() {
+        match key.as_str() {
+            "project" | "local" => found.push(value),
+            "models" => found.extend(value.as_array_mut().into_iter().flatten()),
+            "cases" => found.extend(each(value, "step")),
+            "boards" => found.extend(each(value, "project")),
+            "benches" => found.extend(files_of(value)),
+            "trace" => {
+                for (key, value) in value.as_object_mut().into_iter().flatten() {
+                    match key.as_str() {
+                        "file" => found.push(value),
+                        "factors" => found.extend(files_of(value)),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
     }
-    let benches = spec.get_mut("benches").and_then(|own| own.as_object_mut());
-    let benches = benches.into_iter().flat_map(|own| own.values_mut());
-    benches
-        .filter_map(|own| own.get_mut("file"))
-        .for_each(absolute);
+    found
+}
+
+/// The files of entries that have names.
+fn files_of(entries: &mut serde_json::Value) -> impl Iterator<Item = &mut serde_json::Value> {
+    let entries = entries.as_object_mut().into_iter().flatten();
+    entries.filter_map(|(_, own)| own.get_mut("file"))
+}
+
+/// A key of each item of a list.
+fn each<'a>(
+    list: &'a mut serde_json::Value,
+    key: &'a str,
+) -> impl Iterator<Item = &'a mut serde_json::Value> {
+    let items = list.as_array_mut().into_iter().flatten();
+    items.filter_map(move |own| own.get_mut(key))
 }
 
 pub fn keep_named(files: &mut Vec<(String, PathBuf)>, name: &str) -> String {
@@ -760,13 +812,18 @@ mod tests {
         let mut spec = serde_json::json!({
             "project": "../own.kicad_pro",
             "cases": [{ "step": "case.step", "at": [0, 0] }],
-            "boards": [{ "project": "/io/io.kicad_pro" }, { "project": "io.kicad_pro" }, { "pins": {} }]
+            "boards": [{ "project": "/io/io.kicad_pro" }, { "project": "io.kicad_pro" }, { "pins": {} }],
+            "trace": { "file": "line.csv", "factors": { "cable": { "file": "cable.csv" }, "pad": "10dB" } }
         });
         absolutize(Path::new("/own/tests/stack.json"), &mut spec);
         assert_eq!(spec["project"], "/own/tests/../own.kicad_pro");
         assert_eq!(spec["cases"][0]["step"], "/own/tests/case.step");
         assert_eq!(spec["boards"][0]["project"], "/io/io.kicad_pro");
         assert_eq!(spec["boards"][1]["project"], "/own/tests/io.kicad_pro");
+        assert_eq!(spec["trace"]["file"], "/own/tests/line.csv");
+        let factors = &spec["trace"]["factors"];
+        assert_eq!(factors["cable"]["file"], "/own/tests/cable.csv");
+        assert_eq!(factors["pad"], "10dB");
     }
 
     #[test]

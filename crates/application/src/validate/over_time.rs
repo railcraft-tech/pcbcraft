@@ -6,10 +6,11 @@ use pcbcraft_domain::circuit::{Signal, Transient, Unit};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::limits::{beyond, is_above, limit_schema, Limits, Reading};
+use super::limits::{beyond, is_above, limit_schema, within, Limits, Reading};
 use super::validator::Line;
 use crate::circuit::arguments::amount;
 use crate::circuit::measure::{signal_of, unit_of, Window};
+use crate::ports::Limit;
 
 /// The schema lets one of three through: a signal with limits, a signal with a
 /// level and the longest time beyond it, and the energy of a part with limits.
@@ -160,10 +161,17 @@ impl Expected {
             );
             beyond(text, length, longest, Unit::Second)
         });
+        let held = finding.is_none().then(|| {
+            let what = format!("the longest time of {signal} {beyond_what}");
+            within(&what, length, Limit::Max(longest), Unit::Second)
+        });
         let name = match found {
             Some(_) => format!("{name} {signal} {beyond_what} for {}", time(length)),
             None => format!("{name} {signal} never {beyond_what}"),
         };
-        Ok(Line::from_findings(&name, finding.into_iter().collect(), 1))
+        Ok(Line {
+            held: held.into_iter().collect(),
+            ..Line::from_findings(&name, finding.into_iter().collect(), 1)
+        })
     }
 }

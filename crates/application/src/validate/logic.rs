@@ -288,6 +288,7 @@ mod tests {
     use std::fs;
     use std::time::Duration;
 
+    use super::super::validator::compiled;
     use super::*;
     use crate::ports::{LogicLog, TestStatus};
     use crate::schematic::tests::supply_sheet;
@@ -447,7 +448,7 @@ mod tests {
 
     #[test]
     fn the_schema_wants_parts_and_tests() {
-        let schema = jsonschema::validator_for(&Logic.schema()).unwrap();
+        let schema = compiled(&Logic.schema()).unwrap();
         let with = |key: &str, own: Value| {
             let mut spec = Logic.scaffold("board.kicad_pro");
             spec[key] = own;

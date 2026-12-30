@@ -3,6 +3,7 @@
 //! the file of the test.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::circuit::Unit;
@@ -22,6 +23,9 @@ pub struct Product {
     pub frequencies: BTreeMap<String, f64>,
     /// Each way in which a radio transmits: a band, a mode, or an antenna.
     pub radio: Vec<Radio>,
+    /// What only a document or a laboratory can show, and the file that shows it,
+    /// relative to `pcbcraft.yaml`. `None` while nobody has it.
+    pub documents: BTreeMap<String, Option<PathBuf>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -49,6 +53,33 @@ pub struct Radio {
     pub is_external: bool,
 }
 
+impl Product {
+    /// The key `harmonics_of` of a test, in hertz: a name of `frequencies`, or a
+    /// frequency.
+    pub(crate) fn harmonics_of(&self, value: Option<&Value>) -> Result<Option<f64>> {
+        let Some(value) = value else {
+            return Ok(None);
+        };
+        let name = value.as_str().unwrap_or_default();
+        if let Some(hertz) = self.frequencies.get(name) {
+            return Ok(Some(*hertz));
+        }
+        let hertz = amount(value, Unit::Hertz).ok().filter(|own| *own > 0.0);
+        hertz.map(Some).with_context(|| {
+            format!(
+                "harmonics_of is a frequency or a name under product.frequencies in \
+                 pcbcraft.yaml: {}",
+                self.unknown_frequency(name)
+            )
+        })
+    }
+
+    pub(crate) fn unknown_frequency(&self, name: &str) -> String {
+        let known: Vec<&str> = self.frequencies.keys().map(String::as_str).collect();
+        unknown("frequency", name, &known)
+    }
+}
+
 /// As somebody writes it, with units.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -56,6 +87,7 @@ pub(crate) struct Written {
     ports: Option<BTreeMap<String, Option<WrittenPort>>>,
     frequencies: BTreeMap<String, Value>,
     radio: Vec<WrittenRadio>,
+    documents: BTreeMap<String, Option<PathBuf>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -132,10 +164,22 @@ impl Written {
             let place = || format!("radio, entry {} ({part})", index + 1);
             own.read().with_context(place)
         });
+        for (name, file) in &self.documents {
+            let is_empty = file.as_ref().is_some_and(|own| own.as_os_str().is_empty());
+            ensure!(
+                !name.trim().is_empty(),
+                "documents: a document needs a name"
+            );
+            ensure!(
+                !is_empty,
+                "documents.{name}: write nothing behind it while there is no file"
+            );
+        }
         Ok(Product {
             ports: ports.transpose()?,
             frequencies: frequencies.collect::<Result<_>>()?,
             radio: radio.collect::<Result<_>>()?,
+            documents: self.documents,
         })
     }
 }

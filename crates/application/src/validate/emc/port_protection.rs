@@ -274,7 +274,6 @@ fn is_shield(model: &Model<'_>, part: &Part, pad: &Pad) -> bool {
 
 #[cfg(test)]
 mod tests {
-
     use super::super::model::Design;
     use super::super::test_support::*;
     use super::*;

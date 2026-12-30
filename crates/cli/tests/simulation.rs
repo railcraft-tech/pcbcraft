@@ -129,6 +129,11 @@ fn ngspice_holds_a_circuit_against_its_limits() {
     assert_eq!(code, Some(0), "{report}");
     let notes = report["tests"][0]["notes"].to_string();
     assert!(notes.contains("not simulated: on GPIO1"), "{report}");
+    // A test that passed says its value and its limit too.
+    let level = &report["tests"][1];
+    assert_eq!(level["held"][0]["max"], 8.17, "{report}");
+    let held = level["held"][0]["value"].as_f64().unwrap();
+    assert!((held - 8.163).abs() < 1e-3, "{report}");
 
     let limits = json!({
         "level": { "signal": "SIG", "max": "8V" },
@@ -185,7 +190,10 @@ fn ngspice_disturbs_a_port() {
     assert!((found[0].1 - 4.138).abs() < 0.002, "{report}");
     assert!((found[1].1 - 908e-6).abs() < 3e-6, "{report}");
     spec["parts"]["hold"]["value"] = "1000uF".into();
-    assert_eq!(run(&spec).0, Some(0));
+    let (code, report) = run(&spec);
+    assert_eq!(code, Some(0), "{report}");
+    let held = report["tests"][0]["held"].as_array().unwrap();
+    assert_eq!((held.len(), &held[0]["min"]), (2, &json!(4.5)), "{report}");
 
     // More inductance behind the clamp is more voltage at the pin.
     let mut spec = json!({

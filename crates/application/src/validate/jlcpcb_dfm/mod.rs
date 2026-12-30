@@ -10,6 +10,7 @@ mod copper;
 mod edge;
 mod holes;
 mod marking;
+mod smallest;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +28,8 @@ use crate::ports::{Finding, TestStatus};
 
 use copper::{clearance_line, Copper, EdgeBands, Hit};
 use holes::{holes, Owners};
+
+pub use smallest::{smallest, Smallest};
 
 const SEARCH: f64 = 0.5;
 const CONTACT: f64 = 0.005;

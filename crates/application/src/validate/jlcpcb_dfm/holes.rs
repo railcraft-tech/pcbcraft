@@ -118,7 +118,7 @@ impl<'a> Owners<'a> {
     }
 }
 
-fn owns_hole(hole: &Hole<'_>, shape: &Shape) -> bool {
+pub(super) fn owns_hole(hole: &Hole<'_>, shape: &Shape) -> bool {
     if shape.source == Source::Via && hole.via {
         let Outline::Circle { center, .. } = shape.occupied else {
             return false;
@@ -141,7 +141,7 @@ fn owns_hole(hole: &Hole<'_>, shape: &Shape) -> bool {
 /// pads of a part can have the same number, such as the vias in a thermal pad or
 /// the tabs of a shield. Each has its own hole, and another one of them counts
 /// only where it lies over this hole and makes the ring wider, as in KiCad.
-fn annular(owners: &Owners<'_>, hole: &Hole<'_>) -> Option<f64> {
+pub(super) fn annular(owners: &Owners<'_>, hole: &Hole<'_>) -> Option<f64> {
     let copper = owners.copper(hole);
     let is_own = |shape: &Shape| hole.via || shape.pad_nth == hole.shape.pad_nth;
     let own = copper.iter().filter(|shape| is_own(shape));

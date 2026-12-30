@@ -8,11 +8,13 @@ use pcbcraft_application::export::{
 };
 use pcbcraft_application::geometry::{symbol_view, Guides};
 use pcbcraft_application::ports::{BoardSource, Fabrication, RotationDb};
+use pcbcraft_application::validate::{smallest, Smallest};
 use pcbcraft_domain::drawing::Side;
 use pcbcraft_domain::geometry::{
     board_window, parse_millimetres, render_frame, square_around, symbol_face, Face,
     KICAD_WHOLE_BOARD_MARGIN,
 };
+use pcbcraft_domain::net_class::format_mm;
 use pcbcraft_domain::parts::{FallbackChoice, LCSC_FIELDS};
 use pcbcraft_kicad::board_setup::{loose_rules, LooseRules};
 use pcbcraft_kicad::dxf::parse_outline;
@@ -279,39 +281,67 @@ fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let name = format!("{}-gerbers.zip", project.stem());
     let target = Target::of(cwd, args.output.as_deref(), &name);
     let file = Outcome::file(name, MediaType::Zip, bytes, target);
-    Ok(file.after(&rules_note(board)).about([saved]))
+    Ok(file.after(&rules_note(&kicad, board)).about([saved]))
 }
 
 /// The last moment to hear that DRC was silent about what cannot be made.
 /// A board without a project has no rules to compare.
-fn rules_note(board: &Path) -> String {
+fn rules_note(kicad: &KiCad, board: &Path) -> String {
     if !board.with_extension("kicad_pro").is_file() {
         return String::new();
     }
     match loose_rules(board) {
         Ok(LooseRules { rules, .. }) if rules.is_empty() => String::new(),
-        Ok(loose) => loose_note(&loose),
+        Ok(loose) => match kicad.load(board) {
+            Ok(geometry) => loose_note(&loose, |rule| smallest(&geometry, rule)),
+            Err(err) => {
+                let note = loose_note(&loose, |_| Smallest::NotMeasured);
+                format!("{note}the board was not measured: {err:#}\n")
+            }
+        },
         Err(err) => {
             format!("the rules of the project were not compared with a fabricator: {err:#}\n")
         }
     }
 }
 
-fn loose_note(loose: &LooseRules) -> String {
-    let rules: Vec<String> = loose
-        .rules
-        .iter()
-        .map(|rule| format!("{} {} mm, needs {} mm", rule.label, rule.from, rule.to))
-        .collect();
+/// `on_board` measures what a rule limits.
+fn loose_note(loose: &LooseRules, on_board: impl Fn(&str) -> Smallest) -> String {
+    let mut is_all_fine = true;
+    let rules = loose.rules.iter().map(|rule| {
+        let needs = rule.to.parse().unwrap_or(f64::INFINITY);
+        let found = match on_board(&rule.label) {
+            Smallest::At(size, at) if size + 1e-6 < needs => {
+                is_all_fine = false;
+                let size = format_mm(size);
+                format!("the board has {size} mm at {:.2},{:.2}", at.x, at.y)
+            }
+            Smallest::At(size, _) => {
+                format!("the smallest on the board is {} mm", format_mm(size))
+            }
+            Smallest::None => "the board has none that small".to_string(),
+            Smallest::NotMeasured => {
+                is_all_fine = false;
+                "not measured on the board".to_string()
+            }
+        };
+        let (label, from, to) = (&rule.label, &rule.from, &rule.to);
+        format!("{label} {from} mm, needs {to} mm ({found})")
+    });
+    let rules = rules.collect::<Vec<_>>().join("; ");
     let whom = match loose.fabricators.as_slice() {
         [one] => format!("than {one} makes"),
         all => format!("than any fabricator pcbcraft knows ({})", all.join(", ")),
     };
-    format!(
-        "Board Setup allows less {whom}, so DRC can pass a board that they refuse: {}. `pcbcraft board setup {}` raises the rules, then run DRC again\n",
-        rules.join("; "),
-        loose.fabricators.join("` or `pcbcraft board setup ")
-    )
+    let setup = loose.fabricators.join("` or `pcbcraft board setup ");
+    match is_all_fine {
+        true => format!(
+            "Board Setup allows less {whom}, but nothing on the board is so small: {rules}. `pcbcraft board setup {setup}` raises the rules, so that it stays so\n"
+        ),
+        false => format!(
+            "Board Setup allows less {whom}, so DRC can pass a board that they refuse: {rules}. `pcbcraft board setup {setup}` raises the rules, then run DRC again\n"
+        ),
+    }
 }
 
 fn drawing_result(cwd: &Path, args: &DrawingArgs) -> Result<Outcome> {
@@ -440,10 +470,11 @@ mod tests {
     use pcbcraft_domain::geometry::{board_window, Point};
     use serde_json::json;
 
-    use super::{cpl, two_d};
+    use super::{cpl, loose_note, two_d, LooseRules, Smallest};
     use crate::commands::args::{CplArgs, TwoDArgs};
     use crate::commands::output::{Frontend, Product, ScratchDir};
     use pcbcraft_application::ports::BoardSource;
+    use pcbcraft_kicad::board_setup::Change;
     use pcbcraft_kicad::KiCad;
 
     const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/two-resistors");
@@ -481,6 +512,38 @@ mod tests {
         assert_eq!(bad.code, 1);
         assert!(bad.stderr.contains("without an LCSC number"), "{bad:?}");
         assert!(dir.join("pos-cpl.csv").is_file());
+    }
+
+    #[test]
+    fn a_loose_rule_comes_with_what_the_board_really_has() {
+        let rule = |label: &str| Change {
+            label: label.into(),
+            from: "0.2".into(),
+            to: "0.25".into(),
+        };
+        let loose = LooseRules {
+            fabricators: vec!["jlcpcb".into()],
+            rules: vec![rule("min_via_diameter"), rule("min_hole_to_hole")],
+        };
+        let place = Point::new(1.0, 2.0);
+        let told = |via: f64| {
+            loose_note(&loose, |rule| match rule {
+                "min_via_diameter" => Smallest::At(via, place),
+                _ => Smallest::None,
+            })
+        };
+        let fine = told(0.4);
+        assert!(
+            fine.contains("(the smallest on the board is 0.4 mm)"),
+            "{fine}"
+        );
+        assert!(fine.contains("nothing on the board is so small"), "{fine}");
+        let used = told(0.2);
+        assert!(
+            used.contains("(the board has 0.2 mm at 1.00,2.00)"),
+            "{used}"
+        );
+        assert!(used.contains("then run DRC again"), "{used}");
     }
 
     #[test]

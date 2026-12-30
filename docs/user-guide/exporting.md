@@ -10,7 +10,7 @@
 
 `pcbcraft export gerbers board.kicad_pro` writes `board-gerbers.zip` with the Gerbers and the drill files, plated and non-plated holes apart.
 
-A note says when the rules in Board Setup allow less than the fabricator makes, for example holes that touch, because DRC then passes a board that the fabricator refuses. See [Rules that are too loose](board-setup.md#rules-that-are-too-loose).
+A note says when the rules in Board Setup allow less than the fabricator makes, for example holes that touch, because DRC then passes a board that the fabricator refuses. It also says what the smallest one on the board really is. See [Rules that are too loose](board-setup.md#rules-that-are-too-loose).
 
 ## JLCPCB order files
 

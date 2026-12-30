@@ -272,7 +272,8 @@ let poured = [];
 for layer in b.layers {
     let zones = [];
     let sizes = #{};
-    for zone in b.shapes(#{ source: "zone", layer: layer }) {
+    // Somebody can draw a plane as a shape with a net, too.
+    for zone in b.shapes(#{ source: ["zone", "graphic"], layer: layer }) {
         if zone.net == () { continue; }
         let points = corners(zone.occupied);
         sizes[zone.net] = (sizes[zone.net] ?? 0.0) + area(points);

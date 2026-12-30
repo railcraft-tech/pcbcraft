@@ -41,8 +41,9 @@ Make a panel of your own when:
 | `--gap` | Between two boards and to the rails, in millimetres. 2 by default |
 | `--rails` | Strips along the edge by which a machine holds the panel: `frame`, `top-bottom`, `left-right`, or `none`. `frame` by default, with V-cuts `top-bottom` |
 | `--rail-width` | 5 mm by default |
-| `--tab-width` | 5 mm by default, which is five holes |
-| `--tab-sides` | `auto`, `all`, `top-bottom`, or `left-right`. `auto` takes two sides of a board up to 30 mm, and all four of a larger one |
+| `--tab-width` | 5 mm by default, which is five holes. JLCPCB asks for that much, PCBWay for 2 mm |
+| `--tab-sides` | Which sides of a board have tabs: `top`, `bottom`, `left`, `right`, `top-bottom`, `left-right`, or `all`, and several with commas, like `left,top-bottom`. `auto`, the default, takes two sides of a board up to 30 mm, and all four of a larger one |
+| `--tab-at` | Where the tabs are, instead of a search: `left=104.5`, and several with commas |
 | `--marks false` | No fiducials and no tooling holes in the rails |
 | `--fab` | Whose limits the answer compares the panel with: `jlcpcb` or `pcbway` |
 | `--output` | The board file of the panel. `panel/<board>-panel.kicad_pcb` beside the board by default |
@@ -51,9 +52,33 @@ Make a panel of your own when:
 
 ## Where the tabs go
 
-pcbcraft looks for places by itself, the same ones on every copy. A tab is at least 3 mm away from parts and 5 mm from capacitors, because breaking bends the board. When a side has no such place, the tab goes where the parts are farthest, and `notes` names those that are near. Where a tab would touch copper, a hole, or a part there is none, and `notes` says what is in the way.
+pcbcraft looks for places by itself, the same ones on every copy. A tab is at least 3 mm away from parts, and 5 mm from ceramic capacitors, which crack first: breaking a tab bends the board. When a side has no such place, the tab goes where the parts are farthest, and `notes` names **all** that are too near, the ceramic capacitors before the others. Pay attention to large ones, 1206 and up, that lie across the tab. Where a tab would touch copper, a hole, or a part there is none, and `notes` says what is in the way.
 
-A board that cannot be held is refused with the reasons. Then try other `--tab-sides`, a narrower `--tab-width`, or move what is in the way.
+A board that cannot be held is refused. The message names what is in the way at each side, first what closes most places: a pad or a via with its place on the board, a part, or a pour. Then it says which other flags hold all boards. pcbcraft has made the panel with them before it says so, so you do not have to try:
+
+```
+no tab of 5 mm fits at the left at 104.5; in the way: a via of USB_DP (100.55, 106.6), a via of GND (100.45, 102.35).
+This holds all boards: --tab-sides left,right in place of --tab-at (tabs at left=105.1, right=105.1);
+or --tab-width 4 (tabs at left=104.5, right=104.5, but jlcpcb asks for 5 mm)
+```
+
+It tries narrower tabs in steps of 0.5 mm down to 2 mm, and every choice of sides. When nothing holds the boards, it says that too, and then something on the board has to move.
+
+### Tabs at some sides only
+
+When parts that must not bend are along one side, leave this side out: `--tab-sides left`. Each board has to hang on something all the same:
+
+- A tab goes to a rail, or to the next board. Between two boards there is one only where **both** have a tab at the same place, because it is one bridge with a row of holes at each end.
+- So with `--tab-sides left` the first column hangs on the left rail, and a second column would hang on nothing. Such a panel is refused, and the message names the pieces it would fall into. Make it one column, or let the top and the bottom hold the boards as well: `--tab-sides left,top-bottom`.
+- `notes` names the boards that are held at one side only. They bend at the free side when parts are placed there.
+
+`--tab-at` puts tabs where you want them. The number is a place on your board as KiCad shows it, in millimetres: X for a tab at the top or the bottom, Y for one at the left or the right. `tabs.onEachBoard` in the answer has the places in the same way, so you can take them over and move one:
+
+```sh
+pcbcraft panel make board.kicad_pro --rows 2 --columns 2 --tab-at left-right=104.5,top-bottom=20
+```
+
+Nothing is searched then. A tab near a part is made and named in `notes`, and one on copper, a hole, or a part is refused.
 
 ## The answer
 
@@ -62,13 +87,13 @@ A board that cannot be held is refused with the reasons. Then try other `--tab-s
 | `ok` | `false` when KiCad finds an error that the board does not have. Then nothing is written, and the exit code is 1 |
 | `written` | Whether the files are there |
 | `sizeMm`, `copies` | The size of the panel, and how far each copy is from the board (`by`, in millimetres) |
-| `tabs` | How many tabs and holes, how far the holes reach into the board, and the tabs of one board (`onEachBoard`) with the nearest part |
+| `tabs` | How many tabs and holes, how far the holes reach into the board, and the tabs of one board (`onEachBoard`) with the `nearest` part and all that are `tooNear` |
 | `vCuts` | The number of V-cuts |
 | `marks` | The number of fiducials and tooling holes |
 | `fabricator.breaks` | Limits of the fabricator that the panel does not keep. The panel is written all the same |
 | `fabricator.overEdge` | Parts that reach over an edge with something beside it, and how far |
 | `drc` | What KiCad finds in the panel. `new` lists only what your board does not have, and in which copies |
-| `notes` | Parts near a tab, sides with fewer tabs, and missing fiducials |
+| `notes` | Parts near a tab, sides with fewer tabs or none, boards that are held at one side only, and missing fiducials |
 | `leftOut` | Custom rules that could not be taken over |
 | `next` | The commands for the files of the order |
 
@@ -77,7 +102,7 @@ A board that cannot be held is refused with the reasons. Then try other `--tab-s
 The panel is a KiCad project of its own. Open it, look at it, measure in it, but do not edit it: the next `panel make` writes it anew. **After a change of the board make the panel again.** The exports say so when the panel is older than the board. The board file is only read.
 
 - **Nets** are called `B2/GND` and **parts** `R1_B2` in the second copy. The silkscreen still says `R1`.
-- **Pours are frozen**: their copper is a plain shape, so KiCad does not fill them again across the gap.
+- **Pours are frozen**: their copper is a plain shape with the net of the pour, so KiCad does not fill them again across the gap.
 - **V-cuts** are on a layer named `V-Cut`. `pcbcraft export gerbers` puts them into the file of the outline with the word `V-CUT` beside each line, as JLCPCB asks for it. An export from KiCad's own window leaves them out of that file. A line that you draw yourself on a layer with this name gets there as well, on any board.
 - **BOM and CPL** list the parts of all copies. `corrections.yaml` stays as it is: [name it](exporting.md#correctionsyaml) in `pcbcraft.yaml` as for the board, and `R1` holds for every copy. When the two lists [do not match](exporting.md#when-the-two-lists-do-not-match), a part that is wrong on every copy is named once, as `R1`. The BOM comes from the schematic of the board, so the panel has none.
 - The holes at the tabs reach a little into the board, so that nothing sticks out after breaking. Where copper is too near, they reach in less, or not at all.

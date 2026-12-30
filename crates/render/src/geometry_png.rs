@@ -93,7 +93,7 @@ fn draw(
         let (zones, rest): (Vec<&Shape>, Vec<&Shape>) = members
             .iter()
             .copied()
-            .partition(|shape| shape.source == Source::Zone);
+            .partition(|shape| shape.is_area_of_net());
         for (part, opacity) in [
             (zones, layer_opacity(layer) * ZONE_OPACITY),
             (rest, layer_opacity(layer)),

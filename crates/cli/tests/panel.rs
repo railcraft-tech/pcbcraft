@@ -2,9 +2,10 @@
 //! board says, once for each copy. They need `kicad-cli` and KiCad's demos, so
 //! they are ignored by default: `make test-kicad`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use pcbcraft_application::ports::Fabrication;
 use pcbcraft_kicad::KiCad;
@@ -58,6 +59,34 @@ impl Project {
     fn panel(&self, args: &[&str]) -> Value {
         let (out, _) = self.pcbcraft(&[&["panel", "make"], args].concat());
         serde_json::from_str(&out).unwrap()
+    }
+
+    /// How many findings each check of `JLCPCBDFM` has.
+    fn dfm(&self, project: &str) -> BTreeMap<String, usize> {
+        let mut run = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
+            .args(["tests", "single-run", "JLCPCBDFM", "--format", "json"])
+            .current_dir(&self.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let spec = serde_json::json!({ "project": project }).to_string();
+        let mut stdin = run.stdin.take().unwrap();
+        stdin.write_all(spec.as_bytes()).unwrap();
+        drop(stdin);
+        let out = run.wait_with_output().unwrap().stdout;
+        let report: Value = serde_json::from_slice(&out).unwrap();
+        let tests = report["tests"].as_array().unwrap().iter();
+        let findings = report["findings"].as_array().unwrap();
+        tests
+            .map(|test| {
+                let own = findings
+                    .iter()
+                    .filter(|own| own["subtest"] == test["subtest"]);
+                let name = test["subtest"].as_str().unwrap();
+                (name.to_string(), own.count())
+            })
+            .collect()
     }
 
     /// The Gerbers of a board by what KiCad calls their layers.
@@ -186,6 +215,13 @@ fn a_panel_with_tabs_is_the_board_once_for_each_copy() {
     assert!(own["Copper,L1,Top"].0.len() > 10);
 
     let made = "panel/board-panel.kicad_pro";
+    // A via in the frozen pour of its net is in its own copper.
+    let (own, of_panel) = (project.dfm("board.kicad_pro"), project.dfm(made));
+    for check in own.keys().filter(|check| check.contains("to-copper")) {
+        assert_eq!(of_panel[check], 4 * own[check], "{check}");
+    }
+    assert!(own.contains_key("via-hole-to-copper"));
+
     let bom = |of: &str| rows(&project.pcbcraft(&["export", "bom", of, "-o", "-"]).0);
     let names = |bom: Vec<Vec<String>>| {
         let cells = bom.into_iter().map(|row| row[0].clone());

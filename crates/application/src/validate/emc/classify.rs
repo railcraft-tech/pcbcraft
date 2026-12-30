@@ -101,17 +101,6 @@ pub(super) fn is_tvs(part: &Part) -> bool {
             && FAMILIES.iter().any(|family| value.starts_with(family)))
 }
 
-/// A capacitor of a kind that is no ceramic says so in its footprint: `CP_` in
-/// the libraries of KiCad, `CAP-SMD_BD` and `CASE-` in those of EasyEDA.
-pub(super) fn is_ceramic(part: &Part) -> bool {
-    let name = split_footprint(part).1.to_ascii_uppercase();
-    prefix_is(&part.reference, &["C"])
-        && !["CP_", "CAP-SMD_BD", "CASE-"]
-            .iter()
-            .any(|start| name.starts_with(start))
-        && !contains_word(&name, &["ELEC", "TANTAL", "POLAR"])
-}
-
 pub(super) fn is_power_inductor(part: &Part) -> bool {
     const WORDS: &[&str] = &["FERRITE", "BEAD", "SHIELD"];
     prefix_is(&part.reference, &["L"])

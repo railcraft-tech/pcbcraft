@@ -71,7 +71,7 @@ Work is divided between three agents and me. Each has a branch from `open-points
 
 | Phase | What | Done |
 |---|---|---|
-| 1 | Panels | |
+| 1 | Panels | 2026-12-30, installed |
 | 2 | Single functions | 2026-12-30, installed |
 | 3 | Large functions | |
 | 4 | What waited for use | |
@@ -82,6 +82,53 @@ Work is divided between three agents and me. Each has a branch from `open-points
 Written down as they are made, each worker under a heading of their own.
 
 ### Panels and variants (A)
+
+**R-28, the net of drawn copper.** A line or a shape of the board on a copper layer can have a net in KiCad. Two demo projects have such shapes, and KiCad counts them as connected: its DRC names one as the end of a missing connection. So this is not about panels. Decided:
+
+- The reader gives the net to the shape, and `Shape::is_area_of_net` means pours and drawn shapes together. It is asked for planes, for ground in `EMCValidator`, for the heat of a pad, for what a track can end in, and for the gaps in `JLCPCBDFM`. The code that fills pours, or goes through them because they are filled again, still asks for `Zone`: a drawn shape stays where it is.
+- Copper without solder mask is `(layers "F.Cu" "F.Mask")`. The reader knew only `(layer …)` and lost such a shape. Now it is on both layers. The margin of the mask is not added.
+- Shapes in a footprint have no net in the file, so nothing changes for a net tie.
+
+| Board | `JLCPCBDFM` before | after |
+|---|---|---|
+| Decoder, 2 x 2 | 972 errors of `inner-via-hole-to-copper` | none, like the board itself |
+| `RoyalBlue54L-NFC-Antenna`, a demo of KiCad | 4 errors of `via-hole-to-copper` | none |
+| `One-Air-Max`, a demo of KiCad | 11 errors of `pth-to-copper` | 7 |
+
+**R-26, sides of a tab.** `tab_sides` is a list now, and one word still does. Decided:
+
+- A tab between two boards is one bridge with a row of holes at each end, so it stands on a place that **both** sides have. `left` alone therefore gives the boards at the left rail a tab, and none between two boards. The other reading, a tab at the left of every board that ends at the right of its neighbour, was not taken: it would put a tab on the side that the person has just excluded.
+- So what hangs on what is asked of the panel as it was built: boards and rails that are joined by tabs are one group, and more than one group is refused. The message names the pieces, `3 pieces: the frame with B1, B3; B2; B4`.
+- A side that was asked for and has no tab is said, and so are boards that are held at one side only.
+- `tab_at` replaces the search, so it does not go together with `tab_sides`. Its numbers are places on the board, as the answer gives them.
+- `auto` never chooses one side by itself.
+
+**R-27, parts near a tab.** The note names every part that is too near, once, with the tab that is nearest to it, and `tabs.onEachBoard` lists them for each tab as `tooNear`. Too near is what the search already goes by: 3 mm, and 5 mm for a ceramic capacitor. A capacitor counts as ceramic when its footprint does not name another kind, by the same rule as in `converter-loop`. Before, every reference with a `C` counted.
+
+The list showed that the search was blind behind a connector. It compared places by the worst part alone, and on the decoder J1 is 0.3 mm from every place of its side, so all places were equal and the middle won, 0.59 mm from C603, a 1206. Now the lacks of all parts are added up, as squares, so that one part that nearly touches weighs more than several at half the distance. The same side now gets its tab of 4 mm at 103, with no ceramic capacitor closer than 5 mm.
+
+**R-29, the width of a tab.** `PanelLimits.tab_mm`, reported in `fabricator.breaks`. Read on 2026-12-30:
+
+| Fabricator | Least | Source |
+|---|---|---|
+| JLCPCB | 5 mm with holes, 4 mm without | [PCB capabilities](https://jlcpcb.com/capabilities/pcb-capabilities): "The minimum width of breakaway tab is 4mm." and "For breakaway with mouse-bites, the minimum width is 5mm." |
+| PCBWay | 2 mm | [Panel requirements for assembly](https://www.pcbway.com/pcb_prototype/Panel_Requirements_for_Assembly.html): "Tab width has to be at least 2mm" |
+
+Tabs of pcbcraft always have holes, so 5 mm holds at JLCPCB. It is a line in the answer and no refusal: a panel of 4 mm tabs can be the only one that a board allows, and then a person asks the factory.
+
+**R-30, what is in the way.** A refusal names the things at each side, first those that close most places, with the place of a pad or a via: `a via of GND (100.45, 102.35)`. Then it names flags that hold all boards. Each was built before it is named, so the hint is no guess: other sides at the same width, and the widest narrower tab at the same sides, in steps of 0.5 mm down to 2 mm. Only when neither holds are both changed.
+
+With names the decoder showed that the refusal itself was wrong. A row of holes passes between two vias at 105.1, and the search went in steps of 0.5 mm. Now it looks again in steps of 0.1 mm where the long steps find nothing, and **the decoder gets the tabs of 5 mm that it was refused**, without a word about flags. KiCad's DRC finds nothing new in this panel, and `JLCPCBDFM` nothing that the board does not have.
+
+To look at more places, the search had to become faster. The edges of a pour are sorted into a grid now (`EdgeGrid`):
+
+| Demo of KiCad | Search without the grid | with it |
+|---|---|---|
+| `video`, three tabs for each long side | 30 s | 0.4 s |
+| `royalblue54L_feather`, refused | 12 s | 0.4 s |
+| `tiny_tapeout` | 2.9 s | 0.1 s |
+
+The hints of a refusal took 0.1 to 1.7 s on these boards. `stickhub` stays refused and says that nothing down to 2 mm helps. `royalblue54L_feather` is told that 2 mm would fit, and that JLCPCB asks for 5.
 
 ### Converters, pairs, and stacks of boards (B)
 

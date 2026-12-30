@@ -100,7 +100,7 @@ for line in lines {
         if p[1] + far > box.yMax { box.yMax = p[1] + far; }
     }
     let edges = [];
-    for z in b.shapes(#{ source: ["zone", "track", "pad", "via"], net: ground, layer: line.layer, window: box }) {
+    for z in b.shapes(#{ source: ["zone", "graphic", "track", "pad", "via"], net: ground, layer: line.layer, window: box }) {
         let o = z.occupied;
         if o.kind == "circle" { continue; }
         let last = o.start;

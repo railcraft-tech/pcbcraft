@@ -334,9 +334,10 @@ impl BoardGeometry {
 const TOUCH: f64 = 1e-6;
 
 /// The copper of `net` as groups of shapes that are joined, as indexes into
-/// `board.shapes`. A via and a through pad join their layers. With `pours`
-/// the filled areas of the board file join too; they are as KiCad last filled
-/// them, so new copper has not changed them yet.
+/// `board.shapes`. A via and a through pad join their layers, and a shape that
+/// was drawn with a net joins what touches it. With `pours` the filled areas of
+/// the board file join too; they are as KiCad last filled them, so new copper
+/// has not changed them yet.
 pub fn joined_copper(board: &BoardGeometry, net: &str, pours: bool) -> Vec<Vec<usize>> {
     let mut members: Vec<usize> = (0..board.shapes.len())
         .filter(|&index| {
@@ -356,7 +357,7 @@ pub fn joined_copper(board: &BoardGeometry, net: &str, pours: bool) -> Vec<Vec<u
         }
         at
     }
-    // A pour has thousands of edges, so it comes last: a via that has joined
+    // A pour can have thousands of edges, so it comes last: a via that has joined
     // its layers, and through them the pours, needs only one of them measured.
     for zones in [false, true] {
         for left in 0..members.len() {
@@ -366,7 +367,7 @@ pub fn joined_copper(board: &BoardGeometry, net: &str, pours: bool) -> Vec<Vec<u
                 if b_window.x_min > a_window.x_max + TOUCH {
                     break;
                 }
-                if zones != (a.source == Source::Zone || b.source == Source::Zone)
+                if zones != (a.is_area_of_net() || b.is_area_of_net())
                     || window_gap(a_window, b_window) > TOUCH
                 {
                     continue;

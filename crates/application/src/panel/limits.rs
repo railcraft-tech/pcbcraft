@@ -30,6 +30,12 @@ pub(super) fn broken(fab: &FabProfile, layout: &Layout, source: &PanelSource) ->
                     hundredths(wishes.gap_mm)
                 ));
             }
+            if let Some(least) = limits.tab_mm.filter(|least| wishes.tab_mm < least - 1e-9) {
+                breaks.push(format!(
+                    "a tab of {} mm is under {least} mm, the least for one with holes",
+                    hundredths(wishes.tab_mm)
+                ));
+            }
         }
         Cut::VCut => {
             let (width, height) = (layout.window.width(), layout.window.height());
@@ -155,7 +161,8 @@ fn parts(layout: &Layout, source: &PanelSource, least: f64) -> (Vec<Value>, Vec<
     (over, near)
 }
 
-fn listed(names: &[String]) -> String {
+/// The first names, and how many more there are.
+pub(super) fn listed(names: &[String]) -> String {
     let first = names[..names.len().min(LISTED)].join(", ");
     match names.len().checked_sub(LISTED) {
         Some(more @ 1..) => format!("{first}, and {more} more"),

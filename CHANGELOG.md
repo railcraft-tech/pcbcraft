@@ -17,16 +17,22 @@ Built after [plan 018](context/plans/018-what-was-left-open.md).
 - The test `MetalClearance`: copper of another net under a nut, a washer, or the head of a screw. The field `Metal-Diameter` of a part says how wide the metal is.
 - `geometry find-free` for a via says in `almost` why there is no place: where one nearly fits, what is in the way, and how much is missing.
 - `d.apply()` changes texts and lines on a board that is open in KiCad too, with version 0.2 or later of `pcbcraft-kicad-bridge`.
+- `panel make --tab-sides` takes single sides and several of them, and `--tab-at` puts tabs where you want them. A panel in which a board hangs on nothing is refused, with the pieces it would fall into.
+- `panel make` says when a tab is narrower than the fabricator asks for: 5 mm at JLCPCB, 2 mm at PCBWay.
 
 ### Changed
 
 - `b.impedance` is much faster on boards with large pours.
 - The names of pins come from the schematic when the board file has none.
+- `panel make` names all parts too near a tab, ceramic capacitors first, and keeps tabs away from capacitors behind a connector.
+- When no tab fits, `panel make` names what is in the way and where, and the flags that work. It also finds places between vias that it missed before.
 
 ### Fixed
 
 - All footprints of the libraries of KiCad can be read, also those with trapezoid pads, and with arcs, rectangles, and curves in a pad.
 - `verified` of `d.summary()` is no longer about a `d.verify()` from before `d.fix_corners`.
+- A line or a shape drawn on a copper layer with a net is copper of that net everywhere. A ground via in the pour of a panel is no longer an error.
+- Copper that is drawn on two layers, without solder mask, is read.
 
 ## 2026-12-30
 

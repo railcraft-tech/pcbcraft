@@ -110,7 +110,7 @@ struct Barrel<'a> {
 
 fn check(board: &BoardGeometry, facts: &BoardFacts, spec: &Spec) -> Line {
     let barrels = barrels(board);
-    let zones = board.shapes.iter().filter(|s| s.source == Source::Zone);
+    let zones = board.shapes.iter().filter(|own| own.is_area_of_net());
     let zones: Vec<(&Shape, Window)> = zones
         .map(|zone| (zone, outline_window(&zone.occupied)))
         .collect();

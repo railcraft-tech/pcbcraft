@@ -28,11 +28,19 @@ fn board() -> Edges {
     }
 }
 
+/// At the top and at the bottom, and at the left and at the right.
 fn places(level: &[f64], upright: &[f64]) -> Places {
-    Places {
-        level: level.to_vec(),
-        upright: upright.to_vec(),
+    let level = [Side::Top, Side::Bottom].map(|side| (side, level));
+    let upright = [Side::Left, Side::Right].map(|side| (side, upright));
+    on_sides(&[level, upright].concat())
+}
+
+fn on_sides(all: &[(Side, &[f64])]) -> Places {
+    let mut places = Places::default();
+    for (side, own) in all {
+        own.iter().for_each(|along| places.add(*side, *along));
     }
+    places
 }
 
 fn build(edges: &Edges, wishes: Wishes, places: &Places) -> Result<Panel, PanelError> {
@@ -164,11 +172,47 @@ fn a_panel_that_falls_apart_is_refused() {
         ..TABS
     };
     // Two rows and two rails, and nothing between them.
-    assert_eq!(
-        build(&board(), wishes, &only_upright),
-        Err(PanelError::Loose(4))
-    );
+    let error = build(&board(), wishes, &only_upright).unwrap_err();
+    let pieces = "4 pieces: the top rail; the bottom rail; B1, B2, B3; B4, B5, B6";
+    assert_eq!(error, PanelError::Loose(pieces.into()));
     assert!(build(&board(), TABS, &only_upright).is_ok());
+}
+
+#[test]
+fn a_tab_between_two_boards_stands_on_a_place_of_both() {
+    let of = |rows, columns, all: &[(Side, &[f64])]| {
+        let wishes = Wishes {
+            rows,
+            columns,
+            ..TABS
+        };
+        build(&board(), wishes, &on_sides(all))
+    };
+    let left: (Side, &[f64]) = (Side::Left, &[60.0]);
+    // Below each other, each board hangs on the frame at its left.
+    let panel = of(3, 1, &[left]).unwrap();
+    loops(&panel.edges);
+    assert_eq!(panel.tabs.len(), 3);
+    for copy in 0..3 {
+        assert_eq!(panel.held_at(copy), [Side::Left].into());
+    }
+    // The second column would hang on the right side of the first one.
+    let error = of(2, 2, &[left]).unwrap_err();
+    let pieces = "3 pieces: the frame with B1, B3; B2; B4";
+    assert_eq!(error, PanelError::Loose(pieces.into()));
+    // It hangs on the board above it, which hangs on the frame.
+    let top_and_bottom = [left, (Side::Top, &[115.0]), (Side::Bottom, &[115.0])];
+    let panel = of(2, 2, &top_and_bottom).unwrap();
+    loops(&panel.edges);
+    let held = [Side::Top, Side::Bottom];
+    assert_eq!(panel.held_at(3), held.into());
+    assert_eq!(panel.held_at(0).len(), 3);
+    // Both sides have a tab, but not at the same place.
+    let aside = [(Side::Top, &[110.0][..]), (Side::Bottom, &[120.0])];
+    assert!(matches!(of(3, 1, &aside), Err(PanelError::Loose(_))));
+    let panel = of(1, 1, &aside).unwrap();
+    assert_eq!(panel.tabs.len(), 2);
+    assert_eq!((panel.tabs[0].at.x, panel.tabs[1].at.x), (110.0, 120.0));
 }
 
 #[test]

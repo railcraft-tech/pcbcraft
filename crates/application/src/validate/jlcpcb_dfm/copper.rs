@@ -29,8 +29,9 @@ pub(super) struct Hit {
     pub mask_gap: f64,
 }
 
-/// Copper shapes in a 1 mm grid, built once per report. Copper graphics are
-/// indexed for the hole checks but take no part in the spacing hits.
+/// Copper shapes in a 1 mm grid, built once per report. Copper graphics without
+/// a net, such as a logo, are indexed for the hole checks but take no part in
+/// the spacing hits.
 pub(super) struct Copper<'a> {
     pub items: Vec<&'a Shape>,
     pub grid: Grid,
@@ -51,13 +52,14 @@ impl<'a> Copper<'a> {
         let grid = Grid::new(items.iter().map(|shape| {
             let window = outline_window(&shape.occupied);
             let side = window.width().max(window.height());
-            (window, shape.source == Source::Zone && side > LARGE_ZONE_MM)
+            (window, shape.is_area_of_net() && side > LARGE_ZONE_MM)
         }));
         Self { items, grid }
     }
 
     fn spaced(&self, index: usize) -> bool {
-        self.items[index].source != Source::Graphic
+        let shape = self.items[index];
+        shape.source != Source::Graphic || shape.is_area_of_net()
     }
 
     pub fn hits(&self) -> Vec<Hit> {
@@ -181,8 +183,9 @@ fn hit(a: &Shape, b: &Shape, distance: f64, at: Point) -> Hit {
     let same_net = a.net.is_some() && a.net == b.net;
     let smd =
         |shape: &Shape| shape.pad_form.is_some_and(PadForm::is_flat) && shape.source == Source::Pad;
-    let trackish =
-        |shape: &Shape| matches!(shape.source, Source::Track | Source::Via | Source::Zone);
+    let trackish = |shape: &Shape| {
+        matches!(shape.source, Source::Track | Source::Via) || shape.is_area_of_net()
+    };
     let drilled =
         |shape: &Shape| shape.source == Source::Via || shape.pad_form == Some(PadForm::Through);
     let expansion = |shape: &Shape| {

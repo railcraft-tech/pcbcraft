@@ -90,13 +90,9 @@ impl Guides {
             })
             .collect();
         // Pours first, so the tracks and pads inside them stay visible.
-        shapes.sort_by_key(|shape| shape.source != Source::Zone);
+        shapes.sort_by_key(|shape| !shape.is_area_of_net());
         marks.extend(shapes.into_iter().map(|shape| {
-            let opacity = if shape.source == Source::Zone {
-                0.3
-            } else {
-                1.0
-            };
+            let opacity = if shape.is_area_of_net() { 0.3 } else { 1.0 };
             Mark {
                 shape: MarkShape::Outline(shape.occupied.clone()),
                 style: filled(NET_COLOR, opacity),

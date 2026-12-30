@@ -7,4 +7,6 @@ pub use network::{
     divider_span, parallel_resistance, series_capacitance, series_resistance, tau_span,
     worst_delta, worst_power, Span,
 };
-pub use value::{band, format_si, passive_kind, value_within, Kind, Tolerance};
+pub use value::{
+    band, format_si, is_ceramic_capacitor, passive_kind, value_within, Kind, Tolerance,
+};

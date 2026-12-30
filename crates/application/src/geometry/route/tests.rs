@@ -1052,6 +1052,36 @@ fn a_piece_from_a_thing_back_to_the_same_thing_leads_nowhere() {
 }
 
 #[test]
+fn copper_that_was_drawn_with_a_net_connects_like_a_track() {
+    // From 0 to 4, and R1 is on the left of it.
+    let table = |net: Option<&str>| {
+        let area = shape(
+            Source::Graphic,
+            "F.Cu",
+            net,
+            rectangle(at(2.0, 0.0), 4.0, 4.0),
+        );
+        let table = Table::new(&["F.Cu"]).pad("R1", "SDA", -5.0, 0.0);
+        let table = table.with_shapes([area]);
+        table.track("SDA", "F.Cu", (-5.0, 0.0), (1.0, 0.0))
+    };
+    let use_of_last = |table: Table| {
+        let draft = table.draft();
+        let last = Piece::Base(draft.base().copper.last().unwrap().shapes.start);
+        let job = draft.job(Vec::new(), &push()).unwrap();
+        let grid = grids(draft.board(), &job.kit.pens).remove(0);
+        draft.copper(&job, grid).use_of(last, "SDA")
+    };
+    assert_eq!(use_of_last(table(Some("SDA"))), Use::Full);
+    assert_eq!(use_of_last(table(None)), Use::None);
+    // From the area on it is only a short way to R2.
+    let mut draft = table(Some("SDA")).pad("R2", "SDA", 6.0, 0.0).draft();
+    let answer = route(&mut draft, "SDA", &RouteOptions::default());
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer["lengthMm"].as_f64().unwrap() < 3.0, "{answer}");
+}
+
+#[test]
 fn a_track_ends_in_the_middle_of_a_pad_in_an_opening_of_the_solder_mask() {
     let mut table = Table::new(&["F.Cu"])
         .pad("JP1", "SDA", -5.0, 0.0)

@@ -274,16 +274,26 @@ fn circle_path(center: Point, radius: f64, path: &PathOutline) -> Separation {
         if point_window_gap(center, curve_box(start, curve)) - radius > best + ROUNDING {
             continue;
         }
-        let (gap, hit) = match curve {
-            Curve::Line { to } => point_segment(center, start, *to, radius),
-            Curve::Arc { to, mid } => point_arc(center, start, *mid, *to, radius),
-        };
+        let (gap, hit) = circle_curve(center, radius, start, curve);
         if gap < best {
             best = gap;
             at = hit;
         }
     }
     Separation { distance: best, at }
+}
+
+/// From a circle to one edge, and the middle of the gap.
+pub(super) fn circle_curve(
+    center: Point,
+    radius: f64,
+    start: Point,
+    curve: &Curve,
+) -> (f64, Point) {
+    match curve {
+        Curve::Line { to } => point_segment(center, start, *to, radius),
+        Curve::Arc { to, mid } => point_arc(center, start, *mid, *to, radius),
+    }
 }
 
 fn point_segment(center: Point, start: Point, end: Point, radius: f64) -> (f64, Point) {

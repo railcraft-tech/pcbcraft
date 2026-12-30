@@ -10,6 +10,8 @@ pub use layout::{Layout, Rail};
 pub use names::{part_of, Names};
 pub use tabs::{Foot, Tab};
 
+use std::collections::BTreeSet;
+
 use crate::geometry::{BoardGeometry, Outline, Piece, Point, Rim, Source, Window};
 use thiserror::Error;
 
@@ -65,6 +67,9 @@ pub struct Wishes {
     /// Fiducials and tooling holes in the rails.
     pub marks: bool,
 }
+
+/// Closer places along a side are the same one.
+const SAME_PLACE_MM: f64 = 1e-4;
 
 /// A side of a board as pcbnew shows it, where Y grows downward.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -151,22 +156,29 @@ pub struct Copy {
     pub by: Point,
 }
 
-/// Where the tabs of every copy are, in the places of the board itself.
+/// Where the tabs of every copy are, in the places of the board itself: X at the
+/// top and at the bottom, Y at the left and at the right.
+///
+/// A tab between two boards stands on both. So there is one only where both have
+/// a place for it, and with places at the left alone no board holds another one.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Places {
-    /// X of those at the top and at the bottom.
-    pub level: Vec<f64>,
-    /// Y of those at the left and at the right.
-    pub upright: Vec<f64>,
-}
+pub struct Places([Vec<f64>; 4]);
 
 impl Places {
     pub fn on(&self, side: Side) -> &[f64] {
-        if side.is_level() {
-            &self.level
-        } else {
-            &self.upright
+        &self.0[side as usize]
+    }
+
+    /// The same place twice is one tab.
+    pub fn add(&mut self, side: Side, along: f64) {
+        if !self.has(side, along) {
+            self.0[side as usize].push(along);
         }
+    }
+
+    pub fn has(&self, side: Side, along: f64) -> bool {
+        let mut own = self.on(side).iter();
+        own.any(|own| (own - along).abs() < SAME_PLACE_MM)
     }
 }
 
@@ -228,8 +240,8 @@ pub enum PanelError {
     },
     #[error("two tabs lie on each other")]
     TabsMeet,
-    #[error("the panel would fall into {0} pieces. Add rails, or let tabs be on more sides")]
-    Loose(usize),
+    #[error("the panel would fall apart into {0}. Each board has to hang on a rail, or on a board that does, and two boards hold each other only where both have a tab at the same place: the left side of one is at the right side of the other")]
+    Loose(String),
 }
 
 impl Panel {
@@ -275,6 +287,19 @@ impl Panel {
 
     pub fn holes(&self) -> impl Iterator<Item = Point> + '_ {
         self.tabs.iter().flat_map(Tab::holes)
+    }
+
+    /// The sides at which a copy hangs on something, by its index.
+    pub fn held_at(&self, copy: usize) -> BTreeSet<Side> {
+        let ends = self.tabs.iter().flat_map(Tab::ends);
+        let own = ends.filter(|(index, _)| *index == copy);
+        own.map(|(_, side)| side).collect()
+    }
+
+    /// The sides at which some copy hangs on something.
+    pub fn sides(&self) -> BTreeSet<Side> {
+        let ends = self.tabs.iter().flat_map(Tab::ends);
+        ends.map(|(_, side)| side).collect()
     }
 }
 

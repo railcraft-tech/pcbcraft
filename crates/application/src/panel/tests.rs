@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use pcbcraft_domain::fab;
 use pcbcraft_domain::geometry::{
-    polygon, rectangle, BoardGeometry, ClearanceClass, Outline, Shape, Source,
+    polygon, rectangle, BoardGeometry, ClearanceClass, FootprintName, Outline, Shape, Source,
 };
+use pcbcraft_domain::panel::Side;
 use pcbcraft_domain::validate::ViolationItem;
 
 use super::*;
@@ -51,7 +52,19 @@ fn copper(x: f64, y: f64, size: f64) -> Shape {
 fn board(width: f64, height: f64, mut shapes: Vec<Shape>) -> BoardGeometry {
     let outline = rectangle(Point::new(width / 2.0, height / 2.0), width, height);
     shapes.push(shape(Source::Edge, "Edge.Cuts", None, outline));
-    BoardGeometry { shapes, ..empty() }
+    let parts = shapes.iter().filter_map(|own| own.reference.as_deref());
+    let footprints = parts.map(|part| {
+        let name = match part.starts_with('C') {
+            true => "Capacitor_SMD:C_1206_3216Metric",
+            false => "Package_DFN_QFN:QFN-80",
+        };
+        FootprintName::named(part, name)
+    });
+    BoardGeometry {
+        footprints: footprints.collect(),
+        shapes,
+        ..empty()
+    }
 }
 
 fn empty() -> BoardGeometry {
@@ -155,6 +168,10 @@ fn asked(files: &Fake, wishes: Wishes, sides: TabSides) -> Result<(Value, bool)>
     )
 }
 
+fn on(sides: &[Side]) -> TabSides {
+    TabSides::On(sides.iter().copied().collect())
+}
+
 fn at(answer: &Value, side: &str) -> Vec<f64> {
     let own = answer["tabs"]["onEachBoard"][side].as_array();
     let own = own.into_iter().flatten();
@@ -193,6 +210,51 @@ fn tabs_keep_away_from_parts_and_most_of_all_from_capacitors() {
 }
 
 #[test]
+fn every_part_that_a_tab_bends_is_named_and_ceramic_ones_first() {
+    // C3 has a plus and a minus, so it is no ceramic one.
+    let shapes = vec![
+        part("J1", 1.5, 3.5, 1.0),
+        part("U1", 3.0, 10.0, 4.0),
+        part("C1", 4.0, 14.0, 2.0),
+        part("C2", 4.0, 7.0, 2.0),
+        part("C3", 2.0, 14.5, 2.0),
+        part("R9", 18.0, 10.0, 1.0),
+    ];
+    let mut board = board(20.0, 20.0, shapes);
+    for own in &mut board.footprints {
+        if own.reference == "C3" {
+            own.name = "Capacitor_SMD:CP_Elec_4x5.3".into();
+        }
+    }
+    let files = fake(board);
+    let column = wishes(2, 1, Cut::Tabs, Rails::Frame);
+    let mut places = Places::default();
+    places.add(Side::Left, 10.0);
+    let (answer, _) = asked(&files, column, TabSides::At(places)).unwrap();
+    let own = &answer["tabs"]["onEachBoard"]["left"][0];
+    assert_eq!(own["nearest"]["part"], "U1", "{answer}");
+    let named = own["tooNear"].as_array().unwrap().iter();
+    let named: Vec<&str> = named.map(|own| own["part"].as_str().unwrap()).collect();
+    assert_eq!(named, ["C2", "C1", "U1", "C3"], "{own}");
+    let note = &answer["notes"][0].as_str().unwrap();
+    assert!(note.contains("the board bends where a tab"), "{note}");
+    let at = |part: &str| note.find(part).unwrap_or_else(|| panic!("{part}: {note}"));
+    assert!(at("C1 (") < at("U1 (") && at("U1 (") < at("C3 ("), "{note}");
+    assert!(!note.contains("R9"), "{note}");
+}
+
+#[test]
+fn a_plug_along_the_whole_side_does_not_hide_the_capacitor_behind_it() {
+    let plug = rectangle(Point::new(2.0, 15.0), 3.0, 30.0);
+    let mut shapes = vec![part("C1", 6.0, 15.0, 3.0)];
+    shapes.push(shape(Source::Graphic, "F.Fab", Some("J1"), plug));
+    let files = fake(board(20.0, 30.0, shapes));
+    let column = wishes(2, 1, Cut::Tabs, Rails::Frame);
+    let (answer, _) = asked(&files, column, on(&[Side::Left])).unwrap();
+    assert!((at(&answer, "left")[0] - 15.0).abs() > 4.0, "{answer}");
+}
+
+#[test]
 fn holes_go_into_the_board_as_far_as_copper_lets_them() {
     let of = |gap: f64| {
         let track = rectangle(Point::new(20.0, gap + 0.1), 38.0, 0.2);
@@ -201,13 +263,13 @@ fn holes_go_into_the_board_as_far_as_copper_lets_them() {
         asked(
             &files,
             wishes(1, 2, Cut::Tabs, Rails::Frame),
-            TabSides::TopBottom,
+            on(&[Side::Top, Side::Bottom]),
         )
     };
     assert_eq!(of(1.0).unwrap().0["tabs"]["holesIntoBoardMm"], 0.3);
     assert_eq!(of(0.4).unwrap().0["tabs"]["holesIntoBoardMm"], 0.2);
     let error = of(0.15).unwrap_err().to_string();
-    assert!(error.contains("copper at the edge"), "{error}");
+    assert!(error.contains("a track on F.Cu"), "{error}");
 }
 
 #[test]
@@ -229,7 +291,7 @@ fn an_edge_that_steps_back_is_looked_at_where_it_is() {
     ];
     let files = fake(BoardGeometry { shapes, ..empty() });
     let row = wishes(1, 2, Cut::Tabs, Rails::Frame);
-    let (answer, _) = asked(&files, row, TabSides::TopBottom).unwrap();
+    let (answer, _) = asked(&files, row, on(&[Side::Top, Side::Bottom])).unwrap();
     assert!(at(&answer, "bottom")[0] > 27.0, "{answer}");
 }
 
@@ -245,11 +307,87 @@ fn sides_without_room_are_left_out_and_said() {
     assert_eq!(at(&answer, "top").len(), 1);
     let notes = answer["notes"].to_string();
     assert!(notes.contains("left") && notes.contains("J1"), "{notes}");
-    let error = asked(&files, all, TabSides::LeftRight).unwrap_err();
+    let error = asked(&files, all, on(&[Side::Left, Side::Right])).unwrap_err();
     assert!(error.to_string().contains("J1"), "{error}");
     // A row without rails is held by the left and right sides alone.
     let row = wishes(1, 2, Cut::Tabs, Rails::None);
     assert!(asked(&files, row, TabSides::Auto).is_err());
+}
+
+#[test]
+fn boards_may_hang_at_one_side_when_that_is_a_rail() {
+    // Parts that must not bend along the right side.
+    let shapes = vec![part("C1", 28.0, 15.0, 4.0), part("C2", 28.0, 5.0, 4.0)];
+    let files = fake(board(30.0, 20.0, shapes));
+    let column = wishes(2, 1, Cut::Tabs, Rails::Frame);
+    let (answer, _) = asked(&files, column, on(&[Side::Left])).unwrap();
+    assert_eq!(at(&answer, "left"), [10.0]);
+    assert_eq!(answer["tabs"]["count"], 2);
+    let notes = answer["notes"].to_string();
+    assert!(
+        notes.contains("held at one side only (left): B1, B2."),
+        "{notes}"
+    );
+    // The second column would hang on nothing: nobody holds it at its left.
+    let square = wishes(2, 2, Cut::Tabs, Rails::Frame);
+    let error = asked(&files, square, on(&[Side::Left])).unwrap_err();
+    let error = error.to_string();
+    assert!(
+        error.contains("3 pieces: the frame with B1, B3; B2; B4"),
+        "{error}"
+    );
+    // The top holds them, and the bottom of one is no tab for the next.
+    let (answer, _) = asked(&files, square, on(&[Side::Left, Side::Top, Side::Bottom])).unwrap();
+    assert_eq!(answer["tabs"]["count"], 2 + 6, "{answer}");
+    assert!(answer["tabs"]["onEachBoard"].get("right").is_none());
+}
+
+#[test]
+fn a_side_that_gets_no_tab_is_said() {
+    let files = fake(board(30.0, 20.0, Vec::new()));
+    let row = wishes(1, 2, Cut::Tabs, Rails::TopBottom);
+    let (answer, _) = asked(&files, row, on(&[Side::Left, Side::Top, Side::Bottom])).unwrap();
+    let notes = answer["notes"].to_string();
+    assert!(notes.contains("no board has a tab at the left"), "{notes}");
+    assert!(answer["tabs"]["onEachBoard"].get("left").is_none());
+}
+
+#[test]
+fn tabs_stand_where_somebody_puts_them() {
+    let of = |places: &[(Side, f64)]| {
+        let shapes = vec![part("R1", 20.0, 3.0, 2.0), copper(3.0, 20.0, 5.9)];
+        let files = fake(board(40.0, 40.0, shapes));
+        let mut own = Places::default();
+        places
+            .iter()
+            .for_each(|(side, along)| own.add(*side, *along));
+        let square = wishes(2, 2, Cut::Tabs, Rails::Frame);
+        asked(&files, square, TabSides::At(own)).map_err(|error| error.to_string())
+    };
+    // Near a part it is said, and still there.
+    let all = [
+        (Side::Top, 20.0),
+        (Side::Bottom, 20.0),
+        (Side::Left, 8.0),
+        (Side::Left, 32.0),
+        (Side::Right, 32.0),
+    ];
+    let (answer, _) = of(&all).unwrap();
+    assert_eq!(at(&answer, "top"), [20.0]);
+    assert_eq!(at(&answer, "left"), [8.0, 32.0]);
+    let notes = answer["notes"].to_string();
+    assert!(notes.contains("R1"), "{notes}");
+    // Six between top and bottom, four at 32, and at 8 only two at the frame.
+    assert_eq!(answer["tabs"]["count"], 6 + 6 + 2, "{answer}");
+    // On copper there is none, and nothing looks for another place.
+    let error = of(&[(Side::Left, 20.0), (Side::Right, 20.0)]).unwrap_err();
+    assert!(
+        error.contains("no tab of 5 mm fits at the left at 20; in the way: a track on F.Cu"),
+        "{error}"
+    );
+    let error = of(&[(Side::Top, 99.0)]).unwrap_err();
+    assert!(error.contains("the board ends there"), "{error}");
+    assert!(of(&[(Side::Left, 8.0)]).unwrap_err().contains("fall apart"));
 }
 
 #[test]
@@ -269,6 +407,157 @@ fn a_small_board_is_held_by_two_sides_and_a_long_one_by_more_tabs() {
     let long = fake(board(120.0, 20.0, Vec::new()));
     let (answer, _) = asked(&long, wishes(2, 1, Cut::Tabs, Rails::Frame), TabSides::Auto).unwrap();
     assert_eq!(at(&answer, "top"), [20.0, 60.0, 100.0]);
+}
+
+#[test]
+fn a_tab_or_a_gap_that_is_too_narrow_for_the_fabricator_is_said() {
+    let files = fake(board(40.0, 40.0, Vec::new()));
+    let breaks = |tab_mm: f64, gap_mm: f64| {
+        let row = Wishes {
+            tab_mm,
+            gap_mm,
+            ..wishes(1, 2, Cut::Tabs, Rails::Frame)
+        };
+        let (answer, _) = asked(&files, row, TabSides::Auto).unwrap();
+        answer["fabricator"]["breaks"].clone()
+    };
+    assert_eq!(breaks(5.0, 2.0), json!([]));
+    let own = breaks(4.0, 1.0);
+    assert_eq!(own.as_array().unwrap().len(), 2, "{own}");
+    assert!(own[1].as_str().unwrap().contains("4 mm is under 5 mm"));
+}
+
+/// Holes of a header along the left and the right side, with room of `free` mm
+/// around the middle.
+fn header(free: f64) -> BoardGeometry {
+    let hole = |x: f64, y: f64, pad: &str| {
+        let outline = Outline::Circle {
+            center: Point::new(x, y),
+            radius: 0.5,
+        };
+        let mut own = shape(Source::Hole, "drill", Some("J7"), outline);
+        own.pad = Some(pad.into());
+        own
+    };
+    let y = |index: i32| {
+        15.0 + f64::from(index.signum()) * (free / 2.0 + 0.5)
+            + 2.0 * f64::from(index - index.signum())
+    };
+    let places = (-7..=7).filter(|index| *index != 0);
+    let mut shapes: Vec<Shape> = places
+        .flat_map(|index| {
+            let left = hole(0.7, y(index), &format!("L{index}"));
+            [left, hole(19.3, y(index), &format!("R{index}"))]
+        })
+        .collect();
+    // Nothing at the top and the bottom either.
+    for at in [1.0, 29.0] {
+        let track = rectangle(Point::new(10.0, at), 20.0, 1.9);
+        let mut track = shape(Source::Track, "B.Cu", None, track);
+        track.net = Some("SDA".into());
+        shapes.push(track);
+    }
+    board(20.0, 30.0, shapes)
+}
+
+#[test]
+fn a_refusal_names_what_is_in_the_way_and_what_would_fit() {
+    let files = fake(header(4.2));
+    let square = wishes(2, 2, Cut::Tabs, Rails::Frame);
+    let error = asked(&files, square, TabSides::Auto)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("no tab of 5 mm fits at the left and right; in the way at the left: "),
+        "{error}"
+    );
+    // The two holes beside the middle close more places than those at the ends.
+    assert!(error.contains("pad L1 of J7 (0.7, 17.6)"), "{error}");
+    assert!(error.contains("a track of SDA on B.Cu"), "{error}");
+    assert_eq!(error.matches("at the left and right").count(), 1, "{error}");
+    assert!(
+        error.contains("This holds all boards: --tab-width 4.5 (tabs at left=15, right=15, but jlcpcb asks for 5 mm)"),
+        "{error}"
+    );
+    // And it does.
+    let narrow = Wishes {
+        tab_mm: 4.5,
+        ..square
+    };
+    let (answer, _) = asked(&files, narrow, TabSides::Auto).unwrap();
+    assert_eq!(at(&answer, "left"), [15.0]);
+    // Two columns do not hang at the left alone, whatever the width.
+    let error = asked(&files, narrow, on(&[Side::Left])).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("fall apart"), "{error}");
+    assert!(error.contains("--tab-sides left,right (tabs"), "{error}");
+}
+
+#[test]
+fn a_refusal_says_when_nothing_helps() {
+    let files = fake(header(0.5));
+    let square = wishes(2, 2, Cut::Tabs, Rails::Frame);
+    let error = asked(&files, square, TabSides::Auto)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Tabs down to 2 mm do not hold them either"),
+        "{error}"
+    );
+    let mut places = Places::default();
+    places.add(Side::Left, 15.0);
+    let error = asked(&files, square, TabSides::At(places)).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("Tabs down to 2 mm do not hold"), "{error}");
+}
+
+#[test]
+fn a_place_that_is_closed_leads_to_the_next_free_one() {
+    let shapes = vec![copper(1.0, 15.0, 1.9)];
+    let files = fake(board(30.0, 30.0, shapes));
+    let column = wishes(2, 1, Cut::Tabs, Rails::Frame);
+    let mut places = Places::default();
+    places.add(Side::Left, 15.0);
+    let error = asked(&files, column, TabSides::At(places)).unwrap_err();
+    let error = error.to_string();
+    assert!(
+        error.contains("--tab-sides left in place of --tab-at (tabs at left="),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_hint_for_places_adds_a_side_when_the_boards_need_one() {
+    let files = fake(board(30.0, 30.0, Vec::new()));
+    let row = wishes(1, 2, Cut::Tabs, Rails::Frame);
+    let mut places = Places::default();
+    places.add(Side::Left, 15.0);
+    let error = asked(&files, row, TabSides::At(places)).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("fall apart"), "{error}");
+    assert!(
+        error.contains("This holds all boards: --tab-sides left,right in place of --tab-at (tabs at left=15, right=15)"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_row_of_holes_passes_between_two_vias() {
+    // Holes and vias are 1 mm apart, so all or none are in the way. At no place in
+    // steps of half a millimetre are the holes far enough from both neighbours.
+    let via = |y: f64| {
+        let outline = Outline::Circle {
+            center: Point::new(0.3, y),
+            radius: 0.25,
+        };
+        shape(Source::Via, "F.Cu", None, outline)
+    };
+    let shapes = (0..30).map(|index| via(f64::from(index) + 0.65)).collect();
+    let files = fake(board(20.0, 30.0, shapes));
+    let column = wishes(2, 1, Cut::Tabs, Rails::Frame);
+    let (answer, _) = asked(&files, column, on(&[Side::Left])).unwrap();
+    let place = at(&answer, "left")[0];
+    assert!((place * 2.0).fract().abs() > 1e-6, "{answer}");
 }
 
 #[test]

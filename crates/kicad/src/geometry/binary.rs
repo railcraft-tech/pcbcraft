@@ -15,8 +15,8 @@ use pcbcraft_domain::geometry::{
 use pcbcraft_domain::schematic::Align;
 
 const MAGIC: &[u8; 4] = b"PCBG";
-/// Bump when the layout below changes.
-const FORMAT: u8 = 13;
+/// Bump when the layout below changes, or what is read from the same board.
+const FORMAT: u8 = 14;
 
 const SOURCES: [Source; 9] = [
     Source::Track,

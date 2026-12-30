@@ -8,6 +8,7 @@ mod contact;
 mod corners;
 mod custom;
 mod draft;
+mod edge_grid;
 mod facts;
 mod frame;
 mod islands;
@@ -31,6 +32,7 @@ pub use custom::{
     Quantity, Side, Unread, Yard, FILLED_LENGTHS,
 };
 pub use draft::{footprint_motion, joined_copper, map_outline, opposite_layer, Change, Placement};
+pub use edge_grid::EdgeGrid;
 pub use facts::{BoardFacts, Dielectric, EmptyZone, USUAL_THICKNESS_MM};
 pub use islands::{Cells, Each, Islands};
 pub use necks::{distances, necks, Neck};
@@ -233,6 +235,14 @@ pub struct Shape {
 }
 
 impl Shape {
+    /// Whether it is an area of copper that belongs to a net: a pour, or a shape
+    /// that somebody drew on a copper layer and gave a net. KiCad counts both as
+    /// connected. A pour is filled anew around other copper, a drawn shape stays.
+    pub fn is_area_of_net(&self) -> bool {
+        let is_copper = matches!(self.clearance_class, ClearanceClass::Copper { .. });
+        is_copper && self.net.is_some() && matches!(self.source, Source::Zone | Source::Graphic)
+    }
+
     /// How far copper of another net keeps away that asks for `clearance`.
     pub fn gap_to(&self, clearance: f64) -> f64 {
         if self.own_clearance_mm.is_some() {

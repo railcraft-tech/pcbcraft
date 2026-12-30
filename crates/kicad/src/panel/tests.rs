@@ -1,6 +1,6 @@
 use pcbcraft_application::ports::Origin;
 use pcbcraft_domain::geometry::outline_window;
-use pcbcraft_domain::panel::{Cut, Edges, Layout, Places, Rails, Wishes};
+use pcbcraft_domain::panel::{Cut, Edges, Layout, Places, Rails, Side, Wishes};
 
 use super::*;
 
@@ -58,10 +58,9 @@ fn panel_of_board(geometry: &pcbcraft_domain::geometry::BoardGeometry, wishes: W
     let edges = Edges::of(geometry).unwrap();
     let layout = Layout::new(&edges.outline, wishes).unwrap();
     let middle = outline_window(&edges.outline).center();
-    let places = Places {
-        level: vec![middle.x],
-        upright: Vec::new(),
-    };
+    let mut places = Places::default();
+    places.add(Side::Top, middle.x);
+    places.add(Side::Bottom, middle.x);
     Panel::build(&layout, &edges, &places, 0.0).unwrap()
 }
 

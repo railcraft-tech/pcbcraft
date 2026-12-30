@@ -1083,7 +1083,7 @@ impl Draft {
     fn via_json(&self, id: u32, net: &str, at: Point) -> Value {
         let on_pour = |layer: &&String| {
             self.copper_at(at, layer, net)
-                .any(|index| self.board.shapes[index].source == Source::Zone)
+                .any(|index| self.board.shapes[index].is_area_of_net())
         };
         let layers = self.base.copper_layers.iter().filter(on_pour);
         json!({

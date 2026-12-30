@@ -750,6 +750,110 @@ fn an_updated_board_is_the_one_of_the_schematic() {
     assert_eq!(changed["saved"], true, "{changed}");
 }
 
+/// The two first columns of a list, sorted: one entry for each part.
+fn parts_in(list: &str) -> BTreeSet<(String, String)> {
+    let mut reader = csv::Reader::from_reader(list.as_bytes());
+    let rows = reader.records().map(|row| row.unwrap());
+    rows.flat_map(|row| {
+        let value = row[1].to_string();
+        let names: Vec<String> = row[0].split(',').map(str::to_string).collect();
+        names.into_iter().map(move |name| (name, value.clone()))
+    })
+    .collect()
+}
+
+/// A script makes a variant, another one leaves out a whole sheet, and both come
+/// to the board and to the lists as KiCad has them.
+#[test]
+#[ignore = "needs kicad-cli"]
+fn the_variants_of_a_schematic_are_those_of_the_board_and_of_the_lists() {
+    let project = Project::new("variants");
+    let files = ["board.kicad_sch", "channel.kicad_sch", "board.kicad_pcb"];
+    for file in files {
+        let kind = if file.ends_with("sch") { "sch" } else { "pcb" };
+        let upgrade = Command::new(std::env::var("KICAD_CLI").unwrap_or("kicad-cli".into()))
+            .args([kind, "upgrade", "--force"])
+            .arg(project.path(file))
+            .output()
+            .unwrap();
+        assert!(upgrade.status.success());
+    }
+    let sheet = project.path("board.kicad_sch");
+    let text = std::fs::read_to_string(&sheet).unwrap();
+    let sheet_box = text.find("\"Sheetfile\"").unwrap();
+    let page = sheet_box + text[sheet_box..].find("(page \"").unwrap();
+    let without = text[page..].replacen(")", ") (variant (name \"Bare\") (dnp yes))", 1);
+    write(&sheet, &format!("{}{without}", &text[..page]));
+    let script = r#"
+        let s = schematic();
+        let d = s.draft();
+        let bare = d.variant("Bare").isNew;
+        let small = d.variant("Small").isNew;
+        d.set("R3", #{ dnp: true });
+        d.set("R1", #{ variant: "Small", value: "22k" });
+        d.set("R2", #{ variant: "Small", in_bom: false, in_pos: false });
+        d.set("R3", #{ variant: "Small", dnp: false });
+        let done = d.apply();
+        #{ bare: bare, small: small, ok: done.ok, problem: done.problem, part: schematic().part("R2") }
+    "#;
+    write(&project.path("own.rhai"), script);
+    let done = project.json(&["script", "run", "own.rhai"]);
+    let done = done.get("result").unwrap_or(&done);
+    assert_eq!(
+        (&done["bare"], &done["small"]),
+        (&false.into(), &true.into())
+    );
+    assert_eq!(done["ok"], true, "{done}");
+    let small = serde_json::json!({"Small": {"in_bom": false, "in_pos": false}});
+    assert_eq!(done["part"]["variants"], small, "{done}");
+
+    let told = project.json(&["kicad", "update-pcb", "--apply"]);
+    assert_eq!(told["saved"], true, "{told}");
+    assert_eq!(told["variants"], serde_json::json!(["Bare", "Small"]));
+    let again = project.json(&["kicad", "update-pcb"]);
+    assert_eq!(again["upToDate"], true, "{again}");
+
+    let mut lists = BTreeSet::new();
+    for variant in [None, Some("Bare"), Some("Small")] {
+        let with = |args: &[&str]| -> Vec<String> {
+            let own = variant.into_iter().flat_map(|name| ["--variant", name]);
+            args.iter()
+                .copied()
+                .chain(own)
+                .map(str::to_string)
+                .collect()
+        };
+        let own = |args: &[&str]| {
+            let args = with(args);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            parts_in(&project.pcbcraft(&args))
+        };
+        let kicad = |args: &[&str], file: &str| {
+            let args = with(args);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            parts_in(&project.kicad(&args, file))
+        };
+        let bom = own(&["export", "bom", "-o", "-"]);
+        let fields = ["--fields", "Reference,Value", "--exclude-dnp"];
+        let expected = kicad(
+            &[&["sch", "export", "bom"][..], &fields].concat(),
+            "bom.csv",
+        );
+        assert_eq!(bom, expected, "{variant:?}");
+        let pos = own(&["export", "cpl", "-o", "-"]);
+        let pos: BTreeSet<String> = pos.into_iter().map(|(name, _)| name).collect();
+        let args = ["pcb", "export", "pos", "--format", "csv", "--exclude-dnp"];
+        let expected = kicad(&args, "pos.csv");
+        let expected: BTreeSet<String> = expected.into_iter().map(|(name, _)| name).collect();
+        assert_eq!(pos, expected, "{variant:?}");
+        lists.insert((bom, pos));
+    }
+    assert_eq!(lists.len(), 3, "every variant is another board");
+    let wrong = project.output(&["export", "bom", "--variant", "small", "-o", "-"]);
+    let wrong = String::from_utf8(wrong.stderr).unwrap();
+    assert!(wrong.contains("did you mean 'Small'"), "{wrong}");
+}
+
 fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }

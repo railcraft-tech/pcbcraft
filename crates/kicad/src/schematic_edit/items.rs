@@ -7,6 +7,7 @@ use pcbcraft_domain::schematic::{
 };
 
 use crate::layout::quoted;
+use crate::variants::symbol_form;
 
 /// Millimetres with as many digits as needed.
 pub(super) fn length(units: i64) -> String {
@@ -256,14 +257,23 @@ pub(super) fn symbol_pin(pin: &LibPin, id: &str) -> String {
 
 /// The references of a symbol on the pages of its sheet.
 pub(super) fn instances(uses: &[Use], project: &str) -> String {
+    format!("(instances {})", in_project(uses, project))
+}
+
+/// The part of [`instances`] that one project has.
+pub(super) fn in_project(uses: &[Use], project: &str) -> String {
     let mut paths: Vec<&Use> = uses.iter().collect();
     paths.sort_by_key(|used| &used.path);
     let paths: String = paths
         .iter()
         .map(|used| {
             let (path, reference) = (quoted(&used.path), quoted(&used.reference));
-            format!("(path {path} (reference {reference}) (unit {}))", used.unit)
+            let variants: String = used.variants.values().map(symbol_form).collect();
+            format!(
+                "(path {path} (reference {reference}) (unit {}){variants})",
+                used.unit
+            )
         })
         .collect();
-    format!("(instances (project {} {paths}))", quoted(project))
+    format!("(project {} {paths})", quoted(project))
 }

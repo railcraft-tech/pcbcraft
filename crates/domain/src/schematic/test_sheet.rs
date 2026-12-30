@@ -169,6 +169,6 @@ pub fn project(main: Sheet, below: Vec<Sheet>) -> Schematic {
     Schematic {
         sheets,
         pages,
-        aliases: Vec::new(),
+        ..Schematic::default()
     }
 }

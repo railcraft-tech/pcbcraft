@@ -22,6 +22,7 @@ use crate::layout::laid_out;
 use crate::libraries::{renamed, Libraries, Table};
 use crate::net::{parse_sexp, project_name};
 use crate::schematic::lib_symbol;
+pub(crate) use sheet::KICAD_10;
 use sheet::{Around, SheetText};
 
 /// The definition of a symbol as a sheet keeps it.

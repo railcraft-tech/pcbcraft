@@ -5,7 +5,7 @@ mod symbol;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,6 +14,7 @@ use pcbcraft_domain::schematic::{Page, Schematic, Use};
 
 use crate::memo::Memo;
 use crate::net::project_name;
+use crate::variants;
 use sheet::SheetFile;
 
 pub(crate) use sheet::place_of;
@@ -36,6 +37,7 @@ pub fn read(main: &Path) -> Result<Schematic> {
         places: HashMap::new(),
         schematic: Schematic {
             aliases: settings.aliases,
+            variants: variants::in_project_file(main).unwrap_or_default(),
             ..Schematic::default()
         },
     };
@@ -126,6 +128,10 @@ impl Reading<'_> {
     /// Fills in what the files of other sheets say: page numbers, and before
     /// KiCad 7 the references.
     fn finish(mut self) -> Schematic {
+        let sheets = self.read.iter();
+        let named: BTreeSet<&String> = sheets.flat_map(|sheet| &sheet.variants).collect();
+        let named = named.into_iter().cloned();
+        variants::add_named(&mut self.schematic.variants, named);
         let main = self.schematic.pages[0].path.clone();
         for page in &mut self.schematic.pages {
             // Older files leave the main sheet out of the path.
@@ -143,11 +149,7 @@ impl Reading<'_> {
                 }
                 let own = format!("{}/{}", short.trim_end_matches('/'), symbol.id);
                 if let Some((reference, unit)) = self.read[0].references.get(&own) {
-                    symbol.uses.push(Use {
-                        path: page.path.clone(),
-                        reference: reference.clone(),
-                        unit: *unit,
-                    });
+                    symbol.uses.push(Use::new(&page.path, reference, *unit));
                 }
             }
         }

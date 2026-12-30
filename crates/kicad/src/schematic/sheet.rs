@@ -1,6 +1,6 @@
 //! One `.kicad_sch` file.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use anyhow::{bail, Result};
@@ -11,7 +11,9 @@ use pcbcraft_domain::schematic::{
 
 use super::symbol::{drawn_area, field, flag, lib_symbol, spot, style, words};
 use crate::net::{atom_at, children, head, parse_sexp, SExpr};
+use crate::schematic_edit::KICAD_10;
 use crate::sexp_util::{child, child_atom, item_id, number_at};
+use crate::variants;
 
 /// A sheet and what its file says about the whole project.
 #[derive(Default)]
@@ -22,6 +24,8 @@ pub(super) struct SheetFile {
     pub numbers: HashMap<String, String>,
     /// Before KiCad 7 the main sheet has the references of all sheets.
     pub references: HashMap<String, (String, u32)>,
+    /// The variants that its symbols and boxes name.
+    pub variants: BTreeSet<String>,
 }
 
 /// The definitions of a sheet by the names that it has for them.
@@ -34,6 +38,8 @@ pub(super) fn sheet(text: &str, project: &str) -> Result<SheetFile> {
     if head(&root) != Some("kicad_sch") {
         bail!("this is not a schematic of KiCad 6 or later");
     }
+    let version = child(&root, "version").and_then(|own| number_at(own, 1));
+    let is_early = version.is_some_and(|version| version < f64::from(KICAD_10));
     let mut file = SheetFile::default();
     let sheet = &mut file.sheet;
     sheet.paper = Spot::from_mm(297.0, 210.0);
@@ -53,7 +59,13 @@ pub(super) fn sheet(text: &str, project: &str) -> Result<SheetFile> {
                 sheet.title = child_atom(item, "title").unwrap_or_default().to_string();
                 sheet.stamp = stamp(item);
             }
-            "symbol" => sheet.symbols.extend(symbol(item, &definitions, project)),
+            "symbol" => {
+                let own = symbol(item, &definitions, project, is_early);
+                let uses = own.iter().flat_map(|own| &own.uses);
+                let names = uses.flat_map(|used| used.variants.keys());
+                file.variants.extend(names.cloned());
+                sheet.symbols.extend(own);
+            }
             kind @ ("wire" | "bus") => {
                 let ends = child(item, "pts").map(children).unwrap_or_default();
                 let mut ends = ends.iter().filter_map(|end| spot(end, false));
@@ -93,6 +105,9 @@ pub(super) fn sheet(text: &str, project: &str) -> Result<SheetFile> {
             }
             "sheet" => {
                 file.numbers.extend(numbers(item, project));
+                let paths = of_project(item, project).into_iter();
+                let names = paths.flat_map(variants::names_on);
+                file.variants.extend(names.map(String::from));
                 sheet.boxes.extend(sheet_box(item));
             }
             "sheet_instances" => {
@@ -102,7 +117,7 @@ pub(super) fn sheet(text: &str, project: &str) -> Result<SheetFile> {
             "symbol_instances" => {
                 let paths = children(item).iter();
                 file.references.extend(paths.filter_map(|path| {
-                    let used = used_as(path)?;
+                    let used = used_as(path, is_early)?;
                     Some((used.path, (used.reference, used.unit)))
                 }));
             }
@@ -196,7 +211,12 @@ pub(crate) fn place_of(expr: &SExpr) -> Option<(Spot, Turn)> {
     Some((spot(at, false)?, turn))
 }
 
-fn symbol(expr: &SExpr, definitions: &Definitions, project: &str) -> Option<Symbol> {
+fn symbol(
+    expr: &SExpr,
+    definitions: &Definitions,
+    project: &str,
+    is_early: bool,
+) -> Option<Symbol> {
     let lib_id = child_atom(expr, "lib_id")?;
     let name = child_atom(expr, "lib_name").unwrap_or(lib_id);
     let lib = definitions.get(name).cloned().unwrap_or_default();
@@ -216,7 +236,7 @@ fn symbol(expr: &SExpr, definitions: &Definitions, project: &str) -> Option<Symb
         fields: fields.filter_map(|item| field(item, false)).collect(),
         uses: of_project(expr, project)
             .into_iter()
-            .filter_map(used_as)
+            .filter_map(|path| used_as(path, is_early))
             .collect(),
         dnp: flag(expr, "dnp") == Some(true),
         in_bom: on("in_bom"),
@@ -253,12 +273,13 @@ fn of_project<'a>(expr: &'a SExpr, project: &str) -> Vec<&'a SExpr> {
     paths.filter(|item| head(item) == Some("path")).collect()
 }
 
-fn used_as(path: &SExpr) -> Option<Use> {
+fn used_as(path: &SExpr, is_early: bool) -> Option<Use> {
     let unit = child(path, "unit").and_then(|unit| number_at(unit, 1));
+    let (own, reference) = (atom_at(path, 1)?, child_atom(path, "reference")?);
+    let variants = variants::of_symbol(path, is_early);
     Some(Use {
-        path: atom_at(path, 1)?.to_string(),
-        reference: child_atom(path, "reference")?.to_string(),
-        unit: unit.unwrap_or(1.0) as u32,
+        variants: variants.map(|own| (own.variant.clone(), own)).collect(),
+        ..Use::new(own, reference, unit.unwrap_or(1.0) as u32)
     })
 }
 

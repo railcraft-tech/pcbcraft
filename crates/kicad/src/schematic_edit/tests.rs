@@ -9,6 +9,7 @@ use pcbcraft_domain::schematic::{
     units, Label, LabelKind, LabelShape, Note, NoteKind, PinMatch, Placed, Plan, Spot, Stamp,
     Style, Turn, Use, Way, Wire,
 };
+use pcbcraft_domain::variant::Variation;
 
 use super::trial::Copy;
 use super::*;
@@ -349,11 +350,7 @@ fn a_part_takes_its_text_to_another_sheet() {
     ]);
     let written = changed(&main, |new| {
         let mut own = new.sheets[0].symbols.remove(0);
-        own.uses = vec![Use {
-            path: "/main/box".to_string(),
-            reference: "R1".to_string(),
-            unit: 1,
-        }];
+        own.uses = vec![Use::new("/main/box", "R1", 1)];
         new.sheets[1].symbols.push(own);
     });
     let (above, below) = (&written["demo.kicad_sch"], &written["sub.kicad_sch"]);
@@ -377,11 +374,7 @@ fn a_symbol_unlike_the_one_of_the_sheet_gets_a_name_of_its_own() {
         let at = Spot::from_mm(x, 101.6);
         let mut own = Symbol::new(id.to_string(), lib.clone(), at, Turn::default(), 1);
         own.set("Reference", id);
-        own.uses = vec![Use {
-            path: "/main".to_string(),
-            reference: id.to_string(),
-            unit: 1,
-        }];
+        own.uses = vec![Use::new("/main", id, 1)];
         own
     };
     let written = changed(&main, |new| {
@@ -625,6 +618,50 @@ fn a_part_gets_what_is_new_in_its_symbol() {
     let after = &written["demo.kicad_sch"];
     assert!(after.contains("(symbol \"R_1\""), "{after}");
     assert_eq!(after.matches("(lib_name \"R_1\")").count(), 1);
+}
+
+#[test]
+fn variants_of_a_part_are_written_for_this_project_only() {
+    let full = r#"(variant (name "Full") (in_bom no) (exclude_from_sim yes))"#;
+    let other =
+        r#"(project "other" (path "/x" (reference "R9") (unit 1) (variant (name "Lite"))))"#;
+    let before = main_sheet(1.27);
+    let sheet = before.replace(
+        "(reference \"R1\")\n\t\t\t\t\t(unit 1)",
+        &format!("(reference \"R1\")\n\t\t\t\t\t(unit 1) {full}"),
+    );
+    let sheet = sheet.replace(
+        "(instances\n\t\t\t(project \"demo\"",
+        &format!("(instances {other} (project \"demo\""),
+    );
+    assert!(sheet.contains(full) && sheet.contains(other), "{sheet}");
+    let (_folder, main) = project(&[("demo.kicad_sch", sheet.clone())]);
+    let old = read(&main).unwrap();
+    let names: Vec<&str> = old.variants.iter().map(|own| own.name.as_str()).collect();
+    assert_eq!(names, ["Full"]);
+    let full = &old.sheets[0].symbols[0].uses[0].variants["Full"];
+    assert_eq!(full.in_words(), "in BOM: no, in simulation: no");
+
+    let written = changed(&main, |new| {
+        let mut lite = Variation::new("Lite");
+        lite.dnp = Some(true);
+        lite.fields.insert("Value".into(), "2\"k".into());
+        let used = &mut new.sheets[0].symbols[0].uses[0];
+        used.variants.insert("Lite".into(), lite);
+    });
+    let after = &written["demo.kicad_sch"];
+    let new = "(variant\n\t\t\t\t\t\t(name \"Lite\")\n\t\t\t\t\t\t(dnp yes)\n\t\t\t\t\t\t(field\n\
+               \t\t\t\t\t\t\t(name \"Value\")\n\t\t\t\t\t\t\t(value \"2\\\"k\")\n\t\t\t\t\t\t)";
+    assert!(after.contains(new), "{after}");
+    assert_eq!(after.matches("(name \"Full\")").count(), 1, "{after}");
+    assert_eq!(after.matches("(reference \"R9\")").count(), 1, "{after}");
+
+    // Before the release of KiCad 10, the mark for the BOM was the wrong way round.
+    let early = sheet.replace("20260306", "20260101");
+    fs::write(&main, early).unwrap();
+    let old = read(&main).unwrap();
+    let full = &old.sheets[0].symbols[0].uses[0].variants["Full"];
+    assert_eq!(full.in_words(), "in BOM: yes, in simulation: no");
 }
 
 #[test]

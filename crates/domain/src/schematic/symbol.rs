@@ -1,9 +1,11 @@
 //! Symbols: as a library has them, and as they are placed on a sheet.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::font::{Align, Style};
 use super::place::{Area, Spot, Turn, Way, GRID};
+use crate::variant::Variation;
 
 /// A symbol of a library, or the copy of it that a sheet keeps.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -341,6 +343,19 @@ pub struct Use {
     pub path: String,
     pub reference: String,
     pub unit: u32,
+    /// What variants change about it, by their names.
+    pub variants: BTreeMap<String, Variation>,
+}
+
+impl Use {
+    pub fn new(path: &str, reference: &str, unit: u32) -> Self {
+        Self {
+            path: path.to_string(),
+            reference: reference.to_string(),
+            unit,
+            variants: BTreeMap::new(),
+        }
+    }
 }
 
 /// A pin where it is on the sheet.
@@ -406,6 +421,30 @@ impl Symbol {
         });
     }
 
+    /// Lets the variants say only what is not as usual, as KiCad has them. It
+    /// takes no notice of fields that the symbol does not have.
+    pub fn tidy_variants(&mut self) {
+        let usual = &self.fields;
+        for used in &mut self.uses {
+            for own in used.variants.values_mut() {
+                let marks = [
+                    (&mut own.dnp, self.dnp),
+                    (&mut own.in_bom, self.in_bom),
+                    (&mut own.on_board, self.on_board),
+                    (&mut own.in_pos, self.in_pos),
+                ];
+                for (mark, usual) in marks {
+                    *mark = mark.filter(|own| *own != usual);
+                }
+                own.fields.retain(|name, value| {
+                    let mut usual = usual.iter();
+                    usual.any(|field| field.name == *name && field.value != *value)
+                });
+            }
+            used.variants.retain(|_, own| !own.is_empty());
+        }
+    }
+
     pub fn field(&self, name: &str) -> Option<&str> {
         value_of(&self.fields, name)
     }
@@ -416,16 +455,18 @@ impl Symbol {
 
     /// Its reference on a page, `R1`.
     pub fn reference(&self, path: &str) -> &str {
-        let used = self.uses.iter().find(|used| used.path == path);
-        used.map_or_else(
+        self.used_on(path).map_or_else(
             || self.field("Reference").unwrap_or_default(),
             |used| &used.reference,
         )
     }
 
     pub fn unit_on(&self, path: &str) -> u32 {
-        let used = self.uses.iter().find(|used| used.path == path);
-        used.map_or(self.unit, |used| used.unit)
+        self.used_on(path).map_or(self.unit, |used| used.unit)
+    }
+
+    pub fn used_on(&self, path: &str) -> Option<&Use> {
+        self.uses.iter().find(|used| used.path == path)
     }
 
     /// Power symbols, flags, and graphics are not parts.

@@ -8,6 +8,7 @@ use super::super::place::{units, Turn};
 use super::super::rules::{clash, Tie, TEXT_GAP};
 use super::super::{paper_names, paper_size, Area, LibSymbol, Note, Page, Stamp, Use};
 use super::*;
+use crate::variant::{Variant, Variation};
 
 /// A symbol that is going to be placed.
 #[derive(Debug, Clone, PartialEq)]
@@ -246,21 +247,23 @@ impl Plan {
         let known = |page: usize| {
             let mut uses = placed.iter().flat_map(|own| &own.symbol.uses);
             let own = uses.find(|own| own.path == self.path(page))?;
-            Some(own.reference.clone())
+            Some(own.clone())
         };
         let mut uses: Vec<Use> = Vec::new();
         let mut taken = vec![reference.clone()];
         for page in self.pages_of(self.sheet_of(place)) {
-            let own = match known(page) {
-                Some(known) => known,
-                None if uses.is_empty() => reference.clone(),
-                None => self.numbered(&format!("{prefix}?"), &taken),
-            };
-            taken.push(own.clone());
+            let own = known(page).unwrap_or_else(|| {
+                let own = if uses.is_empty() {
+                    reference.clone()
+                } else {
+                    self.numbered(&format!("{prefix}?"), &taken)
+                };
+                Use::new(self.path(page), &own, new.unit)
+            });
+            taken.push(own.reference.clone());
             uses.push(Use {
-                path: self.path(page).to_string(),
-                reference: own,
                 unit: new.unit,
+                ..own
             });
         }
         let id = self.new_id("part");
@@ -274,6 +277,7 @@ impl Plan {
         for (name, value) in &new.fields {
             symbol.set(name, value);
         }
+        symbol.tidy_variants();
         self.check_pins(&symbol, place, &BTreeSet::new())?;
         let crowd = self.crowd(&symbol, place, &BTreeSet::new());
         if !crowd.is_empty() && !force {
@@ -595,7 +599,7 @@ impl Plan {
 
     /// Changes fields of a part, on all of its units.
     pub fn set_fields(&mut self, reference: &str, fields: &[(String, String)]) -> Fallible<()> {
-        self.change(reference, |symbol| {
+        self.change(reference, |symbol, _| {
             for (name, value) in fields {
                 symbol.set(name, value);
             }
@@ -604,19 +608,103 @@ impl Plan {
 
     /// Changes whether a part is fitted and in the files for it, all of its units.
     pub fn set_marks(&mut self, reference: &str, marks: Marks) -> Fallible<()> {
-        self.change(reference, |symbol| marks.put_on(symbol))
+        self.change(reference, |symbol, _| marks.put_on(symbol))
     }
 
-    fn change(&mut self, reference: &str, change: impl Fn(&mut Symbol)) -> Fallible<()> {
-        let found = self.part(reference)?;
-        let ids: Vec<(Place, String)> = found
-            .iter()
-            .map(|found| (found.place, found.symbol.id.clone()))
-            .collect();
-        for (place, id) in ids {
+    /// A new variant, or one that is there already. Returns whether it is new.
+    pub fn add_variant(&mut self, name: &str) -> Fallible<bool> {
+        const USUAL: &str = "<Default>";
+        if name.trim() != name || name.is_empty() || name.eq_ignore_ascii_case(USUAL) {
+            refuse!("'{name}' is not a name for a variant")
+        }
+        let mut variants = self.schematic.variants.iter();
+        let same = variants.find(|own| own.name.to_lowercase() == name.to_lowercase());
+        match same {
+            Some(own) if own.name == name => Ok(false),
+            Some(own) => refuse!(
+                "there is a variant '{}', and KiCad takes '{name}' for the same name",
+                own.name
+            ),
+            None => {
+                self.schematic.variants.push(Variant {
+                    name: name.to_string(),
+                    description: String::new(),
+                });
+                Ok(true)
+            }
+        }
+    }
+
+    /// Changes what a part is in one variant, all of its units. The usual way and
+    /// the other variants stay as they are.
+    pub fn vary(
+        &mut self,
+        reference: &str,
+        variant: &str,
+        marks: Marks,
+        fields: &[(String, String)],
+    ) -> Fallible<()> {
+        let known = self.schematic.variants.iter();
+        let known: Vec<&str> = known.map(|own| own.name.as_str()).collect();
+        if !known.contains(&variant) {
+            refuse!(
+                "{}. Make a new one with variant first",
+                unknown("variant", variant, &known)
+            )
+        }
+        let symbol = self.part(reference)?[0].symbol;
+        for (name, _) in fields {
+            if ["Reference", "Footprint"].contains(&name.as_str()) {
+                refuse!("all variants have the same board, so {name} is the same in each of them")
+            }
+            if !symbol.fields.iter().any(|field| field.name == *name) {
+                refuse!(
+                    "{reference} has no field {name}, and in a variant KiCad knows only the fields \
+                     that a part has. Set it without variant first, it can be empty"
+                )
+            }
+        }
+        self.change(reference, |symbol, path| {
+            let own = symbol.uses.iter_mut().find(|used| used.path == path);
+            let Some(own) = own else {
+                return;
+            };
+            let own = own.variants.entry(variant.to_string());
+            let own = own.or_insert_with(|| Variation::new(variant));
+            own.dnp = marks.dnp.or(own.dnp);
+            own.in_bom = marks.in_bom.or(own.in_bom);
+            own.in_pos = marks.in_pos.or(own.in_pos);
+            own.fields.extend(fields.iter().cloned());
+        })
+    }
+
+    /// Variants that KiCad would not find in the files, because no part is
+    /// different in them. `known` are those of the project.
+    pub fn unused_variants(&self, known: &[Variant]) -> Vec<&str> {
+        let new = self.schematic.variants.iter();
+        let new = new.filter(|own| !known.contains(own));
+        let is_used = |name: &str| {
+            let mut uses = self.symbols().flat_map(|found| &found.symbol.uses);
+            uses.any(|used| used.variants.contains_key(name))
+        };
+        let names = new.map(|own| own.name.as_str());
+        names.filter(|name| !is_used(name)).collect()
+    }
+
+    /// Changes every unit of a part. The path is that of the page with this
+    /// reference.
+    fn change(&mut self, reference: &str, change: impl Fn(&mut Symbol, &str)) -> Fallible<()> {
+        let found = self.part(reference)?.into_iter();
+        let found = found.map(|found| {
+            let path = self.path(found.page).to_string();
+            (found.place, found.symbol.id.clone(), path)
+        });
+        let found: Vec<(Place, String, String)> = found.collect();
+        for (place, id, path) in found {
             let mut symbols = self.content_mut(place).symbols.iter_mut();
             if let Some(symbol) = symbols.find(|symbol| symbol.id == id) {
-                change(symbol);
+                change(symbol, &path);
+                symbol.tidy_variants();
             }
         }
         Ok(())
@@ -657,7 +745,7 @@ pub(super) fn inner_nets(symbol: &Symbol, path: &str) -> Vec<(Vec<usize>, Option
             sheet: 0,
             parent: None,
         }],
-        aliases: Vec::new(),
+        ..Schematic::default()
     };
     let nets = Nets::of(&alone);
     let own = nets.nets.iter().enumerate().map(|(index, net)| {

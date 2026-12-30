@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::schematic::{
     paper_name, Area, Difference, Field, Group, Identified, Note, NoteKind, Placed, Sheet,
-    SheetBox, Spot, Symbol,
+    SheetBox, Spot, Symbol, Use,
 };
 use sha2::{Digest, Sha256};
 
@@ -16,10 +16,11 @@ use crate::form::{Edits, Form};
 use crate::layout::{laid_out, quoted};
 use crate::net::parse_sexp;
 use crate::schematic::field;
+use crate::variants::symbol_form;
 
 /// The file formats that are written here: those of KiCad 10 and 11. What pcbcraft
 /// writes looks the same in both.
-pub(super) const KICAD_10: u32 = 20_260_306;
+pub(crate) const KICAD_10: u32 = 20_260_306;
 pub(super) const KICAD_11: u32 = 20_261_130;
 
 /// The text of a sheet, with the places of the things on it.
@@ -242,10 +243,11 @@ impl Change<'_> {
         for gone in &difference.removed {
             self.remove(&gone.id)?;
         }
-        for (_, own) in &difference.changed {
+        for (was, own) in &difference.changed {
             let form = self.sheet.place(&own.id)?;
             let text = form.text(&self.sheet.text);
             let text = edited_symbol(text, own)?;
+            let text = with_variants(&text, was, own, around.project)?;
             let text = if exchanged.contains(own.id.as_str()) {
                 let name = definitions.name_for(&own.lib_id, &(around.definition)(own)?);
                 with_definition(&with_pins(&text, own)?, own, &name)?
@@ -577,6 +579,46 @@ fn with_instances(text: &str, own: &Symbol, project: &str) -> Result<String> {
     match form.child(text, "instances") {
         Some(old) => edits.replace(old, instances),
         None => edits.insert(form.end - 1, instances),
+    }
+    Ok(edits.made_in(text))
+}
+
+/// The text of a symbol with what variants change about it on the pages of its
+/// sheet. What other projects say about it stays.
+fn with_variants(text: &str, was: &Symbol, own: &Symbol, project: &str) -> Result<String> {
+    let form = Form::first(text).context("a symbol has no text")?;
+    let mut edits = Edits::default();
+    let changed = own.uses.iter().filter(|used| {
+        let before = was.used_on(&used.path).map(|was| &was.variants);
+        before != Some(&used.variants)
+    });
+    let changed: Vec<&Use> = changed.collect();
+    if changed.is_empty() {
+        return Ok(text.to_string());
+    }
+    let Some(instances) = form.child(text, "instances") else {
+        return with_instances(text, own, project);
+    };
+    let projects = instances.children(text).into_iter();
+    let mut projects = projects.filter(|own| own.string(text, 0).as_deref() == Some(project));
+    let Some(paths) = projects.next().map(|own| own.children(text)) else {
+        // The sheet is from another project, or this one has a new name.
+        let own = items::in_project(&own.uses, project);
+        edits.insert(instances.end - 1, own);
+        return Ok(edits.made_in(text));
+    };
+    for used in changed {
+        let mut paths = paths.iter();
+        let path = paths.find(|own| own.string(text, 0).as_ref() == Some(&used.path));
+        let Some(path) = path else {
+            return with_instances(text, own, project);
+        };
+        let old = path.children(text).into_iter();
+        for old in old.filter(|own| own.head(text) == "variant") {
+            edits.remove(text, old);
+        }
+        let new: String = used.variants.values().map(symbol_form).collect();
+        edits.insert(path.end - 1, new);
     }
     Ok(edits.made_in(text))
 }

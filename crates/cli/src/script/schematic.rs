@@ -47,7 +47,8 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
     registrar.getter("Schematic", "path", |own: &mut Schematic| -> String {
         own.0.main.display().to_string()
     });
-    let lists: [(&str, List); 3] = [
+    let lists: [(&str, List); 4] = [
+        ("variants", Basis::variants),
         ("sheets", Basis::sheets),
         ("parts", Basis::parts),
         ("nets", Basis::nets),

@@ -39,23 +39,25 @@ pub(crate) fn in_project_file(schematic: &Path) -> Result<Vec<Variant>> {
     Ok(variants.collect())
 }
 
-/// All that a schematic has: those of its project, and those that only its
-/// symbols and sheets name.
-pub(crate) fn of_schematic(schematic: &Path, list: &Netlist) -> Result<Vec<Variant>> {
-    let mut all = in_project_file(schematic)?;
-    let named: BTreeSet<String> = list
-        .parts()
-        .flat_map(variations)
-        .map(|own| own.variant)
-        .collect();
-    for name in named {
-        if !all.iter().any(|own| own.name == name) {
-            all.push(Variant {
+/// Adds those that the list does not have. Only a project describes them.
+pub(crate) fn add_named(list: &mut Vec<Variant>, names: impl IntoIterator<Item = String>) {
+    for name in names {
+        if !list.iter().any(|own| own.name == name) {
+            list.push(Variant {
                 name,
                 description: String::new(),
             });
         }
     }
+}
+
+/// All that a schematic has: those of its project, and those that only its
+/// symbols and sheets name.
+pub(crate) fn of_schematic(schematic: &Path, list: &Netlist) -> Result<Vec<Variant>> {
+    let mut all = in_project_file(schematic)?;
+    let named = list.parts().flat_map(variations);
+    let named: BTreeSet<String> = named.map(|own| own.variant).collect();
+    add_named(&mut all, named);
     Ok(all)
 }
 
@@ -96,35 +98,79 @@ pub(crate) fn board_list(variants: &[Variant]) -> String {
     format!("(variants {})", variants.collect::<String>())
 }
 
-/// What a footprint of a board says about its variants.
-pub(crate) fn of_footprint(footprint: &SExpr) -> impl Iterator<Item = Variation> + '_ {
-    of_kind(footprint, "variant").filter_map(|own| {
-        let mark = |name| child(own, name).map(|own| atom_at(own, 1) != Some("no"));
-        let without = |name| mark(name).map(|is_out| !is_out);
+/// The `(variant …)` forms of a footprint or of a symbol on a page, each with
+/// its name and its other fields. The marks have other words in the two.
+fn read<'a>(
+    item: &'a SExpr,
+    marks: impl Fn(&dyn Fn(&str) -> Option<bool>) -> Variation + 'a,
+) -> impl Iterator<Item = Variation> + 'a {
+    of_kind(item, "variant").filter_map(move |own| {
+        let mark = |name: &str| child(own, name).map(|own| atom_at(own, 1) != Some("no"));
         let fields = of_kind(own, "field").filter_map(|field| {
             let value = child_atom(field, "value").unwrap_or_default();
             Some((child_atom(field, "name")?.to_string(), value.to_string()))
         });
         Some(Variation {
-            dnp: mark("dnp"),
-            in_bom: without("exclude_from_bom"),
-            in_pos: without("exclude_from_pos_files"),
+            variant: child_atom(own, "name")?.to_string(),
             fields: fields.collect(),
-            ..Variation::new(child_atom(own, "name")?)
+            ..marks(&mark)
         })
     })
 }
 
-/// The same as text, `(variant …)`, or nothing when the part is as usual.
+/// What a footprint of a board says about its variants.
+pub(crate) fn of_footprint(footprint: &SExpr) -> impl Iterator<Item = Variation> + '_ {
+    read(footprint, |mark| Variation {
+        dnp: mark("dnp"),
+        in_bom: mark("exclude_from_bom").map(|is_out| !is_out),
+        in_pos: mark("exclude_from_pos_files").map(|is_out| !is_out),
+        ..Variation::default()
+    })
+}
+
+/// What a symbol says about its variants on one page, in its `(path …)`. Before
+/// KiCad 10 was released, `in_bom` was written the wrong way round.
+pub(crate) fn of_symbol(path: &SExpr, is_early: bool) -> impl Iterator<Item = Variation> + '_ {
+    read(path, move |mark| Variation {
+        dnp: mark("dnp"),
+        in_bom: mark("in_bom").map(|is_in| is_in != is_early),
+        on_board: mark("on_board"),
+        in_pos: mark("in_pos_files"),
+        in_simulation: mark("exclude_from_sim").map(|is_out| !is_out),
+        ..Variation::default()
+    })
+}
+
+/// The variants that the box of a sheet names on its pages.
+pub(crate) fn names_on<'a>(path: &'a SExpr) -> impl Iterator<Item = &'a str> {
+    of_kind(path, "variant").filter_map(|own| child_atom(own, "name"))
+}
+
 pub(crate) fn footprint_form(own: &Variation) -> String {
-    if own.is_empty() {
-        return String::new();
-    }
     let marks = [
         ("dnp", own.dnp),
         ("exclude_from_bom", own.in_bom.map(|is_in| !is_in)),
         ("exclude_from_pos_files", own.in_pos.map(|is_in| !is_in)),
     ];
+    form(own, marks)
+}
+
+pub(crate) fn symbol_form(own: &Variation) -> String {
+    let marks = [
+        ("dnp", own.dnp),
+        ("exclude_from_sim", own.in_simulation.map(|is_in| !is_in)),
+        ("in_bom", own.in_bom),
+        ("on_board", own.on_board),
+        ("in_pos_files", own.in_pos),
+    ];
+    form(own, marks)
+}
+
+/// A `(variant …)`, or nothing when the part is as usual.
+fn form<const COUNT: usize>(own: &Variation, marks: [(&str, Option<bool>); COUNT]) -> String {
+    if own.is_empty() {
+        return String::new();
+    }
     let marks = marks.into_iter().filter_map(|(name, is)| {
         let is = if is? { "yes" } else { "no" };
         Some(format!("({name} {is})"))

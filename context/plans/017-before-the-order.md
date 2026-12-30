@@ -1,6 +1,6 @@
 # What two boards showed right before the order
 
-Status: in work since 2026-12-29. See [Phases](#phases) for what is done.
+Status: planned on 2026-12-29, built on 2026-12-30. What waits for a decision is in [Not now](#not-now).
 
 The two agents of [plan 014](014-routing-of-a-dense-board.md) kept writing after that plan was finished:
 
@@ -169,7 +169,7 @@ Work is divided between three agents and me. Each has a branch from `feedback-3`
 | C | False alarms and the command line | Agent C | 2026-12-30 |
 | D | Texts of the silkscreen, vias of ground, small things in drafts and schematics | me | 2026-12-30 |
 | E | `b.fields` | me | 2026-12-30 |
-| F | All suites, trials on copies of both boards, review | me | |
+| F | All suites, trials on copies of both boards, review | me | 2026-12-30 |
 
 ## Decisions on the way
 

@@ -57,6 +57,11 @@ impl Band {
         hertz + 1e-9 >= self.from && hertz <= self.to + 1e-9
     }
 
+    /// Whether a part of it lies between two frequencies.
+    pub(super) fn touches(&self, from: f64, to: f64) -> bool {
+        self.from <= to + 1e-9 && self.to + 1e-9 >= from
+    }
+
     /// The limit at a frequency inside.
     pub fn at(&self, hertz: f64) -> f64 {
         if self.start == self.stop
@@ -141,8 +146,7 @@ impl LimitLine {
     /// The lowest and the highest limit from one frequency to another. `None`
     /// where there is none.
     pub fn extremes(&self, from: f64, to: f64) -> Option<[f64; 2]> {
-        let touched = self.0.iter();
-        let touched = touched.filter(|own| own.from <= to + 1e-9 && own.to + 1e-9 >= from);
+        let touched = self.0.iter().filter(|own| own.touches(from, to));
         let limits = touched.flat_map(|own| {
             let ends = [from, to].map(|end| end.clamp(own.from, own.to));
             ends.map(|end| own.at(end))
@@ -156,6 +160,12 @@ impl LimitLine {
     /// The limit at a frequency. Where two bands meet the lower one counts.
     pub fn at(&self, hertz: f64) -> Option<f64> {
         self.extremes(hertz, hertz).map(|[low, _]| low)
+    }
+
+    /// Whether there is a limit everywhere from one frequency to another.
+    pub(super) fn covers(&self, from: f64, to: f64) -> bool {
+        let mut stretches = self.stretches().into_iter();
+        stretches.any(|[start, stop]| start <= from + 1e-9 && to <= stop + 1e-9)
     }
 
     /// Where there is a limit without a break, bands that meet taken together.

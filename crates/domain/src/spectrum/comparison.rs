@@ -167,8 +167,13 @@ fn whole(trace: &Trace, line: &LimitLine) -> Vec<Judged> {
         let [low, high] = line.extremes(from, to)?;
         Some(Judged {
             margin: Margin::new(*point, low),
-            // At a step the lower limit is the one that counts.
-            highest_limit: if trace.is_swept { high } else { low },
+            highest_limit: match trace.is_swept {
+                // The signal may be where there is no limit.
+                true if !line.covers(from, to) => f64::INFINITY,
+                true => high,
+                // At a step the lower limit is the one that counts.
+                false => low,
+            },
             reach: trace.reach(index),
         })
     });
@@ -264,6 +269,19 @@ fn gaps(trace: &Trace, line: &LimitLine) -> Vec<Gap> {
                     widest: hole.widest,
                 });
             }
+        }
+    }
+    // A narrow band can lie between two points that are close enough otherwise.
+    let spans: Vec<[f64; 2]> = (0..points.len()).map(|index| trace.span(index)).collect();
+    for band in line.bands() {
+        let has_point = spans.iter().any(|[from, to]| band.touches(*from, *to));
+        let is_known = |own: &Gap| own.from < band.to && band.from < own.to;
+        if !has_point && !found.iter().any(is_known) {
+            found.push(Gap {
+                from: band.from,
+                to: band.to,
+                widest: None,
+            });
         }
     }
     found.sort_by(|one, other| one.from.total_cmp(&other.from));
@@ -421,6 +439,52 @@ mod tests {
         let far = Comparison::new(&fine, &flat(5e6, 6e6), &question).unwrap();
         assert_eq!((far.smallest, far.gaps.len()), (None, 1));
         assert!(!far.is_below());
+    }
+
+    #[test]
+    fn a_band_between_two_points_was_not_looked_at() {
+        let peak = receiver(Detector::Peak, 9e3);
+        let band = |from, to, level| Band {
+            from,
+            to,
+            start: level,
+            stop: level,
+        };
+        let compared = |own: &Trace, bands| {
+            let question = Question {
+                wanted: peak,
+                reserve: 0.0,
+                harmonics_of: None,
+            };
+            Comparison::new(own, &LimitLine::new(bands).unwrap(), &question).unwrap()
+        };
+        let places = |own: &Comparison| -> Vec<[f64; 2]> {
+            own.gaps.iter().map(|own| [own.from, own.to]).collect()
+        };
+        // Points at 1.04 and 1.044 MHz, and a lower limit for a radio between them.
+        let fine = trace(peak, 4e3, &[]);
+        let alone = compared(&fine, vec![band(1.041e6, 1.043e6, 20.0)]);
+        assert_eq!(places(&alone), [[1.041e6, 1.043e6]]);
+        let bands = vec![
+            band(1e6, 1.041e6, 56.0),
+            band(1.041e6, 1.043e6, 20.0),
+            band(1.043e6, 1.1e6, 56.0),
+        ];
+        let within = compared(&fine, bands);
+        assert_eq!(places(&within), [[1.041e6, 1.043e6]]);
+        assert!(!alone.is_below() && !within.is_below());
+        // Points 20 kHz apart, and a band that is narrower than the filter.
+        let coarse = trace(peak, 20e3, &[]);
+        let narrow = compared(&coarse, vec![band(1.05e6, 1.053e6, 20.0)]);
+        assert_eq!(places(&narrow), [[1.05e6, 1.053e6]]);
+        // Beyond the last point of a sweep, but still inside its filter.
+        let points = [1e6, 1.1e6].map(|hertz| Point { hertz, level: 40.0 });
+        let sweep = Trace::new(points.into(), peak, true).unwrap();
+        let after = compared(&sweep, vec![band(1.101e6, 1.103e6, 20.0)]);
+        assert_eq!(places(&after), [[1.101e6, 1.103e6]]);
+        // A sweep went through the band, and its highest value may be from beside it.
+        let through = compared(&sweep, vec![band(1.05e6, 1.053e6, 20.0)]);
+        assert_eq!(verdicts(&through), [Verdict::Open]);
     }
 
     #[test]

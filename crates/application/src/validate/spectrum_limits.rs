@@ -466,6 +466,8 @@ impl LimitArgs {
         };
         let found = Comparison::new(&measured.trace, &line, &question)?;
         let findings = limit.findings(&found, &measured.trace, asked);
+        let is_warning = |own: &Finding| own.status == Some(TestStatus::Warning);
+        debug_assert_eq!(found.is_below(), findings.iter().all(is_warning));
 
         let mut notes = vec![
             format!("the limit is from: {}", self.source.trim()),
@@ -580,7 +582,9 @@ impl Limit {
                 text.push_str(&format!(", less than the reserve of {} dB", asked.reserve));
             }
             Verdict::Open if trace.receiver == self.receiver => {
-                text.push_str(", but the limit has a step near by: measure there in finer steps");
+                text.push_str(
+                    ", but the limit has a step or an end near by: measure there in finer steps",
+                );
             }
             Verdict::Open => {
                 let wanted = receiver(&self.receiver);

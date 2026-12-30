@@ -25,7 +25,7 @@ Each point is checked against the code before anything is changed. The letter at
 | L-Y21 | The BOM has rows without a number, and the CPL a part that is not in the BOM | True, both files are made without looking at each other | Both exports compare the two lists. A placed part without a number is an error of the command: [below](#bom-and-cpl) | B |
 | R-31 | `export cpl` says nothing about a `corrections.yaml` that lies beside the project | True | `export.corrections` in `pcbcraft.yaml` names the file, for the export and for `CplRotation`. One that nobody named gives a warning | B |
 | L-Y40 | The router leaves gaps of some hundredths of a millimetre to copper of the same net | True, KiCad has no rule about them, and nobody can etch them | A gap that is too narrow counts like a neck: the router avoids it, and the answers have `narrowGaps` | me |
-| D-13, D-18 | `b.fields` goes on when the result is ready, and after `ABORT` nobody says that the line still rings | To be read in the code | `ringingLeft` in the answer always, and a line in `leftOut` when it is above the limit. Stop by itself when the asked curve no longer changes, if openEMS allows it | later |
+| D-13, D-18 | `b.fields` goes on when the result is ready, and after `ABORT` nobody says that the line still rings | Half true. It ends by itself since 29 December, but a run that somebody stopped by hand counted as whole | `ringingLeft` in the answer always, a line in `leftOut` when it is above the limit, and `ringing` to end sooner | me |
 
 ### False alarms
 
@@ -98,7 +98,6 @@ They count as much as wrong results: 359 lines that are not true hide the one th
 | R-21 | A text of a schematic that is not true any more can only be deleted and written again | `d.set_text(id, #{ text, at, size })` for schematics | me |
 | L-X15 | A script outside pcbcraft wiped 237 exclusions of DRC | Not ours, and with L-X9 and L-X10 nobody needs that script. pcbcraft itself never writes that list. **No** note in `kicad status`: it does not know the list of yesterday, and git does | |
 | L-Y22 | Mirrored footprints from before 22 December lie in the libraries | `CplRotation` finds them, because mirrored pads fit at no turn, and says so | B |
-| L-X13 | Models that stand a metre away from the board | A test `Models3D`: a missing file, and a model that is far from its pads | later |
 
 ### Not now
 
@@ -108,6 +107,7 @@ Each of these needs a decision of the user, because it is a feature of its own.
 |---|---|---|
 | D-6 (wish) | Place and route in one loop | The largest step for dense boards, and the most work. `arrange` and `autoroute` stay as they are until then |
 | L-Z4 | Two boards that are plugged together | A new kind of project file: which connector meets which |
+| L-X13 | A test `Models3D`: a missing file, and a model that is far from its pads or in the board | Where a model stands follows from its solids, so it needs the same reader for STEP and WRL as L-X16. `parts download-model` writes the right place by now |
 | L-X16 | Clearance in 3D against a case | Needs a reader for STEP solids |
 | D-17 (wish) | Inductance from a pad to ground | A new kind of calculation, or FastHenry as a program of its own |
 | L-Y26 | The hot loop of a converter in `EMCValidator` | Needs to know the pins of a converter |
@@ -168,7 +168,7 @@ Work is divided between three agents and me. Each has a branch from `feedback-3`
 | B | Order: `CplRotation`, `LCSC-Fallback`, BOM against CPL, then stock, cache, datasheets, answers of the exports | Agent B | 2026-12-30 |
 | C | False alarms and the command line | Agent C | 2026-12-30 |
 | D | Texts of the silkscreen, vias of ground, small things in drafts and schematics | me | 2026-12-30 |
-| E | `b.fields` and `Models3D` | whoever is free | |
+| E | `b.fields` | me | 2026-12-30 |
 | F | All suites, trials on copies of both boards, review | me | |
 
 ## Decisions on the way
@@ -233,3 +233,10 @@ Written down as they are made.
 - `clock-routing` warns on an outer layer only where the plane below is not whole.
 - `parts search` reads the standard input only for the file `-`. `--query` is always needed, so there was no safe way to guess.
 - A rail with 4.7 µF and nothing smaller gets a warning now, because `4.7uF 10V` was not read as a value before. For `VREG_AVDD` of an RP2350 that may be what its maker wants: `hfMaxUf` in the test says so.
+
+**Ringing in `b.fields` (D-13, D-18)**
+
+- The number is by how much S11 or S21 can still change, and not a share of the energy, because that is what one compares with the difference between two variants.
+- The signals decide whether an answer is whole, and not what the log of openEMS says. So it does not matter who ended the run.
+- openEMS often ends a clean line by itself before the rest can be measured. The answer has 0.003 then, the voltage that goes with the energy that is left. On two lines a longer run changed S11 and S21 by less than 0.0001 dB.
+- `ringing` can only be larger than 0.005. A smaller one would ask for more than the end of openEMS itself gives.

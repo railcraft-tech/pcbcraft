@@ -366,13 +366,16 @@ let own = board().fields("RF", #{ from: "U1", to: "J2", points: 5 });
 | `points` | How many frequencies, evenly spaced, 20 by default |
 | `ohms` | The resistance at both ends, 50 by default |
 | `solid` | `true` closes all gaps in the planes, to see what they cost |
+| `ringing` | The run ends when what still rings changes S11 or S21 by less than this, 0.005 by default and at least, and up to 0.1. `0.02` is enough for a first look, and takes less time |
 | `run` | `false` starts no program. The answer is `cells`, `steps`, `aboutSeconds`, `leftOut`, and `xml`, the input of openEMS |
 
-The answer has `points` (`hertz`, `s11Db`, `s21Db`), `worst`, `matchedToHertz`, `delayPs`, `lineOhms`, `lengthMm`, `planes`, and `cells`. `delayPs` and `lineOhms` are those of an even line that would do the same as all that is between the ends, so a gap in the plane raises both; they are `()` when nothing there behaves like a line. When there is less time left than it takes, it is an error at once.
+The answer has `points` (`hertz`, `s11Db`, `s21Db`), `worst`, `matchedToHertz`, `delayPs`, `lineOhms`, `lengthMm`, `planes`, `cells`, and `ringingLeft`. `delayPs` and `lineOhms` are those of an even line that would do the same as all that is between the ends, so a gap in the plane raises both; they are `()` when nothing there behaves like a line. When there is less time left than it takes, it is an error at once.
 
 With `along` the line is cut across its track, and the port of a cut end is there, against the plane under it. A cut moves by up to 2 mm to a place where the track is the only way between the ends; the answer has the places in `along`, and the length of the whole line in `wholeMm`. Branches of the part stay on it, and all other nets are as they are. To look at the other end of the line, swap `from` and `to`.
 
-The run ends when nothing that still rings changes S11 or S21 by more than 0.005. On the command line, stderr says every now and then how far it is and about how long it still takes.
+`ringingLeft` is by how much S11 or S21 could still change if the run went on: 0.03 is 3 % of the voltage. It is below `ringing` when the run ended by itself. When it is not, because the board rang for longer than the most steps or somebody stopped openEMS, `leftOut` says so, and `delayPs` and `lineOhms` are no numbers to compare variants with. It is `()` when somebody stopped it before the pulse was over.
+
+On the command line, stderr says every now and then how far it is, how much still rings, and about how long it still takes.
 
 ## Proposals
 

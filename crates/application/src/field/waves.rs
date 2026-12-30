@@ -16,6 +16,10 @@ const HERTZ: f64 = 5e9;
 const OHMS: f64 = 50.0;
 const POINTS: usize = 20;
 const MOST_POINTS: usize = 400;
+/// A change of S11 and S21 that nobody needs: 0.04 dB of a signal that arrives.
+const RINGING: f64 = 0.005;
+/// Above this the answer says nothing.
+const MOST_RINGING: f64 = 0.1;
 /// Cells and steps in a second on a computer that is not fast.
 const SPEED: f64 = 25e6;
 /// A bigger grid takes more memory and time than any script has.
@@ -40,6 +44,9 @@ pub struct FieldsArgs {
     /// Fill the slots of the planes, to see what they cost.
     #[serde(default)]
     solid: bool,
+    /// The run ends when what still rings changes S11 and S21 by less than this.
+    #[serde(default)]
+    ringing: Option<f64>,
     /// Without it the answer is the input of openEMS, and what it would take.
     #[serde(default = "yes")]
     run: bool,
@@ -60,6 +67,8 @@ pub struct FieldsWork {
     points: usize,
     is_solid: bool,
     is_coarse: bool,
+    /// Below this the ringing changes nothing that matters.
+    ringing: f64,
     ends: [String; 2],
     /// Where the line is cut, and how long all of it is.
     part: Option<([f64; 2], f64)>,
@@ -72,6 +81,11 @@ impl FieldsWork {
         ensure!(
             (1..=MOST_POINTS).contains(&points),
             "points is from 1 to {MOST_POINTS}"
+        );
+        let ringing = args.ringing.unwrap_or(RINGING);
+        ensure!(
+            (RINGING..=MOST_RINGING).contains(&ringing),
+            "ringing is from {RINGING} to {MOST_RINGING}: how much S11 and S21 may still change when the run ends"
         );
         let read = |own: &Option<Amount>, unit, usual| {
             own.as_ref().map_or(Ok(usual), |own| own.read(unit))
@@ -126,6 +140,7 @@ impl FieldsWork {
             points,
             is_solid: args.solid,
             is_coarse,
+            ringing,
             ends: [from.name.clone(), to.name.clone()],
             part: part.as_ref().map(|own| (own.along, own.whole)),
         })
@@ -141,7 +156,7 @@ impl FieldsWork {
             "cells": self.scene.waves.cells(),
             "steps": short(self.scene.waves.steps()),
             "aboutSeconds": short(seconds(&self.scene.waves)),
-            "leftOut": self.left_out(true),
+            "leftOut": self.left_out(),
         });
         self.add_part(&mut own);
         own
@@ -167,6 +182,11 @@ impl FieldsWork {
 
     fn answer(&self, plate: Plate, run: &WaveRun) -> Value {
         let waves = &self.scene.waves;
+        let quiet = run.is_quiet.then(Waves::ringing_when_quiet);
+        let measured = waves.ringing_left(&run.signals);
+        let ringing = measured.into_iter().chain(quiet).reduce(f64::min);
+        let mut left_out = self.left_out();
+        left_out.extend(warns_of_ringing(ringing, self.ringing));
         let hertz = |point: usize| waves.hertz * point as f64 / self.points as f64;
         let found: Vec<(f64, Phasor, Phasor)> = (1..=self.points)
             .map(|point| {
@@ -206,7 +226,8 @@ impl FieldsWork {
             "worst": { "hertz": short(worst.0), "s21Db": short(decibels(worst.2)) },
             "points": rows,
             "cells": waves.cells(),
-            "leftOut": self.left_out(run.has_ended),
+            "ringingLeft": ringing.map(short),
+            "leftOut": left_out,
         });
         // Up to where less than a tenth of the power comes back.
         let clean = found
@@ -220,7 +241,7 @@ impl FieldsWork {
         own
     }
 
-    fn left_out(&self, has_ended: bool) -> Vec<String> {
+    fn left_out(&self) -> Vec<String> {
         let mut own = self.gaps.clone();
         own.push(format!(
             "assumed: insulation with a loss tangent of 0.02 at {} GHz, so it loses too little above and too much below; copper without a loss, and flat, but a little wider for its thickness",
@@ -260,11 +281,21 @@ impl FieldsWork {
         if self.is_solid {
             own.push("all slots and gaps in the planes, because of solid".into());
         }
-        if !has_ended {
-            own.push("the end of the ringing: it went on for longer than the simulation, so narrow peaks are wrong".into());
-        }
         own
     }
+}
+
+/// Something ended the run while it could still change the answer: the most
+/// steps, or somebody.
+fn warns_of_ringing(left: Option<f64>, limit: f64) -> Option<String> {
+    let changes = match left {
+        Some(left) if left < limit => return None,
+        Some(left) => format!("could still change S11 or S21 by up to {}", short(left)),
+        None => "could still change everything".into(),
+    };
+    Some(format!(
+        "the end of the ringing: the run was over before, and what came after it {changes}, so narrow peaks, delayPs, and lineOhms can be wrong"
+    ))
 }
 
 /// How long a run takes on a computer that is not fast.
@@ -275,12 +306,20 @@ fn seconds(waves: &Waves) -> f64 {
 /// When to say how far a run is: soon, and then less and less often.
 struct Progress<'a> {
     waves: &'a Waves,
+    /// How much of the ringing may be left at the end.
+    limit: f64,
     next: f64,
 }
 
 impl Progress<'_> {
-    /// What to say after so many seconds, if it is time.
-    fn after(&mut self, spent: f64, signals: &[[Signal; 2]]) -> Option<String> {
+    /// What to say after so many seconds, if it is time. `ringing` is how much
+    /// of it is left.
+    fn after(
+        &mut self,
+        spent: f64,
+        signals: &[[Signal; 2]],
+        ringing: Option<f64>,
+    ) -> Option<String> {
         const LONGEST_PAUSE: f64 = 60.0;
         if spent < self.next {
             return None;
@@ -298,11 +337,16 @@ impl Progress<'_> {
                 nanoseconds(usual),
                 more(usual)
             ),
-            false => format!(
-                "{start} after {spent:.0} s. The board still rings, and the run ends when that changes nothing more, or at {} ns in about {} s",
-                nanoseconds(most),
-                more(most)
-            ),
+            false => {
+                let by = ringing.map(|own| format!(" by up to {}", short(own)));
+                format!(
+                    "{start} after {spent:.0} s. The board still rings, which changes S11 or S21{}. The run ends when that is less than {}, or at {} ns in about {} s",
+                    by.unwrap_or_default(),
+                    self.limit,
+                    nanoseconds(most),
+                    more(most)
+                )
+            }
         })
     }
 }
@@ -325,14 +369,19 @@ pub fn fields(
     }
     work.check(left())?;
     let waves = &work.scene.waves;
-    let mut progress = Progress { waves, next: 5.0 };
+    let mut progress = Progress {
+        waves,
+        limit: work.ringing,
+        next: 5.0,
+    };
     let start = left();
     let run = solver.run(waves, start, &mut |signals| {
         let spent = start.saturating_sub(left()).as_secs_f64();
-        if let Some(text) = progress.after(spent, signals) {
+        let ringing = waves.ringing_left(signals);
+        if let Some(text) = progress.after(spent, signals, ringing) {
             say(&text);
         }
-        waves.has_settled(signals)
+        ringing.is_some_and(|left| left < work.ringing)
     })?;
     Ok(work.answer(plate, &run))
 }
@@ -340,6 +389,21 @@ pub fn fields(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_warns_when_the_run_was_over_before_the_ringing() {
+        assert_eq!(warns_of_ringing(Some(0.001), RINGING), None);
+        assert_eq!(warns_of_ringing(Some(0.03), 0.05), None);
+        let warning = warns_of_ringing(Some(0.03), RINGING).unwrap();
+        assert!(
+            warning.contains("S11 or S21 by up to 0.03, so"),
+            "{warning}"
+        );
+        let warning = warns_of_ringing(None, RINGING).unwrap();
+        assert!(warning.contains("everything"), "{warning}");
+        // What openEMS ends by itself is no reason for it.
+        assert!(Waves::ringing_when_quiet() < RINGING);
+    }
 
     #[test]
     fn progress_comes_less_and_less_often_and_says_how_long_it_takes() {
@@ -359,19 +423,22 @@ mod tests {
         };
         let mut progress = Progress {
             waves: &waves,
+            limit: RINGING,
             next: 5.0,
         };
-        assert_eq!(progress.after(4.0, &signals(1e-10)), None);
+        assert_eq!(progress.after(4.0, &signals(1e-10), None), None);
         assert_eq!(
-            progress.after(5.0, &signals(5e-10)).unwrap(),
+            progress.after(5.0, &signals(5e-10), None).unwrap(),
             "openEMS: 0.5 ns of about 1.746 ns after 5 s, so about 12 s more"
         );
-        assert_eq!(progress.after(9.0, &signals(9e-10)), None);
-        let late = progress.after(20.0, &signals(2e-9)).unwrap();
-        assert!(late.starts_with("openEMS: 2 ns after 20 s. The board still rings"));
+        assert_eq!(progress.after(9.0, &signals(9e-10), None), None);
+        let late = progress.after(20.0, &signals(2e-9), Some(0.03)).unwrap();
+        assert!(late.starts_with(
+            "openEMS: 2 ns after 20 s. The board still rings, which changes S11 or S21 by up to 0.03. The run ends when that is less than 0.005, or"
+        ));
         assert!(late.ends_with("or at 10.48 ns in about 85 s"), "{late}");
-        assert_eq!(progress.after(39.0, &signals(4e-9)), None);
-        assert!(progress.after(100.0, &signals(9e-9)).is_some());
-        assert_eq!(progress.after(159.0, &signals(9.5e-9)), None);
+        assert_eq!(progress.after(39.0, &signals(4e-9), None), None);
+        assert!(progress.after(100.0, &signals(9e-9), None).is_some());
+        assert_eq!(progress.after(159.0, &signals(9.5e-9), None), None);
     }
 }

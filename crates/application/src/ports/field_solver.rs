@@ -27,8 +27,9 @@ pub trait WaveSolver {
 #[derive(Debug, Clone, Default)]
 pub struct WaveRun {
     pub signals: Vec<[Signal; 2]>,
-    /// The pulse has left the board. Otherwise the time was over before.
-    pub has_ended: bool,
+    /// The energy has left the board. Otherwise somebody ended the run before,
+    /// or it was over after the most steps.
+    pub is_quiet: bool,
 }
 
 /// Files for a program that somebody else wrote.

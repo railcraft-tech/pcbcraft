@@ -279,6 +279,10 @@ fn openems_sees_a_slot_under_a_line() {
     // 10 mm with some 6.2 ps each.
     near(&solid["delayPs"], 61.6, 0.04);
     assert_eq!(solid["solid"], true);
+    for own in [slot, solid] {
+        assert!(own["ringingLeft"].as_f64().unwrap() < 0.005, "{own}");
+        assert!(!own["leftOut"].to_string().contains("ringing"), "{own}");
+    }
 }
 
 #[test]

@@ -99,13 +99,19 @@ impl WaveSolver for OpenEms {
         let _ = fs::remove_dir_all(&dir);
         Ok(WaveRun {
             signals,
-            has_ended: !log.contains("Max. number of timesteps was reached"),
+            is_quiet: !ENDED_BEFORE.iter().any(|own| log.contains(own)),
         })
     }
 }
 
 /// openEMS ends by itself, and writes all it has, when it finds this file.
 const STOP: &str = "ABORT";
+/// What openEMS says when it ends while there is energy left: because of a file
+/// or a signal, or after the most steps.
+const ENDED_BEFORE: [&str; 2] = [
+    "aborting simulation",
+    "Max. number of timesteps was reached",
+];
 /// How often to look at a run. The probes grow by some hundred lines in between.
 const EVERY: Duration = Duration::from_secs(1);
 
@@ -207,9 +213,12 @@ mod tests {
         let dir = Dir::new("openems");
         let script = "printf '%% t\\n0 1\\n1 2\\n' > ut1; printf '0 3\\n1 4\\n' > it1";
         let own = run(&openems(&dir, script)).unwrap();
-        assert!(own.has_ended);
+        assert!(own.is_quiet);
         assert_eq!(own.signals[0][0].values, [1.0, 2.0]);
         assert_eq!(own.signals[0][1].values, [3.0, 4.0]);
+        let warning = "echo 'RunFDTD: Warning: Max. number of timesteps was reached before'";
+        let own = run(&openems(&dir, &format!("{warning}; {script}")));
+        assert!(!own.unwrap().is_quiet);
         let err = run(&openems(&dir, "echo bad; exit 1"));
         assert!(err.unwrap_err().to_string().ends_with("the waves: bad"));
     }
@@ -219,7 +228,8 @@ mod tests {
         let dir = Dir::new("openems-enough");
         // The last line of a file that it still writes is not whole.
         let script = "printf '0 1\\n1 2\\n2 3' > ut1; printf '0 3\\n1 4\\n' > it1
-until test -f ABORT; do sleep 0.01; done; printf '\\n3 4\\n' >> ut1";
+until test -f ABORT; do sleep 0.01; done; printf '\\n3 4\\n' >> ut1
+echo 'Found file \"ABORT\", aborting simulation gracefully...'";
         let mut seen = Vec::new();
         let own = openems(&dir, script).run(&waves(), LIMIT, &mut |signals| {
             seen.push(signals[0][0].values.clone());
@@ -227,7 +237,7 @@ until test -f ABORT; do sleep 0.01; done; printf '\\n3 4\\n' >> ut1";
         });
         assert_eq!(seen, [[1.0, 2.0]]);
         let own = own.unwrap();
-        assert!(own.has_ended);
+        assert!(!own.is_quiet);
         assert_eq!(own.signals[0][0].values, [1.0, 2.0, 3.0, 4.0]);
     }
 

@@ -124,11 +124,12 @@ In this example a supply track lies in the ground layer, right across the way of
 | `lineOhms` | The impedance of an even line that would do the same as all that is between the ends. For a clean line that is `b.impedance`, within 4 %; with a plane 1.5 mm below, the ends make the way some per cent longer |
 | `planes` | The layer and net that each port stands on |
 | `along`, `wholeMm` | With `along`: where the line is cut, and how long all of it is |
+| `ringingLeft` | By how much S11 or S21 could still change if the run went on. Compare variants only when it is well below their difference: with 0.03 to 0.07 left, three nearly equal lines showed 23, 53, and 92 Ω |
 
 - **Leave `hertz` at 5 GHz**, also for slower signals, and read the lower rows. A lower limit takes a longer pulse and more time, not less.
 - A board that rings takes up to six times `aboutSeconds`. Give the script more `timeout`, or ask for a part of the line.
 - **A long line with one place that matters:** `along: [0, 5]` takes the first 5 mm from the middle of `from`, and `along: [12, 20]` a piece in between. The time goes down with the length. Leave 2 to 3 mm of plain line on both sides of the place, because each cut has a port, and compare only answers with the same `along`. For the other end swap `from` and `to`.
-- It ends by itself when what still rings changes nothing. On the command line it says on stderr how far it is.
+- It ends by itself when what still rings changes S11 and S21 by less than `ringing`, 0.005 by default. `ringing: 0.02` ends sooner and is enough to see whether something is bad. On the command line it says on stderr how far it is. **Do not stop openEMS by hand**; when somebody did, `leftOut` says how much still rang.
 - For a pair ask `b.impedance`. `b.fields` can take one of its lines alone, with the other one open. How much they give each other is a raw run: [openems.md](openems.md).
 
 ### Reading decibels

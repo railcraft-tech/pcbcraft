@@ -151,7 +151,7 @@ Test of each board: supply current, each voltage, programming, interfaces in a l
 ## Check it with pcbcraft
 
 - `board_summary` and `net_dump` to find points for the probe. `export_2d` with marks as a picture for the measuring list. `export_drawing` for the printed page.
-- `cavity-resonance` lists plane resonances to compare with the measured lines. `harmonic-limits` compares measured or calculated levels with limits that you supply.
+- `cavity-resonance` lists plane resonances to compare with the measured lines. The test `SpectrumLimits` holds the CSV file of an analyser, a receiver, or a simulation against limits that you supply: the factors of probe and cable, detector, bandwidth, gaps, and the source that a peak fits. `harmonic-limits` does it for a few numbers without a file.
 - pcbcraft measures no hardware.
 
 ## Usual mistakes

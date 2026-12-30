@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::chart::labelled;
 use pcbcraft_domain::circuit::{Disturbance, SurgePath, Transient};
 use pcbcraft_domain::names::unknown;
@@ -56,6 +56,13 @@ struct Limit {
     events: Option<Vec<String>>,
     #[serde(flatten)]
     expected: Expected,
+}
+
+impl Limit {
+    fn is_for(&self, event: &String) -> bool {
+        let events = self.events.as_ref();
+        events.is_none_or(|events| events.contains(event))
+    }
 }
 
 /// One event, with all that has to be known to calculate it.
@@ -112,7 +119,7 @@ impl ValidatorInterface for PortImmunity {
                 all.extend(own);
             }
             json!({
-                "if": { "properties": { "kind": { "const": kind } } },
+                "if": { "required": ["kind"], "properties": { "kind": { "const": kind } } },
                 "then": {
                     "additionalProperties": false,
                     "required": required,
@@ -175,7 +182,7 @@ impl ValidatorInterface for PortImmunity {
         let Ok(spec) = serde_json::from_value::<Spec>(spec.clone()) else {
             return Vec::new();
         };
-        let mut wrong = spec.unknown_events();
+        let mut wrong = spec.wrong_events();
         if let Ok(graph) = ctx.graph.load(Path::new(&spec.circuit.project)) {
             wrong.extend(spec.unknown_pins(&graph));
             wrong.extend(spec.unknown_names(&graph));
@@ -221,7 +228,8 @@ fn net_of(graph: &NetGraph, pin: &str) -> Result<String, String> {
 }
 
 impl Spec {
-    fn unknown_events(&self) -> Vec<String> {
+    /// Events that cannot be, those that no limit is for, and limits for others.
+    fn wrong_events(&self) -> Vec<String> {
         let known: Vec<&str> = self.events.keys().map(String::as_str).collect();
         let wrong = self.expect.iter().flat_map(|(name, limit)| {
             let named = limit.events.iter().flatten();
@@ -229,7 +237,16 @@ impl Spec {
             let known = &known;
             named.map(move |own| format!("expect {name}: {}", unknown("event", own, known)))
         });
-        wrong.collect()
+        let has_limit = |name: &String| self.expect.values().any(|limit| limit.is_for(name));
+        let own = self.events.iter().filter_map(|(name, args)| {
+            let error = match args.read() {
+                Err(error) => format!("{error:#}"),
+                Ok(_) if !has_limit(name) => "no limit in expect is for it".into(),
+                Ok(_) => return None,
+            };
+            Some(format!("events {name}: {error}"))
+        });
+        own.chain(wrong).collect()
     }
 
     fn unknown_pins(&self, graph: &NetGraph) -> Vec<String> {
@@ -264,12 +281,15 @@ impl Spec {
             None => circuit.ground().to_string(),
         };
         let nets = [net(&self.port.pin)?, back];
+        ensure!(
+            nets[0] != nets[1],
+            "port: {} is on {}, and so is its return",
+            self.port.pin,
+            nets[0]
+        );
         let mut notes = self.circuit.notes(&circuit);
         let events = self.events.into_iter().map(|(name, args)| {
-            let limits = self.expect.iter().filter(|(_, limit)| {
-                let events = limit.events.as_ref();
-                events.is_none_or(|events| events.contains(&name))
-            });
+            let limits = self.expect.iter().filter(|(_, limit)| limit.is_for(&name));
             let limits = limits.map(|(name, limit)| (name.clone(), limit.expected.clone()));
             let (what, time) = args.read().with_context(|| name.clone())?;
             Ok(Event {
@@ -314,9 +334,6 @@ impl Event {
                     notes.push(format!("{sign}{drift}"));
                 }
             }
-        }
-        if self.limits.is_empty() {
-            notes.push("no limit is for this event, so it cannot fail".into());
         }
         notes.extend(self.notes);
         let name = format!("{} {} at {}", self.name, told(&self.what), self.pin);
@@ -422,7 +439,7 @@ mod tests {
             args.read().map(|(what, _)| what)
         };
         for (event, wanted) in [
-            (json!({ "kind": "esd", "level": "0V" }), "above 0"),
+            (json!({ "kind": "esd", "level": 4 }), "such as 4kV"),
             (
                 json!({ "kind": "surge", "level": "1kV", "ohms": 5 }),
                 "2 between",
@@ -457,7 +474,7 @@ mod tests {
         spec["expect"]["reset"]["events"] = json!(["dipp"]);
         let spec: Spec = serde_json::from_value(spec).unwrap();
         assert_eq!(
-            spec.unknown_events(),
+            spec.wrong_events(),
             ["expect reset: no event 'dipp'; did you mean 'dip'?"]
         );
         let pin = |own: &str| {
@@ -479,6 +496,21 @@ mod tests {
         assert_eq!(wrong.len(), 1, "{wrong:?}");
         assert!(
             wrong[0].starts_with("port: J1.1 is on VBUS: no net 'VBUS'"),
+            "{wrong:?}"
+        );
+    }
+
+    #[test]
+    fn an_event_that_cannot_be_or_has_no_limit_is_known_before_the_simulation() {
+        let mut spec = PortImmunity.scaffold("board.kicad_pro");
+        spec["events"]["esd"]["level"] = "4".into();
+        spec["expect"]["input"]["events"] = json!(["esd", "surge"]);
+        let spec: Spec = serde_json::from_value(spec).unwrap();
+        let wrong = spec.wrong_events();
+        assert_eq!(wrong.len(), 2, "{wrong:?}");
+        assert_eq!(wrong[0], "events burst: no limit in expect is for it");
+        assert!(
+            wrong[1].starts_with("events esd: level is the voltage"),
             "{wrong:?}"
         );
     }

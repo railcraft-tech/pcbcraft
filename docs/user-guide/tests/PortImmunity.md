@@ -70,6 +70,6 @@ At 15 A in a nanosecond, each nanohenry between a clamp and the ground adds some
   4 kV: input VIN is 47.2 V at 671 ps, above 30 V
 ```
 
-The notes have the lowest and the highest value also when a line passes. A skip is `PortImmunity.esd`, and a line that is skipped is not calculated. Without ngspice the test has [no result](../tests.md#a-test-without-a-result), which counts as failed. A pin, an event, or a net that does not exist is a mistake in the file: the run stops before any test.
+The notes have the lowest and the highest value also when a line passes. A skip is `PortImmunity.esd`, and a line that is skipped is not calculated. Without ngspice the test has [no result](../tests.md#a-test-without-a-result), which counts as failed. A pin, an event, a net, or a part that does not exist is a mistake in the file, and so is an event that no limit is for: the run stops before any test.
 
 Which pins need a clamp at all is a question for [`EMCValidator.port-protection`](EMCValidator.md).

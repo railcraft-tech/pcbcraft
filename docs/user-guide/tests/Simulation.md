@@ -46,7 +46,7 @@ A limit is one of these, with its values in their unit:
 | `signal` with `above` or `below`, and `longest` | It may be beyond this level, but not longer than this without a break: a chip that stands 6 V for 1 µs, or a supply that may be too low for 50 µs |
 | `energy` with `min`, `max`, or both | What a part takes in, in joules, such as a clamp or a MOSFET. A source gives, so its energy is below 0 |
 
-The signal is a net, two nets such as `["VIN", "OUT"]`, or a current such as `"I(wire)"`, as in a [`Transient`](../scripting-api/Transient.md). `from` and `to` choose a part of the time. A net that neither the design nor `parts` has is a mistake in the file: the run stops before any test, with exit code 2 and the closest names.
+The signal is a net, two nets such as `["VIN", "OUT"]`, or a current such as `"I(wire)"`, as in a [`Transient`](../scripting-api/Transient.md). `from` and `to` choose a part of the time. A net or a part that neither the design nor `parts` has is a mistake in the file: the run stops before any test, with exit code 2 and the closest names.
 
 Every limit is a line that starts with its name, so a skip is `Simulation.peak`. A value outside of its limits fails. One that is still on its way to its limit when the time is over is a warning, and so is a signal that is still beyond the level of `longest`: take a longer `time`.
 

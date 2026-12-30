@@ -9,6 +9,8 @@ use serde_json::{Map, Value};
 use super::arguments::{amount, described};
 use super::{Circuit, Given, TransientArgs};
 
+/// Less than any generator gives, and more than the number of a level.
+const LEAST_VOLTS: f64 = 10.0;
 /// How many pulses of a burst are calculated when nobody says so.
 const PULSES: u32 = 3;
 /// More of them take long and say nothing new.
@@ -84,7 +86,14 @@ impl EventKind {
             ensure!(own > 0.0, "{key} has to be above 0");
             Ok(own)
         };
-        let level = |value| above_zero(value, Unit::Volt, "level");
+        let level = |value| {
+            let own = amount(value, Unit::Volt).context("level")?;
+            ensure!(
+                own >= LEAST_VOLTS,
+                "level is the voltage of the generator, such as 4kV, not the number of a level in the standard"
+            );
+            Ok(own)
+        };
         Ok(match self {
             Self::Dip { to, lasts } => {
                 let to = to.as_ref().map(|to| amount(to, Unit::Volt));

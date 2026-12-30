@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::net::NetGraph;
@@ -13,13 +12,10 @@ use super::over_time::{expect_schema, named, Expected};
 use super::scheduler::TestContext;
 use super::validator::{ready_jobs, spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::spec::{with_circuit, CircuitSpec};
-use crate::circuit::TransientArgs;
+use crate::circuit::{TransientArgs, TEST_LIMIT};
 use crate::ports::CircuitSimulator;
 
 pub struct Simulation;
-
-/// The simulator stops itself long before.
-const LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Deserialize)]
 struct Spec {
@@ -89,7 +85,7 @@ impl Spec {
     fn lines(&self, graph: &NetGraph, simulator: &dyn CircuitSimulator) -> Result<Vec<Line>> {
         let circuit = self.circuit.circuit(graph)?;
         let args = TransientArgs::new(self.time.clone(), self.step.clone());
-        let result = circuit.transient(simulator, &args, LIMIT)?;
+        let result = circuit.transient(simulator, &args, TEST_LIMIT)?;
         let lines = self.expect.iter().map(|(name, expected)| {
             let line = expected.line(name, &result);
             line.with_context(|| name.clone())
@@ -109,6 +105,8 @@ impl Spec {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use pcbcraft_domain::circuit::RawPlot;
     use pcbcraft_domain::net::{copper_net, Component, Pin};
 

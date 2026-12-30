@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::circuit::{Response, Unit};
@@ -18,14 +17,11 @@ use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::arguments::amount;
 use crate::circuit::spec::{with_circuit, CircuitSpec, Named};
-use crate::circuit::{decibels, Circuit, Question, SweepArgs};
+use crate::circuit::{decibels, Circuit, Question, SweepArgs, TEST_LIMIT};
 use crate::ports::CircuitSimulator;
 use crate::product::Product;
 
 pub struct FrequencyResponse;
-
-/// The simulator stops itself long before.
-const LIMIT: Duration = Duration::from_secs(120);
 
 /// In each decade. The peak of a filter that nothing damps is narrow.
 const POINTS: u32 = 200;
@@ -221,7 +217,8 @@ impl Expected {
         simulator: &dyn CircuitSimulator,
     ) -> Result<Line> {
         let sweep = SweepArgs::new(self.from.clone(), self.to.clone(), points);
-        let ask = |circuit: &Circuit| circuit.response(simulator, self.question()?, &sweep, LIMIT);
+        let ask =
+            |circuit: &Circuit| circuit.response(simulator, self.question()?, &sweep, TEST_LIMIT);
         let mut response = ask(circuit)?;
         if !self.without.is_empty() {
             let other = circuit.without(&self.without).context("without")?;
@@ -324,6 +321,8 @@ impl Expected {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use pcbcraft_domain::circuit::RawPlot;
 
     use super::*;

@@ -10,7 +10,7 @@ pub(crate) mod spec;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use run::{decibels, short};
+pub(crate) use run::{decibels, short, TEST_LIMIT};
 
 pub use pcbcraft_domain::circuit::Transient;
 pub use raw::{run_raw, RawAnswer};

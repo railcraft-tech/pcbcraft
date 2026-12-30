@@ -19,6 +19,8 @@ const STEPS: f64 = 1000.0;
 /// More steps are a mistake in a unit.
 const MOST_STEPS: f64 = 1e6;
 const POINTS_PER_DECADE: u32 = 30;
+/// How long the test of a circuit waits for the simulator.
+pub(crate) const TEST_LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]

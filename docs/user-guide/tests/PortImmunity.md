@@ -58,7 +58,7 @@ All but `dip` are calculated with both signs, and each text begins with the one 
 
 At 4 kV the current rises to 15 A in less than a nanosecond, so each nanohenry between a clamp and the ground adds 15 to 20 V to what the clamp lets through. So the copper matters as much as the clamp. **`layout` takes the inductance from the board:** `"layout": "D1.2"` for an inductor in `parts` is the way from this pad to the plane of the second net, with its tracks and vias. Move the clamp away from its via, and the test sees it. It works in `Simulation` and `FrequencyResponse` too. Fill the zones and save first. The leads inside the clamp are not copper of the board: when its package has some, add an inductor of about 1 nH for them.
 
-Above the current `clamp_at` the voltage of a clamp goes on in a straight line. A limit for `I(D1)` tells you when a pulse is more than the datasheet speaks of.
+Above the current `clamp_at` the voltage of a clamp goes on in a straight line. `"signal": "I(D1)", "min": "-15.4A"` tells you when a pulse is more than the datasheet speaks of: the current of a clamp counts from its first net to its second, so that of a surge is below 0.
 
 ## The answer
 

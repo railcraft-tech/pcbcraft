@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::chart::labelled;
@@ -18,13 +17,10 @@ use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::disturb::{EventArgs, SupplyArgs};
 use crate::circuit::spec::{with_circuit, CircuitSpec};
-use crate::circuit::Circuit;
+use crate::circuit::{Circuit, TEST_LIMIT};
 use crate::ports::{CircuitSimulator, Finding};
 
 pub struct PortImmunity;
-
-/// The simulator stops itself long before.
-const LIMIT: Duration = Duration::from_secs(120);
 
 /// A value that moves by less than this share between the first and the last
 /// pulse of a burst does not grow with the burst.
@@ -351,7 +347,7 @@ impl Event {
         let mut circuit = Circuit::clone(&self.circuit);
         let [net, back] = &self.nets;
         let args = circuit.disturb([net, back], what, self.time, &self.supply)?;
-        circuit.transient(simulator, &args, LIMIT)
+        circuit.transient(simulator, &args, TEST_LIMIT)
     }
 }
 

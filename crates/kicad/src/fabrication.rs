@@ -11,7 +11,7 @@ use pcbcraft_domain::drawing::Side;
 use pcbcraft_domain::footprint::Footprint;
 use pcbcraft_domain::geometry::ClearanceRules;
 use pcbcraft_domain::net::NetGraph;
-use pcbcraft_domain::parts::LCSC_FIELDS;
+use pcbcraft_domain::parts::{LCSC_FALLBACK_FIELD, LCSC_FIELDS};
 use pcbcraft_domain::validate::Violation;
 
 use crate::command::KiCadCli;
@@ -243,8 +243,9 @@ impl NetGraphSource for KiCad {
 impl Fabrication for KiCad {
     fn export_bom(&self, schematic: &Path, output: &Path) -> Result<()> {
         // Projects name the LCSC field differently, so every known name is
-        // exported and `jlcpcb_bom` keeps the filled one.
-        let numbers = LCSC_FIELDS.join(",");
+        // exported and `jlcpcb_bom` keeps the filled one. It also joins the
+        // rows that differ only in their spare parts.
+        let numbers = format!("{},{LCSC_FALLBACK_FIELD}", LCSC_FIELDS.join(","));
         self.cli.run_to_file(&[
             "sch".into(),
             "export".into(),
@@ -506,7 +507,7 @@ mod tests {
         let args = recorded(&log);
         assert_eq!(
             value_after(&args, "--group-by").as_deref(),
-            Some("Footprint,Value,LCSC,LCSC Part #,LCSC Part Number,LCSC Part")
+            Some("Footprint,Value,LCSC,LCSC Part #,LCSC Part Number,LCSC Part,LCSC-Fallback")
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

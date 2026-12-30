@@ -59,23 +59,49 @@ Without `-` the standard input is not read, because a program that calls pcbcraf
 
 ## Parts of the project
 
-`pcbcraft components sync board.kicad_pro` reads the part numbers on the schematic and writes their catalog cards, with the electrical parameters, to `.pcbcraft/components.sqlite3`. The catalog and electrical [tests](tests.md) read them there, without the network. Run it again when a part number changed. A card that is already there is kept, so after a changed part only the new number is fetched. `--refresh` fetches every number again. A number that could not be fetched is named, and the others are stored.
+`pcbcraft components sync board.kicad_pro` reads the part numbers on the schematic, [spare parts](#spare-parts) included, and writes their catalog cards, with the electrical parameters, to `.pcbcraft/components.sqlite3`. The catalog and electrical [tests](tests.md) read them there, without the network. Run it again when a part number changed. A card that is already there is kept, so after a changed part only the new number is fetched. `--refresh` fetches every number again. A number that could not be fetched is named, and the others are stored.
 
 `pcbcraft components show C12345` prints one stored card as JSON. The MCP tools are `components_sync` and `components_show`.
+
+## Spare parts
+
+A part can be gone on the day of the order. Name what may be ordered in its place in one more field of the symbol, while you choose the part and have its datasheet open:
+
+| Field | Value |
+|---|---|
+| `LCSC` | The part that is ordered |
+| `LCSC-Fallback` | LCSC numbers separated by commas, the best one first: `C2837531, C318884` |
+
+This is how pcbcraft writes spare parts, and these commands read the field:
+
+- The test [`PartAvailability`](tests/PartAvailability.md) looks for the spare parts when there is too little of the first one, and names the one that has enough.
+- [`export bom` and `export cpl`](exporting.md#order-a-spare-part) order a spare part with `--use-fallback SW1`. Nothing is replaced without being asked.
+- `components sync` fetches the cards of the spare parts too, and [`CatalogValue`](tests/CatalogValue.md) holds them against the value of the schematic.
+
+A spare part has to fit the same pads with the same pins, and to be at least as good in what the circuit needs. A text that is not an LCSC number, a number that is there twice, and the number of the part itself are mistakes.
 
 ## Download a footprint
 
 `pcbcraft parts download-model C2040` saves the EasyEDA footprint to `.pcbcraft/EasyEDA.pretty` and, when EasyEDA publishes one, the STEP model to `.pcbcraft/EasyEDA.3dshapes`. Several LCSC numbers can be given. A missing 3D model still saves the footprint. The report uses one word per number: `model` when both files were written, `footprint` when only the footprint was written, and `failed` when nothing was saved. One failure does not stop the rest. The command exits 0 when every number has a footprint.
 
+`--models-only` writes the STEP files and no footprints, for a project that has its footprints and lost the models, or whose footprints you have changed. The files get the names that the footprints from EasyEDA look for. A number without a model is then `failed`.
+
 The footprint has the pads, the silkscreen, the body outline on `F.Fab`, and a courtyard 0.25 mm around the pads and the body. The 3D model is placed by the outline EasyEDA draws for it. Downloading a number again replaces its footprint and its model.
 
 Footprints saved by pcbcraft before 2026-12-22 are mirrored, so most parts with more than two pads have their pins in the wrong order. Download them again, and check every board that uses one.
 
-EasyEDA refuses an address that asks for many parts in a short time, and the report then says HTTP 403. Wait a few minutes and ask for fewer numbers at a time.
+EasyEDA refuses an address that asks for many parts in a short time, and the report then says HTTP 403. What came before that is saved. Run the same command again after a few minutes: the answers of EasyEDA are kept for 30 days in `~/.cache/pcbcraft/easyeda`, so it goes on where it was refused. Delete that directory to ask for everything anew.
+
+*EasyEDA has no drawing of this number* is another answer, and a final one. Another part of the same maker in the same package often fits the same pads. The first command says the maker and the package, and the second one finds the others:
+
+```text
+pcbcraft parts search --supplier jlcpcb --query C6514133
+pcbcraft parts search --supplier jlcpcb --query DFN2020-3 -p manufacturer=Nexperia -p package=DFN2020-3
+```
 
 `--library` chooses the parent directory of the two library folders. `--project board.kicad_pro` registers the footprint library in that project's `fp-lib-table`. Without `--project`, the report prints the library entry to paste into the table. EasyEDA Pro footprints are not converted.
 
-`pcbcraft mcp` exposes this command as `parts_download_model`. `lcsc` is the list of numbers. `library` and `project` are optional paths relative to `cwd`.
+`pcbcraft mcp` exposes this command as `parts_download_model`. `lcsc` is the list of numbers. `library` and `project` are optional paths relative to `cwd`, and `models_only` is `--models-only`.
 
 ## Compare a footprint with its original
 
@@ -124,6 +150,8 @@ A part that is only on the board has no symbol to change, so the script leaves i
 
 `pcbcraft parts download-datasheet --supplier lcsc C55266 --output-dir=datasheets/C55266` reads the LCSC product page and writes into that directory. It does not add a part-number subdirectory. `--supplier` accepts `lcsc`. The part number is `C` plus digits; letter case does not matter.
 
+JLCPCB assembles parts that LCSC has no page for. The datasheet is then the one that JLCPCB keeps for the number, without the files in `extra/`, and a warning says so. When nobody has one, the answer says whether the part exists: *there is no part C1* or *no datasheet of C1*.
+
 ```text
 datasheets/C55266/
   datasheet.pdf
@@ -134,6 +162,6 @@ datasheets/C55266/
 
 `datasheet.md` is the datasheet with a short header (LCSC number, manufacturer, source URL, SHA-256, page count). Figures from the PDF are PNG files in `images/`, and the markdown links them as `images/…`. Product photos, RoHS files, and the EasyEDA symbol and footprint drawings go in `extra/` and are not converted. The blank LCSC photo is skipped. A file of `extra/` that cannot be fetched is a warning, and the datasheet is saved without it. A second run replaces `datasheet.pdf`, `datasheet.md`, `images/`, and `extra/`, and leaves every other file in the directory alone.
 
-The conversion runs PyMuPDF from `~/.pcbcraft/venv/download-datasheet`. The first `download-datasheet` creates that virtual environment and installs `pymupdf==2.1`. Later runs reuse it. A scanned datasheet with no text layer still saves its figures and prints a warning. An image inside a table cell is placed under the table; the words and numbers stay in the markdown.
+The conversion runs PyMuPDF from `~/.pcbcraft/venv/download-datasheet`. The first `download-datasheet` creates that virtual environment and installs `pymupdf==2.1`. Later runs reuse it. When the PDF has only pictures and no text, a warning and `datasheet.md` say so: look at `datasheet.pdf` itself. An image inside a table cell is placed under the table; the words and numbers stay in the markdown.
 
 `pcbcraft mcp` exposes this command as `parts_download_datasheet`. `output_dir` is relative to `cwd`.

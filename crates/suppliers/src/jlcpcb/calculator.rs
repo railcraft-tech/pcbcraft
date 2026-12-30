@@ -3,10 +3,9 @@ use pcbcraft_application::ports::{FoundWidth, ImpedanceCalculator, LineQuestion}
 use pcbcraft_domain::stackup::Line;
 use serde_json::{json, Value};
 
-use super::cache::CALCULATIONS;
 use super::lines::{check, request, width_mm, Request, Tables};
 use super::socket::{answers, Socket};
-use super::Jlcpcb;
+use super::{Jlcpcb, CALCULATIONS};
 
 const COPPER: &str = "jlcTools/impedance/impedance-config/copper-trace-width/list";
 const MASK: &str = "jlcTools/impedance/impedance-config/coverlay/list";

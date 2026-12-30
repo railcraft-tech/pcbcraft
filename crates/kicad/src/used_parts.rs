@@ -20,24 +20,22 @@ impl UsedParts for KiCad {
             for component in components {
                 if let Some(id) = nonempty(component.lcsc) {
                     parts.push(UsedPart {
+                        reference: component.reference.clone(),
                         supplier: Supplier::Lcsc,
                         part_id: id,
+                        fallback: component.lcsc_fallback.unwrap_or_default(),
                     });
                 }
                 if let Some(id) = nonempty(component.pcbway) {
                     parts.push(UsedPart {
+                        reference: component.reference,
                         supplier: Supplier::Pcbway,
                         part_id: id,
+                        fallback: String::new(),
                     });
                 }
             }
         }
-        parts.sort_by(|left, right| {
-            left.part_id
-                .cmp(&right.part_id)
-                .then(left.supplier.as_str().cmp(right.supplier.as_str()))
-        });
-        parts.dedup();
         Ok(parts)
     }
 }

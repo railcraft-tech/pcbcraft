@@ -162,6 +162,23 @@ pub struct FileArgs {
 
 #[derive(Debug, Args, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
+pub struct BomArgs {
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    pub input: Option<PathBuf>,
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Order a spare part from the field LCSC-Fallback: `SW1,SW2` takes the
+    /// best one of each, `SW1=C318884` a certain one.
+    #[arg(long, value_delimiter = ',', value_name = "REF[=NUMBER]")]
+    pub use_fallback: Vec<String>,
+    #[arg(long)]
+    pub schematic: Option<PathBuf>,
+    #[arg(long)]
+    pub board: Option<PathBuf>,
+}
+
+#[derive(Debug, Args, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
 pub struct CplArgs {
     /// A project, a board, or an existing position CSV.
     pub input: Option<PathBuf>,
@@ -169,6 +186,11 @@ pub struct CplArgs {
     pub output: Option<PathBuf>,
     #[arg(long)]
     pub bom: Option<PathBuf>,
+    /// Order a spare part from the field LCSC-Fallback: `SW1,SW2` takes the
+    /// best one of each, `SW1=C318884` a certain one.
+    #[arg(long, value_delimiter = ',', value_name = "REF[=NUMBER]")]
+    pub use_fallback: Vec<String>,
+    /// The project's corrections.yaml [default: export.corrections in pcbcraft.yaml].
     #[arg(long)]
     pub local: Option<PathBuf>,
     #[arg(long)]
@@ -181,6 +203,10 @@ pub struct CplArgs {
     pub cache_dir: Option<PathBuf>,
     #[arg(long)]
     pub dry_run: bool,
+    /// Name every changed part, also those that only the mirror of the bottom turns,
+    /// and the footprints that no rule is for.
+    #[arg(long, conflicts_with = "quiet")]
+    pub verbose: bool,
     #[arg(short, long)]
     pub quiet: bool,
     #[arg(long)]
@@ -516,6 +542,10 @@ pub struct DownloadArgs {
     #[arg(long)]
     #[serde(default)]
     pub project: Option<PathBuf>,
+    /// Write only the STEP files, and leave the footprints as they are.
+    #[arg(long)]
+    #[serde(default)]
+    pub models_only: bool,
 }
 
 #[derive(Debug, Args, Deserialize)]

@@ -14,7 +14,11 @@ Use `pcbcraft tests run --group`. The MCP tool is `tests_run`. Pass `group` and 
 
 ## Supplier
 
-Run `pcbcraft tests run --group supplier` when the BOM changes: a part is added or removed, or an LCSC or PCBWay number changes. This group checks stock at the suppliers.
+Run `pcbcraft tests run --group supplier` when the BOM changes: a part is added or removed, or an LCSC or PCBWay number changes. This group checks stock at the suppliers, and with `CplRotation` whether JLCPCB would solder the parts the right way round. Run it before an order too, because a moved or turned part changes the CPL.
+
+- A **warning** of `PartAvailability` with `--use-fallback SW1,SW2` in it: the part is gone, and a spare part from the symbol field `LCSC-Fallback` has enough. The board can be ordered, but not as it is. Tell the user, and when they agree, give `export bom` and `export cpl` this option.
+- A **failure** without spare parts: look for a replacement as the `lcsc` skill says, and write it into `LCSC-Fallback`.
+- The user has the part in stock at JLCPCB: `"ownStock": { "C45783": 120 }` in the spec of the test. Ask for the number, and do not guess it.
 
 Run it once the BOM change is in the project. During a series of part edits, wait until that change, or that stage of a larger task, is done.
 

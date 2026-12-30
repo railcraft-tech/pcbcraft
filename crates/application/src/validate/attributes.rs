@@ -117,6 +117,7 @@ mod tests {
             footprint: footprint.into(),
             description: String::new(),
             lcsc: None,
+            lcsc_fallback: None,
             pcbway: None,
             dnp: false,
             in_bom: false,

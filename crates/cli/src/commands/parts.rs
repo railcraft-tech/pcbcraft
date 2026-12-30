@@ -11,10 +11,11 @@ use pcbcraft_domain::parts::{
     ProductAttributes,
 };
 use pcbcraft_kicad::EasyedaLibrary;
-use pcbcraft_suppliers::{EasyedaClient, LcscCatalog, LcscDatasheets, PcbwayCatalog};
+use pcbcraft_suppliers::{JlcpcbDatasheets, LcscCatalog, LcscDatasheets, PcbwayCatalog};
 
 use super::args::{AltArgs, DatasheetArgs, DownloadArgs, OutputFormat, SearchArgs};
 use super::output::{place, Outcome};
+use super::providers;
 use crate::show_part;
 
 pub fn alternatives(cwd: &Path, args: &AltArgs) -> Outcome {
@@ -187,7 +188,7 @@ fn download_datasheet_result(cwd: &Path, args: &DatasheetArgs) -> Result<Outcome
     let report = save_datasheet(
         &args.part,
         &dir,
-        &LcscDatasheets,
+        &[&LcscDatasheets, &JlcpcbDatasheets],
         &LcscDatasheets,
         &crate::pdf2md::Pymupdf,
     )?;
@@ -211,6 +212,9 @@ pub fn download(cwd: &Path, args: &DownloadArgs, color: bool) -> Outcome {
 fn download_result(cwd: &Path, args: &DownloadArgs, color: bool) -> Result<Outcome> {
     if args.lcsc.is_empty() {
         bail!("pass at least one LCSC number");
+    }
+    if args.models_only && args.project.is_some() {
+        bail!("models_only writes no footprints, so there is no library to register in a project: leave project out");
     }
     let (anchor, table) = match &args.project {
         Some(path) => {
@@ -246,8 +250,9 @@ fn download_result(cwd: &Path, args: &DownloadArgs, color: bool) -> Result<Outco
         shapes_dir: library.join("EasyEDA.3dshapes"),
         anchor,
         table,
+        models_only: args.models_only,
     };
-    let report = download_models(&job, &EasyedaClient, &EasyedaLibrary);
+    let report = download_models(&job, &providers::easyeda(), &EasyedaLibrary);
     let failed = report
         .parts
         .iter()
@@ -255,7 +260,7 @@ fn download_result(cwd: &Path, args: &DownloadArgs, color: bool) -> Result<Outco
         || report.register_error.is_some();
     Ok(Outcome::status(
         if failed { 1 } else { 0 },
-        format_report(cwd, &report, color),
+        format_report(cwd, &report, args.models_only, color),
         "",
     ))
 }
@@ -263,9 +268,10 @@ fn download_result(cwd: &Path, args: &DownloadArgs, color: bool) -> Result<Outco
 fn format_report(
     cwd: &Path,
     report: &pcbcraft_application::parts::DownloadReport,
+    models_only: bool,
     color: bool,
 ) -> String {
-    let mut out = format!("library  {}\n\n", display_path(cwd, &report.pretty_dir));
+    let mut out = format!("library  {}\n\n", display_path(cwd, &report.library));
     for part in &report.parts {
         let (word, code) = match part.kind {
             PartKind::Model => ("model", 32),
@@ -291,19 +297,27 @@ fn format_report(
             "registered EasyEDA in {}\n",
             display_path(cwd, table)
         ));
-    } else if report
-        .parts
-        .iter()
-        .any(|part| part.kind != PartKind::Failed)
-    {
+    } else if let Some(uri) = &report.lib_uri {
         out.push_str(&format!(
-            "(lib (name \"EasyEDA\")(type \"KiCad\")(uri \"{}\")(options \"\")(descr \"Footprints downloaded from EasyEDA by pcbcraft\"))\n",
-            report.lib_uri
+            "(lib (name \"EasyEDA\")(type \"KiCad\")(uri \"{uri}\")(options \"\")(descr \"Footprints downloaded from EasyEDA by pcbcraft\"))\n"
         ));
     }
-    out.push_str(&summary(&report.parts));
+    out.push_str(&match models_only {
+        true => models_summary(&report.parts),
+        false => summary(&report.parts),
+    });
     out.push('\n');
     out
+}
+
+fn models_summary(parts: &[PartOutcome]) -> String {
+    let failed = parts.iter().filter(|part| part.kind == PartKind::Failed);
+    let failed = failed.count();
+    let word = match parts.len() - failed {
+        1 => "1 3D model".to_string(),
+        saved => format!("{saved} 3D models"),
+    };
+    format!("{word} saved, {failed} failed, no footprint was written")
 }
 
 fn summary(parts: &[PartOutcome]) -> String {
@@ -440,8 +454,8 @@ mod tests {
     fn the_download_report_names_each_part_and_counts_the_result() {
         let cwd = std::env::temp_dir();
         let report = pcbcraft_application::parts::DownloadReport {
-            pretty_dir: cwd.join(".pcbcraft/EasyEDA.pretty"),
-            lib_uri: "${KIPRJMOD}/.pcbcraft/EasyEDA.pretty".into(),
+            library: cwd.join(".pcbcraft/EasyEDA.pretty"),
+            lib_uri: Some("${KIPRJMOD}/.pcbcraft/EasyEDA.pretty".into()),
             registered: None,
             register_error: None,
             parts: vec![
@@ -468,14 +482,14 @@ mod tests {
                 },
             ],
         };
-        let text = format_report(&cwd, &report, false);
+        let text = format_report(&cwd, &report, false, false);
         assert!(text.contains("C2040  model\n  EasyEDA:R0805\n"));
         assert!(text.contains("C15127  footprint\n"));
         assert!(text.contains("C00000  failed\n"));
         assert!(text.contains("2 footprints, 1 with a 3D model, 1 failed\n"));
         assert!(text.contains("(lib (name \"EasyEDA\")"));
         assert!(!text.contains('\u{1b}'));
-        let colored = format_report(&cwd, &report, true);
+        let colored = format_report(&cwd, &report, false, true);
         assert!(colored.contains("\u{1b}[32mmodel\u{1b}[0m"));
     }
 
@@ -487,6 +501,7 @@ mod tests {
                 lcsc: vec!["C2040".into()],
                 library: None,
                 project: Some(std::path::PathBuf::from("missing-pcbcraft.kicad_pro")),
+                models_only: false,
             },
             false,
         )

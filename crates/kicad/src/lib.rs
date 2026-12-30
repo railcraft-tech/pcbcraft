@@ -27,6 +27,7 @@ pub mod net_classes;
 pub mod netlist;
 mod new_zone;
 mod own_rules;
+pub mod placement_files;
 mod print;
 pub mod project;
 mod record;

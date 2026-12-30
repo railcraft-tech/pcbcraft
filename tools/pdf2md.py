@@ -132,15 +132,6 @@ def main():
     except Exception as err:
         fail(str(err))
 
-    visible = []
-    for line in text.splitlines():
-        if "![](" in line or "](images/" in line:
-            continue
-        visible.append(line)
-    letters = sum(1 for ch in "".join(visible) if ch.isalnum())
-    if letters < 40:
-        sys.stderr.write("datasheet has no text layer; figures were still saved\n")
-
     sys.stdout.write(f"pages {pages}\n")
     sys.stdout.write(text)
     if text and not text.endswith("\n"):

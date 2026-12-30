@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 use pcbcraft_domain::net::NetGraph;
-use pcbcraft_domain::parts::{Supplier, SupplierCatalog};
+use pcbcraft_domain::parts::{fallback_numbers, Supplier, SupplierCatalog};
 
 use crate::ports::{ComponentStore, Usage};
 
@@ -25,6 +25,14 @@ pub fn usages_from_graph(graph: &NetGraph) -> Vec<Usage> {
                 supplier: Supplier::Lcsc,
                 part_id: id.to_string(),
             });
+            // A mistake in the field is for the tests to name.
+            let spares = component.lcsc_fallback.as_deref().unwrap_or("");
+            let spares = fallback_numbers(&component.reference, id, spares).unwrap_or_default();
+            rows.extend(spares.into_iter().map(|part_id| Usage {
+                reference: component.reference.clone(),
+                supplier: Supplier::Lcsc,
+                part_id,
+            }));
         }
         if let Some(id) = component.pcbway.as_deref().filter(|id| !id.is_empty()) {
             rows.push(Usage {
@@ -209,6 +217,31 @@ mod tests {
         sync_components(&usage, &store, &lcsc, &Pcbway, false).unwrap();
         assert_eq!(*lcsc.calls.borrow(), 1);
         assert_eq!(store.saved.borrow()[0].parameters[0].name, "Resistance");
+    }
+
+    #[test]
+    fn the_cards_of_the_spare_parts_are_fetched_too() {
+        let component = pcbcraft_domain::net::Component {
+            reference: "R1".into(),
+            symbol: "Device:R".into(),
+            value: "10k".into(),
+            footprint: String::new(),
+            description: String::new(),
+            lcsc: Some("C1".into()),
+            lcsc_fallback: Some("C2, C3".into()),
+            pcbway: None,
+            dnp: false,
+            in_bom: true,
+            in_pos_files: true,
+        };
+        let graph = NetGraph {
+            components: vec![component],
+            nets: Vec::new(),
+        };
+        let usage = usages_from_graph(&graph);
+        let numbers: Vec<&str> = usage.iter().map(|row| row.part_id.as_str()).collect();
+        assert_eq!(numbers, ["C1", "C2", "C3"]);
+        assert!(usage.iter().all(|row| row.reference == "R1"));
     }
 
     #[test]

@@ -6,8 +6,8 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 
 use crate::commands::args::{
-    type_list_help, AltArgs, BoardProfile, BoardSetupArgs, CplArgs, DatasheetArgs, DownloadArgs,
-    DrawingArgs, FileArgs, FootprintCompareArgs, FootprintExportArgs, InitTypeArgs,
+    type_list_help, AltArgs, BoardProfile, BoardSetupArgs, BomArgs, CplArgs, DatasheetArgs,
+    DownloadArgs, DrawingArgs, FileArgs, FootprintCompareArgs, FootprintExportArgs, InitTypeArgs,
     InstallSkillsArgs, NetClassAddArgs, NetClassListArgs, NetClassRemoveArgs, NetDumpArgs, RunArgs,
     ScriptApiArgs, ScriptListArgs, ScriptRunArgs, SearchArgs, ShowArgs, SingleRunArgs, SyncArgs,
     TestsDir, TwoDArgs,
@@ -262,7 +262,7 @@ struct CustomSetup {
 #[derive(Subcommand)]
 enum ExportKind {
     /// JLCPCB-shaped bill of materials.
-    Bom(FileArgs),
+    Bom(BomArgs),
     /// Raw KiCad position file.
     Pos(FileArgs),
     /// JLCPCB CPL.

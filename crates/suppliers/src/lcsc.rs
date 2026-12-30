@@ -1,15 +1,17 @@
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_application::parts::{FileBody, FileKind, ProductCard, RemoteFile};
-use pcbcraft_domain::parts::parse_quantity;
+use pcbcraft_application::parts::{
+    DatasheetCatalog, FileBody, FileFetch, FileKind, ProductCard, RemoteFile,
+};
 use pcbcraft_domain::parts::{
-    lcsc_keyword, lcsc_matches, ElecParam, LcscQuery, PartRecord, ProductAttributes, Supplier,
-    SupplierCatalog,
+    lcsc_keyword, lcsc_matches, lcsc_number, parse_quantity, ElecParam, LcscQuery, PartRecord,
+    ProductAttributes, Supplier, SupplierCatalog,
 };
 
 const SEARCH: &str =
     "https://jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList/v2";
+const PART_PAGE: &str = "https://jlcpcb.com/partdetail";
 const DETAIL: &str = "https://wmsc.lcsc.com/ftps/wm/product/detail";
 
 pub struct LcscCatalog {
@@ -146,8 +148,10 @@ impl LcscCatalog {
         limit: u32,
         post: &mut Post,
     ) -> Result<Vec<PartRecord>> {
-        if attributes.is_empty() && is_catalog_number(keyword) {
-            return fetch_with(&[keyword.trim().to_ascii_uppercase()], post);
+        // C0402 is a package: no number begins with a zero.
+        let number = lcsc_number(keyword).filter(|number| !number.starts_with("C0"));
+        if let Some(number) = number.filter(|_| attributes.is_empty()) {
+            return fetch_with(&[number], post);
         }
         let body = request_body(
             keyword,
@@ -158,14 +162,6 @@ impl LcscCatalog {
         );
         Ok(parse_page(&post(&body)?)?.records)
     }
-}
-
-/// `C2040`, but not the package `C0402`: no number begins with a zero.
-fn is_catalog_number(keyword: &str) -> bool {
-    let digits = keyword.trim().strip_prefix(['C', 'c']).unwrap_or_default();
-    !digits.is_empty()
-        && !digits.starts_with('0')
-        && digits.bytes().all(|digit| digit.is_ascii_digit())
 }
 
 fn request_body(
@@ -229,18 +225,8 @@ fn post_raw(body: &serde_json::Value) -> Result<serde_json::Value> {
 }
 
 fn parse_page(payload: &serde_json::Value) -> Result<Page> {
-    if payload.get("code").and_then(|code| code.as_i64()) != Some(200) {
-        let message = payload
-            .get("message")
-            .and_then(|value| value.as_str())
-            .unwrap_or("API error");
-        bail!("LCSC: {message}");
-    }
-    let list = payload
-        .pointer("/data/componentPageInfo/list")
-        .and_then(|value| value.as_array())
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    check_code(payload)?;
+    let list = rows(payload);
     Ok(Page {
         records: list.iter().filter_map(record_from).collect(),
         rows: list.len(),
@@ -248,6 +234,23 @@ fn parse_page(payload: &serde_json::Value) -> Result<Page> {
             .pointer("/data/componentPageInfo/total")
             .and_then(|value| value.as_u64()),
     })
+}
+
+fn check_code(payload: &serde_json::Value) -> Result<()> {
+    if payload.get("code").and_then(|code| code.as_i64()) != Some(200) {
+        let message = payload
+            .get("message")
+            .and_then(|value| value.as_str())
+            .unwrap_or("API error");
+        bail!("LCSC: {message}");
+    }
+    Ok(())
+}
+
+fn rows(payload: &serde_json::Value) -> &[serde_json::Value] {
+    let list = payload.pointer("/data/componentPageInfo/list");
+    let list = list.and_then(|value| value.as_array());
+    list.map(Vec::as_slice).unwrap_or_default()
 }
 
 /// Price of the smallest tier: the one with the lowest `startNumber`, not
@@ -348,21 +351,50 @@ fn record_from(value: &serde_json::Value) -> Option<PartRecord> {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LcscDatasheets;
 
-impl LcscDatasheets {
-    pub fn fetch_card(&self, lcsc: &str) -> Result<ProductCard> {
+impl DatasheetCatalog for LcscDatasheets {
+    fn name(&self) -> &'static str {
+        "LCSC"
+    }
+
+    fn card(&self, lcsc: &str) -> Result<Option<ProductCard>> {
         let url = format!("{DETAIL}?productCode={lcsc}");
-        let payload = super::http::get_json(&url).context("LCSC product detail")?;
-        product_card(lcsc, &payload)
+        product_card(&super::http::get_json(&url).context("product detail")?)
     }
 }
 
-impl pcbcraft_application::parts::DatasheetCatalog for LcscDatasheets {
-    fn card(&self, lcsc: &str) -> Result<ProductCard> {
-        self.fetch_card(lcsc)
+/// The datasheets that JLCPCB keeps for the parts it assembles. It has parts that
+/// LCSC no longer has a page for.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct JlcpcbDatasheets;
+
+impl DatasheetCatalog for JlcpcbDatasheets {
+    fn name(&self) -> &'static str {
+        "JLCPCB"
+    }
+
+    fn card(&self, lcsc: &str) -> Result<Option<ProductCard>> {
+        let body = request_body(lcsc, false, false, PAGE_SIZE, None);
+        assembly_card(lcsc, &post_raw(&body)?)
     }
 }
 
-impl pcbcraft_application::parts::FileFetch for LcscDatasheets {
+/// The search finds numbers that only begin like the one that was asked for.
+fn assembly_card(lcsc: &str, payload: &serde_json::Value) -> Result<Option<ProductCard>> {
+    check_code(payload)?;
+    let mut rows = rows(payload).iter();
+    let own = rows.find(|row| text_at(row, "componentCode").eq_ignore_ascii_case(lcsc));
+    Ok(own.map(|row| ProductCard {
+        lcsc: lcsc.to_string(),
+        mpn: text_at(row, "componentModelEn"),
+        manufacturer: text_at(row, "componentBrandEn"),
+        // `dataManualUrl` is a page of LCSC, and not a file.
+        datasheet_url: absolute_url(&text_at(row, "dataManualFileAccessIdUrl")),
+        datasheet_page: Some(format!("{PART_PAGE}/{lcsc}")),
+        extras: Vec::new(),
+    }))
+}
+
+impl FileFetch for LcscDatasheets {
     fn get(&self, url: &str) -> Result<FileBody> {
         let body = super::http::get_bytes(url, Duration::from_secs(120))?;
         Ok(FileBody {
@@ -372,7 +404,8 @@ impl pcbcraft_application::parts::FileFetch for LcscDatasheets {
     }
 }
 
-pub fn product_card(requested: &str, value: &serde_json::Value) -> Result<ProductCard> {
+/// Nothing for a number that LCSC has no page for.
+fn product_card(value: &serde_json::Value) -> Result<Option<ProductCard>> {
     if value.get("code").and_then(json_code) != Some(200) {
         let message = value
             .get("msg")
@@ -380,18 +413,14 @@ pub fn product_card(requested: &str, value: &serde_json::Value) -> Result<Produc
             .or_else(|| value.get("message").and_then(|item| item.as_str()))
             .filter(|text| !text.is_empty())
             .unwrap_or("API error");
-        bail!("LCSC: {message}");
+        bail!("{message}");
     }
     let Some(result) = value.get("result").filter(|item| item.is_object()) else {
-        bail!("LCSC has no part {requested}");
+        return Ok(None);
     };
     let lcsc = text_at(result, "productCode");
     if lcsc.is_empty() {
-        bail!("LCSC has no part {requested}");
-    }
-    let datasheet_url = absolute_url(&text_at(result, "pdfUrl"));
-    if datasheet_url.is_empty() {
-        bail!("LCSC {lcsc} has no datasheet");
+        return Ok(None);
     }
     let mut extras = Vec::new();
     if let Some(images) = result.get("productImages").and_then(|item| item.as_array()) {
@@ -446,13 +475,14 @@ pub fn product_card(requested: &str, value: &serde_json::Value) -> Result<Produc
         push_svg(&mut extras, "symbol.svg", &text_at(eda, "schSvg"));
         push_svg(&mut extras, "footprint.svg", &text_at(eda, "pcbSvg"));
     }
-    Ok(ProductCard {
+    Ok(Some(ProductCard {
         lcsc,
         mpn: text_at(result, "productModel"),
         manufacturer: text_at(result, "brandNameEn"),
-        datasheet_url,
+        datasheet_url: absolute_url(&text_at(result, "pdfUrl")),
+        datasheet_page: None,
         extras,
-    })
+    }))
 }
 
 fn push_svg(extras: &mut Vec<RemoteFile>, name: &str, url: &str) {
@@ -635,7 +665,7 @@ mod tests {
 
     #[test]
     fn a_product_detail_keeps_the_datasheet_and_the_other_files() {
-        let card = product_card("C55266", &sample_detail()).unwrap();
+        let card = product_card(&sample_detail()).unwrap().unwrap();
         assert_eq!(card.lcsc, "C55266");
         assert_eq!(card.mpn, "TPS2553DBVR");
         assert_eq!(card.manufacturer, "TI");
@@ -667,19 +697,38 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_datasheet_and_a_missing_part_are_errors() {
+    fn a_part_without_a_datasheet_is_told_from_one_without_a_page() {
         let mut detail = sample_detail();
         detail["result"]["pdfUrl"] = serde_json::json!("");
-        let err = product_card("C1", &detail).unwrap_err();
-        assert!(err.to_string().contains("no datasheet"), "{err}");
+        let card = product_card(&detail).unwrap().unwrap();
+        assert_eq!(card.datasheet_url, "");
 
-        let err =
-            product_card("C1", &serde_json::json!({"code": 200, "result": null})).unwrap_err();
-        assert!(err.to_string().contains("no part"), "{err}");
+        let unknown = serde_json::json!({"code": 200, "result": null});
+        assert_eq!(product_card(&unknown).unwrap(), None);
 
-        let err =
-            product_card("C1", &serde_json::json!({"code": 500, "msg": "closed"})).unwrap_err();
+        let closed = serde_json::json!({"code": 500, "msg": "closed"});
+        let err = product_card(&closed).unwrap_err();
         assert!(err.to_string().contains("closed"), "{err}");
+    }
+
+    #[test]
+    fn jlcpcb_has_a_datasheet_for_a_part_that_lcsc_has_no_page_for() {
+        let file = "https://files.example/8755-C98354.pdf?x-oss-expires=1800&x-oss-signature=ab";
+        let mut own = row("C98354", "2520", 5);
+        own["componentBrandEn"] = serde_json::json!("Sunlord");
+        own["dataManualUrl"] = serde_json::json!("https://www.lcsc.com/datasheet/C98354.pdf");
+        own["dataManualFileAccessIdUrl"] = serde_json::json!(file);
+        let found = page(vec![row("C983540", "0402", 1), own], 2);
+        let card = assembly_card("C98354", &found).unwrap().unwrap();
+        assert_eq!(card.mpn, "MPN-C98354");
+        assert_eq!(card.manufacturer, "Sunlord");
+        assert_eq!(card.datasheet_url, file);
+        let shown = "https://jlcpcb.com/partdetail/C98354";
+        assert_eq!(card.datasheet_page.as_deref(), Some(shown));
+
+        assert_eq!(assembly_card("C9835", &found).unwrap(), None);
+        let bare = assembly_card("C983540", &found).unwrap().unwrap();
+        assert_eq!(bare.datasheet_url, "");
     }
 
     fn row(code: &str, package: &str, stock: u64) -> serde_json::Value {

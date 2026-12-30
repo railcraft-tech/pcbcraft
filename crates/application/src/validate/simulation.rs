@@ -318,6 +318,7 @@ mod tests {
             footprint: String::new(),
             description: String::new(),
             lcsc: None,
+            lcsc_fallback: None,
             pcbway: None,
             dnp,
             in_bom: true,

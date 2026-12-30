@@ -1,6 +1,7 @@
 //! `pcbcraft.yaml` next to the project.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde_yaml::{Mapping, Value};
@@ -15,6 +16,16 @@ pub struct Config {
     /// Scripts the project names, for `pcbcraft script run --name`.
     pub scripts: BTreeMap<String, NamedScript>,
     pub kicad: KicadConfig,
+    pub export: ExportConfig,
+}
+
+/// The files for the fabricator.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ExportConfig {
+    /// The turns and offsets of the project for the CPL, relative to
+    /// `pcbcraft.yaml`.
+    pub corrections: Option<PathBuf>,
 }
 
 /// Work on the board that is open in KiCad.
@@ -59,6 +70,8 @@ struct FileConfig {
     scripts: BTreeMap<String, NamedScript>,
     #[serde(default)]
     kicad: KicadConfig,
+    #[serde(default)]
+    export: ExportConfig,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -96,6 +109,7 @@ pub fn parse_config(text: &str) -> Result<Config, ConfigError> {
         groups: normalize_groups(file.tests.groups)?,
         scripts: file.scripts,
         kicad: file.kicad,
+        export: file.export,
     })
 }
 
@@ -263,6 +277,14 @@ mod tests {
         assert_eq!(on_errors("kicad:\n  on_errors: keep\n"), Ok(OnErrors::Keep));
         let err = on_errors("kicad:\n  on_errors: ignore\n").unwrap_err();
         assert!(err.to_string().contains("take_back"), "{err}");
+    }
+
+    #[test]
+    fn a_project_can_name_its_corrections_of_the_cpl() {
+        let config = parse_config("export:\n  corrections: jlcpcb/turns.yaml\n").unwrap();
+        let file = PathBuf::from("jlcpcb/turns.yaml");
+        assert_eq!(config.export.corrections, Some(file));
+        assert!(parse_config("export:\n  local: turns.yaml\n").is_err());
     }
 
     #[test]

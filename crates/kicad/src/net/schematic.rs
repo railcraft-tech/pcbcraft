@@ -1,6 +1,6 @@
 use anyhow::Result;
 use pcbcraft_domain::net::Component;
-use pcbcraft_domain::parts::LCSC_FIELDS;
+use pcbcraft_domain::parts::{LCSC_FALLBACK_FIELD, LCSC_FIELDS};
 
 use super::sexp::{atom_at, children, head, parse, SExpr};
 
@@ -101,6 +101,7 @@ fn component_from(expr: &SExpr, project: &str) -> Vec<Component> {
             footprint: prop(&props, &["Footprint"]).unwrap_or_default(),
             description: prop(&props, &["Description", "Datasheet"]).unwrap_or_default(),
             lcsc: prop(&props, &LCSC_FIELDS),
+            lcsc_fallback: prop(&props, &[LCSC_FALLBACK_FIELD]),
             pcbway: prop(&props, &["PCBWay", "PCBWay Part #", "PCBWay Part Number"]),
             dnp,
             in_bom,
@@ -269,6 +270,7 @@ mod tests {
     (property "Reference" "R1" (at 0 0 0))
     (property "Value" "10k" (at 0 0 0))
     (property "Footprint" "Resistor_SMD:R_0805" (at 0 0 0))
+    (property "LCSC-Fallback" "C2, C3" (at 0 0 0))
     (property "LCSC Part #" "C17414" (at 0 0 0))
     (property "Description" "resistor" (at 0 0 0))
   )
@@ -281,6 +283,7 @@ mod tests {
         assert_eq!(components.len(), 1);
         assert_eq!(components[0].reference, "R1");
         assert_eq!(components[0].lcsc.as_deref(), Some("C17414"));
+        assert_eq!(components[0].lcsc_fallback.as_deref(), Some("C2, C3"));
         assert_eq!(components[0].symbol, "Device:R");
         assert!(!components[0].dnp);
         assert_eq!(sheets[0].file, "child.kicad_sch");

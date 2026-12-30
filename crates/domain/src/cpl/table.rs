@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use anyhow::{anyhow, bail, Context, Result};
 
 use super::{delimiter, header_key, strip_bom};
+use crate::parts::lcsc_number;
 
 #[derive(Debug)]
 pub(crate) struct Columns {
@@ -130,11 +131,10 @@ pub fn parse_bom(text: &str) -> Result<(HashMap<String, String>, Vec<String>)> {
         if parts.is_empty() {
             continue;
         }
-        if !super::db::is_lcsc_part(parts) {
+        let Some(lcsc_id) = lcsc_number(parts) else {
             warnings.push(format!("BOM, line {line}: '{parts}' is not an LCSC number"));
             continue;
-        }
-        let lcsc_id = parts.trim().to_ascii_uppercase();
+        };
         let designators = record.get(designator).unwrap_or("");
         for designator in designators.split(',') {
             let designator = designator.trim();
@@ -297,6 +297,17 @@ mod tests {
     fn rejects_the_ascii_pos_preamble() {
         let err = PosFile::parse("### Module positions\n## Unit = mm\n").unwrap_err();
         assert!(err.to_string().contains("CSV"), "{err}");
+    }
+
+    #[test]
+    fn the_column_of_the_spare_parts_is_not_the_number() {
+        let csv = "Designator,LCSC-Fallback,LCSC Part #\nSW1,C2,C1\nSW2,C3,\n";
+        let (map, _) = parse_bom(csv).unwrap();
+        assert_eq!(map.get("SW1").map(String::as_str), Some("C1"));
+        assert!(!map.contains_key("SW2"));
+        assert!(parse_bom("Designator,LCSC-Fallback\nSW1,C2\n").is_err());
+        let pos = "Ref,Package,PosX,PosY,Rot,Side,LCSC-Fallback\nSW1,SW,1,2,0,top,C2\n";
+        assert_eq!(PosFile::parse(pos).unwrap().cols.lcsc, None);
     }
 
     #[test]

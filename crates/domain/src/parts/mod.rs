@@ -1,4 +1,5 @@
 mod attributes;
+mod fallback;
 mod lcsc;
 mod offer;
 mod pcbway;
@@ -13,6 +14,7 @@ pub use attributes::{
     add_param, parse_product_attributes, parse_product_attributes_text, AttrError,
     ProductAttributes,
 };
+pub use fallback::{fallback_numbers, lcsc_number, FallbackChoice, LCSC_FALLBACK_FIELD};
 pub use lcsc::{
     attribute_quantity, keyword as lcsc_keyword, matches as lcsc_matches, tolerance_window,
     LcscQuery,

@@ -97,6 +97,11 @@ fn registry() -> Vec<Tool> {
         "schematic": {"type": "string", "description": "The .kicad_sch file, when it is not next to the project file."},
         "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
     });
+    let use_fallback = json!({
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Order a spare part from the symbol field LCSC-Fallback, for example [\"SW1\", \"SW2=C318884\"]: a reference alone takes the best one. Give export_bom and export_cpl the same list, because the turn of a part belongs to its number."
+    });
     let directory = json!({
         "directory": {"type": "string", "description": "Directory of JSON files. Defaults to tests/pcbcraft."}
     });
@@ -346,8 +351,12 @@ fn registry() -> Vec<Tool> {
         tool! {
             name: "export_bom",
             description: "Write a JLCPCB-shaped bill of materials.",
-            input_schema: schema(files.clone(), &[]),
-            run: |cwd, args: args::FileArgs| export::bom(cwd, &args),
+            input_schema: {
+                let mut properties = files.clone();
+                properties["use_fallback"] = use_fallback.clone();
+                schema(properties, &[])
+            },
+            run: |cwd, args: args::BomArgs| export::bom(cwd, &args),
         },
         tool! {
             name: "export_pos",
@@ -363,12 +372,14 @@ fn registry() -> Vec<Tool> {
                     "input": {"type": "string", "description": "A project, a board, or an existing KiCad position CSV. Defaults to the project in cwd."},
                     "output": {"type": "string", "description": "Output CSV, relative to cwd. Defaults to <project>-cpl.csv. - prints it, and inline returns it in the response."},
                     "bom": {"type": "string", "description": "A JLCPCB BOM CSV to read footprints from, when input is a position CSV. With a project the BOM is exported."},
-                    "local": {"type": "string", "description": "The project's corrections.yaml: transformations by ref or footprint, with x and y in millimetres and rotation in degrees. They are applied last and win. Its format is in the user guide, exporting.md."},
+                    "use_fallback": use_fallback,
+                    "local": {"type": "string", "description": "The project's corrections.yaml: transformations by lcsc, ref, or footprint, with x and y in millimetres and rotation in degrees. They are applied last and win. Defaults to the file that pcbcraft.yaml names under export as corrections. Its format is in the user guide, exporting.md."},
                     "db": {"type": "string", "description": "A rotation database CSV to use instead of the downloaded JLCPCB one."},
                     "corrections": {"type": "array", "items": {"type": "string"}, "description": "More CSV files in the rotation database's format, laid over it in order."},
                     "update": {"type": "boolean", "description": "Download the rotation database again instead of using the cached copy."},
                     "cache_dir": {"type": "string", "description": "Where the downloaded rotation database is kept. Defaults to $XDG_CACHE_HOME/pcbcraft or ~/.cache/pcbcraft."},
                     "dry_run": {"type": "boolean", "description": "Print the corrections it would make and write nothing."},
+                    "verbose": {"type": "boolean", "description": "Name every changed part in the report. Without it, those that a rule has turned, and a count of the others."},
                     "quiet": {"type": "boolean", "description": "Leave out the report of the corrections made."},
                     "schematic": {"type": "string", "description": "The .kicad_sch file, when it is not next to the project file."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
@@ -545,6 +556,10 @@ fn registry() -> Vec<Tool> {
                     "project": {
                         "type": "string",
                         "description": "KiCad project file. When set, its sibling fp-lib-table gains the EasyEDA library."
+                    },
+                    "models_only": {
+                        "type": "boolean",
+                        "description": "Write only the STEP files, for models that a project lost, and leave its footprints as they are."
                     }
                 }),
                 &["lcsc"],

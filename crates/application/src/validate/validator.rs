@@ -125,6 +125,17 @@ pub(super) fn severity_rank(status: TestStatus) -> u8 {
     }
 }
 
+/// The first texts, and how many more there are.
+pub(super) fn some(texts: &[String], count: usize) -> String {
+    let more = texts.len().saturating_sub(count);
+    let texts = texts[..texts.len() - more].join(", ");
+    if more == 0 {
+        texts
+    } else {
+        format!("{texts} and {more} more")
+    }
+}
+
 /// The deferred work of one [`Job`].
 pub type JobRun = Box<dyn FnOnce(&TestContext<'_>) -> Result<Line>>;
 
@@ -214,6 +225,7 @@ pub fn ready_jobs(file_name: &str, lines: Vec<Line>) -> Vec<Job> {
 pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
     use super::attributes::Attributes;
     use super::availability::PartAvailability;
+    use super::cpl_rotation::CplRotation;
     use super::drc::DrcValidator;
     use super::electrical::{
         CatalogValue, Divider, ParallelPassives, ResistorPower, SeriesPassives, TimeConstant,
@@ -241,6 +253,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
         &Enumeration,
         &NetNames,
         &PartAvailability,
+        &CplRotation,
         &CatalogValue,
         &ResistorPower,
         &VoltageRating,

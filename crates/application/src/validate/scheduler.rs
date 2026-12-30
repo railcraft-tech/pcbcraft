@@ -1,5 +1,6 @@
 //! First what is wrong with the test files, then the validators of the others.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -9,9 +10,9 @@ use pcbcraft_domain::names::unknown;
 use serde_json::Value;
 
 use crate::ports::{
-    BoardSource, BrokenFile, CircuitSimulator, Fabrication, FootprintLibrary, NetGraphSource,
-    PartCards, PartStock, SchematicSymbols, SuiteHeader, TestLine, TestPrinter, TestStatus,
-    UsedParts,
+    BoardSource, BrokenFile, CircuitSimulator, EasyedaCad, Fabrication, FootprintLibrary,
+    NetGraphSource, PartCards, PartStock, PlacementSource, SchematicSymbols, SuiteHeader, TestLine,
+    TestPrinter, TestStatus, UsedParts,
 };
 
 pub struct TestContext<'a> {
@@ -24,6 +25,10 @@ pub struct TestContext<'a> {
     pub footprints: &'a dyn FootprintLibrary,
     pub symbols: &'a dyn SchematicSymbols,
     pub simulator: &'a dyn CircuitSimulator,
+    pub placements: &'a dyn PlacementSource,
+    /// The corrections of the CPL for a test that names none.
+    pub corrections: Option<&'a Path>,
+    pub drawings: &'a dyn EasyedaCad,
 }
 
 #[derive(Debug, Clone)]
@@ -371,7 +376,6 @@ pub(crate) mod tests {
     use pcbcraft_domain::parts::{PartRecord, Supplier};
     use pcbcraft_domain::validate::Violation;
     use std::cell::RefCell;
-    use std::path::Path;
     use std::rc::Rc;
 
     struct NoBoard;
@@ -448,6 +452,28 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) struct NoAssembly;
+    impl PlacementSource for NoAssembly {
+        fn placement_files(
+            &self,
+            _: &Path,
+            _: Option<&Path>,
+        ) -> Result<crate::ports::PlacementFiles> {
+            anyhow::bail!("no CPL here")
+        }
+    }
+    impl EasyedaCad for NoAssembly {
+        fn component(&self, _: &str) -> Result<crate::ports::CadDocument> {
+            Ok(crate::ports::CadDocument::Missing)
+        }
+        fn step(&self, _: &str) -> Result<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn obj(&self, _: &str) -> Result<Option<String>> {
+            Ok(None)
+        }
+    }
+
     fn context<'a>(
         fab: &'a FakeFab,
         graph: &'a EmptyGraph,
@@ -465,6 +491,9 @@ pub(crate) mod tests {
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
+            placements: &NoAssembly,
+            corrections: None,
+            drawings: &NoAssembly,
         }
     }
 
@@ -704,6 +733,15 @@ pub(crate) mod tests {
         fn summary(&mut self, _: &crate::ports::RunSummary) {}
     }
 
+    fn used_part(number: &str) -> crate::ports::UsedPart {
+        crate::ports::UsedPart {
+            reference: "R1".into(),
+            supplier: Supplier::Lcsc,
+            part_id: number.into(),
+            fallback: String::new(),
+        }
+    }
+
     struct Listing {
         log: Rc<RefCell<Vec<String>>>,
     }
@@ -711,16 +749,7 @@ pub(crate) mod tests {
     impl UsedParts for Listing {
         fn list(&self, _: &Path) -> Result<Vec<crate::ports::UsedPart>> {
             self.log.borrow_mut().push("list".into());
-            Ok(vec![
-                crate::ports::UsedPart {
-                    supplier: Supplier::Lcsc,
-                    part_id: "C2".into(),
-                },
-                crate::ports::UsedPart {
-                    supplier: Supplier::Lcsc,
-                    part_id: "C1".into(),
-                },
-            ])
+            Ok(vec![used_part("C2"), used_part("C1")])
         }
     }
 
@@ -751,6 +780,9 @@ pub(crate) mod tests {
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
+            placements: &NoAssembly,
+            corrections: None,
+            drawings: &NoAssembly,
         };
         let tests = vec![
             LoadedTest {
@@ -793,10 +825,7 @@ pub(crate) mod tests {
     struct OnePart;
     impl UsedParts for OnePart {
         fn list(&self, _: &Path) -> Result<Vec<crate::ports::UsedPart>> {
-            Ok(vec![crate::ports::UsedPart {
-                supplier: Supplier::Lcsc,
-                part_id: "C21".into(),
-            }])
+            Ok(vec![used_part("C21")])
         }
     }
 
@@ -838,6 +867,9 @@ pub(crate) mod tests {
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
+            placements: &NoAssembly,
+            corrections: None,
+            drawings: &NoAssembly,
         };
         let tests = vec![LoadedTest {
             name: "availability-test".into(),

@@ -10,30 +10,63 @@
 
 `pcbcraft export gerbers board.kicad_pro` writes `board-gerbers.zip` with the Gerbers and the drill files, plated and non-plated holes apart.
 
-A note says when the rules in Board Setup allow less than the fabricator makes, for example holes that touch, because DRC then passes a board that the fabricator refuses. See [Rules that are too loose](board-setup.md#rules-that-are-too-loose).
+A note says when the rules in Board Setup allow less than the fabricator makes, for example holes that touch, because DRC then passes a board that the fabricator refuses. It also says what the smallest one on the board really is. See [Rules that are too loose](board-setup.md#rules-that-are-too-loose).
 
 ## JLCPCB order files
 
 ```text
 pcbcraft export bom board.kicad_pro
 pcbcraft export pos board.kicad_pro
-pcbcraft export cpl board.kicad_pro --local corrections.yaml
+pcbcraft export cpl board.kicad_pro
 ```
 
-`bom` is the JLCPCB bill (`Designator`, `Comment`, `Footprint`, `LCSC Part #`). A comment that contains a comma is replaced with the footprint name. The LCSC number is read from the symbol field `LCSC`, `LCSC Part #`, `LCSC Part Number`, or `LCSC Part`, the first one that is filled. Parts with none are named in a note.
-
-`pos` is the raw KiCad position file, measured from the drill/place origin when the board plots its gerbers from there, so the two line up. A part that is in only one of the BOM and the CPL is a warning. `cpl` is the five-column file JLCPCB wants (`Designator`, `Mid X`, `Mid Y`, `Layer`, `Rotation`). It applies the rotation database, then `corrections.yaml`, which wins. Pass the project, or a fresh position file. A second run on an already corrected CPL mirrors the bottom again. `--dry-run` prints the moves and writes nothing.
+`bom` is the JLCPCB bill (`Designator`, `Comment`, `Footprint`, `LCSC Part #`). A comment that contains a comma is replaced with the footprint name. The LCSC number is read from the symbol field `LCSC`, `LCSC Part #`, `LCSC Part Number`, or `LCSC Part`, the first one that is filled. 
+`pos` is the raw KiCad position file, measured from the drill/place origin when the board plots its gerbers from there, so the two line up. `cpl` is the five-column file JLCPCB wants (`Designator`, `Mid X`, `Mid Y`, `Layer`, `Rotation`). It applies the rotation database, then `corrections.yaml`, which wins. Pass the project, or a fresh position file. A second run on an already corrected CPL mirrors the bottom again. `--dry-run` prints the moves and writes nothing. The report has the parts that a rule has turned or moved, and a count of the others: `--verbose` names all of them, and the footprints that no rule is for.
 
 Defaults: `board-bom.csv`, `board-pos.csv`, `board-cpl.csv`.
 
+### When the two lists do not match
+
+JLCPCB buys from the BOM and places from the CPL. Both exports compare the two, and fail (exit code 1) when they do not match. The files are written all the same, so that you can look at them:
+
+| Message | What to do |
+|---|---|
+| Placed, but without an LCSC number | Write the number into the field `LCSC`, or take the part out of the position files, such as a pad for a wire |
+| Placed, but not in the BOM | Take the part out of the position files, or put it into the BOM |
+| Ordered, but not placed | You would pay for a part that nobody solders. Take it out of the BOM, or put it into the position files |
+
+*Exclude from bill of materials* and *Exclude from position files* are in the properties of a symbol and of a footprint. A part without a number that is not placed either is soldered by hand, so it is only named. Fiducials (`FID1`, `FP1`) are left out.
+
+### Order a spare part
+
+When a part is gone, `--use-fallback` orders the spare part that its symbol names in the field [`LCSC-Fallback`](parts.md#spare-parts):
+
+```text
+pcbcraft export bom board.kicad_pro --use-fallback SW1,SW2
+pcbcraft export cpl board.kicad_pro --use-fallback SW1,SW2
+```
+
+`SW1` takes the first number of the field, and `SW1=C318884` a certain one. Parts that shared a row of the bill get rows of their own when only some of them change. A part without the field, or a number that is not in it, is an error. Give both commands the same list: the turn of a part belongs to its number, so a CPL made without the option can turn the spare part the wrong way.
+
 ### corrections.yaml
+
+This file has the turns and offsets that only your project needs. Name it in `pcbcraft.yaml`, and `export cpl` and the test [`CplRotation`](tests/CplRotation.md) both read it:
+
+```yaml
+export:
+  corrections: corrections.yaml
+```
+
+The path is relative to `pcbcraft.yaml`. `--local FILE` takes another file for one time. When nobody names a file and a `corrections.yaml` lies beside the project, a warning says that it is not used: a CPL without your corrections looks just as good, and is wrong.
 
 `x` and `y` are millimetres in the position-file axes: X to the right, Y up. They shift the part center and stay in those axes when the part turns. `rotation` is whole degrees, added after the bottom side is mirrored. Positive is counter-clockwise. An omitted field is zero.
 
-Give a `ref` or a `footprint`. A `ref` is an exact designator and wins. A footprint key matches that name, or that name followed by `-` or `_`: `SOT-23` matches `SOT-23-3`. `SOT-223` needs its own key.
+Give one of `lcsc`, `ref`, and `footprint`. An LCSC number wins over a `ref`, because the angle belongs to the drawing of that part: a [spare part](parts.md#spare-parts) for the same symbol can need another one. A `ref` is an exact designator and wins over a footprint. A footprint key matches that name, or that name followed by `-` or `_`: `SOT-23` matches `SOT-23-3`. `SOT-223` needs its own key.
 
 ```yaml
 transformations:
+  - lcsc: C15127
+    rotation: 180
   - ref: [Q1, Q2]
     rotation: -180
   - ref: J2
@@ -42,7 +75,7 @@ transformations:
     x: 1.24
 ```
 
-In the JLCPCB assembly preview, before the board goes into the cart, the 2D view can measure a distance. Put that distance, in millimetres, into `x` or `y`.
+The test [`CplRotation`](tests/CplRotation.md) finds the parts that need a rule, and says the rule. Then look at the JLCPCB assembly preview before the board goes into the cart. Its 2D view can measure a distance that is left: put it, in millimetres, into `x` or `y`.
 
 ## 2D view
 

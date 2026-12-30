@@ -1,7 +1,7 @@
 //! KiCad 10 footprint libraries written from an EasyEDA drawing.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use pcbcraft_application::ports::{FootprintStore, SavedFootprint};
@@ -28,19 +28,18 @@ pub fn write_footprint(
     let text = render_footprint(footprint, placement.filter(|_| step.is_some()), model_uri);
     fs::write(&footprint_path, text)
         .with_context(|| format!("writing {}", footprint_path.display()))?;
-    let step_path = if let Some(bytes) = step {
-        fs::create_dir_all(shapes_dir)
-            .with_context(|| format!("creating {}", shapes_dir.display()))?;
-        let path = shapes_dir.join(format!("{}.step", footprint.name));
-        fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
-        Some(path)
-    } else {
-        None
-    };
+    let step_path = step.map(|bytes| write_model(shapes_dir, &footprint.name, bytes));
     Ok(SavedFootprint {
         footprint_path,
-        step_path,
+        step_path: step_path.transpose()?,
     })
+}
+
+fn write_model(shapes_dir: &Path, name: &str, step: &[u8]) -> Result<PathBuf> {
+    fs::create_dir_all(shapes_dir).with_context(|| format!("creating {}", shapes_dir.display()))?;
+    let path = shapes_dir.join(format!("{name}.step"));
+    fs::write(&path, step).with_context(|| format!("writing {}", path.display()))?;
+    Ok(path)
 }
 
 pub fn render_footprint(
@@ -397,6 +396,10 @@ impl FootprintStore for EasyedaLibrary {
         write_footprint(
             pretty_dir, shapes_dir, footprint, placement, step, model_uri,
         )
+    }
+
+    fn save_model(&self, shapes_dir: &Path, name: &str, step: &[u8]) -> Result<PathBuf> {
+        write_model(shapes_dir, name, step)
     }
 
     fn register(&self, table: &Path, uri: &str) -> Result<()> {

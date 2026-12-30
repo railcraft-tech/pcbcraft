@@ -5,16 +5,19 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
+use pcbcraft_domain::parts::lcsc_number;
 use sha2::{Digest, Sha256};
-
-use super::download::normalize_lcsc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductCard {
     pub lcsc: String,
     pub mpn: String,
     pub manufacturer: String,
+    /// Empty when the supplier has the part and no datasheet of it.
     pub datasheet_url: String,
+    /// What to write down as the source when the address of the file is only good
+    /// for some minutes.
+    pub datasheet_page: Option<String>,
     pub extras: Vec<RemoteFile>,
 }
 
@@ -39,8 +42,12 @@ pub struct FileBody {
     pub content_type: String,
 }
 
+/// A supplier that may have the datasheet of a number.
 pub trait DatasheetCatalog {
-    fn card(&self, lcsc: &str) -> Result<ProductCard>;
+    fn name(&self) -> &'static str;
+
+    /// Nothing when the supplier does not have the number.
+    fn card(&self, lcsc: &str) -> Result<Option<ProductCard>>;
 }
 
 pub trait FileFetch {
@@ -51,7 +58,6 @@ pub trait FileFetch {
 pub struct ConvertedPdf {
     pub markdown: String,
     pub pages: u32,
-    pub warning: Option<String>,
 }
 
 pub trait PdfToMarkdown {
@@ -64,24 +70,28 @@ pub struct DatasheetReport {
     pub warnings: Vec<String>,
 }
 
+/// A PDF with fewer letters and digits than this is only pictures.
+const TEXT_LETTERS: usize = 40;
+
+/// Asks the `catalogs` one after the other, until one of them has the datasheet.
 pub fn download_datasheet(
     raw: &str,
     output_dir: &Path,
-    catalog: &impl DatasheetCatalog,
+    catalogs: &[&dyn DatasheetCatalog],
     fetch: &impl FileFetch,
     converter: &impl PdfToMarkdown,
 ) -> Result<DatasheetReport> {
-    let Some(lcsc) = normalize_lcsc(raw) else {
+    let Some(lcsc) = lcsc_number(raw) else {
         bail!("LCSC number must look like C12345");
     };
-    let card = catalog.card(&lcsc)?;
-    if card.datasheet_url.is_empty() {
-        bail!("LCSC {lcsc} has no datasheet");
-    }
-    let (pdf, source) = load_pdf(fetch, &card.datasheet_url)?;
+    let Datasheet {
+        card,
+        pdf,
+        source,
+        mut warnings,
+    } = first_datasheet(&lcsc, catalogs, fetch)?;
     // Photos and certificates are not worth losing the datasheet for.
     let mut extras = Vec::new();
-    let mut warnings = Vec::new();
     for file in &card.extras {
         let body = fetch
             .get(&file.url)
@@ -102,8 +112,13 @@ pub fn download_datasheet(
                 .with_context(|| format!("could not store {name}"))?;
         }
     }
-    let converted = converter.convert(&scratch.path)?;
+    let mut converted = converter.convert(&scratch.path)?;
     check_image_links(&converted.markdown, &scratch.path)?;
+    if !has_text(&converted.markdown) {
+        let note = "datasheet.pdf has no text, only pictures. Look at the PDF itself";
+        warnings.push(note.to_string());
+        converted.markdown = format!("{note}.\n\n{}", converted.markdown);
+    }
     let markdown = datasheet_markdown(
         &card,
         &source,
@@ -114,8 +129,80 @@ pub fn download_datasheet(
     fs::write(scratch.path.join("datasheet.md"), markdown)
         .context("could not store datasheet.md")?;
     let files = install(&scratch.path, output_dir)?;
-    warnings.extend(converted.warning);
     Ok(DatasheetReport { files, warnings })
+}
+
+struct Datasheet {
+    card: ProductCard,
+    pdf: Vec<u8>,
+    source: String,
+    /// Why the suppliers that were asked before had none.
+    warnings: Vec<String>,
+}
+
+fn first_datasheet(
+    lcsc: &str,
+    catalogs: &[&dyn DatasheetCatalog],
+    fetch: &impl FileFetch,
+) -> Result<Datasheet> {
+    let mut missed = Vec::new();
+    let mut is_known = false;
+    for catalog in catalogs {
+        let name = catalog.name();
+        match datasheet_of(lcsc, *catalog, fetch) {
+            Ok(Some(found)) => {
+                let warnings = missed.iter();
+                let warnings = warnings.map(|why| format!("{why}. The datasheet is from {name}"));
+                return Ok(Datasheet {
+                    warnings: warnings.collect(),
+                    ..found
+                });
+            }
+            Ok(None) => missed.push(format!("{name} has no page for {lcsc}")),
+            Err(err) => {
+                is_known = true;
+                missed.push(format!("{name}: {err:#}"));
+            }
+        }
+    }
+    if !is_known {
+        let names: Vec<&str> = catalogs.iter().map(|catalog| catalog.name()).collect();
+        bail!(
+            "there is no part {lcsc}: {} do not know it",
+            names.join(" and ")
+        );
+    }
+    bail!("no datasheet of {lcsc}: {}", missed.join("; "));
+}
+
+/// Nothing when the supplier does not have the number.
+fn datasheet_of(
+    lcsc: &str,
+    catalog: &dyn DatasheetCatalog,
+    fetch: &impl FileFetch,
+) -> Result<Option<Datasheet>> {
+    let Some(card) = catalog.card(lcsc)? else {
+        return Ok(None);
+    };
+    if card.datasheet_url.is_empty() {
+        bail!("has the part and no datasheet of it");
+    }
+    let (pdf, address) = load_pdf(fetch, &card.datasheet_url)?;
+    Ok(Some(Datasheet {
+        source: card.datasheet_page.clone().unwrap_or(address),
+        pdf,
+        card,
+        warnings: Vec::new(),
+    }))
+}
+
+/// Whether there is more to read than the links to the figures.
+fn has_text(markdown: &str) -> bool {
+    let lines = markdown.lines().filter(|line| !line.contains("](images/"));
+    let letters = lines
+        .flat_map(str::chars)
+        .filter(|own| own.is_alphanumeric());
+    letters.count() >= TEXT_LETTERS
 }
 
 fn load_pdf(fetch: &impl FileFetch, url: &str) -> Result<(Vec<u8>, String)> {
@@ -377,9 +464,26 @@ mod tests {
     }
 
     impl DatasheetCatalog for Fixed {
-        fn card(&self, lcsc: &str) -> Result<ProductCard> {
+        fn name(&self) -> &'static str {
+            "LCSC"
+        }
+
+        fn card(&self, lcsc: &str) -> Result<Option<ProductCard>> {
             assert_eq!(lcsc, "C55266");
-            Ok(self.card.clone())
+            Ok(Some(self.card.clone()))
+        }
+    }
+
+    /// Another supplier, that has a card, does not know the number, or refuses.
+    struct Second(Result<Option<ProductCard>, &'static str>);
+
+    impl DatasheetCatalog for Second {
+        fn name(&self) -> &'static str {
+            "JLCPCB"
+        }
+
+        fn card(&self, _: &str) -> Result<Option<ProductCard>> {
+            self.0.clone().map_err(anyhow::Error::msg)
         }
     }
 
@@ -395,7 +499,6 @@ mod tests {
     struct Writer {
         markdown: String,
         pages: u32,
-        warning: Option<String>,
         images: Vec<String>,
     }
 
@@ -408,7 +511,6 @@ mod tests {
             Ok(ConvertedPdf {
                 markdown: self.markdown.clone(),
                 pages: self.pages,
-                warning: self.warning.clone(),
             })
         }
     }
@@ -419,6 +521,7 @@ mod tests {
             mpn: "TPS2553DBVR".into(),
             manufacturer: "TI".into(),
             datasheet_url: "https://datasheet.example/a.pdf".into(),
+            datasheet_page: None,
             extras: vec![
                 RemoteFile {
                     name: "front.jpg".into(),
@@ -462,10 +565,9 @@ mod tests {
 
     fn writer() -> Writer {
         Writer {
-            markdown: "Pin 1\n\n![](images/datasheet-0001-00.png)\n\n[TI](https://www.ti.com)\n"
+            markdown: "Pin 1 is the input of the switch, and pin 6 its output\n\n![](images/datasheet-0001-00.png)\n\n[TI](https://www.ti.com)\n"
                 .into(),
             pages: 43,
-            warning: None,
             images: vec!["datasheet-0001-00.png".into()],
         }
     }
@@ -485,7 +587,11 @@ mod tests {
     fn a_bad_number_does_not_fetch_or_write() {
         struct PanicCat;
         impl DatasheetCatalog for PanicCat {
-            fn card(&self, _: &str) -> Result<ProductCard> {
+            fn name(&self) -> &'static str {
+                "LCSC"
+            }
+
+            fn card(&self, _: &str) -> Result<Option<ProductCard>> {
                 panic!("catalog was called");
             }
         }
@@ -502,7 +608,8 @@ mod tests {
             }
         }
         let dir = temp_dir("bad-lcsc");
-        let err = download_datasheet("nope", &dir, &PanicCat, &PanicFetch, &PanicPdf).unwrap_err();
+        let err =
+            download_datasheet("nope", &dir, &[&PanicCat], &PanicFetch, &PanicPdf).unwrap_err();
         assert!(err.to_string().contains("C12345"), "{err}");
         assert!(fs::read_dir(&dir).unwrap().next().is_none());
         let _ = fs::remove_dir_all(&dir);
@@ -518,7 +625,7 @@ mod tests {
             card: card(),
             bodies: bodies(),
         };
-        let report = download_datasheet("c55266", &dir, &source, &source, &writer()).unwrap();
+        let report = download_datasheet("c55266", &dir, &[&source], &source, &writer()).unwrap();
         let markdown = fs::read_to_string(dir.join("datasheet.md")).unwrap();
         assert!(markdown.starts_with("# TPS2553DBVR\n"));
         assert!(markdown.contains("| LCSC | C55266 |"));
@@ -582,7 +689,7 @@ mod tests {
             card: card(),
             bodies: fetched,
         };
-        let report = download_datasheet("C55266", &dir, &source, &source, &writer()).unwrap();
+        let report = download_datasheet("C55266", &dir, &[&source], &source, &writer()).unwrap();
         assert!(dir.join("datasheet.md").is_file());
         assert!(!dir.join("extra").exists());
         assert_eq!(report.warnings.len(), 2, "{:?}", report.warnings);
@@ -590,6 +697,86 @@ mod tests {
             report.warnings[0],
             "extra/front.jpg was not saved: front.jpg is not a JPEG (text/html)"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_part_without_a_page_at_the_first_supplier_has_the_datasheet_of_the_second() {
+        let dir = temp_dir("second-supplier");
+        let files = Fixed {
+            card: card(),
+            bodies: bodies(),
+        };
+        let unknown = Second(Ok(None));
+        let page = "https://jlcpcb.example/C55266";
+        let second = Second(Ok(Some(ProductCard {
+            datasheet_page: Some(page.into()),
+            ..card()
+        })));
+        let suppliers: [&dyn DatasheetCatalog; 2] = [&unknown, &second];
+        let report = download_datasheet("C55266", &dir, &suppliers, &files, &writer()).unwrap();
+        assert_eq!(
+            report.warnings,
+            ["JLCPCB has no page for C55266. The datasheet is from JLCPCB"]
+        );
+        let markdown = fs::read_to_string(dir.join("datasheet.md")).unwrap();
+        assert!(
+            markdown.contains(&format!("| Source | {page} |")),
+            "{markdown}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_number_that_does_not_exist_is_told_from_a_part_without_a_datasheet() {
+        let dir = temp_dir("no-datasheet");
+        let files = Fixed {
+            card: card(),
+            bodies: bodies(),
+        };
+        let told = |suppliers: &[&dyn DatasheetCatalog]| {
+            let outcome = download_datasheet("C55266", &dir, suppliers, &files, &writer());
+            outcome.unwrap_err().to_string()
+        };
+        let unknown = Second(Ok(None));
+        let bare = Second(Ok(Some(ProductCard {
+            datasheet_url: String::new(),
+            ..card()
+        })));
+        let closed = Second(Err("closed"));
+        assert_eq!(
+            told(&[&unknown, &unknown]),
+            "there is no part C55266: JLCPCB and JLCPCB do not know it"
+        );
+        assert_eq!(
+            told(&[&unknown, &bare]),
+            "no datasheet of C55266: JLCPCB has no page for C55266; JLCPCB: has the part and no datasheet of it"
+        );
+        assert_eq!(
+            told(&[&unknown, &closed]),
+            "no datasheet of C55266: JLCPCB has no page for C55266; JLCPCB: closed"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pdf_of_pictures_says_that_there_is_nothing_to_read() {
+        let dir = temp_dir("pictures");
+        let source = Fixed {
+            card: card(),
+            bodies: bodies(),
+        };
+        let pictures = Writer {
+            markdown: "![](images/a-long-name-of-a-figure-that-is-not-text.png)\n".into(),
+            pages: 1,
+            images: vec!["a-long-name-of-a-figure-that-is-not-text.png".into()],
+        };
+        let report = download_datasheet("C55266", &dir, &[&source], &source, &pictures).unwrap();
+        let told = "datasheet.pdf has no text, only pictures. Look at the PDF itself";
+        assert_eq!(report.warnings, [told]);
+        let markdown = fs::read_to_string(dir.join("datasheet.md")).unwrap();
+        assert!(markdown.contains(told), "{markdown}");
+        assert!(markdown.contains("](images/a-long-name"), "{markdown}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -622,7 +809,7 @@ mod tests {
             card: card(),
             bodies: fetched,
         };
-        download_datasheet("C55266", &dir, &source, &source, &writer()).unwrap();
+        download_datasheet("C55266", &dir, &[&source], &source, &writer()).unwrap();
         let markdown = fs::read_to_string(dir.join("datasheet.md")).unwrap();
         assert!(
             markdown.contains("| Source | https://cdn.example/real.pdf |"),
@@ -651,7 +838,7 @@ mod tests {
             card: card(),
             bodies: fetched,
         };
-        let err = download_datasheet("C55266", &dir, &source, &source, &writer()).unwrap_err();
+        let err = download_datasheet("C55266", &dir, &[&source], &source, &writer()).unwrap_err();
         assert!(err.to_string().contains("not a PDF"), "{err}");
         assert!(!dir.join("datasheet.md").exists());
         assert_eq!(
@@ -671,20 +858,18 @@ mod tests {
         let missing = Writer {
             markdown: "![](images/nope.png)\n".into(),
             pages: 1,
-            warning: None,
             images: vec![],
         };
-        let err = download_datasheet("C55266", &dir, &source, &source, &missing).unwrap_err();
+        let err = download_datasheet("C55266", &dir, &[&source], &source, &missing).unwrap_err();
         assert!(err.to_string().contains("missing image"), "{err}");
         assert!(!dir.join("datasheet.md").exists());
 
         let embedded = Writer {
             markdown: "![](data:image/png;base64,aaaa)\n".into(),
             pages: 1,
-            warning: None,
             images: vec![],
         };
-        let err = download_datasheet("C55266", &dir, &source, &source, &embedded).unwrap_err();
+        let err = download_datasheet("C55266", &dir, &[&source], &source, &embedded).unwrap_err();
         assert!(err.to_string().contains("embeds an image"), "{err}");
         let _ = fs::remove_dir_all(&dir);
     }

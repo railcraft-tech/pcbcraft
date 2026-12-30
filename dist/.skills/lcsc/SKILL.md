@@ -14,7 +14,7 @@ description: >
 
 Use the `pcbcraft` binary. MCP tools from `pcbcraft mcp` are the same commands. Each one requires `cwd`, an absolute project directory.
 
-LCSC and JLCPCB share one parts library. The identifier is `C` plus digits, for example `C14663`. Letter case does not matter. That number is what JLCPCB assembly matches. `pcbcraft export bom <project.kicad_pro>` writes the bill (`Designator`, `Comment`, `Footprint`, `LCSC Part #`). On the schematic, the number is the first non-empty property among `LCSC`, `LCSC Part #`, and `LCSC Part Number`.
+LCSC and JLCPCB share one parts library. The identifier is `C` plus digits, for example `C14663`. Letter case does not matter. That number is what JLCPCB assembly matches. `pcbcraft export bom <project.kicad_pro>` writes the bill (`Designator`, `Comment`, `Footprint`, `LCSC Part #`). On the schematic, the number is the first non-empty property among `LCSC`, `LCSC Part #`, and `LCSC Part Number`. The field `LCSC-Fallback` beside it names the [spare parts](#spare-parts).
 
 A catalog card has `supplier`, `part`, `mpn`, `manufacturer`, `package`, `category`, `description`, `stock`, `price`, `priceQuantity`, `library`, and `parameters`. Each parameter has `name`, `value`, and `si` (`si` is null when the value is not a quantity). `stock` is the JLCPCB assembly quantity. `price` is the USD unit price of the smallest price break from that catalog, and `priceQuantity` is that break's minimum order quantity (null when the catalog does not give one). `library` is `basic`, `preferred`, or `extended`. In JLCPCB's Economic assembly an extended part has a feeder loading fee, and a basic or preferred part does not. Standard assembly has the fee for basic and extended parts alike.
 
@@ -42,7 +42,7 @@ Run `pcbcraft components sync` before a test that reads catalog values. `pcbcraf
 
 ## Datasheet
 
-`pcbcraft parts download-datasheet --supplier lcsc C55266 --output-dir=datasheets/C55266` reads the LCSC product page and writes into that directory. The directory is used as given. `--supplier` is `lcsc`. The part argument is an LCSC number (`C` plus digits). Search by MPN first, then pass the `part` field from the hit.
+`pcbcraft parts download-datasheet --supplier lcsc C55266 --output-dir=datasheets/C55266` reads the LCSC product page and writes into that directory. The directory is used as given. `--supplier` is `lcsc`. The part argument is an LCSC number (`C` plus digits). Search by MPN first, then pass the `part` field from the hit. When LCSC has no page for it, the datasheet of JLCPCB is taken.
 
 ```text
 datasheets/C55266/
@@ -54,7 +54,7 @@ datasheets/C55266/
 
 `datasheet.md` starts with the LCSC number, manufacturer, source URL, SHA-256, and page count. Figures from the PDF are PNG files in `images/`, and the markdown links them as `images/…`. Product photos, RoHS files, and the EasyEDA symbol and footprint drawings go in `extra/`; one that cannot be fetched is a warning. A second run replaces `datasheet.pdf`, `datasheet.md`, `images/`, and `extra/`, and leaves every other file in the directory alone.
 
-The first run creates `~/.pcbcraft/venv/download-datasheet` and installs `pymupdf==2.1`. Later runs reuse it. A scanned datasheet with no text layer still saves its figures and prints a warning.
+The first run creates `~/.pcbcraft/venv/download-datasheet` and installs `pymupdf==2.1`. Later runs reuse it. A warning says when the PDF has only pictures: read `datasheet.pdf` then, because `datasheet.md` has no more than its heading.
 
 Call the command once per LCSC number. Set `--output-dir` to that number's directory, for example `datasheets/C55266`. The MCP tool is `parts_download_datasheet`.
 
@@ -78,9 +78,24 @@ items:
       power: { min: "0.0625W", max: "0.25W" }
 ```
 
-Read `package` and the parameters before treating a hit as a drop-in. The same package name can hide a different pad layout. `pcbcraft parts download-model C2040` saves the EasyEDA footprint under `.pcbcraft/EasyEDA.pretty` and the STEP model, when EasyEDA has one, under `.pcbcraft/EasyEDA.3dshapes`. A missing model still saves the footprint. The report uses one word per number: `model` when both files were written, `footprint` when only the footprint was written, and `failed` when nothing was saved. `--library` changes the parent directory. `--project board.kicad_pro` registers the library in that project's `fp-lib-table`. The MCP tool is `parts_download_model`, with `lcsc` as the list of numbers.
+Read `package` and the parameters before treating a hit as a drop-in. The same package name can hide a different pad layout. `pcbcraft parts download-model C2040` saves the EasyEDA footprint under `.pcbcraft/EasyEDA.pretty` and the STEP model, when EasyEDA has one, under `.pcbcraft/EasyEDA.3dshapes`. A missing model still saves the footprint. The report uses one word per number: `model` when both files were written, `footprint` when only the footprint was written, and `failed` when nothing was saved. `--models-only` writes the STEP files alone. `--library` changes the parent directory. `--project board.kicad_pro` registers the library in that project's `fp-lib-table`. The MCP tool is `parts_download_model`, with `lcsc` as the list of numbers.
 
-Compare a downloaded footprint with the package drawing in the datasheet, pin 1 first. Footprints saved by pcbcraft before 2026-12-22 are mirrored; download them again and check the boards that use them. EasyEDA refuses an address that asks for many parts in a short time (HTTP 403), so download only the numbers the board needs, a few at a time.
+Compare a downloaded footprint with the package drawing in the datasheet, pin 1 first. Footprints saved by pcbcraft before 2026-12-22 are mirrored; the test `CplRotation` finds them. Download them again and check the boards that use them. EasyEDA refuses an address that asks for many parts in a short time (HTTP 403). What came is kept, so the same command goes on from there after a few minutes.
+
+## Spare parts
+
+**Whenever you choose a part, also choose what may replace it**, and write both into the symbol. This is the standard of pcbcraft:
+
+| Field | Value |
+|---|---|
+| `LCSC` | The part that is ordered |
+| `LCSC-Fallback` | LCSC numbers separated by commas, the best one first: `C2837531, C318884` |
+
+In a schematic script: `d.set("SW1", #{ fields: #{ "LCSC": "C2040", "LCSC-Fallback": "C2837531, C318884" } })`.
+
+A spare part has the same pads and the same pinout, and is at least as good in everything that the circuit needs: compare the datasheets, not only the names of the packages. Leave the field empty when there is none, and say so to the user. A spare part that does not fit is worse than none. Resistors and ceramic capacitors of common values need one only when the stock is small.
+
+`pcbcraft tests run --group supplier` warns when the first part is gone and a spare part has enough, and gives the option for the export: `--use-fallback SW1,SW2`, or `SW1=C318884` for a certain one. `export bom` and `export cpl` need the same list, because the turn of a part belongs to its number. Never swap a part on your own: ask the user first.
 
 ## Scripted search
 
@@ -88,4 +103,4 @@ To rank substitutes by your own rules over many BOM rows, run one `script_run` t
 
 ## Ordering
 
-Write the chosen `Cxxxxx` number into the schematic LCSC property, then run `pcbcraft export bom`. Prefer a `library` of `basic` or `preferred` when JLCPCB will assemble the board. Leave that property empty when the part is ordered from another distributor.
+Write the chosen `Cxxxxx` number into the schematic LCSC property, and its spare parts into `LCSC-Fallback`, then run `pcbcraft export bom`. Prefer a `library` of `basic` or `preferred` when JLCPCB will assemble the board. Leave that property empty when the part is ordered from another distributor.

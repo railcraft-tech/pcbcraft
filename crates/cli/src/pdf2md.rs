@@ -43,18 +43,7 @@ impl pcbcraft_application::parts::PdfToMarkdown for Pymupdf {
         }
         let stdout = String::from_utf8_lossy(&output.stdout);
         let (pages, markdown) = split_pages(&stdout)?;
-        let warning = String::from_utf8_lossy(&output.stderr);
-        let warning = warning
-            .lines()
-            .find(|line| line.contains("no text layer"))
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_string);
-        Ok(ConvertedPdf {
-            markdown,
-            pages,
-            warning,
-        })
+        Ok(ConvertedPdf { markdown, pages })
     }
 }
 

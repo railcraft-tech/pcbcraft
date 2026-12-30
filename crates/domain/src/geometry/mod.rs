@@ -429,6 +429,31 @@ impl Window {
         }
     }
 
+    /// The smallest one that holds all points.
+    pub fn around(points: impl Iterator<Item = Point>) -> Self {
+        let nothing = Self {
+            x_min: f64::INFINITY,
+            x_max: f64::NEG_INFINITY,
+            y_min: f64::INFINITY,
+            y_max: f64::NEG_INFINITY,
+        };
+        points.fold(nothing, |window, at| Self {
+            x_min: window.x_min.min(at.x),
+            x_max: window.x_max.max(at.x),
+            y_min: window.y_min.min(at.y),
+            y_max: window.y_max.max(at.y),
+        })
+    }
+
+    pub fn corners(&self) -> [Point; 4] {
+        [
+            Point::new(self.x_min, self.y_min),
+            Point::new(self.x_max, self.y_min),
+            Point::new(self.x_max, self.y_max),
+            Point::new(self.x_min, self.y_max),
+        ]
+    }
+
     pub fn contains_x(&self, x: f64) -> bool {
         x >= self.x_min - EPS && x <= self.x_max + EPS
     }

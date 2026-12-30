@@ -80,6 +80,7 @@ Places are steps of 1.27 mm, right and down, and whole numbers. In a group they 
 - A two-pin part such as `Device:R` or `Device:C` stands upright, with pin 1 at the top. `rotation: 90` lays it down with pin 1 on the left, `270` with pin 1 on the right. `Device:LED` and diodes lie, with the cathode on the left; `rotation: 90` puts the anode at the top.
 - Leave 5 to 8 steps between the pins that a line connects, 8 to 10 between upright parts side by side, and 6 between lying ones that stand one below the other. Then all names and values are on the same side, and a supply runs along a row of capacitors as one line.
 - Give every part its footprint: the one that the datasheet of the ordered part names. The report says when it has no pad for one of the pins.
+- Give every part that is ordered its LCSC number, and one that can sell out its spare parts, the best one first: `fields: #{ "LCSC": "C2040", "LCSC-Fallback": "C2837531, C318884" }`. pcbcraft reads this field when a part is gone. How to choose them: the [lcsc](../lcsc/SKILL.md) skill.
 - A part too near to another one is not placed: `ok` is false in the answer, and `refused` in the report lists it.
 
 ### Connecting

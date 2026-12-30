@@ -2,7 +2,7 @@
 
 [Tests](../tests.md)
 
-The schematic value of each `R`, `C`, and `L` must fall inside the LCSC card: nominal ± the catalog tolerance. Run `pcbcraft components sync` first. A part with no LCSC number, no card in `.pcbcraft/components.sqlite3`, no catalog value, or no tolerance fails on its own line. `DNP` parts are skipped. A reference such as `RN2` is not a two-terminal part and is ignored. A bare resistor value such as `22` is ohms.
+The schematic value of each `R`, `C`, and `L` must fall inside the LCSC card: nominal ± the catalog tolerance. Run `pcbcraft components sync` first. A part with no LCSC number, no card in `.pcbcraft/components.sqlite3`, no catalog value, or no tolerance fails on its own line. A [spare part](../parts.md#spare-parts) in the field `LCSC-Fallback` has to fit the value in the same way, because one with another value would be ordered without anybody noticing. `DNP` parts are skipped. A reference such as `RN2` is not a two-terminal part and is ignored. A bare resistor value such as `22` is ohms.
 
 `pcbcraft tests init type CatalogValue values` writes the file. The spec is only the project.
 

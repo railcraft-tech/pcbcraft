@@ -1,29 +1,37 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_application::export::{correct_position, jlcpcb_bom, mechanical_page};
+use pcbcraft_application::export::{
+    correct_position, is_header_only, jlcpcb_bom, mechanical_page, unused_corrections_note,
+    ListComparison,
+};
 use pcbcraft_application::geometry::{symbol_view, Guides};
 use pcbcraft_application::ports::{BoardSource, Fabrication, RotationDb};
+use pcbcraft_application::validate::{smallest, Smallest};
 use pcbcraft_domain::drawing::Side;
 use pcbcraft_domain::geometry::{
     board_window, parse_millimetres, render_frame, square_around, symbol_face, Face,
     KICAD_WHOLE_BOARD_MARGIN,
 };
+use pcbcraft_domain::net_class::format_mm;
+use pcbcraft_domain::parts::{FallbackChoice, LCSC_FIELDS};
 use pcbcraft_kicad::board_setup::{loose_rules, LooseRules};
 use pcbcraft_kicad::dxf::parse_outline;
 use pcbcraft_kicad::excellon;
 use pcbcraft_kicad::gerbers::zip_bytes;
+use pcbcraft_kicad::placement_files::corrections_beside;
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::rotation_db::{read_overlay, CachedRotationDb};
 use pcbcraft_kicad::saved::SavedFile;
 use pcbcraft_kicad::KiCad;
 use pcbcraft_render::{png_size, PdfRenderer};
 
-use super::args::{CplArgs, DrawingArgs, FileArgs, TwoDArgs};
+use super::args::{BomArgs, CplArgs, DrawingArgs, FileArgs, TwoDArgs};
+use super::load_config;
 use super::output::{place, MediaType, Outcome, ScratchDir, Target};
 
-pub fn bom(cwd: &Path, args: &FileArgs) -> Outcome {
+pub fn bom(cwd: &Path, args: &BomArgs) -> Outcome {
     Outcome::from_result(bom_result(cwd, args))
 }
 
@@ -47,37 +55,60 @@ pub fn two_d(cwd: &Path, args: &TwoDArgs) -> Outcome {
     Outcome::from_result(two_d_result(cwd, args))
 }
 
-fn bom_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
+fn bom_result(cwd: &Path, args: &BomArgs) -> Result<Outcome> {
     let project = resolve_in(
         cwd,
         args.input.as_deref(),
         args.schematic.as_deref(),
         args.board.as_deref(),
     )?;
+    let choices = FallbackChoice::parse_all(&args.use_fallback)?;
     let schematic = project.schematic.as_ref().context("no schematic")?;
     require_file(schematic, "schematic")?;
-    let saved = SavedFile::of(schematic);
+    let mut files = vec![SavedFile::of(schematic)];
     let dir = ScratchDir::new("bom");
     let temp = dir.join("bom.csv");
-    KiCad::from_env().export_bom(schematic, &temp)?;
-    let bom = jlcpcb_bom(&fs::read_to_string(&temp)?)?;
-    let note = if bom.without_number.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "{} parts have no LCSC number (field {}): {}\n",
-            bom.without_number.len(),
-            pcbcraft_domain::parts::LCSC_FIELDS.join(", "),
-            bom.without_number.join(" ")
-        )
-    };
+    let kicad = KiCad::from_env();
+    kicad.export_bom(schematic, &temp)?;
+    let bom = jlcpcb_bom(&fs::read_to_string(&temp)?, &choices)?;
+    let mut compared = None;
+    if let Some(board) = project.board.as_ref().filter(|board| board.is_file()) {
+        files.push(SavedFile::of(board));
+        let temp = dir.join("pos.csv");
+        kicad.export_pos(board, &temp)?;
+        let positions = fs::read_to_string(&temp)?;
+        if !is_header_only(&positions) {
+            compared = ListComparison::of(&bom.csv, &positions)?;
+        }
+    }
     let file = csv_file(
         cwd,
         args.output.as_deref(),
         format!("{}-bom.csv", project.stem()),
         bom.csv,
     );
-    Ok(file.after(&note).about([saved]))
+    let file = match compared {
+        Some(compared) => with_comparison(file, &compared),
+        // Nothing is placed yet, so there is no CPL that could differ.
+        None if bom.without_number.is_empty() => file,
+        None => file.after(&format!(
+            "{} parts have no LCSC number (field {}): {}\n",
+            bom.without_number.len(),
+            LCSC_FIELDS.join(", "),
+            bom.without_number.join(" ")
+        )),
+    };
+    Ok(file.about(files))
+}
+
+/// The files are made in any case, so that one can look at them, but an order
+/// whose lists do not match fails.
+fn with_comparison(outcome: Outcome, compared: &ListComparison) -> Outcome {
+    let code = i32::from(!compared.is_match());
+    Outcome {
+        code,
+        ..outcome.after(&compared.to_string())
+    }
 }
 
 fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
@@ -104,88 +135,132 @@ fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
 }
 
 fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
-    let input = args.input.as_ref().map(|path| place(cwd, path));
-    let input_is_csv = input
-        .as_ref()
-        .is_some_and(|path| path.extension().and_then(|ext| ext.to_str()) == Some("csv"));
-    let (pos_text, bom_text, stem, files) = if input_is_csv {
-        let path = input.as_ref().unwrap();
-        let bom = args
-            .bom
-            .as_ref()
-            .map(|path| fs::read_to_string(place(cwd, path)))
-            .transpose()?;
-        (
-            fs::read_to_string(path)?,
-            bom,
-            path.file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "positions".into()),
-            Vec::new(),
-        )
-    } else {
-        let project = resolve_in(
-            cwd,
-            args.input.as_deref(),
-            args.schematic.as_deref(),
-            args.board.as_deref(),
-        )?;
-        let schematic = project.schematic.as_ref().context("no schematic")?;
-        let board = project.board.as_ref().context("no board")?;
-        require_file(schematic, "schematic")?;
-        require_file(board, "board")?;
-        let files = vec![SavedFile::of(schematic), SavedFile::of(board)];
-        let dir = ScratchDir::new("cpl");
-        let kicad = KiCad::from_env();
-        let bom_path = dir.join("bom.csv");
-        let pos_path = dir.join("pos.csv");
-        kicad.export_bom(schematic, &bom_path)?;
-        kicad.export_pos(board, &pos_path)?;
-        let bom_raw = fs::read_to_string(&bom_path)?;
-        (
-            fs::read_to_string(&pos_path)?,
-            Some(jlcpcb_bom(&bom_raw)?.csv),
-            project.stem(),
-            files,
-        )
-    };
+    let lists = assembly_lists(cwd, args)?;
     let db = CachedRotationDb {
         cache_dir: args.cache_dir.as_ref().map(|path| place(cwd, path)),
         explicit: args.db.as_ref().map(|path| place(cwd, path)),
     };
     let database = db.load(args.update)?;
-    let local = args
-        .local
-        .as_ref()
-        .map(|path| fs::read_to_string(place(cwd, path)))
-        .transpose()?;
+    let own = own_corrections(cwd, args.local.as_deref())?;
     let mut extras = Vec::new();
     for path in &args.corrections {
         extras.push(read_overlay(&place(cwd, path))?);
     }
     let produced = correct_position(
-        &pos_text,
-        bom_text.as_deref(),
+        &lists.positions,
+        lists.bom.as_deref(),
         &database,
-        local.as_deref(),
+        own.as_ref().map(|(_, text)| text.as_str()),
         &extras,
     )?;
-    let report = if args.quiet {
-        ""
-    } else {
-        produced.report.as_str()
+    let compared = match &lists.bom {
+        Some(bom) => ListComparison::of(bom, &produced.csv)?,
+        None => None,
+    };
+    let compared = compared.unwrap_or_default();
+    let changes = match args.verbose {
+        true => produced.report.to_string(),
+        false => produced.report.summary(),
+    };
+    let report = match (args.quiet, &own) {
+        (true, Some(_)) => String::new(),
+        (true, None) => unused_warning(&lists.origin),
+        (false, Some((file, _))) => {
+            format!("Corrections of the project: {}\n{changes}", file.display())
+        }
+        (false, None) => format!("{}{changes}", unused_warning(&lists.origin)),
     };
     if args.dry_run {
         let note = Outcome::note(format!("{report}Not writing (dry-run).\n"));
-        return Ok(note.about(files));
+        return Ok(with_comparison(note, &compared).about(lists.saved));
     }
-    let file = csv_file(
+    let name = format!("{}-cpl.csv", lists.stem);
+    let file = csv_file(cwd, args.output.as_deref(), name, produced.csv);
+    Ok(with_comparison(file.after(&report), &compared).about(lists.saved))
+}
+
+fn unused_warning(origin: &Path) -> String {
+    let file = corrections_beside(origin);
+    let note = file.map(|file| format!("warning: {}\n", unused_corrections_note(&file)));
+    note.unwrap_or_default()
+}
+
+/// What a CPL is made from.
+struct AssemblyLists {
+    positions: String,
+    bom: Option<String>,
+    /// The board, or the position file.
+    origin: PathBuf,
+    stem: String,
+    saved: Vec<SavedFile>,
+}
+
+fn assembly_lists(cwd: &Path, args: &CplArgs) -> Result<AssemblyLists> {
+    let choices = FallbackChoice::parse_all(&args.use_fallback)?;
+    let input = args.input.as_ref().map(|path| place(cwd, path));
+    let table = input.filter(|path| path.extension().is_some_and(|own| own == "csv"));
+    match table {
+        Some(_) if !choices.is_empty() => bail!("--use-fallback needs the project, whose symbols name the spare parts. With a position file, the file of --bom says what is ordered"),
+        Some(path) => lists_of_table(path, args.bom.as_ref().map(|bom| place(cwd, bom))),
+        None => lists_of_project(cwd, args, &choices),
+    }
+}
+
+fn lists_of_table(path: PathBuf, bom: Option<PathBuf>) -> Result<AssemblyLists> {
+    let stem = path.file_stem().map(|stem| stem.to_string_lossy());
+    Ok(AssemblyLists {
+        positions: fs::read_to_string(&path)?,
+        bom: bom.map(fs::read_to_string).transpose()?,
+        stem: stem.unwrap_or("positions".into()).into_owned(),
+        origin: path,
+        saved: Vec::new(),
+    })
+}
+
+fn lists_of_project(
+    cwd: &Path,
+    args: &CplArgs,
+    choices: &[FallbackChoice],
+) -> Result<AssemblyLists> {
+    let project = resolve_in(
         cwd,
-        args.output.as_deref(),
-        format!("{stem}-cpl.csv"),
-        produced.csv,
-    );
-    Ok(file.after(report).about(files))
+        args.input.as_deref(),
+        args.schematic.as_deref(),
+        args.board.as_deref(),
+    )?;
+    let schematic = project.schematic.as_ref().context("no schematic")?;
+    let board = project.board.as_ref().context("no board")?;
+    require_file(schematic, "schematic")?;
+    require_file(board, "board")?;
+    let saved = vec![SavedFile::of(schematic), SavedFile::of(board)];
+    let dir = ScratchDir::new("cpl");
+    let kicad = KiCad::from_env();
+    let bom_path = dir.join("bom.csv");
+    let pos_path = dir.join("pos.csv");
+    kicad.export_bom(schematic, &bom_path)?;
+    kicad.export_pos(board, &pos_path)?;
+    let bom = fs::read_to_string(&bom_path)?;
+    Ok(AssemblyLists {
+        positions: fs::read_to_string(&pos_path)?,
+        bom: Some(jlcpcb_bom(&bom, choices)?.csv),
+        origin: board.clone(),
+        stem: project.stem(),
+        saved,
+    })
+}
+
+/// The corrections in the file `local`, or in the one that `pcbcraft.yaml` names.
+fn own_corrections(cwd: &Path, local: Option<&Path>) -> Result<Option<(PathBuf, String)>> {
+    let file = match local {
+        Some(path) => Some(path.to_path_buf()),
+        None => load_config(cwd)?.export.corrections,
+    };
+    let Some(file) = file else {
+        return Ok(None);
+    };
+    let text = fs::read_to_string(place(cwd, &file));
+    let text = text.with_context(|| format!("cannot read {}", file.display()))?;
+    Ok(Some((file, text)))
 }
 
 fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
@@ -206,39 +281,67 @@ fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let name = format!("{}-gerbers.zip", project.stem());
     let target = Target::of(cwd, args.output.as_deref(), &name);
     let file = Outcome::file(name, MediaType::Zip, bytes, target);
-    Ok(file.after(&rules_note(board)).about([saved]))
+    Ok(file.after(&rules_note(&kicad, board)).about([saved]))
 }
 
 /// The last moment to hear that DRC was silent about what cannot be made.
 /// A board without a project has no rules to compare.
-fn rules_note(board: &Path) -> String {
+fn rules_note(kicad: &KiCad, board: &Path) -> String {
     if !board.with_extension("kicad_pro").is_file() {
         return String::new();
     }
     match loose_rules(board) {
         Ok(LooseRules { rules, .. }) if rules.is_empty() => String::new(),
-        Ok(loose) => loose_note(&loose),
+        Ok(loose) => match kicad.load(board) {
+            Ok(geometry) => loose_note(&loose, |rule| smallest(&geometry, rule)),
+            Err(err) => {
+                let note = loose_note(&loose, |_| Smallest::NotMeasured);
+                format!("{note}the board was not measured: {err:#}\n")
+            }
+        },
         Err(err) => {
             format!("the rules of the project were not compared with a fabricator: {err:#}\n")
         }
     }
 }
 
-fn loose_note(loose: &LooseRules) -> String {
-    let rules: Vec<String> = loose
-        .rules
-        .iter()
-        .map(|rule| format!("{} {} mm, needs {} mm", rule.label, rule.from, rule.to))
-        .collect();
+/// `on_board` measures what a rule limits.
+fn loose_note(loose: &LooseRules, on_board: impl Fn(&str) -> Smallest) -> String {
+    let mut is_all_fine = true;
+    let rules = loose.rules.iter().map(|rule| {
+        let needs = rule.to.parse().unwrap_or(f64::INFINITY);
+        let found = match on_board(&rule.label) {
+            Smallest::At(size, at) if size + 1e-6 < needs => {
+                is_all_fine = false;
+                let size = format_mm(size);
+                format!("the board has {size} mm at {:.2},{:.2}", at.x, at.y)
+            }
+            Smallest::At(size, _) => {
+                format!("the smallest on the board is {} mm", format_mm(size))
+            }
+            Smallest::None => "the board has none that small".to_string(),
+            Smallest::NotMeasured => {
+                is_all_fine = false;
+                "not measured on the board".to_string()
+            }
+        };
+        let (label, from, to) = (&rule.label, &rule.from, &rule.to);
+        format!("{label} {from} mm, needs {to} mm ({found})")
+    });
+    let rules = rules.collect::<Vec<_>>().join("; ");
     let whom = match loose.fabricators.as_slice() {
         [one] => format!("than {one} makes"),
         all => format!("than any fabricator pcbcraft knows ({})", all.join(", ")),
     };
-    format!(
-        "Board Setup allows less {whom}, so DRC can pass a board that they refuse: {}. `pcbcraft board setup {}` raises the rules, then run DRC again\n",
-        rules.join("; "),
-        loose.fabricators.join("` or `pcbcraft board setup ")
-    )
+    let setup = loose.fabricators.join("` or `pcbcraft board setup ");
+    match is_all_fine {
+        true => format!(
+            "Board Setup allows less {whom}, but nothing on the board is so small: {rules}. `pcbcraft board setup {setup}` raises the rules, so that it stays so\n"
+        ),
+        false => format!(
+            "Board Setup allows less {whom}, so DRC can pass a board that they refuse: {rules}. `pcbcraft board setup {setup}` raises the rules, then run DRC again\n"
+        ),
+    }
 }
 
 fn drawing_result(cwd: &Path, args: &DrawingArgs) -> Result<Outcome> {
@@ -381,10 +484,11 @@ mod tests {
     use pcbcraft_domain::geometry::{board_window, Face, Point};
     use serde_json::json;
 
-    use super::{picture_name, requested_face, two_d};
-    use crate::commands::args::TwoDArgs;
-    use crate::commands::output::{Product, ScratchDir};
+    use super::{cpl, loose_note, picture_name, requested_face, two_d, LooseRules, Smallest};
+    use crate::commands::args::{CplArgs, TwoDArgs};
+    use crate::commands::output::{Frontend, Product, ScratchDir};
     use pcbcraft_application::ports::BoardSource;
+    use pcbcraft_kicad::board_setup::Change;
     use pcbcraft_kicad::KiCad;
 
     const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/two-resistors");
@@ -420,6 +524,99 @@ mod tests {
         let own = picture(json!({"input": "board.kicad_pcb", "symbol": "R1"}));
         assert!(own == picture(view("front")), "R1 is on the front");
         assert!(own != picture(view("back")), "the other side was asked for");
+    }
+
+    /// A CPL of one part on the back, whose BOM has `number` for it.
+    fn exported_cpl(dir: &ScratchDir, number: &str) -> crate::commands::output::CommandOutput {
+        std::fs::create_dir_all(dir.join("")).unwrap();
+        for (name, text) in [
+            (
+                "pos.csv",
+                "Ref,Val,Package,PosX,PosY,Rot,Side\nQ1,X,SOT-23,1,2,0,bottom\n",
+            ),
+            (
+                "bom.csv",
+                &format!("Designator,Comment,LCSC Part #\nQ1,X,{number}\n"),
+            ),
+            ("db.csv", "pattern,rotation\n^SOT-23,-90\n"),
+        ] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let args: CplArgs = serde_json::from_value(
+            json!({"input": "pos.csv", "bom": "bom.csv", "db": "db.csv", "quiet": true}),
+        )
+        .unwrap();
+        cpl(&dir.join(""), &args).deliver(Frontend::Cli)
+    }
+
+    #[test]
+    fn a_cpl_that_does_not_match_the_bom_is_written_and_fails() {
+        let dir = ScratchDir::new("cpl-lists");
+        let good = exported_cpl(&dir, "C1");
+        assert_eq!(good.code, 0, "{}", good.stderr);
+        std::fs::remove_file(dir.join("pos-cpl.csv")).unwrap();
+        let bad = exported_cpl(&dir, "");
+        assert_eq!(bad.code, 1);
+        assert!(bad.stderr.contains("without an LCSC number"), "{bad:?}");
+        assert!(dir.join("pos-cpl.csv").is_file());
+    }
+
+    #[test]
+    fn a_loose_rule_comes_with_what_the_board_really_has() {
+        let rule = |label: &str| Change {
+            label: label.into(),
+            from: "0.2".into(),
+            to: "0.25".into(),
+        };
+        let loose = LooseRules {
+            fabricators: vec!["jlcpcb".into()],
+            rules: vec![rule("min_via_diameter"), rule("min_hole_to_hole")],
+        };
+        let place = Point::new(1.0, 2.0);
+        let told = |via: f64| {
+            loose_note(&loose, |rule| match rule {
+                "min_via_diameter" => Smallest::At(via, place),
+                _ => Smallest::None,
+            })
+        };
+        let fine = told(0.4);
+        assert!(
+            fine.contains("(the smallest on the board is 0.4 mm)"),
+            "{fine}"
+        );
+        assert!(fine.contains("nothing on the board is so small"), "{fine}");
+        let used = told(0.2);
+        assert!(
+            used.contains("(the board has 0.2 mm at 1.00,2.00)"),
+            "{used}"
+        );
+        assert!(used.contains("then run DRC again"), "{used}");
+    }
+
+    #[test]
+    fn corrections_that_nobody_named_are_not_passed_over_in_silence() {
+        let dir = ScratchDir::new("cpl-corrections");
+        std::fs::create_dir_all(dir.join("")).unwrap();
+        let turn = "transformations:\n  - ref: Q1\n    rotation: 45\n";
+        std::fs::write(dir.join("corrections.yaml"), turn).unwrap();
+        let angle = || {
+            let table = std::fs::read_to_string(dir.join("pos-cpl.csv")).unwrap();
+            table.trim().rsplit(',').next().unwrap().to_string()
+        };
+
+        let warned = exported_cpl(&dir, "C1");
+        assert_eq!(warned.code, 0);
+        assert!(
+            warned.stderr.contains("corrections.yaml is not used"),
+            "{warned:?}"
+        );
+        assert_eq!(angle(), "90.000000");
+
+        let named = "export:\n  corrections: corrections.yaml\n";
+        std::fs::write(dir.join("pcbcraft.yaml"), named).unwrap();
+        let turned = exported_cpl(&dir, "C1");
+        assert!(!turned.stderr.contains("not used"), "{turned:?}");
+        assert_eq!(angle(), "225.000000");
     }
 
     /// Bounding box of the pixels KiCad painted: the background is transparent.

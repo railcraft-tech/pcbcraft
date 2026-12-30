@@ -56,11 +56,13 @@ A second run that finds the floors already in place changes nothing.
 
 ## Rules that are too loose
 
-`pcbcraft export gerbers` compares the rules of the project with the fabricator, and names those that are lower:
+`pcbcraft export gerbers` compares the rules of the project with the fabricator, and names those that are lower, each with the smallest thing on the board that it limits:
 
 ```text
-Board Setup allows less than any fabricator pcbcraft knows (jlcpcb, pcbway), so DRC can pass a board that they refuse: min_hole_to_hole 0.0 mm, needs 0.2 mm; min_hole_clearance 0.1 mm, needs 0.15 mm. `pcbcraft board setup jlcpcb` or `pcbcraft board setup pcbway` raises the rules, then run DRC again
+Board Setup allows less than any fabricator pcbcraft knows (jlcpcb, pcbway), so DRC can pass a board that they refuse: min_hole_to_hole 0.0 mm, needs 0.2 mm (the board has 0.12 mm at 31.50,18.20); min_hole_clearance 0.1 mm, needs 0.15 mm (the smallest on the board is 0.2 mm). `pcbcraft board setup jlcpcb` or `pcbcraft board setup pcbway` raises the rules, then run DRC again
 ```
+
+When nothing on the board is below what the fabricator makes, the line says *but nothing on the board is so small*. The board can go out then, and `board setup` keeps the next change from going lower. The width of the necks in a pour (`min_connection`) is not measured.
 
 The fabricator is the one whose rules `board setup` wrote. In a project where it never ran, pcbcraft does not guess one: a rule is named only when it is lower than that of every built-in profile. After `board setup custom` nothing is compared, because the numbers of that profile are in your file and not in the project.
 

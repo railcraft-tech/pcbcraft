@@ -1,6 +1,6 @@
-# Current and heat
+# Current, heat, and inductance
 
-**Read this when** a net carries an ampere or more, a rail is low, or a part gets warm. Tables for widths, vias, and packages are in [thermal-current](../pcbcraft/knowledge/thermal-current.md).
+**Read this when** a net carries an ampere or more, a rail is low, a part gets warm, or a current changes within nanoseconds: at a supply pin, a clamp, a switch. Tables for widths, vias, and packages are in [thermal-current](../pcbcraft/knowledge/thermal-current.md).
 
 **Ask or look up first:** the current of each load (mean for the drop, RMS for the heat), the tolerance of the rail, the power of each warm part, and the air around the board: open, in a closed case, with a fan.
 
@@ -64,6 +64,46 @@ let there = b.current("+3V3", ask);
 **The way back is another net.** Ask `b.current("GND", #{ from: "U1", to: "U2", amps: 0.4 })` too, from the load to the source. Whole planes give 1 to 5 mΩ. When it is more, something cuts them. It takes longer, because a plane is a large piece of copper.
 
 **Kelvin connections:** ask a shunt's net from pad to pad and look at the drop between the place where the sense line begins and the pad. Everything above 1 % of the shunt is an error of the measurement.
+
+## b.inductance
+
+How much a pad has in series on its way to ground, for a current that changes fast. No program, and 0.1 to 0.5 s for each pad.
+
+```rhai
+// needs: planes
+let b = board();
+let pin = b.inductance("U1.6", "GND");                 // a supply pin, through all capacitors between the two nets
+let one = b.inductance("C1.1", "GND");                 // this capacitor alone, from its pad into the plane
+let all = b.inductance("U1", "GND");                   // each pad of the chip
+#{
+    pin: [pin.nh, pin.tracksNh, pin.viasNh, pin.partsNh, pin.through],
+    capacitor: one.nh,
+    pads: all.pads.map(|own| [own.from, own.nh]),
+    leftOut: pin.leftOut,
+}
+```
+
+| Ask | How |
+|---|---|
+| Is this capacitor any good? | The supply pin, `"GND"`. `through` in the answer says which capacitors carry the current, and how much each |
+| Is one via enough? | The ground pin, `"GND"`. Then with a second via in a draft |
+| The clamp of a line | The pad of the connector, `"GND"`, `#{ through: "D1" }`. An ESD pulse takes this way |
+| A snubber | The pin of the switch, `"GND"`, `#{ through: ["R1", "C4"] }` |
+| The hot loop of a converter | The input pin, `"GND"`, `#{ through: "C2", to: "U3.4" }`: from pin to pin. `EMCValidator.converter-loop` says it too |
+
+**Judge it: U = L · ΔI / Δt.** The voltage that the supply pin loses, that the clamp adds, or that the switch rings with.
+
+| Where | Good | Act |
+|---|---|---|
+| Ground pin of a chip into the plane | Below 0.7 nH | Above 1.5 nH: a via beside the pad |
+| Supply pin through its capacitor | 1 to 2 nH | Above 3 nH: nearer, wider, its ground via beside its pad |
+| Clamp at a connector, its ground side | Below 1 nH | Each nanohenry adds 30 V at 30 A within 1 ns |
+| Hot loop of a converter | Below 2 nH | Above 4 nH: a small ceramic at the pins |
+
+- Look at which part is large: `tracksNh` wants a shorter or wider track, `viasNh` a second via or a nearer plane, `partsNh` a smaller package, `poursNh` more copper beside the pad.
+- Vias share badly when one is much nearer. A second via right beside the first takes away less than half: they feel each other. Far apart, or one on each side of the pad, they count fully.
+- The own inductance of a chip's pins is not in it: add 0.5 to 1 nH for a QFN, 3 to 5 nH for a SOIC. When that is most of it, the board is not the place to improve.
+- For ngspice take `nh` as the inductor between the capacitor and the chip, and give the capacitor no `esl` of its own.
 
 ## b.heat
 

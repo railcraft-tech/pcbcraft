@@ -9,6 +9,7 @@ mod along;
 mod carried;
 mod lengths;
 mod network;
+mod strands;
 
 use std::collections::BTreeMap;
 
@@ -24,6 +25,7 @@ use super::{cover, is_copper, Barrel, Stack, LINES};
 pub use along::{AlongError, Part};
 pub use carried::{Carried, Narrow};
 pub use lengths::Branch;
+pub(super) use strands::{Form as StrandForm, Strand};
 
 /// Copper that is this close touches, and a wire is not shorter.
 const TOUCH_MM: f64 = 1e-3;
@@ -83,10 +85,46 @@ struct Wire {
 enum Way {
     /// Along the middle of a track, from the first node to the second.
     Track { piece: usize, from: f64, to: f64 },
-    /// Through the insulation, on the wall of the hole at a place.
-    Wall { at: Point },
+    /// Through the insulation below a layer, on the wall of the hole at a place.
+    Wall {
+        at: Point,
+        layer: usize,
+        diameter: f64,
+    },
     /// Inside of a pad or a pour.
-    Inside { piece: usize, mm: f64 },
+    Inside { piece: usize, mm: f64, inner: Inner },
+}
+
+/// What a pad or a pour has at a place.
+#[derive(Clone, Copy, PartialEq)]
+enum Inner {
+    /// From the middle of a pad to where something of a width touches it.
+    Pad { to: Point, width: f64 },
+    /// From the middle of a square to that of the next one.
+    /// The width is that of the copper, a share of the square.
+    Square {
+        from: Point,
+        to: Point,
+        width: f64,
+        share: f64,
+    },
+    /// From something that touches it to the middle of a square. The square
+    /// stands for a round contact that is so many times wider.
+    Contact { times: f64 },
+    /// One place in two pours.
+    Shared,
+    /// Between two things that touch it, when the squares lose the copper there.
+    Neck { from: Point, to: Point },
+}
+
+/// Only a part of a board, for a question about what is close to a place.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Within<'b> {
+    pub window: Window,
+    /// Between the squares of pours, along x and along y.
+    pub lines: [&'b [f64]; 2],
+    /// Pours that are one piece, like a pad.
+    pub whole: &'b [usize],
 }
 
 /// The middle line of a track.
@@ -184,6 +222,17 @@ fn narrow_side(window: Window) -> f64 {
 
 impl<'a> Wires<'a> {
     pub fn new(board: &'a BoardGeometry, stack: &'a Stack, net: &str) -> Self {
+        Self::within(board, stack, net, None)
+    }
+
+    pub(super) fn within(
+        board: &'a BoardGeometry,
+        stack: &'a Stack,
+        net: &str,
+        within: Option<Within>,
+    ) -> Self {
+        let is_near =
+            |window: Window| within.is_none_or(|own| window_gap(own.window, window) <= 0.0);
         let mut own = Self {
             board,
             stack,
@@ -193,10 +242,12 @@ impl<'a> Wires<'a> {
         };
         for (index, shape) in board.shapes.iter().enumerate() {
             let layer = stack.layer(&shape.layer);
+            let is_own = is_copper(shape) && shape.net.as_deref() == Some(net);
             if let Some(layer) =
-                layer.filter(|_| is_copper(shape) && shape.net.as_deref() == Some(net))
+                layer.filter(|_| is_own && is_near(board.shape_window(index).occupied))
             {
-                own.add(index, shape, layer);
+                let is_whole = within.is_some_and(|own| own.whole.contains(&index));
+                own.add(index, shape, layer, is_whole);
             }
         }
         own.pieces
@@ -211,7 +262,8 @@ impl<'a> Wires<'a> {
             }
         }
         for barrel in Barrel::all(board) {
-            if barrel.net.as_deref() == Some(net) {
+            let window = Window::square(barrel.at.x, barrel.at.y, 0.0);
+            if barrel.net.as_deref() == Some(net) && is_near(window) {
                 own.wall(&barrel);
             }
         }
@@ -222,7 +274,7 @@ impl<'a> Wires<'a> {
                 Form::Pour => {}
             }
         }
-        own.pours();
+        own.pours(within);
         own
     }
 
@@ -236,7 +288,7 @@ impl<'a> Wires<'a> {
         COPPER_SIEMENS * self.stack.copper[layer].thickness() * 1e-3
     }
 
-    fn add(&mut self, index: usize, shape: &'a Shape, layer: usize) {
+    fn add(&mut self, index: usize, shape: &'a Shape, layer: usize, is_whole: bool) {
         let window = outline_window(&shape.occupied);
         let line = centre_line(&shape.occupied).filter(|_| shape.source == Source::Track);
         let form = match (line, shape.source) {
@@ -245,6 +297,7 @@ impl<'a> Wires<'a> {
                 radius: shape.width.unwrap_or_else(|| narrow_side(window)) / 2.0,
             },
             (None, Source::Pad | Source::Via) => Form::Pad,
+            (None, _) if is_whole => Form::Pad,
             (None, _) => Form::Pour,
         };
         let mut marks = Vec::new();
@@ -317,7 +370,11 @@ impl<'a> Wires<'a> {
                 self.wires.push(Wire {
                     ends: [before, node],
                     siemens: COPPER_SIEMENS * wall(barrel) / height.max(TOUCH_MM) * 1e-3,
-                    way: Way::Wall { at: barrel.at },
+                    way: Way::Wall {
+                        at: barrel.at,
+                        layer: layer - 1,
+                        diameter: barrel.diameter,
+                    },
                 });
             }
             before = Some(node);
@@ -352,13 +409,20 @@ impl<'a> Wires<'a> {
             self.wires.push(Wire {
                 ends: [middle.node, mark.node],
                 siemens: siemens / mm.max(TOUCH_MM),
-                way: Way::Inside { piece, mm },
+                way: Way::Inside {
+                    piece,
+                    mm,
+                    inner: Inner::Pad {
+                        to: mark.at,
+                        width: mark.reach * 2.0,
+                    },
+                },
             });
         }
     }
 
     /// The pours as squares on one grid, so that two that touch share some.
-    fn pours(&mut self) {
+    fn pours(&mut self, within: Option<Within>) {
         let is_pour = |index: &usize| matches!(self.pieces[*index].form, Form::Pour);
         let all: Vec<usize> = (0..self.pieces.len()).filter(is_pour).collect();
         let windows = all.iter().map(|index| self.pieces[*index].window);
@@ -370,14 +434,23 @@ impl<'a> Wires<'a> {
         }) else {
             return;
         };
-        let areas = all.iter().map(|index| &self.pieces[*index].shape.occupied);
-        let area: f64 = areas.map(|own| outline_area(own).abs()).sum();
-        let side = (area / SQUARES).sqrt().max(LEAST_SQUARE_MM);
-        let x = even(window.x_min, window.x_max, side);
-        let y = even(window.y_min, window.y_max, side);
+        let lines = match within {
+            Some(own) => own.lines.map(<[f64]>::to_vec),
+            None => {
+                let areas = all.iter().map(|index| &self.pieces[*index].shape.occupied);
+                let area: f64 = areas.map(|own| outline_area(own).abs()).sum();
+                let side = (area / SQUARES).sqrt().max(LEAST_SQUARE_MM);
+                let along = |from: f64, to: f64| even(from, to, side);
+                [
+                    along(window.x_min, window.x_max),
+                    along(window.y_min, window.y_max),
+                ]
+            }
+        };
+        let [x, y] = &lines;
         let mut sheets: Vec<(usize, Squares)> = Vec::new();
         for piece in all {
-            let squares = self.squares(piece, [&x, &y]);
+            let squares = self.squares(piece, [x, y]);
             for (other, beside) in &sheets {
                 let (a, b) = (&self.pieces[piece], &self.pieces[*other]);
                 if a.layer == b.layer && are_touching(a, b) {
@@ -390,7 +463,11 @@ impl<'a> Wires<'a> {
                     self.wires.extend(both.into_iter().map(|ends| Wire {
                         ends,
                         siemens,
-                        way: Way::Inside { piece, mm: 0.0 },
+                        way: Way::Inside {
+                            piece,
+                            mm: 0.0,
+                            inner: Inner::Shared,
+                        },
                     }));
                 }
             }
@@ -421,27 +498,38 @@ impl<'a> Wires<'a> {
             *node = self.node();
         }
         let sheet = self.sheet(layer);
-        let (wide, high) = (x[1] - x[0], y[1] - y[0]);
-        for ((column, row), (node, share)) in &squares {
-            for (beside, form, mm) in [
-                ((column + 1, *row), high / wide, wide),
-                ((*column, row + 1), wide / high, high),
-            ] {
-                if let Some((other, less)) = squares.get(&beside) {
-                    self.wires.push(Wire {
-                        ends: [*node, *other],
-                        siemens: sheet * form * 2.0 * share * less / (share + less),
-                        way: Way::Inside { piece, mm },
-                    });
-                }
-            }
-        }
         let middle = |(column, row): (usize, usize)| {
             Point::new(
                 (x[column] + x[column + 1]) / 2.0,
                 (y[row] + y[row + 1]) / 2.0,
             )
         };
+        for (place, (node, share)) in &squares {
+            let (wide, high) = (x[place.0 + 1] - x[place.0], y[place.1 + 1] - y[place.1]);
+            for (beside, across) in [
+                ((place.0 + 1, place.1), high),
+                ((place.0, place.1 + 1), wide),
+            ] {
+                if let Some((other, less)) = squares.get(&beside) {
+                    let mm = away(middle(*place), middle(beside));
+                    let share = 2.0 * share * less / (share + less);
+                    self.wires.push(Wire {
+                        ends: [*node, *other],
+                        siemens: sheet * across / mm * share,
+                        way: Way::Inside {
+                            piece,
+                            mm,
+                            inner: Inner::Square {
+                                from: middle(*place),
+                                to: middle(beside),
+                                width: across * share,
+                                share,
+                            },
+                        },
+                    });
+                }
+            }
+        }
         for mark in &marks {
             self.touch(piece, mark, &squares, middle, [x, y]);
         }
@@ -453,6 +541,10 @@ impl<'a> Wires<'a> {
                 way: Way::Inside {
                     piece,
                     mm: away(pair[0].at, pair[1].at),
+                    inner: Inner::Neck {
+                        from: pair[0].at,
+                        to: pair[1].at,
+                    },
                 },
             });
         }
@@ -469,9 +561,9 @@ impl<'a> Wires<'a> {
         middle: impl Fn((usize, usize)) -> Point,
         [x, y]: [&[f64]; 2],
     ) {
-        let side = x[1] - x[0];
         let far = |place: &(usize, usize)| away(middle(*place), mark.at);
         let own = (cell(x, mark.at.x), cell(y, mark.at.y));
+        let side = ((x[own.0 + 1] - x[own.0]) * (y[own.1 + 1] - y[own.1])).sqrt();
         let mut near: Vec<(usize, usize)> = squares.keys().copied().collect();
         near.retain(|place| far(place) <= mark.reach);
         if near.is_empty() {
@@ -484,7 +576,8 @@ impl<'a> Wires<'a> {
             };
             near.extend(all.find(|place| *place == own).or_else(nearest));
         }
-        let around = (0.2 * side / mark.reach.max(TOUCH_MM)).max(1.2).ln();
+        let times = 0.2 * side / mark.reach.max(TOUCH_MM);
+        let around = times.max(1.2).ln();
         let siemens = self.sheet(self.pieces[piece].layer) * std::f64::consts::TAU / around;
         let count = near.len() as f64;
         for place in near {
@@ -494,6 +587,7 @@ impl<'a> Wires<'a> {
                 way: Way::Inside {
                     piece,
                     mm: far(&place),
+                    inner: Inner::Contact { times },
                 },
             });
         }
@@ -622,11 +716,16 @@ fn contacts(a: &Piece, b: &Piece) -> Vec<[Mark; 2]> {
         }
         (Form::Pour, Form::Pad) => swapped(contacts(b, a)).collect(),
         (Form::Pad, Form::Pad) => {
-            let gap = filled_separation(&a.shape.occupied, &b.shape.occupied);
-            (gap.distance <= TOUCH_MM)
-                .then(|| [mark(gap.at, 0.0, 0.0); 2])
-                .into_iter()
-                .collect()
+            // A via in a pad or a plane, which is the usual one, and much faster.
+            let middle = |own: &Piece, other: &Piece| {
+                let at = own.window.center();
+                contains(&other.shape.occupied, at).then_some(at)
+            };
+            let at = middle(a, b).or_else(|| middle(b, a)).or_else(|| {
+                let gap = filled_separation(&a.shape.occupied, &b.shape.occupied);
+                (gap.distance <= TOUCH_MM).then_some(gap.at)
+            });
+            at.map(|at| [mark(at, 0.0, 0.0); 2]).into_iter().collect()
         }
     }
 }

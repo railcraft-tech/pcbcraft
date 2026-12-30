@@ -5,24 +5,26 @@ description: >
   openEMS through pcbcraft: the impedance of a routed line or pair, voltage
   drop and current density of a power net, how warm tracks and parts get, and
   how much of a fast signal arrives (S-parameters, return loss, insertion
-  loss, a gap in the plane, vias, stubs). Says when a calculation is worth it,
+  loss, a gap in the plane, vias, stubs), and without a program the inductance
+  of a decoupling capacitor, a via, a clamp, or a snubber. Says when a calculation is worth it,
   how to compare variants before the board changes, and how to judge the
   numbers. Use when the user asks whether a line has 50 or 90 ohms, whether a
   track or via carries a current, how hot something gets, whether more vias
   help, what a slot or a layer change costs, or mentions signal integrity,
-  power integrity, S11, S21, IR drop, thermal simulation, a field solver,
+  power integrity, nanohenries, S11, S21, IR drop, thermal simulation, a field solver,
   Elmer, or openEMS, and before every call of elmer_run or openems_run.
 ---
 
 # Fields in the copper
 
-Four methods of a `Board` in `script_run` take the copper, the layers, and the nets from the board file, and ask a field solver. **Take them first.** `elmer_run` and `openems_run` take an input that you write by hand. They know nothing of the board and are the last resort.
+Five methods of a `Board` in `script_run` take the copper, the layers, and the nets from the board file. Four of them ask a field solver, and `b.inductance` calculates by itself. **Take them first.** `elmer_run` and `openems_run` take an input that you write by hand. They know nothing of the board and are the last resort.
 
 | Question | Before that | Ask | Program | Read |
 |---|---|---|---|---|
 | Which width do I need, before anything is routed? | The tables in [stackup-impedance](../pcbcraft/knowledge/stackup-impedance.md) | `impedance_calculate`, a tool of its own | Elmer, or JLCPCB's server | [signals.md](signals.md#a-width-for-your-stackup) |
 | Has this line 50 Ω, this pair 90 Ω, as it is routed? | `impedance_calculate` | `b.impedance` | Elmer | [signals.md](signals.md) |
 | What arrives of a fast signal, and what does a gap, a via, or a stub cost? | The scripts `plane-gaps` and `rf-line` of the [pcbcraft](../pcbcraft/SKILL.md) skill | `b.fields` | openEMS | [signals.md](signals.md) |
+| Is this decoupling capacitor any good, is one via enough, what does the clamp or the snubber have in series? | 1 nH for each millimetre without a plane, 0.3 with one | `b.inductance` | None | [power.md](power.md#binductance) |
 | How much voltage is lost on the way, where is the neck, do the vias share? | 0.5 mΩ for each square of 35 µm copper | `b.current` | Elmer | [power.md](power.md) |
 | How warm does the board get under this part? Do more vias help? | The table of packages in [thermal-current](../pcbcraft/knowledge/thermal-current.md) | `b.heat` | Elmer | [power.md](power.md) |
 | Heat over time, a heatsink, a capacitance or a coil of any shape | An estimate | `elmer_run` | Elmer | [elmer.md](elmer.md) |
@@ -53,8 +55,8 @@ A calculation takes seconds to minutes, and its answer has to change something. 
 ## Work like this
 
 1. **Estimate first**, on one line. Example: 9 mm of 0.5 mm track are 18 squares, 9 mΩ. A result that is three times off means a wrong pad, a wrong unit, or a wrong picture of the way the current takes.
-2. **Ask the cheap question first.** `b.current` with `estimate: true` answers at once and needs no program. `b.impedance` and `b.current` with `heat: false` take a second or two on a small board. `b.fields` with `run: false` says how long it would take, and `along: [0, 5]` takes only the first 5 mm of a long line. A script has 300 s unless `timeout` says otherwise.
-3. **Compare variants in a draft**, not on the board. `d.as_board()` is a board with the proposed copper, and all four methods take it:
+2. **Ask the cheap question first.** `b.current` with `estimate: true` answers at once and needs no program. So does `b.inductance`, in 0.1 to 0.5 s for each pad. `b.impedance` and `b.current` with `heat: false` take a second or two on a small board. `b.fields` with `run: false` says how long it would take, and `along: [0, 5]` takes only the first 5 mm of a long line. A script has 300 s unless `timeout` says otherwise.
+3. **Compare variants in a draft**, not on the board. `d.as_board()` is a board with the proposed copper, and all five methods take it:
 
 ```rhai
 // needs: elmer
@@ -86,6 +88,7 @@ These programs are good at physics and know nothing of your parts. Compared with
 | Answer | Error of the calculation | What is uncertain on top of it |
 |---|---|---|
 | `b.impedance` | 1 to 2 % | ±10 % of a board from the factory: width, thickness, εr |
+| `b.inductance` | 10 %, compared with openEMS. Through pours 20 %, compared with finer squares | The capacitor's own part, the pins inside of the chip, gaps in the plane |
 | `b.current`: drop | 1 to 2 %. Also behind a large pour, where `leftOut` says how wide the cells of the grid are | Copper thickness: ordered 35 µm may be 28 to 40 |
 | `b.current` with `estimate: true` | Some per cent for tracks and vias. Through pours 0.6 to 1.5 times the field, because necks and thermal spokes are too small for it | The same |
 | `b.current`: warming | Some per cent | Air, case, neighbours: easily 30 % |

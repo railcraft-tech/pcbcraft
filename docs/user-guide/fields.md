@@ -1,11 +1,12 @@
 # Fields on the board
 
-What happens in the copper itself: the impedance of a line, the voltage drop of a supply, the heat under a part, and what a gap in a plane does to a fast signal. pcbcraft takes the copper, the layers, and the nets from the board file and lets [Elmer](https://www.elmerfem.org) or [openEMS](https://www.openems.de) calculate.
+What happens in the copper itself: the impedance of a line, the inductance of a capacitor with its vias, the voltage drop of a supply, the heat under a part, and what a gap in a plane does to a fast signal. pcbcraft takes the copper, the layers, and the nets from the board file. It lets [Elmer](https://www.elmerfem.org) or [openEMS](https://www.openems.de) calculate, except for the inductance, which it calculates itself.
 
 | Question | In a [script](scripting.md) | Program | Takes about |
 |---|---|---|---|
 | How wide are 50 Ω or 90 Ω, before anything is routed? | [`impedance_calculate`](stackups.md#impedance) | Elmer, or JLCPCB's server | Seconds |
 | Has this line 50 Ω, this pair 90 Ω? | [`b.impedance`](scripting-api/Board.md#impedancenet-args) | Elmer | Seconds |
+| How good is this capacitor, this via, this clamp for a fast current? | [`b.inductance`](scripting-api/Board.md#inductancefrom-net-args) | None | 0.1 to 0.5 s for each pad |
 | How much voltage is lost, and how warm does the copper get? | [`b.current`](scripting-api/Board.md#currentnet-args) | Elmer | Seconds to half a minute |
 | How warm does the board get under a part? | [`b.heat`](scripting-api/Board.md#heatparts-args) | Elmer | 10 to 20 s |
 | How much of a fast signal arrives? | [`b.fields`](scripting-api/Board.md#fieldsnet-args) | openEMS | Half a minute to some minutes |
@@ -28,6 +29,11 @@ Fill the zones, set the physical stackup, and save the board first. [`pcbcraft s
 - No answer has parts in it. For the driver, the receiver, or a filter see [`Circuit`](scripting-api/Circuit.md).
 - `b.heat` and `b.current` give the end state, after some minutes.
 - `b.current` with `estimate: true` takes resistors in place of the field. It needs no program, answers at once, and is right within some per cent for tracks and vias. Through pours it is only a rough number. When Elmer fails, you get this estimate too, marked with `estimate: true`.
+- `b.inductance` takes straight pieces of copper over a plane as a mirror, with the formulas for partial inductance, and joins parallel ways as a network. Compared with openEMS and with formulas it is right within about 10 %, and through pours within 20 %.
+  - It holds for a fast current, above some 10 MHz, which stays at the surface of the copper. It is spread evenly over the width of a track, which gives some per cent too much.
+  - Planes are whole. What lies over a gap in the plane has more, and `leftOut` says so when it is a tenth of the way or more.
+  - A capacitor is a piece of metal over the board, as high as a small ceramic. Its own data sheet value, which is often measured in another way, is not added to it.
+  - The pins inside of a chip are not in it: 0.5 to 1 nH for a QFN, 3 to 5 nH for a SOIC.
 - `b.fields` with `along: [0, 5]` takes only the first 5 mm of a long line, which can take seconds where the whole line takes half an hour.
 - None of them says whether a board passes an EMC test.
 

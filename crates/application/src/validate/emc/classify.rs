@@ -1,19 +1,13 @@
 //! Part roles guessed from the reference prefix and the footprint name.
 
+use pcbcraft_domain::names::letters;
+
 use super::model::Part;
 use super::nets::Link;
 
 pub(super) fn prefix_is(reference: &str, prefixes: &[&str]) -> bool {
-    let prefix = ref_prefix(reference);
+    let prefix = letters(reference);
     prefixes.iter().any(|item| prefix == *item)
-}
-
-fn ref_prefix(reference: &str) -> String {
-    reference
-        .chars()
-        .take_while(|ch| ch.is_ascii_alphabetic())
-        .collect::<String>()
-        .to_ascii_uppercase()
 }
 
 /// Library and footprint name. Only the name tells what a part is: a project

@@ -20,7 +20,7 @@ The full reference is [Scripting API](scripting-api/README.md). In short:
 - `board()` opens the board once as a [`Board`](scripting-api/Board.md). See [Working on the board](#working-on-the-board).
 - `schematic()` opens the sheets once as a [`Schematic`](scripting-api/Schematic.md). See [Drawing a schematic](#drawing-a-schematic).
 - `schematic().circuit([...])` takes a few parts of it as a [`Circuit`](scripting-api/Circuit.md), for which ngspice calculates voltages and currents: hot plug, inrush, the damping of a filter. `t.chart([...])` draws them. For what a circuit has no part for, [`spice_run`](spice.md) takes a netlist.
-- `board().impedance("RF")`, `.current(...)`, `.heat(...)`, and `.fields(...)` calculate [fields](fields.md) on the copper of the board with Elmer and openEMS: is this line 50 Ω, how much voltage is lost, how warm does it get, what does a gap in the plane cost.
+- `board().impedance("RF")`, `.current(...)`, `.heat(...)`, and `.fields(...)` calculate [fields](fields.md) on the copper of the board with Elmer and openEMS: is this line 50 Ω, how much voltage is lost, how warm does it get, what does a gap in the plane cost. `board().inductance("U1.6", "GND")` needs no program: is this decoupling capacitor any good.
 - [`ghdl_run`](ghdl.md) checks with GHDL whether the chips of the schematic work together.
 - An artifact passed where a tool expects a path is written to a temporary file for it: `export_cpl(#{ input: export_pos(), bom: export_bom() })`.
 - Tools with a `format` return data (maps and arrays) unless the call asks for `format: "human"`.

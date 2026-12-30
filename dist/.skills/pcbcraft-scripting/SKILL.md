@@ -292,16 +292,17 @@ lowest
 
 ## Fields on the board
 
-Four methods of a `Board` calculate what happens in its copper. The copper, the layers, and the nets come from the file, so the board needs its physical stackup and filled zones. `leftOut` in each answer says what was assumed and what is missing: pass it on.
+Five methods of a `Board` calculate what happens in its copper. The copper, the layers, and the nets come from the file, so the board needs its physical stackup and filled zones. `leftOut` in each answer says what was assumed and what is missing: pass it on.
 
 | Method | Answers | Takes about |
 |---|---|---|
 | `b.impedance("RF")`, `b.impedance(["USB_P", "USB_N"])` | Impedance of a line or a pair as it is routed, by sections | 1 to 6 s |
+| `b.inductance("U1.6", "GND")`, `b.inductance("U1", "GND")` | Nanohenries from a pad to a plane: a supply pin through its capacitors, a ground pin through its vias, a clamp with `through: "D1"` | 0.1 to 0.5 s for each pad |
 | `b.current("+5V", #{ from: "J1", to: #{ "U2": 1.5 } })` | Voltage drop, warming, the densest place, the busiest via | 10 to 20 s |
 | `b.heat(#{ "U2": 0.6 }, #{ ambient: 40 })` | How warm the board gets under parts | 7 to 15 s |
 | `b.fields("CLK", #{ from: "U3", to: "U1" })` | What arrives of a fast signal and what comes back | 20 s to some minutes |
 
-The first three need the program Elmer, the last one openEMS. A draft gives a board with its proposed copper, so a loop can compare variants before anything changes:
+`b.inductance` needs no program, `b.fields` needs openEMS, and the others need Elmer. A draft gives a board with its proposed copper, so a loop can compare variants before anything changes:
 
 ```rhai
 // needs: elmer

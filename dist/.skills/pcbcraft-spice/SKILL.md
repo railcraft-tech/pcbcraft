@@ -58,11 +58,11 @@ A circuit made of the drawn parts alone rings forever or not at all. What decide
 
 | Thing | Add |
 |---|---|
-| Ceramic capacitor | **30 to 80 % of its value is left under voltage.** Look into the datasheet; without it calculate with 50 %, and at more than half of its rated voltage with 30 %. ESR 2 to 10 mΩ, ESL 1 nH with its connections |
+| Ceramic capacitor | **30 to 80 % of its value is left under voltage.** Look into the datasheet; without it calculate with 50 %, and at more than half of its rated voltage with 30 %. ESR 2 to 10 mΩ, ESL 1 nH with its connections; when there is a board, `b.inductance("U1.6", "GND")` says it for these tracks and vias |
 | Polymer, aluminium | ESR 10 to 50 mΩ, 0.1 to 1 Ω. Cold, an aluminium one has several times more |
 | Cable, both wires | 0.7 µH and 50 to 100 mΩ for each metre |
 | Track above a plane | L = Z0 · delay, C = delay / Z0: 50 Ω and 6 ps/mm are 0.3 nH and 0.12 pF for each mm. `b.impedance` gives both numbers |
-| Without a plane; a via | 0.8 to 1 nH/mm; 1 nH through 1.6 mm |
+| Without a plane; a via | 0.8 to 1 nH/mm; 1 nH through 1.6 mm. `b.inductance` calculates it |
 | Pins of a package | QFN 0.5 to 1 nH, SOIC 3 to 5 nH, TO-220 7 to 10 nH |
 | Input of a chip, probe | 3 to 10 pF each |
 | Output of a chip | R = V<sub>OL</sub> / I<sub>OL</sub> of the datasheet: 10 to 20 Ω strong, 50 Ω weak |

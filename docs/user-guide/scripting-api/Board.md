@@ -320,7 +320,7 @@ The connections that are still missing, as `board_unrouted` returns them. It nee
 
 ## Fields
 
-These four calculate what happens in the copper as the file has it, also in a proposal: `d.as_board()` of a [`Draft`](Draft.md) takes them too. Fill the zones, set the physical stackup ([`stackup_apply`](tools.md#stackup_apply) writes that of a factory), and save first. Every answer has `leftOut`, the list of what was assumed and what the calculation does not see. They count against the time limit of the script.
+These five calculate what happens in the copper as the file has it, also in a proposal: `d.as_board()` of a [`Draft`](Draft.md) takes them too. Fill the zones, set the physical stackup ([`stackup_apply`](tools.md#stackup_apply) writes that of a factory), and save first. Every answer has `leftOut`, the list of what was assumed and what the calculation does not see. They count against the time limit of the script.
 
 The pours of a proposal are those of the file, except the ones that the draft changes: these are filled as [`refill()`](Draft.md#refill) estimates them, and `leftOut` names them. A new zone counts as well.
 
@@ -378,6 +378,58 @@ let ends = b.pads(net).map(|p| `${p.ref}.${p.pad}`);
 let quick = b.current(net, #{ from: ends[0], to: ends[1], amps: 0.5, estimate: true });
 [quick.milliohms, quick.estimate]
 ```
+
+### .inductance(from, net, args)
+
+The inductance between a pad and the plane of a net, usually ground: whether a decoupling capacitor is any good where it is, whether one via is enough, and how much an ESD diode or a snubber has in series. It needs no program and takes 0.1 to 0.5 s for each pad.
+
+```rhai
+// needs: planes
+let b = board();
+let now = b.inductance("U1.6", "GND");                  // a supply pin: through the capacitors to ground
+let d = b.draft();
+d.move("C1", #{ at: [34.2, 17.4] });                    // nearer to the pin
+d.track(#{ net: "+3V3", layer: "F.Cu", width: 0.5, points: [[33.5, 16], [33.45, 17.4]] });
+d.track(#{ net: "GND", layer: "F.Cu", width: 0.5, points: [[34.95, 17.4], [36, 17.4]] });
+d.via(#{ net: "GND", at: [36, 17.4] });
+if !d.summary().ok { throw d.summary().violations; }
+let then = d.as_board().inductance("U1.6", "GND");
+[now.nh, then.nh]                                       // 11.2 and 1.64 nH
+```
+
+- `from` is a pad, `"U1.6"`. A pad on `net` itself goes through its tracks and vias into the plane. A pad on another net goes through parts first: without `through` these are all fitted capacitors between the two nets, side by side, as the current finds them.
+- A capacitor, resistor, inductor, or diode between the two nets, asked about itself, is the way: `b.inductance("C1.1", "GND")` is what this capacitor has on its own, from its pad through it into the plane.
+- `from` can be a whole part, `"U1"`. The answer is then a table, `pads`, with one row for each pad, and `without`, which says why the others have none: `[#{ pads: ["1", "2"], why: "no capacitor joins the net to GND. ..." }]`.
+
+| Argument | Meaning |
+|---|---|
+| `through` | The parts that the current goes through, one name or an array: `"D1"` for the clamp of a line, `["R1", "C4"]` for a snubber. The net between two of them is found |
+| `to` | The pad where the current goes back, `"U1.7"`, in place of a plane: the whole loop from pin to pin. It also answers on a board without a plane |
+| `plane` | The copper layer of the plane, or an array. By default the inner layers on which the net fills a quarter of the board, and on a board without them the other side |
+
+| Key | Meaning |
+|---|---|
+| `nh` | The inductance in nanohenries |
+| `tracksNh`, `viasNh`, `poursNh`, `partsNh` | What each kind of copper has in it. They add up to `nh`. One can be a little below zero, when its current runs back beside that of another |
+| `vias` | Where the current goes into the plane, `at` and `share`, the largest five |
+| `through` | The parts and their `share`, the largest five |
+| `planes`, `from`, `to`, `net` | What was calculated |
+| `leftOut` | What was assumed |
+
+It is an error when no copper leads there, when no capacitor joins the two nets, and when the net has no plane and `to` is missing. All supply pins of a board, the worst first:
+
+```rhai
+// needs: planes
+let b = board();
+let rows = [];
+for own in b.parts.filter(|own| own.ref.starts_with("U")) {
+    rows += b.inductance(own.ref, "GND").pads.filter(|row| "through" in row);
+}
+rows.sort(|a, b| if a.nh > b.nh { -1 } else { 1 });
+rows.map(|row| [row.from, row.nh, row.through[0].part])
+```
+
+To compare two boards or two versions, ask both: `board("a.kicad_pcb")` and `board("b.kicad_pcb")`.
 
 ### .heat(parts, args)
 

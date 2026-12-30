@@ -8,6 +8,7 @@ use pcbcraft_domain::geometry::{
     filled_separation, outline_window, overlap_depth, rectangle, window_gap, BoardGeometry,
     ClearanceRules, Outline, Point, Rim, Source, Window,
 };
+use pcbcraft_domain::names::letters;
 use pcbcraft_domain::panel::{Edges, Foot, Layout, Panel, PanelError, Places, Side, BITE_MM};
 
 use crate::validate::body_shapes;
@@ -351,7 +352,7 @@ impl<'a> Finder<'a> {
                     if overlap_depth(&tab_outline, &own.outline) > OVER_MM {
                         return Err(part.clone());
                     }
-                    let wanted = if is_capacitor(part) {
+                    let wanted = if letters(part) == "C" {
                         TO_CAPACITOR_MM
                     } else {
                         TO_PART_MM
@@ -403,11 +404,6 @@ fn depth(board: Window, side: Side, hole: &Outline) -> f64 {
         Side::Left => own.x_max - board.x_min,
         Side::Right => board.x_max - own.x_min,
     }
-}
-
-fn is_capacitor(part: &str) -> bool {
-    let rest = part.strip_prefix('C');
-    rest.is_some_and(|rest| rest.starts_with(|own: char| own.is_ascii_digit()))
 }
 
 fn obstacles(board: &BoardGeometry) -> Vec<Obstacle> {

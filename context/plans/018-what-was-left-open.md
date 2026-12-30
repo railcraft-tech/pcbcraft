@@ -146,6 +146,30 @@ Measured while three other builds ran on the same 16 processors. jetson-agx-thor
 | jetson-agx-thor-baseboard, 13 holes with the usual head | 5 warnings for copper 0.00 to 0.13 mm beside the head |
 | all boards without the field | nothing said beside the note |
 
+**`b.inductance` (D-17).**
+
+- No program and no new library. A pad, its tracks, vias, and pours become straight pieces of copper with the formulas of Grover and of Hoer and Love. Each has its image in the nearest plane of the net, and parallel ways share the current so that the voltage around each loop is zero. The pieces are the ones that `b.current` estimates with.
+- The current is a fast one, above some 10 MHz, so the thickness of the copper does not count and planes have no inductance of their own. Everything taken for granted is in `leftOut`, also gaps in the plane when a tenth of the way or more lies over them, and planes of another net that are closer.
+- Without `through` the current takes all fitted capacitors between the two nets, because the question is what the pin sees. A capacitor, diode, or resistor that joins the nets and is asked about itself is the way.
+- There is no table for a whole board as asked for: `b.inductance("U1", "GND")` has all pads of a part, and three lines of script make the table that one wants. A board has a thousand pads that nobody asks about.
+- A track inside of a pour or a pad of its own net does not count, because the copper would be there twice. Where the formulas do not hold, for two pieces that cross, a loop with almost no inductance would carry any current; it carries none.
+- The squares of the pours are small at the pad and grow with the distance. With even ones the answer changed by up to 40 % with the size of the window.
+- `converter-loop` is still judged by its millimetres, which are known before anything is routed and which cannot be too long. The line also says the nanohenries now, by the same code, when copper joins the pins. A loop with a separate diode has two ways and gets no number.
+
+| Compared with | Case | There | Here |
+|---|---|---|---|
+| Hammerstad and Jensen | each millimetre of a track over a plane, 0.1 to 1 mm wide | | within 6 % |
+| the wall of a hole with its image | via to a plane | | within 6 % |
+| Elmer, `b.impedance` | each millimetre of a track of 0.35 mm on four layers | | within 5 % |
+| openEMS, own models, 0.5 mm above a plane | track of 1 mm and a via | 0.76 nH | 0.73 nH |
+| | track of 3 mm and a via | 1.87 nH | 1.73 nH |
+| | the same around a corner | 2.26 nH | 2.03 nH |
+| | loop of a capacitor | 1.00 nH | 1.09 nH |
+| four times as many squares | 16 pads with pours on three boards | | 11 within 5 %, all within 18 % |
+| an older script for the plux22-decoder, which says 20 to 30 % of itself | ground pads of D101, D102, and C501, before and after the new layout | 0.93 → 0.77, 1.42 → 1.11, 0.21 → 0.54 nH | 0.93 → 0.78, 1.48 → 1.10, 0.10 → 0.44 nH |
+
+All parts of longfred-v1b, plux22-decoder, StickHub, pic_programmer, ecc83, One-Air-Max, and RoyalBlue54L were asked: 1360 pads with 0.002 to 70 nH and none without an answer or a reason. A pad takes 0.05 to 0.3 s, and 0.5 s beside the pours of longfred-v1b with 20 000 sides. `converter-loop` takes 0.2 to 1 s more for a board. For that the cells of a pour are now cut from the sides in their row only, with the same result: 0.85 s became 0.07 s, and `b.current` and `b.heat` use it too.
+
 **Time of `EMCValidator` on the two large demos.** One check took nearly all of it: `return-path` looked for a place for a new via beside each via without ground, one after the other, 50 ms each (562 on the Jetson board, 1906 on vme-wren). They are now looked for side by side, with the same findings. Whole command, release build, while three others were building:
 
 | Board | Before | After |

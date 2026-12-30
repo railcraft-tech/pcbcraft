@@ -172,6 +172,7 @@ pub static EXPOSED: &[Exposed] = &[
             "unrouted",
             "impedance",
             "current",
+            "inductance",
             "heat",
             "fields",
             "draft",

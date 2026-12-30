@@ -72,7 +72,7 @@ impl Wires<'_> {
     }
 
     /// The node in the middle of a pad or a via.
-    fn middle(&self, shape: usize) -> Option<usize> {
+    pub(super) fn middle(&self, shape: usize) -> Option<usize> {
         let own = self.pieces.iter().find(|piece| piece.index == shape)?;
         matches!(own.form, Form::Pad).then(|| own.marks[0].node)
     }

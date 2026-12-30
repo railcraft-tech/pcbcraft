@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::geometry::{
-    contains, outline_window, ray_hits, BoardGeometry, Outline, PadForm, Point, Shape, Source,
-    Window,
+    contains, outline_window, ray_hits, BoardGeometry, Curve, Outline, PadForm, Point, Shape,
+    Source, Window,
 };
 
 /// Lines through each row of cells, when the copper is only seen as a whole. The
@@ -66,6 +66,36 @@ pub fn spans(outline: &Outline, start: Point, along: Point, length: f64) -> Vec<
     own
 }
 
+/// Each from corner to corner.
+type Sides = Vec<[Point; 2]>;
+
+/// The straight sides of an outline, or `None` when it has an arc.
+fn sides(outline: &Outline) -> Option<Sides> {
+    let Outline::Path(path) = outline else {
+        return None;
+    };
+    let mut before = path.start;
+    let sides = path.segments.iter().map(|curve| match curve {
+        Curve::Line { to } => Some([std::mem::replace(&mut before, *to), *to]),
+        Curve::Arc { .. } => None,
+    });
+    let mut own: Sides = sides.collect::<Option<_>>()?;
+    own.push([before, path.start]);
+    Some(own)
+}
+
+/// The parts of a line at a height that are between the sides of an outline. A
+/// side has its lower end and not its upper one, so a corner is met once.
+fn between(sides: &[[Point; 2]], y: f64) -> Vec<(f64, f64)> {
+    let crossed = sides.iter().filter(|[a, b]| (a.y <= y) != (b.y <= y));
+    let mut hits: Vec<f64> = crossed
+        .map(|[a, b]| a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y))
+        .collect();
+    hits.sort_by(f64::total_cmp);
+    let pairs = hits.as_chunks().0.iter().map(|[from, to]| (*from, *to));
+    pairs.filter(|(from, to)| to - from > 1e-9).collect()
+}
+
 /// Overlapping spans as one, in order.
 pub fn merged(mut spans: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -110,31 +140,38 @@ pub fn cover<'a>(
         .map(|(index, shape)| (board.shape_window(index).occupied, shape))
         .collect();
     shapes.sort_by(|a, b| a.0.y_min.total_cmp(&b.0.y_min));
-    let mut near: Vec<(Window, &Shape)> = Vec::new();
+    let mut near: Vec<(Window, &Shape, Option<Sides>)> = Vec::new();
     let mut next = 0;
     for (row, ends) in y.windows(2).enumerate() {
         while shapes.get(next).is_some_and(|(own, _)| own.y_min < ends[1]) {
-            near.push(shapes[next]);
+            let (own, shape) = shapes[next];
+            near.push((own, shape, sides(&shape.occupied)));
             next += 1;
         }
-        near.retain(|(own, _)| own.y_max > ends[0]);
+        near.retain(|(own, _, _)| own.y_max > ends[0]);
+        // A pour has thousands of sides, and few of them are in a row.
+        let is_here = |[a, b]: &&[Point; 2]| a.y.min(b.y) <= ends[1] && a.y.max(b.y) >= ends[0];
+        let here: Vec<Option<Sides>> = near
+            .iter()
+            .map(|(_, _, sides)| Some(sides.as_ref()?.iter().filter(is_here).copied().collect()))
+            .collect();
         let mut sums: BTreeMap<(usize, Option<&str>), f64> = BTreeMap::new();
         for line in 0..lines {
             let share = (line as f64 + 0.5) / lines as f64;
             let at = ends[0] + (ends[1] - ends[0]) * share;
             let mut by_net: BTreeMap<Option<&str>, Vec<(f64, f64)>> = BTreeMap::new();
-            for (own, shape) in &near {
-                if own.y_min < at && at < own.y_max {
+            for ((own, shape, _), sides) in near.iter().zip(&here) {
+                let of_net = by_net.entry(shape.net.as_deref());
+                if let Some(sides) = sides {
+                    of_net.or_default().extend(between(sides, at));
+                } else if own.y_min < at && at < own.y_max {
                     // From a little outside, so that the start is not on a side.
                     let start = own.x_min - 0.1;
                     let length = own.width() + 0.2;
                     let along = Point::new(1.0, 0.0);
                     let found = spans(&shape.occupied, Point::new(start, at), along, length);
                     let found = found.into_iter().map(|(a, b)| (a + start, b + start));
-                    by_net
-                        .entry(shape.net.as_deref())
-                        .or_default()
-                        .extend(found);
+                    of_net.or_default().extend(found);
                 }
             }
             for (net, spans) in by_net {

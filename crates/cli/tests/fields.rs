@@ -280,6 +280,37 @@ fn elmer_and_the_estimate_agree_on_a_net_with_a_long_branch() {
     }
 }
 
+/// Two tracks to a plane, one 8 mm longer than the other: what it has more is that
+/// of a line, which is impedance times delay.
+#[test]
+#[ignore = "needs elmer"]
+fn elmer_and_the_inductance_of_a_track_agree() {
+    let via = |x: f64, y: f64| {
+        format!(
+            "(via (at {x} {y}) (size 0.4) (drill 0.2) (layers \"F.Cu\" \"B.Cu\") (net {}))\n",
+            net("GND")
+        )
+    };
+    let extra = [
+        plane("In1.Cu", (0.3, 0.3), (19.7, 19.7)),
+        pad("C1", (4.0, 8.0), (0.35, 0.35), "GND"),
+        track("GND", (4.0, 8.0), (6.0, 8.0), 0.35),
+        via(6.0, 8.0),
+        pad("C2", (4.0, 11.0), (0.35, 0.35), "GND"),
+        track("GND", (4.0, 11.0), (14.0, 11.0), 0.35),
+        via(14.0, 11.0),
+    ];
+    let own = Board::with_lines("inductance", &extra.concat()).script(
+        r#"let b = board();
+           let line = b.impedance("A");
+           let ways = ["C1", "C2"].map(|part| b.inductance(part + ".1", "GND").nh);
+           #{ line: line.ohms * line.psPerMm / 1000.0, track: (ways[1] - ways[0]) / 8.0 }"#,
+    );
+    let line = own["line"].as_f64().unwrap();
+    assert!((0.25..0.35).contains(&line), "{own}");
+    near(&own["track"], line, 0.05);
+}
+
 #[test]
 #[ignore = "needs elmer"]
 fn elmer_spreads_heat_better_with_a_plane() {

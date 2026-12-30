@@ -11,7 +11,7 @@ use super::clock_routing::clock_tokens;
 use pcbcraft_domain::geometry::Point;
 
 use super::model::{unit, Model, Track};
-use super::nets::{are_pair, is_ground, is_outer, is_power, is_sensitive_net, net_has_token};
+use super::nets::{are_pair, is_ground, is_outer, is_power, is_sensitive_net};
 use super::{finish, number_schema, object_schema};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
@@ -182,7 +182,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         .into_iter()
         .map(|pair| {
             let (left, right) = (outer[pair.left], outer[pair.right]);
-            let aggressor = net_has_token(&left.net, &clock) || net_has_token(&right.net, &clock);
+            let aggressor = model.is_clock(&left.net, &clock) || model.is_clock(&right.net, &clock);
             let victim = is_sensitive_net(&left.net) || is_sensitive_net(&right.net);
             let status = if aggressor && victim {
                 TestStatus::Failed

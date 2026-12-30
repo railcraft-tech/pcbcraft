@@ -299,6 +299,7 @@ fn execute(
         corrections: corrections.as_deref(),
         drawings: &drawings,
         solids: &kicad,
+        product: &settings.config.product,
     };
     let totals = run_tests_skipping(
         tests,

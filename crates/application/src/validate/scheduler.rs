@@ -16,6 +16,7 @@ use crate::ports::{
     PlacementSource, ProgramMissing, SchematicFiles, SchematicSymbols, SolidSource, SuiteHeader,
     TestLine, TestPrinter, TestStatus, Unanswered, UsedParts,
 };
+use crate::product::Product;
 
 pub struct TestContext<'a> {
     pub fabrication: &'a dyn Fabrication,
@@ -39,6 +40,8 @@ pub struct TestContext<'a> {
     pub corrections: Option<&'a Path>,
     pub drawings: &'a dyn EasyedaCad,
     pub solids: &'a dyn SolidSource,
+    /// What `pcbcraft.yaml` says of the product.
+    pub product: &'a Product,
 }
 
 struct InVariant<'a> {
@@ -461,6 +464,7 @@ pub(crate) mod tests {
     use pcbcraft_domain::parts::{PartRecord, Supplier};
     use pcbcraft_domain::validate::Violation;
     use std::cell::RefCell;
+    use std::collections::BTreeMap;
     use std::rc::Rc;
 
     struct NoBoard;
@@ -529,6 +533,11 @@ pub(crate) mod tests {
         }
     }
     pub(crate) const NO_FOOTPRINTS: NoFootprints = NoFootprints;
+
+    pub(crate) static NO_PRODUCT: Product = Product {
+        ports: None,
+        frequencies: BTreeMap::new(),
+    };
 
     pub(crate) fn no_elmer() -> ProgramMissing {
         ProgramMissing {
@@ -642,6 +651,7 @@ pub(crate) mod tests {
             corrections: None,
             drawings: &NoAssembly,
             solids: &NoSolids,
+            product: &NO_PRODUCT,
         }
     }
 
@@ -994,6 +1004,7 @@ pub(crate) mod tests {
             corrections: None,
             drawings: &NoAssembly,
             solids: &NoSolids,
+            product: &NO_PRODUCT,
         };
         let tests = vec![
             LoadedTest {
@@ -1086,6 +1097,7 @@ pub(crate) mod tests {
             corrections: None,
             drawings: &NoAssembly,
             solids: &NoSolids,
+            product: &NO_PRODUCT,
         };
         let tests = vec![LoadedTest {
             name: "availability-test".into(),

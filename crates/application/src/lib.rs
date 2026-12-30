@@ -18,6 +18,7 @@ pub mod overlay;
 pub mod panel;
 pub mod parts;
 pub mod ports;
+pub mod product;
 pub mod schematic;
 pub mod solids;
 pub mod stackup;

@@ -4,7 +4,8 @@ description: >
   EMC pre-compliance risk screen for a KiCad board with pcbcraft
   EMCValidator. Checks ground pour, decoupling distance, I/O filtering,
   switching-node copper, clock routing, via stitching, board-edge clearance,
-  return-path vias, crosstalk, ESD placement, inductor leakage, diff-pair
+  return-path vias, crosstalk, ESD placement, unprotected pins of ports,
+  inductor leakage, diff-pair
   skew and impedance, stackup, cavity resonance, and a user-supplied
   harmonic limit screen. Use when the user asks about EMC, EMI, radiated or conducted
   emissions, FCC, CE, CISPR, ground plane, decoupling, clock routing,
@@ -33,6 +34,19 @@ Use `pcbcraft tests`. The MCP tools are `tests_run` and `tests_single_run`. Pass
     }
   }
 }
+```
+
+**Say first what leads outside.** `port-protection` judges nothing, and says so, until `product.ports` in `pcbcraft.yaml` names the parts that a cable or a hand reaches. Ask the user which connectors those are, how long the cables get, and whether they are shielded, or take it from the documents of the project. Do not guess it from the names: a header inside the case looks the same. `product.frequencies` names clocks and converters with their frequency, for nets that no name gives away:
+
+```yaml
+product:
+  ports:
+    J1: { cable: 1.5m }
+    J2: { cable: 5m, shielded: true }
+    SW1:
+  frequencies:
+    U3: 500kHz
+    /CLK: 25MHz
 ```
 
 Read the command output. It cuts long lists; `--format json` (`format: "json"` over MCP) gives every finding as data, with `subtest`, `severity`, `message`, and where known `net`, `ref`, `at` [x, y] in mm, `value`, `limit`, `unit`, and `repair` (`message`, and `at` [x, y] where a via fits). Exit code 1 is a failed subtest. Exit code 2 is a schema or setup error. A skip in `pcbcraft.yaml` is `EMCValidator.decoupling`, and the same form for the other names.
@@ -70,6 +84,7 @@ How to repair a finding: [emc-design](../pcbcraft/knowledge/emc-design.md), [rou
 | `return-path` | omitted `stitchRadiusMm` | A signal via needs a ground via or a plated ground pad inside the stitch radius only when the layers it joins share no adjacent plane, so its return current changes reference. It joins the layers where tracks and SMD pads of its net touch it. Fails such a clock via. Other signal vias warn. Supply vias are skipped. Each line says how far the nearest ground via is, the farthest first. After that it says where one more ground via fits, nearest to the signal via and in a ground pour, by the search of `geometry find-free` within 5 mm, or that none fits nearer than the present one. The radius is the larger of 1 mm and twice the thinner outer dielectric. In a script `d.stitch(#{ beside: true })` adds these vias, and `return_vias` of the router keeps room for them from the start. |
 | `crosstalk` | `spacingFactor` 3, `widthFactor` 3, `minParallelMm` 5 | Parallel outer-layer tracks of two signal nets, at any angle, whose edge gap is under the spacing limit for at least `minParallelMm`. The gap is measured where they run side by side. Ground and supply nets, and the two halves of a differential pair, are skipped. The limit is `spacingFactor` times the dielectric height; on two-layer boards it is the smaller of that and `widthFactor − 1` times the wider trace (the 3W rule). One line per net pair, at its closest parallel run. Fails when one net is a clock and the other name contains `ADC`, `SENSE`, `AIN`, or `ISEN`. Other pairs warn. |
 | `esd-path` | `maxMm` 15, `searchMm` 50, `viaRadiusMm` 3, `groundMm` 1.5, `branchMm` 1.5 | A TVS or ESD part within `searchMm` of a connector. The distance is between their pads, to a connector on one of the part's lines when there is one. Warns past `maxMm`. Fails when no copper leads from its ground pad to a ground via within `viaRadiusMm`. Warns when that way is longer than `groundMm`: the track to the via and the via down to the ground plane, where ways side by side count as less than one. A clamp with no ground pad needs no via. Warns when a part hangs on the line more than `branchMm` before the clamp, seen from the connector along the copper. Capacitors and test points may stand there, and supplies are left out: nets with the name of one, or with 1 µF or more to ground. |
+| `port-protection` | `bare` none | Each pin of the parts under `product.ports` in `pcbcraft.yaml`, one by one. Fails when it goes to a chip with nothing before it, and warns when only a resistor, a coil, a fuse, or a diode stands between them. A TVS, a ferrite, or a choke on the way is enough, and so is 1 µF to ground, or a resistor with any capacitor to ground behind it. `bare` names pins that need nothing, such as `J1.4`, because the chip is made for it. With `shielded` the shield of the port has to lead to ground. Without `product.ports` it judges nothing and says so. |
 | `inductor-leakage` | `warnMm` 15, `failMm` 8 | An `L` reference whose footprint and value name no ferrite, bead, or shielded part, closer than `warnMm` to a `Y` reference or a crystal, ADC, op-amp, or RF footprint. Fails inside `failMm`. The line says whether the two parts are on the same side of the board. |
 | `diff-pair-skew` | `limitPs` 50, `psPerMm` 5.5, `innerPsPerMm` 7 | Pairs ending `_P`/`_N`, `_DP`/`_DM`, `_D+`/`_D-`, or `+`/`-` when the name also has a diff-pair token (`D`, `USB`, `LVDS`, `CAN`, `RS485`, `MIC`, `TX`, `RX`, `ETH`, `HDMI`, …), so `BAT+`/`BAT-` and `SPK+`/`SPK-` are not pairs. Skew is the difference in delay, counted with `psPerMm` on the outer layers and `innerPsPerMm` between them. The protocol is read from the net's own name, then from its sheet. A pair with no protocol, and a `CAN`, `RS485`, `RS422`, `MIC`, or `AUDIO` pair, warns above `limitPs`. `USB` without `SS`, `TX`, or `RX` fails above 25 ps. `PCIE`, `HDMI`, or USB SuperSpeed fails above 5 ps. `ETH` or `RJ45` fails above 50 ps. These three warn above half their limit. |
 | `pair-impedance` | `tolerancePercent` 10, `pairs` none, `ignore` none | The impedance between the two tracks of a fast pair as it is routed, by the calculation of `b.impedance`: from the copper around the pair and the stackup of the board, with the program Elmer. USB should have 90 Ω, HDMI and Ethernet 100 Ω. These are known by the name of the net, its sheet, or a connector whose footprint is called USB, HDMI, RJ45, or type C. Everything else, such as CAN and RS-485, only when `pairs` names it: `[{ "nets": ["/CAN_P", "/CAN_N"], "ohms": 120 }]`, with a `tolerancePercent` of its own if you like. A pair of `pairs` that is off fails, a guessed one warns. A guessed pair counts from 15 mm on, HDMI and SuperSpeed from 3 mm, Ethernet from 25 mm. `ignore` takes nets of pairs that need no impedance, such as USB with 12 Mbit/s. The number is the mean along the line. When less than half of it could be calculated, because the two run apart or in arcs there, the test warns. It also warns when such a pair is on a board without a stackup, and when Elmer is not installed or turned off: then nothing was calculated, and nothing fails. |

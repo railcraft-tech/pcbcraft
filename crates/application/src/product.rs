@@ -1,0 +1,74 @@
+//! What KiCad does not know about the product: the block `product` of
+//! `pcbcraft.yaml`. It holds facts. What a test asks, and its limits, stand in
+//! the file of the test.
+
+use std::collections::BTreeMap;
+
+use anyhow::{ensure, Context, Result};
+use pcbcraft_domain::circuit::Unit;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::circuit::arguments::amount;
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Product {
+    /// The parts that a cable or a hand reaches from outside. `None` when nobody
+    /// said which, and then names have to do.
+    pub ports: Option<BTreeMap<String, Port>>,
+    /// What switches or oscillates, in hertz: a part or a net.
+    pub frequencies: BTreeMap<String, f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Port {
+    /// The longest cable that is used with it, in metres.
+    pub cable: Option<f64>,
+    pub is_shielded: bool,
+}
+
+/// As somebody writes it, with units.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Written {
+    ports: Option<BTreeMap<String, Option<WrittenPort>>>,
+    frequencies: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct WrittenPort {
+    cable: Option<Value>,
+    shielded: bool,
+}
+
+impl Written {
+    pub(crate) fn read(self) -> Result<Product> {
+        let above_zero = |value: &Value, unit| {
+            let own = amount(value, unit)?;
+            ensure!(own > 0.0, "has to be above 0");
+            Ok(own)
+        };
+        let port = |(name, own): (String, Option<WrittenPort>)| {
+            let own = own.unwrap_or_default();
+            let cable = own.cable.map(|cable| above_zero(&cable, Unit::Metre));
+            let cable = cable.transpose();
+            let port = Port {
+                cable: cable.with_context(|| format!("ports.{name}.cable"))?,
+                is_shielded: own.shielded,
+            };
+            anyhow::Ok((name, port))
+        };
+        let ports = self.ports.map(|own| own.into_iter().map(port).collect());
+        let frequency = |(name, value): (String, Value)| {
+            let own = above_zero(&value, Unit::Hertz);
+            let own = own.with_context(|| format!("frequencies.{name}"))?;
+            anyhow::Ok((name, own))
+        };
+        let frequencies = self.frequencies.into_iter().map(frequency);
+        Ok(Product {
+            ports: ports.transpose()?,
+            frequencies: frequencies.collect::<Result<_>>()?,
+        })
+    }
+}

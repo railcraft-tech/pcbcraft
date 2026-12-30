@@ -1,0 +1,428 @@
+//! Every pin that leaves the product, one by one: what stands between it and
+//! the first chip behind it. `io-filtering` asks whether a connector has any
+//! filter at all, and `esd-path` how good the way of a clamp is.
+
+use std::collections::BTreeSet;
+
+use pcbcraft_domain::geometry::BoardGeometry;
+use pcbcraft_domain::names::{is_unconnected, natural, unknown};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::classify::{is_connector, is_filter, prefix_is};
+use super::esd_path::HOLDS_A_PULSE_FARADS;
+use super::model::{Model, Pad, Part};
+use super::nets::{is_ground, is_power};
+use super::{finish, object_schema, string_list_schema};
+use crate::ports::{Finding, TestStatus};
+use crate::product::Port;
+use crate::validate::validator::{some, Line};
+
+pub(super) const NAME: &str = "port-protection";
+
+/// What a pulse cannot break, or goes through: passive parts, contacts, coils,
+/// and what only holds something. Every other part counts as a chip.
+const NO_CHIP: &[&str] = &[
+    "R", "RN", "RV", "C", "L", "FB", "F", "D", "LED", "T", "TR", "K", "Y", "X", "LS", "BT", "BZ",
+    "M", "ANT", "AE", "J", "P", "CN", "SW", "S", "JP", "TP", "H", "MH", "FID",
+];
+/// What a pulse goes through to the next net.
+const IN_THE_WAY: &[&str] = &["R", "L", "F", "D", "JP"];
+
+/// So many parts in a row are followed. A chip behind more of them is far away.
+const DEPTH: usize = 3;
+
+/// From here on the generic standards for immunity, IEC 61000-6-1 and 6-2, also
+/// ask for bursts, and from the second length on for surges.
+const BURST_CABLE_M: f64 = 3.0;
+const SURGE_CABLE_M: f64 = 30.0;
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct Settings {
+    /// Pins that need nothing, such as `J1.4`: the chip behind is made for it.
+    pub(super) bare: Vec<String>,
+}
+
+pub(super) fn schema() -> Value {
+    object_schema(json!({ "bare": string_list_schema() }))
+}
+
+pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
+    let Some(ports) = &model.design.product.ports else {
+        return nobody_said(model);
+    };
+    let mut notes = Vec::new();
+    let mut findings = Vec::new();
+    let mut names: Vec<&String> = ports.keys().collect();
+    names.sort_by_key(|name| natural(name));
+    for name in names {
+        let mut parts = model.parts.iter();
+        let Some(part) = parts.find(|part| part.reference == *name) else {
+            continue;
+        };
+        let port = &ports[name];
+        notes.extend(long_cable(name, port));
+        if port.is_shielded {
+            findings.extend(shield(model, part));
+        }
+        for pad in part.pins() {
+            let is_bare = || settings.bare.contains(&part.pin(pad));
+            if is_ground(&pad.net) || is_unconnected(&pad.net) || is_shield(model, part, pad) {
+                continue;
+            }
+            if let (Some(open), false) = (first_chip(model, part, &pad.net), is_bare()) {
+                findings.push(open.finding(part, pad));
+            }
+        }
+    }
+    if !findings.is_empty() {
+        notes.push(
+            "a pin whose chip is made for it goes into `bare` of this check, such as \"J1.4\""
+                .into(),
+        );
+    }
+    Line {
+        notes,
+        ..finish(NAME, findings)
+    }
+}
+
+/// Pins that the settings name and the board does not have.
+pub(super) fn unknown_pins(settings: &Settings, board: &BoardGeometry) -> Vec<String> {
+    let pads = board.shapes.iter().filter_map(|shape| {
+        let (part, pad) = (shape.reference.as_ref()?, shape.pad.as_ref()?);
+        Some(format!("{part}.{pad}"))
+    });
+    let known: BTreeSet<String> = pads.collect();
+    let known: Vec<&str> = known.iter().map(String::as_str).collect();
+    let named = settings.bare.iter();
+    named
+        .filter(|name| !known.contains(&name.as_str()))
+        .map(|name| format!("{NAME}: bare: {}", unknown("pin", name, &known)))
+        .collect()
+}
+
+/// Without the ports nothing is judged: a header inside the product looks like
+/// one that a cable goes into.
+fn nobody_said(model: &Model<'_>) -> Line {
+    let connectors = model.parts.iter().filter(|part| is_connector(part));
+    let mut names: Vec<String> = connectors.map(|part| part.reference.clone()).collect();
+    names.sort_by_key(|name| natural(name));
+    let which = match names.is_empty() {
+        true => String::new(),
+        false => format!(". By their names these could be {}", some(&names, 8)),
+    };
+    Line {
+        notes: vec![format!(
+            "no pin was looked at, because product.ports in pcbcraft.yaml does not say what a cable or a hand reaches{which}"
+        )],
+        ..Line::passed(NAME, Vec::new())
+    }
+}
+
+fn long_cable(name: &str, port: &Port) -> Option<String> {
+    let metres = port.cable.filter(|metres| *metres > BURST_CABLE_M)?;
+    let also = match metres > SURGE_CABLE_M {
+        true => "bursts (IEC 61000-4-4) and surges (IEC 61000-4-5)",
+        false => "bursts (IEC 61000-4-4)",
+    };
+    Some(format!(
+        "{name} has a cable of {metres} m, so the generic standards for immunity ask for {also} too, which this check does not look at"
+    ))
+}
+
+/// A chip that a pin of a port reaches.
+struct Open<'a> {
+    chip: &'a Part,
+    /// What stands between them without holding a pulse off.
+    through: Vec<&'a Part>,
+}
+
+impl Open<'_> {
+    fn finding(&self, port: &Part, pad: &Pad) -> Finding {
+        let (pin, chip) = (port.pin(pad), &self.chip.reference);
+        let own = |part: &&Part| match part.value.trim() {
+            "" => part.reference.clone(),
+            value => format!("{} ({value})", part.reference),
+        };
+        let through: Vec<String> = self.through.iter().map(own).collect();
+        let (status, before) = match through.is_empty() {
+            true => (TestStatus::Failed, "nothing".to_string()),
+            false => (
+                TestStatus::Warning,
+                format!("only {}", through.join(" and ")),
+            ),
+        };
+        let text = format!(
+            "{pin}, {}, has {before} before {chip}: no clamp and no filter",
+            pad.net
+        );
+        Finding::new(status, text)
+            .part(&port.reference)
+            .pad(pad.number.as_deref())
+            .other_part(chip)
+            .net(&pad.net)
+            .at(pad.at)
+    }
+}
+
+/// The first chip that a pulse on `net` comes to without meeting a clamp, a
+/// filter, or a large capacitor.
+fn first_chip<'a>(model: &'a Model<'_>, port: &Part, net: &str) -> Option<Open<'a>> {
+    let mut seen = BTreeSet::from([net.to_string()]);
+    let mut next = vec![(net.to_string(), Vec::new())];
+    for _ in 0..=DEPTH {
+        for (net, through) in std::mem::take(&mut next) {
+            let on_net = || {
+                let fitted = model.parts.iter().filter(|part| model.is_fitted(part));
+                let others = fitted.filter(|part| part.reference != port.reference);
+                others.filter(|part| part.pads.iter().any(|pad| pad.net == net))
+            };
+            if on_net().any(is_filter) || is_held(model, &net, on_net(), &through) {
+                continue;
+            }
+            if let Some(chip) = on_net().find(|part| is_chip(part)) {
+                return Some(Open { chip, through });
+            }
+            for part in on_net() {
+                let Some(other) = other_side(part, &net) else {
+                    continue;
+                };
+                if !is_ground(other) && seen.insert(other.to_string()) {
+                    let through = through.iter().copied().chain([part]).collect();
+                    next.push((other.to_string(), through));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The capacitors of a net take the pulse up. Behind a resistor a small one is
+/// enough, because the two are a filter, and so is a supply with a name.
+fn is_held<'a>(
+    model: &Model<'_>,
+    net: &str,
+    parts: impl Iterator<Item = &'a Part>,
+    through: &[&Part],
+) -> bool {
+    let to_ground = |part: &&Part| {
+        prefix_is(&part.reference, &["C"]) && part.pads.iter().any(|pad| is_ground(&pad.net))
+    };
+    let mut capacitors = parts.filter(to_ground).peekable();
+    let has_resistor = through
+        .iter()
+        .any(|part| prefix_is(&part.reference, &["R"]));
+    if has_resistor && (is_power(net) || capacitors.peek().is_some()) {
+        return true;
+    }
+    let farads: f64 = capacitors.filter_map(|part| model.farads(part)).sum();
+    farads + 1e-12 >= HOLDS_A_PULSE_FARADS
+}
+
+/// The net behind a part that lets a pulse through.
+fn other_side<'a>(part: &'a Part, net: &str) -> Option<&'a str> {
+    if !prefix_is(&part.reference, IN_THE_WAY) {
+        return None;
+    }
+    let nets: BTreeSet<&str> = part.pins().map(|pad| pad.net.as_str()).collect();
+    match nets.len() {
+        2 => nets.into_iter().find(|own| *own != net),
+        _ => None,
+    }
+}
+
+fn is_chip(part: &Part) -> bool {
+    !is_connector(part) && !prefix_is(&part.reference, NO_CHIP)
+}
+
+fn shield(model: &Model<'_>, part: &Part) -> Option<Finding> {
+    let mut pads = part.pads.iter().filter(|pad| is_shield(model, part, pad));
+    let reference = &part.reference;
+    let about = |status, text| Finding::new(status, text).part(reference).at(part.center);
+    let Some(first) = pads.next() else {
+        let text = format!("{reference} gets a shielded cable, and none of its pads is a shield");
+        return Some(about(TestStatus::Warning, text));
+    };
+    let leads_to_ground = |pad: &Pad| {
+        let own = pad.net.as_str();
+        let others = model
+            .parts
+            .iter()
+            .filter(|other| other.reference != *reference);
+        let mut behind = others.filter(|other| other.pads.iter().any(|pad| pad.net == own));
+        is_ground(own) || behind.any(|other| other.pads.iter().any(|pad| is_ground(&pad.net)))
+    };
+    let is_open =
+        |pad: &Pad| pad.net.is_empty() || is_unconnected(&pad.net) || !leads_to_ground(pad);
+    let all_open = is_open(first) && pads.all(is_open);
+    all_open.then(|| {
+        let text = format!("the shield of {reference} leads nowhere, so its cable has none");
+        about(TestStatus::Failed, text).pad(first.number.as_deref())
+    })
+}
+
+fn is_shield(model: &Model<'_>, part: &Part, pad: &Pad) -> bool {
+    let number = pad.number.as_deref().unwrap_or_default().to_uppercase();
+    let name = model.pin_name(part, pad).unwrap_or_default().to_uppercase();
+    ["SH", "S", "SHIELD"].contains(&number.trim_end_matches(|own: char| own.is_ascii_digit()))
+        || name.contains("SHIELD")
+        || name.contains("SHLD")
+        || name.contains("SHELL")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::super::model::Design;
+    use super::super::test_support::*;
+    use super::*;
+    use crate::product::Product;
+    use pcbcraft_domain::geometry::Point;
+
+    /// Parts with their nets, each pad a millimetre beside the last one.
+    fn board(parts: &[(&str, &[&str])]) -> BoardGeometry {
+        let mut board = quiet();
+        for (row, (reference, nets)) in parts.iter().enumerate() {
+            for (index, net) in nets.iter().enumerate() {
+                let at = Point::new(10.0 + index as f64, 10.0 + 3.0 * row as f64);
+                let number = (index + 1).to_string();
+                let own = numbered_pad(reference, &number, net, at, &["F.Cu"]);
+                board.shapes.extend(own);
+            }
+        }
+        board
+    }
+
+    fn design(ports: &[(&str, Port)], values: &[(&str, &str)]) -> Design {
+        let own = |(name, port): &(&str, Port)| (name.to_string(), port.clone());
+        let text = |(name, value): &(&str, &str)| (name.to_string(), value.to_string());
+        Design {
+            values: values.iter().map(text).collect(),
+            product: Product {
+                ports: Some(ports.iter().map(own).collect()),
+                frequencies: BTreeMap::new(),
+            },
+            ..Design::default()
+        }
+    }
+
+    fn check(board: &BoardGeometry, design: &Design, settings: Value) -> Line {
+        let lines = run_with_design(board, design, &spec_with(NAME, settings));
+        line(&lines, NAME).clone()
+    }
+
+    const J1: (&str, Port) = (
+        "J1",
+        Port {
+            cable: None,
+            is_shielded: false,
+        },
+    );
+
+    #[test]
+    fn a_bare_pin_beside_a_protected_one_is_found() {
+        let mut own = board(&[
+            ("J1", &["SDA", "SCL", "GND"]),
+            ("U1", &["SDA", "SCL", "GND"]),
+            ("D1", &["SDA", "GND"]),
+        ]);
+        let clamp = pcbcraft_domain::geometry::FootprintName::named("D1", "Diode:D_TVS");
+        own.footprints.push(clamp);
+        let design = design(&[J1], &[]);
+        let found = check(&own, &design, json!({}));
+        assert_eq!(found.status, TestStatus::Failed);
+        assert_eq!(
+            found.texts(),
+            ["J1.2, SCL, has nothing before U1: no clamp and no filter"]
+        );
+        let found = check(&own, &design, json!({ "bare": ["J1.2"] }));
+        assert_eq!(found.status, TestStatus::Passed, "{found:?}");
+        let wrong = Settings {
+            bare: vec!["J1.9".into()],
+        };
+        let wrong = unknown_pins(&wrong, &own);
+        assert!(wrong[0].starts_with("port-protection: bare: no pin 'J1.9'"));
+    }
+
+    #[test]
+    fn a_resistor_alone_warns_and_with_a_capacitor_it_is_a_filter() {
+        let button = |more: &[(&str, &[&str])]| {
+            let all = [
+                ("SW1", &["BTN", "GND"] as &[&str]),
+                ("R1", &["BTN", "BTN_IN"]),
+                ("U1", &["BTN_IN", "GND"]),
+            ];
+            board(&[&all[..], more].concat())
+        };
+        let design = design(&[("SW1", Port::default())], &[("R1", "1k")]);
+        let found = check(&button(&[]), &design, json!({}));
+        assert_eq!(found.status, TestStatus::Warning, "{found:?}");
+        assert_eq!(
+            found.texts(),
+            ["SW1.1, BTN, has only R1 before U1: no clamp and no filter"]
+        );
+        let found = check(&button(&[("C1", &["BTN_IN", "GND"])]), &design, json!({}));
+        assert_eq!(found.status, TestStatus::Passed, "{found:?}");
+        // A pull-up leads to a supply, and that is not a way to a chip.
+        let pulled = board(&[
+            ("SW1", &["BTN", "GND"]),
+            ("R1", &["BTN", "+3V3"]),
+            ("U1", &["+3V3", "GND"]),
+        ]);
+        let found = check(&pulled, &design, json!({}));
+        assert_eq!(found.status, TestStatus::Passed, "{found:?}");
+    }
+
+    #[test]
+    fn a_supply_needs_a_capacitor_that_takes_the_pulse_up() {
+        let own = board(&[
+            ("J1", &["+24V", "GND"]),
+            ("C1", &["+24V", "GND"]),
+            ("U1", &["+24V", "GND"]),
+        ]);
+        for (value, status) in [("100nF", TestStatus::Failed), ("10uF", TestStatus::Passed)] {
+            let found = check(&own, &design(&[J1], &[("C1", value)]), json!({}));
+            assert_eq!(found.status, status, "{value}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_shield_has_to_lead_to_ground() {
+        let shielded = Port {
+            cable: Some(5.0),
+            is_shielded: true,
+        };
+        let design = design(&[("J1", shielded)], &[]);
+        let with = |shield: &str, more: &[(&str, &[&str])]| {
+            let mut own = board(&[&[("J1", &["SIG", "GND"] as &[&str])], more].concat());
+            let at = Point::new(30.0, 30.0);
+            let pads = numbered_pad("J1", "SH", shield, at, &["F.Cu"]);
+            own.shapes.extend(pads);
+            check(&own, &design, json!({}))
+        };
+        let found = with("SHIELD", &[]);
+        assert_eq!(
+            found.texts(),
+            ["the shield of J1 leads nowhere, so its cable has none"]
+        );
+        assert!(
+            found.notes[0].contains("J1 has a cable of 5 m"),
+            "{found:?}"
+        );
+        assert_eq!(with("GND", &[]).status, TestStatus::Passed);
+        let bonded = with("SHIELD", &[("C1", &["SHIELD", "GND"])]);
+        assert_eq!(bonded.status, TestStatus::Passed, "{bonded:?}");
+    }
+
+    #[test]
+    fn without_ports_nothing_is_judged_and_a_note_says_so() {
+        let own = board(&[("J1", &["SDA", "GND"]), ("U1", &["SDA", "GND"])]);
+        let found = check(&own, &Design::default(), json!({}));
+        assert_eq!(found.status, TestStatus::Passed);
+        assert!(found.notes[0].contains("product.ports"), "{found:?}");
+        assert!(found.notes[0].ends_with("these could be J1"), "{found:?}");
+    }
+}

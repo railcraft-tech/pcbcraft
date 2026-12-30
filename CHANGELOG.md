@@ -10,10 +10,13 @@ Built after [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
 
 - The end of a test run names the tests that have no result because a program such as ngspice, GHDL, Elmer, or `kicad-cli` is missing, and how to get it ([guide](docs/user-guide/tests.md#a-test-without-a-result)). In the data that is `missing`, `noResult`, and `needs`, and in JUnit XML an `error`.
 - `tests list` and `tests init type` say when the program of a test is missing.
+- The block [`product`](docs/user-guide/product.md) in `pcbcraft.yaml` says which connectors and buttons lead outside, how long and shielded their cables are, and which parts and nets have which frequency. `EMCValidator` reads it.
+- `EMCValidator`, `port-protection`: each pin of a port that reaches a chip without a clamp or a filter, and a shield that leads nowhere.
 
 ### Changed
 
 - A test that could not find anything out is never saved in a baseline, and a baseline never makes it pass. Before, a run without ngspice turned green when its baseline was made without ngspice too.
+- With `product.ports`, `EMCValidator.io-filtering` asks only the ports for a filter, and a connector inside the product is left alone.
 - `tests init` keeps the comments, blank lines, and order of `pcbcraft.yaml`.
 
 ## 2026-12-30

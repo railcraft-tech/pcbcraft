@@ -31,6 +31,7 @@ pub static GUIDE: &[Page] = pages![
     "nets.md",
     "panels.md",
     "parts.md",
+    "product.md",
     "scripting.md",
     "spice.md",
     "stackups.md",

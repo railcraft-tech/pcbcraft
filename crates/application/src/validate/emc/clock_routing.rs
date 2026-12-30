@@ -7,9 +7,8 @@ use pcbcraft_domain::geometry::{distance, segment_distance, Point};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::classify::is_connector;
 use super::model::{Model, Part, Track, Zone};
-use super::nets::{is_ground, is_outer, is_power, net_has_token};
+use super::nets::{is_ground, is_outer, is_power};
 use super::{finish, lambda_mm, number_schema, object_schema, string_list_schema, tokens};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
@@ -114,21 +113,27 @@ impl Outside<'_> {
 
 pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     const NAME: &str = "clock-routing";
-    let limit = match length_limit(settings) {
+    let length = match length_limit(settings) {
         Ok(limit) => limit,
         Err(message) => return finish(NAME, vec![Finding::new(TestStatus::Failed, message)]),
     };
     let reach = settings
         .connector_mm
         .unwrap_or_else(|| connector_reach(model));
-    let limits = Limits {
-        length: limit,
+    let limits = |net: &str| Limits {
+        length: match (
+            settings.frequency_mhz,
+            model.design.product.frequencies.get(net),
+        ) {
+            (None, Some(hertz)) => length.min(harmonic_length(hertz / 1e6, settings.epsilon_r)),
+            _ => length,
+        },
         reach,
         outer: (model.board.copper_layers.len() > 2).then_some(settings.outer_fraction),
     };
     let findings = clocks(model, settings, reach)
         .into_iter()
-        .filter_map(|(net, clock)| clock.finding(net, &limits))
+        .filter_map(|(net, clock)| clock.finding(net, &limits(net)))
         .collect();
     finish(NAME, findings)
 }
@@ -145,17 +150,13 @@ fn clocks<'a>(
     settings: &Settings,
     reach: f64,
 ) -> BTreeMap<&'a str, Clock<'a>> {
-    let connectors: Vec<&Part> = model
-        .parts
-        .iter()
-        .filter(|part| is_connector(part))
-        .collect();
+    let connectors: Vec<&Part> = model.connectors().collect();
     let planes: Vec<(&str, Vec<&Zone>)> = ["F.Cu", "B.Cu"]
         .map(|layer| (layer, pours_below(model, layer)))
         .into();
     let mut found: BTreeMap<&str, Clock> = BTreeMap::new();
     for track in &model.tracks {
-        if !net_has_token(&track.net, &settings.nets) {
+        if !model.is_clock(&track.net, &settings.nets) {
             continue;
         }
         let clock = found.entry(&track.net).or_default();
@@ -318,6 +319,11 @@ impl<'a> Clock<'a> {
     }
 }
 
+/// λ/20 at the fifth harmonic. A longer line begins to be an antenna for it.
+fn harmonic_length(mhz: f64, epsilon_r: f64) -> f64 {
+    lambda_mm(5.0 * mhz, epsilon_r).map_or(f64::INFINITY, |lambda| lambda / 20.0)
+}
+
 /// The smallest of `maxLengthMm`, λ/20 at five times `frequencyMHz`, and the
 /// rise-time critical length.
 fn length_limit(settings: &Settings) -> Result<f64, String> {
@@ -326,9 +332,10 @@ fn length_limit(settings: &Settings) -> Result<f64, String> {
     }
     let mut limit = settings.max_length_mm;
     if let Some(mhz) = settings.frequency_mhz {
-        let lambda = lambda_mm(5.0 * mhz, settings.epsilon_r)
-            .ok_or_else(|| "frequencyMHz must be positive".to_string())?;
-        limit = limit.min(lambda / 20.0);
+        if mhz <= 0.0 {
+            return Err("frequencyMHz must be positive".into());
+        }
+        limit = limit.min(harmonic_length(mhz, settings.epsilon_r));
     }
     if let Some(rise) = settings.rise_time_ns {
         if rise <= 0.0 {
@@ -341,10 +348,29 @@ fn length_limit(settings: &Settings) -> Result<f64, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::model::Design;
     use super::super::test_support::*;
     use crate::ports::TestStatus;
     use pcbcraft_domain::geometry::{rectangle, BoardGeometry, Point, Shape};
     use serde_json::json;
+
+    #[test]
+    fn a_net_whose_frequency_the_product_names_is_a_clock_with_its_own_limit() {
+        let mut board = quiet();
+        let own = track("PIXELS", "F.Cu", Point::new(20.0, 40.0), 60.0, 0.2);
+        board.shapes.push(own);
+        let found = |hertz: Option<f64>| {
+            let mut design = Design::default();
+            let own = hertz.map(|hertz| ("PIXELS".to_string(), hertz));
+            design.product.frequencies.extend(own);
+            let lines = run_with_design(&board, &design, &spec_only());
+            line(&lines, "clock-routing").texts().join("; ")
+        };
+        assert_eq!(found(None), "");
+        assert_eq!(found(Some(10e6)), "");
+        let said = "PIXELS is 60.0 mm of clock routing, past 57.2 mm";
+        assert_eq!(found(Some(25e6)), said);
+    }
 
     fn clock(length: f64) -> BoardGeometry {
         let mut board = quiet();

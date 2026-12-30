@@ -11,8 +11,9 @@ use serde_yaml::{Mapping, Value};
 use thiserror::Error;
 
 use crate::live::OnErrors;
+use crate::product::{self, Product};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Config {
     pub skipped: Vec<String>,
     pub groups: BTreeMap<String, Vec<String>>,
@@ -22,6 +23,7 @@ pub struct Config {
     pub panels: BTreeMap<String, NamedPanel>,
     pub kicad: KicadConfig,
     pub export: ExportConfig,
+    pub product: Product,
 }
 
 /// One entry under `panels`: the arguments of `panel make`, each under the name of
@@ -91,6 +93,8 @@ pub enum ConfigError {
     RepeatedGroupEntry { group: String, name: String },
     #[error("pcbcraft.yaml: script '{0}' needs a name and a file")]
     EmptyScript(String),
+    #[error("pcbcraft.yaml: product.{0}")]
+    Product(String),
     #[error("pcbcraft.yaml: '{0}' is no name for a panel, because its file is called like it")]
     PanelName(String),
     #[error("pcbcraft.yaml: panel '{panel}': {what}")]
@@ -112,6 +116,8 @@ struct FileConfig {
     kicad: KicadConfig,
     #[serde(default)]
     export: ExportConfig,
+    #[serde(default)]
+    product: product::Written,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -147,6 +153,8 @@ pub fn parse_config(text: &str) -> Result<Config, ConfigError> {
     for (name, panel) in &file.panels {
         ensure_panel(name, panel)?;
     }
+    let product = file.product.read();
+    let product = product.map_err(|err| ConfigError::Product(format!("{err:#}")))?;
     Ok(Config {
         skipped: file.tests.skipped,
         groups: normalize_groups(file.tests.groups)?,
@@ -154,6 +162,7 @@ pub fn parse_config(text: &str) -> Result<Config, ConfigError> {
         panels: file.panels,
         kicad: file.kicad,
         export: file.export,
+        product,
     })
 }
 
@@ -358,6 +367,29 @@ mod tests {
             let said = error(&format!("panels:\n  {name}:\n    rows: 2\n"));
             assert!(said.contains("no name for a panel"), "{said}");
         }
+    }
+
+    #[test]
+    fn a_product_says_what_a_cable_reaches_and_what_switches() {
+        let text = "product:\n  ports:\n    J1: { cable: 1.5m }\n    J2: { cable: 2000mm, shielded: true }\n    SW1:\n  frequencies:\n    U3: 500kHz\n    CLK: 25e6\n";
+        let product = parse_config(text).unwrap().product;
+        let ports = product.ports.unwrap();
+        let cables: Vec<_> = ports.values().map(|port| port.cable).collect();
+        assert_eq!(cables, [Some(1.5), Some(2.0), None]);
+        assert!(ports["J2"].is_shielded && !ports["J1"].is_shielded);
+        assert_eq!(product.frequencies["U3"], 500e3);
+        assert_eq!(product.frequencies["CLK"], 25e6);
+        assert_eq!(parse_config("tests: {}\n").unwrap().product.ports, None);
+
+        let error = |text: &str| parse_config(text).unwrap_err().to_string();
+        let said = error("product:\n  ports:\n    J1: { cable: long }\n");
+        assert!(said.contains("product.ports.J1.cable: "), "{said}");
+        let said = error("product:\n  frequencies: { U3: 0Hz }\n");
+        assert_eq!(
+            said,
+            "pcbcraft.yaml: product.frequencies.U3: has to be above 0"
+        );
+        assert!(error("product:\n  ports:\n    J1: { cabel: 1m }\n").contains("cabel"));
     }
 
     #[test]

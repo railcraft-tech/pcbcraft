@@ -13,6 +13,7 @@ pub enum Unit {
     Watt,
     Second,
     Hertz,
+    Metre,
 }
 
 impl Unit {
@@ -27,6 +28,7 @@ impl Unit {
             Self::Watt => &["w"],
             Self::Second => &["s"],
             Self::Hertz => &["hz"],
+            Self::Metre => &["m"],
         }
     }
 
@@ -40,6 +42,7 @@ impl Unit {
             Self::Watt => "6W",
             Self::Second => "100us",
             Self::Hertz => "10kHz",
+            Self::Metre => "1.5m",
         }
     }
 }

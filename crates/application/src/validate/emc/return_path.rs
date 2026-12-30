@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 
 use super::clock_routing::clock_tokens;
 use super::model::{Model, Zone};
-use super::nets::net_has_token;
 use super::{finish, object_schema, pass};
 use crate::geometry::{
     free_json, ground_net, ground_points, is_signal, lonely, round_mm, Fit, FreeOptions, Lonely,
@@ -52,7 +51,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         .into_iter()
         .zip(repairs)
         .map(|(Lonely { via, away: nearest }, repair)| {
-            let status = if net_has_token(&via.net, &clock) {
+            let status = if model.is_clock(&via.net, &clock) {
                 TestStatus::Failed
             } else {
                 TestStatus::Warning

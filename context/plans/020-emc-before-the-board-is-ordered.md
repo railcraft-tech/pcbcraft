@@ -21,7 +21,7 @@ Each stage can be used by itself. It ends with its tests, the user guide, the sk
 | Stage | What | Done when | State |
 |---|---|---|---|
 | 1. Honest results | A missing program is an error of its own (`ports::ProgramMissing`). It never gets into a baseline and is never known. The end of a run says once which tests have no result and how to install the program. `<error>` in JUnit. Comments in `pcbcraft.yaml` stay | With `NGSPICE=/nope` a mixed run fails only the simulated tests and never turns green with a baseline | 2026-12-30, installed |
-| 2. The product and its ports | `product.ports` and `product.frequencies` in `pcbcraft.yaml`, read by `EMCValidator`. The check `port-protection`: each pin that leaves the product has a clamp or a filter, or is named as bare | A project without `product` gives the same output but for a note. A bare pin beside a protected one is found | open |
+| 2. The product and its ports | `product.ports` and `product.frequencies` in `pcbcraft.yaml`, read by `EMCValidator`. The check `port-protection`: each pin that leaves the product has a clamp or a filter, or is named as bare | A project without `product` gives the same output but for a note. A bare pin beside a protected one is found | 2026-12-30, installed |
 | 3. Filters and supplies | The test `FrequencyResponse`: an impedance or a transfer stays below a limit from one frequency to another. `Simulation` gets the longest time beyond a level, and energy. The scripts `emi-filter` and `pdn` | The experiments 1 and 4 of the review give the same numbers as tests. Without the damping branch the filter test fails near 340 kHz | open |
 | 4. Disturbances at a port | The test `PortImmunity` with `dip`, `esd`, `surge`, and `burst`, and a script for each. The inductance of the return comes from the layout, by `b.inductance` | The experiments 2, 3, 5, and 6 are repeated. Each generator is tested open and shorted before it meets a circuit | open |
 | 5. Measured traces | The test `SpectrumLimits`: a CSV file of an analyser or a simulation against a limit line with its source. `harmonic-limits` uses the same comparison | A peak trace against a quasi-peak limit is refused, and so is a band without points. `harmonic-limits` gives its old output | open |
@@ -51,3 +51,14 @@ Stage 5 comes before RED, because the power density, the bandwidth, and the unwa
 - `tests init` adds its lines to the text of `pcbcraft.yaml` (`config/edit.rs`), reads the result again, and compares it with what it should say. A way to write that it does not know is written anew when there is no comment to lose, and is an error that names the lines to add when there is one. A YAML library that keeps comments would be a new dependency for a single command.
 - `Simulation` still calculates before the scheduler knows which of its lines are skipped. All limits of a file share one run, and an error is one line then and not one for each limit. The new tests with a run for each event make one `Job` for each, so a skipped event costs nothing.
 
+
+### The product and its ports
+
+- `ports` and `frequencies` are all of `product` so far. Both have readers: ports in `port-protection`, `io-filtering`, `esd-path`, and `clock-routing`, frequencies in the four checks that know clocks.
+- **Without `ports` the new check judges nothing.** On a copy of longfred-v1b 14 parts are called like a connector, and six of them are inside the product. Guessing would have failed those. The note names the parts that could be ports, so an agent finds the key.
+- **Every pin is followed to the first chip**, through up to three parts that let a pulse through. A clamp or a filter on the way ends the search, and so does 1 µF to ground, the limit that `esd-path` already has, or a resistor with a capacitor behind it. What counts as a chip is every part that is not passive, a contact, or mechanical, so an unknown letter is asked about instead of passed over.
+- Nothing before a chip fails, and a resistor alone warns: 1 kΩ limits the current of a pulse, but a small one sparks over.
+- With named ports, `io-filtering` leaves the other connectors alone. That takes away the warnings that people skipped.
+- On the copy with eight ports named, the check found nine pins: three lines of a display, the encoder behind 2.2 kΩ without a capacitor, and the terminals of the battery. USB with its clamps passed. All nine are true, and a battery that is soldered in needs no entry under `ports`.
+- The old output of that board is the same but for the note.
+- A name that the board does not have stops only the tests that read the block, with the names of the same kind as a hint.

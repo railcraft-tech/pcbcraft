@@ -1049,7 +1049,7 @@ fn bound_schema() -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::super::scheduler::tests::{no_elmer, NO_FOOTPRINTS};
+    use super::super::scheduler::tests::{no_elmer, NO_FOOTPRINTS, NO_PRODUCT};
     use super::super::scheduler::TestContext;
     use super::super::validator::find;
     use super::*;
@@ -1113,6 +1113,7 @@ mod tests {
             corrections: None,
             drawings: &super::super::scheduler::tests::NoAssembly,
             solids: &super::super::scheduler::tests::NoSolids,
+            product: &NO_PRODUCT,
         })
     }
 

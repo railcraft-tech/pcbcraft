@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::clock_routing::clock_tokens;
 use super::model::Model;
-use super::nets::{is_ground, is_outer, is_power, net_has_token};
+use super::nets::{is_ground, is_outer, is_power};
 use super::{finish, number_schema, object_schema, pass};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::spatial::Segments;
@@ -85,7 +85,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     }
     let mut findings = Vec::new();
     for (net, (gap, layer, at)) in closest {
-        let status = if net_has_token(net, &clock) {
+        let status = if model.is_clock(net, &clock) {
             TestStatus::Failed
         } else {
             TestStatus::Warning

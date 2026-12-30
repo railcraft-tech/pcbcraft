@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::classify::{is_connector, is_external, is_filter};
+use super::classify::{is_connector, is_filter};
 use super::model::{pad_gap, Model, Part};
 use super::nets::{is_ground, is_power};
 use super::{finish, number_schema, object_schema};
@@ -49,7 +49,9 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     let filters: Vec<&Part> = model.parts.iter().filter(|part| is_filter(part)).collect();
     for connector in model.parts.iter().filter(|part| is_connector(part)) {
         let nets = signal_nets(connector);
-        if !nets.is_empty() {
+        // One that the product does not name as a port stays inside it.
+        let is_inside = model.named_port(connector) == Some(false);
+        if !nets.is_empty() && !is_inside {
             let nearest = filters
                 .iter()
                 .filter(|filter| filter.reference != connector.reference)
@@ -60,7 +62,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
                     Some((gap, *filter))
                 })
                 .min_by(|left, right| left.0.total_cmp(&right.0));
-            let status = if is_external(connector) {
+            let status = if model.is_external(connector) {
                 TestStatus::Failed
             } else {
                 TestStatus::Warning

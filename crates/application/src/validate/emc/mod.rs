@@ -17,7 +17,7 @@ mod inductor_leakage;
 mod io_filtering;
 mod model;
 mod pair_impedance;
-use pcbcraft_domain::net::roles as nets;
+mod port_protection;
 mod return_path;
 mod stackup;
 mod switching_copper;
@@ -26,11 +26,13 @@ mod via_stitching;
 #[cfg(test)]
 pub(super) mod test_support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::geometry::{BoardFacts, BoardGeometry};
+use pcbcraft_domain::names::{letters, unknown};
+use pcbcraft_domain::net::roles as nets;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -41,6 +43,7 @@ pub(super) use clock_routing::clock_tokens;
 use super::scheduler::TestContext;
 use super::validator::{checks_schema, ready_jobs, spec_schema, Job, Line, ValidatorInterface};
 use crate::ports::{FieldSolver, Finding, ProgramMissing, TestStatus};
+use crate::product::Product;
 use model::{Design, Model};
 
 const DETAIL_CAP: usize = 12;
@@ -140,6 +143,12 @@ const CHECKS: &[CheckDef] = &[
         run: |model, settings| Ok(esd_path::run(model, &parse(settings)?).into()),
     },
     CheckDef {
+        name: port_protection::NAME,
+        default_enabled: true,
+        schema: port_protection::schema,
+        run: |model, settings| Ok(port_protection::run(model, &parse(settings)?).into()),
+    },
+    CheckDef {
         name: "inductor-leakage",
         default_enabled: true,
         schema: inductor_leakage::schema,
@@ -206,6 +215,50 @@ struct CheckConfig {
 
 fn enabled_on() -> bool {
     true
+}
+
+impl Spec {
+    /// `None` when the test does not have the check, or turned it off.
+    fn settings_of<T: DeserializeOwned>(&self, check: &str) -> Option<T> {
+        let own = self.checks.get(check).filter(|check| check.enabled)?;
+        parse(&own.settings).ok()
+    }
+}
+
+/// What `product` in `pcbcraft.yaml` names and the board does not have.
+fn unknown_in_product(product: &Product, board: &BoardGeometry) -> Vec<String> {
+    let pads = board
+        .shapes
+        .iter()
+        .filter_map(|shape| shape.reference.as_deref());
+    let parts: Vec<&str> = pads.collect::<BTreeSet<_>>().into_iter().collect();
+    let wrong = |key: &str, kind: &str, name: &String, known: &[&str]| {
+        let is_known = known.contains(&name.as_str());
+        (!is_known).then(|| {
+            format!(
+                "product.{key} in pcbcraft.yaml: {}",
+                unknown(kind, name, known)
+            )
+        })
+    };
+    let ports = product.ports.iter().flat_map(BTreeMap::keys);
+    let ports = ports.filter_map(|name| {
+        // Of all parts, those of the same kind say more than the first ones.
+        let is_like = |own: &&str| letters(own) == letters(name);
+        let like: Vec<&str> = parts.iter().copied().filter(is_like).collect();
+        wrong(
+            "ports",
+            "part",
+            name,
+            if like.is_empty() { &parts } else { &like },
+        )
+    });
+    let nets = board.shapes.iter().filter_map(|shape| shape.net.as_deref());
+    let either: BTreeSet<&str> = nets.chain(parts.iter().copied()).collect();
+    let either: Vec<&str> = either.into_iter().collect();
+    let sources = product.frequencies.keys();
+    let sources = sources.filter_map(|name| wrong("frequencies", "part or net", name, &either));
+    ports.chain(sources).collect()
 }
 
 pub fn scaffold_checks() -> Value {
@@ -292,14 +345,17 @@ impl ValidatorInterface for EMCValidator {
         let Ok(spec) = serde_json::from_value::<Spec>(spec.clone()) else {
             return Vec::new();
         };
-        let check = spec.checks.get(pair_impedance::NAME);
-        let settings = check.filter(|check| check.enabled);
-        let settings = settings.and_then(|check| parse(&check.settings).ok());
-        let board = ctx.boards.load(Path::new(&spec.project));
-        match (settings, board) {
-            (Some(settings), Ok(board)) => pair_impedance::unknown_nets(&settings, &board),
-            _ => Vec::new(),
+        let Ok(board) = ctx.boards.load(Path::new(&spec.project)) else {
+            return Vec::new();
+        };
+        let mut wrong = unknown_in_product(ctx.product, &board);
+        if let Some(own) = spec.settings_of(pair_impedance::NAME) {
+            wrong.extend(pair_impedance::unknown_nets(&own, &board));
         }
+        if let Some(own) = spec.settings_of(port_protection::NAME) {
+            wrong.extend(port_protection::unknown_pins(&own, &board));
+        }
+        wrong
     }
 
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
@@ -312,6 +368,7 @@ impl ValidatorInterface for EMCValidator {
         let footprints = ctx.boards.footprints(project)?;
         let mut design = Design {
             rules: ctx.boards.rules(project)?,
+            product: ctx.product.clone(),
             ..Design::default()
         };
         for part in symbols {

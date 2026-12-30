@@ -1,0 +1,29 @@
+# The product around the board
+
+[User guide](README.md)
+
+KiCad knows the board. It does not know which connector a cable from outside goes into, which one stays inside the case, and how fast something switches. The block `product` in `pcbcraft.yaml`, beside the project, says that once for all tests:
+
+```yaml
+product:
+  ports:                # what a cable or a hand reaches
+    J1: { cable: 1.5m }
+    J2: { cable: 5m, shielded: true }
+    SW1:
+  frequencies:          # what switches or oscillates: a part or a net
+    U3: 500kHz
+    /CLK: 25MHz
+```
+
+Everything in it is optional, and a project without it is tested as before. It holds facts. What a test asks, and its limits, stay in the file of the test, and a setting there wins over the product.
+
+| Key | Meaning | Who reads it |
+| --- | --- | --- |
+| `ports` | The parts that lead out of the product, by their reference: connectors, buttons, the terminals of a battery that the user changes. A part without details is written with nothing, or `{}`, behind it | [`EMCValidator`](tests/EMCValidator.md): `port-protection` looks at each pin of a port. `io-filtering` takes connectors that are not named for ones inside the product, and leaves their filters alone. `esd-path` and `clock-routing` count every port as a connector |
+| `ports.….cable` | The longest cable that is used with it | `port-protection` says from 3 m on that bursts matter, and from 30 m on surges |
+| `ports.….shielded` | The cable has a shield | `port-protection`: the shield of the connector has to lead to ground |
+| `frequencies` | The frequency of a clock or a converter, by a net or a part | `clock-routing`, `return-path`, `crosstalk`, and `board-edge` treat such a net as a clock, whatever it is called. `clock-routing` also keeps it below a twentieth of the wavelength of its fifth harmonic, which is 57 mm for 25 MHz |
+
+Lengths, times, and frequencies are texts with a unit. Millimetres are `500mm`.
+
+A name that the board does not have is a mistake in the file: the tests that read the block [do not run](tests.md#a-file-that-cannot-run), and say which names come close. An unknown key stops every command that reads `pcbcraft.yaml`, as everywhere in this file.

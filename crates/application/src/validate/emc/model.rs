@@ -10,8 +10,10 @@ use pcbcraft_domain::geometry::{
 };
 use pcbcraft_domain::parts::{parse_quantity, Dimension};
 
-use super::nets::{is_ground, is_power, pair_names};
+use super::classify;
+use super::nets::{is_ground, is_power, net_has_token, pair_names};
 use crate::geometry::{board_area, covered, PLANE_FILL};
+use crate::product::Product;
 use crate::validate::spatial::{PointGrid, Segments};
 
 pub(super) struct Model<'a> {
@@ -45,6 +47,7 @@ pub struct Design {
     /// References of the parts that are marked "do not populate".
     pub unfitted: HashSet<String>,
     pub rules: Option<Arc<ClearanceRules>>,
+    pub product: Product,
 }
 
 pub(super) struct Part {
@@ -222,6 +225,34 @@ impl<'a> Model<'a> {
             .pin_names
             .get(&part.pin(pad))
             .map(String::as_str)
+    }
+
+    /// What a cable goes into, and besides that everything that the product names
+    /// as a port, such as a button.
+    pub fn is_connector(&self, part: &Part) -> bool {
+        classify::is_connector(part) || self.named_port(part) == Some(true)
+    }
+
+    pub fn connectors(&self) -> impl Iterator<Item = &Part> {
+        self.parts.iter().filter(|part| self.is_connector(part))
+    }
+
+    /// Whether it leads out of the product. Without the ports of the product the
+    /// name of its footprint has to say it.
+    pub fn is_external(&self, part: &Part) -> bool {
+        self.named_port(part)
+            .unwrap_or_else(|| classify::is_external(part))
+    }
+
+    /// A net that is called like a clock, or whose frequency the product names.
+    pub fn is_clock(&self, net: &str, words: &[String]) -> bool {
+        net_has_token(net, words) || self.design.product.frequencies.contains_key(net)
+    }
+
+    /// `None` when the product names no ports.
+    pub fn named_port(&self, part: &Part) -> Option<bool> {
+        let ports = self.design.product.ports.as_ref()?;
+        Some(ports.contains_key(&part.reference))
     }
 
     pub fn is_fitted(&self, part: &Part) -> bool {

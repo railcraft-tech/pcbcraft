@@ -11,7 +11,7 @@ use pcbcraft_domain::geometry::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::classify::{is_connector, is_tvs, prefix_is};
+use super::classify::{is_tvs, prefix_is};
 use super::model::{pad_gap, shape_center, Model, Pad, Part};
 use super::nets::{is_ground, is_power};
 use super::{finish, number_schema, object_schema};
@@ -20,7 +20,7 @@ use crate::validate::validator::Line;
 
 /// A pulse of 8 kV by IEC 61000-4-2 brings 1.2 µC (150 pF at 8 kV). This much to
 /// ground takes it up with 1.2 V, before a clamp or behind it.
-const HOLDS_A_PULSE_FARADS: f64 = 1e-6;
+pub(super) const HOLDS_A_PULSE_FARADS: f64 = 1e-6;
 
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -61,10 +61,8 @@ pub(super) fn schema() -> Value {
 }
 
 pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
-    let parts = |wanted: fn(&Part) -> bool| -> Vec<&Part> {
-        model.parts.iter().filter(|part| wanted(part)).collect()
-    };
-    let (connectors, clamps) = (parts(is_connector), parts(is_tvs));
+    let connectors: Vec<&Part> = model.connectors().collect();
+    let clamps: Vec<&Part> = model.parts.iter().filter(|part| is_tvs(part)).collect();
     let mut findings = Vec::new();
     for device in &clamps {
         let Some((gap, connector)) = protected(device, &connectors) else {
@@ -217,7 +215,7 @@ fn branches(
         }
         let wires = Wires::new(model.board, &stack, net);
         let [from, to] = [connector, clamp].map(|part| terminal(model, part, net));
-        let others = model.parts.iter().filter(|part| needs_a_clamp(part));
+        let others = model.parts.iter().filter(|part| needs_a_clamp(model, part));
         let mut early: Vec<(Branch, &Part)> = others
             .filter(|part| part.pads.iter().any(|pad| pad.net == net))
             .filter_map(|part| Some((wires.branch(&from, &to, &terminal(model, part, net))?, part)))
@@ -246,8 +244,8 @@ fn branches(
 }
 
 /// A capacitor may stand before the clamp, and a test point has nothing behind it.
-fn needs_a_clamp(part: &Part) -> bool {
-    !is_connector(part) && !is_tvs(part) && !prefix_is(&part.reference, &["C", "TP"])
+fn needs_a_clamp(model: &Model<'_>, part: &Part) -> bool {
+    !model.is_connector(part) && !is_tvs(part) && !prefix_is(&part.reference, &["C", "TP"])
 }
 
 /// A net with the name of a supply, or with the capacitors of one.

@@ -34,6 +34,8 @@ Read the command output. Exit code 1 is a failed check. Exit code 2 is a setup e
 
 "no directory tests/pcbcraft" means that the project has no tests. Say so, and offer `pcbcraft tests init defaults`, which adds ERC, DRC, and the stock check. Do not add tests to a project unasked. When the user wants more for a board, `FootprintSync` (an old footprint on the board), `PadMask` (a pad under solder mask), `ThermalVias` (a hot chip), `MetalClearance` (copper under a screw), `Models3D` (a 3D model that is missing or beside its part), and `JLCPCBDFM` find mistakes that ERC and DRC do not. For a board with a parallel bus, a decoder, or a chain of chips offer `Logic` too: a test in VHDL that finds swapped lines and a wrong bus direction, see the `pcbcraft-ghdl` skill. With `mutate: true` it warns of mistakes in the wiring that its tests would not notice: a gap in the test, not a fault of the board. A change that went through `d.apply()` was still checked by KiCad.
 
+A project with variants (KiCad 10) needs a file for each one that is ordered: `"variant": "NAME"` in the spec of `PartAvailability`, `CplRotation`, and the electrical tests. Without it they see the usual way to fit the board.
+
 ## Only what your edit changed
 
 A board under way fails checks that have nothing to do with the task. Save the findings before the edit, and compare after it:

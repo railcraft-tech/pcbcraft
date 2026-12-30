@@ -36,7 +36,7 @@ From the first panel of a real board, the decoder of 30 × 16 mm (R-26 to R-30 o
 | L-X13 | Models that stand a metre away | The test `Models3D`: a file that is missing, a model that is far from the pads of its part, one that is sunk into the board or floats above it | C |
 | L-X16 | Clearance against a case | `b.clearance_3d(#{ step, at, parts })`: the distance of parts, pads, and pins to solids from a file | C |
 | L-Z4 | Two boards that are plugged together | A file that says which connector meets which, and how the boards lie. The test `BoardStack` checks that the pins that meet have nets that belong together, that the connectors lie on each other, and where the ground is far from a signal | B |
-| D-20 | Variants of KiCad 10 | `--variant` for the exports, `CplRotation`, `PartAvailability`, and pictures; `schematic().variants`; `d.set(ref, #{ variant, dnp, … })` in a draft of a schematic | A |
+| D-20 | Variants of KiCad 10 | `--variant` for the exports, `CplRotation`, `PartAvailability`, and pictures; `schematic().variants`; `d.set(ref, #{ variant, dnp, … })` in a draft of a schematic | me, planned for A |
 | D-17 | Inductance from a pad to ground | `b.inductance(from, net)`, and a table for a whole part. Straight pieces of copper with the known formulas for partial inductances, over a plane as a mirror. No program is needed | B |
 | D-6 | Place and route in one loop | `d.improve(#{ … })`: takes a net that stays open, moves small parts beside the place that is too narrow, takes the tracks there away, routes again, and keeps what is better by a number that the answer shows | me |
 
@@ -81,7 +81,7 @@ Work is divided between three agents and me. Each has a branch from `open-points
 
 Written down as they are made, each worker under a heading of their own.
 
-### Panels and variants (A)
+### Panels (A)
 
 **R-28, the net of drawn copper.** A line or a shape of the board on a copper layer can have a net in KiCad. Two demo projects have such shapes, and KiCad counts them as connected: its DRC names one as the end of a missing connection. So this is not about panels. Decided:
 
@@ -271,6 +271,30 @@ What was decided:
 The times are those of a build for debugging, on 16 cores. Most of the time is GHDL.
 
 Found on the way: on vme-wren the transceiver IC17 connects `VMEF.D8` to `VMEPX.D7`, `D9` to `D6`, and so on, while IC25 goes straight. KiCad's netlist and the board say the same. The lines end at an FPGA, which can put them back in order, so it may be on purpose.
+
+### Variants of KiCad 10 (me)
+
+**How KiCad has them** (10.0.9, tried on the board of `make test-kicad`)
+
+- A sheet has only what is not as usual, for each page: `(variant (name "Lite") (dnp yes) (field …))` in the `(path …)` of a symbol. The box of a sheet can have one too, and it holds for all parts below. The project file has the list with descriptions, but KiCad also knows a variant that only a symbol names.
+- In sheets from before the release (version below 20260306) `in_bom` of a variant means the opposite.
+- `kicad-cli --variant` takes a name that it does not know, also one in other capital letters, for the usual board, and says nothing. So pcbcraft asks first.
+- The netlist has every part with its variants, and whole sheets that are left out are worked out in it. The sheets alone do not say that of a part.
+- A value for a field that the symbol does not have is ignored.
+
+**Decided**
+
+- The netlist has one reader now, `kicad::netlist`. There were two, one for XML and one for s-expressions. The net graph takes the marks of a part from it. That mended a fault: the parts of a sheet that is left out as a whole counted as fitted.
+- A test type does not know what a variant is. The scheduler gives it the net graph of the variant. A type that looks at copper refuses the key, because the copper is the same.
+- `PartAvailability` asks only for parts that somebody orders: fitted, and in the bill of materials. Without this rule a variant would make no difference to it.
+- `d.variant(name)` makes a variant, and `set` takes only names that are there, so that a slip of the pen makes none. It is called like `d.sheet(name)` and `d.group(name)`, which also find what is there already.
+- The draft does not write the project file: a KiCad that has the project open writes its own over it when it is closed. So a new variant exists only where a part differs, and `apply` refuses one without a part instead of losing it.
+- Reference and footprint cannot differ. The board has one footprint for all variants, and KiCad brings no other one to it.
+- A change of the usual state takes away differences that are none any more, as KiCad does when it saves.
+- `kicad update-pcb` carries the list and the differences to the board, as KiCad does. A variant that only the board has stays, with a note: it can be somebody's work, or the old name of another one, and only a person knows which.
+- `Logic` and `s.circuit` see the usual way. They read the sheets, and nobody asked for more yet.
+
+`make test-kicad` makes a variant with a script, leaves out a sheet in another one, brings both to the board, and compares the BOM and the CPL of all three ways with those of `kicad-cli`.
 
 ### Drafts and the router (me)
 

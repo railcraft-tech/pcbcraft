@@ -134,6 +134,14 @@ Each file is one check. Change `spec`. Paths inside it are relative to the JSON 
 }
 ```
 
+### One variant
+
+A test that looks at parts takes the key `variant` in its `spec`, the name of a variant of KiCad 10: `"variant": "Lite"`. It then sees the parts and values of that variant. Without the key it sees the usual way to fit the board. To check several, write a file for each. A name that the schematic does not have is a [file that cannot run](#a-file-that-cannot-run).
+
+These types take it: `PartAvailability`, `CplRotation`, `CatalogValue`, `ResistorPower`, `VoltageRating`, `Divider`, `TimeConstant`, `ParallelPassives`, `SeriesPassives`, and `Simulation`. The copper is the same in every variant, so the tests of the board do not.
+
+### Skipped lines and groups
+
 `pcbcraft.yaml` in the current directory names lines that stay in the report and do not fail the run. The id is the type, a dot, and the line, for example `VoltageRating.C21`. A run without `--name` and `--group` names each entry that fits no line.
 
 ```yaml

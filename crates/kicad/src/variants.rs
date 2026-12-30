@@ -142,7 +142,7 @@ pub(crate) fn of_symbol(path: &SExpr, is_early: bool) -> impl Iterator<Item = Va
 }
 
 /// The variants that the box of a sheet names on its pages.
-pub(crate) fn names_on<'a>(path: &'a SExpr) -> impl Iterator<Item = &'a str> {
+pub(crate) fn names_on(path: &SExpr) -> impl Iterator<Item = &str> {
     of_kind(path, "variant").filter_map(|own| child_atom(own, "name"))
 }
 

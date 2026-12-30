@@ -7,6 +7,7 @@
 - [Tests](tests.md) — automated testing
 - [The product around the board](product.md) — which connectors lead outside, what switches how fast, and which documents belong to it
 - [A record of what was checked](evidence.md) — the results of the tests with their files, programs, and gaps, for technical documentation
+- [A report as PDF](report.md) — a review in Markdown, with its pictures and the record of the tests, as one PDF for a customer or a laboratory
 - [Parts](parts.md) — search the JLCPCB catalog, and find a drop-in alternative
 - [Nets](nets.md) — inspect nets
 - [AI](ai.md) — how to use with AI

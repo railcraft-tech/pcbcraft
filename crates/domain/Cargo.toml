@@ -10,6 +10,7 @@ description = "Board, CPL, net, and supplier types for pcbcraft"
 anyhow = "1"
 csv = "1"
 fancy-regex = "0.14"
+pulldown-cmark = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"

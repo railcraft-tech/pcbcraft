@@ -120,7 +120,7 @@ pub fn sheet_png(
     encode(&sheet)
 }
 
-fn decode(png: &[u8]) -> Result<Pixmap> {
+pub(crate) fn decode(png: &[u8]) -> Result<Pixmap> {
     Pixmap::decode_png(png).map_err(|err| anyhow!("not a PNG: {err}"))
 }
 

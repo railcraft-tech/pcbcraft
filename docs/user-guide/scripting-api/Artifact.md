@@ -2,7 +2,7 @@
 
 [Scripting API](README.md)
 
-A file a command made, held in memory. `export_bom`, `export_pos`, and `export_cpl` return CSV artifacts. `export_gerbers` returns a zip, `export_drawing` a PDF, and `export_evidence` JSON. A PNG comes back as an [`Image`](Image.md), which draws on top of it. An export of a BOM or a CPL that does not match the other list still returns its file, and the reason goes to the log. Nothing is written unless the call passes `output`, which writes the file exactly where the CLI would and still returns the artifact, or the script calls `.save(path)`.
+A file a command made, held in memory. `export_bom`, `export_pos`, and `export_cpl` return CSV artifacts. `export_gerbers` returns a zip, `export_drawing` and `export_report` a PDF, and `export_evidence` JSON. A PNG comes back as an [`Image`](Image.md), which draws on top of it. An export of a BOM or a CPL that does not match the other list still returns its file, and the reason goes to the log. Nothing is written unless the call passes `output`, which writes the file exactly where the CLI would and still returns the artifact, or the script calls `.save(path)`.
 
 An artifact can be passed to any tool argument that takes a path. It is written to a temporary file under its own name, so its extension is kept, and the tool gets that path:
 

@@ -382,6 +382,22 @@ pub struct EvidenceArgs {
     pub format: Option<OutputFormat>,
 }
 
+#[derive(Debug, Args, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportArgs {
+    /// Markdown files, in the order in which they stand in the report. Each begins
+    /// a new page.
+    #[arg(required = true, value_name = "FILE.md")]
+    #[serde(deserialize_with = "one_or_more")]
+    pub files: Vec<PathBuf>,
+    /// Output PDF [default: the first file with the ending `.pdf`].
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// The title of the report [default: the first heading of the first file].
+    #[arg(long)]
+    pub title: Option<String>,
+}
+
 #[derive(Debug, Args, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct TestsDir {

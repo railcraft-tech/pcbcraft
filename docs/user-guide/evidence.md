@@ -18,6 +18,8 @@ Wrote /home/me/power-meter/board-evidence.json
 
 All of them come from the same run. Keep them together with the project as it was, for example under the same tag of git.
 
+`pcbcraft export report board-evidence.md` makes a PDF of the page, alone or behind a [review](report.md).
+
 **The record proves no conformity.** It has calculations and checks of design files, and no measurement. It does not say that the product meets a law or a standard. That is for the manufacturer to decide, and usually needs a laboratory too.
 
 ## What to run

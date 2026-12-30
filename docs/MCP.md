@@ -28,6 +28,8 @@ A name that matches nothing (a net, a footprint reference, a layer, a test, a te
 
 `export_evidence` is `pcbcraft export evidence`: it runs the tests and writes a page and JSON about what came out, with the files and programs it is about. The notes have the counts. Exit code 0 means that the record is written, also when tests failed. See [A record of what was checked](user-guide/evidence.md).
 
+`export_report` is `pcbcraft export report`: it sets the Markdown files in `files` as one PDF, with a table of contents, their PNG pictures, and links. `title` and `output` are optional. A picture that is missing is an error that names the file and the line. The notes name letters that the font does not have. See [A report as PDF](user-guide/report.md).
+
 `kicad_update_pcb` is `pcbcraft kicad update-pcb`: what the board needs to follow the schematic, and with `apply` the change of its file, when nobody has the board open. New errors in the DRC end it as `on_errors` says, like a draft. `refresh` takes the footprints of the parts it names from the library anew, and `footprint` gives another one to a part that is only on the board. `delete_extra` deletes parts that the schematic does not have, and `delete_copper` the copper of nets that no pad has any more. See [Update the board from the schematic](user-guide/kicad.md#update-the-board-from-the-schematic).
 
 `board_setup` is `pcbcraft board setup PROFILE`. `profile` is `jlcpcb`, `pcbway`, `custom`, or `show`. Any other value is refused. Pass `file` when the profile is `custom`.

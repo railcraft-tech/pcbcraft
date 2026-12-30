@@ -128,6 +128,15 @@ Returns an [`Image`](Image.md) of the orthographic 3D view, framed in board mill
 
 Runs the tests and returns an `Artifact` (JSON): what came out, with the files and the programs it is about. `parse_json(export_evidence().text())` is a map with `run`, `files`, `programs`, `asked`, and `documents`. `format: "human"` gives the page. Nothing is written without `output`. A failed test does not throw. See [evidence.md](../evidence.md).
 
+## export_report
+
+Returns an `Artifact` (PDF): the Markdown files in `files` as one report. `title` is optional. Nothing is written without `output`. A picture that is missing throws a `ToolError` that names the file and the line, and letters that the font does not have go to the log. See [report.md](../report.md).
+
+```rhai
+write_text("review.md", "# Review\n\nThe supply is fine.\n");
+export_report(#{ files: ["review.md"], title: "Board C" }).save("review.pdf");
+```
+
 ## tests_run
 
 Returns data, because scripts default to `format: "json"`: `ok`, `summary`, `tests`, and `findings`, every one of them with its `test`, `subtest`, `severity`, and `message`, and where known `net`, `ref`, `at`, `value`, `limit`, `unit`, and `repair`. See [The findings as data](../tests.md#the-findings-as-data).

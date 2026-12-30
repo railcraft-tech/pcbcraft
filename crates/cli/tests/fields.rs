@@ -206,7 +206,10 @@ fn a_computer_without_a_solver_does_not_fail_a_pair() {
     let (_, found) = pair_test(&own, 120, Some("/there/is/no/ElmerSolver"));
     assert_eq!(found[0]["severity"], "warning", "{found}");
     let text = found[0]["message"].as_str().unwrap();
-    assert!(text.contains("Elmer is not installed"), "{text}");
+    assert!(
+        text.contains("there is no program /there/is/no/ElmerSolver"),
+        "{text}"
+    );
 }
 
 #[test]

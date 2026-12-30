@@ -25,8 +25,8 @@ impl Project {
     }
 
     /// R2 (4k7) and R1 (10k) divide what is on GPIO1, with 1 uF at the middle.
-    fn run(&self, limits: Value) -> (Option<i32>, Value) {
-        let spec = json!({
+    fn spec(limits: Value) -> Value {
+        json!({
             "project": "board.kicad_pro",
             "schematic": { "R1": {}, "R2": {} },
             "parts": {
@@ -35,7 +35,11 @@ impl Project {
             },
             "time": "40ms",
             "expect": limits
-        });
+        })
+    }
+
+    fn run(&self, limits: Value) -> (Option<i32>, Value) {
+        let spec = Self::spec(limits);
         let mut child = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
             .args(["tests", "single-run", "Simulation", "--format", "json"])
             .current_dir(&self.0)

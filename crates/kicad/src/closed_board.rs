@@ -261,7 +261,7 @@ pub(crate) fn replace(board: &Path, old: &str, new: &str) -> Result<PathBuf> {
 }
 
 /// The text of a board with every edit in it.
-fn changed(text: &str, edits: &[Edit]) -> Result<String> {
+pub(crate) fn changed(text: &str, edits: &[Edit]) -> Result<String> {
     // Before anything moves, so that a text goes along with its part.
     let looks = edits.iter().filter_map(|edit| match edit {
         Edit::Restyle { id, look } => Some((id.as_str(), look)),

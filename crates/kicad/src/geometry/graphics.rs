@@ -462,7 +462,7 @@ pub(super) fn print_of(
 
 /// KiCad 8 writes `(hide yes)`; older files put a bare `hide` on the text or in
 /// its `(effects …)`.
-fn hidden(expr: &SExpr) -> bool {
+pub(crate) fn hidden(expr: &SExpr) -> bool {
     let flagged = |node: &SExpr| {
         children(node)
             .iter()

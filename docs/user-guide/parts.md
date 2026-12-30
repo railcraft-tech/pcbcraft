@@ -85,6 +85,37 @@ pcbcraft footprint compare own:EC11E_H20mm_Hole Rotary_Encoder:RotaryEncoder_Alp
 
 Both names are `Library:Name`, from the libraries that KiCad knows for the project. The exit code is 0 for different footprints too, because a copy is changed on purpose. The MCP tool is `footprint_compare`. The test [`FootprintSync`](tests/FootprintSync.md) compares the board with its libraries in the same way.
 
+## Take the footprints of a board into a library
+
+A board has a copy of every footprint. When their library is not there, or when a footprint was changed on the board, `pcbcraft footprint export` writes them into a library of the project:
+
+```text
+pcbcraft footprint export --library mine
+```
+
+Each footprint is one file in `mine.pretty` beside the project file, and `fp-lib-table` gets the library when it does not have it. `--library` can also name a library that the project has. In the file a footprint is on the front, not turned, and without what the board and the symbol gave it: nets, fields, ids, and marks such as *do not populate*. Its reference is `REF**`, and its texts are where [most parts](kicad.md#update-the-board-from-the-schematic) have them.
+
+- When parts have the same footprint and it is drawn in another way on some of them, the library gets the one of most parts, and `notes` names the others. Keepouts are not compared.
+- A footprint that the library has already stays as it is. When it is drawn in another way there, nothing is written, and the error names it.
+
+`footprints` in the answer has each `footprint` with its `parts`, and `written`. The schematic still has the old names. A [script](scripting.md) gives it the new ones, and the board follows with [`kicad update-pcb`](kicad.md#update-the-board-from-the-schematic):
+
+```rhai
+// needs: kicad-cli, project
+let made = footprint_export(#{ library: "mine" });
+let s = schematic();
+let known = s.parts.map(|part| part.ref);
+let d = s.draft();
+for one in made.footprints {
+    for part in one.parts {
+        if part in known { d.set(part, #{ footprint: one.footprint }); }
+    }
+}
+emit(d.apply());
+```
+
+A part that is only on the board has no symbol to change, so the script leaves it out. `update-pcb --footprint H3=mine:Hole` gives it the new name.
+
 ## Download a datasheet
 
 `pcbcraft parts download-datasheet --supplier lcsc C55266 --output-dir=datasheets/C55266` reads the LCSC product page and writes into that directory. It does not add a part-number subdirectory. `--supplier` accepts `lcsc`. The part number is `C` plus digits; letter case does not matter.

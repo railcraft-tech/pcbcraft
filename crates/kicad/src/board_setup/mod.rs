@@ -5,6 +5,7 @@
 //! replaced. Every other rule is left byte for byte. A copy is checked with
 //! `kicad-cli pcb drc` before the new files are kept.
 
+mod copper_layers;
 pub(crate) mod json_edit;
 mod loose;
 mod probe;

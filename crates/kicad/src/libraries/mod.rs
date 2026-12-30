@@ -17,6 +17,7 @@ use pcbcraft_domain::names::unknown;
 use crate::net::{children, head, parse_sexp};
 use crate::sexp_util::{child, child_atom};
 
+pub(crate) use footprints::EXTENSION as FOOTPRINT;
 pub(crate) use symbols::renamed;
 
 /// A table of libraries, called as its file is.
@@ -82,6 +83,12 @@ impl Libraries {
             libraries,
             is_complete: settings.is_some(),
         })
+    }
+
+    /// The folder or the file of a library, and whether it is one of the project.
+    pub fn place_of(&self, name: &str) -> Option<(&Path, bool)> {
+        let own = self.libraries.iter().find(|own| own.name == name)?;
+        Some((&own.path, own.is_of_project))
     }
 
     /// The library that `Library:Name` is in, if it is known, and the name.

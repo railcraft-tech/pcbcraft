@@ -47,7 +47,7 @@ Returns data: `ok`, `schematic`, `name`, `confirmed`, `saved`, `takenBack`, `kep
 
 ## kicad_update_pcb
 
-Returns data: `ok`, `upToDate`, `summary`, `add`, `change`, `fields`, `extra`, `nets`, `oldNets`, `notes`, `problems`, `saved`, `takenBack`, `kept`, `backup`, `parity`, and `drc`. Without `apply: true` it only says what the board needs to follow the schematic. `refresh: ["J6"]` takes a footprint from the library anew, and `delete_copper: true` takes away the copper of nets that no pad has any more. `on_errors` decides about an update with new errors in the DRC, as in `kicad_apply`. See [kicad.md](../kicad.md#update-the-board-from-the-schematic).
+Returns data: `ok`, `upToDate`, `summary`, `add`, `change`, `fields`, `extra`, `nets`, `oldNets`, `leftOnPads`, `notes`, `problems`, `saved`, `takenBack`, `kept`, `backup`, `parity`, and `drc`. Without `apply: true` it only says what the board needs to follow the schematic. `refresh: ["J6"]` takes a footprint from the library anew, `footprint: ["H3=Library:Name"]` gives another one to a part that is only on the board, and `delete_copper: true` takes away the copper of nets that no pad has any more. `on_errors` decides about an update with new errors in the DRC, as in `kicad_apply`. See [kicad.md](../kicad.md#update-the-board-from-the-schematic).
 
 ## kicad_resolve
 
@@ -75,7 +75,7 @@ Returns data: `provider`, `layers`, `thicknessMm`, `outerOz`, `innerOz`, `asked`
 
 ## stackup_apply
 
-Returns data: `stackup`, `board`, `changed`, `backup`, `thicknessMm`, `thicknessBeforeMm`, `extraFee`, and `order`. It writes the board file, so a `Board` that was opened before still has the old stackup. See [stackups.md](../stackups.md#stackup-apply).
+Returns data: `stackup`, `board`, `changed`, `layers`, `layersBefore`, `backup`, `thicknessMm`, `thicknessBeforeMm`, `extraFee`, and `order`. It writes the board file, so a `Board` that was opened before still has the old stackup. See [stackups.md](../stackups.md#stackup-apply).
 
 ## impedance_calculate
 
@@ -170,6 +170,10 @@ Returns data: one catalog card, or an array of cards. See [parts.md](../parts.md
 ## footprint_compare
 
 Returns data: `same`, `copy`, `original`, `pads` (what decides whether the part fits, one text for each pad), `looks` (corners, solder mask, paste, and drawings), and `whole` when all pads were mirrored or turned. See [parts.md](../parts.md#compare-a-footprint-with-its-original).
+
+## footprint_export
+
+Returns data: `library`, `folder`, `registered` (the project did not know the library), `footprints`, each with its new name `footprint`, the `parts` that have it, and `written`, and `notes`. It writes into the project. See [parts.md](../parts.md#take-the-footprints-of-a-board-into-a-library).
 
 ## net_dump
 

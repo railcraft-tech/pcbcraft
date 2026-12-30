@@ -18,7 +18,7 @@ use crate::net::{atom_at, children, head, parse_sexp, SExpr};
 use crate::own_rules::project_with;
 use crate::saved::SavedFile;
 use crate::scratch::{copy_library_tables, ScratchDir};
-use crate::sexp_util::{child, child_atom, item_id as uuid};
+use crate::sexp_util::{child, child_atom, gets_id, item_id as uuid};
 
 impl SavedBoard for KiCad {
     fn locked(&self, board: &Path) -> bool {
@@ -544,29 +544,42 @@ fn distorted(before: &SExpr, after: &SExpr, motion: &Motion) -> Vec<String> {
         to: Point::new(to[0], to[1]),
         turn: motion.rotation - angle,
     };
-    // What has no uuid describes the part, or is a 3D model.
-    let unnamed = uneven(before, after, |item| {
-        let own = head(item) == Some("at") || (motion.flip && head(item) == Some("layer"));
-        own || uuid(item).is_some()
-    });
-    let mut wrong: Vec<String> = unnamed.iter().map(|(_, item)| name_of(item)).collect();
-    wrong.sort_unstable();
-    wrong.dedup();
-    let named = |part| -> BTreeMap<&str, &SExpr> {
-        let items = children(part).iter();
-        items.filter_map(|item| Some((uuid(item)?, item))).collect()
+    let fits = |one: &SExpr, other: &SExpr| match (one, other) {
+        (SExpr::List(_), SExpr::List(_)) => {
+            let is_turned_over = motion.flip && head(one).is_some_and(gets_id);
+            if is_turned_over {
+                head(one) == head(other)
+            } else {
+                shift.fits(one, other)
+            }
+        }
+        _ => one == other,
     };
-    let fits = |one: &SExpr, other: &SExpr| match (head(one), head(other)) {
-        _ if !motion.flip => shift.fits(one, other),
-        (one, other) => one == other,
+    let parts = |footprint| -> Vec<&SExpr> {
+        let parts = children(footprint).iter();
+        let own = |part: &&SExpr| {
+            derived(part)
+                || head(part) == Some("at")
+                || (motion.flip && head(part) == Some("layer"))
+        };
+        parts.filter(|part| !own(part)).collect()
     };
-    let mut now = named(after);
-    for (id, item) in named(before) {
-        if !now.remove(id).is_some_and(|now| fits(item, now)) {
-            wrong.push(name_of(item));
+    let mut now = parts(after);
+    let mut wrong: Vec<String> = Vec::new();
+    for part in parts(before) {
+        // Many libraries have no ids, and so have parts that came from them.
+        let id = uuid(part);
+        let twin = now
+            .iter()
+            .position(|other| uuid(other) == id && (id.is_some() || fits(part, other)));
+        let twin = twin.map(|twin| now.remove(twin));
+        if !twin.is_some_and(|twin| fits(part, twin)) {
+            wrong.push(name_of(part));
         }
     }
-    wrong.extend(now.into_values().map(name_of));
+    wrong.extend(now.into_iter().map(name_of));
+    wrong.sort_unstable();
+    wrong.dedup();
     let name = name_of(before);
     for what in &mut wrong {
         what.push_str(&format!(" in {name}"));
@@ -975,6 +988,36 @@ mod tests {
                 "footprint R1"
             ]
         );
+    }
+
+    /// Most libraries of KiCad give their things no id, and KiCad writes one only
+    /// when it saves the board.
+    #[test]
+    fn a_footprint_without_ids_goes_along_too() {
+        let ids = ["t", "c", "p", "z", "o"].map(|id| format!(" (uuid \"{id}\")"));
+        let without: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), "")).collect();
+        let plain = with(PART, &without);
+        let after = |more: &[(&str, &str)]| {
+            let changes = TURNED.iter().chain(more).copied().collect::<Vec<_>>();
+            moved_from(&plain, 180.0, false, &changes)
+        };
+        assert_eq!(after(&[]), [""; 0]);
+        let wider = ("(size 1 1) (layers", "(size 1 2) (layers");
+        assert_eq!(after(&[wider]), ["pad of GND on F.Cu in footprint R1"]);
+        let over = [
+            (
+                "(layer \"F.Cu\") (uuid \"r\") (at 10 20 90)",
+                "(layer \"B.Cu\") (uuid \"r\") (at 30 5 90)",
+            ),
+            (
+                "(at 0 -1 90) (layer \"F.SilkS\")",
+                "(at 0 1 90) (layer \"B.SilkS\")",
+            ),
+        ];
+        assert_eq!(moved_from(&plain, 90.0, true, &over), [""; 0]);
+        let lost = [over[0], over[1], ("(descr \"a resistor\")", "")];
+        let found = moved_from(&plain, 90.0, true, &lost);
+        assert_eq!(found, ["descr in footprint R1"]);
     }
 
     #[test]

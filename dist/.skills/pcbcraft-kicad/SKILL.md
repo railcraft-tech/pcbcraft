@@ -76,11 +76,13 @@ It goes the same way: a draft in a script, pictures, and one `apply` at the end.
 
 A change of the circuit starts there. After it is saved, the board has to follow:
 
-1. `kicad_update_pcb` without `apply` says what would change. `summary` counts the changes. Look at `add`, `change`, `extra`, `nets`, `oldNets`, and `notes`; `fields` has only what is written in the parts, such as descriptions. An `extra` part that somebody placed on purpose, such as a logo or a mounting hole, stays unless you ask for `delete_extra`. Copper of a net that is gone (`oldNets`) stays unless you ask for `delete_copper`.
+1. `kicad_update_pcb` without `apply` says what would change. `summary` counts the changes. Look at `add`, `change`, `extra`, `nets`, `oldNets`, `leftOnPads`, and `notes`; `fields` has only what is written in the parts, such as descriptions. An `extra` part that somebody placed on purpose, such as a logo or a mounting hole, stays unless you ask for `delete_extra`. Copper of a net that is gone (`oldNets`) stays unless you ask for `delete_copper`.
 2. When nobody has the board open, `apply: true` writes it. The new parts wait in rows below the board. When KiCad has it open, the user does it with *Tools > Update PCB from Schematic* and saves, or closes the board so that you can.
 3. Place and route the new parts with a draft.
 
-A footprint that was corrected in its library reaches the board with `refresh: ["J6"]`. Place, side, and angle stay, but the tracks at its pads may not fit any more. Then the DRC has new errors, the update is taken back, and `drc` says where. Only new tracks on the updated board mend that. Tell the user which errors these are, and when they agree, update with `on_errors: "keep"`, end that with `kicad_resolve` and `save`, and draw the tracks at once with a draft.
+Another footprint for a part with a symbol is a change of the schematic. A hole or logo that is only on the board gets it with `footprint: ["H3=Library:Name"]`. The rest of the update happens too, so look at `change` first.
+
+A footprint that was corrected in its library reaches the board with `refresh: ["J6"]`. Place, side, and angle stay, but the tracks at its pads may not fit any more. Then the DRC has new errors, the update is taken back, and `drc` says where. Only new tracks on the updated board mend that. Tell the user which errors these are, and when they agree, update with `on_errors: "keep"`, end that with `kicad_resolve` and `save`, and mend the tracks at once with a draft: `d.unroute(#{ pad: "R79.1" })` for each pad in `leftOnPads`, then the new ones.
 
 ## When KiCad finds errors
 

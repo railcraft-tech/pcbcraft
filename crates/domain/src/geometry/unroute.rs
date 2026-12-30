@@ -62,9 +62,9 @@ pub enum Pick<'a> {
         net: Option<&'a str>,
         layer: Option<&'a str>,
     },
-    /// The stretches that end at a pad.
+    /// The stretches that end at a pad, and those of other nets that lie on it.
     Pad { reference: &'a str, number: &'a str },
-    /// The stretches that end at any pad of a part.
+    /// The same for all pads of a part.
     Part(&'a str),
     /// These and nothing else.
     Ids(&'a [String]),
@@ -95,6 +95,8 @@ pub struct Picked {
     pub items: BTreeSet<usize>,
     /// What belongs to the choice and has a [`Hold`].
     pub stays: BTreeSet<usize>,
+    /// Those that lie on one of the pads and are of another net than the pad.
+    pub foreign: BTreeSet<usize>,
     locks: Locks,
 }
 
@@ -228,12 +230,43 @@ impl BoardGeometry {
             let web = Web::new(self, net, gone);
             let ends = web.ends.iter().map(|(_, end)| *end);
             let starts = ends.filter(|end| {
-                let mut own = pads.iter().filter(|pad| web.pads.contains(pad));
+                let own = |pad: &&usize| self.shapes[**pad].net.as_deref() == Some(net);
+                let mut own = pads.iter().filter(own);
                 own.any(|&pad| web.ends_in(*end, pad))
             });
             let starts: Vec<usize> = starts.map(|(item, _)| item).collect();
             web.stretches(starts, picked);
         }
+        let mut foreign: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+        for item in pads.iter().flat_map(|&pad| self.foreign_copper(pad)) {
+            if !gone.contains(&item) {
+                let net = self.copper_net(item).unwrap_or_default();
+                foreign.entry(net).or_default().insert(item);
+            }
+        }
+        for (net, starts) in foreign {
+            picked.foreign.extend(&starts);
+            Web::new(self, net, gone).stretches(starts, picked);
+        }
+    }
+
+    /// The tracks and vias on a pad that are of another net. They short it, for
+    /// example since the pad got a new net from the schematic.
+    pub fn foreign_copper(&self, pad: usize) -> impl Iterator<Item = usize> + '_ {
+        let own = &self.shapes[pad];
+        let net = own.net.as_deref().unwrap_or_default();
+        let window = self.shape_window(pad).occupied;
+        (0..self.copper.len()).filter(move |&item| {
+            let mut shapes = self.copper[item].shapes.clone();
+            self.copper_net(item).unwrap_or_default() != net
+                && shapes.any(|index| {
+                    let shape = &self.shapes[index];
+                    shape.source != Source::Hole
+                        && shape.layer == own.layer
+                        && self.shape_meets(index, window)
+                        && is_joined(&shape.occupied, &own.occupied)
+                })
+        })
     }
 
     /// The track or via at a point, or the nearest one within [`REACH`].
@@ -326,7 +359,8 @@ struct Web<'a> {
     items: Vec<usize>,
     /// From left to right.
     ends: Vec<(Point, End)>,
-    /// Shapes of the board.
+    /// Shapes of the board: the pads of the net, and those of others in which
+    /// its copper ends.
     pads: BTreeSet<usize>,
     zones: Vec<usize>,
     /// Ends in no pad and not exactly where another item ends, with the end of
@@ -365,6 +399,7 @@ impl<'a> Web<'a> {
             items,
             ends,
         };
+        web.pads.extend(web.pads_at_ends());
         let ends = web.ends.iter().map(|(_, end)| *end);
         let lone = ends.filter(|&end| web.at_once(end).next().is_none() && !web.in_pad(end));
         let lone: Vec<End> = lone.collect();
@@ -378,6 +413,20 @@ impl<'a> Web<'a> {
             }
         }
         web
+    }
+
+    /// The pads in which something ends, whatever their nets are.
+    fn pads_at_ends(&self) -> Vec<usize> {
+        let is_at_end = |&pad: &usize| {
+            let window = self.board.shape_window(pad).occupied;
+            let first = self.ends.partition_point(|(at, _)| at.x < window.x_min);
+            let near = self.ends[first..].iter();
+            let mut near = near.take_while(|(at, _)| at.x <= window.x_max);
+            near.any(|(_, end)| self.ends_in(*end, pad))
+        };
+        let pads = (0..self.board.shapes.len())
+            .filter(|&index| self.board.shapes[index].source == Source::Pad);
+        pads.filter(is_at_end).collect()
     }
 
     /// Put the stretch of every start into `picked`.
@@ -790,6 +839,49 @@ mod tests {
             .track("over", "F.Cu", (5.0, 0.0), (15.0, 0.0))
             .pad("R2.1", 10.0, 0.0);
         assert_eq!(board.at(2.0, 0.0), ["out"]);
+    }
+
+    /// As after a change of the schematic: the pad has its new net, and the
+    /// tracks still have the old one.
+    #[test]
+    fn copper_of_another_net_on_a_pad_goes_too() {
+        let give = |board: &mut Drawn, reference: &str, net: Option<&str>| {
+            let mut shapes = board.0.shapes.iter_mut();
+            let pad = shapes.find(|shape| shape.reference.as_deref() == Some(reference));
+            pad.unwrap().net = net.map(String::from);
+        };
+        let pad = Pick::Pad {
+            reference: "R1",
+            number: "1",
+        };
+        for net in [Some("NEW"), None] {
+            let mut board = joined();
+            give(&mut board, "R1", net);
+            for pick in [pad, Pick::Part("R1")] {
+                let picked = board.0.pick(pick, &BTreeSet::new(), Locks::Keep).unwrap();
+                assert_eq!(board.ids(&picked.items), ALL);
+                assert_eq!(board.ids(&picked.foreign), ["out"]);
+            }
+            assert_eq!(board.picked(Pick::Part("R2")), ALL);
+        }
+        // A pad on the way ends the stretch, whatever its net is.
+        let mut board = joined();
+        board
+            .track("before", "F.Cu", (-5.0, 0.0), (0.0, 0.0))
+            .pad("R3.1", -5.0, 0.0);
+        give(&mut board, "R1", Some("NEW"));
+        assert_eq!(board.picked(Pick::Part("R3")), ["before"]);
+        assert_eq!(board.at(2.0, 0.0), ALL);
+        assert_eq!(board.picked(pad), [&ALL[..], &["before"]].concat());
+        // It does not end there, and lies on it all the same.
+        let mut board = Drawn::new();
+        board.pad("R1.1", 0.0, 0.0);
+        board.track("over", "F.Cu", (-5.0, 0.55), (5.0, 0.55));
+        board.track("beside", "F.Cu", (-5.0, 0.7), (5.0, 0.7));
+        board.track("below", "B.Cu", (-5.0, 0.0), (5.0, 0.0));
+        assert_eq!(board.picked(pad), [""; 0], "on its own net it goes by");
+        give(&mut board, "R1", Some("NEW"));
+        assert_eq!(board.picked(pad), ["over"]);
     }
 
     #[test]

@@ -54,7 +54,8 @@ A stackup of two layers has the same name at JLCPCB for 1 and 2 oz. pcbcraft add
 Writes a stackup into the board file, as *Board Setup > Physical Stackup* does it in KiCad: every sheet with thickness, material, and permittivity, the copper, and the thickness of the board. Colour of the mask, silkscreen, and finish stay as they are.
 
 - **Close the board in KiCad first.** A board that is open there is refused, because KiCad would put the old stackup back when it saves.
-- A board with another number of copper layers is refused.
+- The board gets the number of copper layers that the stackup has. New ones are empty inner layers behind those that are there, `In1.Cu` and `In2.Cu` on a board that had two. Fill them with [`d.zone`](scripting-api/Draft.md). Of too many the last inner ones go, but only when they are empty: otherwise the answer names the tracks, vias, zones, parts, and drawings on them, and nothing changes. `layers` and `layersBefore` in the answer say how many there are and were.
+- The limits of a factory depend on the number of layers. After another number run [`board setup`](board-setup.md) again.
 - `kicad-cli` reads a copy first. The board is written only when KiCad lists the same sheets.
 - `backup` in the answer is the board from before.
 

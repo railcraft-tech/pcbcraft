@@ -60,6 +60,7 @@ fn the_server_lists_every_command_and_rejects_an_empty_test_directory() {
         "components_sync",
         "components_show",
         "footprint_compare",
+        "footprint_export",
         "net_dump",
         "geometry_dump",
         "geometry_is_occupied",

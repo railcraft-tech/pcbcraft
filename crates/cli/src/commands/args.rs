@@ -478,6 +478,22 @@ pub struct FootprintCompareArgs {
 
 #[derive(Debug, Args, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct FootprintExportArgs {
+    /// Name of the library: one of the project, or a new one, NAME.pretty beside
+    /// the project file.
+    #[arg(long, value_name = "NAME")]
+    pub library: String,
+    /// The .kicad_pcb file, when it is not next to the project file.
+    #[arg(long)]
+    #[serde(default)]
+    pub board: Option<PathBuf>,
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    #[serde(default)]
+    pub input: Option<PathBuf>,
+}
+
+#[derive(Debug, Args, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DatasheetArgs {
     /// `lcsc` reads the LCSC product page.
     #[arg(long)]

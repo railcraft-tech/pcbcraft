@@ -1,8 +1,12 @@
 use std::fs;
 
-use pcbcraft_domain::board_update::{compare, Wishes};
+use pcbcraft_application::footprint;
+use pcbcraft_domain::board_update::{compare, parts_without_symbol, PlacedPart, Wishes};
+use serde_json::json;
 
 use super::*;
+use crate::geometry::hidden;
+use crate::net::children;
 
 const BOARD: &str = "(kicad_pcb
 \t(version 20260206)
@@ -225,6 +229,420 @@ fn another_footprint_takes_the_place_of_the_old_one() {
         made.text
     );
     assert!(made.text.contains("(at -1.5 0 90)"), "{}", made.text);
+}
+
+#[test]
+fn a_hole_without_a_symbol_gets_another_footprint_in_its_place() {
+    let board = BOARD
+        .replacen(
+            "\t\t(path \"/r1\")\n\t\t(sheetname \"/\")\n\t\t(sheetfile \"a.kicad_sch\")\n",
+            "",
+            1,
+        )
+        .replacen("(attr smd)", "(attr board_only exclude_from_pos_files)", 1);
+    let placed = placed_board(&board).unwrap();
+    let wishes = Wishes {
+        footprints: [("R1".to_string(), "own:R2".to_string())].into(),
+        ..Wishes::default()
+    };
+    let (parts, problems) = parts_without_symbol(&[], &placed, &wishes);
+    assert!(problems.is_empty(), "{problems:?}");
+    let update = compare(&parts, &placed, &wishes);
+    let made = KiCad::from_env().updated(&board, &parts, &placed, &update, &library());
+    let made = made.unwrap().text;
+    let after = placed_board(&made).unwrap();
+    let (before, after) = (&placed.parts[0], &after.parts[0]);
+    assert_eq!(after.footprint, "own:R2");
+    let kept = |part: &PlacedPart| PlacedPart {
+        footprint: String::new(),
+        ..part.clone()
+    };
+    assert_eq!(kept(after), kept(before));
+    assert!(made.contains("(attr smd board_only exclude_from_pos_files)"));
+    let board = parse_board(&made).unwrap();
+    let own = &board.footprints[0];
+    assert!(
+        own.back && own.rotation == 90.0 && own.at == Point::new(10.0, 20.0),
+        "{own:?}"
+    );
+}
+
+/// Most libraries of KiCad have none, and so had what is made from them. Without
+/// an id KiCad's DRC cannot say which thing it means.
+#[test]
+fn a_part_gets_the_ids_that_its_library_does_not_have() {
+    let without: String = LIBRARY
+        .split(" (uuid \"l")
+        .enumerate()
+        .map(|(index, piece)| match index {
+            0 => piece.to_string(),
+            _ => piece.split_once(')').unwrap().1.to_string(),
+        })
+        .collect();
+    let without = without.replace("(group \"\" (members \"l7\" \"l8\"))", "");
+    let own = FoundFootprint::Library(definition(without).unwrap());
+    let footprints = [("own:R2".to_string(), own)].into();
+    let parts = [wanted("R1", "own:R2", ["A", ""])];
+    let placed = placed_board(BOARD).unwrap();
+    let update = compare(&parts, &placed, &Wishes::default());
+    let made = KiCad::from_env().updated(BOARD, &parts, &placed, &update, &footprints);
+    let made = board_sexp(&made.unwrap().text).unwrap();
+    let part = crate::sexp_util::child(&made, "footprint").unwrap();
+    let things = children(part).iter().filter(|item| {
+        let kind = crate::net::head(item).unwrap_or_default();
+        let is_filter = crate::net::atom_at(item, 1) == Some("ki_fp_filters");
+        kind == "pad" || kind == "fp_line" || (kind == "property" && !is_filter)
+    });
+    let ids: Vec<_> = things.map(crate::sexp_util::item_id).collect();
+    assert_eq!(ids.len(), 9);
+    let ids: BTreeSet<&str> = ids.into_iter().flatten().collect();
+    assert_eq!(ids.len(), 9, "{ids:?}");
+}
+
+/// Whether a part can be moved depends on what its footprint has, so many kinds
+/// of them are tried.
+#[test]
+#[ignore = "reads the footprints of the installed KiCad"]
+fn parts_from_the_libraries_of_the_installed_kicad_can_be_moved() {
+    use pcbcraft_application::ports::{Edit, Motion, SavedBoard};
+
+    let folders = fs::read_dir("/usr/share/kicad/footprints").expect("KiCad's footprints");
+    let files = folders.flat_map(|folder| fs::read_dir(folder.unwrap().path()).unwrap());
+    let mut files: Vec<PathBuf> = files.map(|file| file.unwrap().path()).collect();
+    files.sort();
+    let kicad = KiCad::from_env();
+    let (mut moved, mut wrong) = (0, Vec::new());
+    for file in files.iter().step_by(40) {
+        let own = definition(fs::read_to_string(file).unwrap()).unwrap();
+        let footprints = [("own:R2".to_string(), FoundFootprint::Library(own))].into();
+        let mut new = wanted("R2", "own:R2", ["A", "GND"]);
+        new.paths = vec!["/r2".into()];
+        let parts = [new];
+        let placed = placed_board(BOARD).unwrap();
+        let update = compare(&parts, &placed, &Wishes::default());
+        let made = kicad.updated(BOARD, &parts, &placed, &update, &footprints);
+        // Some have a pad of a shape that pcbcraft cannot measure.
+        let Ok(UpdatedBoard { text: made, .. }) = made else {
+            continue;
+        };
+        let id = placed_board(&made).unwrap().parts[1].id.clone();
+        for (rotation, flip) in [(90.0, false), (33.3, false), (-90.0, true), (0.0, true)] {
+            let edits = [Edit::Move(Motion {
+                id: id.clone(),
+                at: [30_000_000, 5_000_000],
+                rotation,
+                flip,
+            })];
+            let after = closed_board::changed(&made, &edits).unwrap();
+            let found = kicad.side_effects(&made, &after, &edits).unwrap();
+            if !found.is_empty() {
+                wrong.push(format!("{} {rotation} {flip}: {found:?}", file.display()));
+            }
+            moved += 1;
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(moved > 1000, "{moved}");
+}
+
+/// A board on which R1 gets a footprint with a keepout, in the place where it is,
+/// and R2 with the same one is new.
+fn with_keepouts(board: &str) -> UpdatedBoard {
+    const KEEPOUT: &str = r#"(zone (net "") (layers "F.Cu") (uuid "k1") (hatch edge 0.5)
+      (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
+      (polygon (pts (xy 1 -2) (xy 3 -2) (xy 3 1) (xy 1 1))))"#;
+    let own = LIBRARY.replacen("(group", &format!("{KEEPOUT} (group"), 1);
+    let own = FoundFootprint::Library(definition(own).unwrap());
+    let footprints = [("own:R2".to_string(), own)].into();
+    let mut new = wanted("R2", "own:R2", ["A", "GND"]);
+    new.paths = vec!["/r2".into()];
+    let parts = [wanted("R1", "own:R2", ["A", ""]), new];
+    let placed = placed_board(board).unwrap();
+    let update = compare(&parts, &placed, &Wishes::default());
+    let made = KiCad::from_env().updated(board, &parts, &placed, &update, &footprints);
+    made.unwrap()
+}
+
+/// In a library its corners count from the middle of the part. On a board of
+/// KiCad 10 they count from the corner of the sheet, and since KiCad 11 from
+/// the part.
+#[test]
+fn a_keepout_of_a_footprint_is_where_its_part_is() {
+    let newer = BOARD.replace("20260206", "20261031").replace(
+        "(at 10 20 90)",
+        "(transform (translate 10 20) (rotate 90) (scale 1 1))",
+    );
+    for board in [BOARD, &newer] {
+        let made = with_keepouts(board);
+        let geometry = parse_board(&made.text).unwrap();
+        let keepout = |reference: &str| {
+            let mut shapes = geometry.shapes.iter();
+            let own = shapes.find(|shape| {
+                shape.source == Source::Keepout && shape.reference.as_deref() == Some(reference)
+            });
+            let own = own.expect("the part has a keepout");
+            let window = outline_window(&own.occupied);
+            let sides = [window.x_min, window.x_max, window.y_min, window.y_max];
+            (
+                own.layer.clone(),
+                sides.map(|side| (side * 1e6).round() / 1e6),
+            )
+        };
+        // R1 is on the back and turned by 90 degrees.
+        assert_eq!(keepout("R1"), ("B.Cu".into(), [9.0, 12.0, 17.0, 19.0]));
+        let [x, y] = made.added_at[0];
+        let sides = [x + 1.0, x + 3.0, y - 2.0, y + 1.0];
+        assert_eq!(keepout("R2"), ("F.Cu".into(), sides));
+    }
+}
+
+/// A project with [`BOARD`], on which both parts have a footprint with a keepout.
+fn project_with_keepouts(name: &str) -> (ScratchDir, PathBuf) {
+    let folder = ScratchDir::new(name);
+    let board = folder.join("a.kicad_pcb");
+    fs::write(&board, with_keepouts(BOARD).text).unwrap();
+    (folder, board)
+}
+
+#[test]
+fn a_footprint_of_a_board_lies_in_the_library_as_the_one_it_was_made_from() {
+    let (folder, board) = project_with_keepouts("export-footprints");
+    let kicad = KiCad::from_env();
+    let answer = footprint::export(&kicad, &folder, &board, "mine").unwrap();
+    // R1 is on the back and turned, R2 is not.
+    let expected = json!([{"footprint": "mine:R2", "parts": ["R1", "R2"], "written": true}]);
+    assert_eq!(answer["footprints"], expected, "{answer}");
+    assert_eq!(answer["notes"], json!([]));
+
+    let libraries = Libraries::of(&folder, Table::Footprints).unwrap();
+    let (_, text) = libraries.footprint_text("mine:R2").unwrap().unwrap();
+    let drawn = |text: &str| library_footprint(text, "").unwrap();
+    assert!(changes(&drawn(&text), &drawn(LIBRARY)).is_empty(), "{text}");
+    assert!(text.starts_with("(footprint \"R2\"\n\t(version 20260206)\n\t(generator \"pcbcraft\")"));
+    assert!(text.contains("\"Reference\" \"REF**\"") && text.contains("\"Value\" \"R2\""));
+    let corners = ["1 -2", "3 -2", "3 1", "1 1"];
+    assert!(
+        corners
+            .iter()
+            .all(|xy| text.contains(&format!("(xy {xy})"))),
+        "{text}"
+    );
+    let of_board = [
+        "\t(at ",
+        "(net ",
+        "(path ",
+        "sheet",
+        "ki_fp_filters",
+        "\"Note\"",
+        "p1",
+        "units",
+    ];
+    let left = of_board.iter().filter(|word| text.contains(*word));
+    // The places of pads and texts are deeper.
+    let left: Vec<_> = left
+        .filter(|word| **word != "\t(at " || text.contains("\n\t(at "))
+        .collect();
+    assert!(left.is_empty(), "{left:?} in {text}");
+    let group = text.split("(members ").nth(1).unwrap();
+    let id = group.split('"').nth(1).unwrap();
+    assert_eq!(text.matches(id).count(), 2, "the group names its pad");
+
+    // Once more there is nothing to write.
+    let again = footprint::export(&kicad, &folder, &board, "mine").unwrap();
+    assert_eq!(again["footprints"][0]["written"], false, "{again}");
+    assert_eq!(again["registered"], false);
+}
+
+#[test]
+#[ignore = "runs the installed kicad-cli"]
+fn the_installed_kicad_reads_an_exported_library() {
+    let (folder, board) = project_with_keepouts("export-kicad");
+    let kicad = KiCad::from_env();
+    footprint::export(&kicad, &folder, &board, "mine").unwrap();
+    let words = ["fp", "upgrade", "--force", "--output"].map(String::from);
+    let files = ["read.pretty", "mine.pretty"].map(|name| folder.join(name).display().to_string());
+    kicad.cli.run(&[&words[..], &files[..]].concat()).unwrap();
+    let read = fs::read_to_string(folder.join("read.pretty/R2.kicad_mod")).unwrap();
+    let drawn = |text: &str| library_footprint(text, "").unwrap();
+    assert!(changes(&drawn(&read), &drawn(LIBRARY)).is_empty(), "{read}");
+    assert!(
+        read.contains("(tracks not_allowed)") && read.contains("(xy 3 -2)"),
+        "{read}"
+    );
+}
+
+#[test]
+fn a_library_has_a_name_that_can_be_a_file_and_is_of_the_project() {
+    let (folder, board) = project_with_keepouts("export-names");
+    let row = r#"(lib (name "far")(type "KiCad")(uri "/nowhere/far.pretty"))"#;
+    fs::write(folder.join("fp-lib-table"), format!("(fp_lib_table {row})")).unwrap();
+    let refused = |name: &str| {
+        let answer = footprint::export(&KiCad::from_env(), &folder, &board, name);
+        answer.unwrap_err().to_string()
+    };
+    for name in ["", "../up", "a:b", ".hidden"] {
+        assert!(refused(name).contains("no name for a library"), "{name}");
+    }
+    assert!(refused("far").contains("not one of the project"));
+    // Nor does a board write outside of the library.
+    let text = fs::read_to_string(&board).unwrap();
+    fs::write(&board, text.replace("\"own:R2\"", "\"own:../R2\"")).unwrap();
+    let answer = footprint::export(&KiCad::from_env(), &folder, &board, "mine").unwrap();
+    assert_eq!(answer["footprints"], json!([]));
+    assert_eq!(
+        answer["notes"][0],
+        "R1, ../R2: a file cannot have this name"
+    );
+}
+
+/// The footprints of a board got another name when they went into a library.
+#[test]
+fn texts_stay_where_they_are_when_only_the_name_of_the_footprint_is_new() {
+    let own = in_library_of(BOARD);
+    let footprints = [("mine:R".to_string(), FoundFootprint::Library(own))].into();
+    let parts = [wanted("R1", "mine:R", ["A", ""])];
+    let placed = placed_board(BOARD).unwrap();
+    let update = compare(&parts, &placed, &Wishes::default());
+    let made = KiCad::from_env().updated(BOARD, &parts, &placed, &update, &footprints);
+    let made = made.unwrap().text;
+    follows(&parts, &made);
+    assert!(made.contains("\"R1\"\n\t\t\t(at 3 3 90)"), "{made}");
+}
+
+/// The only footprint of a board, whose reference somebody then moved in the
+/// library.
+fn in_library_of(board: &str) -> Definition {
+    let folder = ScratchDir::new("export-one");
+    let path = folder.join("a.kicad_pcb");
+    fs::write(&path, board).unwrap();
+    footprint::export(&KiCad::from_env(), &folder, &path, "mine").unwrap();
+    let file = folder.join("mine.pretty/R.kicad_mod");
+    let text = fs::read_to_string(file).unwrap();
+    assert!(text.contains("(at 3 -3 180)"), "{text}");
+    definition(text.replace("(at 3 -3 180)", "(at 9 9 180)")).unwrap()
+}
+
+#[test]
+#[ignore = "runs the installed kicad-cli"]
+fn the_installed_kicad_finds_a_track_in_the_keepout_of_an_updated_part() {
+    let layers = "(25 \"Edge.Cuts\" user)\n\t\t(29 \"B.CrtYd\" user)\n\t\t(31 \"F.CrtYd\" user)";
+    let track = r#"(segment (start 11 17.5) (end 11 18.5) (width 0.2) (layer "B.Cu") (net "A")
+        (uuid "aaaaaaaa-0000-4000-8000-000000000001"))"#;
+    let board = BOARD
+        .replacen(
+            "(2 \"B.Cu\" signal)",
+            &format!("(2 \"B.Cu\" signal)\n\t\t{layers}"),
+            1,
+        )
+        .replacen("\t(segment", &format!("\t{track}\n\t(segment"), 1);
+    let folder = ScratchDir::new("update-keepout");
+    let path = folder.join("a.kicad_pcb");
+    fs::write(&path, with_keepouts(&board).text).unwrap();
+    let found = KiCad::from_env().run_drc(&path, Zones::AsFilled, true);
+    let found = found.unwrap().into_iter();
+    let found: Vec<_> = found
+        .filter(|one| one.kind == "items_not_allowed")
+        .collect();
+    let [found] = &found[..] else {
+        panic!("{found:?}");
+    };
+    let id = found.items[0].uuid.as_deref();
+    assert_eq!(id, Some("aaaaaaaa-0000-4000-8000-000000000001"));
+}
+
+#[test]
+fn a_text_that_nobody_sees_stays_so_with_another_footprint() {
+    let seen = |board: &str, footprint: &str| -> Vec<(String, bool)> {
+        let own = definition(footprint.to_string()).unwrap();
+        let footprints = [("own:R2".to_string(), FoundFootprint::Library(own))].into();
+        let parts = [wanted("R1", "own:R2", ["A", ""])];
+        let placed = placed_board(board).unwrap();
+        let update = compare(&parts, &placed, &Wishes::default());
+        let made = KiCad::from_env().updated(board, &parts, &placed, &update, &footprints);
+        let made = board_sexp(&made.unwrap().text).unwrap();
+        let part = crate::sexp_util::child(&made, "footprint").unwrap();
+        let texts = children(part).iter();
+        let texts = texts.filter(|item| crate::net::head(item) == Some("property"));
+        let texts = texts.map(|text| {
+            let name = crate::net::atom_at(text, 1).unwrap().to_string();
+            (name, !hidden(text))
+        });
+        texts.take(2).collect()
+    };
+    let expected = |reference, value| {
+        let texts = [("Reference", reference), ("Value", value)];
+        texts.map(|(name, is_seen)| (name.to_string(), is_seen))
+    };
+    assert_eq!(seen(BOARD, LIBRARY), expected(true, true));
+    let unseen = BOARD.replacen(
+        "(layer \"B.SilkS\")",
+        "(layer \"B.SilkS\")\n\t\t\t(hide yes)",
+        1,
+    );
+    assert_eq!(seen(&unseen, LIBRARY), expected(false, true));
+    // What somebody shows on the board is still seen.
+    let library = LIBRARY
+        .replacen("(layer \"F.Fab\")", "(layer \"F.Fab\") (hide yes)", 1)
+        .replacen("(font (size 1 1))", "(font (size 1 1)) (hide yes)", 1);
+    assert_eq!(seen(BOARD, &library), expected(true, true));
+    assert_eq!(seen(&unseen, &library), expected(false, true));
+}
+
+/// The part of [`BOARD`] once more, at another place and with other texts.
+fn another(reference: &str, at: &str, reference_at: &str, is_hidden: bool) -> String {
+    let start = BOARD.find("\t(footprint").unwrap();
+    let end = BOARD.find("\t(segment").unwrap();
+    let hide = if is_hidden { "\n\t\t\t(hide yes)" } else { "" };
+    BOARD[start..end]
+        .replace("(at 10 20 90)", at)
+        .replace("\"R1\"", &format!("\"{reference}\""))
+        .replace("\"/r1\"", &format!("\"/{}\"", reference.to_lowercase()))
+        .replace("\"p1", &format!("\"{reference}"))
+        .replace(
+            "(at 3 3 90)\n\t\t\t(layer \"B.SilkS\")",
+            &format!("{reference_at}\n\t\t\t(layer \"B.SilkS\"){hide}"),
+        )
+}
+
+#[test]
+fn a_new_part_has_its_texts_as_most_parts_with_its_footprint() {
+    let folder = ScratchDir::new("update-texts");
+    fs::create_dir(folder.join("own.pretty")).unwrap();
+    let library = LIBRARY.replace("\"R2\"", "\"R\"");
+    fs::write(folder.join("own.pretty/R.kicad_mod"), library).unwrap();
+    let table = r#"(fp_lib_table (lib (name "own")(type "KiCad")(uri "${KIPRJMOD}/own.pretty")))"#;
+    fs::write(folder.join("fp-lib-table"), table).unwrap();
+    // Where the reference of the new part is, and whether it is seen.
+    let new = |others: &[String]| {
+        let text = BOARD.replacen("\t(segment", &(others.concat() + "\t(segment"), 1);
+        let kicad = KiCad::from_env();
+        let board = folder.join("a.kicad_pcb");
+        let footprints = kicad.footprints(&board, &text, &["own:R"].into()).unwrap();
+        let parts = [wanted("R9", "own:R", ["A", ""])];
+        let placed = placed_board(&text).unwrap();
+        let update = compare(&parts, &placed, &Wishes::default());
+        let made = kicad.updated(&text, &parts, &placed, &update, &footprints);
+        let made = board_sexp(&made.unwrap().text).unwrap();
+        let part = children(&made)
+            .iter()
+            .rfind(|item| crate::net::head(item) == Some("footprint"));
+        let texts = children(part.unwrap()).iter();
+        let mut texts = texts.filter(|item| crate::net::atom_at(item, 1) == Some("Reference"));
+        let own = texts.next().unwrap();
+        assert_eq!(crate::net::atom_at(own, 2), Some("R9"));
+        let at = crate::sexp_util::child(own, "at").unwrap();
+        let place = [1, 2].map(|index| crate::net::atom_at(at, index).unwrap().to_string());
+        (place.join(" "), !hidden(own))
+    };
+    let is = |place: &str, is_seen| (place.to_string(), is_seen);
+    // On the front and not turned, `3 3` of the back is `3 -3`.
+    assert_eq!(new(&[]), is("3 -3", true));
+    let far = another("R2", "(at 30 20)", "(at 7 7 0)", true);
+    let near = another("R3", "(at 40 20 45)", "(at 3 2.999999 45)", true);
+    // Most hide it, and most have it at the same place, but not the same ones.
+    assert_eq!(new(&[far.clone(), near]), is("3 -3", false));
+    // One of two is not most.
+    assert_eq!(new(&[far]), is("0 -2", true));
 }
 
 #[test]

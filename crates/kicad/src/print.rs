@@ -10,7 +10,9 @@ use pcbcraft_domain::schematic::Align;
 use crate::closed_board::id_of;
 use crate::draft::mm;
 use crate::form::{Edits, Form};
+use crate::geometry::hidden;
 use crate::layout::quoted;
+use crate::net::parse_sexp;
 
 /// A new text, or one straight line, as KiCad writes it. Longer lines are given
 /// piece by piece.
@@ -105,7 +107,7 @@ pub(crate) fn restyled(board: &str, looks: &[(&str, &Restyle)]) -> Result<String
         let text = texts.get(*id).copied();
         let (form, place) =
             text.with_context(|| format!("the board has no text with the id {id}"))?;
-        restyle(board, form, place, look, &mut edits);
+        restyle(board, form, place, look, &mut edits)?;
     }
     Ok(edits.made_in(board))
 }
@@ -132,7 +134,13 @@ fn placement(board: &str, footprint: Form) -> Placement {
     }
 }
 
-fn restyle(board: &str, form: Form, place: Placement, look: &Restyle, edits: &mut Edits) {
+fn restyle(
+    board: &str,
+    form: Form,
+    place: Placement,
+    look: &Restyle,
+    edits: &mut Edits,
+) -> Result<()> {
     if let Some(at) = form.child(board, "at") {
         let own = at.numbers(board);
         let own = |index: usize| own.get(index).copied().unwrap_or(0.0);
@@ -151,10 +159,10 @@ fn restyle(board: &str, form: Form, place: Placement, look: &Restyle, edits: &mu
         }
     }
     if let Some(is_hidden) = look.is_hidden {
-        hide(board, form, is_hidden, edits);
+        set_hidden(board, form, is_hidden, edits)?;
     }
     if look.height.is_none() && look.stroke.is_none() {
-        return;
+        return Ok(());
     }
     // KiCad draws the letters anew.
     if let Some(drawn) = form.child(board, "render_cache") {
@@ -162,7 +170,7 @@ fn restyle(board: &str, form: Form, place: Placement, look: &Restyle, edits: &mu
     }
     let font = form.child(board, "effects");
     let Some(font) = font.and_then(|effects| effects.child(board, "font")) else {
-        return;
+        return Ok(());
     };
     if let (Some(height), Some(size)) = (look.height, font.child(board, "size")) {
         let own = size.numbers(board);
@@ -182,20 +190,28 @@ fn restyle(board: &str, form: Form, place: Placement, look: &Restyle, edits: &mu
             None => edits.insert(font.end - 1, new),
         }
     }
+    Ok(())
 }
 
+/// Hides or shows a text, when it is not so already.
 /// KiCad 8 and later write `(hide yes)` on the text. Older files have the word
 /// `hide` there or in its effects, and those are not written any more.
-fn hide(board: &str, form: Form, is_hidden: bool, edits: &mut Edits) {
-    let effects = form.child(board, "effects");
-    let own = [Some(form), effects].into_iter().flatten();
-    for hide in own.filter_map(|own| own.child(board, "hide")) {
-        edits.remove(board, hide);
+pub(crate) fn set_hidden(text: &str, form: Form, is_hidden: bool, edits: &mut Edits) -> Result<()> {
+    if hidden(&parse_sexp(form.text(text))?) == is_hidden {
+        return Ok(());
     }
     if is_hidden {
-        let after = effects.map_or(form.end - 1, |effects| effects.start);
-        edits.insert(after, "(hide yes) ");
+        let layer = form.child(text, "layer").context("a text has no layer")?;
+        edits.insert(layer.end, "\n\t\t\t(hide yes)");
+        return Ok(());
     }
+    let effects = form.child(text, "effects");
+    for owner in [Some(form), effects].into_iter().flatten() {
+        if let Some(mark) = owner.child(text, "hide") {
+            edits.remove(text, mark);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

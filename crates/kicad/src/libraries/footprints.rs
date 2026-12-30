@@ -17,7 +17,7 @@ use crate::net::{atom_at, children, head, parse_sexp};
 use crate::sexp_util::child_atom;
 use crate::KiCad;
 
-const EXTENSION: &str = "kicad_mod";
+pub(crate) const EXTENSION: &str = "kicad_mod";
 
 /// The description and the keywords are at the start of a file.
 const START: u64 = 4096;

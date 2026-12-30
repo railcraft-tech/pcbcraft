@@ -66,7 +66,7 @@ They measure what no test covers. The last three simulate a few parts of the sch
 
 The command checks the written files with `kicad-cli`. If the board or the rules do not load, it restores the three files from its own backup. Reload the board afterwards. An open KiCad overwrites the files on save.
 
-`board setup` does not write a stackup. `pcbcraft stackup list --provider jlcpcb --layers 4` lists those of the factory, and `pcbcraft stackup apply JLC04161H-7628 --provider jlcpcb` writes one into the board, which has to be closed in KiCad. Name it in the order too. `pcbcraft impedance --provider jlcpcb --ohms 90 --pair --gap 0.15` then says how wide the tracks are. `--provider` is `jlcpcb`, that factory's own calculator over the network, or `elmer` on this computer. It is required, and neither stands in for the other. The MCP tools are `stackup_list`, `stackup_apply`, and `impedance_calculate`. The knowledge file about stackups says when to use which.
+`board setup` does not write a stackup. `pcbcraft stackup list --provider jlcpcb --layers 4` lists those of the factory, and `pcbcraft stackup apply JLC04161H-7628 --provider jlcpcb` writes one into the board, which has to be closed in KiCad. A board with another number of copper layers gets that of the stackup, and only empty layers go. Then run `board setup` again. Name the stackup in the order too. `pcbcraft impedance --provider jlcpcb --ohms 90 --pair --gap 0.15` then says how wide the tracks are. `--provider` is `jlcpcb`, that factory's own calculator over the network, or `elmer` on this computer. It is required, and neither stands in for the other. The MCP tools are `stackup_list`, `stackup_apply`, and `impedance_calculate`. The knowledge file about stackups says when to use which.
 
 ## Net classes
 
@@ -161,6 +161,8 @@ Rails are objects with string `min` and `max`, both required, for example `"3.3V
 ## A changed footprint
 
 `pcbcraft footprint compare own:EC11E Rotary_Encoder:RotaryEncoder_Alps_EC11E-Switch_Vertical_H20mm` (MCP `footprint_compare`) says what a copy in the library of the project has in another way than its original: pads that are new, gone, elsewhere, or have another size or hole. Run it after you changed a copied footprint, and before you give a net to a pad that only the copy has. ERC, DRC, and `FootprintSync` cannot see such a mistake, because board, library, and schematic agree.
+
+`pcbcraft footprint export --library mine` (MCP `footprint_export`) writes the footprints of the board into a library of the project, for a board whose libraries are missing. The schematic gets the new names with `d.set(ref, #{ footprint: ... })`, and the board with `kicad_update_pcb`.
 
 ## Nets
 

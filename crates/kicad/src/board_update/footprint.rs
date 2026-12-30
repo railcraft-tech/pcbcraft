@@ -5,16 +5,20 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::board_update::{Aspect, Difference, Marks, PadNet, WantedPart};
+use pcbcraft_domain::geometry::Point;
 use uuid::Uuid;
 
 use super::placed::FILTERS;
-use crate::draft::mm;
+use crate::draft::{board_points, mm};
 use crate::form::{Edits, Form};
+use crate::geometry::hidden;
 use crate::layout::{laid_out, quoted};
 use crate::net::{atom_at, parse_sexp};
+use crate::print::set_hidden;
+use crate::sexp_util::gets_id;
 
 /// What a part on a board has and one in a library does not, or has of its own.
-const OWN: [&str; 14] = [
+pub(super) const OWN: [&str; 14] = [
     "version",
     "generator",
     "generator_version",
@@ -34,11 +38,14 @@ const OWN: [&str; 14] = [
 /// The marks that follow the schematic. The others say what the footprint is.
 const MARKS: [&str; 3] = ["exclude_from_pos_files", "exclude_from_bom", "dnp"];
 
+/// The mark of a part that no symbol belongs to.
+pub(super) const BOARD_ONLY: &str = "board_only";
+
 /// How KiCad sorts the words of `attr`.
 const ATTRIBUTES: [&str; 8] = [
     "smd",
     "through_hole",
-    "board_only",
+    BOARD_ONLY,
     "exclude_from_pos_files",
     "exclude_from_bom",
     "allow_missing_courtyard",
@@ -53,6 +60,8 @@ pub(super) struct Placing<'a> {
     /// KiCad 11 writes a transformation in place of a position.
     pub is_transform: bool,
     pub is_locked: bool,
+    /// It keeps the mark that no symbol belongs to it.
+    pub is_board_only: bool,
 }
 
 /// A definition from a library as the part of the schematic, on the front and
@@ -91,6 +100,12 @@ pub(super) fn on_board(definition: &str, part: &WantedPart, placing: &Placing) -
                 last = Some(*child);
             }
             "attr" => attributes = Some(*child),
+            // In a library they are relative to it in every format.
+            "zone" | "point" if !placing.is_transform => {
+                let [x, y] = placing.at;
+                let on_board = |own: Point| Point::new(own.x + x, own.y + y);
+                board_points(text, *child, &on_board, &mut edits);
+            }
             _ => {}
         }
     }
@@ -116,30 +131,33 @@ pub(super) fn on_board(definition: &str, part: &WantedPart, placing: &Placing) -
         .map(|(name, value)| field(name, value, 0.0, false));
     let mut own: String = new.collect();
     own.push_str(&origin(part));
+    let mark = placing.is_board_only.then_some(BOARD_ONLY);
     match attributes {
-        Some(form) => set_marks(text, form, part, &mut edits),
-        None => own.push_str(&attributes_of(&[], part.marks)),
+        Some(form) => set_marks(text, form, mark, part, &mut edits),
+        None => own.push_str(&attributes_of(mark.as_slice(), part.marks)),
     }
     edits.insert(last.unwrap_or(layer).end, own);
-    Ok(laid(&edits.made_in(text)))
+    Ok(laid(&edits.made_in(text), 1))
 }
 
 /// Base64 data has line breaks that count, so such a footprint keeps its lines.
-fn laid(text: &str) -> String {
+pub(super) fn laid(text: &str, depth: usize) -> String {
     if text.contains("(data |") {
         text.to_string()
     } else {
-        laid_out(text, 1)
+        laid_out(text, depth)
     }
 }
 
-/// Which symbol a part is from.
+/// Which symbol a part is from. One without a symbol says nothing.
 fn origin(part: &WantedPart) -> String {
     let mut text = String::new();
     if let Some(filters) = &part.filters {
         text.push_str(&format!("(property {FILTERS} {})", quoted(filters)));
     }
-    let path = part.paths.first().map_or("", String::as_str);
+    let Some(path) = part.paths.first() else {
+        return text;
+    };
     text.push_str(&format!(
         "(path {})(sheetname {})(sheetfile {})",
         quoted(path),
@@ -229,7 +247,7 @@ impl InPlace<'_> {
         }
         if marks {
             match form.child(text, "attr") {
-                Some(attributes) => set_marks(text, attributes, wanted, edits),
+                Some(attributes) => set_marks(text, attributes, None, wanted, edits),
                 None => new.push_str(&attributes_of(&[], wanted.marks)),
             }
         }
@@ -299,7 +317,7 @@ fn pads_with_nets(
 }
 
 /// The net of a pad, and what its pin is.
-fn set_pad(text: &str, pad: Form, net: Option<&PadNet>, edits: &mut Edits) {
+pub(super) fn set_pad(text: &str, pad: Form, net: Option<&PadNet>, edits: &mut Edits) {
     let children = pad.children(text);
     for child in &children {
         if ["net", "pinfunction", "pintype"].contains(&child.head(text)) {
@@ -322,9 +340,12 @@ fn set_pad(text: &str, pad: Form, net: Option<&PadNet>, edits: &mut Edits) {
     edits.insert(end, words.collect::<String>());
 }
 
-fn set_marks(text: &str, form: Form, part: &WantedPart, edits: &mut Edits) {
+/// `more` is a word that the footprint gets besides its own ones.
+fn set_marks(text: &str, form: Form, more: Option<&str>, part: &WantedPart, edits: &mut Edits) {
     let words = form.text(text).trim_matches(['(', ')']);
-    let words: Vec<&str> = words.split_whitespace().skip(1).collect();
+    let words = words.split_whitespace().skip(1);
+    let mut words: Vec<&str> = words.filter(|word| Some(*word) != more).collect();
+    words.extend(more);
     let own = Marks {
         is_not_in_positions: words.contains(&"exclude_from_pos_files"),
         ..Marks::default()
@@ -357,8 +378,9 @@ fn attributes_of(words: &[&str], marks: Marks) -> String {
 }
 
 /// A part that is made anew at the same place, with the fields that only the old
-/// one has. When it is the same footprint, the texts are also where a person put
-/// them and look as they did.
+/// one has. Whoever hid a text does not want to see it, so that stays. When it is
+/// the same footprint, the texts are also where a person put them and look as they
+/// did. In another one, the old place means nothing.
 pub(super) fn with_texts_of(new: &str, old: &str, is_same: bool) -> Result<String> {
     let (root, before) = (Form::first(new), Form::first(old));
     let (Some(root), Some(before)) = (root, before) else {
@@ -388,23 +410,42 @@ pub(super) fn with_texts_of(new: &str, old: &str, is_same: bool) -> Result<Strin
                 let text = own.made_in(&old[..child.end]);
                 edits.replace(*form, text[child.start..].to_string());
             }
-            Some(_) => {}
+            Some((form, _)) => {
+                let is_hidden = hidden(&parse_sexp(child.text(old))?);
+                set_hidden(new, *form, is_hidden, &mut edits)?;
+            }
             None => edits.insert(last, format!("\n\t\t{}", child.text(old))),
         }
     }
     Ok(edits.made_in(new))
 }
 
-/// Every id in a library is there in each part that is made from it, so a part
-/// gets its own. Groups name theirs too.
-fn with_new_ids(text: &str) -> String {
+/// The text with other ids. Groups name those of their things, so they change too.
+pub(super) fn with_ids(text: &str, mut new: impl FnMut() -> String) -> String {
     let mut ids: HashMap<&str, String> = HashMap::new();
     for rest in text.split("(uuid \"").skip(1) {
         if let Some((id, _)) = rest.split_once('"') {
-            ids.entry(id).or_insert_with(|| Uuid::new_v4().to_string());
+            ids.entry(id).or_insert_with(&mut new);
         }
     }
     let words = text.split('"');
     let words = words.map(|word| ids.get(word).map_or(word, String::as_str));
     words.collect::<Vec<_>>().join("\"")
+}
+
+/// Every id in a library is there in each part that is made from it, so a part
+/// gets its own. Many libraries have none.
+fn with_new_ids(text: &str) -> String {
+    let text = &with_ids(text, || Uuid::new_v4().to_string());
+    let mut edits = Edits::default();
+    let things = Form::first(text).map_or_else(Vec::new, |root| root.children(text));
+    for thing in things {
+        let has_one = ["uuid", "tstamp"]
+            .iter()
+            .any(|name| thing.child(text, name).is_some());
+        if gets_id(thing.head(text)) && !has_one {
+            edits.insert(thing.end - 1, format!("(uuid \"{}\")", Uuid::new_v4()));
+        }
+    }
+    edits.made_in(text)
 }

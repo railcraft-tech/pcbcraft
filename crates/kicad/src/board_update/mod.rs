@@ -1,11 +1,13 @@
 //! Brings the text of a board in line with its schematic, as *Update PCB from
 //! Schematic* does it in KiCad. What does not change stays letter by letter.
 
+mod export;
 mod footprint;
 mod netlist;
 mod placed;
 #[cfg(test)]
 mod tests;
+mod texts;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -15,6 +17,7 @@ use pcbcraft_application::ports::{BoardUpdater, Definition, FoundFootprint, Upda
 use pcbcraft_domain::board_update::{
     rows, BoardUpdate, PartUpdate, PlacedBoard, WantedPart, STANDARD_FIELDS,
 };
+use pcbcraft_domain::footprint::changes;
 use pcbcraft_domain::geometry::{outline_window, Placement, Point, Source, Window};
 use pcbcraft_domain::validate::Violation;
 use uuid::Uuid;
@@ -24,16 +27,17 @@ use crate::closed_board::{self, filled_as_in, items_by_id, COPPER};
 use crate::draft::move_footprint;
 use crate::fabrication::{KiCad, Zones};
 use crate::form::{Edits, Form};
-use crate::geometry::parse_board;
+use crate::geometry::{library_footprint, parse_board};
 use crate::layout::quoted;
 use crate::libraries::{Libraries, Table};
-use crate::net::{children, parse_sexp};
+use crate::net::parse_sexp;
 use crate::schematic::read;
 use crate::schematic_edit::trial::Copy;
 use crate::schematic_edit::write;
 use crate::scratch::ScratchDir;
 use footprint::{on_board, with_texts_of, InPlace, Placing};
 use placed::{pad_numbers, place_of, placed_board};
+use texts::with_texts_of_most;
 
 /// The file of each page by its name, `/power/`. A sheet names the files below it
 /// from its own folder, so what the netlist says of a file is not enough.
@@ -94,15 +98,14 @@ impl BoardUpdater for KiCad {
             found.insert(id, own);
         }
         self.upgrade(&mut found, format)?;
-        let parts = board_sexp(text)?;
         let mut all = BTreeMap::new();
         for (id, own) in found {
-            let own = match own {
-                Ok(own) => FoundFootprint::Library(definition(own)?),
-                Err(why) => match copy_from(text, &parts, id)? {
-                    Some(own) => FoundFootprint::Board(definition(own)?),
-                    None => FoundFootprint::Missing(why),
-                },
+            let copies = copies_of(text, id)?;
+            let known = |own: &str| definition(with_texts_of_most(own, &copies)?);
+            let own = match (own, copies.first()) {
+                (Ok(own), _) => FoundFootprint::Library(known(&own)?),
+                (Err(_), Some(own)) => FoundFootprint::Board(known(&without_fields(own)?)?),
+                (Err(why), None) => FoundFootprint::Missing(why),
             };
             all.insert(id.to_string(), own);
         }
@@ -215,28 +218,31 @@ fn definition(text: String) -> Result<Definition> {
     Ok(Definition { text, pads })
 }
 
-/// A part of the board with this footprint, as it would be in a library.
-fn copy_from(text: &str, board: &crate::net::SExpr, id: &str) -> Result<Option<String>> {
-    let parts = children(board).iter();
-    let mut parts = parts.filter(|item| crate::net::head(item) == Some("footprint"));
-    let Some(part) = parts.find(|item| crate::net::atom_at(item, 1) == Some(id)) else {
-        return Ok(None);
-    };
-    let Some(form) = crate::sexp_util::item_id(part) else {
-        return Ok(None);
-    };
-    let items = items_by_id(text)?;
-    let Some(form) = items.get(form) else {
-        return Ok(None);
-    };
+/// The parts of a board.
+fn footprints_of(text: &str) -> Result<Vec<Form>> {
+    let root = Form::first(text).context("the board file has no content")?;
+    let forms = root.children(text).into_iter();
+    Ok(forms
+        .filter(|form| form.head(text) == "footprint")
+        .collect())
+}
+
+/// The parts of the board with this footprint, as they would be in a library.
+/// One that only KiCad can turn is not among them.
+fn copies_of(text: &str, id: &str) -> Result<Vec<String>> {
+    let forms = footprints_of(text)?.into_iter();
+    let forms = forms.filter(|form| form.string(text, 0).as_deref() == Some(id));
+    Ok(forms.filter_map(|form| at_home(text, form).ok()).collect())
+}
+
+/// A part of the board as if it lay in a library: on the front and not turned.
+fn at_home(board: &str, footprint: Form) -> Result<String> {
     let home = Placement {
         at: Point::new(0.0, 0.0),
         rotation: 0.0,
         back: false,
     };
-    // One that only KiCad can turn is no source.
-    let moved = moved(text, form.text(text), home).ok();
-    moved.map(|own| without_fields(&own)).transpose()
+    moved(board, footprint.text(board), home)
 }
 
 /// A footprint without what the symbol of its part says.
@@ -367,6 +373,7 @@ impl Editor<'_> {
             at: [x, y],
             is_transform: self.is_transform,
             is_locked: old.is_locked,
+            is_board_only: old.is_board_only && wanted.placed_id.is_some(),
         };
         let wanted = &WantedPart {
             marks: wanted.marks_on(old.marks),
@@ -380,10 +387,20 @@ impl Editor<'_> {
         };
         let new = moved(self.text, &new, to)
             .with_context(|| format!("put a new footprint in the place of {}", old.reference))?;
-        let is_same = old.footprint == wanted.footprint;
+        let is_same = old.footprint == wanted.footprint || self.is_alike(form, wanted)?;
         let new = with_texts_of(&new, form.text(self.text), is_same)?;
         edits.replace(form, new);
         Ok(())
+    }
+
+    /// Whether a part looks as another footprint too, such as after its own one
+    /// was taken into a library.
+    fn is_alike(&self, part: Form, wanted: &WantedPart) -> Result<bool> {
+        let Ok(old) = at_home(self.text, part) else {
+            return Ok(false);
+        };
+        let new = library_footprint(self.definition(wanted)?, &wanted.footprint)?;
+        Ok(changes(&library_footprint(&old, &wanted.footprint)?, &new).is_empty())
     }
 
     fn rename_copper(&self, update: &BoardUpdate, edits: &mut Edits) {
@@ -454,6 +471,7 @@ impl Editor<'_> {
             at,
             is_transform: self.is_transform,
             is_locked: false,
+            is_board_only: false,
         };
         on_board(self.definition(part)?, part, &placing)
             .with_context(|| format!("make the footprint of {}", part.reference))

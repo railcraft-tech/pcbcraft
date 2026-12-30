@@ -187,7 +187,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "kicad_update_pcb",
-            description: "Bring the board in line with the schematic, as Tools > Update PCB from Schematic does it in KiCad: adds new parts in rows below the board, exchanges footprints, and updates references, values, fields, marks such as dnp, and the nets of pads. Copper of a net that only got a new name goes along. Without apply it only says what would change; look at it first: summary counts it, change has values, footprints, and nets, and fields what is only written in the parts. With apply KiCad checks a copy, and the file is written when its DRC finds no new errors; missing connections do not count, because new parts have none. Otherwise on_errors decides, as for kicad_apply: takenBack true or kept true. For a board that is open in KiCad it can only tell; there the user does it with the menu. ok false: problems says what is in the way. refresh gives parts the present footprint of the library, for example after a library footprint was corrected. Afterwards place the new parts and route with a draft in script_run.",
+            description: "Bring the board in line with the schematic, as Tools > Update PCB from Schematic does it in KiCad: adds new parts in rows below the board, exchanges footprints, and updates references, values, fields, marks such as dnp, and the nets of pads. Copper of a net that only got a new name goes along. Without apply it only says what would change; look at it first: summary counts it, change has values, footprints, and nets, and fields what is only written in the parts. With apply KiCad checks a copy, and the file is written when its DRC finds no new errors; missing connections do not count, because new parts have none. Otherwise on_errors decides, as for kicad_apply: takenBack true or kept true. For a board that is open in KiCad it can only tell; there the user does it with the menu. ok false: problems says what is in the way. refresh gives parts the present footprint of the library, for example after a library footprint was corrected, and footprint gives another one to a part that is only on the board. Afterwards place the new parts and route with a draft in script_run.",
             input_schema: schema(
                 json!({
                     "apply": {"type": "boolean", "description": "Write the board. Defaults to false: only say what would change."},
@@ -195,6 +195,7 @@ fn registry() -> Vec<Tool> {
                     "delete_extra": {"type": "boolean", "description": "Delete the parts that the schematic does not have. Locked ones stay, and those marked as not in the schematic. Look at extra in the answer without it first."},
                     "delete_copper": {"type": "boolean", "description": "Delete the tracks, vias, and zones of nets that no pad has any more. Locked ones stay, and those in a group. Look at oldNets in the answer without it first."},
                     "refresh": {"type": "array", "items": {"type": "string"}, "description": "Parts that get their footprint from the library anew, by reference, for example [\"J6\"]. Place, side, angle, and texts stay."},
+                    "footprint": {"type": "array", "items": {"type": "string"}, "description": "Another footprint for parts that are only on the board, such as a hole without a symbol: REF=LIBRARY:NAME, for example [\"H3=MountingHole:MountingHole_3.2mm_M3\"]. In place of the reference the id of the part works too. Place, side, and angle stay. A part with a symbol gets its footprint in the schematic."},
                     "on_errors": {"type": "string", "enum": kicad::ON_ERRORS, "description": "When KiCad's DRC finds new errors: take_back leaves the board as it was, keep lets the update wait beside the file until kicad_resolve. Defaults to kicad.on_errors in pcbcraft.yaml, otherwise take_back."},
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
@@ -301,7 +302,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "stackup_apply",
-            description: "Write a stackup of a factory into the board file, as Board Setup > Physical Stackup does it in KiCad: thickness, material, and permittivity of every sheet, copper, and the thickness of the board. Mask, silkscreen, and finish stay. Everything that calculates an impedance reads it from there. Refused when the board has another number of copper layers. KiCad reads a copy first, and the board is written only when it lists the same sheets. A board that KiCad has open is refused: close it there first. backup is the board from before. The order has to name the stackup too: see order in the answer.",
+            description: "Write a stackup of a factory into the board file, as Board Setup > Physical Stackup does it in KiCad: thickness, material, and permittivity of every sheet, copper, and the thickness of the board. Mask, silkscreen, and finish stay. Everything that calculates an impedance reads it from there. A board with fewer copper layers gets the missing ones as empty inner layers, and one with more loses the last inner ones when nothing is on them; otherwise the answer says what is there. See layers and layersBefore. KiCad reads a copy first, and the board is written only when it lists the same sheets. A board that KiCad has open is refused: close it there first. backup is the board from before. The order has to name the stackup too: see order in the answer.",
             input_schema: schema(
                 json!({
                     "name": {"type": "string", "description": "Name of the stackup from stackup_list, for example JLC04161H-7628."},
@@ -599,6 +600,19 @@ fn registry() -> Vec<Tool> {
                 &["copy", "original"],
             ),
             run: |cwd, args: args::FootprintCompareArgs| footprint::compare(cwd, &args),
+        },
+        tool! {
+            name: "footprint_export",
+            description: "Write the footprints of the board into a library of the project, one file for each name, and register the library in fp-lib-table. For a board whose libraries are not there, or whose footprints were changed on it. They are as in a library: on the front, not turned, without nets and references. footprints lists each with the parts that have it. Where parts have the same name and another drawing, most of them decide, and notes names the others. A footprint that the library has already is not written again; when it is drawn in another way there, nothing is written at all. The schematic still has the old names: set footprint for each part with a schematic draft, then kicad_update_pcb. A new library is a folder NAME.pretty beside the project file.",
+            input_schema: schema(
+                json!({
+                    "library": {"type": "string", "description": "Name of the library: one of the project, or a new one."},
+                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                }),
+                &["library"],
+            ),
+            run: |cwd, args: args::FootprintExportArgs| footprint::export(cwd, &args),
         },
         tool! {
             name: "net_dump",

@@ -237,6 +237,7 @@ When KiCad finds an error, `--on-errors` decides, with the same setting in `pcbc
 pcbcraft kicad update-pcb                        # what would change
 pcbcraft kicad update-pcb --apply                # change the board
 pcbcraft kicad update-pcb --refresh J6 --apply   # J6 gets the present footprint of its library
+pcbcraft kicad update-pcb --footprint H3=MountingHole:MountingHole_3.2mm_M3 --apply   # H3 has no symbol
 ```
 
 In a script and over MCP it is `kicad_update_pcb`, with the same options: `kicad_update_pcb(#{ refresh: ["J6"], apply: true })`.
@@ -245,6 +246,7 @@ In a script and over MCP it is `kicad_update_pcb`, with the same options: `kicad
 |---|---|
 | `--apply` | Write the board |
 | `--refresh REF,REF` | Take the footprint of these parts from the library anew, for example after it was corrected there |
+| `--footprint REF=LIBRARY:NAME` | Another footprint for a part that is only on the board, such as a hole without a symbol. Can be given more than once. A part with a symbol gets its footprint in the schematic |
 | `--by-reference` | A part whose symbol is gone belongs to the new symbol with the same reference. For a part that was deleted in the schematic and drawn again |
 | `--delete-extra` | Delete the parts that the schematic does not have. Locked ones stay, and those that are marked as not in the schematic. When the board has a part of the schematic more than once, all of them stay, and a note names it |
 | `--on-errors` | `take_back` or `keep`: [what happens](#when-the-drc-gets-worse) when the DRC finds new errors |
@@ -255,13 +257,15 @@ A part of the board belongs to the symbol that KiCad noted in it, so a new refer
 The fields of the symbol win over those of the footprint, also when they are empty: that is how KiCad's parity check compares them. A field that only the footprint has stays.
 
 - New parts stand in rows below the board, sheet by sheet. Place them with a [draft](scripting-api/Draft.md) afterwards.
-- A part with another footprint keeps its place, side, angle, and lock. Its reference and value keep their place too when the footprint is only taken anew.
+- The fields of a new footprint look as on the board already: when more than half of the parts with the same footprint hide their reference, or have it at another place or in another size, a new part has it so too. Each of these is asked by itself. Otherwise it is as in the library.
+- A part with another footprint keeps its place, side, angle, and lock. A reference or value that was hidden stays hidden. Both keep their place too when the footprint is only taken anew, or when another one is drawn the same.
+- A part that is only on the board keeps its reference, fields, marks, and the nets of its pads by their numbers too. A value that was the name of the old footprint becomes that of the new one. When several parts have the same reference, such as `REF**`, the answer names their ids, and `--footprint` takes an id in place of the reference. A new pad has no net, and `notes` says so: only a symbol can give it one.
 - Tracks, vias, and zones of a net that only got a new name go along. When its pads went to several nets, `notes` says that the copper has to be cut.
 - Footprints come from the libraries that KiCad knows for the project. When a library is not installed, a part of the board with the same footprint is the source, and `from` says `board`.
 
 With `--apply` KiCad checks a copy of the project first, the board against the schematic too, and fills the zones. The board is written when its DRC finds no new errors, and the one from before is in `backup`. Missing connections do not count, because new parts have no tracks yet.
 
-New errors end an update [like a draft](#when-the-drc-gets-worse): `take_back` leaves the board as it was, and `keep` lets the update wait until `kicad resolve`. Some errors can only be mended on the updated board, for example when a new footprint has a pad on an old track. Then update with `--on-errors keep`, save it with `kicad resolve save`, and draw the tracks anew with a draft.
+New errors end an update [like a draft](#when-the-drc-gets-worse): `take_back` leaves the board as it was, and `keep` lets the update wait until `kicad resolve`. Some errors can only be mended on the updated board, for example when a new footprint has a pad on an old track. Then update with `--on-errors keep`, save it with `kicad resolve save`, take away what `leftOnPads` names, and draw the tracks anew with a draft.
 
 The answer:
 
@@ -276,6 +280,7 @@ The answer:
 | `extra` | Parts that the schematic does not have: `ref`, `value`, `footprint`, `locked`, and `deleted` |
 | `nets` | Nets whose copper gets a new name: `from`, `to`, and `copper`, the number of tracks, vias, and zones |
 | `oldNets` | Nets with copper that no pad has any more: `net`, `copper`, and `deleted` |
+| `leftOnPads` | Tracks and vias that are still on a pad which got another net or footprint: `pad` (`R79.1`), its `net`, the `nets` of that copper, `tracks`, `vias`, `lengthMm`, and `ids`, up to the next pad or branch. [`d.unroute`](scripting-api/Draft.md#unroutewhat) takes the `ids`, or the `pad`. After `--apply` it is what KiCad left so: a track that meets no pad of its old net gets that of the pad |
 | `notes` | What somebody has to look at, such as a pin that has no pad or a symbol that names no footprint |
 | `problems` | Why nothing was changed. Empty when `ok` |
 | `saved`, `takenBack`, `kept` | How an update with `--apply` ended. At most one is true |

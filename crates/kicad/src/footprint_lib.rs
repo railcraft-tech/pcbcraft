@@ -3,13 +3,15 @@
 use std::fs;
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use pcbcraft_application::ports::{FootprintStore, SavedFootprint};
 use pcbcraft_domain::easyeda::{
     Drill, Layer, LibraryFootprint, ModelPlacement, PadKind, PadShape, Poly,
 };
 
-use crate::net::{atom_at, children, head, parse_sexp, SExpr};
+use crate::form::{Edits, Form};
+use crate::net::{head, parse_sexp};
+use crate::sexp_util::child_atom;
 
 const FORMAT_VERSION: &str = "20260206";
 
@@ -196,102 +198,45 @@ pub fn render_footprint(
     out
 }
 
-pub fn register_library(table_path: &Path, uri: &str) -> Result<()> {
-    let text = if table_path.exists() {
-        fs::read_to_string(table_path)
-            .with_context(|| format!("reading {}", table_path.display()))?
+/// Adds a library to a table, or gives the one with this name another place. The
+/// rest of the table stays letter by letter.
+pub fn register_library(table: &Path, name: &str, uri: &str, about: &str) -> Result<()> {
+    let text = if table.exists() {
+        fs::read_to_string(table).with_context(|| format!("reading {}", table.display()))?
     } else {
         "(fp_lib_table\n  (version 7)\n)\n".to_string()
     };
-    let mut expr = parse_sexp(&text).context("fp-lib-table is not a KiCad library table")?;
-    if head(&expr) != Some("fp_lib_table") {
-        bail!("fp-lib-table is not a KiCad library table");
-    }
-    let SExpr::List(items) = &mut expr else {
-        bail!("fp-lib-table is not a KiCad library table");
+    let root = Form::first(&text).filter(|root| root.head(&text) == "fp_lib_table");
+    let root = root.context("fp-lib-table is not a KiCad library table")?;
+    let row = format!(
+        "(lib (name {})(type \"KiCad\")(uri {})(options \"\")(descr {}))",
+        quote(name),
+        quote(uri),
+        quote(about)
+    );
+    let mut rows = root.children(&text).into_iter();
+    let is_named = |row: &Form| {
+        let own = parse_sexp(row.text(&text));
+        own.is_ok_and(|own| head(&own) == Some("lib") && child_atom(&own, "name") == Some(name))
     };
-    let lib = library_node(uri);
-    if let Some(existing) = items
-        .iter_mut()
-        .find(|item| lib_name(item) == Some("EasyEDA"))
-    {
-        *existing = lib;
-    } else {
-        items.push(lib);
+    let mut edits = Edits::default();
+    match rows.find(is_named) {
+        Some(old) => edits.replace(old, row),
+        None => {
+            let end = text[..root.end - 1].trim_end().len();
+            edits.insert(end, format!("\n  {row}"));
+        }
     }
-    if let Some(parent) = table_path.parent() {
+    if let Some(parent) = table.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
         }
     }
-    fs::write(table_path, format_table(&expr))
-        .with_context(|| format!("writing {}", table_path.display()))?;
-    Ok(())
-}
-
-fn library_node(uri: &str) -> SExpr {
-    SExpr::List(vec![
-        SExpr::Atom("lib".into()),
-        pair("name", "EasyEDA"),
-        pair("type", "KiCad"),
-        pair("uri", uri),
-        pair("options", ""),
-        pair("descr", "Footprints downloaded from EasyEDA by pcbcraft"),
-    ])
-}
-
-fn pair(name: &str, value: &str) -> SExpr {
-    SExpr::List(vec![SExpr::Atom(name.into()), SExpr::Atom(value.into())])
-}
-
-fn lib_name(expr: &SExpr) -> Option<&str> {
-    children(expr).iter().find_map(|child| {
-        if head(child) == Some("name") {
-            atom_at(child, 1)
-        } else {
-            None
-        }
-    })
-}
-
-fn format_table(expr: &SExpr) -> String {
-    let SExpr::List(items) = expr else {
-        return String::new();
-    };
-    let mut out = String::from("(fp_lib_table\n");
-    for item in items.iter().skip(1) {
-        out.push_str("  ");
-        out.push_str(&compact(item));
-        out.push('\n');
-    }
-    out.push_str(")\n");
-    out
-}
-
-fn compact(expr: &SExpr) -> String {
-    match expr {
-        SExpr::Atom(text) => format_atom(text),
-        SExpr::List(items) => {
-            let body = items.iter().map(compact).collect::<Vec<_>>().join(" ");
-            format!("({body})")
-        }
-    }
-}
-
-fn format_atom(text: &str) -> String {
-    let bare = !text.is_empty()
-        && text
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '+' | '-'));
-    if bare {
-        text.to_string()
-    } else {
-        quote(text)
-    }
+    fs::write(table, edits.made_in(&text)).with_context(|| format!("writing {}", table.display()))
 }
 
 fn graphic(out: &mut String, ids: &mut u32, body: &str) {
-    let id = uuid(*ids);
+    let id = numbered_id(*ids);
     *ids += 1;
     let body = body.trim_end_matches('\n').trim_end_matches(')');
     out.push('\t');
@@ -352,7 +297,7 @@ fn render_pad(pad: &pcbcraft_domain::easyeda::Pad, ids: &mut u32) -> String {
             "\t\t(options\n\t\t\t(clearance outline)\n\t\t\t(anchor rect)\n\t\t)\n\t\t(primitives\n\t\t\t(gr_poly\n\t\t\t\t(pts\n\t\t\t\t\t{points}\n\t\t\t\t)\n\t\t\t\t(width 0)\n\t\t\t\t(fill yes)\n\t\t\t)\n\t\t)\n"
         ));
     }
-    let id = uuid(*ids);
+    let id = numbered_id(*ids);
     *ids += 1;
     out.push_str(&format!("\t\t(uuid \"{id}\")\n\t)"));
     out
@@ -396,7 +341,8 @@ fn property(out: &mut String, name: &str, value: &str, at: (f64, f64), layer: &s
     );
 }
 
-fn uuid(n: u32) -> String {
+/// An id that is the same each time a file is written.
+pub(crate) fn numbered_id(n: u32) -> String {
     format!("00000000-0000-4000-8000-{n:012x}")
 }
 
@@ -454,7 +400,8 @@ impl FootprintStore for EasyedaLibrary {
     }
 
     fn register(&self, table: &Path, uri: &str) -> Result<()> {
-        register_library(table, uri)
+        let about = "Footprints downloaded from EasyEDA by pcbcraft";
+        register_library(table, "EasyEDA", uri, about)
     }
 }
 
@@ -548,17 +495,16 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let table = dir.join("fp-lib-table");
-        fs::write(
-            &table,
-            "(fp_lib_table\n  (version 7)\n  (lib (name \"Other\")(type \"KiCad\")(uri \"${KIPRJMOD}/Other.pretty\")(options \"\")(descr \"\"))\n)\n",
-        )
-        .unwrap();
-        register_library(&table, "${KIPRJMOD}/.pcbcraft/EasyEDA.pretty").unwrap();
-        register_library(&table, "${KIPRJMOD}/libs/EasyEDA.pretty").unwrap();
+        let other = "  (lib (name Other) (type \"KiCad\")(uri \"${KIPRJMOD}/Other.pretty\")\n (options \"\")(descr \"\"))\n";
+        fs::write(&table, format!("(fp_lib_table\n  (version 7)\n{other})\n")).unwrap();
+        for folder in [".pcbcraft", "libs"] {
+            let uri = format!("${{KIPRJMOD}}/{folder}/EasyEDA.pretty");
+            EasyedaLibrary.register(&table, &uri).unwrap();
+        }
         let text = fs::read_to_string(&table).unwrap();
-        assert_eq!(text.matches("(name EasyEDA)").count(), 1);
+        assert_eq!(text.matches("(name \"EasyEDA\")").count(), 1);
         assert!(text.contains("${KIPRJMOD}/libs/EasyEDA.pretty"));
-        assert!(text.contains("(name Other)"));
+        assert!(text.contains(other), "the others are not touched: {text}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

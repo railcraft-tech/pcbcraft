@@ -6,12 +6,13 @@ use std::path::Path;
 
 use anyhow::{bail, ensure, Result};
 use pcbcraft_domain::board_update::{
-    compare, Aspect, BoardUpdate, Copper, Difference, PlacedBoard, Problem, WantedPart, Wishes,
+    compare, parts_without_symbol, Aspect, BoardUpdate, Copper, Difference, PartUpdate,
+    PlacedBoard, Problem, WantedPart, Wishes,
 };
 use pcbcraft_domain::validate::Violation;
 use serde_json::{json, Value};
 
-use crate::geometry::{difference, violation_json};
+use crate::geometry::{difference, foreign_on_pads, violation_json};
 use crate::live::{self, OnErrors};
 use crate::ports::{
     BoardUpdater, DraftFindings, FoundFootprint, SavedBoard, UpdatedBoard, WaitingChange,
@@ -103,8 +104,11 @@ pub fn update(desk: &Desk, request: &Request) -> Result<Value> {
     for outcome in ["saved", "takenBack", "kept"] {
         answer[outcome] = json!(false);
     }
-    if let Some(made) = made.filter(|_| request.apply && !plan.update.is_empty()) {
-        save(desk, &plan, &made, request.on_errors, &mut answer)?;
+    if let Some(made) = made {
+        answer["leftOnPads"] = plan.left_on_pads(desk.saved, &made.text)?;
+        if request.apply && !plan.update.is_empty() {
+            save(desk, &plan, &made, request.on_errors, &mut answer)?;
+        }
     }
     Ok(answer)
 }
@@ -160,6 +164,8 @@ fn save(
         ..DraftFindings::default()
     };
     answer["drc"] = difference(&before, &after);
+    // A track that ends on nothing else has the net of the pad now.
+    answer["leftOnPads"] = plan.left_on_pads(desk.saved, &filled)?;
     // What the board had before and still has is in `parity` and in the notes.
     let new = answer["drc"]["appeared"].as_array().into_iter().flatten();
     let without_pad = plan.pins_without_pad();
@@ -229,8 +235,11 @@ impl Plan {
     fn of(desk: &Desk, wishes: &Wishes) -> Result<Self> {
         let text = desk.files.text(desk.board)?;
         let placed = desk.files.placed(&text)?;
-        let wanted = desk.files.wanted(desk.schematic)?;
-        let update = compare(&wanted, &placed, wishes);
+        let mut wanted = desk.files.wanted(desk.schematic)?;
+        let (own, problems) = parts_without_symbol(&wanted, &placed, wishes);
+        wanted.extend(own);
+        let mut update = compare(&wanted, &placed, wishes);
+        update.problems.extend(problems);
         let exchanged = update.parts.iter().filter(|part| part.is_exchanged);
         let new = update.add.iter().copied();
         let ids: BTreeSet<&str> = new
@@ -281,7 +290,20 @@ impl Plan {
                      use delete_extra"
                 )),
                 Problem::NotThere => found.push(format!(
-                    "{reference}: the board and the schematic have no such part to refresh"
+                    "{reference}: the board and the schematic have no such part to refresh. For \
+                     one that is only on the board use footprint"
+                )),
+                Problem::NotOnBoard => {
+                    found.push(format!("{reference}: the board has no such part"));
+                }
+                Problem::HasSymbol => found.push(format!(
+                    "{reference} has a symbol, so its footprint is changed in the schematic. The \
+                     board takes it from there"
+                )),
+                Problem::Several(ids) => found.push(format!(
+                    "{reference}: the board has several parts with this reference. Name the one \
+                     that is meant by its id: {}",
+                    ids.join(", ")
                 )),
             }
         }
@@ -310,11 +332,12 @@ impl Plan {
                     "the board has the part of the symbol {reference} more than once. Delete the \
                      ones that are too many, because only one of them follows the schematic"
                 )),
-                Problem::SameReference | Problem::NotThere => {}
+                _ => {}
             }
         }
         let without_pad = self.pins_without_pad().into_iter();
         notes.extend(without_pad.map(|part| part.note));
+        notes.extend(self.pads_without_net());
         for net in self.update.nets.iter().filter(|net| !net.others.is_empty()) {
             notes.push(format!(
                 "the pads of {} are on {} and {} now. Its copper goes to {}, so it has to be cut",
@@ -381,6 +404,29 @@ impl Plan {
         found
     }
 
+    /// New pads of parts that no symbol gives a net.
+    fn pads_without_net(&self) -> impl Iterator<Item = String> + '_ {
+        let parts = self.wanted.iter().filter(|part| part.placed_id.is_some());
+        parts.filter_map(|part| {
+            let own = self.footprints.get(&part.footprint)?.definition()?;
+            let has_net =
+                |pad: &&String| part.pads.get(*pad).is_some_and(|own| !own.net.is_empty());
+            let pads: Vec<&str> = own
+                .pads
+                .iter()
+                .filter(|pad| !has_net(pad))
+                .map(String::as_str)
+                .collect();
+            (!pads.is_empty()).then(|| {
+                format!(
+                    "{}: pad {} has no net. Only a symbol in the schematic can give it one",
+                    part.reference,
+                    pads.join(", ")
+                )
+            })
+        })
+    }
+
     fn json(&self, made: Option<&UpdatedBoard>) -> Value {
         let update = &self.update;
         let add = update.add.iter().enumerate().map(|(place, index)| {
@@ -445,8 +491,26 @@ impl Plan {
             "extra": extra.collect::<Vec<_>>(),
             "nets": nets.collect::<Vec<_>>(),
             "oldNets": old_nets.collect::<Vec<_>>(),
+            "leftOnPads": [],
             "notes": self.notes(),
         })
+    }
+
+    /// Tracks and vias on the pads that changed, still of the net from before.
+    fn left_on_pads(&self, saved: &dyn SavedBoard, text: &str) -> Result<Value> {
+        let has_other_pads = |part: &&PartUpdate| {
+            let mut differences = part.differences.iter();
+            part.is_exchanged || differences.any(|one| matches!(one.what, Aspect::Pad(_)))
+        };
+        let parts = self.update.parts.iter().filter(has_other_pads);
+        let parts = parts.map(|part| self.wanted[part.wanted].reference.as_str());
+        let parts: BTreeSet<&str> = parts.collect();
+        if parts.is_empty() {
+            return Ok(json!([]));
+        }
+        let board = saved.geometry(text)?;
+        let left = parts.iter().flat_map(|part| foreign_on_pads(&board, part));
+        Ok(left.collect())
     }
 
     fn copper_of(&self, net: &str) -> Option<usize> {
@@ -515,6 +579,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use pcbcraft_domain::board_update::{PadNet, PlacedPart};
+    use pcbcraft_domain::geometry::BoardGeometry;
     use pcbcraft_domain::validate::{Severity, ViolationItem};
 
     use super::*;
@@ -529,6 +594,7 @@ mod tests {
         missing: Option<&'static str>,
         is_only_on_board: bool,
         copper: BTreeMap<String, Copper>,
+        geometry: BoardGeometry,
         /// What KiCad finds in every board.
         finds: Option<&'static str>,
         /// About this part, and only when the board has it.
@@ -594,6 +660,7 @@ mod tests {
 
         fn placed(&self, text: &str) -> Result<PlacedBoard> {
             let part = |reference: &str| PlacedPart {
+                id: reference.into(),
                 path: Some(format!("/{reference}")),
                 reference: reference.into(),
                 footprint: "own:R".into(),
@@ -757,8 +824,8 @@ mod tests {
             unreachable!()
         }
 
-        fn geometry(&self, _: &str) -> Result<pcbcraft_domain::geometry::BoardGeometry> {
-            unreachable!()
+        fn geometry(&self, _: &str) -> Result<BoardGeometry> {
+            Ok(self.geometry.clone())
         }
 
         fn drc(&self, _: &Path, _: &str, _: bool) -> Result<Vec<Violation>> {
@@ -869,6 +936,35 @@ mod tests {
     }
 
     #[test]
+    fn tracks_of_the_old_net_on_a_pad_are_named() {
+        let mut project = Project::new("R1 R2", &["R1", "R2"]);
+        project.geometry = (**crate::geometry::samples::draft().board()).clone();
+        for shape in &mut project.geometry.shapes {
+            if shape.pad.is_some() {
+                shape.net = Some("NEW".into());
+            }
+        }
+        let new = PadNet {
+            net: "NEW".into(),
+            ..PadNet::default()
+        };
+        project.wanted[0].pads.insert("1".into(), new);
+        for apply in [false, true] {
+            let answer = project.update(|it| it.apply = apply).unwrap();
+            let left = json!([{
+                "pad": "R1.2", "net": "NEW", "nets": ["SDA"], "tracks": 1, "vias": 0,
+                "lengthMm": 2.0, "ids": ["stub"],
+            }]);
+            assert_eq!(answer["leftOnPads"], left, "{answer}");
+        }
+        // Nothing changed at the pads.
+        let mut project = Project::new("R1", &["R1"]);
+        project.wanted[0].value = "10k".into();
+        let answer = project.update(|it| it.apply = false).unwrap();
+        assert_eq!(answer["leftOnPads"], json!([]));
+    }
+
+    #[test]
     fn what_is_in_the_way_is_said_before_anything_changes() {
         let refused = |change: fn(&mut Project)| {
             let mut project = Project::new("R1", &["R1", "R2"]);
@@ -976,6 +1072,29 @@ mod tests {
         assert_eq!(project.has(), "R1");
         (project.finds, project.finds_from) = (Some("missing_footprint"), "R2");
         assert!(problem(&project.update(|_| {}).unwrap()).contains("see parity"));
+    }
+
+    #[test]
+    fn a_part_that_is_only_on_the_board_gets_the_footprint_that_is_asked_for() {
+        let project = Project::new("R1 H1", &["R1"]);
+        let named = |name: &str| {
+            let footprints = [(name.to_string(), "own:Hole".to_string())].into();
+            project
+                .update(|it| it.wishes.footprints = footprints)
+                .unwrap()
+        };
+        let answer = named("H1");
+        assert_eq!(answer["saved"], true, "{answer}");
+        assert_eq!(answer["summary"]["footprints"], 1);
+        let change = json!({"what": "footprint", "from": "own:R", "to": "own:Hole"});
+        assert_eq!(
+            answer["change"],
+            json!([{"ref": "H1", "newFootprint": true, "changes": [change]}])
+        );
+        let note = "H1: pad 1 has no net. Only a symbol in the schematic can give it one";
+        assert_eq!(answer["notes"], json!([note]));
+        assert!(problem(&named("R1")).contains("changed in the schematic"));
+        assert!(problem(&named("H2")).contains("no such part"));
     }
 
     #[test]

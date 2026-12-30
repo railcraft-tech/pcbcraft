@@ -30,6 +30,9 @@ pub struct WantedPart {
     pub says_positions: bool,
     /// By the number of the pad.
     pub pads: BTreeMap<String, PadNet>,
+    /// The id of its footprint, for a part of the board that has no symbol and
+    /// gets another footprint.
+    pub placed_id: Option<String>,
 }
 
 /// What a pad is connected to, and what its pin is.
@@ -109,6 +112,31 @@ impl PlacedPart {
         let own = own.map(|(_, value)| value.as_str());
         own.or(STANDARD_FIELDS.contains(&name).then_some(""))
     }
+
+    /// The same part with another footprint. KiCad gives a part without a symbol
+    /// the name of its footprint as the value, so that one changes too.
+    fn with_footprint(&self, footprint: &str) -> WantedPart {
+        let name = |id: &str| id.rsplit(':').next().unwrap_or_default().to_string();
+        let value = if self.value == name(&self.footprint) {
+            name(footprint)
+        } else {
+            self.value.clone()
+        };
+        let is_own = |(name, _): &&(String, String)| !STANDARD_FIELDS.contains(&name.as_str());
+        let pads = self.pads.iter().filter(|(number, _)| !number.is_empty());
+        WantedPart {
+            paths: self.path.iter().cloned().collect(),
+            reference: self.reference.clone(),
+            value,
+            footprint: footprint.to_string(),
+            fields: self.fields.iter().filter(is_own).cloned().collect(),
+            marks: self.marks,
+            says_positions: true,
+            pads: pads.cloned().collect(),
+            placed_id: Some(self.id.clone()),
+            ..WantedPart::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -144,6 +172,8 @@ pub struct Wishes {
     pub delete_copper: bool,
     /// These get the footprint of the library anew, by reference.
     pub refresh: BTreeSet<String>,
+    /// Another footprint for parts without a symbol, by reference or id.
+    pub footprints: BTreeMap<String, String>,
 }
 
 /// What to do so that the board is as the schematic says. The numbers are
@@ -229,6 +259,12 @@ pub enum Problem {
     NotThere,
     /// The board has several parts of this symbol.
     Twice,
+    /// Nothing on the board has this reference or id.
+    NotOnBoard,
+    /// The schematic says which footprint it has.
+    HasSymbol,
+    /// Several parts have this reference. These are their ids.
+    Several(Vec<String>),
 }
 
 impl BoardUpdate {
@@ -242,7 +278,36 @@ impl BoardUpdate {
     }
 }
 
-/// What the board needs, in the order of the schematic.
+/// The parts without a symbol that get another footprint, as a schematic would
+/// want them.
+pub fn parts_without_symbol(
+    wanted: &[WantedPart],
+    board: &PlacedBoard,
+    wishes: &Wishes,
+) -> (Vec<WantedPart>, Vec<(String, Problem)>) {
+    let pairs = pairs(wanted, &board.parts, wishes.by_reference);
+    let with_symbol: BTreeSet<usize> = pairs.into_values().collect();
+    let (mut parts, mut problems) = (Vec::new(), Vec::new());
+    for (name, footprint) in &wishes.footprints {
+        let named = board.parts.iter().enumerate();
+        let named = named.filter(|(_, part)| part.reference == *name || part.id == *name);
+        let named: Vec<(usize, &PlacedPart)> = named.collect();
+        let problem = match named[..] {
+            [] => Problem::NotOnBoard,
+            [(index, _)] if with_symbol.contains(&index) => Problem::HasSymbol,
+            [(_, part)] => {
+                parts.push(part.with_footprint(footprint));
+                continue;
+            }
+            _ => Problem::Several(named.iter().map(|(_, part)| part.id.clone()).collect()),
+        };
+        problems.push((name.clone(), problem));
+    }
+    (parts, problems)
+}
+
+/// What the board needs, in the order of the schematic. Behind the parts of the
+/// schematic can be [`parts_without_symbol`].
 pub fn compare(wanted: &[WantedPart], board: &PlacedBoard, wishes: &Wishes) -> BoardUpdate {
     let mut update = BoardUpdate::default();
     let pairs = pairs(wanted, &board.parts, wishes.by_reference);
@@ -259,12 +324,15 @@ pub fn compare(wanted: &[WantedPart], board: &PlacedBoard, wishes: &Wishes) -> B
         };
         let placed = &board.parts[place];
         let pads = pad_moves(placed, part);
-        for own in pads.iter().filter(|own| own.has_pin) {
+        // Copper follows the schematic only.
+        let has_symbol = part.placed_id.is_none();
+        for own in pads.iter().filter(|own| own.has_pin && has_symbol) {
             let targets = moves.entry(own.from).or_default();
             *targets.entry(own.to.clone()).or_default() += 1;
         }
         let differences = differences(placed, part, &pads);
-        let is_exchanged = wishes.refresh.contains(&part.reference)
+        let is_exchanged = !has_symbol
+            || wishes.refresh.contains(&part.reference)
             || differences.iter().any(|one| one.what == Aspect::Footprint);
         if is_exchanged || !differences.is_empty() {
             update.parts.push(PartUpdate {
@@ -276,9 +344,8 @@ pub fn compare(wanted: &[WantedPart], board: &PlacedBoard, wishes: &Wishes) -> B
         }
     }
     let kept: BTreeSet<usize> = pairs.values().copied().collect();
-    let symbols = wanted
-        .iter()
-        .flat_map(|part| part.paths.iter().map(move |path| (path.as_str(), part)));
+    let drawn = wanted.iter().filter(|part| part.placed_id.is_none());
+    let symbols = drawn.flat_map(|part| part.paths.iter().map(move |path| (path.as_str(), part)));
     let symbols: BTreeMap<&str, &WantedPart> = symbols.collect();
     for (index, part) in board.parts.iter().enumerate() {
         if kept.contains(&index) || part.is_board_only {
@@ -344,6 +411,11 @@ fn pairs(
     }
     let mut pairs = BTreeMap::new();
     for (index, part) in wanted.iter().enumerate() {
+        if let Some(id) = &part.placed_id {
+            let place = placed.iter().position(|own| own.id == *id);
+            pairs.extend(place.map(|place| (index, place)));
+            continue;
+        }
         let mut paths = part.paths.iter();
         if let Some(place) = paths.find_map(|path| by_path.remove(path.as_str())) {
             pairs.insert(index, place);
@@ -887,5 +959,82 @@ mod tests {
         assert_eq!(places, expected);
         assert_eq!(rows(None, &parts[3..]), [Point::new(51.0, 56.0)]);
         assert!(rows(None, &[]).is_empty());
+    }
+
+    /// H1 is a hole that somebody placed on the board.
+    fn hole(reference: &str, nets: &[(&str, &str)]) -> PlacedPart {
+        PlacedPart {
+            path: None,
+            value: "0603".into(),
+            is_board_only: true,
+            ..placed(reference, nets)
+        }
+    }
+
+    fn with_footprints(wanted: &[WantedPart], board: &PlacedBoard, names: &[&str]) -> BoardUpdate {
+        let footprints = names.iter().map(|name| (name.to_string(), "H:Pad".into()));
+        let wishes = Wishes {
+            footprints: footprints.collect(),
+            ..Wishes::default()
+        };
+        let (own, problems) = parts_without_symbol(wanted, board, &wishes);
+        let mut update = compare(&[wanted, &own].concat(), board, &wishes);
+        update.problems.extend(problems);
+        update
+    }
+
+    #[test]
+    fn a_part_without_a_symbol_gets_another_footprint_and_stays_what_it_is() {
+        let mut own = hole("H1", &[("1", "GND"), ("", "")]);
+        own.marks.is_not_in_positions = true;
+        own.fields
+            .push(("Description".into(), "of the old one".into()));
+        let board = board(vec![placed("R1", &[]), own], &["GND"]);
+        let update = with_footprints(&[wanted("R1", &[])], &board, &["H1"]);
+        let [part] = &update.parts[..] else {
+            panic!("{update:?}");
+        };
+        assert_eq!((part.placed, part.is_exchanged), (1, true));
+        let changes = part.differences.iter();
+        let changes: Vec<_> = changes.map(|one| (&one.what, &*one.to)).collect();
+        // Its value was the name of the footprint.
+        let expected = [(&Aspect::Value, "Pad"), (&Aspect::Footprint, "H:Pad")];
+        assert_eq!(changes, expected);
+        assert!(update.problems.is_empty() && update.left.is_empty());
+
+        let mut named = board.clone();
+        named.parts[1].value = "the hole of the switch".into();
+        let update = with_footprints(&[wanted("R1", &[])], &named, &["id-H1"]);
+        assert_eq!(update.parts[0].differences.len(), 1, "{update:?}");
+    }
+
+    #[test]
+    fn copper_goes_with_the_parts_of_the_schematic_and_not_with_a_hole() {
+        let own = hole("H1", &[("1", "OLD")]);
+        let board = board(vec![placed("R1", &[("1", "OLD")]), own], &["OLD"]);
+        let update = with_footprints(&[wanted("R1", &[("1", "NEW")])], &board, &["H1"]);
+        assert_eq!(update.nets.len(), 1, "{update:?}");
+        assert_eq!(update.nets[0].to, "NEW");
+    }
+
+    #[test]
+    fn only_one_part_without_a_symbol_can_be_meant() {
+        let mut other = hole("H1", &[]);
+        other.id = "second".into();
+        let board = board(vec![placed("R1", &[]), hole("H1", &[]), other], &[]);
+        let update = with_footprints(&[wanted("R1", &[])], &board, &["H1", "H9", "R1"]);
+        let ids = ["id-H1", "second"].map(String::from).into();
+        let expected = [
+            ("H1", Problem::Several(ids)),
+            ("H9", Problem::NotOnBoard),
+            ("R1", Problem::HasSymbol),
+        ];
+        assert_eq!(
+            update.problems,
+            expected.map(|(name, problem)| (name.to_string(), problem))
+        );
+        assert!(update.is_empty());
+        let update = with_footprints(&[wanted("R1", &[])], &board, &["second"]);
+        assert_eq!(update.parts[0].placed, 2);
     }
 }

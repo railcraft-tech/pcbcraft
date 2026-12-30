@@ -55,6 +55,21 @@ pub fn changes(copy: &Footprint, original: &Footprint) -> Differences {
     compare(copy, original, &places)
 }
 
+/// Which of the footprints are drawn the same, by their places in the list. The
+/// largest group comes first.
+pub fn alike(footprints: &[&Footprint]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (index, own) in footprints.iter().enumerate() {
+        let is_same = |group: &&mut Vec<usize>| changes(own, footprints[group[0]]).is_empty();
+        match groups.iter_mut().find(is_same) {
+            Some(group) => group.push(index),
+            None => groups.push(vec![index]),
+        }
+    }
+    groups.sort_by_key(|group| std::cmp::Reverse(group.len()));
+    groups
+}
+
 /// What `one` has in another way than `other`.
 fn compare(one: &Footprint, other: &Footprint, places: &Places) -> Differences {
     let mut found = Differences::default();
@@ -416,6 +431,14 @@ mod tests {
         let mut board = joystick();
         change(&mut board);
         differences(&board, &library)
+    }
+
+    #[test]
+    fn footprints_that_are_drawn_the_same_belong_together() {
+        let (own, mut other) = (joystick(), joystick());
+        other.pads[0].at.x += 1.0;
+        assert_eq!(alike(&[&other, &own, &own]), [vec![1, 2], vec![0]]);
+        assert!(alike(&[]).is_empty());
     }
 
     #[test]

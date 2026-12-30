@@ -730,6 +730,12 @@ fn an_updated_board_is_the_one_of_the_schematic() {
     // The description in the library is not that of the symbols.
     let left = parity(&project);
     assert!(left.iter().all(|one| one.contains("H1")), "{left:#?}");
+
+    // No symbol says which footprint the hole has.
+    let hole = "H1=fix:R_0805";
+    let changed = project.json(&["kicad", "update-pcb", "--footprint", hole, "--apply"]);
+    assert_eq!(changed["change"][0]["ref"], "H1", "{changed}");
+    assert_eq!(changed["saved"], true, "{changed}");
 }
 
 fn write(path: &Path, text: &str) {

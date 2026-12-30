@@ -219,6 +219,8 @@ pub fn apply(cwd: &Path, args: &StackupApplyArgs) -> Outcome {
             "stackup": offer.stackup.name,
             "board": path.display().to_string(),
             "changed": !change.is_same,
+            "layers": offer.stackup.layers(),
+            "layersBefore": change.layers_before,
             "thicknessMm": round(change.thickness_mm),
             "thicknessBeforeMm": change.thickness_before_mm,
             "extraFee": offer.has_extra_fee,

@@ -19,7 +19,23 @@ Asked on 2026-12-30: a skill with detailed instructions for `pcbcraft.yaml`, for
 | 1. Charts | A line of these four tests carries the chart of what it judged, and `export evidence` writes them | A record of a real board shows each curve with its limit | Done 2026-12-30: seven charts for a copy of a real board, from four tests of its USB input |
 | 2. Report | `pcbcraft export report a.md b.md -o report.pdf`: headings, tables, lists, pictures, links, page numbers, a table of contents | The record of a real board and a written review are one readable PDF | Done 2026-12-30: a Polish review and the record of a real board, nine pages |
 | 3. Skill | `pcbcraft-certification` | Each file in it that is shown as an example runs | Done 2026-12-30: a test lets the program read each example, and those for a supply, a line, a filter, and a trace ran on a copy of a real board |
-| 4. Prompt template | `review-pcb-ce` | A review of a copy of a real board, from the first question to the PDF | |
+| 4. Prompt template | `review-pcb-ce` | A review of a copy of a real board, from the first question to the PDF | Done 2026-12-30: an agent that knew nothing of this work made one of 27 pages, with 26 remarks about pcbcraft and the skills. What was done about them stands [below](#the-trial) |
+
+### The trial
+
+An agent with nothing but the installed skills reviewed a copy of a real board. Each of its remarks was checked in the code before anything changed.
+
+- **A bead with a part number as its value** could not be simulated from the schematic at all, neither in a test nor in a script. The value that somebody gives now comes before the one that is written, in `Circuit::take`, so tests, scripts, and ready scripts have it from one place.
+- **A signal that still moves** is a note and no warning when it cannot reach its limit. The line is right, but its number would be wrong in a report.
+- **Decades of time only for a discharge.** The other disturbances and `Simulation` have all of their course in one or two decades. The points of a curve are thinned out by the axis that they are for, because 3000 points spread evenly over 20 µs leave one for the first 7 ns.
+- **A port with a cable is what radiates.** `io-filtering` and `clock-routing` took each button of `product.ports` for a connector. `esd-path` still does, because a finger brings a discharge there.
+- **One font for pictures and for the PDF.** The smaller one for pictures had no minus sign, and drew nothing in its place.
+- **`script api` has the pages of the test types**, as the skills said already. A test looks that no type is missing.
+- **`port-events` says what it leaves out** already, in its notes: nothing was added.
+- **A whole test file for `single-run`** is taken, since an agent has it at hand. Its `project` still counts from the folder of the run.
+- The record of a review runs the group `certification`. Without a group it would ask a supplier about parts.
+- The skills say more about: two boards in one product, a bead under current, a chip that only has a latch-up current, a limit between two nets, a linear regulator in `decoupling`, slow lines in `plane-gaps`, a button without a clamp, and what counts as "without a result".
+- Not done: cutting pictures by hand, since the PDF cuts off white margins, and a shorter record, since it has to be complete.
 
 ### Report
 

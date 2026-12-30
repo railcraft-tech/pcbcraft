@@ -64,6 +64,8 @@ product:
 - `cable` is the longest cable that the product is sold with or that the manual allows. When nobody knows, ask: a limit of 3 m in the manual can take away whole tests, and that is a decision of the user.
 - `shielded: true` only when every cable that may be used has a shield. The test then looks whether the shell of the connector leads to ground.
 - Leaving a port out has a price: `io-filtering` then takes the connector for one inside the case.
+- So has leaving out `cable`: nothing is said of bursts then, and a missing filter is only a warning. A battery or a button needs none.
+- **Two boards on top of each other** are two projects, and each knows only its own parts. A connector of the other board reaches this one through the header between them: name that header as the port here, with the cable of the connector outside. When the clamps sit on the other board, leave `cable` out and name the pins in `bare` of `port-protection`, and the report says where the clamps are. `BoardStack` looks whether the two fit.
 
 **`frequencies`**: what switches, by the part or by its net. A converter by the reference of its chip, a clock by the net or by the crystal.
 
@@ -79,7 +81,7 @@ product:
 
 **`documents`**: what no test can show. A name without a file is an open point, and `export evidence` lists it. Enter them at the beginning, not when they are there. The usual ones stand in [laboratory.md](laboratory.md#papers).
 
-**`tests.groups`**: put the slow and the simulated tests into a group of their own, such as `certification`, so that `quick` stays quick. `export evidence` runs all files whatever the groups say.
+**`tests.groups`**: put the tests of this question into a group of their own, such as `certification`, so that `quick` stays quick: `tests init type PortImmunity usb-supply --group certification` (`group` over MCP). Add `emc`, ERC, and DRC to it, and no test that asks a supplier. `export evidence` runs all files, and with `--group certification` those of the group. The record then names what was left out.
 
 **`tests.skipped`**: only with the reason as a comment above the line, and only when the user decided it. A skipped line stands in the record.
 

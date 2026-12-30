@@ -65,6 +65,10 @@ Built after [plan 019](context/plans/019-what-was-left-open.md), [plan 020](cont
 - [`export report`](docs/user-guide/report.md) sets one or more Markdown files as one PDF for a customer or a laboratory: a title, a table of contents with pages, bookmarks, tables whose head comes again on each page, PNG pictures with their caption, call-outs, and links. In MCP and scripts it is `export_report`.
 - The skill `pcbcraft-certification`: how to prepare a board for EMC and radio approval, from the questions about the product to `pcbcraft.yaml`, the tests for each kind of connector, what their results mean, and the plan for the laboratory.
 - The command `/review-pcb-ce` for an agent: a complete review of a board for CE that ends in a PDF, with findings, numbers, charts, and the record of the tests. Only a person starts it.
+- `tests init type --group NAME` puts a new test into a group of your choice instead of those of its type.
+- `script api PortImmunity`, and the same for every other type of test, prints the page of the type with all keys of its `spec`.
+- `real` in [`s.circuit`](docs/user-guide/scripting-api/Schematic.md#circuitreferences-args) says what parts are in use. A bead whose value in the schematic is a part number gets its ohms there, and in the file of a test under `schematic`.
+- A note says when a signal still moves at the end of a `Simulation` or a `PortImmunity`, so that its highest or lowest value is not known yet.
 
 ### Changed
 
@@ -84,6 +88,10 @@ Built after [plan 019](context/plans/019-what-was-left-open.md), [plan 020](cont
 - `export bom` and `export cpl` end with the exit code 1 when the two lists do not match. The files are written.
 - `export cpl` names only the parts that a rule has turned. `--verbose` has all.
 - `EMCValidator.esd-path` measures distances and no longer counts vias: the setting `minVias` is gone.
+- `EMCValidator.io-filtering` fails a port of `product.ports` only when it has a `cable`, or a footprint such as USB. Others warn. `clock-routing` no longer counts a button that is a port as a connector.
+- `tests single-run` takes a whole test file as well, and not only its `spec`.
+- The chart of a discharge in `PortImmunity` has decades of time, so its peak of some nanoseconds can be seen.
+- The ready script `port-events` simulates the beads at a port too.
 - `parts search` reads the standard input only for the file `-`.
 - The skill `pcbcraft-evidence` is only about the record: how to make, read, and compare it. What a product has to show, and which tests that needs, is in `pcbcraft-certification` now.
 
@@ -119,7 +127,10 @@ Built after [plan 019](context/plans/019-what-was-left-open.md), [plan 020](cont
 - `JLCPCBDFM.annular-ring` no longer holds vias to the limit for pins, `silk-to-pad` measures a text where KiCad draws it.
 - Fewer false alarms of `EMCValidator` (`clock-routing`, `return-path`, `decoupling`) and of the script `plane-gaps`.
 - A run of `b.fields` that somebody stopped no longer counts as finished.
+- `b.fields` no longer warns by chance of ringing that is left, when it was quiet enough as the run ended.
 - The corners of a `gr_rect` with a radius are round.
+- Pictures and charts have `−`, `≤`, and `Δ`, which were left out without a word. A letter that the font does not have is an empty box.
+- `port-events` no longer ends with an error at a port with a capacitor to a net that nothing else feeds.
 - `EMCValidator` knows a clamp, a Zener diode, a bead, or a common mode choke by its symbol too. A diode drawn as `D_TVS`, with an order code that says nothing, was taken for no clamp by `port-protection`.
 
 ## 2026-12-29

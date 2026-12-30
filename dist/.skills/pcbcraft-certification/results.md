@@ -49,6 +49,7 @@ What each check does and how to repair it: [emc](../emc/SKILL.md). This is its w
 | `ground-plane`, `stackup` | Nearly always. It is the reason for many of the others | Two grounds that are separate on purpose, with a reason that somebody wrote down |
 | `return-path` | A clock, or a pair of a fast bus | A via of a slow line, such as a button |
 | `clock-routing` | Near a connector with an outside cable | The connector it passes is inside the case, or the net is only fast for a moment, such as the bus of a display. Then C |
+| `decoupling` | A digital chip or a radio has no capacitor of 100 nF or less near its pin | A linear regulator that has only its 1 to 10 µF, as its datasheet asks: a small ceramic of this size is good up to some megahertz, and nothing switches there |
 | `converter-loop` | The converter carries more than some 100 mA | The chip has its capacitor inside. Read the datasheet |
 | `switching-copper` | The area is more than the coil and the pins need | A net called `SW` that is a switch for a finger |
 | `pair-impedance` | USB with 480 Mbit/s and faster, Ethernet, HDMI | USB with 12 Mbit/s: `ignore`. A stackup that nobody entered |
@@ -57,6 +58,8 @@ What each check does and how to repair it: [emc](../emc/SKILL.md). This is its w
 | `board-edge` | A clock at the edge | Slow lines. Ground along the edge is still cheap |
 | `inductor-leakage` | A crystal or an analog input beside an open coil | A shielded coil whose name does not say so |
 | `cavity-resonance` | Never by itself | Its frequency next to a harmonic of a clock is a hint where to hold the probe |
+
+**The script `plane-gaps`** walks along all tracks, so most of its findings on a dense board are slow lines: a button, a reset, a LED, a supply that is a track. Judge the clocks, the pairs, the switching nets, and the lines of ports, and among them those with the longest way around. A slow line counts when it leads to a connector outside or runs beside a fast one.
 
 **A false alarm needs a reason that somebody can check**: the page of a datasheet, a measurement, or that the cable stays inside. "Known issue" is none. Write the reason into the report, or as a comment in `pcbcraft.yaml` where the line is skipped.
 
@@ -71,7 +74,7 @@ What each check does and how to repair it: [emc](../emc/SKILL.md). This is its w
 | `energy` too high at `surge` | The clamp dies, and usually becomes a short | A larger clamp, a fuse before it, a resistor when the line allows one |
 | Below ground at the negative pulse | The clamp conducts forward: about −1 V to some volts | Compare with the absolute minimum of the chip. A diode against wrong polarity may take the pulse alone |
 | The supply is too low for too long at `dip` | The controller resets | More capacitance behind a diode, a lower threshold. Or accept the restart: often allowed, when the user writes it down |
-| "still on its way" | It ended too early | Longer `time` |
+| "still rises" or "still falls when the calculation ends" | It ended too early. As a warning: it gets beyond the limit when it goes on. As a note on a line that passes: the number is not the highest one yet | Longer `time`, before the number goes into a report |
 | Everything passes | With these values. The case, the firmware, and what jumps over are open | Ask for the worst case, then for the laboratory |
 
 A line fails at a pin that the laboratory does not discharge into: see [tests](tests.md#from-the-port-to-the-events). It is a risk for the user of the product, and no failed test.

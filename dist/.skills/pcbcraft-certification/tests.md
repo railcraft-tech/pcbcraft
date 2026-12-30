@@ -44,11 +44,15 @@ Without them each result is a guess. Get the datasheet with `parts_download_data
 | `energy` | Curve "peak pulse power against pulse length": the power at 20 µs, times 20 µs | The 600 W of the title are for 1 ms |
 | `keeps` | Share of the capacitance at this voltage, from the curve of the exact order code: a 10 µF 0402 at 5 V can have 0.2 left | "X7R" says nothing about the voltage |
 | `esr`, `esl` | From the curve of the impedance. About 5 mΩ and 1 nH for a small ceramic. Electrolytic: from the table | A circuit without ESR rings more than the real one |
-| `value` of a `bead` | Ohms at 100 MHz, `"600R"`. Under current it has less: ask the curve | A bead is no coil. At the frequency of a converter it is a wire |
+| `value` of a bead | Ohms at 100 MHz, `"600R"`. Under current it has less: ask the curve, and give what is left, with `keeps` or as a smaller `value`. When nobody knows, calculate once more with a tenth of it | A bead is no coil. At the frequency of a converter it is a wire |
 | `layout` | `"D1.2"`: the way of this pad to the plane, from the board. In every `esd` | A number out of your head |
 | The limit | "Absolute maximum ratings" of the part that sits there | "Recommended" is for the normal state, not for a pulse |
 
 **Limits for a pin of a chip.** Beyond its absolute maximum nobody promises anything, so that is the limit. Often it is "supply + 0.3 V" and a current, such as 5 mA. Then the resistor before the pin does the work: put the diodes inside the chip into `parts`, and limit the current through them. The rating for HBM in the datasheet is for handling in the factory, and is a much weaker pulse than IEC 61000-4-2 with the same kilovolts.
+
+**When the datasheet has no such current**, but only one for latch-up (JESD78, often 100 mA), that is a test of the chip while it is new, and no promise for its life. Use it only as the last border, and say so beside the limit. A large resistor before the pin settles the question sooner than a better number.
+
+**A limit between two nets**: `"signal": ["OUT", "VIN"]` is the voltage of `OUT` against `VIN`. So the reverse voltage of a diode or a MOSFET between the two is held against its datasheet, and not only each side against the ground.
 
 **Try the worst case too.** Least capacitance, highest supply, highest clamp voltage, longest cable. Keep the case in the file that is closest to its limit, and tell the user which one it is.
 
@@ -82,7 +86,7 @@ Without them each result is a guess. Get the datasheet with `parts_download_data
 }
 ```
 
-- `schematic` takes resistors, capacitors, and coils with the nets of the schematic. Clamps, beads, and loads stand in `parts`, with the names of the nets as the schematic has them, such as `/VBUS`.
+- `schematic` takes resistors, capacitors, coils, and beads with the nets of the schematic. A bead whose value there is a part number needs its own: `"FB1": { "value": "600R", "resistance": "0.1Ω" }`. Clamps and loads stand in `parts`, with the names of the nets as the schematic has them, such as `/VBUS`.
 - `converter`: absolute maximum of the chip that sits at `VIN`.
 - `running`: the lowest voltage at which the circuit still works, and how long the capacitors behind it hold that.
 - With a fuse, a diode, or a MOSFET against wrong polarity between the pin and the clamp, put it into `parts`. It changes where a negative pulse goes.
@@ -248,5 +252,9 @@ The current on a cable, with a probe. No standard for a product in a home has th
 For a product with a DC input, one long line, and a radio these files are enough: `emc` (`EMCValidator`), one `PortImmunity` for the supply and one for each kind of line, one `FrequencyResponse` for the filter, `radio`, and a `SpectrumLimits` for each trace as soon as one exists. Beside them those that every board has: `DRCValidator`, `ERCValidator`, `VoltageRating`, `FootprintSync`.
 
 Not for each of ten equal lines a file of its own. Take the one with the longest way from its clamp to the ground, and say that it stands for the others.
+
+**No `PortImmunity` for a line without a clamp.** When only a resistor stands between a button and the chip, the calculation gives thousands of volts or a current through the diodes of the chip, and both are guesses. `port-protection` has the finding already. Write the test together with the repair.
+
+When the product has two boards that are plugged together, `BoardStack` belongs to the set.
 
 `EMCValidator` needs no settings to begin with. Three are worth a look: `pair-impedance` with `pairs` for CAN and RS-485, `port-protection` with `bare` for pins of chips that are made for a cable and say so in their datasheet, and `clock-routing` with `nets` for clocks whose name says nothing.

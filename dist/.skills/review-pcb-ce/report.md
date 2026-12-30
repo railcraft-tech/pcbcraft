@@ -7,7 +7,8 @@ Take the sections in this order. Leave out one that has nothing to say, but neve
 
 | | |
 | --- | --- |
-| Board, revision | <file>, <revision of the title block> |
+| Board, revision | <file>, <revision and date of the title block> |
+| Schematic, revision | <the same of the schematic, and whether the two belong together> |
 | Date | <date> |
 | Made by | <agent and version>, with pcbcraft <version> |
 | Judged by a person | <name, or "not yet"> |
@@ -107,7 +108,7 @@ Take the sections in this order. Leave out one that has nothing to say, but neve
 ## 8. What nobody knows yet
 
 - **Tests without a result:** <which, and which program is missing>
-- **Questions without an answer:** <…>
+- **Questions without an answer:** <those of step 2, each with what was assumed instead, or which test is missing because of it>
 - **Only a laboratory shows:** <…>
 - **Papers that are not there:** <…>
 
@@ -122,6 +123,8 @@ Take the sections in this order. Leave out one that has nothing to say, but neve
 | <D1: 38.9 V at 10.3 A> | <usb-supply> | <datasheet, page 3> |
 | <C1 has 40 % left at 24 V> | <usb-supply> | assumed |
 ```
+
+**"Without a result"** counts the lines of tests that could not say anything: a missing program, a trace that does not decide, a file that could not run. A question that nobody answered, a paper that is missing, and a test that was left out are not in this number. They stand in section 8.
 
 The name of a chart stands in `evidence.md`. A path with a space or a letter such as Ω goes between `<` and `>`: `![4 kV](<evidence-charts/PortImmunity esd.png>)`.
 

@@ -4,6 +4,7 @@
 use pcbcraft_domain::panel::Names;
 use sha2::{Digest, Sha256};
 
+use super::texts::{Piece, Shown};
 use crate::draft::mm;
 use crate::form::Form;
 use crate::layout::quoted;
@@ -17,6 +18,8 @@ pub(super) enum Bit {
     Y(i64),
     Net(String),
     Part(String),
+    /// Of a text that shows something of a part.
+    Shown(Piece),
     /// `seed` makes the new id, and `of` is the id of the thing on the board that
     /// a finding about it is compared with.
     Id {
@@ -90,6 +93,21 @@ impl Template {
         self.0
     }
 
+    /// With the names that the parts have in the copy, where a text is about one.
+    pub fn with_parts(self, shown: &Shown) -> Self {
+        let bits = self.0.into_iter().flat_map(|bit| {
+            let pieces = match &bit {
+                Bit::Text(text) => shown.pieces(text),
+                _ => None,
+            };
+            match pieces {
+                Some(pieces) => pieces.into_iter().map(Bit::Shown).collect(),
+                None => vec![bit],
+            }
+        });
+        Self(bits.collect())
+    }
+
     pub fn nets(&self) -> impl Iterator<Item = &str> {
         self.0.iter().filter_map(|bit| match bit {
             Bit::Net(net) => Some(net.as_str()),
@@ -106,6 +124,7 @@ impl Template {
                 Bit::Y(nm) => out.push_str(&millimetres(nm + place.by[1])),
                 Bit::Net(net) => out.push_str(&quoted(&place.names.net(place.number, net))),
                 Bit::Part(part) => out.push_str(&quoted(&place.names.part(place.number, part))),
+                Bit::Shown(own) => out.push_str(&own.of_copy(place.names, place.number)),
                 Bit::Id { seed, of } => {
                     let id = new_id(&format!("{seed} {}", place.number));
                     out.push_str(&quoted(&id));

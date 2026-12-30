@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use pcbcraft_domain::net::{copper_net, Component, NetGraph, Pin};
 
@@ -10,6 +10,7 @@ pub struct PinGroup {
 
 pub fn assemble(
     components: Vec<Component>,
+    variants: BTreeMap<String, Vec<Component>>,
     groups: Vec<PinGroup>,
     widths: &HashMap<String, Vec<f64>>,
 ) -> NetGraph {
@@ -20,7 +21,11 @@ pub fn assemble(
             copper_net(&group.name, group.pins, track_widths)
         })
         .collect();
-    NetGraph { components, nets }
+    NetGraph {
+        components,
+        nets,
+        variants,
+    }
 }
 
 #[cfg(test)]
@@ -39,6 +44,7 @@ mod tests {
     fn the_same_name_stays_two_stars() {
         let graph = assemble(
             Vec::new(),
+            BTreeMap::new(),
             vec![
                 PinGroup {
                     name: "GND".into(),

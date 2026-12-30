@@ -20,6 +20,7 @@ mod libraries;
 mod memo;
 mod saved_board;
 mod sexp_util;
+mod solids;
 
 pub mod gerbers;
 pub mod net;
@@ -39,6 +40,7 @@ mod schematic_edit;
 pub mod scratch;
 mod turn_over;
 pub mod used_parts;
+mod variants;
 mod waiting_change;
 
 pub use command::KiCadCli;

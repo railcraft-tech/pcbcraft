@@ -127,7 +127,7 @@ fn with_stackup(text: &str, stackup: &Stackup) -> Result<(String, StackupChange)
     let old_rows = old.map_or_else(Vec::new, |own| rows(text, own));
     let mut copper = old_rows.iter().filter(|(name, _)| name.ends_with(".Cu"));
     let ends = copper.next().map(|first| (first.1.start, first.1.end));
-    let ends = ends.map(|(start, end)| (start, copper.last().map_or(end, |last| last.1.end)));
+    let ends = ends.map(|(start, end)| (start, copper.next_back().map_or(end, |last| last.1.end)));
 
     let mut edits = Edits::default();
     let mut mask = MASK_MM * 2.0;
@@ -425,7 +425,7 @@ mod tests {
         let board = parse_board(text).unwrap();
         let stack = Stack::of(&board, &facts).unwrap();
         assert!(
-            !stack.is_guess && stack.assumed.is_empty(),
+            stack.has_heights && stack.assumed.is_empty(),
             "{:?}",
             stack.assumed
         );

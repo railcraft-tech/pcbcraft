@@ -141,11 +141,7 @@ mod tests {
         let mut new = after.sheets[0].symbols[0].clone();
         new.id = "part-1".to_string();
         let page = after.pages[0].path.clone();
-        new.uses = vec![Use {
-            path: format!("{page}/sheet-1"),
-            reference: "R2".to_string(),
-            unit: 1,
-        }];
+        new.uses = vec![Use::new(&format!("{page}/sheet-1"), "R2", 1)];
         after.sheets[0].symbols.push(new);
         after.sheets[0].wires.push(wire(at(12, 10), at(18, 10)));
         let wire_id = after.sheets[0].wires[0].id.clone();

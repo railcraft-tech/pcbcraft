@@ -431,11 +431,7 @@ pub(super) fn twice() -> Schematic {
     own.uses = ["R1", "R2"]
         .iter()
         .zip(["/main/ch1", "/main/ch2"])
-        .map(|(reference, path)| super::super::Use {
-            path: path.to_string(),
-            reference: reference.to_string(),
-            unit: 1,
-        })
+        .map(|(reference, path)| super::super::Use::new(path, reference, 1))
         .collect();
     let below = Sheet {
         file: "ch.kicad_sch".to_string(),
@@ -454,6 +450,52 @@ pub(super) fn twice() -> Schematic {
         ..Sheet::default()
     };
     project(main, vec![below])
+}
+
+#[test]
+fn a_variant_changes_a_part_on_its_own_page_only() {
+    let mut plan = Plan::new(twice());
+    let unfitted = Marks {
+        dnp: Some(true),
+        ..Marks::default()
+    };
+    let value = |value: &str| vec![("Value".to_string(), value.to_string())];
+    let error = plan
+        .vary("R1", "Lite", unfitted, &[])
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no variant 'Lite'"), "{error}");
+    assert!(plan.add_variant("Lite").unwrap());
+    assert!(!plan.add_variant("Lite").unwrap());
+    assert_eq!(plan.unused_variants(), ["Lite"]);
+    for name in ["lite", "", " Lite", "<default>"] {
+        assert!(plan.add_variant(name).is_err(), "{name}");
+    }
+    plan.vary("R2", "Lite", unfitted, &value("22k")).unwrap();
+    assert!(plan.unused_variants().is_empty());
+    let uses = |plan: &Plan| plan.part("R1").unwrap()[0].symbol.uses.clone();
+    let own = uses(&plan);
+    assert!(own[0].variants.is_empty());
+    assert_eq!(own[1].variants["Lite"].in_words(), "dnp: yes, Value: 22k");
+
+    for (field, why) in [("Footprint", "the same board"), ("MPN", "has no field MPN")] {
+        let fields = [(field.to_string(), "x".to_string())];
+        let error = plan.vary("R2", "Lite", Marks::default(), &fields);
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+    }
+
+    // What becomes usual is no difference any more.
+    plan.set_fields("R1", &value("22k")).unwrap();
+    assert_eq!(uses(&plan)[1].variants["Lite"].in_words(), "dnp: yes");
+    let fitted = Marks {
+        dnp: Some(false),
+        ..Marks::default()
+    };
+    plan.vary("R2", "Lite", fitted, &[]).unwrap();
+    assert!(uses(&plan)[1].variants.is_empty());
+    // Nothing in the files would say that there is such a variant.
+    assert_eq!(plan.unused_variants(), ["Lite"]);
 }
 
 #[test]

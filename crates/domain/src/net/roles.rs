@@ -211,15 +211,71 @@ const DIFF_TOKENS: &[&str] = &[
     "TD", "RD", "TXD", "RXD", "HDMI", "MIPI", "PCIE", "SATA", "CLK", "DATA",
 ];
 
+/// `SBU` is the side band of USB-C.
+const SLOW_PAIRS: &[&str] = &["CAN", "CANH", "RS485", "RS422", "MIC", "AUDIO", "SBU"];
+
+/// What a fast pair carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    Usb,
+    SuperSpeed,
+    Pcie,
+    Hdmi,
+    Ethernet,
+}
+
+impl Link {
+    /// What a word such as the name of a net or of a footprint says.
+    pub fn named(text: &str) -> Option<Self> {
+        let text = text.to_ascii_uppercase();
+        let has = |word: &str| text.contains(word);
+        let usb = has("USB");
+        if has("PCIE") {
+            Some(Self::Pcie)
+        } else if has("HDMI") {
+            Some(Self::Hdmi)
+        } else if usb && (has("SS") || has("TX") || has("RX")) {
+            Some(Self::SuperSpeed)
+        } else if usb {
+            Some(Self::Usb)
+        } else if has("ETH") || has("RJ45") {
+            Some(Self::Ethernet)
+        } else {
+            None
+        }
+    }
+
+    /// By the net's own name, else by the sheet it is on: `/USB/D+` is USB,
+    /// `/USB bridge/CAN_P` is not.
+    pub fn of_net(net: &str) -> Option<Self> {
+        if is_slow_pair(net) {
+            return None;
+        }
+        Self::named(leaf(net)).or_else(|| Self::named(net))
+    }
+}
+
+/// Whether a net is called after a bus or a signal for which no connector and no
+/// sheet makes a fast pair.
+pub fn is_slow_pair(net: &str) -> bool {
+    let parts = word_tokens(net);
+    let mut slow = SLOW_PAIRS.iter();
+    slow.any(|word| parts.iter().any(|part| matches_token(part, word)))
+}
+
 /// Whether the two nets are the halves of one differential pair, which are
 /// coupled on purpose.
 pub fn are_pair(left: &str, right: &str) -> bool {
-    pair_names(left).is_some_and(|(_, _, partner)| partner == right)
+    let names =
+        |one: &str, other: &str| pair_names(one).is_some_and(|(_, _, partner)| partner == other);
+    names(left, right) || names(right, left)
 }
 
-/// `(group, is_positive, partner)` for a differential-pair net name.
+/// `(group, is_positive, partner)` for a differential-pair net name. The
+/// partner of `USB_DP` can be `USB_DM` or `USB_DN`; of these two it names the
+/// first, so whoever looks for pairs starts from the negative one.
 pub fn pair_names(name: &str) -> Option<(String, bool, String)> {
-    const PAIRS: &[(&str, &str)] = &[("_P", "_N"), ("_DP", "_DM"), ("_D+", "_D-")];
+    const PAIRS: &[(&str, &str)] = &[("_P", "_N"), ("_DP", "_DM"), ("_DP", "_DN"), ("_D+", "_D-")];
     for (positive, negative) in PAIRS {
         if let Some(prefix) = name.strip_suffix(positive) {
             return Some((prefix.to_string(), true, format!("{prefix}{negative}")));
@@ -341,6 +397,32 @@ mod tests {
                 !is_switch_node(name, &nodes),
                 "{name} should not be a switch node"
             );
+        }
+    }
+
+    #[test]
+    fn the_negative_half_of_usb_ends_in_m_or_n() {
+        for negative in ["/USB_DM", "/USB_DN"] {
+            let own = pair_names(negative);
+            assert_eq!(own, Some(("/USB".into(), false, "/USB_DP".into())));
+            assert!(are_pair("/USB_DP", negative) && are_pair(negative, "/USB_DP"));
+        }
+        assert!(!are_pair("/USB_DM", "/USB_DN"));
+    }
+
+    #[test]
+    fn a_fast_pair_is_known_by_its_name_and_then_by_its_sheet() {
+        for (net, link) in [
+            ("/USB/D+", Some(Link::Usb)),
+            ("/CM5/USB3-0-RX_P", Some(Link::SuperSpeed)),
+            ("/CM5/HDMI1_D2_N", Some(Link::Hdmi)),
+            ("/CM5/ETH_PI.TRD0_P", Some(Link::Ethernet)),
+            ("/USB bridge/CAN_P", None),
+            ("/USB bridge/RS485_P", None),
+            ("/USB/USBC1_SBU_P", None),
+            ("LVDS_TX0+", None),
+        ] {
+            assert_eq!(Link::of_net(net), link, "{net}");
         }
     }
 

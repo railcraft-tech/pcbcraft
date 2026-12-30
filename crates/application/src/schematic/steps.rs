@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use pcbcraft_domain::schematic::{Decoration, LineStyle, Mirror, PinMatch, Spot, GRID};
+use pcbcraft_domain::schematic::{Decoration, LineStyle, Marks, Mirror, PinMatch, Spot, GRID};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -16,6 +16,7 @@ pub enum Step {
     Place(PlaceStep),
     Move(MoveStep),
     Set(SetStep),
+    Variant(VariantStep),
     Delete(DeleteStep),
     Connect(ConnectStep),
     Net(NetStep),
@@ -136,11 +137,21 @@ pub struct MoveStep {
     pub force: Option<bool>,
 }
 
+/// A new variant of the design, or one that is there already: another way to fit
+/// the same board.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VariantStep {
+    pub name: String,
+}
+
 /// Other fields for a part, or another symbol.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetStep {
     pub r#ref: String,
+    /// Change only what the part is in this variant.
+    pub variant: Option<String>,
     #[serde(default, deserialize_with = "text_or_number")]
     pub value: Option<String>,
     pub footprint: Option<String>,
@@ -156,6 +167,16 @@ pub struct SetStep {
     pub pins_by: Option<PinsBy>,
     /// Also when the symbol is too near to something.
     pub force: Option<bool>,
+}
+
+impl SetStep {
+    pub fn marks(&self) -> Marks {
+        Marks {
+            dnp: self.dnp,
+            in_bom: self.in_bom,
+            in_pos: self.in_pos,
+        }
+    }
 }
 
 /// What the same pin of two symbols has in common.
@@ -376,7 +397,11 @@ impl Step {
             Self::Group(own) => format!("group {}", own.name),
             Self::Place(own) => format!("place {}", own.r#ref),
             Self::Move(own) => format!("move {}", own.r#ref),
-            Self::Set(own) => format!("set {}", own.r#ref),
+            Self::Set(own) => match &own.variant {
+                Some(variant) => format!("set {} in {variant}", own.r#ref),
+                None => format!("set {}", own.r#ref),
+            },
+            Self::Variant(own) => format!("variant {}", own.name),
             Self::Delete(own) => format!("delete {}", own.r#ref),
             Self::Connect(own) => format!("connect {}", pins(&own.pins)),
             Self::Net(own) => format!("net {}", own.name),

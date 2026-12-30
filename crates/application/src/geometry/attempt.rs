@@ -4,13 +4,11 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pcbcraft_domain::geometry::{
-    overlap_depth, Change, GeometryError, Locks, Pick, Point, Pour, Shape, Source,
-};
+use pcbcraft_domain::geometry::{Change, GeometryError, Locks, Pick, Point, Pour, Shape, Source};
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
 
-use super::check::{Candidate, Measure};
+use super::check::{missing, Candidate, Measure};
 use super::draft::{length, point_json, Draft, DraftItem, MoveTo, Open};
 use super::dump::round_mm;
 
@@ -515,27 +513,18 @@ impl Draft {
         }
     }
 
-    /// How much farther away the change would have to be. What overlaps has
-    /// to move out first, which a gap of 0 does not say.
+    /// How much farther away the shapes of a change would have to be.
     fn missing(&self, own: &[Shape], measure: &Measure) -> f64 {
-        let short = measure.required - measure.gap;
-        let Some(other) = measure.other.map(|index| &self.board.shapes[index]) else {
-            return short;
-        };
-        if measure.gap > 0.0 || other.source == Source::Edge {
-            return short;
-        }
+        let other = measure.other.map(|index| &self.board.shapes[index]);
         let meets = |shape: &&Shape| {
-            shape.layer == other.layer
-                || shape.source == Source::Hole
-                || other.source == Source::Hole
+            other.is_some_and(|other| {
+                shape.layer == other.layer
+                    || shape.source == Source::Hole
+                    || other.source == Source::Hole
+            })
         };
-        let depth = own
-            .iter()
-            .filter(meets)
-            .map(|shape| overlap_depth(&shape.occupied, &other.occupied))
-            .fold(0.0, f64::max);
-        short + depth
+        let pieces = own.iter().filter(meets).map(|shape| &shape.occupied);
+        missing(measure, other, pieces)
     }
 
     fn obstacle_name(&self, measure: &Measure, mark: u32) -> String {

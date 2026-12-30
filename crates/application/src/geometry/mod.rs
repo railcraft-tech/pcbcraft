@@ -1,5 +1,6 @@
 //! Windowed geometry reports. The board parser stays in the KiCad adapter.
 
+mod almost;
 mod areas;
 mod arrange;
 mod attempt;
@@ -25,6 +26,7 @@ mod pours;
 mod prints;
 mod returns;
 mod route;
+mod runs;
 mod shapes;
 mod sheet;
 mod stitch;
@@ -34,6 +36,7 @@ mod unroute;
 mod unrouted;
 mod verify;
 mod via_places;
+mod widen;
 mod widths;
 
 pub use areas::{pad_link, ZoneOptions};
@@ -68,7 +71,7 @@ pub use returns::BesideOptions;
 pub(crate) use returns::{
     ground_net, ground_points, is_signal, lonely, Lonely, Planes, NEAR_MM, PLANE_FILL,
 };
-pub use route::{Avoid, Costs, Cuts, Pitch, RouteEnd, RouteOptions};
+pub use route::{Avoid, Costs, Cuts, ImproveOptions, Pitch, RouteEnd, RouteOptions};
 pub use shapes::{
     centre_json, find_pad, net_pads, outline_map, select_shapes, shape_map, window_json,
     ShapeFilter,
@@ -82,6 +85,7 @@ pub use unrouted::{unrouted_json, BoardItem};
 pub use verify::verify;
 pub(crate) use verify::{by_place, by_uuid, difference, total, unmatched, violation_json};
 pub use via_places::{ViaPlaceOptions, ViaPlaces};
+pub use widen::Widening;
 
 /// Boards for the tests of other modules.
 #[cfg(test)]

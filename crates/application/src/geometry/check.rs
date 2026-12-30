@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
-    boundary_gap, contact, contains, filled_separation, map_outline, outline_window, stadium,
-    window_gap, BoardGeometry, Change, ClearanceClass, ClearanceRules, GeometryError, Item,
-    ItemKind, Outline, PadForm, Point, Quantity, Shape, Source, Window,
+    boundary_gap, contact, contains, filled_separation, map_outline, outline_window, overlap_depth,
+    stadium, window_gap, BoardGeometry, Change, ClearanceClass, ClearanceRules, GeometryError,
+    Item, ItemKind, Outline, PadForm, Point, Quantity, Shape, Source, Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
@@ -676,6 +676,16 @@ impl<'a> Placed<'a> {
         measures.collect()
     }
 
+    /// How much farther away this would have to be for a broken rule. What
+    /// overlaps has to move out first, which a gap of 0 does not say.
+    pub(super) fn missing(&self, board: &BoardGeometry, measure: &Measure) -> f64 {
+        let other = measure.other.map(|index| &board.shapes[index]);
+        let copper = self.copper.iter().filter(|_| {
+            other.is_some_and(|other| other.source == Source::Hole || self.on_layer(other))
+        });
+        missing(measure, other, copper.chain(&self.drill))
+    }
+
     /// The custom rule that forbids it, as a rule that is broken.
     fn ban(&self, custom: &Custom) -> Option<Measure> {
         let (rule, at) = custom.ban(self.body())?;
@@ -840,7 +850,10 @@ impl<'a> Placed<'a> {
         for &index in &own {
             let shape = &board.shapes[index];
             let same_part = self.part.is_some() && shape.reference.as_deref() == self.part;
-            let is_solid = matches!(shape.source, Source::Track | Source::Via | Source::Pad);
+            let is_solid = matches!(
+                shape.source,
+                Source::Track | Source::Via | Source::Pad | Source::Graphic
+            );
             if same_part || !is_solid {
                 continue;
             }
@@ -904,6 +917,24 @@ pub(super) fn least_gap(rules: &ClearanceRules) -> f64 {
     } else {
         LEAST_GAP
     }
+}
+
+/// How much farther apart `pieces` and the other object of a broken rule have to
+/// be. `pieces` are those that can meet it.
+pub(super) fn missing<'a>(
+    measure: &Measure,
+    other: Option<&Shape>,
+    pieces: impl Iterator<Item = &'a Outline>,
+) -> f64 {
+    let short = measure.required - measure.gap;
+    let Some(other) = other.filter(|other| other.source != Source::Edge) else {
+        return short;
+    };
+    if measure.gap > 0.0 {
+        return short;
+    }
+    let depths = pieces.map(|piece| overlap_depth(piece, &other.occupied));
+    short + depths.fold(0.0, f64::max)
 }
 
 /// Whether a point is in copper, not only at the rim of it.
@@ -1031,8 +1062,31 @@ pub(super) fn measure_json(board: &BoardGeometry, measure: &Measure, owners: Own
 /// The broken rules among `measures`, worst first.
 pub(super) fn violations_json(
     board: &BoardGeometry,
+    measures: Vec<Measure>,
+    owners: Owners,
+) -> Vec<Value> {
+    violations_with(board, measures, owners, |_| None)
+}
+
+/// [`violations_json`] of `placed`, each with how much is missing.
+pub(super) fn in_the_way(
+    board: &BoardGeometry,
+    placed: &Placed,
+    measures: Vec<Measure>,
+    owners: Owners,
+) -> Vec<Value> {
+    violations_with(board, measures, owners, |measure| {
+        let missing = placed.missing(board, measure);
+        Some(("missingMm", json!(round_mm(missing))))
+    })
+}
+
+/// [`violations_json`] with one more thing to say about each.
+fn violations_with(
+    board: &BoardGeometry,
     mut measures: Vec<Measure>,
     owners: Owners,
+    more: impl Fn(&Measure) -> Option<(&'static str, Value)>,
 ) -> Vec<Value> {
     measures.retain(Measure::broken);
     measures.sort_by(|left, right| {
@@ -1043,6 +1097,9 @@ pub(super) fn violations_json(
     let mut listed: Vec<Value> = Vec::new();
     for measure in &measures {
         let mut entry = measure_json(board, measure, owners);
+        if let Some((name, value)) = more(measure) {
+            entry[name] = value;
+        }
         // A via or a through pad breaks the same rule on each of its layers.
         let layer = entry
             .as_object_mut()

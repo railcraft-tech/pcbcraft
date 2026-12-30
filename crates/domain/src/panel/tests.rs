@@ -10,6 +10,7 @@ const TABS: Wishes = Wishes {
     rail_mm: 5.0,
     tab_mm: 5.0,
     marks: true,
+    outside: None,
 };
 
 fn point(x: f64, y: f64) -> Point {
@@ -28,16 +29,34 @@ fn board() -> Edges {
     }
 }
 
+/// At the top and at the bottom, and at the left and at the right.
 fn places(level: &[f64], upright: &[f64]) -> Places {
-    Places {
-        level: level.to_vec(),
-        upright: upright.to_vec(),
+    let level = [Side::Top, Side::Bottom].map(|side| (side, level));
+    let upright = [Side::Left, Side::Right].map(|side| (side, upright));
+    on_sides(&[level, upright].concat())
+}
+
+fn on_sides(all: &[(Side, &[f64])]) -> Places {
+    let mut places = Places::default();
+    for (side, own) in all {
+        own.iter().for_each(|along| places.add(*side, *along));
     }
+    places
 }
 
 fn build(edges: &Edges, wishes: Wishes, places: &Places) -> Result<Panel, PanelError> {
     let layout = Layout::new(&edges.outline, wishes)?;
-    Panel::build(&layout, edges, places, 0.3)
+    Panel::build(&[block(&layout, edges, places)])
+}
+
+fn block<'a>(layout: &'a Layout, edges: &'a Edges, places: &'a Places) -> Block<'a> {
+    let into_mm = 0.3;
+    Block {
+        layout,
+        edges,
+        places,
+        into_mm,
+    }
 }
 
 /// The pieces as closed outlines. Every end has to meet exactly one other.
@@ -110,7 +129,7 @@ fn holes_are_at_the_boards_and_not_at_the_rails() {
     let rows: Vec<usize> = panel.tabs.iter().map(|tab| tab.bites.len()).collect();
     // 7 tabs are between two boards.
     assert_eq!(rows.iter().filter(|rows| **rows == 2).count(), 7);
-    let first = panel.tabs.iter().find(|tab| tab.copy == 0).unwrap();
+    let first = panel.tabs.iter().find(|tab| tab.copy == 1).unwrap();
     assert_eq!((first.side, first.bites.len()), (Side::Top, 1));
     let row = &first.bites[0];
     assert_eq!(row.len(), 5);
@@ -122,7 +141,12 @@ fn holes_are_at_the_boards_and_not_at_the_rails() {
         assert!((row[index].y - 50.0).abs() < 1e-9);
     }
     let layout = Layout::new(&board().outline, TABS).unwrap();
-    let away = Panel::build(&layout, &board(), &places(&[115.0], &[]), 0.1).unwrap();
+    let (edges, places) = (board(), places(&[115.0], &[]));
+    let own = Block {
+        into_mm: 0.1,
+        ..block(&layout, &edges, &places)
+    };
+    let away = Panel::build(&[own]).unwrap();
     let highest = away.tabs[0].bites[0][0].y;
     assert!((highest - 49.8).abs() < 1e-9, "{highest}");
 }
@@ -164,11 +188,168 @@ fn a_panel_that_falls_apart_is_refused() {
         ..TABS
     };
     // Two rows and two rails, and nothing between them.
-    assert_eq!(
-        build(&board(), wishes, &only_upright),
-        Err(PanelError::Loose(4))
-    );
+    let error = build(&board(), wishes, &only_upright).unwrap_err();
+    let pieces = "4 pieces: the top rail; the bottom rail; B1, B2, B3; B4, B5, B6. ";
+    assert!(error.to_string().contains(pieces), "{error}");
     assert!(build(&board(), TABS, &only_upright).is_ok());
+}
+
+#[test]
+fn a_tab_between_two_boards_stands_on_a_place_of_both() {
+    let of = |rows, columns, all: &[(Side, &[f64])]| {
+        let wishes = Wishes {
+            rows,
+            columns,
+            ..TABS
+        };
+        build(&board(), wishes, &on_sides(all))
+    };
+    let left: (Side, &[f64]) = (Side::Left, &[60.0]);
+    // Below each other, each board hangs on the frame at its left.
+    let panel = of(3, 1, &[left]).unwrap();
+    loops(&panel.edges);
+    assert_eq!(panel.tabs.len(), 3);
+    for copy in 1..=3 {
+        assert_eq!(panel.held_at(copy), [Side::Left].into());
+    }
+    // The second column would hang on the right side of the first one.
+    let error = of(2, 2, &[left]).unwrap_err();
+    let pieces = "3 pieces: the frame with B1, B3; B2; B4. ";
+    assert!(error.to_string().contains(pieces), "{error}");
+    // It hangs on the board above it, which hangs on the frame.
+    let top_and_bottom = [left, (Side::Top, &[115.0]), (Side::Bottom, &[115.0])];
+    let panel = of(2, 2, &top_and_bottom).unwrap();
+    loops(&panel.edges);
+    let held = [Side::Top, Side::Bottom];
+    assert_eq!(panel.held_at(4), held.into());
+    assert_eq!(panel.held_at(1).len(), 3);
+    // Both sides have a tab, but not at the same place.
+    let aside = [(Side::Top, &[110.0][..]), (Side::Bottom, &[120.0])];
+    assert!(matches!(of(3, 1, &aside), Err(PanelError::Loose { .. })));
+    let panel = of(1, 1, &aside).unwrap();
+    assert_eq!(panel.tabs.len(), 2);
+    assert_eq!((panel.tabs[0].at.x, panel.tabs[1].at.x), (110.0, 120.0));
+}
+
+#[test]
+fn boards_are_turned_to_have_one_side_outside() {
+    let of = |rows, columns, outside, all: &[(Side, &[f64])]| {
+        let wishes = Wishes {
+            rows,
+            columns,
+            outside: Some(outside),
+            ..TABS
+        };
+        build(&board(), wishes, &on_sides(all))
+    };
+    let turned = |panel: &Panel| {
+        let turned = panel.copies.iter().filter(|copy| copy.is_turned);
+        turned.map(|copy| copy.number).collect::<Vec<_>>()
+    };
+    // The right side alone holds all four, because it is at the frame.
+    let right: (Side, &[f64]) = (Side::Right, &[57.0]);
+    let panel = of(2, 2, Side::Right, &[right]).unwrap();
+    let all = loops(&panel.edges);
+    assert_eq!((turned(&panel), panel.tabs.len()), (vec![1, 3], 4));
+    for own in &panel.copies {
+        assert_eq!(panel.held_at(own.number), [Side::Right].into());
+        assert!(!is_board(&all, own.place(point(105.0, 55.0))));
+        assert!(is_board(&all, own.place(point(125.0, 65.0))));
+    }
+    // The turned one is where the board was, and upside down.
+    assert_eq!(
+        panel.copies[0].place(point(100.0, 50.0)),
+        point(130.0, 70.0)
+    );
+    let left_rail = point(99.0, 63.0);
+    assert!(panel
+        .tabs
+        .iter()
+        .any(|tab| distance(tab.at, left_rail) < 1e-9));
+
+    // When they face each other they are held by the middle, and that by nothing.
+    let error = of(1, 2, Side::Left, &[right]).unwrap_err().to_string();
+    assert!(
+        error.contains("3 pieces") && error.contains("120.00"),
+        "{error}"
+    );
+    let both: (Side, &[f64]) = (Side::Right, &[55.0, 65.0]);
+    let error = of(1, 2, Side::Left, &[both]).unwrap_err().to_string();
+    assert!(error.contains("2 pieces: the frame; B1, B2"), "{error}");
+    let panel = of(1, 2, Side::Left, &[both, (Side::Left, &[57.0])]).unwrap();
+    loops(&panel.edges);
+    assert_eq!((turned(&panel), panel.tabs.len()), (vec![2], 4));
+
+    // Three rows: the one in the middle stays.
+    let level = [(Side::Top, &[107.0, 123.0][..]), (Side::Bottom, &[107.0])];
+    let panel = of(3, 1, Side::Bottom, &level).unwrap();
+    loops(&panel.edges);
+    assert_eq!(turned(&panel), [1]);
+    // The rails, two where top meets top, and one where top meets bottom.
+    assert_eq!(panel.tabs.len(), 2 + 2 + 1);
+    let error = of(2, 1, Side::Right, &[right]).unwrap_err();
+    assert!(matches!(error, PanelError::NothingTurned { .. }), "{error}");
+}
+
+#[test]
+fn different_boards_have_windows_of_their_own_in_one_frame() {
+    let small = Edges {
+        outline: rectangle(point(5.0, 6.0), 10.0, 12.0),
+        cutouts: Vec::new(),
+    };
+    let layouts = |wishes: [Wishes; 2]| {
+        let [one, other] = wishes;
+        let own = Layout::new(&board().outline, one).unwrap();
+        vec![own, Layout::new(&small.outline, other).unwrap()]
+    };
+    let one = |rows, columns| Wishes {
+        rows,
+        columns,
+        ..TABS
+    };
+    let together = Layout::together(layouts([one(2, 1), one(1, 3)])).unwrap();
+    // 44 x 56 and 48 x 26 mm share a rail. Beside each other they need 87 x 56 mm,
+    // and one over the other 48 x 77.
+    let window = together[1].window;
+    assert_eq!((window.width(), window.height()), (48.0, 77.0));
+    assert_eq!(together[0].window, window);
+    let edges = board();
+    let (middle, own) = (places(&[115.0], &[]), places(&[5.0], &[]));
+    let blocks = [
+        block(&together[0], &edges, &middle),
+        block(&together[1], &small, &own),
+    ];
+    let panel = Panel::build(&blocks).unwrap();
+    let all = loops(&panel.edges);
+    let copies = panel.copies.iter();
+    let copies: Vec<_> = copies.map(|own| (own.number, own.board, own.row)).collect();
+    assert_eq!(
+        copies,
+        [(1, 0, 0), (2, 0, 1), (3, 1, 0), (4, 1, 0), (5, 1, 0)]
+    );
+    assert_eq!(panel.copies[0].by, point(0.0, 0.0));
+    // The frame of the second one starts where the last rail of the first is.
+    let by = panel.copies[2].by;
+    assert_eq!(by.y, 50.0 - 7.0 + 56.0 - 5.0 + 7.0);
+    assert!(is_board(&all, point(by.x + 5.0, by.y + 6.0)));
+    assert!(is_board(&all, point(by.x + 5.0, by.y - 4.5)), "the rail");
+    assert!(is_board(&all, point(window.x_max - 1.0, 60.0)), "the frame");
+    assert_eq!(panel.tabs.len(), 3 + 2 * 3);
+    assert_eq!(panel.held_at(5), [Side::Top, Side::Bottom].into());
+    assert_eq!((panel.fiducials.len(), panel.tooling.len()), (3, 4));
+
+    // 63 x 34 is less than 44 x 55.
+    let both = Layout::together(layouts([one(1, 1), one(1, 1)])).unwrap();
+    assert_eq!(both[0].window.width(), 44.0 + 24.0 - 5.0);
+    let v_cut = Wishes {
+        cut: Cut::VCut,
+        ..one(1, 1)
+    };
+    let error = Layout::together(layouts([one(1, 1), v_cut])).unwrap_err();
+    assert_eq!(error, PanelError::NoFrame);
+    let many = layouts([one(1, 1), one(1, 1)]).into_iter().cycle().take(13);
+    let error = Layout::together(many.collect()).unwrap_err();
+    assert_eq!(error, PanelError::TooManyKinds(13));
 }
 
 #[test]

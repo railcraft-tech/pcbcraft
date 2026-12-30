@@ -104,8 +104,8 @@ impl RawPlot {
             imaginary: vec![Vec::new(); if is_complex { columns } else { 0 }],
         };
         for row in own.chunks_exact(row) {
-            for (index, bytes) in row.chunks_exact(8).enumerate() {
-                let value = f64::from_le_bytes(bytes.try_into().expect("eight bytes"));
+            for (index, bytes) in row.as_chunks().0.iter().enumerate() {
+                let value = f64::from_le_bytes(*bytes);
                 if !value.is_finite() {
                     return Err(RawError::NotANumber);
                 }

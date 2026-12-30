@@ -89,20 +89,17 @@ fn problems(component: &Component) -> Vec<String> {
 
 /// `MountingHole:MountingHole_3.2mm_M3` and `Fiducial:Fiducial_1mm_Mask2mm`.
 fn is_mounting_hole_or_fiducial(footprint: &str) -> bool {
-    let footprint = footprint.trim();
-    if footprint.is_empty() {
-        return false;
-    }
-    let (library, name) = footprint.split_once(':').unwrap_or(("", footprint));
-    matches_mark(library) || matches_mark(name)
+    is_mounting_hole(footprint) || is_named(footprint, "fiducial")
 }
 
-fn matches_mark(text: &str) -> bool {
-    let text = text.trim().to_ascii_lowercase();
-    text == "mountinghole"
-        || text == "fiducial"
-        || text.starts_with("mountinghole")
-        || text.starts_with("fiducial")
+pub(super) fn is_mounting_hole(footprint: &str) -> bool {
+    is_named(footprint, "mountinghole")
+}
+
+/// Whether the library or the footprint in it starts with the word.
+fn is_named(footprint: &str, word: &str) -> bool {
+    let mut parts = footprint.trim().splitn(2, ':');
+    parts.any(|part| part.trim().to_ascii_lowercase().starts_with(word))
 }
 
 #[cfg(test)]

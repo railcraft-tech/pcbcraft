@@ -197,10 +197,10 @@ pub(crate) fn ground_points(board: &BoardGeometry) -> Vec<Point> {
     barrels.map(|own| own.0).collect()
 }
 
-/// The net of ground with the most copper in pours.
+/// The net of ground with the most copper in pours and drawn shapes.
 pub(crate) fn ground_net(board: &BoardGeometry) -> Option<&str> {
     let mut areas: BTreeMap<&str, f64> = BTreeMap::new();
-    for shape in board.shapes.iter().filter(|own| own.source == Source::Zone) {
+    for shape in board.shapes.iter().filter(|own| own.is_area_of_net()) {
         if let Some(net) = shape.net.as_deref().filter(|net| is_ground(net)) {
             *areas.entry(net).or_default() += outline_area(&shape.occupied);
         }
@@ -283,9 +283,7 @@ impl Draft {
         };
         let batch = self.next;
         let mut done = self.stitch_all(&net, nets, options)?;
-        for item in self.items.iter_mut().filter(|item| item.id >= batch) {
-            item.batch = batch;
-        }
+        self.as_one_step(batch);
         done["net"] = json!(net);
         done["unit"] = json!("mm");
         Ok(done)

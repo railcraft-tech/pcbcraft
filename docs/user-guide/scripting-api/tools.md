@@ -47,7 +47,7 @@ Returns data: `ok`, `schematic`, `name`, `confirmed`, `saved`, `takenBack`, `kep
 
 ## kicad_update_pcb
 
-Returns data: `ok`, `upToDate`, `summary`, `add`, `change`, `fields`, `extra`, `nets`, `oldNets`, `leftOnPads`, `notes`, `problems`, `saved`, `takenBack`, `kept`, `backup`, `parity`, and `drc`. Without `apply: true` it only says what the board needs to follow the schematic. `refresh: ["J6"]` takes a footprint from the library anew, `footprint: ["H3=Library:Name"]` gives another one to a part that is only on the board, and `delete_copper: true` takes away the copper of nets that no pad has any more. `on_errors` decides about an update with new errors in the DRC, as in `kicad_apply`. See [kicad.md](../kicad.md#update-the-board-from-the-schematic).
+Returns data: `ok`, `upToDate`, `summary`, `add`, `change`, `fields`, `variants`, `extra`, `nets`, `oldNets`, `leftOnPads`, `notes`, `problems`, `saved`, `takenBack`, `kept`, `backup`, `parity`, and `drc`. Without `apply: true` it only says what the board needs to follow the schematic. `refresh: ["J6"]` takes a footprint from the library anew, `footprint: ["H3=Library:Name"]` gives another one to a part that is only on the board, and `delete_copper: true` takes away the copper of nets that no pad has any more. `on_errors` decides about an update with new errors in the DRC, as in `kicad_apply`. See [kicad.md](../kicad.md#update-the-board-from-the-schematic).
 
 ## kicad_resolve
 
@@ -92,7 +92,7 @@ let ask = #{ provider: "elmer", ohms: 90, pair: true };
 
 ## panel_make
 
-Returns data: `ok`, `written`, `sizeMm`, `copies`, `tabs` or `vCuts`, `marks`, `fabricator`, `drc`, `files`, `next`, and where there is something to say `notes`, `leftOut`, and `why`. New errors of the DRC do not throw: `ok` is `false`. A board that cannot be cut or held that way throws a `ToolError`. See [panels.md](../panels.md).
+Returns data: `ok`, `written`, `sizeMm`, `copies`, `tabs` or `vCuts`, `marks`, `fabricator`, `drc`, `files`, `next`, and where there is something to say `notes`, `leftOut`, and `why`. New errors of the DRC do not throw: `ok` is `false`. A board that cannot be cut or held that way throws a `ToolError`. `tab_sides` is a list like `["left", "top-bottom"]`, and `tab_at` one like `["left=104.5"]`; a single value may stand without the brackets. With `outside: "right"` half of the boards are turned, and have `turn: 180` in `copies`. With several projects in `input` there is `boards` with the `name`, the `board`, and the `tabs` of each, and every one of `copies` names its `board`; `rows: [1, "relay:3"]` is then for one of them. `input: "order"` makes the panel `order` of `pcbcraft.yaml`. See [panels.md](../panels.md).
 
 ```rhai
 // needs: kicad-cli
@@ -207,7 +207,7 @@ Returns data: `ok`, `violations`, `connects`, `cutsPours`, `narrowGaps`, the siz
 
 ## geometry_find_free
 
-Returns data: `free`, the places that fit, nearest first, each with `at` and `distanceMm`, and with `size` also `crosses`, the tracks and vias there, and `coversPrint`, the texts and lines of the silkscreen there. See [geometry.md](../geometry.md#may-i-put-this-here).
+Returns data: `free`, the places that fit, nearest first, each with `at` and `distanceMm`. For a via maybe also `almost`, the places that nearly fit, with what is `inTheWay`. With `size` also `crosses`, the tracks and vias there, and `coversPrint`, the texts and lines of the silkscreen there. See [geometry.md](../geometry.md#may-i-put-this-here).
 
 ## geometry_get_distance_between
 
@@ -219,7 +219,7 @@ Returns data: `analyses`, each with `analysis`, `over`, and `signals` by name, b
 
 ## ghdl_run
 
-Returns data: `ok`, `ended`, `failures`, and `nets`, the nets that float or are unknown. A test that fails is returned with `ok` set to `false`; VHDL that GHDL refuses throws. With `part` and no source it returns `vhdl`, the text that a test is written against, and runs nothing. See [ghdl.md](../ghdl.md).
+Returns data: `ok`, `ended`, `failures`, and `nets`, the nets that float or are unknown. A test that fails is returned with `ok` set to `false`; VHDL that GHDL refuses throws. With `part` and no source it returns `vhdl`, the text that a test is written against, and runs nothing. With `mutate: true` the key `mutate` says which mistakes in the connections the test did not notice. See [ghdl.md](../ghdl.md).
 
 ## elmer_run
 

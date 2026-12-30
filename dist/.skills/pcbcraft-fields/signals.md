@@ -62,6 +62,8 @@ Cuts across the track, one each millimetre. Equal cuts are one section. `ohms` i
 | Pair right, one line alone far from half of it | Normal for a pair with a small gap. Only the value of the pair counts |
 | A pair has a long part "where the partner is not beside it" | Each line stands alone there. Below about 3 mm it does not matter |
 
+The test `EMCValidator.pair-impedance` asks the same for USB, HDMI, and Ethernet pairs on every run. Name other pairs in its `pairs` when they have to keep their impedance.
+
 ### A width for your stackup
 
 Before there is a track, ask `impedance_calculate`. It finds the width, and needs no table and no draft:

@@ -1,6 +1,9 @@
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 use pcbcraft_domain::net::Component;
 use pcbcraft_domain::parts::{LCSC_FALLBACK_FIELD, LCSC_FIELDS};
+use pcbcraft_domain::variant::{Fitting, Variation};
 
 use super::sexp::{atom_at, children, head, parse, SExpr};
 
@@ -9,23 +12,65 @@ pub struct SheetRef {
     pub file: String,
 }
 
-/// Components and sub-sheets of one schematic file. A symbol on a sheet that
-/// is used several times yields one component per instance. `project` is the
+/// A symbol with all of its fields, as they are when nobody asks for a variant.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SheetPart {
+    pub reference: String,
+    symbol: String,
+    fields: Vec<(String, String)>,
+    pub fitting: Fitting,
+}
+
+impl SheetPart {
+    pub fn component(&self) -> Component {
+        let field = |names: &[&str]| prop(&self.fields, names);
+        Component {
+            reference: self.reference.clone(),
+            symbol: self.symbol.clone(),
+            value: field(&["Value"]).unwrap_or_default(),
+            footprint: field(&["Footprint"]).unwrap_or_default(),
+            description: field(&["Description", "Datasheet"]).unwrap_or_default(),
+            lcsc: field(&LCSC_FIELDS),
+            lcsc_fallback: field(&[LCSC_FALLBACK_FIELD]),
+            pcbway: field(&["PCBWay", "PCBWay Part #", "PCBWay Part Number"]),
+            dnp: self.fitting.dnp,
+            in_bom: self.fitting.in_bom,
+            in_pos_files: self.fitting.in_pos,
+        }
+    }
+
+    /// The part in a variant.
+    pub fn varied(&self, own: &Variation) -> Self {
+        let fields = self.fields.iter();
+        let fields = fields.map(|(name, usual)| (name.clone(), own.value(name, usual).into()));
+        Self {
+            fields: fields.collect(),
+            fitting: self.fitting.varied(own),
+            ..self.clone()
+        }
+    }
+}
+
+/// Parts and sub-sheets of one schematic file, as they stand there. A symbol on a
+/// sheet that is used several times yields one part per instance. `project` is the
 /// project name: instances recorded for another project that shares the file
 /// are left out.
-pub fn components_and_sheets(text: &str, project: &str) -> Result<(Vec<Component>, Vec<SheetRef>)> {
+pub(crate) fn parts_and_sheets(
+    text: &str,
+    project: &str,
+) -> Result<(Vec<SheetPart>, Vec<SheetRef>)> {
     let expr = parse(text)?;
-    let mut components = Vec::new();
+    let mut parts = Vec::new();
     let mut sheets = Vec::new();
-    walk(&expr, false, project, &mut components, &mut sheets);
-    Ok((components, sheets))
+    walk(&expr, false, project, &mut parts, &mut sheets);
+    Ok((parts, sheets))
 }
 
 fn walk(
     expr: &SExpr,
     in_library: bool,
     project: &str,
-    components: &mut Vec<Component>,
+    parts: &mut Vec<SheetPart>,
     sheets: &mut Vec<SheetRef>,
 ) {
     let Some(name) = head(expr) else {
@@ -35,7 +80,7 @@ fn walk(
         return;
     }
     if !in_library && name == "symbol" {
-        components.extend(component_from(expr, project));
+        parts.extend(parts_from(expr, project));
     }
     if name == "property" {
         if let (Some(key), Some(value)) = (atom_at(expr, 1), atom_at(expr, 2)) {
@@ -47,17 +92,15 @@ fn walk(
         }
     }
     for child in children(expr).iter().skip(1) {
-        walk(child, in_library, project, components, sheets);
+        walk(child, in_library, project, parts, sheets);
     }
 }
 
-fn component_from(expr: &SExpr, project: &str) -> Vec<Component> {
+fn parts_from(expr: &SExpr, project: &str) -> Vec<SheetPart> {
     let mut symbol = String::new();
     let mut props = Vec::new();
     let mut instances = Vec::new();
-    let mut dnp = false;
-    let mut in_bom = true;
-    let mut in_pos_files = true;
+    let mut fitting = Fitting::default();
     for child in children(expr).iter().skip(1) {
         match head(child) {
             Some("lib_id") => {
@@ -66,13 +109,13 @@ fn component_from(expr: &SExpr, project: &str) -> Vec<Component> {
                 }
             }
             Some("dnp") => {
-                dnp = atom_at(child, 1) == Some("yes");
+                fitting.dnp = atom_at(child, 1) == Some("yes");
             }
             Some("in_bom") => {
-                in_bom = atom_at(child, 1) != Some("no");
+                fitting.in_bom = atom_at(child, 1) != Some("no");
             }
             Some("in_pos_files") => {
-                in_pos_files = atom_at(child, 1) != Some("no");
+                fitting.in_pos = atom_at(child, 1) != Some("no");
             }
             Some("property") => {
                 if let (Some(key), Some(value)) = (atom_at(child, 1), atom_at(child, 2)) {
@@ -94,18 +137,11 @@ fn component_from(expr: &SExpr, project: &str) -> Vec<Component> {
     references
         .into_iter()
         .filter(|reference| !reference.starts_with('#'))
-        .map(|reference| Component {
+        .map(|reference| SheetPart {
             reference,
             symbol: symbol.clone(),
-            value: prop(&props, &["Value"]).unwrap_or_default(),
-            footprint: prop(&props, &["Footprint"]).unwrap_or_default(),
-            description: prop(&props, &["Description", "Datasheet"]).unwrap_or_default(),
-            lcsc: prop(&props, &LCSC_FIELDS),
-            lcsc_fallback: prop(&props, &[LCSC_FALLBACK_FIELD]),
-            pcbway: prop(&props, &["PCBWay", "PCBWay Part #", "PCBWay Part Number"]),
-            dnp,
-            in_bom,
-            in_pos_files,
+            fields: props.clone(),
+            fitting,
         })
         .collect()
 }
@@ -118,18 +154,50 @@ pub struct PlacedSymbol {
     pub uuid: String,
     /// Sheet path from `(instances (path …))`. Empty when the file has no instances.
     pub path: String,
+    /// Names of its pins by their numbers, those of every unit.
+    pub pins: BTreeMap<String, String>,
 }
 
 /// Placed symbols outside `lib_symbols`. A symbol with several instances
-/// yields one entry each; `project` works as in [`components_and_sheets`].
+/// yields one entry each; `project` works as in [`parts_and_sheets`].
 pub fn placed_symbols(text: &str, project: &str) -> Result<Vec<PlacedSymbol>> {
     let expr = parse(text)?;
+    let library = children(&expr)
+        .iter()
+        .find(|child| head(child) == Some("lib_symbols"));
+    let library = library.map(children).unwrap_or_default().iter();
+    let pins = library.filter_map(|symbol| {
+        let mut pins = BTreeMap::new();
+        collect_pins(symbol, &mut pins);
+        Some((atom_at(symbol, 1)?.to_string(), pins))
+    });
     let mut symbols = Vec::new();
-    collect_placed(&expr, project, &mut symbols);
+    collect_placed(&expr, project, &pins.collect(), &mut symbols);
     Ok(symbols)
 }
 
-fn collect_placed(expr: &SExpr, project: &str, symbols: &mut Vec<PlacedSymbol>) {
+/// Pin names by symbol, then by number.
+type PinNames = BTreeMap<String, BTreeMap<String, String>>;
+
+fn collect_pins(symbol: &SExpr, pins: &mut BTreeMap<String, String>) {
+    for child in children(symbol) {
+        match head(child) {
+            Some("symbol") => collect_pins(child, pins),
+            Some("pin") => {
+                let named = |name| {
+                    let own = children(child).iter().find(|own| head(own) == Some(name));
+                    own.and_then(|own| atom_at(own, 1))
+                };
+                if let (Some(number), Some(name)) = (named("number"), named("name")) {
+                    pins.insert(number.to_string(), name.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_placed(expr: &SExpr, project: &str, pins: &PinNames, symbols: &mut Vec<PlacedSymbol>) {
     let Some(name) = head(expr) else {
         return;
     };
@@ -137,23 +205,26 @@ fn collect_placed(expr: &SExpr, project: &str, symbols: &mut Vec<PlacedSymbol>) 
         return;
     }
     if name == "symbol" {
-        symbols.extend(placed_from(expr, project));
+        symbols.extend(placed_from(expr, project, pins));
         return;
     }
     for child in children(expr).iter().skip(1) {
-        collect_placed(child, project, symbols);
+        collect_placed(child, project, pins, symbols);
     }
 }
 
-fn placed_from(expr: &SExpr, project: &str) -> Vec<PlacedSymbol> {
-    let mut lib_id = false;
+fn placed_from(expr: &SExpr, project: &str, pins: &PinNames) -> Vec<PlacedSymbol> {
+    let mut lib_id = None;
+    // The name in this file, when the symbol was changed in it.
+    let mut lib_name = None;
     let mut value = String::new();
     let mut property_reference = None;
     let mut uuid = String::new();
     let mut instances = Vec::new();
     for child in children(expr).iter().skip(1) {
         match head(child) {
-            Some("lib_id") => lib_id = true,
+            Some("lib_id") => lib_id = atom_at(child, 1),
+            Some("lib_name") => lib_name = atom_at(child, 1),
             Some("uuid") => {
                 if let Some(id) = atom_at(child, 1) {
                     uuid = id.to_string();
@@ -172,15 +243,18 @@ fn placed_from(expr: &SExpr, project: &str) -> Vec<PlacedSymbol> {
             _ => {}
         }
     }
-    if !lib_id {
+    let Some(lib_id) = lib_id else {
         return Vec::new();
-    }
+    };
+    let pins = pins.get(lib_name.unwrap_or(lib_id));
+    let pins = pins.cloned().unwrap_or_default();
     if instances.is_empty() {
         return vec![PlacedSymbol {
             reference: property_reference.unwrap_or_default(),
             value,
             uuid,
             path: String::new(),
+            pins,
         }];
     }
     instances
@@ -190,6 +264,7 @@ fn placed_from(expr: &SExpr, project: &str) -> Vec<PlacedSymbol> {
             value: value.clone(),
             uuid: uuid.clone(),
             path,
+            pins: pins.clone(),
         })
         .collect()
 }
@@ -254,6 +329,11 @@ fn prop(props: &[(String, String)], keys: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn components_and_sheets(text: &str, project: &str) -> Result<(Vec<Component>, Vec<SheetRef>)> {
+        let (parts, sheets) = parts_and_sheets(text, project)?;
+        Ok((parts.iter().map(SheetPart::component).collect(), sheets))
+    }
 
     #[test]
     fn reads_lcsc_and_skips_the_library_symbol() {
@@ -351,6 +431,9 @@ mod tests {
     (symbol "Device:R"
       (property "Reference" "R" (at 0 0 0))
       (property "Value" "R" (at 0 0 0))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 0) (length 1) (name "VIN" (effects)) (number "1" (effects)))
+      )
     )
   )
   (symbol
@@ -372,6 +455,10 @@ mod tests {
         assert_eq!(symbols[0].reference, "R1");
         assert_eq!(symbols[0].value, "10k");
         assert_eq!(symbols[0].uuid, "11111111-2222-3333-4444-555555555555");
+        assert_eq!(
+            symbols[0].pins,
+            [("1".to_string(), "VIN".to_string())].into()
+        );
         assert_eq!(symbols[1].reference, "#PWR057");
         let (components, _) = components_and_sheets(text, "board").unwrap();
         assert_eq!(components.len(), 1);

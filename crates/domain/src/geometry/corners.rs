@@ -147,9 +147,8 @@ fn roughness(path: &[Point]) -> u32 {
 /// The cosine of the change of direction at `at`.
 fn turn(before: Point, at: Point, after: Point) -> Option<f64> {
     let (a, b) = (distance(before, at), distance(at, after));
-    (a > 0.0 && b > 0.0).then(|| {
-        ((at.x - before.x) * (after.x - at.x) + (at.y - before.y) * (after.y - at.y)) / (a * b)
-    })
+    let along = (at.x - before.x) * (after.x - at.x) + (at.y - before.y) * (after.y - at.y);
+    (a > 0.0 && b > 0.0).then_some(along / (a * b))
 }
 
 fn cut_corners(path: &[Point], cut: f64, held: &impl Fn(Point) -> bool) -> Vec<Point> {

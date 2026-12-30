@@ -837,6 +837,7 @@ mod tests {
                 radius: 0.1,
                 step: 0.1,
                 count: 1,
+                almost: Some(0),
             };
             let found = free_json(&draft.board, draft.rules(), at, &fit, &options).unwrap();
             let prints = found["free"][0]["coversPrint"].as_array().unwrap().clone();

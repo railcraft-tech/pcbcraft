@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::geometry::{
     arc_sweep_degrees, arc_travel, contains, corner_degrees, distance_to_segment, outline_window,
-    BoardGeometry, Outline, PieceKind, Point, Source, TrackLayout, TrackPiece, Window, JOIN_MM,
+    BoardGeometry, Outline, PieceKind, Point, TrackLayout, TrackPiece, Window, JOIN_MM,
 };
 use pcbcraft_domain::names::unknown;
 use serde::Deserialize;
@@ -177,10 +177,7 @@ struct Fill<'a> {
 
 impl<'a> Copper<'a> {
     fn new(layout: &'a TrackLayout, board: &'a BoardGeometry) -> Self {
-        let zones = board
-            .shapes
-            .iter()
-            .filter(|shape| shape.source == Source::Zone);
+        let zones = board.shapes.iter().filter(|shape| shape.is_area_of_net());
         let fills = zones.filter_map(|zone| {
             Some(Fill {
                 net: zone.net.as_deref()?,

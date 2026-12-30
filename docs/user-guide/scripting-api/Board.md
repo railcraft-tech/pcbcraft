@@ -111,6 +111,8 @@ Whether a new via or track may go somewhere on the board as it is. For several p
 
 The nearest places where a via or a part fits. The keys of `geometry_find_free`: `#{ near: [20, 20], net: "SIG" }` or `#{ near: [20, 20], size: [3, 2], side: "back", ignore: "R1" }`.
 
+When there is no place for a via, `almost` lists those that nearly fit, with `missingMm` and with `inTheWay`, what would have to move and how far ([geometry.md](../geometry.md#may-i-put-this-here)). `almost: 5` asks for more of them, or for some beside free places. About the way out of one pad ask [`escape`](#escapereference-pad).
+
 With `size` it looks for a box, the courtyard of a part that has no pads yet. Tracks and vias do not make a place less free: `crosses` lists those in the box, by `source` and `net`, and `coversPrint` the texts and lines of the silkscreen there, as `covers` of [`d.text`](Draft.md#textwords-args) does. For a part of the board use `find_place`.
 
 ### .find_place(reference, args)
@@ -240,7 +242,7 @@ With `tracks: false` nothing counts as `connected` or `withVia`. The number of p
 
 ### .nearest(net, point)
 
-The nearest pads, tracks, vias, and pours of a net, as an array with the nearest first. Each has `source`, `net`, `layers`, `ref` and `pad` for a pad, `id` for a track or via of the board, `distanceMm` from the point to its copper, and `at`, the place where a track from the point would end: on the middle line of a track, in the middle of a pad or via, and a little inside the edge of a pour.
+The nearest pads, tracks, vias, pours, and drawn shapes of a net, as an array with the nearest first. Each has `source`, `net`, `layers`, `ref` and `pad` for a pad, `id` for a track or via of the board, `distanceMm` from the point to its copper, and `at`, the place where a track from the point would end: on the middle line of a track, in the middle of a pad or via, and a little inside the edge of a pour or a drawn shape.
 
 `b.nearest("GND", [20, 20], #{ layer: "F.Cu", source: "via", count: 3 })` takes one layer or kind, or an array of them. Without `count` it returns up to five.
 
@@ -257,6 +259,47 @@ What is at a point and how far the free space reaches, as `geometry_is_occupied`
 ### .distance(from, to)
 
 The distance between two footprints and what is around them, as `geometry_get_distance_between` returns it. `b.distance("R1", "R2", #{ neighbours_dist: 5 })` takes its other keys.
+
+### .clearance_3d(args)
+
+How close parts, their pins, and the bare board come to the solids of a file, such as a case or the glass of a display, or how close parts come to each other. `d.as_board()` of a [`Draft`](Draft.md) takes it too, with the parts where the draft has them.
+
+```rhai
+// needs: kicad-cli
+let b = board();
+let near = b.clearance_3d(#{ parts: ["R1"], to: ["R2", "R3"] });
+[near.distanceMm, near.through, near.withoutModel]
+```
+
+With a case, and pins that the model of the header does not show:
+
+```rhai
+let b = board();
+fn against(b, height) {
+    b.clearance_3d(#{ step: "case/lid.step", at: [100, 80, height], turn: 90, parts: ["J17"], pin_length: 2.0 })
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `step` | The file with the solids: STEP, or another one that KiCad takes as a 3D model. Relative to the project |
+| `at` | Where the zero of the file is on the board, `[x, y]` or `[x, y, z]` in millimetres. `z` goes up from the top of the board, 0 by default. The file has y up, as CAD does; the board has it down |
+| `turn` | Degrees counter-clockwise, seen from above. `[x, y, z]` turns the file about its own axes, x first |
+| `parts` | The parts that are measured, one name or several. All of them by default |
+| `to` | Parts that these are measured against. Without `to` and `step`, `parts` are measured against each other |
+| `ignore` | Parts that are left out, such as a connector in its opening |
+| `board` | Whether the bare board is measured against the file too. True when `parts` is left out |
+| `pin_length` | How far pins stick out on the other side of the board, in millimetres, for parts with holes whose model ends inside the board. A pin is as thick as its hole |
+| `within` | What is farther apart is not listed, 5 mm by default |
+| `limit` | How many pairs are listed, 20 by default. `total` counts them all |
+
+`pairs` begins with what is deepest in each other, then comes the closest. `from` and `to` say what it is: `kind` is `"part"`, `"pin"` (with `ref` and `pad`), `"board"`, or `"case"` with the `name` of the solid in the file. Each solid of a file has a pair of its own, because a part that stands on the bottom of a case can still be too close to the lid. `at` is the place on `from` and `toAt` the one on `to`, as `[x, y, z]`. `through` says that they go into each other, and `depthMm` how far, measured at the deepest place that is known. Two solids that only touch have the distance 0 and are not through. `distanceMm` and `through` of the answer itself are about all pairs.
+
+Parts that are marked "do not populate" count like the others; put them in `ignore`. Three lists say what is not in the answer: `withoutModel` has parts without a 3D model, `unreadModels` models that are missing or cannot be read, and `withoutPins` parts with holes for pins, whose model shows none under the board while there was no `pin_length`. A model that lies beside its part gives a wrong answer without a word, so run the test [`Models3D`](../tests.md#types) first. The same test checks a case in every run.
+
+A case that was drawn around a STEP file of the board from KiCad has its zero at the bottom of the board. When that file was exported with the origin of the page, `at` is `[0, 0, -1.6]` for a board of 1.6 mm.
+
+Distances are right to 0.03 mm, because KiCad turns round faces into flat ones. It needs `kicad-cli` and takes some seconds for models that it has not read before. When the board was saved after the script opened it, the call is an error.
 
 ### .picture(args)
 

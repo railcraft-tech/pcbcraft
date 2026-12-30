@@ -1,9 +1,11 @@
 //! Symbols: as a library has them, and as they are placed on a sheet.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::font::{Align, Style};
 use super::place::{Area, Spot, Turn, Way, GRID};
+use crate::variant::{Fitting, Variation};
 
 /// A symbol of a library, or the copy of it that a sheet keeps.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -306,8 +308,13 @@ impl LibSymbol {
 
 /// The value of a field that is not empty.
 pub fn value_of<'a>(fields: &'a [Field], name: &str) -> Option<&'a str> {
+    written(fields, name).filter(|value| !value.is_empty())
+}
+
+/// The same for a field that can be empty.
+fn written<'a>(fields: &'a [Field], name: &str) -> Option<&'a str> {
     let field = fields.iter().find(|field| field.name == name)?;
-    Some(field.value.as_str()).filter(|value| !value.is_empty())
+    Some(field.value.as_str())
 }
 
 /// A symbol on a sheet.
@@ -341,6 +348,19 @@ pub struct Use {
     pub path: String,
     pub reference: String,
     pub unit: u32,
+    /// What variants change about it, by their names.
+    pub variants: BTreeMap<String, Variation>,
+}
+
+impl Use {
+    pub fn new(path: &str, reference: &str, unit: u32) -> Self {
+        Self {
+            path: path.to_string(),
+            reference: reference.to_string(),
+            unit,
+            variants: BTreeMap::new(),
+        }
+    }
 }
 
 /// A pin where it is on the sheet.
@@ -406,6 +426,34 @@ impl Symbol {
         });
     }
 
+    /// What is not as usual about it in a variant, when `own` is how it is there.
+    pub(super) fn differences(&self, mut own: Variation, usual: Fitting) -> Variation {
+        own.keep_differences(usual, |name| written(&self.fields, name));
+        own
+    }
+
+    /// Its own marks, without those of the sheets that it is on.
+    pub fn fitting(&self) -> Fitting {
+        Fitting {
+            dnp: self.dnp,
+            in_bom: self.in_bom,
+            on_board: self.on_board,
+            in_pos: self.in_pos,
+        }
+    }
+
+    /// Lets the variants say only what is not as usual.
+    pub fn tidy_variants(&mut self) {
+        let fitting = self.fitting();
+        let fields = &self.fields;
+        for used in &mut self.uses {
+            for own in used.variants.values_mut() {
+                own.keep_differences(fitting, |name| written(fields, name));
+            }
+            used.variants.retain(|_, own| !own.is_empty());
+        }
+    }
+
     pub fn field(&self, name: &str) -> Option<&str> {
         value_of(&self.fields, name)
     }
@@ -416,16 +464,18 @@ impl Symbol {
 
     /// Its reference on a page, `R1`.
     pub fn reference(&self, path: &str) -> &str {
-        let used = self.uses.iter().find(|used| used.path == path);
-        used.map_or_else(
+        self.used_on(path).map_or_else(
             || self.field("Reference").unwrap_or_default(),
             |used| &used.reference,
         )
     }
 
     pub fn unit_on(&self, path: &str) -> u32 {
-        let used = self.uses.iter().find(|used| used.path == path);
-        used.map_or(self.unit, |used| used.unit)
+        self.used_on(path).map_or(self.unit, |used| used.unit)
+    }
+
+    pub fn used_on(&self, path: &str) -> Option<&Use> {
+        self.uses.iter().find(|used| used.path == path)
     }
 
     /// Power symbols, flags, and graphics are not parts.

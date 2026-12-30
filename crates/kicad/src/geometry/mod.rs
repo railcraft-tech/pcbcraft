@@ -85,8 +85,9 @@ pub fn parse_board(text: &str) -> Result<BoardGeometry> {
                 areas.extend(zones::named_area(item, &copper));
             }
             Some(name) if name.starts_with("gr_") => {
-                graphic(item, Place::identity(), &mut shapes, &mut edge_lines, None)?;
-                prints.extend(print_of(item, Place::identity(), None, first..shapes.len()));
+                let place = Place::identity();
+                graphic(item, place, &nets, &mut shapes, &mut edge_lines, None);
+                prints.extend(print_of(item, place, None, first..shapes.len()));
             }
             _ => {}
         }
@@ -339,7 +340,7 @@ fn footprint(
                 shapes.extend(zones::zone_shapes(item, part, copper, nets));
             }
             Some(kind) if kind.starts_with("fp_") => {
-                graphic(item, place, shapes, edge_lines, reference.as_deref())?;
+                graphic(item, place, nets, shapes, edge_lines, reference.as_deref());
             }
             _ => {}
         }

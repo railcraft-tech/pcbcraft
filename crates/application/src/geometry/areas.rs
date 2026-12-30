@@ -142,7 +142,8 @@ impl Draft {
         })
     }
 
-    fn known_layers(&self, named: &[String]) -> Result<Vec<String>, GeometryError> {
+    /// The copper layers by these names.
+    pub(super) fn known_layers(&self, named: &[String]) -> Result<Vec<String>, GeometryError> {
         let all = &self.base.copper_layers;
         if let Some(wrong) = named.iter().find(|layer| !all.contains(layer)) {
             let known: Vec<&str> = all.iter().map(String::as_str).collect();

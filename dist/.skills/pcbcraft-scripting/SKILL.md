@@ -54,10 +54,11 @@ For anything that asks the board more than one question, start with `let b = boa
 | Tracks, vias, pours, or pads by filter | `b.shapes(#{ net: "GND", layer: "F.Cu", source: "via" })` |
 | Clearance, track width, and via size of a net | `b.rules("GND")` |
 | Whether new copper fits | `b.check(#{ net: "GND", via: [20, 20] })`, `b.check(#{ net: "SIG", layer: "F.Cu", track: [[20, 20], [22, 20]] })` |
-| A free place for a via near a point | `b.find_free(#{ near: [20, 20], net: "GND" })` |
+| A free place for a via near a point, or what is in the way of one | `b.find_free(#{ near: [20, 20], net: "GND" })`: `free`, or `almost` with `inTheWay` and `missingMm` |
 | A place for a part of the board, with its pads | `b.find_place("R1", #{ near: [20, 20], rotation: [0, 90] })`, on a draft `d.find_place(...)` |
 | Better places for many parts at once | `d.arrange(#{ parts: ["C1", "R4"], within: 3 })` on a draft, see below |
 | Whether a pad can be left at all, and what closes it | `b.escape("U1", 5)`, `b.escape("U1")` for all pads |
+| How close parts and pins come to a case or a display, in space, also for a draft | `b.clearance_3d(#{ step: "case.step", at: [0, 0, -1.6], parts: ["J17"], pin_length: 2 })`, between parts `b.clearance_3d(#{ parts: ["J17"], to: ["DS1"] })`, on a draft `d.as_board().clearance_3d(...)` |
 | Which pads of the whole board have no or few places for a via, to compare placements | `b.via_places(#{ tracks: false })`, `d.via_places(...)`, `b.picture(#{ via_places: true })` |
 | The nearest copper of a net | `b.nearest("GND", [20, 20])[0].at` |
 | What is at a point | `b.is_occupied([20, 20], #{ layer: "F.Cu" })` |
@@ -107,9 +108,10 @@ The order on a board with many open nets:
 
 1. Route by hand, with attempts as below, what needs a certain way: switching nodes and their loops, feedback and sense lines, pairs, clocks, antennas, and high currents. A router knows distances and rules, not circuits.
 2. `d.autoroute(#{ keep: [...] })` with those nets in `keep`, for the rest. Give it time: 60 to 300 s on a dense board, with a script time limit above that. Save `d.items()` with `write_text` and go on in the next script.
-3. For each net in `open`: `d.route(net)` says what is in the way. `movable: true` means that `push: true` can make room. `movable: false` means that a pad or a part blocks it: move that part, use another layer or a smaller via, or allow `via_in_pad` when the user agrees to pay for filled vias. More time does not help there.
-4. A few nets that stay open on a full board are a problem of the placement. `crowded` in the answer names the places that several nets want. Say so, and propose which parts to move there, instead of running it again.
-5. Look at the picture and at `lengthMm` and `vias` of what it did, and route again by hand what looks wrong. Then `d.verify()`.
+3. When a few nets stay open: `d.improve(#{ stay: [...], time: 120 })`. It clears narrow places, moves small resistors, capacitors, and beads beside them by up to `within` mm (1 without it), and routes again. Put into `stay` what has to be near its pin or in a certain order, such as a crystal and its capacitors or a feedback divider, and show the user the moved `parts`. Leave it out when the user wants no part moved.
+4. For each net that is still open: `d.route(net)` says what is in the way. `movable: true` means that `push: true` can make room. `movable: false` means that a pad or a part blocks it: move that part, use another layer or a smaller via, or allow `via_in_pad` when the user agrees to pay for filled vias. More time does not help there.
+5. What stays open then is a problem of the placement. `crowded` in the answer names the places that several nets want. Say so, and propose which parts to move there, instead of running it again.
+6. Look at the picture and at `lengthMm` and `vias` of what it did, and route again by hand what looks wrong. Then `d.verify()`.
 
 What the router should know beyond the rules of the board, for this run only (also for `d.route`):
 
@@ -180,9 +182,9 @@ d.picture()
 - Before a part moves, `t.unroute(#{ part: "C6" })` takes its tracks away. Otherwise they stay where they are, as `looseTracks` of the move says.
 - In an attempt use the draft it is given, `t`, never `d`. Do not collect functions from a loop in a map for `d.variants`: they would all see the last value. Call `d.attempt` in the loop.
 - `d.zone(#{ net, layer, points })` adds a copper zone, for example for a supply on an inner layer. `d.summary().zones` says how it is filled. `d.apply()` writes it only when no KiCad has the board open.
-- Silkscreen: `b.texts(#{ layer: "F.SilkS" })` lists the texts with their boxes. `d.text("SDA", #{ at, height: 0.8, stroke: 0.12 })` and `d.line(#{ points })` print new ones, `d.set_text("R1.Reference", #{ at, rotation, height, stroke, hidden })` moves, resizes, hides, or shows one, and `d.erase(id)` takes a free one away. `covers` in each answer has the pads, holes, and texts under it, so try places until it is empty. Like zones, `d.apply()` writes them only when no KiCad has the board open.
+- Silkscreen: `b.texts(#{ layer: "F.SilkS" })` lists the texts with their boxes. `d.text("SDA", #{ at, height: 0.8, stroke: 0.12 })` and `d.line(#{ points })` print new ones, `d.set_text("R1.Reference", #{ at, rotation, height, stroke, hidden })` moves, resizes, hides, or shows one, and `d.erase(id)` takes a free one away. `covers` in each answer has the pads, holes, and texts under it, so try places until it is empty. `d.apply()` writes them into an open board too, when `pcbcraft-kicad-bridge` has version 0.2 or later. Otherwise it says so and changes nothing: ask the user to close the board in KiCad.
 - To let the user pick, show the picture with `attempts: true` and the report, and put their choice on the draft with `d.choose("name")`.
-- Outside of attempts `d.track`, `d.via`, and `d.move` return `ok` and `violations`, and keep only what is legal. `d.move("C6", #{ side: "back" })` turns a part over. `d.undo()` and `d.remove(id)` take pieces back. `d.fix_corners(#{ nets })` cuts off sharp corners, and `snap: true` in `d.track` leads the ends to the middle of their pads. `d.as_board().find_free(#{ near, net })` finds a place for a via that the draft leaves free.
+- Outside of attempts `d.track`, `d.via`, and `d.move` return `ok` and `violations`, and keep only what is legal. `d.move("C6", #{ side: "back" })` turns a part over. `d.undo()` and `d.remove(id)` take pieces back. `d.fix_corners(#{ nets })` cuts off sharp corners, `d.widen(#{ net, to })` gives a supply net wider tracks as far as there is room and says where there is none, and `snap: true` in `d.track` leads the ends to the middle of their pads. `d.as_board().find_free(#{ near, net })` finds a place for a via that the draft leaves free.
 - Before you route a dense part, and whenever a route is refused again and again, ask `b.escape("U1")`. A closed pad has no way out for any route: `blocked` names the narrowest place, how much is missing, and what to move there. After the move ask `d.as_board().escape("U1")` again.
 - A signal that changes its layer wants a GND via beside its own. Ask the router for both together, `d.autoroute(#{ return_vias: 1.0 })`, because afterwards there is often no room. `d.stitch(#{ beside: true })` adds them to vias that are there, and `missing` lists those without a place. `d.stitch(#{ net: "GND", near: [20, 20] })` puts one at the nearest legal place to a point and connects it. For a pad that needs its plane, such as one in `cutOff`, ask `d.stitch(#{ from: "C19.2" })`: that via is joined to the pad for certain, and `joins` says how many pads it reaches.
 - Parts that change places: `d.move_all([#{ ref: "C6", at: [...] }, #{ ref: "C7", at: [...] }])`. Only the end is checked.
@@ -201,9 +203,9 @@ d.picture()
 
 The board is parsed once and shared by every call until the file changes, so many small questions in one script are cheap.
 
-- **Cheap, fine in a loop of hundreds:** every `Board` and `Draft` method except `picture`, `unrouted`, `route`, `autoroute`, `arrange`, `verify`, and `apply`, and the geometry tools of the same names. `d.summary()` and `d.refill()` fill the pours, which takes a tenth of a second, or a second or two on a large board with many pours, so call them when a route is done.
+- **Cheap, fine in a loop of hundreds:** every `Board` and `Draft` method except `picture`, `unrouted`, `route`, `autoroute`, `improve`, `arrange`, `verify`, and `apply`, and the geometry tools of the same names. `d.summary()` and `d.refill()` fill the pours, which takes a tenth of a second, or a second or two on a large board with many pours, so call them when a route is done.
 - **Half a second or more, call once and keep the result:** `geometry_dump` of a whole layer, and any picture. Go through shapes with `b.shapes(...)` instead of a dump.
-- **From a tenth of a second to a few seconds for each net:** `d.route`. `d.autoroute` takes the time it is given. `d.arrange` needs a second for a few parts, and up to a minute for a hundred.
+- **From a tenth of a second to a few seconds for each net:** `d.route`. `d.autoroute` and `d.improve` take the time they are given. `d.arrange` needs a second for a few parts, and up to a minute for a hundred.
 - **Seconds, never in a loop:** whatever runs KiCad: `export_2d` and the other exports, `b.unrouted()`, `d.verify()`, `d.apply()`, and ERC or DRC tests.
 - **Pictures:** use `b.picture(...)`. `geometry_dump` with `format: "png"` draws a larger file and is several times slower. To show variants, render the base once and copy it: `let b = base; b.polyline(...); emit(b);`.
 

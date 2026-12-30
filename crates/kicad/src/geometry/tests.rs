@@ -1,7 +1,7 @@
 use pcbcraft_domain::geometry::{
     apply_clearance, contains, filled_separation, outline_window, parse_window, point_blocked,
-    shape_meets_window, BoardGeometry, ClearanceClass, ClearanceRules, Curve, Hold, IslandRule,
-    Outline, PadForm, PadLink, Point, Relief, Shape, Source,
+    shape_meets_window, BarePlate, BoardGeometry, ClearanceClass, ClearanceRules, Curve, Hold,
+    IslandRule, Outline, PadForm, PadLink, Point, Relief, Shape, Source,
 };
 
 use super::{parse_board, parse_tracks, read_all_rules, read_clearance_rules};
@@ -131,9 +131,9 @@ fn courtyard_hole_and_unknown_pad() {
     assert!(!point_blocked(edge, Point::new(15.0, 10.0)));
     assert!(point_blocked(edge, Point::new(0.2, 10.0)));
     let err = parse_board(
-        r#"(kicad_pcb (layers (0 "F.Cu" signal)) (footprint "R" (layer "F.Cu") (at 0 0) (pad "1" smd trapezoid (at 0 0) (size 1 1) (layers "F.Cu"))))"#,
+        r#"(kicad_pcb (layers (0 "F.Cu" signal)) (footprint "R" (layer "F.Cu") (at 0 0) (pad "1" smd star (at 0 0) (size 1 1) (layers "F.Cu"))))"#,
     );
-    assert!(err.unwrap_err().to_string().contains("trapezoid"));
+    assert!(err.unwrap_err().to_string().contains("star"));
 }
 
 fn parsed(text: &str, edge: f64) -> BoardGeometry {
@@ -650,6 +650,34 @@ fn a_drill_offset_moves_the_copper_and_leaves_the_hole_at_the_pad() {
 }
 
 #[test]
+fn the_bare_board_has_its_cutouts_and_holes_but_no_vias() {
+    let board = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_rect (start 0 0) (end 40 20) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts"))
+          (gr_circle (center 10 10) (end 13 10) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts"))
+          (gr_line (start -5 5) (end -2 5) (stroke (width 0.1)) (layer "Edge.Cuts"))
+          (via (at 30 5) (size 1) (drill 0.6) (layers "F.Cu" "B.Cu") (net 0))
+          (footprint "J" (layer "F.Cu") (at 25 10)
+            (property "Reference" "J1" (at 0 0) (layer "F.Fab"))
+            (pad "" np_thru_hole circle (at 0 0) (size 2 2) (drill 2) (layers "*.Cu"))))"#,
+    )
+    .unwrap();
+    let plate = BarePlate::of(&board, 1.6);
+    assert_eq!(plate.edges.boards.len(), 1);
+    assert_eq!(plate.edges.cutouts.len(), 1);
+    assert_eq!(plate.holes.len(), 1);
+    let area = 800.0 - 9.0 * std::f64::consts::PI;
+    assert!(
+        (plate.edges.area() - area).abs() < 0.1,
+        "{}",
+        plate.edges.area()
+    );
+    let has = |x: f64, y: f64| plate.has(Point::new(x, y));
+    assert!(has(1.0, 1.0) && has(30.0, 5.0) && has(26.2, 10.0));
+    assert!(!has(11.0, 10.0) && !has(25.5, 10.0) && !has(-3.0, 5.0) && !has(41.0, 5.0));
+}
+
+#[test]
 fn an_oval_drill_keeps_its_narrow_width_and_long_length() {
     let board = parse_board(
         r#"(kicad_pcb (layers (0 "F.Cu" signal))
@@ -765,16 +793,16 @@ fn rotated_text_turns_its_box() {
 }
 
 #[test]
-fn a_trapezoid_pad_error_names_the_footprint_and_the_pad() {
+fn an_error_about_a_pad_names_the_footprint_and_the_pad() {
     let err = parse_board(
         r#"(kicad_pcb (layers (0 "F.Cu" signal))
           (footprint "Lib:Odd" (layer "F.Cu") (at 0 0)
             (property "Reference" "U7" (at 0 0) (layer "F.Fab"))
-            (pad "3" smd trapezoid (at 0 0) (size 1 1) (rect_delta 0.2 0) (layers "F.Cu"))))"#,
+            (pad "3" smd star (at 0 0) (size 1 1) (layers "F.Cu"))))"#,
     )
     .unwrap_err()
     .to_string();
-    assert!(err.contains("trapezoid"), "{err}");
+    assert!(err.contains("star"), "{err}");
     assert!(
         err.contains("U7") && err.contains("pad 3") && err.contains("Lib:Odd"),
         "{err}"
@@ -956,6 +984,72 @@ fn a_clearance_of_a_pad_goes_before_that_of_its_footprint() {
     assert_eq!(own, [Some(0.5), Some(0.1), None, Some(1.5), None]);
     let read = super::binary::decode(&super::binary::encode(&board)).unwrap();
     assert_eq!(read, board);
+}
+
+/// The numbers are from a plot of these pads by KiCad 10.
+#[test]
+fn a_trapezoid_pad_is_wider_where_kicad_draws_it_wider() {
+    let board = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+        (footprint "U" (layer "F.Cu") (at 0 0)
+            (property "Reference" "U1" (at 0 0) (layer "F.Fab"))
+            (pad "1" smd trapezoid (at 10 10) (size 4 2) (rect_delta 0.6 0) (layers "F.Cu"))
+            (pad "2" smd trapezoid (at 20 10) (size 4 2) (rect_delta 0 0.6) (layers "F.Cu"))))"#,
+    )
+    .unwrap();
+    let pads = of(&board, Source::Pad);
+    let has = |pad: usize, x, y| contains(&pads[pad].occupied, Point::new(x, y));
+    assert!(has(0, 8.01, 8.75) && has(0, 8.01, 11.25));
+    assert!(has(0, 11.99, 9.35) && !has(0, 11.99, 9.25) && !has(0, 11.99, 10.75));
+    assert!(has(1, 17.75, 10.99) && has(1, 22.25, 10.99));
+    assert!(has(1, 18.35, 9.01) && !has(1, 18.25, 9.01) && !has(1, 21.75, 9.01));
+}
+
+#[test]
+fn arcs_curves_and_rectangles_in_a_pad_are_copper() {
+    let board = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+        (footprint "U" (layer "F.Cu") (at 0 0)
+            (property "Reference" "U1" (at 0 0) (layer "F.Fab"))
+            (pad "1" smd custom (at 30 10) (size 0.2 0.2) (layers "F.Cu") (options (anchor circle))
+                (primitives
+                    (gr_arc (start 1 0) (mid 1.7071 0.29289) (end 2 1) (width 0.2))
+                    (gr_rect (start 0 2) (end 1 3) (width 0.1) (fill none))
+                    (gr_curve (pts (xy 0 -1) (xy 1 -2) (xy 2 -2) (xy 3 -1)) (width 0.1))
+                    (gr_bbox (start -1 -1) (end 1 1))))))"#,
+    )
+    .unwrap();
+    let pads = of(&board, Source::Pad);
+    let has = |x, y| {
+        let mut pads = pads.iter();
+        pads.any(|pad| contains(&pad.occupied, Point::new(x, y)))
+    };
+    assert!(has(31.7071, 10.2929) && !has(31.0, 11.0));
+    assert!(has(30.5, 11.96) && has(30.5, 13.04) && !has(30.5, 12.5));
+    assert!(has(31.5, 8.25) && !has(31.5, 8.4));
+    assert!(!has(30.5, 10.5));
+}
+
+#[test]
+#[ignore = "reads the footprints of the installed KiCad"]
+fn every_footprint_of_the_installed_kicad_can_be_read() {
+    let folders = std::fs::read_dir("/usr/share/kicad/footprints").expect("KiCad's footprints");
+    let files = folders.flat_map(|folder| std::fs::read_dir(folder.unwrap().path()).unwrap());
+    let texts = files.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap());
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    for text in texts {
+        let board = format!(r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) {text})"#);
+        wrong.extend(parse_board(&board).err().map(|err| err.to_string()));
+        count += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count}: {:#?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(10)]
+    );
+    assert!(count > 10_000, "{count}");
 }
 
 #[test]
@@ -1195,4 +1289,48 @@ fn a_zone_brings_its_rules_and_a_rule_area_what_it_forbids() {
     // All of it survives the cache.
     let read = super::binary::decode(&super::binary::encode(&board)).unwrap();
     assert_eq!(read, board);
+}
+
+#[test]
+fn a_shape_drawn_on_copper_has_the_net_that_the_file_says() {
+    // KiCad 9 numbers its nets, KiCad 10 names them. Copper without solder mask
+    // is on two layers.
+    for (net, of_shape) in [(r#"(net 1 "GND")"#, "(net 1)"), ("", r#"(net "GND")"#)] {
+        let board = parse_board(&format!(
+            r#"(kicad_pcb (version 20241229) (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) {net}
+              (gr_poly (pts (xy 0 0) (xy 9 0) (xy 9 9)) (stroke (width 0) (type solid)) (fill yes)
+                (layer "B.Cu") {of_shape} (uuid "a"))
+              (gr_line (start 0 0) (end 9 0) (stroke (width 0.5) (type solid))
+                (layers "F.Cu" "F.Mask") {of_shape} (uuid "b"))
+              (gr_circle (center 20 0) (end 22 0) (stroke (width 0.2) (type solid)) (fill no)
+                (layer "F.Cu") (uuid "c"))
+              (gr_text "GND" (at 5 5) (layer "F.Cu") (uuid "d")))"#
+        ))
+        .unwrap();
+        let shapes = of(&board, Source::Graphic).into_iter();
+        let nets: Vec<(&str, Option<&str>)> = shapes
+            .map(|shape| {
+                if let ClearanceClass::Copper { net } = &shape.clearance_class {
+                    assert_eq!(*net, shape.net, "{shape:?}");
+                }
+                (shape.layer.as_str(), shape.net.as_deref())
+            })
+            .collect();
+        // The ring is two arcs, and a text has no net.
+        assert_eq!(
+            nets,
+            [
+                ("B.Cu", Some("GND")),
+                ("F.Cu", Some("GND")),
+                ("F.Mask", None),
+                ("F.Cu", None),
+                ("F.Cu", None),
+                ("F.Cu", None),
+            ]
+        );
+        let areas = board.shapes.iter().filter(|shape| shape.is_area_of_net());
+        assert_eq!(areas.count(), 2);
+        let read = super::binary::decode(&super::binary::encode(&board)).unwrap();
+        assert_eq!(read, board);
+    }
 }

@@ -47,10 +47,11 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
     registrar.getter("Schematic", "path", |own: &mut Schematic| -> String {
         own.0.main.display().to_string()
     });
-    let lists: [(&str, List); 3] = [
-        ("sheets", Basis::sheets),
-        ("parts", Basis::parts),
-        ("nets", Basis::nets),
+    let lists: [(&str, List); 4] = [
+        ("variants", |own| own.variants()),
+        ("sheets", |own| own.sheets()),
+        ("parts", |own| own.parts()),
+        ("nets", |own| own.nets()),
     ];
     for (member, list) in lists {
         registrar.getter("Schematic", member, move |own: &mut Schematic| {
@@ -58,9 +59,9 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
         });
     }
     let one: [(&str, Ask); 6] = [
-        ("part", Basis::part),
-        ("pins", Basis::pins),
-        ("net", Basis::net),
+        ("part", |own, name| own.part(name)),
+        ("pins", |own, name| own.pins(name)),
+        ("net", |own, name| own.net(name)),
         ("symbol", Basis::symbol),
         ("find_symbol", Basis::find_symbol),
         ("find_footprint", Basis::find_footprint),

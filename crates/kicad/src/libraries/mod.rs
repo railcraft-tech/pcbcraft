@@ -199,6 +199,16 @@ impl Places<'_> {
         Ok(())
     }
 
+    /// A variable in the environment, or one that the user set in KiCad.
+    fn set_by_somebody(&self, is_it: impl Fn(&str) -> bool) -> Option<String> {
+        let own = env::vars_os().find_map(|(name, value)| {
+            let is_wanted = is_it(name.to_str()?);
+            is_wanted.then_some(value.into_string().ok()?)
+        });
+        let mut set = self.variables.iter();
+        own.or_else(|| Some(set.find(|(name, _)| is_it(name))?.1.clone()))
+    }
+
     fn expanded(&self, uri: &str) -> String {
         let mut text = uri.to_string();
         while let Some(start) = text.find("${") {
@@ -219,15 +229,19 @@ impl Places<'_> {
         if name == "KIPRJMOD" {
             return Some(self.project.display().to_string());
         }
-        let own = env::var(name).ok().or_else(|| {
-            let mut own = self.variables.iter();
-            Some(own.find(|(own, _)| own == name)?.1.clone())
-        });
+        let own = self.set_by_somebody(|own| own == name);
         own.or_else(|| {
             let folder = if name.ends_with("_SYMBOL_DIR") {
                 shared_folder("symbols")?
             } else if name.ends_with("_FOOTPRINT_DIR") {
                 shared_folder("footprints")?
+            } else if is_models(name) {
+                // The models of an older KiCad are looked for where those of
+                // this one are.
+                let newer = self.set_by_somebody(is_models);
+                newer
+                    .map(PathBuf::from)
+                    .or_else(|| shared_folder("3dmodels"))?
             } else if name.ends_with("_3RD_PARTY") {
                 let version = self.settings?.file_name()?;
                 data_folder()?.join(version).join("3rdparty")
@@ -237,6 +251,29 @@ impl Places<'_> {
             Some(folder.display().to_string())
         })
     }
+}
+
+/// `KICAD10_3DMODEL_DIR`, and what it was called in KiCad 5.
+fn is_models(name: &str) -> bool {
+    name == "KISYS3DMOD" || name.starts_with("KICAD") && name.ends_with("_3DMODEL_DIR")
+}
+
+/// The file that the name of a 3D model means, if it is there. Without a
+/// variable it is beside the project or in KiCad's own library.
+pub(crate) fn model_file(project: &Path, name: &str) -> Option<PathBuf> {
+    let settings = settings_folder(Table::Footprints);
+    let places = Places {
+        project,
+        variables: settings.as_deref().map(user_variables).unwrap_or_default(),
+        settings: settings.as_deref(),
+    };
+    let path = PathBuf::from(places.expanded(name));
+    let beside = project.join(&path);
+    if beside.is_file() {
+        return Some(beside);
+    }
+    let library = PathBuf::from(places.variable("KICAD_3DMODEL_DIR")?);
+    Some(library.join(path)).filter(|own| own.is_file())
 }
 
 fn folder(variable: &str) -> Option<PathBuf> {

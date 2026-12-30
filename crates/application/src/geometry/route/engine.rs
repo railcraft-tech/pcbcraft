@@ -14,8 +14,9 @@ use pcbcraft_domain::geometry::{contains, distance, outline_window, Change, Poin
 
 use super::super::draft::Draft;
 use super::super::pours::{Group, Pads};
-use super::copper::{plane, Copper, Piece, Scene, Use};
+use super::copper::{plane, Copper, Scene, Use};
 use super::find::Finder;
+use super::pieces::Piece;
 use super::plan::{Crowded, Plan, Planned, Planner};
 use super::router::{Outcome, Router};
 use super::site::Site;

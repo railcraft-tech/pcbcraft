@@ -101,6 +101,7 @@ fn find((board, model): (&Board, &Model), reference: &str, args: Map) -> anyhow:
             radius: args.radius,
             step: args.step,
             count: args.count,
+            almost: None,
         },
         rotations: args
             .rotation

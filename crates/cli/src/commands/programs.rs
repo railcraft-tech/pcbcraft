@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::{bail, ensure, Result};
 use clap::Args;
-use pcbcraft_application::ports::{CircuitSimulator, RawCase};
+use pcbcraft_application::ports::{CircuitSimulator, LogicJob, LogicLog, LogicSimulator, RawCase};
 use pcbcraft_domain::circuit::RawPlot;
 use pcbcraft_simulators::{Elmer, Ghdl, Ngspice, OpenEms};
 
@@ -30,11 +30,11 @@ pub struct Switches {
     /// and tests.
     #[arg(long)]
     no_ngspice: bool,
-    /// Do not use GHDL: no ghdl_run.
+    /// Do not use GHDL: no ghdl_run, and no tests of logic.
     #[arg(long)]
     no_ghdl: bool,
-    /// Do not use Elmer: no elmer_run, no provider elmer for impedances, and no
-    /// impedance, current, and heat in scripts.
+    /// Do not use Elmer: no elmer_run, no provider elmer for impedances, no
+    /// impedance, current, and heat in scripts, and no pair-impedance in tests.
     #[arg(long)]
     no_elmer: bool,
     /// Do not use openEMS: no openems_run, and no fields in scripts.
@@ -109,6 +109,16 @@ program!(ghdl, Ghdl);
 program!(elmer, Elmer);
 program!(openems, OpenEms);
 
+/// Elmer, or why it cannot be asked: turned off, or not installed.
+pub fn installed_elmer(scratch: &ScratchDir) -> Result<Elmer> {
+    let elmer = elmer(scratch)?;
+    ensure!(
+        elmer.is_installed(),
+        "Elmer is not installed: install it, or set the variable ELMERSOLVER to the program ElmerSolver"
+    );
+    Ok(elmer)
+}
+
 /// How long a raw run may take when nobody says.
 pub const SECONDS: u64 = 120;
 
@@ -134,18 +144,34 @@ pub fn work_folder(cwd: &Path, output: Option<&Path>, scratch: &ScratchDir) -> P
     output.map_or_else(|| scratch.join("work"), |output| place(cwd, output))
 }
 
-/// ngspice for the tests of a project, or one that says why it is not there.
-pub fn circuit_simulator(scratch: &ScratchDir) -> Box<dyn CircuitSimulator> {
-    struct Off(String);
+/// What the tests of a project get for a program that is turned off. It says so
+/// when they need it, and not before.
+struct Off(String);
 
-    impl CircuitSimulator for Off {
-        fn run(&self, _: &str, _: Duration) -> Result<RawPlot> {
-            bail!("{}", self.0)
-        }
+impl CircuitSimulator for Off {
+    fn run(&self, _: &str, _: Duration) -> Result<RawPlot> {
+        bail!("{}", self.0)
     }
+}
 
+impl LogicSimulator for Off {
+    fn run(&self, _: &LogicJob, _: &Path, _: Duration) -> Result<LogicLog> {
+        bail!("{}", self.0)
+    }
+}
+
+/// ngspice for the tests of a project.
+pub fn circuit_simulator(scratch: &ScratchDir) -> Box<dyn CircuitSimulator> {
     match ngspice(scratch) {
         Ok(ngspice) => Box::new(ngspice),
+        Err(err) => Box::new(Off(err.to_string())),
+    }
+}
+
+/// GHDL for the tests of a project.
+pub fn logic_simulator(scratch: &ScratchDir) -> Box<dyn LogicSimulator> {
+    match ghdl(scratch) {
+        Ok(ghdl) => Box::new(ghdl),
         Err(err) => Box::new(Off(err.to_string())),
     }
 }

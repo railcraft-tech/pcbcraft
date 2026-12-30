@@ -82,12 +82,8 @@ pub fn register(registrar: &mut Registrar) {
 /// does not by itself, because an estimate is not what was asked for.
 fn elmer_or_hint(board: &Board) -> anyhow::Result<Elmer> {
     const HINT: &str = "With `estimate: true` the drop is estimated without it";
-    let elmer = programs::elmer(board.scratch()).map_err(|err| anyhow::anyhow!("{err}. {HINT}"))?;
-    anyhow::ensure!(
-        elmer.is_installed(),
-        "Elmer is not installed: install it, or set the variable ELMERSOLVER to the program ElmerSolver. {HINT}"
-    );
-    Ok(elmer)
+    let elmer = programs::installed_elmer(board.scratch());
+    elmer.map_err(|err| anyhow::anyhow!("{err}. {HINT}"))
 }
 
 impl Board {

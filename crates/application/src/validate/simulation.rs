@@ -135,6 +135,10 @@ impl ValidatorInterface for Simulation {
         )
     }
 
+    fn knows_variants(&self) -> bool {
+        true
+    }
+
     fn unknown_names(&self, spec: &Value, ctx: &TestContext<'_>) -> Vec<String> {
         let Ok(spec) = serde_json::from_value::<Spec>(spec.clone()) else {
             return Vec::new();
@@ -345,6 +349,7 @@ mod tests {
                 net("/Power/VIN", &["C1.1", "C2.1", "U1.3"]),
                 net("GND", &["C1.2", "C2.2", "U1.1"]),
             ],
+            ..NetGraph::default()
         }
     }
 

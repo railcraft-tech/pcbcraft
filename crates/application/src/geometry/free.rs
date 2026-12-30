@@ -6,6 +6,7 @@ use pcbcraft_domain::geometry::{
 };
 use serde_json::{json, Value};
 
+use super::almost::almost_json;
 use super::check::{near, place, reach, Candidate};
 use super::custom::{forbidden_json, name_unread, Custom};
 use super::draft::point_json;
@@ -38,7 +39,13 @@ pub struct FreeOptions {
     pub step: f64,
     /// Places returned at most.
     pub count: usize,
+    /// Places for a via that are nearly free to return as well. Without a number
+    /// there are some when nothing is free.
+    pub almost: Option<usize>,
 }
+
+/// Places that are nearly free in an answer without a free one.
+const ALMOST: usize = 3;
 
 /// Places tried at most, so a fine step over a large radius cannot run on.
 const TRIES: f64 = 250_000.0;
@@ -111,7 +118,7 @@ pub fn free_json(
             let banned = Custom::of(board, rules, &placed.item).ban_everywhere();
             let points = if banned.is_some() { Vec::new() } else { points };
             if banned.is_some() {
-                told["forbidden"] = json!(forbidden_json(std::iter::empty(), banned));
+                told["forbidden"] = json!(forbidden_json(std::iter::empty(), banned.clone()));
             }
             let window = placed.window();
             apart = window.width();
@@ -128,6 +135,12 @@ pub fn free_json(
                 if placed.fits_well(board, &among, rules, reach) {
                     found.push(at);
                 }
+            }
+            let usual = if found.is_empty() { ALMOST } else { 0 };
+            let almost = options.almost.unwrap_or(usual);
+            if almost > 0 && banned.is_none() {
+                let where_to = (around, options.radius, options.step);
+                told["almost"] = json!(almost_json(board, rules, where_to, placed, almost)?);
             }
         }
         Fit::Part {
@@ -271,6 +284,7 @@ mod tests {
         radius: 5.0,
         step: 0.1,
         count: 3,
+        almost: None,
     };
 
     #[test]

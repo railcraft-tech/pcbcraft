@@ -253,6 +253,42 @@ let answer = d.autoroute(#{ keep: ["VCC"], time: 20 });
 - When the time was over, `missing` names only pads. `d.route(net)` on the result says what is in the way.
 - The same draft gives the same result, unless the time runs out.
 
+### .improve(args)
+
+Connect what `autoroute` left open, by making room for it: `d.improve()`, or `d.improve(#{ parts, stay, within, ... })` with the keys of [`autoroute`](#autorouteargs), such as `nets`, `keep`, `layers`, and `time`. It places and routes in turns:
+
+1. It takes a net that is open, and looks for the places where its cheapest way is too narrow.
+2. It tries steps there: only to route the net, to take the tracks and vias around the place away, or to move or turn a small part beside it. After each step it routes the net and all that the step took apart.
+3. The first step that leaves fewer connections open stays, and it begins again. When no step does, another net may stay open instead, as long as those nets were not open together before. The way out can begin there. The best draft on the way is the result.
+
+```rhai
+let d = board().draft();
+d.unroute("SIG");
+d.autoroute(#{ time: 20 });
+let answer = d.improve(#{ within: 0.5, stay: ["C1"], time: 20 });
+#{ ok: answer.ok, moved: answer.parts, open: answer.open }
+```
+
+| Argument | Meaning |
+|---|---|
+| `parts` | The parts that may move, as names or patterns such as `"C*"`. Without it: resistors, capacitors, inductors, and beads (`R`, `C`, `L`, `FB`) without holes, up to 4 mm long. Others, such as lamps, buttons, and plugs, only when you name them |
+| `stay` | Parts that stay, whatever `parts` says. Locked parts always do |
+| `within` | How far a part may be in the end from where it is now, in mm: 1 without it, and 0 for only turning it |
+
+`push: false` is not for it, because it has to move tracks. With `keep` it leaves the tracks of a net alone.
+
+| Key | Meaning |
+|---|---|
+| `ok` | None of the nets is open any more. `open` names the others |
+| `before`, `after` | How good the draft was and is: `missing`, the connections that are still to be made on the whole board, `lengthMm` of all tracks, and `vias`. Fewer missing ones count first, then length and vias, a via as 1.5 mm |
+| `steps` | What it did, in this order: `net`, `did` (`route`, `clear`, or `move`), and `open`, the nets that were open after it. `clear` has `at` and `radiusMm`, `move` has `ref`, `from`, and `to` |
+| `parts` | The parts that are somewhere else now, with `at`, `rotation`, `side`, and `movedMm` |
+| `tried`, `outOfTime` | How many steps were tried, and whether there was more to try |
+
+Run `autoroute` first. It connects many nets at a time, and this one takes them one by one, seconds for each on a dense board. On a board of 231 parts and six layers, `autoroute` left five connections open, and two after another 90 seconds. From the same five `improve` connected all in 85 seconds, and moved one capacitor by 0.5 mm.
+
+It knows distances, not circuits. A capacitor stays within `within` of its pin, but nobody asks whether that is still near enough, so look at `parts` and keep `stay` for a crystal, a feedback divider, and what else has to be where it is. All is one step for `undo`, but like after `autoroute`, tracks of the draft that gave way do not come back. The same draft gives the same result, unless the time runs out.
+
 ### .fix_corners(args)
 
 Cut off sharp corners of tracks, those of the board and those of the draft: `#{ nets, angle }`. `angle` is the largest bend that stays, 45 degrees without it. Without `nets` it looks at all of them. It takes what the test type [`RoutingAngles`](../tests.md#types) reports: bends in the open, not those on a pad, a via, or a pour of the net, nor those where more than two tracks meet. Locked tracks, groups, arcs, and corners between tracks of two widths stay.
@@ -264,6 +300,32 @@ let answer = d.fix_corners(#{ nets: ["SIG"] });
 ```
 
 `fixed` lists the corners with `net`, `layer`, `at`, `degrees`, and the `id` of the new track that is there instead. `left` has those without room for a cut of 0.25 mm, with `violations` that say what is in the way. One track with corners replaces the two that met. `undo` takes back all of it, but does not bring back tracks of the draft that were replaced.
+
+### .widen(args)
+
+Give the tracks of a net a larger width, piece by piece: `#{ net, to, layers }`. `to` is the width they should have, in millimetres. Without `layers` it takes those on all copper layers. It changes the tracks of the board and those of the draft, and never makes one narrower.
+
+```rhai
+let d = board().draft();
+let answer = d.widen(#{ net: "+5V", to: 1.5 });
+for place in answer.narrow {
+    print(`${place.widthMm} mm on ${place.layer} from ${place.from} to ${place.to}`);
+    print(place.inTheWay);
+}
+```
+
+Where there is no room for `to`, a track is as wide as the rules allow, in steps of 0.05 mm. A wide piece between two narrow ones is left out when it would be shorter than it is wide. Beside a pad that is soldered the track is not wider than the pad: a wide one would draw the heat out of the joint. Vias are not looked at, so ask `b.current` afterwards whether they carry the current. A pour carries more than any track, so take a [zone](#zoneargs) when there is a free area.
+
+| Key | Meaning |
+|---|---|
+| `ok` | All of the net is as wide as `to` |
+| `ids` | The new tracks. `undo` takes back all of them in one step, but does not bring back tracks of the draft that were replaced |
+| `leastMm` | The narrowest track that the net has now on these layers |
+| `lengthMm` | `asWide` and `narrower`: how much of the length has the width, and how much has not |
+| `narrow` | The places that stayed narrow, the narrowest first, at most 20 of the `narrowPlaces`: `layer`, `from`, `to`, `lengthMm`, `widthMm`, and `inTheWay` |
+| `stays` | Tracks that it may not change, with the reason in `why`: `locked`, `in a group`, `part of a length tuning pattern`, or `arc` |
+
+`inTheWay` is a list like `violations`, for the narrowest piece at the width `to`. `missingMm` says how much farther away each thing would have to be. The rule `pad-width` stands for the pad of the net itself: `gapMm` is how wide the track can be there.
 
 ### .keepout(args)
 
@@ -328,7 +390,7 @@ for dy in [-3, 3, -5, 5] {
 d.items()
 ```
 
-`apply` changes texts and lines only on [a board that is not open](../kicad.md#a-board-that-is-not-open), like [zones](#zoneargs).
+On a board that is open in KiCad, `apply` changes texts and lines only with version 0.2 or later of the [bridge](../kicad.md#the-kicad-bridge). With an older one, close the board first.
 
 ### .line(args)
 
@@ -649,7 +711,7 @@ This is the only check that knows every rule in `.kicad_dru`, also those under `
 
 ### .as_board()
 
-The board with the draft on it as a [`Board`](Board.md), to ask it anything a `Board` answers: `d.as_board().find_free(#{ near: [20, 20], net: "GND" })` finds a place that the draft leaves free. It does not follow later changes of the draft. `unrouted` and `draft` do not work on it.
+The board with the draft on it as a [`Board`](Board.md), to ask it anything a `Board` answers: `d.as_board().find_free(#{ near: [20, 20], net: "GND" })` finds a place that the draft leaves free, or says what is in the way of one. It does not follow later changes of the draft. `unrouted` and `draft` do not work on it.
 
 ### .apply(args)
 

@@ -30,9 +30,12 @@ pub fn parse_facts(text: &str) -> Result<BoardFacts> {
         // A stackup that disagrees with the layer table says nothing reliable.
         .filter(|found| found.len() + 1 == copper.len())
         .unwrap_or_default();
+    let thickness = child(&expr, "general").and_then(|own| child(own, "thickness"));
+    let thickness = thickness.and_then(|own| number_at(own, 1));
     Ok(BoardFacts {
         dielectrics,
         empty_zones,
+        thickness_mm: thickness.filter(|mm| *mm > 0.0),
     })
 }
 
@@ -87,6 +90,7 @@ mod tests {
     fn board(stackup: &str) -> String {
         format!(
             r#"(kicad_pcb
+  (general (thickness 1.2))
   (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (2 "B.Cu" signal))
   (setup (stackup {stackup}))
   (net 1 "GND")
@@ -119,6 +123,7 @@ mod tests {
                 layers: vec!["B.Cu".into()],
             }]
         );
+        assert_eq!(facts.thickness(), 1.2);
         assert_eq!(facts.dielectrics.len(), 2);
         assert!((facts.under_outer("F.Cu").unwrap() - 0.2).abs() < 1e-9);
         // 0.2 mm of 0.1/4 + 0.1/2 in series.
@@ -136,5 +141,6 @@ mod tests {
         ))
         .unwrap();
         assert!(facts.dielectrics.is_empty());
+        assert_eq!(parse_facts("(kicad_pcb)").unwrap().thickness(), 1.6);
     }
 }

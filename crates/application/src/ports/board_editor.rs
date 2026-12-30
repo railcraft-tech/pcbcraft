@@ -28,6 +28,11 @@ pub trait OpenBoard {
         None
     }
 
+    /// An error says why texts and lines cannot change there.
+    fn can_print(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     /// The `kicad-cli` that belongs to this KiCad, when it is on this computer.
     fn cli(&mut self) -> Option<PathBuf>;
 

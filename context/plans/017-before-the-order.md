@@ -1,6 +1,6 @@
 # What two boards showed right before the order
 
-Status: planned on 2026-12-29, built on 2026-12-30. What waits for a decision is in [Not now](#not-now).
+Status: planned on 2026-12-29, built on 2026-12-30. What was put off is in [plan 019](019-what-was-left-open.md).
 
 The two agents of [plan 014](014-routing-of-a-dense-board.md) kept writing after that plan was finished:
 
@@ -101,7 +101,7 @@ They count as much as wrong results: 359 lines that are not true hide the one th
 
 ### Not now
 
-Each of these needs a decision of the user, because it is a feature of its own.
+The user decided on 2026-12-30: all of these are built in [plan 019](019-what-was-left-open.md). The description of a part against its nets (L-Y30) and the type of a pin (L-Y42) are refused.
 
 | # | What | Why not here |
 |---|---|---|
@@ -115,8 +115,6 @@ Each of these needs a decision of the user, because it is a feature of its own.
 | D-20 (wish) | Variants of KiCad 10 | Touches schematic, BOM, CPL, and update of the board |
 | D-14, D-7 (wish) | Wider tracks, reasons why a via has no place | The second one is mostly in `via_places` |
 | L-Z2 | Copper under a metal nut | A field in the footprint, and a rule for it. Worth it, but alone |
-| L-Y30 | The description of a part against its nets | Free text cannot be checked without guessing |
-| L-Y42 | Change the type of a pin of a symbol | It needs a writer for symbol libraries, for one word that KiCad's symbol editor changes. `d.refresh_symbol` brings it to the sheets then |
 | R-26 to R-30 | Panels: tabs on one side only, all parts near a tab, `inner-via-hole-to-copper` on a panel, 4 or 5 mm for a tab, a hole without a place in "in the way" | Belong to [plan 016](016-panels.md) |
 
 ## Spare parts

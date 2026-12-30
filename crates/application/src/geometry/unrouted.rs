@@ -11,7 +11,7 @@ use super::dump::round_mm;
 /// A board item KiCad's report names by its uuid.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardItem {
-    /// `pad`, `track`, `via`, or `zone`.
+    /// `pad`, `track`, `via`, `zone`, or `graphic`.
     pub source: &'static str,
     pub net: Option<String>,
     pub reference: Option<String>,
@@ -40,12 +40,12 @@ pub fn unrouted_json(violations: &[Violation], items: &HashMap<String, BoardItem
             .map(|item| end(item, known(item)))
             .collect();
         let length = match violation.items.as_slice() {
-            // KiCad gives a corner of the outline as the position of a pour,
-            // so a distance to one would say nothing.
+            // KiCad gives a corner of the outline as the position of a pour or a
+            // drawn shape, so a distance to one would say nothing.
             [from, to]
                 if ![from, to]
                     .iter()
-                    .any(|item| known(item).is_some_and(|item| item.source == "zone")) =>
+                    .any(|item| known(item).is_some_and(is_area)) =>
             {
                 match (from.x_mm, from.y_mm, to.x_mm, to.y_mm) {
                     (Some(x0), Some(y0), Some(x1), Some(y1)) => Some((x1 - x0).hypot(y1 - y0)),
@@ -77,6 +77,10 @@ pub fn unrouted_json(violations: &[Violation], items: &HashMap<String, BoardItem
         })
         .collect();
     json!({ "unit": "mm", "unrouted": total, "nets": nets })
+}
+
+fn is_area(item: &BoardItem) -> bool {
+    matches!(item.source, "zone" | "graphic")
 }
 
 fn end(item: &ViolationItem, known: Option<&BoardItem>) -> Value {

@@ -147,7 +147,7 @@ fn ring_coverage(model: &Model<'_>, ring_mm: f64) -> Option<f64> {
             }
         }
     }
-    (total > 0.0).then(|| covered / total)
+    (total > 0.0).then_some(covered / total)
 }
 
 /// Pieces of `a`–`b` of at most [`STEP_MM`]: the middle and the length of each. A

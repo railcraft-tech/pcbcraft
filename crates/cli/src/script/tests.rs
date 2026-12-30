@@ -999,7 +999,7 @@ fn the_schematic_examples_run() {
 #[test]
 #[ignore = "needs kicad-cli"]
 fn the_kicad_examples_in_the_guide_and_the_skill_run() {
-    run_examples(GUIDES.iter().copied(), &["kicad-cli"]);
+    run_examples(pages_with_programs(), &["kicad-cli"]);
 }
 
 #[test]
@@ -1038,8 +1038,8 @@ fn the_ngspice_examples_run() {
     run_examples(pages(), &["ngspice", "schematic"]);
 }
 
-/// The guides, and the page with the questions that take a field solver.
-fn pages_with_fields() -> impl Iterator<Item = &'static str> {
+/// The guides, and the page with the questions that take a program.
+fn pages_with_programs() -> impl Iterator<Item = &'static str> {
     let own = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../docs/user-guide/scripting-api/Board.md"
@@ -1056,15 +1056,15 @@ fn the_ghdl_examples_run() {
 #[test]
 #[ignore = "needs elmer"]
 fn the_elmer_examples_run() {
-    run_examples(pages_with_fields(), &["elmer"]);
+    run_examples(pages_with_programs(), &["elmer"]);
 }
 
 /// Some minutes.
 #[test]
 #[ignore = "needs openems and elmer"]
 fn the_openems_examples_run() {
-    run_examples(pages_with_fields(), &["openems"]);
-    run_some_examples(pages_with_fields(), &["elmer", "openems"]);
+    run_examples(pages_with_programs(), &["openems"]);
+    run_some_examples(pages_with_programs(), &["elmer", "openems"]);
 }
 
 #[test]
@@ -1567,7 +1567,7 @@ fn a_board_member_fails_like_a_tool() {
         ),
         (
             r#"b.nearest("SIG", [21, 24], #{ source: "edge" })"#,
-            "ask for pad, track, via, or zone",
+            "ask for pad, track, via, zone, or graphic",
         ),
         (r#"b.picture(#{ format: "json" })"#, "always a PNG"),
         (
@@ -1931,15 +1931,7 @@ fn a_draft_finds_the_way_for_a_net() {
 
 #[test]
 fn many_nets_take_the_sizes_of_their_class() {
-    let dir = board();
-    let file = dir.join("board.kicad_pro");
-    let mut project: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    project["net_settings"]["classes"] = json!([{
-        "name": "Default", "clearance": 0.2, "track_width": 0.3, "via_diameter": 0.6,
-        "via_drill": 0.3
-    }]);
-    std::fs::write(&file, project.to_string()).unwrap();
+    let dir = board_with_sizes();
     assert_pairs(
         &dir,
         r#"
@@ -2088,6 +2080,58 @@ fn a_draft_leads_ends_to_pads_and_cuts_corners_off() {
         emit([d.fix_corners(#{ angle: 120 }).fixed, []]);
         "#,
         3,
+    );
+}
+
+/// The board with widths and vias in its net class, for the router.
+fn board_with_sizes() -> ScratchDir {
+    let dir = board();
+    let file = dir.join("board.kicad_pro");
+    let mut project: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    project["net_settings"]["classes"] = json!([{
+        "name": "Default", "clearance": 0.2, "track_width": 0.3, "via_diameter": 0.6,
+        "via_drill": 0.3
+    }]);
+    std::fs::write(&file, project.to_string()).unwrap();
+    dir
+}
+
+#[test]
+fn a_draft_makes_room_for_what_is_open() {
+    let dir = board_with_sizes();
+    assert_pairs(
+        &dir,
+        r#"
+        let d = board().draft();
+        d.unroute("SIG");
+        let answer = d.improve(#{ nets: "SIG", within: 0.5, time: 20 });
+        emit([[answer.ok, answer.open], [true, []]]);
+        emit([[answer.before.missing - answer.after.missing, answer.steps[0].did], [2, "route"]]);
+        emit([d.improve(#{ nets: "SIG" }).steps, []]);
+        let told = "";
+        try { d.improve(#{ push: false }); } catch (err) { told = err.message; }
+        emit([told.contains("push"), true]);
+        "#,
+        4,
+    );
+}
+
+#[test]
+fn a_draft_widens_the_tracks_of_a_net() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let d = board().draft();
+        let answer = d.widen(#{ net: "SIG", to: 0.4, layers: "F.Cu" });
+        emit([[answer.added, answer.ids.len() > 0], [true, true]]);
+        emit([d.items().filter(|item| item.kind == "track").all(|item| item.width > 0.25), true]);
+        emit([d.summary().ok, true]);
+        d.undo();
+        emit([d.items(), []]);
+        "#,
+        4,
     );
 }
 

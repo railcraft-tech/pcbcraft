@@ -23,7 +23,7 @@ pub fn load_board_items(board: &Path) -> Result<Arc<HashMap<String, BoardItem>>>
     })
 }
 
-/// Pads, tracks, vias, and zones of a board, by uuid.
+/// Pads, tracks, vias, zones, and drawn copper of a board, by uuid.
 pub fn board_items(text: &str) -> Result<HashMap<String, BoardItem>> {
     let expr = board_sexp(text)?;
     let copper = copper_layers(&expr);
@@ -52,6 +52,9 @@ pub fn board_items(text: &str) -> Result<HashMap<String, BoardItem>> {
             Some("segment" | "arc") => add(item, "track", None),
             Some("via") => add(item, "via", None),
             Some("zone") => add(item, "zone", None),
+            Some(name) if name.starts_with("gr_") && net_of(item, &nets).is_some() => {
+                add(item, "graphic", None);
+            }
             Some("footprint") => {
                 let reference = property(item, "Reference");
                 for pad in children(item).iter().filter(|pad| head(pad) == Some("pad")) {
@@ -75,7 +78,9 @@ mod tests {
               (footprint "R" (layer "F.Cu") (at 1 1) (uuid "f")
                 (property "Reference" "R1" (at 0 0))
                 (pad "2" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (net 1 "GND") (uuid "p")))
-              (segment (start 0 0) (end 1 0) (width 0.2) (layer "B.Cu") (net 1) (uuid "s")))"#,
+              (segment (start 0 0) (end 1 0) (width 0.2) (layer "B.Cu") (net 1) (uuid "s"))
+              (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (layers "F.Cu" "F.Mask") (net 1) (uuid "g"))
+              (gr_line (start 0 0) (end 1 0) (layer "F.SilkS") (uuid "l")))"#,
         )
         .unwrap();
         let pad = &items["p"];
@@ -84,5 +89,13 @@ mod tests {
         assert_eq!(pad.pad.as_deref(), Some("2"));
         assert_eq!(pad.layers, ["F.Cu"]);
         assert_eq!(items["s"].layers, ["B.Cu"]);
+        // KiCad names one of these as the end of a missing connection too.
+        let drawn = &items["g"];
+        assert_eq!(
+            (drawn.source, drawn.net.as_deref()),
+            ("graphic", Some("GND"))
+        );
+        assert_eq!(drawn.layers, ["F.Cu"]);
+        assert!(!items.contains_key("l"));
     }
 }

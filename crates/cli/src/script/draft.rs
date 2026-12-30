@@ -6,8 +6,8 @@ use std::sync::Arc;
 use anyhow::Context;
 pub use pcbcraft_application::geometry::Draft as Model;
 use pcbcraft_application::geometry::{
-    point_from_json, AttemptOptions, BesideOptions, Candidate, DraftPicture, Face, Interrupted,
-    MoveTo, Selection, StitchOptions, StitchTo, Stop, OWN_RULES,
+    point_from_json, AttemptOptions, BesideOptions, Candidate, DraftPicture, Face, ImproveOptions,
+    Interrupted, MoveTo, Selection, StitchOptions, StitchTo, Stop, Widening, OWN_RULES,
 };
 use pcbcraft_application::live::draft_of;
 use pcbcraft_domain::geometry::{GeometryError, Locks, TrackAngle};
@@ -75,6 +75,32 @@ struct CornerArgs {
     nets: Vec<String>,
     /// The largest bend that stays, in degrees.
     angle: Option<f64>,
+}
+
+/// How far a part may go in `improve` when the script does not say.
+const IMPROVE_MM: f64 = 1.0;
+
+/// What `improve` takes besides the keys of `autoroute`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImproveArgs {
+    /// Names or patterns of the parts that may move, and of those that stay.
+    #[serde(default)]
+    parts: Vec<String>,
+    #[serde(default)]
+    stay: Vec<String>,
+    within: Option<f64>,
+}
+
+/// Tracks to make wider.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WidenArgs {
+    net: String,
+    /// The width that they should have.
+    to: f64,
+    #[serde(default)]
+    layers: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -315,11 +341,27 @@ pub fn register(registrar: &mut Registrar) {
     registrar.method("Draft", "autoroute", |draft: &mut Draft, args: Map| {
         draft.autoroute(args)
     });
+    registrar.method("Draft", "improve", |draft: &mut Draft| {
+        draft.improve(Map::new())
+    });
+    registrar.method("Draft", "improve", |draft: &mut Draft, args: Map| {
+        draft.improve(args)
+    });
     registrar.method("Draft", "fix_corners", |draft: &mut Draft, args: Map| {
         draft.change("fix_corners", |draft| {
             let args: CornerArgs = draft.board.args(args, &["nets"])?;
             let most = args.angle.unwrap_or(45.0);
             Ok(draft.model.fix_corners(&args.nets, most)?)
+        })
+    });
+    registrar.method("Draft", "widen", |draft: &mut Draft, args: Map| {
+        draft.change("widen", |draft| {
+            let args: WidenArgs = draft.board.args(args, &["layers"])?;
+            Ok(draft.model.widen(Widening {
+                net: &args.net,
+                to: args.to,
+                layers: &args.layers,
+            })?)
         })
     });
     registrar.method("Draft", "unroute", |draft: &mut Draft, net: &str| {
@@ -574,6 +616,31 @@ impl Draft {
             let order = args.for_many()?;
             let left = draft.board.time_for(order.time);
             Ok(draft.model.autoroute(&order.what, &order.options, &left)?)
+        })
+    }
+
+    fn improve(&mut self, mut args: Map) -> Fallible<Dynamic> {
+        self.change("improve", |draft| {
+            // The rest is what `autoroute` takes.
+            let own = ["parts", "stay", "within"].into_iter();
+            let own: Map = own.filter_map(|key| args.remove_entry(key)).collect();
+            let own: ImproveArgs = draft.board.args(own, &["parts", "stay"])?;
+            let args: RouteArgs = draft.board.args(args, &["nets", "layers", "keep"])?;
+            let order = args.for_many()?;
+            anyhow::ensure!(
+                order.options.push,
+                "improve moves the tracks of others, so push: false is not for it. \
+                 keep takes the nets that stay"
+            );
+            let left = draft.board.time_for(order.time);
+            let options = ImproveOptions {
+                route: order.options,
+                nets: order.what,
+                parts: own.parts,
+                stay: own.stay,
+                within: own.within.unwrap_or(IMPROVE_MM),
+            };
+            Ok(draft.model.improve(&options, &left)?)
         })
     }
 

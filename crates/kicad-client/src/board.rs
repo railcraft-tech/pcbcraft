@@ -2,12 +2,17 @@
 
 use std::path::PathBuf;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, ensure, Result};
 use pcbcraft_application::ports::{Copper, Edit, Form, OpenBoard, Original, Part};
+use pcbcraft_domain::geometry::{NewPrint, Point, Restyle};
+use pcbcraft_domain::schematic::Align;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::bridge::Bridge;
+
+/// The first version of the bridge that changes texts and lines.
+const PRINTS_SINCE: [u32; 2] = [0, 2];
 
 /// Holds one bridge, because a commit belongs to the client that began it.
 pub(crate) struct LiveBoard {
@@ -51,6 +56,21 @@ struct BridgeOriginal {
 }
 
 impl OpenBoard for LiveBoard {
+    fn can_print(&mut self) -> Result<()> {
+        let version = self.bridge.version()?;
+        let numbers: Vec<u32> = version
+            .split('.')
+            .map_while(|one| one.parse().ok())
+            .collect();
+        let [major, minor] = PRINTS_SINCE;
+        ensure!(
+            numbers[..] >= PRINTS_SINCE[..],
+            "pcbcraft-kicad-bridge {version} does not change texts and lines, only {major}.{minor} \
+             and later do. Close the board in KiCad and apply again, or do it there"
+        );
+        Ok(())
+    }
+
     fn cli(&mut self) -> Option<PathBuf> {
         self.bridge.ask(&json!({"do": "cli"})).ok()?
     }
@@ -140,11 +160,9 @@ fn edit_json(edit: &Edit) -> Result<Value> {
         Edit::Add { copper, free } => {
             json!({"add": {"copper": copper_json(copper), "free": free}})
         }
-        // What takes a zone back exactly was never tried with KiCad.
         Edit::AddZone { .. } => bail!("zones are only added to a board file"),
-        Edit::AddPrint { .. } | Edit::Restyle { .. } => {
-            bail!("texts and lines are only changed in a board file")
-        }
+        Edit::AddPrint { id, print } => json!({"print": print_json(id, print)}),
+        Edit::Restyle { id, look } => json!({"restyle": look_json(id, look)}),
         Edit::Delete(id) => json!({"delete": id}),
         Edit::Move(motion) => json!({"move": {
             "id": motion.id,
@@ -170,6 +188,52 @@ fn copper_json(copper: &Copper) -> Value {
     json!({"id": copper.id, "net": copper.net, "form": form})
 }
 
+/// A new line has one piece, see [`NewPrint::pieces`].
+fn print_json(id: &str, print: &NewPrint) -> Value {
+    let form = match print {
+        NewPrint::Text { text, .. } => json!({"text": {
+            "words": text.words,
+            "at": point(text.at),
+            "rotation": text.rotation,
+            "height": nm(text.height),
+            "width": nm(text.width),
+            "stroke": text.stroke.map(nm),
+            "align": match text.across {
+                Align::Start => "left",
+                Align::Centre => "center",
+                Align::End => "right",
+            },
+            "mirrored": text.is_mirrored,
+        }}),
+        NewPrint::Line { width, points, .. } => {
+            let ends = [points.first(), points.last()];
+            let ends = ends.map(|end| point(*end.expect("a line has ends")));
+            json!({"line": {"width": nm(*width), "ends": ends}})
+        }
+    };
+    json!({"id": id, "layer": print.layer(), "form": form})
+}
+
+fn look_json(id: &str, look: &Restyle) -> Value {
+    json!({
+        "id": id,
+        "at": look.at.map(point),
+        "rotation": look.rotation,
+        "height": look.height.map(nm),
+        "stroke": look.stroke.map(nm),
+        "hidden": look.is_hidden,
+    })
+}
+
+/// KiCad's nanometres.
+fn nm(mm: f64) -> i64 {
+    (mm * 1e6).round() as i64
+}
+
+fn point(at: Point) -> [i64; 2] {
+    [nm(at.x), nm(at.y)]
+}
+
 fn original_json(original: &Original) -> Value {
     json!({"id": original.id, "data": original.data})
 }
@@ -177,7 +241,7 @@ fn original_json(original: &Original) -> Value {
 #[cfg(all(test, unix))]
 mod tests {
     use pcbcraft_application::ports::Motion;
-    use pcbcraft_domain::geometry::{IslandRule, Outline, PadLink, Point, Pour};
+    use pcbcraft_domain::geometry::{IslandRule, Outline, PadLink, Pour, Text};
 
     use super::*;
     use crate::testing::{program, requests, Folder};
@@ -286,6 +350,95 @@ mod tests {
         let home = json!([{"id": "r", "data": "AAA="}]);
         let altered = asked.iter().find(|one| one["do"] == "altered").unwrap();
         assert_eq!(altered["originals"], home);
+    }
+
+    #[test]
+    fn texts_and_lines_go_out_in_the_format_of_the_bridge() {
+        let folder = Folder::new();
+        let path = folder.path().join("bridge");
+        let ok = |version: &str| {
+            let version = format!(r#"{{"ok":"{version}"}}"#);
+            program(
+                &path,
+                &[
+                    (r#""do":"version""#, &version),
+                    (r#""do":"change""#, r#"{"ok":null}"#),
+                ],
+            );
+            LiveBoard {
+                bridge: Bridge::start(&path).unwrap(),
+            }
+        };
+        let old = ok("0.1.9").can_print().unwrap_err().to_string();
+        assert!(old.contains("0.1.9") && old.contains("0.2"), "{old}");
+        assert!(ok("1.0.0").can_print().is_ok());
+        let mut board = ok("0.2.0");
+        board.can_print().unwrap();
+
+        let print = |id: &str, print: NewPrint| Edit::AddPrint {
+            id: id.into(),
+            print: Box::new(print),
+        };
+        let text = NewPrint::Text {
+            layer: "B.SilkS".into(),
+            text: Text {
+                words: "USB \"C\"".into(),
+                field: None,
+                at: Point::new(1.5, -2.0),
+                rotation: 90.0,
+                height: 1.0,
+                width: 0.8,
+                stroke: None,
+                across: Align::End,
+                down: Align::Centre,
+                is_mirrored: true,
+                stays_upright: false,
+                is_hidden: false,
+            },
+        };
+        let line = NewPrint::Line {
+            layer: "F.Fab".into(),
+            width: 0.12,
+            points: vec![Point::new(0.0, 0.0), Point::new(0.0, 3.0)],
+        };
+        let look = Restyle {
+            at: Some(Point::new(4.0, 5.0)),
+            is_hidden: Some(false),
+            ..Restyle::default()
+        };
+        let look = Edit::Restyle {
+            id: "v".into(),
+            look,
+        };
+        let edits = [print("t", text), print("l", line), look];
+        board.change("Print", &edits).unwrap();
+        assert_eq!(
+            requests(&path).last().unwrap()["edits"],
+            json!([
+                {"print": {"id": "t", "layer": "B.SilkS", "form": {"text": {
+                    "words": "USB \"C\"",
+                    "at": [1_500_000, -2_000_000],
+                    "rotation": 90.0,
+                    "height": 1_000_000,
+                    "width": 800_000,
+                    "stroke": null,
+                    "align": "right",
+                    "mirrored": true,
+                }}}},
+                {"print": {"id": "l", "layer": "F.Fab", "form": {"line": {
+                    "width": 120_000,
+                    "ends": [[0, 0], [0, 3_000_000]],
+                }}}},
+                {"restyle": {
+                    "id": "v",
+                    "at": [4_000_000, 5_000_000],
+                    "rotation": null,
+                    "height": null,
+                    "stroke": null,
+                    "hidden": false,
+                }},
+            ])
+        );
     }
 
     #[test]

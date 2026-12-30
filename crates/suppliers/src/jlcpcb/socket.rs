@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn a_slow_try_gets_company_and_a_failed_one_a_successor() {
         let run = |all: &[(u64, Option<u32>)], limit| {
-            let all = all.to_vec().into_iter().map(|(wait, own)| {
+            let all = all.iter().copied().map(|(wait, own)| {
                 move || {
                     std::thread::sleep(Duration::from_millis(wait));
                     own.context("refused")

@@ -169,7 +169,7 @@ fn way_to_ground(model: &Model<'_>, device: &Part, pad: &Pad, radius: f64) -> Op
         .filter(|(_, at)| model.barrels().any(|own| distance(own.at, *at) < 1e-6))
         .collect();
     let mut through_pours = Vec::new();
-    for pour in shapes().filter(|shape| shape.source == Source::Zone && shape.layer == own.layer) {
+    for pour in shapes().filter(|shape| shape.is_area_of_net() && shape.layer == own.layer) {
         if !is_joined(&own.occupied, &pour.occupied) {
             continue;
         }
@@ -278,7 +278,6 @@ fn terminal(model: &Model<'_>, part: &Part, net: &str) -> Terminal {
 
 #[cfg(test)]
 mod tests {
-    use super::super::evaluate;
     use super::super::model::Design;
     use super::super::test_support::*;
     use crate::ports::TestStatus;
@@ -420,7 +419,7 @@ mod tests {
                 ..Design::default()
             };
             let facts = stackup(&[0.2, 1.2, 0.2]);
-            let lines = evaluate(&board, &facts, &design, &spec_only()).unwrap();
+            let lines = run_with(&board, &facts, &design, &spec_only(), NO_SOLVER);
             line(&lines, "esd-path").status
         };
         assert_eq!(lines("DATA", "10nF 50V"), TestStatus::Warning);

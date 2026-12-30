@@ -578,7 +578,7 @@ impl Draft {
     }
 
     /// Tracks and vias that touch a pad of the part, with the pad and where.
-    fn attached(&self, reference: &str) -> Vec<(usize, String, Point)> {
+    pub(super) fn attached(&self, reference: &str) -> Vec<(usize, String, Point)> {
         let mut found = Vec::new();
         for pad in self.part_shapes(reference) {
             if pad.source != Source::Pad || pad.net.is_none() {
@@ -1083,7 +1083,7 @@ impl Draft {
     fn via_json(&self, id: u32, net: &str, at: Point) -> Value {
         let on_pour = |layer: &&String| {
             self.copper_at(at, layer, net)
-                .any(|index| self.board.shapes[index].source == Source::Zone)
+                .any(|index| self.board.shapes[index].is_area_of_net())
         };
         let layers = self.base.copper_layers.iter().filter(on_pour);
         json!({

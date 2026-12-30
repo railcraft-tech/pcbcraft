@@ -8,6 +8,7 @@ mod contact;
 mod corners;
 mod custom;
 mod draft;
+mod edge_grid;
 mod facts;
 mod frame;
 mod islands;
@@ -16,13 +17,14 @@ mod necks;
 mod offset;
 mod own_rules;
 mod patches;
+mod plate;
 mod pour;
 mod print;
 mod raster;
 mod rim;
 pub use area::NamedArea;
 pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
-pub use contact::{contact, crossings, is_joined, Contact};
+pub use contact::{contact, crossings, is_joined, thickness, Contact};
 pub use corners::{bend_degrees, cut_ways, track_paths, TrackAngle};
 pub use custom::{
     is_drilled, millimetres, parse_condition, AreaAsk, Asked, AskedLengths, Bans, CustomRule,
@@ -30,12 +32,14 @@ pub use custom::{
     Quantity, Side, Unread, Yard, FILLED_LENGTHS,
 };
 pub use draft::{footprint_motion, joined_copper, map_outline, opposite_layer, Change, Placement};
-pub use facts::{BoardFacts, Dielectric, EmptyZone};
+pub use edge_grid::EdgeGrid;
+pub use facts::{BoardFacts, Dielectric, EmptyZone, USUAL_THICKNESS_MM};
 pub use islands::{Cells, Each, Islands};
 pub use necks::{distances, necks, Neck};
 use offset::offset_path;
 pub use offset::outline_area;
 pub use own_rules::{Minimum, OwnRule, OwnRules};
+pub use plate::{BarePlate, Edges};
 pub use pour::{Forbids, IslandRule, PadLink, Pour, Relief};
 pub use print::{is_print_layer, NewPrint, Print, PrintChange, Restyle, Text};
 pub use raster::Grid;
@@ -231,6 +235,14 @@ pub struct Shape {
 }
 
 impl Shape {
+    /// Whether it is an area of copper that belongs to a net: a pour, or a shape
+    /// that somebody drew on a copper layer and gave a net. KiCad counts both as
+    /// connected. A pour is filled anew around other copper, a drawn shape stays.
+    pub fn is_area_of_net(&self) -> bool {
+        let is_copper = matches!(self.clearance_class, ClearanceClass::Copper { .. });
+        is_copper && self.net.is_some() && matches!(self.source, Source::Zone | Source::Graphic)
+    }
+
     /// How far copper of another net keeps away that asks for `clearance`.
     pub fn gap_to(&self, clearance: f64) -> f64 {
         if self.own_clearance_mm.is_some() {

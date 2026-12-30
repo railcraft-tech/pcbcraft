@@ -8,6 +8,7 @@ description = "What is open in a running KiCad, through the program pcbcraft-kic
 
 [dependencies]
 pcbcraft-application = { path = "../application" }
+pcbcraft-domain = { path = "../domain" }
 anyhow = "1"
 flate2 = "1"
 serde = { version = "1", features = ["derive"] }
@@ -15,6 +16,3 @@ serde_json = "1"
 sha2 = "0.10"
 tar = { version = "0.4", default-features = false }
 ureq = { version = "2", default-features = false, features = ["tls"] }
-
-[dev-dependencies]
-pcbcraft-domain = { path = "../domain" }

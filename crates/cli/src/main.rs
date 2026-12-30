@@ -472,7 +472,7 @@ fn run() -> Result<()> {
             ScriptKind::Api(args) => emit(commands::script::api(&cwd, &args)),
         },
         Command::Panel { kind } => match kind {
-            PanelKind::Make(args) => emit(commands::panel::make(&cwd, &args)),
+            PanelKind::Make(args) => emit(commands::panel::make(&cwd, args)),
         },
         Command::Stackup { kind } => match kind {
             StackupKind::List(args) => emit(commands::stackup::list(&cwd, &args)),

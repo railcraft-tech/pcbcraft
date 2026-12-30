@@ -149,6 +149,7 @@ On two layers the line works mainly against the ground beside it. That ground mu
 ## Check it with pcbcraft
 
 - Set the physical stackup, with `stackup_apply` or in KiCad's board setup. Without it `EMCValidator` assumes 0.2 mm on four layers and 1.6 mm on two, and `board-edge`, `crosstalk`, and `return-path` are judged with that.
+- `pair-impedance` calculates USB, HDMI, and Ethernet pairs as they are routed, and each pair that its settings name, on every run of `EMCValidator`. It warns when a board with such a pair has no stackup.
 - `stackup` finds two neighbouring layers without a plane. It does not see which plane a fast net refers to.
 - `board_net_classes_add` stores width, pair width, and pair gap for each impedance. `board_rules` shows what holds for a net.
 - `clock-routing` uses the rise time only when `riseTimeNs` is set. Set it to the fastest edge.

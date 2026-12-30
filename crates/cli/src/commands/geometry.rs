@@ -313,6 +313,11 @@ pub struct FindFreeArgs {
     #[arg(long, default_value_t = 5)]
     #[serde(default = "default_count")]
     count: usize,
+    /// Also name so many places at which a via nearly fits, with what is in the
+    /// way. Without it there are three when nothing is free.
+    #[arg(long)]
+    #[serde(default)]
+    almost: Option<usize>,
     #[arg(long)]
     #[serde(default)]
     board: Option<PathBuf>,
@@ -360,6 +365,9 @@ fn fit(args: &FindFreeArgs) -> Result<Fit> {
             drill: args.drill,
         }),
         (None, Some(size)) => {
+            if args.almost.is_some() {
+                bail!("almost is for a via: give net instead of size");
+            }
             let sides = size
                 .split_once(['x', 'X'])
                 .and_then(|(width, height)| {
@@ -500,6 +508,7 @@ pub(crate) fn find_free(loaded: &Loaded, args: &FindFreeArgs) -> Result<Value> {
         radius: args.radius,
         step: args.step,
         count: args.count,
+        almost: args.almost,
     };
     let mut value = free_json(&loaded.board, &loaded.rules, near, &fit, &options)?;
     value["customRules"] = loaded.custom_rules().into();

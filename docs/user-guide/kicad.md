@@ -83,7 +83,7 @@ What it does, in this order:
 
 A new via that no track and no pad of its net touches, such as one between two ground planes, becomes a *free* via, as when you place it by hand. KiCad 10.0.7 and later then leave its net alone. An older one can give it the net of a pour around it, and then `apply` takes the change back and says so.
 
-A draft can hold new tracks, vias, moved parts, and removed tracks together. New copper zones and changes of texts and lines go only to [a board that is not open](#a-board-that-is-not-open): with one of them in the draft, `apply` refuses a board that is open in KiCad before anything changes. Close the board there and apply again, or do it by hand. Keepouts of a draft are never written, they are only for planning. The answer:
+A draft can hold new tracks, vias, moved parts, and removed tracks together. So it can new and changed texts and lines, when the [bridge](#the-kicad-bridge) has version 0.2 or later. New copper zones go only to [a board that is not open](#a-board-that-is-not-open). With something in the draft that an open board cannot get, `apply` refuses it before anything changes. Close the board there and apply again, or do it by hand. Keepouts of a draft are never written, they are only for planning. The answer:
 
 | Key | Meaning |
 |---|---|
@@ -117,7 +117,7 @@ A lock file `~radio.kicad_pcb.lck` beside the board means that KiCad has it open
 - The file needs the format of the installed `kicad-cli`. An older one is refused. Save the board once in KiCad, or run `kicad-cli pcb upgrade radio.kicad_pcb`.
 - Teardrops come from the filled copy too, because KiCad makes them anew when it fills the zones. When the board has them turned on, new tracks and vias get theirs.
 - New copper zones of a draft ([`d.zone`](scripting-api/Draft.md#zoneargs)) are added here, and filled with the others.
-- Texts and lines of a draft ([`d.text`](scripting-api/Draft.md#textwords-args), `d.line`, `d.set_text`, `d.erase`) are changed here too.
+- Texts and lines of a draft ([`d.text`](scripting-api/Draft.md#textwords-args), `d.line`, `d.set_text`, `d.erase`) are changed here whatever version the bridge has.
 - What [KiCad's API cannot move](#moving-parts) can be moved here, except for a part with a dimension or a table, and a turn of a part with a text box, a picture, or a barcode.
 
 ### Moving parts
@@ -129,13 +129,15 @@ A locked part stays, unless the change says `locked: true`. The lock stays on.
 Some parts cannot be moved this way, because KiCad's API loses something in their footprint, or because pcbcraft cannot turn it:
 
 - Parts with a group, a dimension, a table, component classes, or a stackup of their own.
-- Parts with a keepout whose fill settings are not KiCad's defaults, or with a locked zone. A keepout is never filled, but its settings are in the file, and KiCad's DRC warns when they differ from those in the library. Many radio modules and switches of KiCad's own library have such a keepout.
+- Parts with a keepout whose fill settings are not KiCad's defaults, or with a locked zone. A keepout is never filled, but its settings are in the file, and KiCad's DRC warns when they differ from those in the library. When the project has other defaults for new zones, KiCad puts those into every keepout. pcbcraft does not say that before, but `apply` undoes it. Many radio modules and switches of KiCad's own library have such a keepout.
 - In KiCad 10, parts with a text box whose border is not the plain one of 0.1 mm, and parts with a hatched drawing.
 - Parts with a text box or a rectangle with round corners, by other angles than 90, 180, and 270 degrees, and parts with a picture by any angle or to the other side.
 
 `move` and `summary` say so under `stuck`, `verify` is not `ok` with such a part, and `apply` ends with an error before it changes anything. Move the part by hand in KiCad, save, and make the draft on the new board. Or close the board in KiCad: then the change goes into [the file](#a-board-that-is-not-open), which loses nothing. Net ties, and parts with a copper zone in the footprint, can be moved.
 
-KiCad takes a moved part as a new version of the whole footprint. pcbcraft therefore compares the board before and after as well. When something got lost or something else changed, it presses undo in KiCad, and the error says what it was. A common case is a forced draft that puts a pad on a track of another net: KiCad changes the net of the track without a word. KiCad 11.0.0-rc1 has two of its own: it forgets the angle of a text that is turned against its part, which is repaired in later versions, and it puts zones and text boxes in a footprint in the wrong place.
+The same is true for a text of such a part: `d.set_text` works in a draft, and `apply` refuses it while KiCad has the board open. KiCad hides only the fields of a part, such as its reference and its value, not its other texts.
+
+KiCad takes a moved part, and one with another text, as a new version of the whole footprint. pcbcraft therefore compares the board before and after as well. When something got lost or something else changed, it presses undo in KiCad, and the error says what it was. A common case is a forced draft that puts a pad on a track of another net: KiCad changes the net of the track without a word. KiCad 11.0.0-rc1 has two of its own: it forgets the angle of a text that is turned against its part, which is repaired in later versions, and it puts zones and text boxes in a footprint in the wrong place.
 
 ### Removing old tracks
 
@@ -254,6 +256,8 @@ In a script and over MCP it is `kicad_update_pcb`, with the same options: `kicad
 
 A part of the board belongs to the symbol that KiCad noted in it, so a new reference is a change and not a new part. What follows the schematic: reference, value, fields, footprint, the sheet, the marks *do not populate*, *exclude from BOM* and *exclude from position files*, and the net of every pad. A sheet that was last saved before KiCad 10 cannot say *exclude from position files*, so that mark stays as the board has it.
 
+The variants of KiCad 10 come along too: their list, and what each changes about a part. A variant that only the board has stays as it is, and `notes` names it. When a variant only got another name in the schematic, delete the old one in KiCad. A variant that names another footprint for a part is in `notes` too: the board has [one footprint for all variants](exporting.md#variants).
+
 The fields of the symbol win over those of the footprint, also when they are empty: that is how KiCad's parity check compares them. A field that only the footprint has stays.
 
 - New parts stand in rows below the board, sheet by sheet. Place them with a [draft](scripting-api/Draft.md) afterwards.
@@ -273,10 +277,11 @@ The answer:
 |---|---|
 | `ok` | Nothing is in the way, and an update with `--apply` was saved |
 | `upToDate` | The board follows the schematic already |
-| `summary` | How many changes there are of each kind: parts `added`, `deleted`, and `extra` (not in the schematic, and they stay), parts with another or a new footprint (`footprints`), `values`, `pads` that go to another net, `nets` whose copper goes along, and `fields` |
+| `summary` | How many changes there are of each kind: parts `added`, `deleted`, and `extra` (not in the schematic, and they stay), parts with another or a new footprint (`footprints`), `values`, `pads` that go to another net, `nets` whose copper goes along, `fields`, and `variants`, parts for which a variant changes something else |
 | `add` | New parts: `ref`, `value`, `footprint`, `sheet`, `from` (`library` or `board`), and `at` |
 | `change` | Parts whose value, footprint, reference, marks, or nets change: `ref`, `newFootprint`, and `changes`, each with `what`, `from`, and `to` |
 | `fields` | Changes of the other fields, such as `Description` and `LCSC`, which the copper does not depend on: `field`, `from` (`null` when the part does not have it), `to`, and `refs`, all parts that get this change |
+| `variants` | Variants that the list of the board gets |
 | `extra` | Parts that the schematic does not have: `ref`, `value`, `footprint`, `locked`, and `deleted` |
 | `nets` | Nets whose copper gets a new name: `from`, `to`, and `copper`, the number of tracks, vias, and zones |
 | `oldNets` | Nets with copper that no pad has any more: `net`, `copper`, and `deleted` |

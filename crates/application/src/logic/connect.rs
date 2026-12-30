@@ -9,7 +9,7 @@ use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net::roles::{is_ground, is_power};
 use serde::Deserialize;
 
-use crate::schematic::Basis;
+use crate::schematic::Sheets;
 
 /// Longer than a bus needs to turn around.
 const SETTLE: &str = "50ns";
@@ -33,9 +33,12 @@ pub struct Connections {
     pub joined: Vec<(String, String)>,
     /// What is on these nets and has no model.
     pub left_out: Vec<String>,
+    /// Parts that have a model or are a wire, and that nobody puts on the board.
+    /// They are not connected to anything here either.
+    pub not_fitted: Vec<String>,
 }
 
-/// A pin as [`Basis::pins`] gives it.
+/// A pin as [`Sheets::pins`] gives it.
 #[derive(Deserialize)]
 struct Pin {
     pin: String,
@@ -48,6 +51,10 @@ struct Pin {
 impl Pin {
     fn is_input(&self) -> bool {
         matches!(self.kind.as_str(), "input" | "power_in")
+    }
+
+    fn is_supply(&self) -> bool {
+        self.kind == "power_in"
     }
 }
 
@@ -112,15 +119,15 @@ impl Nets {
             self.known.push(Net {
                 level: is_ground(&name).then_some(Level::Low),
                 name,
-                pulls: Vec::new(),
+                ..Net::default()
             });
             self.known.len() - 1
         })
     }
 }
 
-fn pins(basis: &Basis, reference: &str) -> Result<Vec<Pin>> {
-    let rows: Vec<Pin> = serde_json::from_value(basis.pins(reference)?)?;
+fn pins(sheets: &Sheets, reference: &str) -> Result<Vec<Pin>> {
+    let rows: Vec<Pin> = serde_json::from_value(sheets.pins(reference)?)?;
     // A symbol can have the same pin in several of its units.
     let mut own: Vec<Pin> = Vec::new();
     for row in rows {
@@ -131,10 +138,15 @@ fn pins(basis: &Basis, reference: &str) -> Result<Vec<Pin>> {
     Ok(own)
 }
 
-pub fn connect(basis: &Basis, args: &WiringArgs) -> Result<Connections> {
+pub fn connect(sheets: &Sheets, args: &WiringArgs) -> Result<Connections> {
     let mut nets = Nets::default();
+    let mut not_fitted = Vec::new();
     for reference in &args.wire {
-        let ends = pins(basis, reference)?;
+        let ends = pins(sheets, reference)?;
+        if !sheets.is_fitted(reference)? {
+            not_fitted.push(reference.clone());
+            continue;
+        }
         let ends: Vec<String> = ends.into_iter().filter_map(|pin| pin.net).collect();
         let [one, other] = &ends[..] else {
             bail!(
@@ -154,17 +166,23 @@ pub fn connect(basis: &Basis, args: &WiringArgs) -> Result<Connections> {
                 .any(|part: &Placed| part.reference == reference),
             "{reference} is there twice"
         );
-        let pins = pins(basis, reference)?;
+        let pins = pins(sheets, reference)?;
         ensure!(!pins.is_empty(), "{reference} has no pins");
         let model = model_of(&mut models, reference, name, &pins)?;
         let on = models[model].pins.iter().map(|wanted| {
             let pin = pins.iter().find(|pin| pin.pin == wanted.number);
             pin.and_then(|pin| Some(nets.add(pin.net.as_deref()?)))
         });
+        // The nets are there for the test, whether the part is or not.
+        let mut on: Vec<Option<usize>> = on.collect();
+        if !sheets.is_fitted(reference)? {
+            on.fill(None);
+            not_fitted.push(reference.to_string());
+        }
         parts.push(Placed {
             reference: reference.to_string(),
             model,
-            nets: on.collect(),
+            nets: on,
         });
     }
     for name in &args.high {
@@ -174,12 +192,13 @@ pub fn connect(basis: &Basis, args: &WiringArgs) -> Result<Connections> {
         })?;
         nets.known[net].level = Some(Level::High);
     }
-    let left_out = pull(basis, args, &parts, &mut nets)?;
+    let left_out = pull(sheets, args, &parts, &mut nets)?;
     let joined = nets.joined.keys();
     let joined = joined.map(|gone| (gone.clone(), nets.own_name(gone).to_string()));
     Ok(Connections {
         joined: joined.collect(),
         left_out,
+        not_fitted,
         wiring: Wiring {
             models,
             parts,
@@ -201,7 +220,7 @@ fn split(own: &str) -> Result<(&str, &str)> {
         "'{name}' cannot be an entity: take letters, digits, and single underscores"
     );
     ensure!(
-        !name.eq_ignore_ascii_case(BOARD) && !name.eq_ignore_ascii_case("pcbcraft_watch"),
+        !name.eq_ignore_ascii_case(BOARD) && !name.to_ascii_lowercase().starts_with("pcbcraft_"),
         "the entity '{name}' is made by pcbcraft; name the model something else"
     );
     Ok((reference, name))
@@ -217,6 +236,7 @@ fn model_of(models: &mut Vec<Model>, reference: &str, name: &str, pins: &[Pin]) 
             number: pin.pin.clone(),
             name: pin.name.clone(),
             is_input: pin.is_input(),
+            is_supply: pin.is_supply(),
         });
         models.push(Model {
             name: name.to_string(),
@@ -232,6 +252,7 @@ fn model_of(models: &mut Vec<Model>, reference: &str, name: &str, pins: &[Pin]) 
             );
         };
         own.is_input &= pin.is_input();
+        own.is_supply &= pin.is_supply();
     }
     let count = models[index].pins.len();
     ensure!(
@@ -244,19 +265,20 @@ fn model_of(models: &mut Vec<Model>, reference: &str, name: &str, pins: &[Pin]) 
 
 /// Finds the resistors that pull a net, and says what else is on the nets.
 fn pull(
-    basis: &Basis,
+    sheets: &Sheets,
     args: &WiringArgs,
     parts: &[Placed],
     nets: &mut Nets,
 ) -> Result<Vec<String>> {
     let mut others: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (net, on) in basis.parts_on_nets() {
-        if nets.get(&net).is_none() {
+    for (net, on) in sheets.parts_on_nets() {
+        let Some(index) = nets.get(&net) else {
             continue;
-        }
+        };
         for reference in on {
             let has_model = parts.iter().any(|part| part.reference == reference);
             if !has_model && !args.wire.contains(&reference) {
+                nets.known[index].goes_on = true;
                 let own = nets.own_name(&net).to_string();
                 others.entry(reference).or_default().push(own);
             }
@@ -274,11 +296,11 @@ fn pull(
         }
         let pins = match passive_kind(&reference) {
             Some(Kind::Resistor)
-                if basis
+                if sheets
                     .part_on_nets(&reference)
                     .is_ok_and(|own| own.is_fitted) =>
             {
-                pins(basis, &reference)?
+                pins(sheets, &reference)?
             }
             _ => Vec::new(),
         };
@@ -320,6 +342,7 @@ fn pull(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schematic::tests::supply_sheet;
 
     #[test]
     fn times_are_written_as_vhdl_has_them() {
@@ -348,5 +371,46 @@ mod tests {
         assert_eq!(nets.add("A"), nets.add("+3V3"));
         assert_eq!(nets.own_name("C"), "+3V3");
         assert_eq!(nets.known.len(), 1);
+    }
+
+    #[test]
+    fn a_part_that_nobody_fits_is_on_no_net() {
+        let mut schematic = (*supply_sheet().as_basis().schematic).clone();
+        let args = WiringArgs {
+            part: vec!["U1=ldo".into()],
+            wire: vec!["R1".into()],
+            ..WiringArgs::default()
+        };
+        let own = connect(&Sheets::new(schematic.clone()), &args).unwrap();
+        assert!(own.not_fitted.is_empty() && own.joined.len() == 1);
+        // The sheet with both of them is left out.
+        schematic.sheets[0].boxes[0].fitting.dnp = true;
+        let own = connect(&Sheets::new(schematic), &args).unwrap();
+        assert_eq!(own.not_fitted, ["R1", "U1"]);
+        assert!(own.joined.is_empty() && own.left_out.is_empty());
+        assert!(own.wiring.parts[0].nets.iter().all(Option::is_none));
+        // The test can still drive its nets.
+        let mut nets = own.wiring.nets.iter();
+        assert!(nets.any(|net| net.name == "VDD_3V3"));
+    }
+
+    #[test]
+    fn a_net_goes_on_when_something_without_a_model_is_on_it() {
+        let schematic = supply_sheet().as_basis().schematic.clone();
+        let sheets = Sheets::new((*schematic).clone());
+        let args = WiringArgs {
+            part: vec!["U1=ldo".into()],
+            ..WiringArgs::default()
+        };
+        let own = connect(&sheets, &args).unwrap().wiring;
+        let goes_on = |name: &str| {
+            own.nets
+                .iter()
+                .find(|net| net.name == name)
+                .unwrap()
+                .goes_on
+        };
+        // R1 is on the first, and only the regulator on the second.
+        assert!(goes_on("+5V") && !goes_on("VDD_3V3"));
     }
 }

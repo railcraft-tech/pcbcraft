@@ -500,6 +500,42 @@ fn a_via_hole_near_another_net_fails_in_one_pass() {
 }
 
 #[test]
+fn drawn_copper_with_a_net_is_copper_of_that_net() {
+    let hole = Shape {
+        width: Some(0.3),
+        clearance_class: ClearanceClass::Hole,
+        ..shape(
+            Source::Hole,
+            "drill",
+            Some("GND"),
+            Outline::Circle {
+                center: Point::new(0.0, 0.0),
+                radius: 0.15,
+            },
+        )
+    };
+    let of = |net: Option<&str>| {
+        let area = rectangle(Point::new(0.0, 0.0), 20.0, 20.0);
+        let area = shape(Source::Graphic, "F.Cu", net, area);
+        // 0.05 mm beside it.
+        let beside = track(
+            "F.Cu",
+            "SIG",
+            Point::new(-5.0, 10.15),
+            Point::new(5.0, 10.15),
+        );
+        let board = two_layer(vec![hole.clone(), area, beside]);
+        ["via-hole-to-copper", "different-net-spacing"]
+            .map(|name| line(&board, &spec(), name).status)
+    };
+    let (passed, failed) = (TestStatus::Passed, TestStatus::Failed);
+    assert_eq!(of(Some("GND")), [passed, failed]);
+    assert_eq!(of(Some("VCC")), [failed, failed]);
+    // A logo has none, and nothing is said about the gap beside it.
+    assert_eq!(of(None), [failed, passed]);
+}
+
+#[test]
 fn a_v_cut_edge_needs_0_4_mm_of_copper_clearance() {
     let board = two_layer(vec![
         edge(Point::new(10.0, 10.0), 20.0, 20.0),

@@ -16,6 +16,10 @@ impl ValidatorInterface for Divider {
         serde_json::json!({ "project": project, "rails": {} })
     }
 
+    fn knows_variants(&self) -> bool {
+        true
+    }
+
     fn schema(&self) -> Value {
         spec_schema(with_rails(expect_schema()), &["project", "rails"])
     }

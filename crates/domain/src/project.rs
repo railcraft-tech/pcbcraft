@@ -16,7 +16,7 @@ impl Project {
     }
 
     pub fn net_cache(&self) -> PathBuf {
-        self.cache_dir().join("net.sqlite")
+        self.cache_dir().join("net.json")
     }
 
     pub fn component_db(&self) -> PathBuf {
@@ -51,7 +51,7 @@ mod tests {
         assert_eq!(project.stem(), "radio");
         assert_eq!(
             project.net_cache(),
-            PathBuf::from("/boards/radio/.pcbcraft/net.sqlite")
+            PathBuf::from("/boards/radio/.pcbcraft/net.json")
         );
         assert_eq!(
             project.component_db(),

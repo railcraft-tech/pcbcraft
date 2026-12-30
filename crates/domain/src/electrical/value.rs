@@ -42,6 +42,18 @@ pub fn passive_kind(reference: &str) -> Option<Kind> {
     }
 }
 
+/// A capacitor of another kind says so in its footprint: `CP_` in the libraries
+/// of KiCad, `CAP-SMD_BD` and `CASE-` in those of EasyEDA.
+pub fn is_ceramic_capacitor(reference: &str, footprint: &str) -> bool {
+    const STARTS: &[&str] = &["CP_", "CAP-SMD_BD", "CASE-"];
+    const WORDS: &[&str] = &["ELEC", "TANTAL", "POLAR"];
+    let name = footprint.rsplit(':').next().unwrap_or_default();
+    let name = name.to_ascii_uppercase();
+    passive_kind(reference) == Some(Kind::Capacitor)
+        && !STARTS.iter().any(|start| name.starts_with(start))
+        && !WORDS.iter().any(|word| name.contains(word))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Tolerance {
     /// Fraction of the nominal, so `0.01` is ±1%.
@@ -106,6 +118,22 @@ mod tests {
         assert_eq!(passive_kind("L1"), Some(Kind::Inductor));
         assert_eq!(passive_kind("RN2"), None);
         assert_eq!(passive_kind("R12A"), None);
+    }
+
+    #[test]
+    fn a_capacitor_with_a_plus_and_a_minus_is_not_ceramic() {
+        assert!(is_ceramic_capacitor(
+            "C12",
+            "Capacitor_SMD:C_1206_3216Metric"
+        ));
+        assert!(is_ceramic_capacitor("C12", "my-parts:0402"));
+        assert!(!is_ceramic_capacitor("C12", "Capacitor_SMD:CP_Elec_4x5.3"));
+        assert!(!is_ceramic_capacitor("C12", "easyeda:CASE-B_3528"));
+        assert!(!is_ceramic_capacitor("CN1", "Connector_USB:USB_C"));
+        assert!(!is_ceramic_capacitor(
+            "R1",
+            "Resistor_SMD:R_0402_1005Metric"
+        ));
     }
 
     #[test]

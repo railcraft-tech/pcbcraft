@@ -19,6 +19,7 @@ pub trait PlacementSource {
     fn placement_files(
         &self,
         project: &Path,
+        variant: Option<&str>,
         own_corrections: Option<&Path>,
     ) -> anyhow::Result<PlacementFiles>;
 }

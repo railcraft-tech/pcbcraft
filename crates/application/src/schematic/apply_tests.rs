@@ -246,6 +246,19 @@ fn a_confirmed_draft_is_saved_and_can_be_taken_back() {
 }
 
 #[test]
+fn a_variant_without_a_part_is_not_saved_in_silence() {
+    let mut draft = supply_sheet();
+    super::tests::step(&mut draft, json!({"kind": "variant", "name": "Lite"}));
+    let (kicad, folder) = (kicad(0), Folder::of(&draft));
+    let desk = desk(&kicad, &folder);
+    let answer = apply(&desk, &mut draft, &Proposal::default()).unwrap();
+    assert_eq!(answer["ok"], false);
+    let problem = answer["problem"].as_str().unwrap();
+    assert!(problem.contains("the variant Lite"), "{problem}");
+    assert_eq!(folder.state(), None);
+}
+
+#[test]
 fn a_draft_with_new_errors_is_dropped_or_waits() {
     let mut draft = supply_sheet();
     let (kicad, folder) = (kicad(1), Folder::of(&draft));

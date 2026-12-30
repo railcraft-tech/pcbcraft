@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
     apply_clearance, distance, filled_separation, rectangle, stadium, BoardGeometry, Change,
-    ClearanceClass, ClearanceRules, CopperItem, Curve, Hold, IslandRule, NamedArea, NetClass,
-    Outline, PadLink, PathOutline, Point, Pour, Relief, Shape, Source,
+    ClearanceClass, ClearanceRules, CopperItem, Curve, FootprintName, Hold, IslandRule, NamedArea,
+    NetClass, Outline, PadLink, PathOutline, Point, Pour, Relief, Shape, Source,
 };
 use serde_json::{json, Value};
 
@@ -12,8 +12,9 @@ use super::super::check::Candidate;
 use super::super::draft::tests::at;
 use super::super::draft::Draft;
 use super::super::pours::tests::pour;
-use super::copper::{Copper, Piece, Use};
+use super::copper::{Copper, Use};
 use super::field::grids;
+use super::pieces::Piece;
 use super::router::Router;
 use super::site::Site;
 use super::{Cuts, RouteEnd, RouteOptions, Wanted};
@@ -104,7 +105,7 @@ impl Table {
         self.copper(copper, [on(radius, from), on(radius, to)]);
     }
 
-    pub(super) fn locked(mut self) -> Self {
+    pub(in super::super) fn locked(mut self) -> Self {
         self.0.copper.last_mut().unwrap().hold = Some(Hold::Locked);
         self
     }
@@ -132,6 +133,19 @@ impl Table {
             islands: IslandRule::Remove,
             ..pour(net, rectangle(at(0.0, 0.0), 19.0, 9.0))
         });
+        self
+    }
+
+    /// A part of its own with two pads at x, 1 mm from each other.
+    pub(super) fn two_pads(mut self, part: &str, nets: [&str; 2], x: f64) -> Self {
+        for (number, (net, y)) in nets.into_iter().zip([0.5, -0.5]).enumerate() {
+            self = self.pad(part, net, x, y);
+            let pad = self.0.shapes.last_mut().expect("it was added");
+            pad.pad = Some((number + 1).to_string());
+        }
+        let mut own = FootprintName::named(part, "Two");
+        own.at = at(x, 0.0);
+        self.0.footprints.push(own);
         self
     }
 
@@ -1035,6 +1049,36 @@ fn a_piece_from_a_thing_back_to_the_same_thing_leads_nowhere() {
     // Not when something else is there too.
     let more = line(table()).track("SDA", "F.Cu", (1.05, 0.05), (1.05, 3.0));
     assert_eq!(use_of_last(rest(more)), Use::Full);
+}
+
+#[test]
+fn copper_that_was_drawn_with_a_net_connects_like_a_track() {
+    // From 0 to 4, and R1 is on the left of it.
+    let table = |net: Option<&str>| {
+        let area = shape(
+            Source::Graphic,
+            "F.Cu",
+            net,
+            rectangle(at(2.0, 0.0), 4.0, 4.0),
+        );
+        let table = Table::new(&["F.Cu"]).pad("R1", "SDA", -5.0, 0.0);
+        let table = table.with_shapes([area]);
+        table.track("SDA", "F.Cu", (-5.0, 0.0), (1.0, 0.0))
+    };
+    let use_of_last = |table: Table| {
+        let draft = table.draft();
+        let last = Piece::Base(draft.base().copper.last().unwrap().shapes.start);
+        let job = draft.job(Vec::new(), &push()).unwrap();
+        let grid = grids(draft.board(), &job.kit.pens).remove(0);
+        draft.copper(&job, grid).use_of(last, "SDA")
+    };
+    assert_eq!(use_of_last(table(Some("SDA"))), Use::Full);
+    assert_eq!(use_of_last(table(None)), Use::None);
+    // From the area on it is only a short way to R2.
+    let mut draft = table(Some("SDA")).pad("R2", "SDA", 6.0, 0.0).draft();
+    let answer = route(&mut draft, "SDA", &RouteOptions::default());
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer["lengthMm"].as_f64().unwrap() < 3.0, "{answer}");
 }
 
 #[test]

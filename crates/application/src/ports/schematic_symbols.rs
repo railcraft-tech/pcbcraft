@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// One placed schematic symbol, including a power symbol and each hierarchical instance.
@@ -10,6 +11,8 @@ pub struct SchematicSymbol {
     /// Instance path. Empty when the symbol has no `(instances)` block.
     pub path: String,
     pub uuid: String,
+    /// Names of its pins by their numbers, those of every unit.
+    pub pins: BTreeMap<String, String>,
 }
 
 /// References read from the schematic files. This does not load the board or the netlist.

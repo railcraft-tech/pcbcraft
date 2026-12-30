@@ -34,7 +34,7 @@ A name that matches nothing (a net, a footprint reference, a layer, a test, a te
 
 `parts_search` is `pcbcraft parts search`. The CLI reads a JSON attribute object from stdin or from the `params` file. The tool takes that object as `attributes`. `param` is the list of `key=value` entries, the same as repeating `-p`.
 
-`parts_download_model` is `pcbcraft parts download-model`. `lcsc` is the list of LCSC numbers. `library` and `project` are optional paths relative to `cwd`.
+`parts_download_model` is `pcbcraft parts download-model`. `lcsc` is the list of LCSC numbers. `library` and `project` are optional paths relative to `cwd`, and `models_only` is `--models-only`.
 
 `parts_download_datasheet` is `pcbcraft parts download-datasheet`. `supplier` is `lcsc`, `part` is the LCSC number, and `output_dir` is the directory for `datasheet.md`. Relative paths are resolved from `cwd`.
 

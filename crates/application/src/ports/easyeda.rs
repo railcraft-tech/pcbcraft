@@ -35,5 +35,8 @@ pub trait FootprintStore {
         model_uri: &str,
     ) -> Result<SavedFootprint>;
 
+    /// Only the STEP file, with the name that the footprint `name` looks for.
+    fn save_model(&self, shapes_dir: &Path, name: &str, step: &[u8]) -> Result<PathBuf>;
+
     fn register(&self, table: &Path, uri: &str) -> Result<()>;
 }

@@ -80,15 +80,24 @@ A spare part has to fit the same pads with the same pins, and to be at least as 
 
 `pcbcraft parts download-model C2040` saves the EasyEDA footprint to `.pcbcraft/EasyEDA.pretty` and, when EasyEDA publishes one, the STEP model to `.pcbcraft/EasyEDA.3dshapes`. Several LCSC numbers can be given. A missing 3D model still saves the footprint. The report uses one word per number: `model` when both files were written, `footprint` when only the footprint was written, and `failed` when nothing was saved. One failure does not stop the rest. The command exits 0 when every number has a footprint.
 
+`--models-only` writes the STEP files and no footprints, for a project that has its footprints and lost the models, or whose footprints you have changed. The files get the names that the footprints from EasyEDA look for. A number without a model is then `failed`.
+
 The footprint has the pads, the silkscreen, the body outline on `F.Fab`, and a courtyard 0.25 mm around the pads and the body. The 3D model is placed by the outline EasyEDA draws for it. Downloading a number again replaces its footprint and its model.
 
 Footprints saved by pcbcraft before 2026-12-22 are mirrored, so most parts with more than two pads have their pins in the wrong order. Download them again, and check every board that uses one.
 
 EasyEDA refuses an address that asks for many parts in a short time, and the report then says HTTP 403. What came before that is saved. Run the same command again after a few minutes: the answers of EasyEDA are kept for 30 days in `~/.cache/pcbcraft/easyeda`, so it goes on where it was refused. Delete that directory to ask for everything anew.
 
+*EasyEDA has no drawing of this number* is another answer, and a final one. Another part of the same maker in the same package often fits the same pads. The first command says the maker and the package, and the second one finds the others:
+
+```text
+pcbcraft parts search --supplier jlcpcb --query C6514133
+pcbcraft parts search --supplier jlcpcb --query DFN2020-3 -p manufacturer=Nexperia -p package=DFN2020-3
+```
+
 `--library` chooses the parent directory of the two library folders. `--project board.kicad_pro` registers the footprint library in that project's `fp-lib-table`. Without `--project`, the report prints the library entry to paste into the table. EasyEDA Pro footprints are not converted.
 
-`pcbcraft mcp` exposes this command as `parts_download_model`. `lcsc` is the list of numbers. `library` and `project` are optional paths relative to `cwd`.
+`pcbcraft mcp` exposes this command as `parts_download_model`. `lcsc` is the list of numbers. `library` and `project` are optional paths relative to `cwd`, and `models_only` is `--models-only`.
 
 ## Compare a footprint with its original
 

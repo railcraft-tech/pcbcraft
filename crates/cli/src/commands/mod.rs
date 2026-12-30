@@ -555,6 +555,10 @@ fn registry() -> Vec<Tool> {
                     "project": {
                         "type": "string",
                         "description": "KiCad project file. When set, its sibling fp-lib-table gains the EasyEDA library."
+                    },
+                    "models_only": {
+                        "type": "boolean",
+                        "description": "Write only the STEP files, for models that a project lost, and leave its footprints as they are."
                     }
                 }),
                 &["lcsc"],

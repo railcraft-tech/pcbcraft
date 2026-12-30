@@ -529,6 +529,10 @@ pub struct DownloadArgs {
     #[arg(long)]
     #[serde(default)]
     pub project: Option<PathBuf>,
+    /// Write only the STEP files, and leave the footprints as they are.
+    #[arg(long)]
+    #[serde(default)]
+    pub models_only: bool,
 }
 
 #[derive(Debug, Args, Deserialize)]

@@ -1,8 +1,10 @@
-//! Download one or more LCSC footprints, and a STEP model when EasyEDA has one.
+//! Download one or more LCSC footprints, and a STEP model when EasyEDA has one, or
+//! only the models.
 
 use std::path::{Path, PathBuf};
 
-use pcbcraft_domain::easyeda::{self, EasyedaError};
+use anyhow::{anyhow, Context, Result};
+use pcbcraft_domain::easyeda::{self, LibraryFootprint, ModelSpec};
 use pcbcraft_domain::parts::lcsc_number;
 
 use crate::ports::{CadDocument, EasyedaCad, FootprintStore};
@@ -14,13 +16,17 @@ pub struct DownloadJob {
     pub shapes_dir: PathBuf,
     pub anchor: PathBuf,
     pub table: Option<PathBuf>,
+    /// Write the STEP files and leave the footprints of the library as they are.
+    pub models_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadReport {
-    pub pretty_dir: PathBuf,
+    /// Where the footprints went, or the models when nothing else was asked for.
+    pub library: PathBuf,
     pub parts: Vec<PartOutcome>,
-    pub lib_uri: String,
+    /// The footprint library for KiCad, when a footprint was written.
+    pub lib_uri: Option<String>,
     pub registered: Option<PathBuf>,
     pub register_error: Option<String>,
 }
@@ -52,30 +58,33 @@ pub fn kicad_alias(anchor: &Path, target: &Path) -> String {
     }
 }
 
+/// EasyEDA knows this for certain. A refusal is an error of the source.
+const NO_DRAWING: &str = "EasyEDA has no drawing of this number. One of the same maker in the same package may fit: search for the number to learn both, then for the package with `-p manufacturer=…` and `-p package=…`";
+
 pub fn download_models(
     job: &DownloadJob,
     source: &impl EasyedaCad,
     store: &impl FootprintStore,
 ) -> DownloadReport {
-    let lib_uri = kicad_alias(&job.anchor, &job.pretty_dir);
-    let shapes_uri = kicad_alias(&job.anchor, &job.shapes_dir);
-    let mut parts = Vec::new();
-    for raw in &job.ids {
-        parts.push(one_part(raw, job, &shapes_uri, source, store));
-    }
+    let parts = job.ids.iter();
+    let parts = parts.map(|raw| one_part(raw, job, source, store));
+    let parts: Vec<PartOutcome> = parts.collect();
+    let is_saved = parts.iter().any(|part| part.footprint.is_some());
+    let lib_uri = is_saved.then(|| kicad_alias(&job.anchor, &job.pretty_dir));
     let mut registered = None;
     let mut register_error = None;
-    let saved = parts.iter().any(|part| part.kind != PartKind::Failed);
-    if saved {
-        if let Some(table) = &job.table {
-            match store.register(table, &lib_uri) {
-                Ok(()) => registered = Some(table.clone()),
-                Err(err) => register_error = Some(format!("could not update fp-lib-table: {err}")),
-            }
+    if let (Some(lib_uri), Some(table)) = (&lib_uri, &job.table) {
+        match store.register(table, lib_uri) {
+            Ok(()) => registered = Some(table.clone()),
+            Err(err) => register_error = Some(format!("could not update fp-lib-table: {err}")),
         }
     }
+    let library = match job.models_only {
+        true => &job.shapes_dir,
+        false => &job.pretty_dir,
+    };
     DownloadReport {
-        pretty_dir: job.pretty_dir.clone(),
+        library: library.clone(),
         parts,
         lib_uri,
         registered,
@@ -86,74 +95,95 @@ pub fn download_models(
 fn one_part(
     raw: &str,
     job: &DownloadJob,
-    shapes_uri: &str,
     source: &impl EasyedaCad,
     store: &impl FootprintStore,
 ) -> PartOutcome {
     let Some(lcsc) = lcsc_number(raw) else {
         return failed(raw.trim(), "LCSC number must look like C12345");
     };
-    let document = match source.component(&lcsc) {
-        Ok(document) => document,
-        Err(err) => return failed(&lcsc, &err.to_string()),
-    };
-    let CadDocument::Found(result) = document else {
-        return failed(&lcsc, "no component for this LCSC number");
-    };
-    let footprint = match easyeda::convert(&lcsc, &result) {
-        Ok(footprint) => footprint,
-        Err(err) => return failed(&lcsc, &failure_text(&err)),
-    };
-    let mut notes = Vec::new();
-    let (placement, step) = match &footprint.model {
-        None => {
-            notes.push("no 3D model in the EasyEDA footprint".to_string());
-            (None, None)
-        }
-        Some(spec) => match source.step(&spec.uuid) {
-            Err(err) => {
-                notes.push(format!("3D model download failed: {err:#}"));
-                (None, None)
-            }
-            Ok(None) => {
-                notes.push("EasyEDA did not return a STEP file".to_string());
-                (None, None)
-            }
-            Ok(Some(bytes)) => {
-                let obj = source.obj(&spec.uuid).ok().flatten();
-                let placement = easyeda::place_model(spec, obj.as_deref());
-                if !placement.bounds_known {
-                    notes.push(
-                        "3D model placed without its size; check it in the 3D viewer".to_string(),
-                    );
-                }
-                (Some(placement), Some(bytes))
-            }
+    let saved = match source.component(&lcsc) {
+        Ok(CadDocument::Found(result)) => match easyeda::convert(&lcsc, &result) {
+            Ok(footprint) if job.models_only => only_model(&footprint, job, source, store),
+            Ok(footprint) => with_footprint(&footprint, job, source, store),
+            Err(err) => Err(err.into()),
         },
+        Ok(CadDocument::Missing) => Err(anyhow!(NO_DRAWING)),
+        Err(err) => Err(err),
     };
-    let model_uri = format!("{shapes_uri}/{}.step", footprint.name);
-    let name = format!("EasyEDA:{}", footprint.name);
-    match store.save(
+    saved.unwrap_or_else(|err| failed(&lcsc, &format!("{err:#}")))
+}
+
+fn only_model(
+    footprint: &LibraryFootprint,
+    job: &DownloadJob,
+    source: &impl EasyedaCad,
+    store: &impl FootprintStore,
+) -> Result<PartOutcome> {
+    let (_, step) = model_of(footprint, source)?;
+    let saved = store.save_model(&job.shapes_dir, &footprint.name, &step);
+    Ok(PartOutcome {
+        lcsc: footprint.lcsc.clone(),
+        kind: PartKind::Model,
+        footprint: None,
+        step: Some(saved.context("could not write the model")?),
+        notes: Vec::new(),
+    })
+}
+
+fn with_footprint(
+    footprint: &LibraryFootprint,
+    job: &DownloadJob,
+    source: &impl EasyedaCad,
+    store: &impl FootprintStore,
+) -> Result<PartOutcome> {
+    let mut notes = Vec::new();
+    let model = match model_of(footprint, source) {
+        Ok(model) => Some(model),
+        Err(err) => {
+            notes.push(format!("{err:#}"));
+            None
+        }
+    };
+    let placement = model.as_ref().map(|(spec, _)| {
+        let obj = source.obj(&spec.uuid).ok().flatten();
+        easyeda::place_model(spec, obj.as_deref())
+    });
+    if placement.as_ref().is_some_and(|own| !own.bounds_known) {
+        notes.push("3D model placed without its size; check it in the 3D viewer".to_string());
+    }
+    let shapes_uri = kicad_alias(&job.anchor, &job.shapes_dir);
+    let saved = store.save(
         &job.pretty_dir,
         &job.shapes_dir,
-        &footprint,
+        footprint,
         placement.as_ref(),
-        step.as_deref(),
-        &model_uri,
-    ) {
-        Ok(saved) => PartOutcome {
-            lcsc,
-            kind: if saved.step_path.is_some() {
-                PartKind::Model
-            } else {
-                PartKind::Footprint
-            },
-            footprint: Some(name),
-            step: saved.step_path,
-            notes,
+        model.as_ref().map(|(_, step)| step.as_slice()),
+        &format!("{shapes_uri}/{}.step", footprint.name),
+    );
+    let saved = saved.context("could not write the footprint")?;
+    Ok(PartOutcome {
+        lcsc: footprint.lcsc.clone(),
+        kind: match saved.step_path {
+            Some(_) => PartKind::Model,
+            None => PartKind::Footprint,
         },
-        Err(err) => failed(&lcsc, &format!("could not write the footprint: {err}")),
-    }
+        footprint: Some(format!("EasyEDA:{}", footprint.name)),
+        step: saved.step_path,
+        notes,
+    })
+}
+
+/// The model of a footprint and its STEP file, or why there is none.
+fn model_of<'a>(
+    footprint: &'a LibraryFootprint,
+    source: &impl EasyedaCad,
+) -> Result<(&'a ModelSpec, Vec<u8>)> {
+    let spec = footprint.model.as_ref();
+    let spec = spec.context("no 3D model in the EasyEDA footprint")?;
+    let step = source
+        .step(&spec.uuid)
+        .context("3D model download failed")?;
+    Ok((spec, step.context("EasyEDA did not return a STEP file")?))
 }
 
 fn failed(lcsc: &str, note: &str) -> PartOutcome {
@@ -166,15 +196,10 @@ fn failed(lcsc: &str, note: &str) -> PartOutcome {
     }
 }
 
-fn failure_text(err: &EasyedaError) -> String {
-    err.to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ports::CadDocument;
-    use anyhow::Result;
     use serde_json::json;
     use std::cell::RefCell;
     use std::collections::HashMap;
@@ -228,6 +253,10 @@ mod tests {
             })
         }
 
+        fn save_model(&self, shapes_dir: &Path, name: &str, _: &[u8]) -> Result<PathBuf> {
+            Ok(shapes_dir.join(format!("{name}.step")))
+        }
+
         fn register(&self, _: &Path, _: &str) -> Result<()> {
             if self.fail_register {
                 anyhow::bail!("disk full");
@@ -258,6 +287,7 @@ mod tests {
             shapes_dir: PathBuf::from("/proj/.pcbcraft/EasyEDA.3dshapes"),
             anchor: PathBuf::from("/proj"),
             table: Some(PathBuf::from("/proj/fp-lib-table")),
+            models_only: false,
         }
     }
 
@@ -288,8 +318,66 @@ mod tests {
         assert_eq!(report.parts[2].kind, PartKind::Failed);
         assert_eq!(report.parts[2].lcsc, "nope");
         assert_eq!(store.saved.borrow().len(), 2);
-        assert_eq!(report.lib_uri, "${KIPRJMOD}/.pcbcraft/EasyEDA.pretty");
+        let library = "${KIPRJMOD}/.pcbcraft/EasyEDA.pretty";
+        assert_eq!(report.lib_uri.as_deref(), Some(library));
         assert!(report.registered.is_some());
+    }
+
+    #[test]
+    fn a_missing_model_comes_without_touching_the_footprints() {
+        let source = Source {
+            documents: HashMap::from([
+                ("C2040".into(), drawing(Some("model-1"))),
+                ("C0".into(), drawing(None)),
+            ]),
+            steps: HashMap::from([("model-1".into(), b"ISO-10303-21;".to_vec())]),
+            fail_step: false,
+        };
+        let store = Store {
+            saved: RefCell::new(Vec::new()),
+            fail_register: true,
+        };
+        let job = DownloadJob {
+            models_only: true,
+            ..job()
+        };
+        let report = download_models(&job, &source, &store);
+        let model = PathBuf::from("/proj/.pcbcraft/EasyEDA.3dshapes/R0805.step");
+        assert_eq!(report.parts[0].step, Some(model));
+        assert_eq!(report.parts[1].kind, PartKind::Failed);
+        assert_eq!(
+            report.parts[1].notes,
+            ["no 3D model in the EasyEDA footprint"]
+        );
+        assert!(store.saved.borrow().is_empty());
+        assert_eq!((report.lib_uri, report.register_error), (None, None));
+        assert_eq!(report.library, job.shapes_dir);
+    }
+
+    #[test]
+    fn a_number_that_easyeda_does_not_have_is_told_from_a_refusal() {
+        struct Refusal;
+        impl EasyedaCad for Refusal {
+            fn component(&self, lcsc: &str) -> Result<CadDocument> {
+                match lcsc {
+                    "C2040" => anyhow::bail!("HTTP 403"),
+                    _ => Ok(CadDocument::Missing),
+                }
+            }
+            fn step(&self, _: &str) -> Result<Option<Vec<u8>>> {
+                unreachable!("there is no drawing")
+            }
+            fn obj(&self, _: &str) -> Result<Option<String>> {
+                unreachable!("there is no drawing")
+            }
+        }
+        let store = Store {
+            saved: RefCell::new(Vec::new()),
+            fail_register: false,
+        };
+        let report = download_models(&job(), &Refusal, &store);
+        assert_eq!(report.parts[0].notes, ["HTTP 403"]);
+        assert_eq!(report.parts[1].notes, [NO_DRAWING]);
     }
 
     #[test]

@@ -214,7 +214,7 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 - `kicad::board_text::board_sexp` reads the text of a board for everything that needs places, whether it comes from the file or from a running KiCad. KiCad 11 writes where a footprint is, where the areas and points in it are, and how thick bold text is in another way than KiCad 10. `board_sexp` turns that into the way of KiCad 10, so no reader has to know. It refuses a scaled footprint, which is new in KiCad 11. Only `kicad::draft`, which edits the text of a board, writes both.
 - Project-local caches live under `.pcbcraft/` next to the project. They are keyed by a SHA-256 of their inputs:
   - the geometry cache: `geometry/{name}.bin` and `{name}-hash`
-  - the net graph cache
+  - the net graph: `net.json`, replaced as a whole through `record::store`, because several calls can read and write it at once
   - `components.sqlite3`
   - downloaded EasyEDA libraries
 - What does not depend on a project lies in the cache of the user, `~/.cache/pcbcraft`: the rotation database, and in `jlcpcb/` the answers of JLCPCB about stackups (7 days) and impedances (30 days), one file for each question. `refresh` asks again. `easyeda/` has the drawings of EasyEDA in the same form (30 days), because it refuses an address that asks for a whole board at once. `solids/` has what KiCad read from files with solids (30 days), by the place, size, and time of the file, and by the content of one that is in the board.

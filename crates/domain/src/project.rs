@@ -16,7 +16,7 @@ impl Project {
     }
 
     pub fn net_cache(&self) -> PathBuf {
-        self.cache_dir().join("net.sqlite")
+        self.cache_dir().join("net.json")
     }
 
     pub fn component_db(&self) -> PathBuf {

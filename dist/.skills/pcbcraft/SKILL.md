@@ -175,7 +175,7 @@ Rails are objects with string `min` and `max`, both required, for example `"3.3V
 
 ## Nets
 
-`pcbcraft net GND dump` prints track widths, the pin count, the routed length by layer with the via count, and the direct pin-to-pin joins. A join is tracks, arcs, and vias between two pins with no other pin between them; a track or via joins a pad when its copper touches the pad. A pour is not a join, so `no track join:` lists the pins nothing routed reaches: unrouted pins, or pins tied by a pour. The pin list is cached in `.pcbcraft/net.sqlite` and rebuilt when a schematic or the board changes. The same net name can appear as more than one component.
+`pcbcraft net GND dump` prints track widths, the pin count, the routed length by layer with the via count, and the direct pin-to-pin joins. A join is tracks, arcs, and vias between two pins with no other pin between them; a track or via joins a pad when its copper touches the pad. A pour is not a join, so `no track join:` lists the pins nothing routed reaches: unrouted pins, or pins tied by a pour. The pin list is cached in `.pcbcraft/net.json` and rebuilt when a schematic or the board changes. The same net name can appear as more than one component.
 
 ## Scripts
 

@@ -42,6 +42,8 @@ pub type Left<'a> = &'a dyn Fn() -> Duration;
 pub struct Plate<'a> {
     pub board: &'a BoardGeometry,
     pub facts: &'a BoardFacts,
+    /// Pours that are an estimate, because KiCad has not filled them yet.
+    pub refilled: &'a [String],
 }
 
 /// `3`, `"3A"`, or `"500mW"`.
@@ -101,6 +103,12 @@ impl Plate<'_> {
         let mut own = Vec::new();
         if !stack.assumed.is_empty() {
             own.push(format!("assumed: {}", stack.assumed.join("; ")));
+        }
+        if !self.refilled.is_empty() {
+            own.push(format!(
+                "assumed: pours that the draft changes, as pcbcraft fills them: {}",
+                self.refilled.join(", ")
+            ));
         }
         let empty = self.facts.empty_zones.iter();
         let empty: Vec<&str> = empty

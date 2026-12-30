@@ -9,7 +9,7 @@ use std::sync::Arc;
 use pcbcraft_application::geometry::{
     board_summary, centre_json, distance_json, escape_pad, escape_part, find_pad, find_symbol,
     nearest_json, net_pads, outline_map, point_from_json, point_json, round_mm, select_shapes,
-    shape_map, window_json, DraftPicture, EscapeOptions, NearestOptions, ShapeFilter,
+    shape_map, window_json, DraftPicture, EscapeOptions, NearestOptions, Refilled, ShapeFilter,
 };
 use pcbcraft_application::ports::DraftFindings;
 use pcbcraft_domain::geometry::{self as domain, parse_window, BoardGeometry, Window};
@@ -40,8 +40,8 @@ struct Open {
     unrouted: OnceCell<Dynamic>,
     /// What KiCad says about the board without a draft, once one was verified.
     findings: OnceCell<DraftFindings>,
-    /// The board is the model of a draft, which KiCad's file does not have.
-    drafted: bool,
+    /// The draft that the board shows, which KiCad's file does not have.
+    drafted: Option<draft::Model>,
 }
 
 /// One name or several.
@@ -326,11 +326,11 @@ fn open(session: &Rc<Session>, path: Option<&str>) -> Fallible<Board> {
         })
         .map_err(|err| thrown("board", format!("{err:#}")))?;
     session.read(vec![loaded.saved.clone()]);
-    Ok(Board::new(session, loaded, false))
+    Ok(Board::new(session, loaded, None))
 }
 
 impl Board {
-    fn new(session: &Rc<Session>, loaded: Loaded, drafted: bool) -> Self {
+    fn new(session: &Rc<Session>, loaded: Loaded, drafted: Option<draft::Model>) -> Self {
         Self(Rc::new(Open {
             session: Rc::clone(session),
             loaded,
@@ -344,7 +344,7 @@ impl Board {
     /// The same project with the model of a draft in place of the board.
     pub(super) fn with_draft(&self, draft: &draft::Model) -> anyhow::Result<Self> {
         let loaded = self.0.loaded.with_draft(draft)?;
-        Ok(Self::new(&self.0.session, loaded, true))
+        Ok(Self::new(&self.0.session, loaded, Some(draft.clone())))
     }
 
     /// The share that is left of some seconds from now on, or of the time of
@@ -364,7 +364,7 @@ impl Board {
     }
 
     fn draft(&self, args: impl FnOnce(&Self) -> anyhow::Result<DraftArgs>) -> Fallible<Draft> {
-        if self.0.drafted {
+        if self.0.drafted.is_some() {
             return Err(thrown(
                 "Board.draft",
                 "this board is a draft already; copy the draft instead: let other = d;",
@@ -400,6 +400,18 @@ impl Board {
 
     pub(super) fn geometry(&self) -> &Arc<BoardGeometry> {
         &self.0.loaded.board
+    }
+
+    /// The board with its pours as they would be filled now where a draft
+    /// changes them, and the names of those.
+    pub(super) fn refilled(&self) -> Refilled {
+        match &self.0.drafted {
+            Some(draft) => draft.refilled(),
+            None => Refilled {
+                board: Arc::clone(self.geometry()),
+                pours: Vec::new(),
+            },
+        }
     }
 
     /// What `work` answers, as a script value. A failure is thrown like that
@@ -663,7 +675,7 @@ impl Board {
         }
         let answer = self.answer("unrouted", || {
             anyhow::ensure!(
-                !self.0.drafted,
+                self.0.drafted.is_none(),
                 "KiCad does not have the draft in its file; use verify() of the draft"
             );
             self.unchanged()?;

@@ -123,9 +123,11 @@ impl Board {
         self.answer(member, || {
             let facts = KiCad::from_env().facts(&self.loaded().saved.path)?;
             let facts: &BoardFacts = &facts;
+            let refilled = self.refilled();
             let plate = Plate {
-                board: self.geometry(),
+                board: &refilled.board,
                 facts,
+                refilled: &refilled.pours,
             };
             let clock = self.clock();
             ask(plate, self, &|| clock.left().saturating_sub(LAST))

@@ -437,6 +437,7 @@ mod tests {
         let plate = Plate {
             board: &board,
             facts: &facts,
+            refilled: &[],
         };
         let args = serde_json::from_value(args)?;
         current(solver, plate, "A", &args, &|| Duration::from_secs(1))
@@ -528,6 +529,7 @@ mod tests {
         let plate = Plate {
             board: &board,
             facts: &facts,
+            refilled: &[],
         };
         let args = json!({ "from": "J1", "to": "R1", "amps": 1 });
         let args: CurrentArgs = serde_json::from_value(args).unwrap();

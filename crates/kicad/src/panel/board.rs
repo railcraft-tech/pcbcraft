@@ -13,28 +13,13 @@ use super::own;
 use super::template::{nanometres, Bit, Gaps, Place, Template};
 use super::texts::Shown;
 use super::turn::turned;
+use super::v_cut;
 use crate::board_text::TRANSFORMS;
 use crate::form::Form;
 use crate::layout::quoted;
 
 pub(super) const EDGE: &str = "Edge.Cuts";
 
-/// Of the board as a whole, and once in the panel.
-const ONCE: [&str; 13] = [
-    "version",
-    "generator",
-    "generator_version",
-    "general",
-    "paper",
-    "title_block",
-    "layers",
-    "setup",
-    "property",
-    "variants",
-    "component_classes",
-    "embedded_fonts",
-    "embedded_files",
-];
 /// Only for who edits the board. The tracks in them are items of their own.
 const LEFT_OUT: [&str; 2] = ["group", "generated"];
 const COPIED: [&str; 10] = [
@@ -53,6 +38,8 @@ const REFERENCE: &str = "${REFERENCE}";
 
 /// A board to be copied.
 pub(super) struct BoardText<'a> {
+    /// For messages.
+    pub name: String,
     pub text: &'a str,
     /// Leads from the folder of the panel to that of the board.
     pub folder: &'a str,
@@ -94,16 +81,19 @@ pub(super) fn panel_text(boards: &[BoardText], panel: &Panel) -> Result<PanelTex
         true => None,
         false => Some(own::v_cut_layer(text, root)?),
     };
+    let names = boards.iter().map(|own| own.name.as_str());
+    let cuts_on = v_cut::of_all(&names.zip(wholes.iter().copied()).collect::<Vec<_>>())?;
     let once = Once {
         first: *first,
         others: others.to_vec(),
         panel,
         v_cut: v_cut.as_ref(),
+        cuts_on: cuts_on.as_deref(),
         outline: own::layer_number(text, root, EDGE),
     };
     let mut out = "(kicad_pcb".to_string();
     let once_items = root.children(text).into_iter();
-    for item in once_items.filter(|item| ONCE.contains(&item.head(text))) {
+    for item in once_items.filter(|item| first.is_setting(*item)) {
         out.push_str("\n\t");
         out.push_str(&once.item(item)?);
     }
@@ -150,15 +140,16 @@ pub(super) fn panel_text(boards: &[BoardText], panel: &Panel) -> Result<PanelTex
 fn whole(text: &str) -> Result<Whole<'_>> {
     let root = Form::first(text).filter(|root| root.head(text) == "kicad_pcb");
     let root = root.context("expected a kicad_pcb file")?;
+    let whole = Whole { text, root };
     for item in root.children(text) {
         let head = item.head(text);
         if head == "net" {
             bail!("the board is in the format of KiCad 9 or older, which kicad-cli 10 turns into the new one");
-        } else if !ONCE.contains(&head) && !is_copied(head) && !LEFT_OUT.contains(&head) {
+        } else if !whole.is_setting(item) && !is_copied(head) && !LEFT_OUT.contains(&head) {
             bail!("the board has an item '{head}', and pcbcraft does not know how to copy it into a panel");
         }
     }
-    Ok(Whole { text, root })
+    Ok(whole)
 }
 
 /// Whether it is in the format in which parts have places of their own.
@@ -339,7 +330,7 @@ impl Board<'_> {
                     let place = child.child(text, "translate");
                     self.shift_numbers(place.context("it has no place")?, gaps);
                 }
-                "zone" | "point" | "dimension" => {
+                "zone" | "point" | "dimension" | "barcode" => {
                     if !self.is_relative {
                         self.shift(*child, gaps);
                     }
@@ -359,6 +350,13 @@ impl Board<'_> {
                 "model" => self.lead_model(*child, gaps),
                 _ if is_edge(text, *child) => gaps.remove(text, *child),
                 "uuid" => self.new_id(*child, gaps),
+                // Their places are counted from the footprint.
+                head if head.starts_with("fp_") || matches!(head, "pad" | "property" | "model") => {
+                    self.rename(*child, gaps);
+                }
+                head if self.has_places(*child) => {
+                    bail!("it has an item '{head}', and pcbcraft does not know how to copy it into a panel")
+                }
                 _ => self.rename(*child, gaps),
             }
         }
@@ -433,14 +431,21 @@ impl Board<'_> {
         }
     }
 
+    fn is_place(&self, form: Form) -> bool {
+        let head = form.head(self.text);
+        let is_named = matches!(head, "xy" | "at" | "start" | "mid" | "end" | "center");
+        is_named && form.number_spans(self.text).len() >= 2
+    }
+
+    fn has_places(&self, form: Form) -> bool {
+        let mut children = form.children(self.text).into_iter();
+        children.any(|child| self.is_place(child) || self.has_places(child))
+    }
+
     /// Every place in an item, however deep.
     fn shift(&self, form: Form, gaps: &mut Gaps) {
         for child in form.children(self.text) {
-            let is_place = matches!(
-                child.head(self.text),
-                "xy" | "at" | "start" | "mid" | "end" | "center"
-            );
-            if is_place && child.number_spans(self.text).len() >= 2 {
+            if self.is_place(child) {
                 self.shift_numbers(child, gaps);
             } else {
                 self.shift(child, gaps);

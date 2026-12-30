@@ -4,9 +4,25 @@
 use anyhow::{bail, Result};
 use pcbcraft_domain::panel::Panel;
 
-use super::own::UserLayer;
+use super::own::{named_v_cut, UserLayer};
 use crate::form::{Edits, Form};
 
+/// Of the board as a whole, and once in the panel.
+const ONCE: [&str; 13] = [
+    "version",
+    "generator",
+    "generator_version",
+    "general",
+    "paper",
+    "title_block",
+    "layers",
+    "setup",
+    "property",
+    "variants",
+    "component_classes",
+    "embedded_fonts",
+    "embedded_files",
+];
 /// Lists of things with names, on which the items of a board depend.
 const LISTS: [&str; 4] = ["layers", "variants", "component_classes", "embedded_files"];
 
@@ -18,6 +34,11 @@ pub(super) struct Whole<'a> {
 }
 
 impl<'a> Whole<'a> {
+    /// Whether an item says something about the board as a whole.
+    pub fn is_setting(&self, item: Form) -> bool {
+        ONCE.contains(&item.head(self.text))
+    }
+
     fn child(&self, name: &str) -> Option<Form> {
         self.root.child(self.text, name)
     }
@@ -41,6 +62,8 @@ pub(super) struct Once<'a> {
     pub others: Vec<Whole<'a>>,
     pub panel: &'a Panel,
     pub v_cut: Option<&'a UserLayer>,
+    /// The one that the boards have for V-cuts already.
+    pub cuts_on: Option<&'a str>,
     /// The number of the layer of the outline.
     pub outline: Option<u32>,
 }
@@ -58,6 +81,9 @@ impl Once<'_> {
         }
         match head {
             "layers" => {
+                if let Some((old, row)) = self.named_as_v_cut(item) {
+                    edits.replace(old, row);
+                }
                 let new = self.v_cut.and_then(|layer| layer.entry.as_ref());
                 if let Some(entry) = new {
                     edits.insert(item.end - 1, format!("\t{entry}\n\t"));
@@ -69,6 +95,24 @@ impl Once<'_> {
         let whole = edits.made_in(text);
         let grown = whole.len() as isize - text.len() as isize;
         Ok(whole[item.start..(item.end as isize + grown) as usize].to_string())
+    }
+
+    /// The row of the layer for V-cuts, when only another board calls it so.
+    fn named_as_v_cut(&self, layers: Form) -> Option<(Form, &str)> {
+        let text = self.first.text;
+        let is_it = |text: &str, row: &Form| row.string(text, 0).as_deref() == self.cuts_on;
+        if named_v_cut(text, self.first.root).is_some() {
+            return None;
+        }
+        let old = layers.children(text).into_iter();
+        let old = { old }.find(|row| is_it(text, row))?;
+        let row = self.others.iter().find_map(|own| {
+            named_v_cut(own.text, own.root)?;
+            let rows = own.child("layers")?.children(own.text);
+            let row = rows.into_iter().find(|row| is_it(own.text, row))?;
+            Some(row.text(own.text))
+        });
+        Some((old, row?))
     }
 
     /// The lists that only other boards have.

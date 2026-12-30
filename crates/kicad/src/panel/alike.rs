@@ -39,7 +39,26 @@ pub(super) fn make_of(text: &str, geometry: &BoardGeometry) -> Result<Make> {
         row?.child(text, "color")?.string(text, 0)
     };
     let finish = stackup.and_then(|own| own.child(text, "copper_finish"));
+    // Without a word about it, there is none.
+    let is_on = |form: Option<Form>, name: &str| {
+        let own = form.and_then(|form| form.child(text, name));
+        let own = own.map(|own| own.text(text).trim_end_matches(')'));
+        let own = own.and_then(|own| own.split_whitespace().nth(1));
+        Some(own.unwrap_or("no").to_string())
+    };
+    let plot = setup.and_then(|setup| setup.child(text, "pcbplotparams"));
     let choices = [
+        ("edge plating", is_on(stackup, "edge_plating")),
+        ("castellated pads", is_on(stackup, "castellated_pads")),
+        ("edge connector", is_on(stackup, "edge_connector")),
+        (
+            "impedance control",
+            is_on(stackup, "dielectric_constraints"),
+        ),
+        (
+            "silkscreen cut away over openings of the mask",
+            is_on(plot, "subtractmaskfromsilk"),
+        ),
         ("solder mask", color("F.Mask")),
         ("solder mask at the back", color("B.Mask")),
         ("silkscreen", color("F.SilkS")),

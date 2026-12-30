@@ -4,9 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 
 use super::board::EDGE;
+use super::once::Whole;
 use super::own::named_v_cut;
 use crate::fabrication::KiCad;
 use crate::form::{Edits, Form};
@@ -15,6 +16,44 @@ use crate::scratch::ScratchDir;
 
 /// What the plot of the outline says about itself.
 const PROFILE: &str = "TF.FileFunction,Profile";
+
+/// The layer of the V-cuts that the boards of a panel have, each with its name. All
+/// that is on it gets into the file of the outline, so it cannot be something else on
+/// one of them.
+pub(super) fn of_all<'a>(boards: &[(&'a str, Whole)]) -> Result<Option<String>> {
+    let own = |board: &Whole| named_v_cut(board.text, board.root);
+    let mut with_cuts = boards
+        .iter()
+        .filter_map(|(name, board)| Some((*name, own(board)?)));
+    let Some((first, layer)) = with_cuts.next() else {
+        return Ok(None);
+    };
+    let differs = |(_, board): &&(&'a str, Whole)| match own(board) {
+        Some(other) => other != layer,
+        None => {
+            let items = board.root.children(board.text).into_iter();
+            let mut items = items.filter(|item| !board.is_setting(*item));
+            items.any(|item| is_on(board.text, item, &layer))
+        }
+    };
+    if let Some((other, _)) = boards.iter().find(differs) {
+        bail!("{first} has its V-cuts on the layer {layer}, and {other} has them on another one, or something else on {layer}. The file of the outline takes all that is on it. Give the V-cuts the same layer on every board, and that layer nothing else");
+    }
+    Ok(Some(layer))
+}
+
+/// Whether something in an item is on a layer.
+fn is_on(text: &str, item: Form, layer: &str) -> bool {
+    item.children(text)
+        .into_iter()
+        .any(|child| match child.head(text) {
+            "layer" | "layers" => {
+                let mut names = (0..).map_while(|index| child.string(text, index));
+                names.any(|own| own == layer)
+            }
+            _ => is_on(text, child, layer),
+        })
+}
 
 /// The board with its V-cuts on the layer of the outline, or `None` without any.
 fn with_cuts_on_edge(text: &str) -> Option<String> {
@@ -74,6 +113,34 @@ fn outline_plot(folder: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_v_cuts_of_all_boards_are_on_one_layer() {
+        let board = |layers: &str, on: &str| {
+            format!("(kicad_pcb (layers {layers}) (footprint \"F\" (fp_line (layers \"{on}\" \"F.Mask\"))))")
+        };
+        let cuts = "(39 \"User.1\" user \"V-Cut\")";
+        let own = board(cuts, "User.1");
+        let of = |other: &str| {
+            let whole = |text| Whole {
+                text,
+                root: Form::first(text).unwrap(),
+            };
+            of_all(&[("a", whole(other)), ("b", whole(&own))]).map_err(|error| error.to_string())
+        };
+        assert_eq!(of(&own), Ok(Some("User.1".into())));
+        assert_eq!(
+            of(&board("(39 \"User.1\" user)", "User.2")),
+            Ok(Some("User.1".into()))
+        );
+        for other in [
+            board("(39 \"User.1\" user \"Notes\")", "User.1"),
+            board("(41 \"User.2\" user \"V-Cut\")", "User.2"),
+        ] {
+            let error = of(&other).unwrap_err();
+            assert!(error.contains("a ") && error.contains("b "), "{error}");
+        }
+    }
 
     #[test]
     fn only_what_is_on_the_layer_of_that_name_goes_to_the_outline() {

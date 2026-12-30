@@ -53,6 +53,10 @@ Built after [plan 019](context/plans/019-what-was-left-open.md).
 - `export cpl` of a panel: `x` and `y` of `corrections.yaml` go the other way on copies that are turned by `--outside`. Make such a panel again if it is from before, because the old one does not say which copies are turned.
 - `export cpl` of a panel of several boards never takes the corrections of one board for another one, and names the board that each file is for.
 - `export pos` and `export gerbers` of a panel name the boards that do not have the variant.
+- Barcodes in a part are at each copy of a panel, and `d.move` takes them along. Variables in the texts of a part say what they say on the board, also when a property of the project has the same name.
+- `panel make` of three or more boards compares all of them, and not each one with the first only. It also compares V-cuts that are drawn on the boards, plated edges, and impedance control.
+- With different boards, the flags that `panel make` suggests name the board that they are for.
+- `rows: 2,relay:3` in `pcbcraft.yaml` and over MCP means the same as behind the flag.
 
 ## 2026-12-30
 

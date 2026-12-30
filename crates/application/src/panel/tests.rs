@@ -674,6 +674,23 @@ fn two_boards(files: &Fake, sides: [TabSides; 2]) -> Result<(Value, bool)> {
 const AUTO: [TabSides; 2] = [TabSides::Auto, TabSides::Auto];
 
 #[test]
+fn a_hint_for_one_of_several_boards_is_for_this_one_only() {
+    let files = Fake {
+        relay: Some((board(30.0, 30.0, vec![]), usual(), Vec::new())),
+        ..fake(board(40.0, 40.0, vec![]))
+    };
+    let row = wishes(1, 2, Cut::Tabs, Rails::Frame);
+    let boards = [
+        ("b", wishes(1, 1, Cut::Tabs, Rails::Frame), TabSides::Auto),
+        ("relay", row, on(&[Side::Left])),
+    ];
+    let error = format!("{:#}", asked_of(&files, &boards).unwrap_err());
+    assert!(error.starts_with("relay: "), "{error}");
+    let hint = "This holds all copies of relay: --outside relay:left (tabs at left=15); or --tab-sides relay:";
+    assert!(error.contains(hint), "{error}");
+}
+
+#[test]
 fn different_boards_get_tabs_of_their_own_in_one_panel() {
     let relay = board(20.0, 20.0, vec![part("C1", 10.0, 2.0, 2.0)]);
     let files = Fake {
@@ -760,6 +777,45 @@ fn boards_that_cannot_be_made_in_one_piece_are_refused() {
         error.to_string().contains("different boards need tabs"),
         "{error}"
     );
+}
+
+#[test]
+fn boards_after_the_first_one_are_compared_as_well() {
+    let files = fake(board(40.0, 40.0, vec![]));
+    let with = |makes: [Make; 3]| {
+        let boards = ["b", "relay", "lamp"].map(|name| BoardRequest {
+            name,
+            board: Path::new("b.kicad_pcb"),
+            wishes: wishes(1, 1, Cut::Tabs, Rails::Frame),
+            sides: TabSides::Auto,
+        });
+        let sources = makes.map(|make| PanelSource {
+            make,
+            ..files.source(boards[0].board).unwrap()
+        });
+        in_one_piece(&boards, &sources)
+    };
+    let silent = || Make {
+        thickness_mm: None,
+        choices: Vec::new(),
+        ..usual()
+    };
+    let thin = Make {
+        thickness_mm: Some(1.0),
+        ..silent()
+    };
+    let error = with([silent(), usual(), thin]).unwrap_err().to_string();
+    assert!(error.starts_with("relay and lamp cannot be"), "{error}");
+    let colour = |own: &str| Make {
+        choices: vec![("solder mask", own.into())],
+        ..usual()
+    };
+    let notes = with([silent(), colour("Green"), colour("Blue")]).unwrap();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("relay says Green, and lamp Blue"));
+    // What the first one says is compared once with each of the others.
+    let notes = with([colour("Red"), colour("Green"), colour("Blue")]).unwrap();
+    assert_eq!(notes.len(), 2, "{notes:?}");
 }
 
 #[test]

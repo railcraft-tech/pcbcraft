@@ -94,16 +94,26 @@ impl From<&str> for For {
     }
 }
 
-impl<'de> Deserialize<'de> for For {
+/// `2`, `"relay:left"`, or several in one text with commas between them, as a flag has
+/// them.
+struct Several(Vec<For>);
+
+impl<'de> Deserialize<'de> for Several {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         match Value::deserialize(deserializer)? {
-            Value::String(text) => Ok(Self::from(text.as_str())),
-            Value::Number(own) => Ok(Self::from(own.to_string().as_str())),
+            Value::String(text) => Ok(Self(text.split(',').map(For::from).collect())),
+            Value::Number(own) => Ok(Self(vec![For::from(own.to_string().as_str())])),
             other => Err(serde::de::Error::custom(format!(
                 "expected a number or a text, not {other}"
             ))),
         }
     }
+}
+
+/// The values of a flag for some or all boards.
+fn for_boards<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<For>, D::Error> {
+    let all: Vec<Several> = one_or_more(deserializer)?;
+    Ok(all.into_iter().flat_map(|own| own.0).collect())
 }
 
 /// What holds for a board: the values with its name, and without any those for all.
@@ -153,18 +163,18 @@ pub struct PanelMakeArgs {
     /// Copies of a board from top to bottom. With different boards one number for
     /// all, and `relay:2` for the board relay. Those of each board stay together.
     #[arg(long, value_delimiter = ',', value_name = "COUNT")]
-    #[serde(default, deserialize_with = "one_or_more")]
+    #[serde(default, deserialize_with = "for_boards")]
     rows: Vec<For>,
     /// Copies of a board from left to right, in the same way.
     #[arg(long, value_delimiter = ',', value_name = "COUNT")]
-    #[serde(default, deserialize_with = "one_or_more")]
+    #[serde(default, deserialize_with = "for_boards")]
     columns: Vec<For>,
     /// The side of the boards that is at both ends of the panel, for example the
     /// one with the connector: top, bottom, left, or right. For that, the boards in
     /// the other half are turned by 180°. With the side across from it, the
     /// connectors face each other. `relay:right` is for the board relay.
     #[arg(long, value_delimiter = ',', value_name = "SIDE")]
-    #[serde(default, deserialize_with = "one_or_more")]
+    #[serde(default, deserialize_with = "for_boards")]
     outside: Vec<For>,
     /// How the boards come apart. Defaults to tabs.
     #[arg(long, value_enum)]
@@ -193,14 +203,14 @@ pub struct PanelMakeArgs {
     /// default. Between two boards there are only tabs when both of the sides that
     /// meet there have them. `relay:left` is for the board relay.
     #[arg(long, value_delimiter = ',', value_name = "SIDE")]
-    #[serde(default, deserialize_with = "one_or_more")]
+    #[serde(default, deserialize_with = "for_boards")]
     tab_sides: Vec<For>,
     /// Where the tabs are, instead of a search: `left=104.5`, with X on the board
     /// for the top and the bottom, and Y for the left and the right. Several of
     /// them, and `left-right=104.5` for both sides. `relay:left=104.5` is for the
     /// board relay.
     #[arg(long, value_delimiter = ',', value_name = "SIDE=MM")]
-    #[serde(default, deserialize_with = "one_or_more")]
+    #[serde(default, deserialize_with = "for_boards")]
     tab_at: Vec<For>,
     /// Put fiducials and tooling holes into the rails. Defaults to true.
     #[arg(long, value_name = "BOOL")]
@@ -573,6 +583,16 @@ mod tests {
         let error = args.ensure_known(&["main".into(), "relays".into()]);
         let error = error.unwrap_err().to_string();
         assert!(error.contains("did you mean 'relays'"), "{error}");
+
+        // One text with commas, as behind a flag.
+        let own = json!({"rows": "2,relay:3", "tab_sides": ["left,relay:top"]});
+        let own = serde_json::from_value::<PanelMakeArgs>(own).unwrap();
+        let rows = ["main", "relay"].map(|name| own.wishes(name, false).unwrap().rows);
+        assert_eq!(rows, [2, 3]);
+        assert_eq!(
+            own.sides("relay").unwrap(),
+            TabSides::On([Side::Top].into())
+        );
 
         // One board alone has to say how many, and different ones are there once.
         let none = serde_json::from_value::<PanelMakeArgs>(json!({})).unwrap();

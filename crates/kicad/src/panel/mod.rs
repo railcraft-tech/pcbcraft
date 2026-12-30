@@ -146,6 +146,7 @@ impl PanelFiles for KiCad {
         let sources = sources.iter().map(|own| Beside::of(own, output));
         let sources = sources.collect::<Result<Vec<Beside>>>()?;
         let boards = sources.iter().map(|own| board::BoardText {
+            name: own.source.board.display().to_string(),
             text: &own.text,
             folder: &own.folder,
         });

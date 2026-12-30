@@ -13,6 +13,9 @@ product:
   frequencies:          # what switches or oscillates: a part or a net
     U3: 500kHz
     /CLK: 25MHz
+  documents:            # what no test can show, and the file that shows it
+    radiated emissions, measured: lab/emissions.pdf
+    discharge at the housing:
 ```
 
 Everything in it is optional, and a project without it is tested as before. It holds facts. What a test asks, and its limits, stay in the file of the test, and a setting there wins over the product.
@@ -23,6 +26,7 @@ Everything in it is optional, and a project without it is tested as before. It h
 | `ports.….cable` | The longest cable that is used with it | `port-protection` says from 3 m on that bursts matter, and from 30 m on surges |
 | `ports.….shielded` | The cable has a shield | `port-protection`: the shield of the connector has to lead to ground |
 | `frequencies` | The frequency of a clock or a converter, by a net or a part | `clock-routing`, `return-path`, `crosstalk`, and `board-edge` treat such a net as a clock, whatever it is called. `clock-routing` also keeps it below a twentieth of the wavelength of its fifth harmonic, which is 57 mm for 25 MHz. In [`FrequencyResponse`](tests/FrequencyResponse.md) the key `harmonics_of` takes a name from here |
+| `documents` | What only a laboratory or a paper can show, by a name of your choice, and its file, relative to `pcbcraft.yaml`. Nothing behind the name means that nobody has it yet | [`export evidence`](evidence.md#what-no-test-can-show) lists the files, and names what is missing |
 
 Lengths, times, and frequencies are texts with a unit. Millimetres are `500mm`.
 

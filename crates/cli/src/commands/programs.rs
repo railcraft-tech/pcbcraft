@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::{ensure, Result};
 use clap::Args;
+use pcbcraft_application::export::ProgramState;
 use pcbcraft_application::ports::{
     CircuitSimulator, LogicJob, LogicLog, LogicSimulator, ProgramMissing, RawCase,
 };
@@ -131,6 +132,39 @@ pub fn installed_elmer(scratch: &ScratchDir) -> Result<Elmer, ProgramMissing> {
     let elmer = elmer(scratch)?;
     elmer.ensure_installed()?;
     Ok(elmer)
+}
+
+/// The programs that a test can ask besides KiCad, as they are here.
+pub fn of_tests(scratch: &ScratchDir) -> Vec<ProgramState> {
+    let versions = [
+        (
+            Simulator::Ngspice,
+            installed_version(ngspice(scratch), Ngspice::version),
+        ),
+        (
+            Simulator::Ghdl,
+            installed_version(ghdl(scratch), Ghdl::version),
+        ),
+        (
+            Simulator::Elmer,
+            installed_version(elmer(scratch), Elmer::version),
+        ),
+    ];
+    let state = |(simulator, version): (Simulator, Option<String>)| ProgramState {
+        name: simulator.name().into(),
+        version,
+        missing: simulator.missing().map(|own| own.what),
+        ..ProgramState::default()
+    };
+    versions.into_iter().map(state).collect()
+}
+
+/// `None` when it is turned off, not there, or does not say it.
+fn installed_version<T>(
+    program: Result<T, ProgramMissing>,
+    version: impl Fn(&T) -> Option<String>,
+) -> Option<String> {
+    program.ok().and_then(|own| version(&own))
 }
 
 /// How long a raw run may take when nobody says.

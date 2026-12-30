@@ -19,6 +19,9 @@ Built after [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
 - `c.disturb(nets, args)` in scripts, and the ready script `port-events`, for the same disturbances.
 - The ready scripts `emi-filter`, for what an input filter does to the noise on the cable, and `pdn`, for the impedance of a supply and its dip after a jump of the current.
 - `c.without(names)` in scripts: the same circuit without a filter.
+- [`export evidence`](docs/user-guide/evidence.md) runs the tests and writes a page and JSON for the documentation of a product: what failed, what has no result, what was skipped or left out, and what is in order, with values and limits, the SHA-256 of the files, and the versions of the programs. The skill `pcbcraft-evidence` says how to get there and what the record must not claim.
+- `product.documents` in `pcbcraft.yaml` names what only a laboratory or a document can show, for that record.
+- `tests run --format json` has in `held` each value that a simulated test measured inside its limit, and in `line` the whole printed line.
 
 ### Changed
 

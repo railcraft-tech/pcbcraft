@@ -5,7 +5,8 @@
 - [Geometry](geometry.md) — whether a point is free, where a footprint sits, and how far two of them are apart
 - [KiCad](kicad.md) — bring a finished change into the board that is open in KiCad, or into the schematic
 - [Tests](tests.md) — automated testing
-- [The product around the board](product.md) — which connectors lead outside, and what switches how fast
+- [The product around the board](product.md) — which connectors lead outside, what switches how fast, and which documents belong to it
+- [A record of what was checked](evidence.md) — the results of the tests with their files, programs, and gaps, for technical documentation
 - [Parts](parts.md) — search the JLCPCB catalog, and find a drop-in alternative
 - [Nets](nets.md) — inspect nets
 - [AI](ai.md) — how to use with AI

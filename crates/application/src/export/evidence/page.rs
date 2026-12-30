@@ -9,6 +9,8 @@ use crate::validate::{FoundIn, TestName, TestResult};
 
 /// Findings of one test that are shown.
 const FINDINGS: usize = 10;
+/// The same for a test that does not fail, and how many such tests of one file.
+const WARNINGS: (usize, usize) = (3, 10);
 /// Lines of one test file that are shown among those in order.
 const LINES: usize = 20;
 /// Tests that are named behind a remark.
@@ -60,8 +62,8 @@ impl<'a> Told<'a> {
         )
     }
 
-    /// The test with all that it found, one thing on each line.
-    fn list(&self) -> String {
+    /// The test with what it found, one thing on each line, and at most so many.
+    fn list(&self, most: usize) -> String {
         let text = |own: &&FoundIn| {
             let unknown = own.finding.no_result.is_some() && self.answer != Answer::NoResult;
             let mark = if unknown { "no result: " } else { "" };
@@ -71,14 +73,30 @@ impl<'a> Told<'a> {
             return format!("- {}: {}\n", self.title(), text(one));
         }
         let mut out = format!("- {}\n", self.title());
-        for own in self.findings.iter().take(FINDINGS) {
+        for own in self.findings.iter().take(most) {
             out += &format!("  - {}\n", text(own));
         }
-        let more = self.findings.len().saturating_sub(FINDINGS);
+        let more = self.findings.len().saturating_sub(most);
         if more > 0 {
             out += &format!("  - and {more} more, in the JSON file\n");
         }
         out
+    }
+
+    /// Whether both are lines of one test in one file.
+    fn is_beside(&self, other: &Self) -> bool {
+        let [one, other] = [self, other].map(|own| &own.test.name);
+        (&one.test, &one.file) == (&other.test, &other.file)
+    }
+
+    /// A skipped test, with what it says of the reason.
+    fn left_out(&self) -> String {
+        let why = self
+            .test
+            .notes
+            .iter()
+            .map(|own| format!(": {}", literal(own)));
+        format!("- {}{}\n", self.title(), why.collect::<String>())
     }
 
     /// What it measured, or `None` when it says no more than that all is in order.
@@ -142,13 +160,12 @@ impl Evidence {
         for (title, meaning, items) in self.gaps() {
             section(&mut out, title, meaning, &items);
         }
-        let warnings = lists(&told, Answer::Warning);
         let meaning =
             "These tests found something that does not make them fail. Somebody has to judge it.";
-        section(&mut out, "Warnings", meaning, &warnings);
+        section(&mut out, "Warnings", meaning, &warnings(&told));
         let skipped = told.iter().filter(|own| own.answer == Answer::Skipped);
-        let skipped: Vec<String> = skipped.map(|own| format!("- {}\n", own.title())).collect();
-        let meaning = "`pcbcraft.yaml` names these under `tests.skipped`, so nobody looked. The reason does not stand here.";
+        let skipped: Vec<String> = skipped.map(Told::left_out).collect();
+        let meaning = "What these would find is not known here: `tests.skipped` in `pcbcraft.yaml` names them, or the file of the test turns them off. Somebody has to say why.";
         section(&mut out, "Skipped", meaning, &skipped);
         out += &in_order(&told);
         section(
@@ -307,7 +324,27 @@ fn title(name: &TestName) -> String {
 
 fn lists(told: &[Told], answer: Answer) -> Vec<String> {
     let own = told.iter().filter(|own| own.answer == answer);
-    own.map(Told::list).collect()
+    own.map(|own| own.list(FINDINGS)).collect()
+}
+
+/// Those of one test in one file stand together, and a long row of them is counted.
+fn warnings(told: &[Told]) -> Vec<String> {
+    let own = told.iter().filter(|own| own.answer == Answer::Warning);
+    let own: Vec<&Told> = own.collect();
+    let (findings, tests) = WARNINGS;
+    let mut out = Vec::new();
+    for group in own.chunk_by(|one, other| one.is_beside(other)) {
+        out.extend(group.iter().take(tests).map(|own| own.list(findings)));
+        let more = group.len().saturating_sub(tests);
+        if more > 0 {
+            let first = &group[0].test.name;
+            let (test, file) = (literal(&first.test), literal(&first.file));
+            out.push(format!(
+                "- {more} more of **{test}** in {file}, in the JSON file\n"
+            ));
+        }
+    }
+    out
 }
 
 /// `VIN: 24 V, at most 25 V`.
@@ -333,11 +370,7 @@ fn in_order(told: &[Told]) -> String {
         .iter()
         .filter(|own| own.answer == Answer::InOrder)
         .collect();
-    let same = |one: &&Told, other: &&Told| {
-        let [one, other] = [one, other].map(|own| &own.test.name);
-        (&one.test, &one.file) == (&other.test, &other.file)
-    };
-    for group in own.chunk_by(same) {
+    for group in own.chunk_by(|one, other| one.is_beside(other)) {
         let first = &group[0].test.name;
         let (test, file) = (literal(&first.test), literal(&first.file));
         let row = |(what, text): (String, String)| format!("| {what} | {file} | {text} |\n");
@@ -380,7 +413,7 @@ fn in_order(told: &[Told]) -> String {
 /// Each remark once, with the tests that make it.
 fn remarks(told: &[Told]) -> Vec<String> {
     let mut all: Vec<(&str, Vec<String>)> = Vec::new();
-    for own in told {
+    for own in told.iter().filter(|own| own.answer != Answer::Skipped) {
         for note in &own.test.notes {
             let name = title(&own.test.name);
             match all.iter_mut().find(|(text, _)| text == note) {

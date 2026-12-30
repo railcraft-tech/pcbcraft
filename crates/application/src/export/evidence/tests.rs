@@ -63,7 +63,10 @@ fn evidence() -> Evidence {
             findings: vec![far],
             ..line("EMCValidator", "emc", "return-path", TestStatus::Warning)
         },
-        line("EMCValidator", "emc", "esd-path", TestStatus::Skipped),
+        TestLine {
+            notes: vec!["disabled".into()],
+            ..line("EMCValidator", "emc", "esd-path", TestStatus::Skipped)
+        },
         line("VoltageRating", "caps", "C1 3.3V", TestStatus::Passed),
         line("NetNames", "nets", "/A", TestStatus::Passed),
         line("NetNames", "nets", "/B", TestStatus::Passed),
@@ -152,7 +155,7 @@ fn nothing_that_a_run_ends_with_is_left_out() {
         ),
         ("Not part of this run", "- drc"),
         ("Warnings", "SPI_CLK via far from ground"),
-        ("Skipped", "**EMCValidator.esd-path** in emc"),
+        ("Skipped", "**EMCValidator.esd-path** in emc: disabled\n"),
         (
             "In order",
             "| Simulation.level | plug | V(a\\|b): 0 V, at most 25 V |",
@@ -257,7 +260,20 @@ fn a_long_list_is_counted_and_not_cut_in_silence() {
         let name = format!("C{own} 16V");
         line("VoltageRating", "caps", &name, TestStatus::Passed)
     });
-    let lines = std::iter::once(via).chain(rows).collect();
+    let angles = (0..14).map(|own| {
+        let mut net = line(
+            "RoutingAngles",
+            "angles",
+            &format!("N{own}"),
+            TestStatus::Warning,
+        );
+        let texts = (0..5).map(|number| format!("angle {own}.{number}"));
+        net.findings = texts
+            .map(|text| Finding::new(TestStatus::Warning, text))
+            .collect();
+        net
+    });
+    let lines = std::iter::once(via).chain(rows).chain(angles).collect();
     let run = RunReport::new(lines, &RunTotals::default(), None);
     let page = Evidence::new("board".into(), "now".into(), run).page();
     assert!(
@@ -266,6 +282,11 @@ fn a_long_list_is_counted_and_not_cut_in_silence() {
     );
     assert!(
         page.contains("| VoltageRating | caps | 10 more, in the JSON file |"),
+        "{page}"
+    );
+    let warnings = section(&page, "Warnings");
+    assert!(
+        warnings.contains("  - angle 9.2\n  - and 2 more, in the JSON file\n- 4 more of **RoutingAngles** in angles, in the JSON file\n"),
         "{page}"
     );
 }

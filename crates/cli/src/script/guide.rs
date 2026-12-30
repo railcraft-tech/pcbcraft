@@ -21,6 +21,7 @@ macro_rules! pages {
 pub static GUIDE: &[Page] = pages![
     "ai.md",
     "board-setup.md",
+    "evidence.md",
     "exporting.md",
     "fields.md",
     "geometry.md",

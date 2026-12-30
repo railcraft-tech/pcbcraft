@@ -7,10 +7,10 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::commands::args::{
     type_list_help, AltArgs, BoardProfile, BoardSetupArgs, BomArgs, CplArgs, DatasheetArgs,
-    DownloadArgs, DrawingArgs, FileArgs, FootprintCompareArgs, FootprintExportArgs, InitTypeArgs,
-    InstallSkillsArgs, NetClassAddArgs, NetClassListArgs, NetClassRemoveArgs, NetDumpArgs, RunArgs,
-    ScriptApiArgs, ScriptListArgs, ScriptRunArgs, SearchArgs, ShowArgs, SingleRunArgs, SyncArgs,
-    TestsDir, TwoDArgs,
+    DownloadArgs, DrawingArgs, EvidenceArgs, FileArgs, FootprintCompareArgs, FootprintExportArgs,
+    InitTypeArgs, InstallSkillsArgs, NetClassAddArgs, NetClassListArgs, NetClassRemoveArgs,
+    NetDumpArgs, RunArgs, ScriptApiArgs, ScriptListArgs, ScriptRunArgs, SearchArgs, ShowArgs,
+    SingleRunArgs, SyncArgs, TestsDir, TwoDArgs,
 };
 use crate::commands::output::{Frontend, Outcome};
 
@@ -283,6 +283,8 @@ enum ExportKind {
     Gerbers(FileArgs),
     /// 2D drawing on A4.
     Drawing(DrawingArgs),
+    /// Run the tests and write down what came out, with the files and programs.
+    Evidence(EvidenceArgs),
     /// Orthographic render of the 3D view.
     #[command(name = "2d")]
     TwoD(TwoDArgs),
@@ -413,6 +415,7 @@ fn run() -> Result<()> {
             ExportKind::Cpl(args) => emit(commands::export::cpl(&cwd, &args)),
             ExportKind::Gerbers(args) => emit(commands::export::gerbers(&cwd, &args)),
             ExportKind::Drawing(args) => emit(commands::export::drawing(&cwd, &args)),
+            ExportKind::Evidence(args) => emit(commands::evidence::export(&cwd, &args)),
             ExportKind::TwoD(args) => emit(commands::export::two_d(&cwd, &args)),
         },
         Command::Tests { kind } => match kind {

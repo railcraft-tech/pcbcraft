@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use super::scheduler::TestContext;
 use super::validator::{ready_jobs, some, spec_schema, Job, Line, ValidatorInterface};
-use crate::export::{correct_position, jlcpcb_bom, unused_corrections_note};
+use crate::export::{correct_position, corrections_of, jlcpcb_bom, unused_corrections_note};
 use crate::ports::{CadDocument, EasyedaCad, Finding, PlacementFiles, Repair, TestStatus};
 
 pub struct CplRotation;
@@ -160,7 +160,7 @@ fn placed(files: &PlacementFiles, choices: &[FallbackChoice]) -> Result<Vec<Plac
         &files.positions,
         Some(&bom.csv),
         &files.corrections,
-        files.own_corrections.as_deref(),
+        corrections_of(files.own_corrections.as_deref())?,
         &[],
     )?;
     let mut placements = cpl.report.placements;

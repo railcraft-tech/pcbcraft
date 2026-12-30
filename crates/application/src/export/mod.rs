@@ -7,7 +7,7 @@ mod panel;
 mod pos;
 
 pub use bom::{jlcpcb_bom, JlcpcbBom};
-pub use cpl::{correct_position, five_columns, unused_corrections_note};
+pub use cpl::{correct_position, corrections_of, five_columns, unused_corrections_note};
 pub use drawing::mechanical_page;
 pub use lists::ListComparison;
 pub use panel::{bom_of_panel, choices_of, compare_panel, copies, correct_panel, PanelPart};

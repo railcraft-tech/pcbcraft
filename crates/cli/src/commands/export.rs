@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use pcbcraft_application::export::{
     bom_of_panel, choices_of, compare_panel, copies, correct_panel, correct_position,
-    is_header_only, jlcpcb_bom, mechanical_page, unused_corrections_note, JlcpcbBom,
-    ListComparison, PanelPart,
+    corrections_of, is_header_only, jlcpcb_bom, mechanical_page, unused_corrections_note,
+    JlcpcbBom, ListComparison, PanelPart,
 };
 use pcbcraft_application::geometry::{symbol_view, Guides};
 use pcbcraft_application::ports::{BoardSource, Fabrication, RotationDb};
@@ -82,6 +82,13 @@ struct OfPanel {
 }
 
 impl OfPanel {
+    fn schematics(&self) -> Vec<PathBuf> {
+        let boards = self.boards.iter();
+        boards
+            .map(|board| board.with_extension("kicad_sch"))
+            .collect()
+    }
+
     /// The variant that each board is fitted in. Two projects need not have the same
     /// ones, and a board without this one is fitted the usual way.
     fn variants<'a>(
@@ -125,6 +132,7 @@ fn of_panel(project: &Project) -> Result<Option<OfPanel>> {
         .map(|(own, name)| PanelPart {
             name: (!is_one).then_some(name),
             copies: all.iter().filter(|copy| own.has(copy)).cloned().collect(),
+            turned: origin.turned.clone(),
             ..PanelPart::default()
         });
     Ok(Some(OfPanel {
@@ -132,6 +140,18 @@ fn of_panel(project: &Project) -> Result<Option<OfPanel>> {
         boards,
         note: String::new(),
     }))
+}
+
+/// Which boards of a panel do not have the variant that its files are made for.
+fn variant_note(project: &Project, variant: Option<&str>) -> Result<String> {
+    let (Some(name), Some(mut of)) = (variant, of_panel(project)?) else {
+        return Ok(String::new());
+    };
+    let schematics = of.schematics();
+    if schematics.len() > 1 && schematics.iter().all(|own| own.is_file()) {
+        of.variants(&schematics, name)?;
+    }
+    Ok(of.note)
 }
 
 /// Files of an old panel are of an old board.
@@ -163,13 +183,7 @@ fn bills(
         Some(of) if of.boards.len() > 1 && named.is_some() => {
             bail!("a panel of several boards takes the schematic of each one, so leave out --schematic")
         }
-        Some(of) if named.is_none() => {
-            let own = of
-                .boards
-                .iter()
-                .map(|board| board.with_extension("kicad_sch"));
-            own.collect()
-        }
+        Some(of) if named.is_none() => of.schematics(),
         _ => vec![project.schematic.clone().context("no schematic")?],
     };
     let choices = match &of {
@@ -300,6 +314,7 @@ fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
         text,
     )
     .after(&panel_note(board))
+    .after(&variant_note(&project, variant)?)
     .about([saved]))
 }
 
@@ -319,15 +334,13 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
     let (csv, changes, compared) = match &mut lists.of_panel {
         Some(of) => {
             report += &of.note;
-            let is_one = of.boards.len() == 1;
             for (board, part) in of.boards.iter().zip(&mut of.parts) {
-                // Boards from two projects have corrections of their own.
-                let folder = board.parent().filter(|_| !is_one && args.local.is_none());
-                let own = folder.filter(|folder| folder.join("pcbcraft.yaml").is_file());
-                let (said, text) = corrections(own.unwrap_or(cwd), args, board)?;
-                if !report.contains(&said) {
-                    report += &said;
-                }
+                let folder = settings_folder(cwd, args, (board, &of.boards));
+                let (said, text) = corrections(folder, args, board)?;
+                report += &match &part.name {
+                    Some(name) if !said.is_empty() => format!("{name}: {said}"),
+                    _ => said,
+                };
                 part.corrections = text;
             }
             let own = correct_panel(positions, &of.parts, &database, &extras)?;
@@ -335,9 +348,9 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
             (own.csv.clone(), own.told(args.verbose), compared)
         }
         None => {
-            let (said, local) = corrections(cwd, args, &lists.origin)?;
+            let (said, local) = corrections(Some(cwd), args, &lists.origin)?;
             report += &said;
-            let (bom, local) = (lists.bom.as_deref(), local.as_deref());
+            let (bom, local) = (lists.bom.as_deref(), corrections_of(local.as_deref())?);
             let own = correct_position(positions, bom, &database, local, &extras)?;
             let changes = own.told(args.verbose);
             let compared = match bom {
@@ -360,10 +373,34 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
     Ok(with_comparison(file.after(&report), &compared).about(lists.saved))
 }
 
-/// What there is to say about the corrections of a project, and their text.
-/// `origin` is its board, or a position file.
-fn corrections(cwd: &Path, args: &CplArgs, origin: &Path) -> Result<(String, Option<String>)> {
-    Ok(match own_corrections(cwd, args.local.as_deref())? {
+/// Where the `pcbcraft.yaml` is that holds for a board of a panel. One of the current
+/// folder is that of all boards, but not when it is the project of another one: both
+/// can have a J1.
+fn settings_folder<'a>(
+    cwd: &'a Path,
+    args: &CplArgs,
+    (board, all): (&'a Path, &[PathBuf]),
+) -> Option<&'a Path> {
+    if all.len() == 1 || args.local.is_some() {
+        return Some(cwd);
+    }
+    let own = board.parent();
+    let own = own.filter(|folder| folder.join("pcbcraft.yaml").is_file());
+    let here = cwd.canonicalize();
+    let here = here.as_deref().unwrap_or(cwd);
+    let is_of_another = all.iter().any(|other| other.parent() == Some(here));
+    own.or((!is_of_another).then_some(cwd))
+}
+
+/// What there is to say about the corrections of a project, and their text. `folder`
+/// has its settings, and `origin` is its board, or a position file.
+fn corrections(
+    folder: Option<&Path>,
+    args: &CplArgs,
+    origin: &Path,
+) -> Result<(String, Option<String>)> {
+    let own = folder.map(|folder| own_corrections(folder, args.local.as_deref()));
+    Ok(match own.transpose()?.flatten() {
         Some((_, text)) if args.quiet => (String::new(), Some(text)),
         Some((file, text)) => {
             let said = format!("Corrections of the project: {}\n", file.display());
@@ -478,8 +515,12 @@ fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let name = format!("{}-gerbers.zip", stem_of(&project, variant));
     let target = Target::of(cwd, args.output.as_deref(), &name);
     let file = Outcome::file(name, MediaType::Zip, bytes, target);
-    let note = panel_note(board) + rules_note(&kicad, board).as_str();
-    Ok(file.after(&note).about([saved]))
+    let notes = [
+        panel_note(board),
+        variant_note(&project, variant)?,
+        rules_note(&kicad, board),
+    ];
+    Ok(file.after(&notes.concat()).about([saved]))
 }
 
 /// The last moment to hear that DRC was silent about what cannot be made.
@@ -685,7 +726,9 @@ mod tests {
     use pcbcraft_domain::geometry::{board_window, Face, Point};
     use serde_json::json;
 
-    use super::{cpl, loose_note, picture_name, requested_face, two_d, LooseRules, Smallest};
+    use super::{
+        cpl, loose_note, picture_name, requested_face, settings_folder, two_d, LooseRules, Smallest,
+    };
     use crate::commands::args::{CplArgs, TwoDArgs};
     use crate::commands::output::{Frontend, Product, ScratchDir};
     use pcbcraft_application::ports::BoardSource;
@@ -704,6 +747,44 @@ mod tests {
         assert_eq!(picture_name("pi", None, None), "pi-2d.png");
         let wrong = requested_face(Some("left")).unwrap_err();
         assert!(wrong.to_string().contains("not 'left'"), "{wrong}");
+    }
+
+    #[test]
+    fn a_board_never_gets_the_corrections_of_another_one() {
+        let dir = ScratchDir::new("settings").canonicalize().unwrap();
+        for folder in ["main", "relay", "orders"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        let boards = ["main", "relay"].map(|name| dir.join(name).join("board.kicad_pcb"));
+        let set =
+            |folder: &str| std::fs::write(dir.join(folder).join("pcbcraft.yaml"), "").unwrap();
+        let none = CplArgs::default();
+        let of = |cwd: &str, args: &CplArgs| {
+            let cwd = dir.join(cwd);
+            boards.each_ref().map(|board| {
+                let folder = settings_folder(&cwd, args, (board, &boards));
+                folder.map(|own| own.file_name().unwrap().to_str().unwrap().to_string())
+            })
+        };
+        set("orders");
+        assert_eq!(
+            of("orders", &none),
+            [Some("orders".into()), Some("orders".into())]
+        );
+        set("main");
+        assert_eq!(of("main", &none), [Some("main".into()), None]);
+        assert_eq!(
+            of("orders", &none),
+            [Some("main".into()), Some("orders".into())]
+        );
+        let named = CplArgs {
+            local: Some("own.yaml".into()),
+            ..CplArgs::default()
+        };
+        assert_eq!(
+            of("main", &named),
+            [Some("main".into()), Some("main".into())]
+        );
     }
 
     /// Needs `kicad-cli`, as the test of the frame does.

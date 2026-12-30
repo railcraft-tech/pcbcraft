@@ -35,6 +35,8 @@ use crate::scratch::ScratchDir;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanelOrigin {
     pub boards: Vec<PanelBoard>,
+    /// The names of the copies that are turned by 180 degrees.
+    pub turned: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +76,10 @@ pub fn origin(panel: &Path) -> Option<PanelOrigin> {
         }
     });
     let boards = boards.collect();
-    Some(PanelOrigin { boards })
+    Some(PanelOrigin {
+        boards,
+        turned: project::turned_of(&project),
+    })
 }
 
 const BOARD: &str = "kicad_pcb";

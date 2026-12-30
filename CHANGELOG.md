@@ -1,0 +1,56 @@
+# Changelog
+
+What changes for whoever uses pcbcraft, newest first. There are no numbered releases yet, so a section is the day on which something came to `main`. Why something is as it is stands in [context/plans](context/plans).
+
+## Unreleased
+
+Built after [plan 018](context/plans/018-what-was-left-open.md).
+
+## 2026-12-30
+
+### Added
+
+- `panel make`: several copies of a board in one piece, with rails, marks, and tabs or V-cuts. All exports take the project of a panel ([guide](docs/user-guide/panels.md)).
+- The field `LCSC-Fallback` of a symbol names its spare parts. `PartAvailability` asks for them when there is too little of the first part, and `export bom` and `export cpl` order them with `--use-fallback`.
+- The test `CplRotation`: does each part of the CPL come to lie on its pads? It gives the rule for `corrections.yaml` when not.
+- `export.corrections` in `pcbcraft.yaml` names the file with the corrections of the CPL.
+- Texts and lines of the silkscreen in a draft: `b.texts()`, `d.text`, `d.line`, `d.set_text`, `d.erase`.
+- Vias of ground beside those of signals: `return_vias` of `d.route` and `d.autoroute`, and `d.stitch(#{ beside })`.
+- `kicad update-pcb --footprint REF=LIBRARY:NAME` for a part that is only on the board, `footprint export` for the footprints of a board, and `stackup apply` changes the number of copper layers.
+- `d.set_text` for schematics, `atMm` in what a schematic reports, and `schematic().parts` with the fields.
+- `ringingLeft` in the answer of `b.fields`, and the argument `ringing`.
+- `parts download-model --models-only`, and a cache for what EasyEDA answered.
+- `JLCPCBDFM`: `assembly-size`, and `allow` for single parts of a check.
+
+### Changed
+
+- `export bom` and `export cpl` end with the exit code 1 when the two lists do not match. The files are written.
+- `export cpl` names only the parts that a rule has turned. `--verbose` has all.
+- `EMCValidator.esd-path` measures distances and no longer counts vias: the setting `minVias` is gone.
+- `parts search` reads the standard input only for the file `-`.
+
+### Fixed
+
+- A hidden reference stays hidden when a part gets another footprint.
+- `update-pcb` names the tracks that it leaves on pads of another net, and `d.unroute(#{ pad })` finds them.
+- `JLCPCBDFM.annular-ring` no longer holds vias to the limit for pins, `silk-to-pad` measures a text where KiCad draws it.
+- Fewer false alarms of `EMCValidator` (`clock-routing`, `return-path`, `decoupling`) and of the script `plane-gaps`.
+- A run of `b.fields` that somebody stopped no longer counts as finished.
+- The corners of a `gr_rect` with a radius are round.
+
+## 2026-12-29
+
+### Added
+
+- The stackups of JLCPCB and its impedance calculator: `stackup list|apply` and `impedance`.
+- Routing of whole boards: `d.autoroute` plans all nets together, `d.arrange` places parts, `d.via_places` counts the places for vias, and `b.draft(#{ rules })` tries other rules.
+- Changes to a schematic that is there, and to a board that nobody has open.
+- The tests `FootprintSync`, `PadMask`, and `ThermalVias`.
+
+### Changed
+
+- pcbcraft is under the PolyForm Noncommercial licence, or a commercial one ([COMMERCIAL.md](COMMERCIAL.md)). KiCad's API is spoken by a program of its own, `pcbcraft-kicad-bridge`.
+
+## Before
+
+Exports, geometry, tests, scripts, simulations with ngspice, GHDL, Elmer, and openEMS, and the MCP server. `git log` has the details.

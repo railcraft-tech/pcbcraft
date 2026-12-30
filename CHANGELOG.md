@@ -10,6 +10,7 @@ Built after [plan 021](context/plans/021-a-review-for-ce.md).
 
 - [`export evidence`](docs/user-guide/evidence.md) draws a chart of each curve that `Simulation`, `PortImmunity`, `FrequencyResponse`, and `SpectrumLimits` judged, with its limit, into a folder beside the page, and the page shows them.
 - The skill `pcbcraft-certification`: how to prepare a board for EMC and radio approval, from the questions about the product to `pcbcraft.yaml`, the tests for each kind of connector, what their results mean, and the plan for the laboratory.
+- The command `/review-pcb-ce` for an agent: a complete review of a board for CE that ends in a PDF, with findings, numbers, charts, and the record of the tests. Only a person starts it.
 
 ### Changed
 

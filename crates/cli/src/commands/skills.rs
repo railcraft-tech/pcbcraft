@@ -237,7 +237,8 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/.skills");
         let bundled: Vec<_> = files().iter().map(|file| file.path).collect();
         assert!(bundled.contains(&"pcbcraft/reference.md"), "{bundled:?}");
-        for name in dist_skills(&root) {
+        for folder in fs::read_dir(&root).unwrap() {
+            let name = folder.unwrap().file_name().into_string().unwrap();
             let page = format!("{name}/SKILL.md");
             assert!(bundled.contains(&page.as_str()), "{page}: {bundled:?}");
         }
@@ -253,18 +254,9 @@ mod tests {
         let guide = fs::read_to_string(root.join("docs/user-guide/ai.md")).unwrap();
         let list = guide.split("There are ").nth(1).unwrap();
         let list = list.split("each in its own folder").next().unwrap();
-        for name in dist_skills(&root.join("dist/.skills")) {
+        for name in skill_names() {
             assert!(list.contains(&format!("`{name}`")), "{name}: {list}");
         }
-    }
-
-    fn dist_skills(root: &Path) -> Vec<String> {
-        let folders = fs::read_dir(root).unwrap().map(|entry| entry.unwrap());
-        let names: Vec<_> = folders
-            .map(|folder| folder.file_name().into_string().unwrap())
-            .collect();
-        assert!(names.len() > 1, "{names:?}");
-        names
     }
 
     #[test]

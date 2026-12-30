@@ -28,7 +28,7 @@ Some tools need another program: `spice_run` ngspice, `ghdl_run` GHDL, `elmer_ru
 
 ## Skills
 
-`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are twelve: `pcbcraft`, `pcbcraft-scripting`, `pcbcraft-spice`, `pcbcraft-fields`, `pcbcraft-ghdl`, `pcbcraft-kicad`, `pcbcraft-schematic`, `pcb-automated-tests`, `lcsc`, `emc`, `pcbcraft-certification`, and `pcbcraft-evidence`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `pcbcraft skills install codex` writes them the same way into `.agents/skills`, where Codex looks for them. `--global` writes them for every project: `~/.cursor/skills/pcbcraft`, `~/.claude/skills`, or `~/.agents/skills`.
+`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are thirteen: `pcbcraft`, `pcbcraft-scripting`, `pcbcraft-spice`, `pcbcraft-fields`, `pcbcraft-ghdl`, `pcbcraft-kicad`, `pcbcraft-schematic`, `pcb-automated-tests`, `lcsc`, `emc`, `pcbcraft-certification`, `pcbcraft-evidence`, and `review-pcb-ce`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `pcbcraft skills install codex` writes them the same way into `.agents/skills`, where Codex looks for them. `--global` writes them for every project: `~/.cursor/skills/pcbcraft`, `~/.claude/skills`, or `~/.agents/skills`.
 
 An existing copy of a bundled file is replaced, and copies in the layout of an older version are removed. Other skill directories are left in place. For Claude and Codex, `pcbcraft/.installed-skills` in that directory lists the folders that pcbcraft wrote. If a skill of the same name is there that pcbcraft did not write, for example your own `emc`, the command writes nothing and names it. `--force` replaces its files.
 
@@ -44,6 +44,8 @@ Four skills share this subject, and each has one part of it:
 | `emc` | What does this finding of `EMCValidator` mean, and how is it repaired? |
 | `pcbcraft`, its page on EU rules | Which laws and standards are there? |
 | `pcbcraft-evidence` | What exactly was checked for this revision, and with what result? Also without any CE, before an order or for a customer |
+
+**For a complete review with a report, type `/review-pcb-ce`** in the folder of the project. The agent looks at the project, asks once for what no file says, adds the settings and the tests, runs them, and writes `reviews/ce-<date>/review.pdf`: findings with their repair, numbers, charts, what is open, and the record of the tests behind it. It does not change the schematic or the board. Say behind the command what matters most, such as `/review-pcb-ce only the USB input`. An agent never starts this by itself: without the command it answers in the conversation and makes no PDF.
 
 ### Design knowledge
 

@@ -666,8 +666,11 @@ fn ngspice_scripts_answer() {
         "{weak}"
     );
     assert_eq!(weak["ok"], false, "{weak}");
+    let guessed = &weak["guessed"][0];
+    assert!(guessed.as_str().unwrap().starts_with("bandwidth"), "{weak}");
     let faster = sheets.json("pdn", &[&args[..], &["bandwidth=200kHz"]].concat());
     assert_eq!(faster["ok"], true, "{faster}");
+    assert_eq!(faster["guessed"], json!([]), "{faster}");
     assert!(number(&faster["dipVolts"]) < 0.03, "{faster}");
 
     // The pins of U1 stand for a clamp at the plug, 2 nH from the ground.

@@ -14,7 +14,8 @@ Built after [plan 019](context/plans/019-what-was-left-open.md).
 - The test `Models3D`: a 3D model that is missing, lies beside its part, or is in the board or above it. With `cases` it checks parts, pins, and the board against a STEP file of a case.
 - `b.clearance_3d()` in scripts, also for a draft: how close parts, their pins, and the bare board come to a STEP file or to other parts, where, and whether they go through each other.
 - `EMCValidator`, `pair-impedance`: the impedance of USB, HDMI, SuperSpeed, and Ethernet pairs, calculated with Elmer and compared with what they need.
-- `EMCValidator`, `converter-loop`: the hot loop of each switching converter, and whether a small ceramic capacitor or the place for a snubber is missing.
+- `EMCValidator`, `converter-loop`: the hot loop of each switching converter, its nanohenries when it is routed, and whether a small ceramic capacitor or the place for a snubber is missing.
+- `b.inductance("U1.6", "GND")` in scripts: the inductance between a pad and the plane of a net, through the capacitors between them, through the parts that `through` names, or back to the pad in `to`. With a part, a table of all its pads. No program is needed, and a draft can be asked as well.
 - The test `MetalClearance`: copper of another net under a nut, a washer, or the head of a screw. The field `Metal-Diameter` of a part says how wide the metal is.
 - `geometry find-free` for a via says in `almost` why there is no place: where one nearly fits, what is in the way, and how much is missing.
 - `d.apply()` changes texts and lines on a board that is open in KiCad too, with version 0.2 or later of `pcbcraft-kicad-bridge`.
@@ -32,7 +33,8 @@ Built after [plan 019](context/plans/019-what-was-left-open.md).
 ### Changed
 
 - `PartAvailability` no longer asks for parts that are not fitted or not in the bill of materials.
-- `b.impedance` is much faster on boards with large pours.
+- `b.impedance`, `b.current`, and `b.heat` are much faster on boards with large pours.
+- `EMCValidator.return-path` looks for places of vias side by side: 20 s in place of 53 s on a large board.
 - The names of pins come from the schematic when the board file has none.
 - `panel make` names all parts too near a tab, ceramic capacitors first, and keeps tabs away from capacitors behind a connector.
 - When no tab fits, `panel make` names what is in the way and where, and the flags that work. It also finds places between vias that it missed before.

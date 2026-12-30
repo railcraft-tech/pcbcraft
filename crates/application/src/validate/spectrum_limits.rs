@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use anyhow::{ensure, Context, Result};
+use pcbcraft_domain::chart::{self, Chart, Course, Panel, Scale};
 use pcbcraft_domain::circuit::Unit;
 use pcbcraft_domain::spectrum::{
     harmonic_at, read_table, shown_hertz, Band, Columns, Comparison, Curve, Detector, Excess, Gap,
@@ -494,9 +495,11 @@ impl LimitArgs {
             }
             None => name.to_string(),
         };
+        let chart = limit.chart(&short, &measured.trace, &line);
         Ok(Line {
             notes,
             held: closest.iter().map(|own| limit.held(own)).collect(),
+            charts: chart.into_iter().collect(),
             ..Line::from_findings(&short, findings, CAP)
         })
     }
@@ -534,6 +537,34 @@ impl Limit {
 
     fn value(&self, decibels: f64) -> f64 {
         self.unit.from_decibels(decibels, self.ohms)
+    }
+
+    /// The limit, and the trace from its first frequency to its last.
+    fn chart(&self, title: &str, trace: &Trace, line: &LimitLine) -> Option<Chart> {
+        let place = |own: &Point| (own.hertz, self.value(own.level));
+        let [from, to] = line.range();
+        let points = trace.points().iter();
+        let points = points.filter(|own| (from..=to).contains(&own.hertz));
+        let unit = self.unit.unit();
+        let pieces = line.course();
+        let pieces = pieces.iter().map(|own| own.iter().map(place).collect());
+        let panel = Panel {
+            name: "Level".into(),
+            unit: unit.symbol().into(),
+            scale: match unit.is_decibel() {
+                true => Scale::Linear,
+                false => Scale::Logarithmic,
+            },
+            lines: vec![chart::Line {
+                name: format!("trace, {}", receiver(&trace.receiver)),
+                points: points.map(place).collect(),
+            }],
+            levels: vec![chart::Level {
+                name: format!("limit for {}", self.receiver.detector.name()),
+                course: Course::Pieces(pieces.collect()),
+            }],
+        };
+        Chart::over_frequency(Some(title.into()), vec![panel]).drawable()
     }
 
     /// The level that is closest to the limit, when all of them are below.
@@ -761,6 +792,24 @@ mod tests {
         // Nobody asked about U3 here.
         let quiet = spec(json!({}), "peak", json!({ "frequencies": [] }));
         assert!(line_of(quiet).unwrap().texts()[0].ends_with("56.0 dBµV"));
+    }
+
+    #[test]
+    fn the_chart_has_the_trace_only_where_there_is_a_limit() {
+        let part = json!({ "from": "1.494MHz", "to": "1.506MHz" });
+        let own = line_of(spec(json!({}), "quasi-peak", part)).unwrap();
+        let [chart] = own.charts.as_slice() else {
+            panic!("{own:?}");
+        };
+        assert_eq!(chart.title.as_ref(), Some(&own.name));
+        assert_eq!(chart.ends(), (1.494e6, 1.506e6));
+        let panel = &chart.panels[0];
+        assert_eq!((&*panel.unit, panel.scale), ("dBµV", Scale::Linear));
+        let points = [(1.496e6, 50.0), (1.5e6, 58.2), (1.504e6, 50.0)];
+        assert_eq!(panel.lines[0].points, points);
+        let course = Course::Pieces(vec![vec![(1.494e6, 56.0), (1.506e6, 56.0)]]);
+        assert_eq!(panel.levels[0].name, "limit for quasi-peak");
+        assert_eq!(panel.levels[0].course, course);
     }
 
     #[test]

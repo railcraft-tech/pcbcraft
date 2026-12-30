@@ -429,7 +429,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "export_evidence",
-            description: "Run the tests and write down what came out, for the user's own technical documentation: every test that failed, warned, was skipped, has no result, or found nothing, with values and limits, the names and SHA-256 of the files, the versions of the programs, and the time. Writes a page (Markdown) and the same as data (JSON), from one run. Exit code 0 means that the record is written, also when tests failed: read the counts in the notes. It is no proof that a product meets a law or a standard; never call it one. The skill pcbcraft-evidence says how to use it.",
+            description: "Run the tests and write down what came out, for the user's own technical documentation: every test that failed, warned, was skipped, has no result, or found nothing, with values and limits, the names and SHA-256 of the files, the versions of the programs, and the time. Writes a page (Markdown), a chart for each curve that a test judged, and the same as data (JSON), from one run. Exit code 0 means that the record is written, also when tests failed: read the counts in the notes. It is no proof that a product meets a law or a standard; never call it one. The skill pcbcraft-evidence says how to use it.",
             input_schema: schema(
                 json!({
                     "directory": {"type": "string", "description": "Directory of JSON files. Defaults to tests/pcbcraft."},

@@ -7,11 +7,14 @@ mod page;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
+
+use pcbcraft_domain::chart::Chart;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::digest::sha256_hex;
-use crate::validate::RunReport;
+use crate::validate::{RunReport, TestName};
 
 /// Of the data. It grows when a reader of the old one would misunderstand it.
 const VERSION: u32 = 1;
@@ -29,6 +32,20 @@ pub struct Evidence {
     /// What the project says that only a document or a laboratory can show.
     pub documents: Vec<Document>,
     pub run: RunReport,
+    /// None when nothing stands beside the record that could hold them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Picture>,
+}
+
+/// A curve that a test judged, with its limit.
+#[derive(Debug, Serialize)]
+pub struct Picture {
+    #[serde(flatten)]
+    pub name: TestName,
+    /// Its file, as seen from the record, with `/` between the folder and the name.
+    pub picture: String,
+    #[serde(skip)]
+    pub chart: Chart,
 }
 
 /// A program that the tests could ask, and not one that they did ask.
@@ -129,6 +146,22 @@ impl Evidence {
             files: Vec::new(),
             documents: Vec::new(),
             run,
+            pictures: Vec::new(),
+        }
+    }
+
+    /// Gives each curve of the run a file in a folder beside the record.
+    pub fn picture_in(&mut self, folder: &str) {
+        let mut taken = BTreeSet::new();
+        for test in &mut self.run.tests {
+            for chart in std::mem::take(&mut test.charts) {
+                let file = file_name(&test.name, &mut taken);
+                self.pictures.push(Picture {
+                    name: test.name.clone(),
+                    picture: format!("{folder}/{file}"),
+                    chart,
+                });
+            }
         }
     }
 
@@ -137,6 +170,23 @@ impl Evidence {
     pub fn is_of_one_state(&self) -> bool {
         !self.files.iter().any(|file| file.changed)
     }
+}
+
+/// `plug-peak.png`, and a number for the next one of the same test. A name in a
+/// file of a test may have signs that no file can have.
+fn file_name(name: &TestName, taken: &mut BTreeSet<String>) -> String {
+    let parts = [Some(&name.file), name.subtest.as_ref()];
+    let parts: Vec<&str> = parts.into_iter().flatten().map(String::as_str).collect();
+    let is_plain = |own: char| own.is_alphanumeric() || matches!(own, '-' | '_' | '.');
+    let stem = parts.join("-").replace(|own| !is_plain(own), "-");
+    let names = (1..).map(|count| match count {
+        1 => format!("{stem}.png"),
+        _ => format!("{stem}-{count}.png"),
+    });
+    let mut names = names.skip_while(|own| taken.contains(&own.to_lowercase()));
+    let own = names.next().unwrap_or_default();
+    taken.insert(own.to_lowercase());
+    own
 }
 
 impl FileState {

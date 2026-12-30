@@ -170,12 +170,28 @@ impl Evidence {
         out += &in_order(&told);
         section(
             &mut out,
+            "Charts",
+            "What the tests calculated or read, each with the limit that it is held against. They are of the same run.",
+            &self.charts(),
+        );
+        section(
+            &mut out,
             "What the tests say about themselves",
             "Mostly what they leave out or assume.",
             &remarks(&told),
         );
         out += &self.state();
         out
+    }
+
+    fn charts(&self) -> Vec<String> {
+        let pictures = self.pictures.iter().enumerate();
+        let pictures = pictures.map(|(index, own)| {
+            let gap = if index == 0 { "" } else { "\n" };
+            let title = own.chart.title.as_deref().unwrap_or_default();
+            format!("{gap}![{}](<{}>)\n", literal(title), own.picture)
+        });
+        pictures.collect()
     }
 
     fn told(&self) -> Vec<Told<'_>> {

@@ -20,6 +20,7 @@ use pcbcraft_kicad::command::KiCadCli;
 use pcbcraft_kicad::project::resolve_in;
 use pcbcraft_kicad::project_files::{files_of, title_of};
 use pcbcraft_kicad::saved::SavedFile;
+use pcbcraft_render::chart_png;
 
 use super::args::{EvidenceArgs, OutputFormat};
 use super::output::{place, MediaType, Outcome, Product, ScratchDir, Target, INLINE};
@@ -71,8 +72,18 @@ fn export_result(cwd: &Path, args: &EvidenceArgs) -> Result<Outcome> {
     record.asked = asked;
     record.files = files.after_the_run();
     record.documents = documents(cwd, &config);
+    let targets = targets(cwd, args, &name);
     let mut products = Vec::new();
-    for (format, target) in targets(cwd, args, &name) {
+    if let Some((beside, folder)) = picture_folder(&targets) {
+        record.picture_in(&folder);
+        for own in &record.pictures {
+            let target = Target::Given(beside.join(&own.picture));
+            let bytes = chart_png(&own.chart)?;
+            let file = Outcome::file(&own.picture, MediaType::Png, bytes, target);
+            products.push(file.product);
+        }
+    }
+    for (format, target) in targets {
         let text = match format {
             OutputFormat::Json => serde_json::to_string_pretty(&record)? + "\n",
             _ => record.page(),
@@ -265,6 +276,17 @@ fn targets(cwd: &Path, args: &EvidenceArgs, name: &str) -> Vec<(OutputFormat, Ta
     both.map(target).into()
 }
 
+/// Where the pictures of a page go: its folder, and the name of theirs in it. A
+/// page that is no file has nothing beside it.
+fn picture_folder(targets: &[(OutputFormat, Target)]) -> Option<(PathBuf, String)> {
+    let page = targets.iter().find_map(|(format, target)| match target {
+        Target::Default(path) | Target::Given(path) if *format != OutputFormat::Json => Some(path),
+        _ => None,
+    })?;
+    let stem = page.file_stem()?.to_string_lossy();
+    Some((page.parent()?.to_path_buf(), format!("{stem}-charts")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +318,18 @@ mod tests {
                 (OutputFormat::Json, given("/work/out/board-1.2.json")),
             ]
         );
+    }
+
+    #[test]
+    fn pictures_go_beside_a_page_that_is_a_file() {
+        let folder = |output, format| picture_folder(&written(output, format));
+        let there = |own: &str, name: &str| Some((PathBuf::from(own), name.to_string()));
+        assert_eq!(folder(None, None), there("/work", "board-evidence-charts"));
+        let own = folder(Some("out/board-1.2"), None);
+        assert_eq!(own, there("/work/out", "board-1.2-charts"));
+        for output in ["-", "inline", "own.json"] {
+            assert_eq!(folder(Some(output), None), None, "{output}");
+        }
     }
 
     #[test]

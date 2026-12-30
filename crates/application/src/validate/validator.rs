@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use jsonschema::{Draft, Validator as JsonValidator};
+use pcbcraft_domain::chart::Chart;
 use serde_json::{json, Map, Value};
 
 use crate::ports::{Finding, Held, TestStatus};
@@ -21,6 +22,8 @@ pub struct Line {
     pub details: Vec<Finding>,
     /// What is inside its limits. The data of a run has it, and nothing prints it.
     pub held: Vec<Held>,
+    /// The curves that were judged, with their limits. Only a record draws them.
+    pub charts: Vec<Chart>,
     /// Findings printed; the rest are counted. `None` prints all of them.
     pub cap: Option<usize>,
     /// Print which findings of a failed line only warn.
@@ -37,6 +40,7 @@ impl Default for Line {
             notes: Vec::new(),
             details: Vec::new(),
             held: Vec::new(),
+            charts: Vec::new(),
             cap: None,
             marks_warnings: false,
             assertions: 1,

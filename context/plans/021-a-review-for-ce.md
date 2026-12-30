@@ -14,7 +14,7 @@ Asked on 2026-12-30: a skill with detailed instructions for `pcbcraft.yaml`, for
 
 | Stage | What | Done when | State |
 |---|---|---|---|
-| 1. Charts | A line of these four tests carries the chart of what it judged, and `export evidence` writes them | A record of a real board shows each curve with its limit | |
+| 1. Charts | A line of these four tests carries the chart of what it judged, and `export evidence` writes them | A record of a real board shows each curve with its limit | Done 2026-12-30: seven charts for a copy of a real board, from four tests of its USB input |
 | 2. Report | `pcbcraft export report a.md b.md -o report.pdf`: headings, tables, lists, pictures, links, page numbers, a table of contents | The record of a real board and a written review are one readable PDF | |
 | 3. Skill | `pcbcraft-certification` | Each file in it that is shown as an example runs | |
 | 4. Prompt template | `review-pcb-ce` | A review of a copy of a real board, from the first question to the PDF | |

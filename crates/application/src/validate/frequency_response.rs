@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
+use pcbcraft_domain::chart::{self, Chart, Level, Panel, Scale};
 use pcbcraft_domain::circuit::{Response, Unit};
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
@@ -14,6 +15,7 @@ use serde_json::{json, Value};
 use super::limits::{limit_schema, Limits, Reading};
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
+use crate::circuit::arguments::amount;
 use crate::circuit::spec::{with_circuit, CircuitSpec, Named};
 use crate::circuit::{decibels, Circuit, Question, SweepArgs, TEST_LIMIT};
 use crate::ports::CircuitSimulator;
@@ -222,24 +224,84 @@ impl Expected {
             let other = circuit.without(&self.without).context("without")?;
             response = response.compared_with(&ask(&other)?)?;
         }
-        if let Some(hertz) = product.harmonics_of(self.harmonics_of.as_ref())? {
-            response = self.at_harmonics(&response, hertz)?;
-        }
-        let is_ratio = self.gain.is_some() || !self.without.is_empty();
-        let unit = if is_ratio { Unit::Decibel } else { Unit::Ohm };
-        let ends = response.smallest().zip(response.largest());
+        let harmonics = product.harmonics_of(self.harmonics_of.as_ref())?;
+        let harmonics = harmonics.map(|hertz| self.at_harmonics(&response, hertz));
+        let harmonics = harmonics.transpose()?;
+        let judged = harmonics.as_ref().unwrap_or(&response);
+        let ends = judged.smallest().zip(judged.largest());
         let (smallest, largest) = ends.context("the simulator gave no points")?;
         let extremes = [smallest, largest].map(|own| Reading {
-            value: if is_ratio {
-                decibels(own.size)
-            } else {
-                own.size
-            },
+            value: self.value(own.size),
             at: Some((own.hertz, Unit::Hertz)),
         });
         let (short, sentence) = self.what();
         let name = format!("{name} {short}");
-        self.limits.line(&name, &sentence, unit, extremes)
+        let line = self.limits.line(&name, &sentence, self.unit(), extremes)?;
+        let chart = self.chart(&line.name, &short, &response, harmonics.as_ref())?;
+        Ok(Line {
+            charts: chart.into_iter().collect(),
+            ..line
+        })
+    }
+
+    fn is_ratio(&self) -> bool {
+        self.gain.is_some() || !self.without.is_empty()
+    }
+
+    fn unit(&self) -> Unit {
+        match self.is_ratio() {
+            true => Unit::Decibel,
+            false => Unit::Ohm,
+        }
+    }
+
+    fn value(&self, size: f64) -> f64 {
+        match self.is_ratio() {
+            true => decibels(size),
+            false => size,
+        }
+    }
+
+    /// The whole answer, and the harmonics on it when only they are judged.
+    fn chart(
+        &self,
+        title: &str,
+        what: &str,
+        response: &Response,
+        harmonics: Option<&Response>,
+    ) -> Result<Option<Chart>> {
+        let line = |name: String, own: &Response| {
+            let points = own.samples().iter();
+            let points = points.map(|own| (own.hertz, self.value(own.size)));
+            chart::Line {
+                name,
+                points: points.collect(),
+            }
+        };
+        let mut lines = vec![line(what.into(), response)];
+        // One harmonic alone is no line.
+        let harmonics = harmonics.filter(|own| own.samples().len() > 1);
+        lines.extend(harmonics.map(|own| line("at the harmonics, which count".into(), own)));
+        let unit = self.unit();
+        let limits = [
+            ("at least", &self.limits.min),
+            ("at most", &self.limits.max),
+        ];
+        let levels = limits.into_iter().filter_map(|(name, limit)| {
+            let limit = amount(limit.as_ref()?, unit);
+            Some(limit.map(|own| Level::flat(name, own)))
+        });
+        let panel = Panel {
+            name: if self.is_ratio() { "Gain" } else { "Impedance" }.into(),
+            unit: unit.symbol().into(),
+            scale: match self.is_ratio() {
+                true => Scale::Linear,
+                false => Scale::Logarithmic,
+            },
+            lines,
+            levels: levels.collect::<Result<_>>()?,
+        };
+        Ok(Chart::over_frequency(Some(title.into()), vec![panel]).drawable())
     }
 
     fn question(&self) -> Result<Question<'_>> {
@@ -394,6 +456,15 @@ mod tests {
         let own = lines(expect("U3"), &product).unwrap();
         assert_eq!(own[0].status, TestStatus::Passed, "{own:?}");
         assert!(own[0].name.contains("6.02 dB to "), "{own:?}");
+        // The peak is on the chart, and so is what counts.
+        let panel = &own[0].charts[0].panels[0];
+        let highest = panel.lines.iter().map(|line| {
+            let points = line.points.iter().map(|point| point.1);
+            points.fold(f64::MIN, f64::max)
+        });
+        let highest: Vec<f64> = highest.collect();
+        assert!(highest[0] == 20.0 && highest[1] < 12.0, "{highest:?}");
+        assert_eq!(panel.levels, [Level::flat("at most", 12.0)]);
         let own = lines(expect("10kHz"), &product).unwrap();
         assert_eq!(own[0].status, TestStatus::Failed, "{own:?}");
         for (of, wanted) in [("U4", "product.frequencies"), ("1MHz", "no harmonic")] {

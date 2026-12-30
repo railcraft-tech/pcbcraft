@@ -188,6 +188,7 @@ mod tests {
             notes: Vec::new(),
             findings: Vec::new(),
             held: Vec::new(),
+            charts: Vec::new(),
         });
         printer.summary(&RunSummary {
             elapsed: Duration::from_millis(904),
@@ -223,6 +224,7 @@ mod tests {
             notes: Vec::new(),
             findings: Vec::new(),
             held: Vec::new(),
+            charts: Vec::new(),
         });
         printer.summary(&RunSummary {
             elapsed: Duration::from_millis(10),
@@ -256,6 +258,7 @@ mod tests {
             notes: vec!["2 parts are not compared".into()],
             findings: Vec::new(),
             held: Vec::new(),
+            charts: Vec::new(),
         });
         let text = String::from_utf8(buffer).unwrap();
         assert_eq!(
@@ -279,6 +282,7 @@ mod tests {
             notes: Vec::new(),
             findings: Vec::new(),
             held: Vec::new(),
+            charts: Vec::new(),
         });
         printer.summary(&RunSummary {
             elapsed: Duration::from_millis(1),
@@ -312,6 +316,7 @@ mod tests {
             notes: Vec::new(),
             findings: Vec::new(),
             held: Vec::new(),
+            charts: Vec::new(),
         });
         printer.summary(&RunSummary {
             elapsed: Duration::from_millis(4),

@@ -168,6 +168,19 @@ impl LimitLine {
         stretches.any(|[start, stop]| start <= from + 1e-9 && to <= stop + 1e-9)
     }
 
+    /// The limit as lines to draw, one for each stretch, with an upright piece
+    /// where it has a step.
+    pub fn course(&self) -> Vec<Vec<Point>> {
+        let ends = |own: &Band| {
+            let point = |hertz, level| Point { hertz, level };
+            [point(own.from, own.start), point(own.to, own.stop)]
+        };
+        let stretches = self.0.chunk_by(|one, next| one.to == next.from);
+        stretches
+            .map(|bands| bands.iter().flat_map(ends).collect())
+            .collect()
+    }
+
     /// Where there is a limit without a break, bands that meet taken together.
     pub fn stretches(&self) -> Vec<[f64; 2]> {
         let mut all: Vec<[f64; 2]> = Vec::new();
@@ -221,6 +234,27 @@ mod tests {
         }
         assert_eq!(line.extremes(4.9e6, 5.1e6), Some([56.0, 60.0]));
         assert_eq!(line.stretches(), [[150e3, 30e6]]);
+    }
+
+    #[test]
+    fn a_line_to_draw_goes_up_at_a_step_and_ends_at_a_gap() {
+        let bands = vec![
+            band(1.0, 2.0, 60.0, 50.0),
+            band(2.0, 3.0, 55.0, 55.0),
+            band(4.0, 5.0, 40.0, 40.0),
+        ];
+        let own = LimitLine::new(bands).unwrap().course();
+        let pairs = |own: &Vec<Point>| -> Vec<_> {
+            let own = own.iter();
+            own.map(|own| (own.hertz, own.level)).collect()
+        };
+        assert_eq!(
+            own.iter().map(pairs).collect::<Vec<_>>(),
+            [
+                vec![(1.0, 60.0), (2.0, 50.0), (2.0, 55.0), (3.0, 55.0)],
+                vec![(4.0, 40.0), (5.0, 40.0)],
+            ]
+        );
     }
 
     #[test]

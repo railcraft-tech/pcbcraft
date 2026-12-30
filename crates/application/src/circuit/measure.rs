@@ -113,32 +113,48 @@ pub fn energy(result: &Transient, part: &str) -> Result<f64> {
 /// More than a chart is wide in pixels.
 const CHART_POINTS: usize = 3000;
 
+/// A signal from one time to another, with every peak.
+pub(crate) fn curve(
+    name: String,
+    signal: &Signal,
+    result: &Transient,
+    (from, to): (f64, f64),
+) -> Result<Line> {
+    let points = result.points(signal, from, to, CHART_POINTS)?;
+    Ok(Line { name, points })
+}
+
+/// What such a signal is drawn in, with nothing on it yet.
+pub(crate) fn panel_of(unit: Unit) -> Panel {
+    let name = match unit {
+        Unit::Ampere => "Current",
+        _ => "Voltage",
+    };
+    Panel {
+        name: name.into(),
+        unit: unit.symbol().into(),
+        scale: Scale::Linear,
+        lines: Vec::new(),
+        levels: Vec::new(),
+    }
+}
+
 /// Signals over time: the voltages in one panel, the currents in another.
 pub fn chart(result: &Transient, names: &Value, args: &ChartArgs) -> Result<Chart> {
     let names = match names {
         Value::Array(names) => names.as_slice(),
         name => std::slice::from_ref(name),
     };
-    let window = Window::new(args.from.clone(), args.to.clone());
-    let (from, to) = window.times(result)?;
-    let panel = |name: &str, unit: &str| Panel {
-        name: name.into(),
-        unit: unit.into(),
-        scale: Scale::Linear,
-        lines: Vec::new(),
-        levels: Vec::new(),
-    };
-    let mut voltages = panel("Voltage", "V");
-    let mut currents = panel("Current", "A");
+    let window = Window::new(args.from.clone(), args.to.clone()).times(result)?;
+    let [mut voltages, mut currents] = [Unit::Volt, Unit::Ampere].map(panel_of);
     for name in names {
         let signal = signal_of(name)?;
-        let points = result.points(&signal, from, to, CHART_POINTS)?;
-        let name = signal.to_string();
+        let line = curve(signal.to_string(), &signal, result, window)?;
         let panel = match signal {
             Signal::Current(_) => &mut currents,
             _ => &mut voltages,
         };
-        panel.lines.push(Line { name, points });
+        panel.lines.push(line);
     }
     for (name, value) in args.levels.iter().flatten() {
         let (value, is_current) = volts_or_amperes(value).with_context(|| name.clone())?;
@@ -147,21 +163,15 @@ pub fn chart(result: &Transient, names: &Value, args: &ChartArgs) -> Result<Char
         } else {
             &mut voltages
         };
-        let name = name.clone();
         ensure!(
             !panel.lines.is_empty(),
             "the level {name} has no line in its unit"
         );
-        panel.levels.push(Level { name, value });
+        panel.levels.push(Level::flat(name, value));
     }
     let panels = [voltages, currents].into_iter();
-    let chart = Chart {
-        title: args.title.clone(),
-        across: "Time".into(),
-        unit: "s".into(),
-        scale: Scale::Linear,
-        panels: panels.filter(|panel| !panel.lines.is_empty()).collect(),
-    };
+    let panels = panels.filter(|panel| !panel.lines.is_empty()).collect();
+    let chart = Chart::over_time(args.title.clone(), panels);
     chart.check()?;
     Ok(chart)
 }

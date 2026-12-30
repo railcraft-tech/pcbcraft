@@ -2,6 +2,14 @@
 
 What changes for whoever uses pcbcraft, newest first. There are no numbered releases yet, so a section is the day on which something came to `main`. Why something is as it is stands in [context/plans](context/plans).
 
+## Unreleased
+
+Built after [plan 021](context/plans/021-a-review-for-ce.md).
+
+### Added
+
+- [`export evidence`](docs/user-guide/evidence.md) draws a chart of each curve that `Simulation`, `PortImmunity`, `FrequencyResponse`, and `SpectrumLimits` judged, with its limit, into a folder beside the page, and the page shows them.
+
 ## 2026-12-30
 
 Built after [plan 019](context/plans/019-what-was-left-open.md) and [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).

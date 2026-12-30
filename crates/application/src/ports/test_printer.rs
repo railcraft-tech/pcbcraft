@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use pcbcraft_domain::chart::Chart;
 use serde::Serialize;
 
 use super::{Finding, Held, NoResult, ProgramMissing};
@@ -37,6 +38,8 @@ pub struct TestLine {
     pub findings: Vec<Finding>,
     /// What is inside its limits, as far as the test says it as data.
     pub held: Vec<Held>,
+    /// The curves that were judged, with their limits.
+    pub charts: Vec<Chart>,
 }
 
 impl TestLine {

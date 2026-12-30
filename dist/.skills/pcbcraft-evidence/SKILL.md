@@ -15,7 +15,7 @@ description: >
 
 # Evidence
 
-`pcbcraft export evidence` (MCP: `export_evidence`, with `cwd`) runs the tests of the project once and writes a page (`.md`) and the same as data (`.json`): results, limits, SHA-256 of the files, versions of the programs, and the time.
+`pcbcraft export evidence` (MCP: `export_evidence`, with `cwd`) runs the tests of the project once and writes a page (`.md`) and the same as data (`.json`): results, limits, SHA-256 of the files, versions of the programs, and the time. A folder beside them has a chart of each curve that a test judged, with its limit.
 
 **It proves no conformity.** It has calculations and checks of design files, and no measurement. The manufacturer decides whether a product meets a law or a standard, and answers for it. Say that when you hand the record over, and never write more into it or about it than it says.
 
@@ -71,7 +71,7 @@ product:
 2. Run `tests_run` and correct what can be corrected. Install no program unasked, but say which ones are missing.
 3. `pcbcraft export evidence`, for all tests. With `--group` or `--name` the record names what was left out, and is only a part.
 4. "a file changed while the tests ran" (exit code 1): make it again.
-5. The user commits the project and both files together, or gives them the same tag. A revision in the title block helps a reader, and the SHA-256 tells the states apart.
+5. The user commits the project, both files, and the folder with the charts together, or gives them the same tag. A revision in the title block helps a reader, and the SHA-256 tells the states apart.
 
 Exit code 0 means that the record is written. It does not mean that all is in order: read the counts in the notes. Make a new record after every change. An old one is about the old files, so do not edit either file by hand, and do not take lines out.
 

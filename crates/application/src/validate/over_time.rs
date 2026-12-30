@@ -1,7 +1,7 @@
 //! What signals and parts of a circuit may do over time.
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_domain::chart::labelled;
+use pcbcraft_domain::chart::{labelled, Chart, Level};
 use pcbcraft_domain::circuit::{Signal, Summary, Transient, Unit};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use super::limits::{beyond, is_above, limit_schema, within, Limits, Reading};
 use super::validator::Line;
 use crate::circuit::arguments::amount;
-use crate::circuit::measure::{signal_of, unit_of, Window};
+use crate::circuit::measure::{curve, panel_of, signal_of, unit_of, Window};
 use crate::circuit::spec::Named;
 use crate::ports::{Finding, Limit, TestStatus};
 
@@ -119,6 +119,43 @@ impl Expected {
             let unit = unit_of(&signal);
             (signal, unit)
         }))
+    }
+
+    /// The signal in each run with the limits that it is held against, over the
+    /// time that counts. A run without a name is the only one. Energy has no curve.
+    pub fn chart(&self, title: &str, runs: &[(String, Transient)]) -> Result<Option<Chart>> {
+        let Some((signal, unit)) = self.measured()? else {
+            return Ok(None);
+        };
+        let window = Window::new(self.from.clone(), self.to.clone());
+        let mut panel = panel_of(unit);
+        for (run, result) in runs {
+            let name = match run.is_empty() {
+                true => signal.to_string(),
+                false => format!("{signal}, {run}"),
+            };
+            let line = curve(name, &signal, result, window.times(result)?)?;
+            panel.lines.push(line);
+        }
+        let beyond = |side: &str| {
+            let longest = self.longest.as_ref();
+            let longest = longest.map(|own| amount(own, Unit::Second)).transpose()?;
+            let longest = longest.map_or(String::new(), |own| {
+                format!("at most {} ", labelled(own, Unit::Second.symbol()))
+            });
+            anyhow::Ok(format!("{longest}{side}"))
+        };
+        for (name, limit) in [
+            ("at least".to_string(), &self.limits.min),
+            ("at most".to_string(), &self.limits.max),
+            (beyond("above")?, &self.above),
+            (beyond("below")?, &self.below),
+        ] {
+            let limit = limit.as_ref().map(|own| amount(own, unit)).transpose()?;
+            let level = limit.map(|own| Level::flat(name, own));
+            panel.levels.extend(level);
+        }
+        Ok(Chart::over_time(Some(title.into()), vec![panel]).drawable())
     }
 
     pub fn line(&self, name: &str, result: &Transient) -> Result<Line> {

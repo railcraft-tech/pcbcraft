@@ -44,10 +44,8 @@ pub fn of_lines(lines: Value, args: &ChartArgs) -> Result<Chart> {
     let levels = args.levels.iter().flatten();
     let levels = levels.map(|(name, value)| {
         let value = value.as_f64();
-        Ok(Level {
-            name: name.clone(),
-            value: value.with_context(|| format!("the level {name} is not a number"))?,
-        })
+        let value = value.with_context(|| format!("the level {name} is not a number"))?;
+        Ok(Level::flat(name, value))
     });
     let chart = Chart {
         title: args.title.clone(),
@@ -120,8 +118,8 @@ mod tests {
         );
         let panel = &own.panels[0];
         assert_eq!(
-            (&*panel.name, &*panel.unit, panel.levels[0].value),
-            ("Impedance", "Ω", 1.0)
+            (&*panel.name, &*panel.unit, &panel.levels[..]),
+            ("Impedance", "Ω", &[Level::flat("limit", 1.0)][..])
         );
         let plain = chart(lines.clone(), json!({ "y": "Error" })).unwrap();
         assert_eq!(

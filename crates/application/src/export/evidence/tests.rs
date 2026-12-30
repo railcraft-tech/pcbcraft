@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use pcbcraft_domain::chart::Chart;
 use serde_json::{json, Value};
 
 use super::*;
@@ -20,6 +21,7 @@ fn line(test: &str, file: &str, name: &str, status: TestStatus) -> TestLine {
         notes: Vec::new(),
         findings: Vec::new(),
         held: Vec::new(),
+        charts: Vec::new(),
     }
 }
 
@@ -175,6 +177,39 @@ fn nothing_that_a_run_ends_with_is_left_out() {
     ] {
         assert!(section(&page, title).contains(text), "{title}: {page}");
     }
+}
+
+#[test]
+fn each_curve_gets_a_picture_with_a_name_of_its_own() {
+    let chart = |title: &str| Chart::over_time(Some(title.into()), Vec::new());
+    let mut own = evidence();
+    assert!(!own.page().contains("## Charts"));
+    own.run.tests[0].charts = vec![chart("level V(a|b)"), chart("level, again")];
+    own.run.tests[0].name.subtest = Some("a/b".into());
+    own.run.tests[1].charts = vec![chart("peak VIN")];
+    own.run.tests[1].name.subtest = Some("A:b".into());
+    own.picture_in("board charts");
+    assert_eq!(
+        section(&own.page(), "Charts")
+            .lines()
+            .skip(3)
+            .collect::<Vec<_>>(),
+        [
+            r"![level V(a\|b)](<board charts/plug-a-b.png>)",
+            "",
+            "![level, again](<board charts/plug-a-b-2.png>)",
+            "",
+            "![peak VIN](<board charts/plug-A-b-3.png>)",
+        ]
+    );
+    let data = serde_json::to_value(own).unwrap();
+    assert_eq!(
+        data["pictures"][2],
+        json!({
+            "test": "Simulation", "subtest": "A:b", "file": "plug",
+            "picture": "board charts/plug-A-b-3.png"
+        })
+    );
 }
 
 #[test]

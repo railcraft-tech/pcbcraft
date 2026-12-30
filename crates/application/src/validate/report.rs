@@ -1,6 +1,7 @@
 //! A finished run as data: every test, and every finding the printed output
 //! cuts or folds away.
 
+use pcbcraft_domain::chart::Chart;
 use serde::Serialize;
 
 use super::baseline::{BaselineCounts, BARE};
@@ -75,6 +76,9 @@ pub struct TestResult {
     /// What is inside its limits, from the tests that say it as data.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<Held>,
+    /// The curves that were judged. Thousands of points are no data for a reader.
+    #[serde(skip)]
+    pub charts: Vec<Chart>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -170,6 +174,7 @@ impl RunReport {
             no_result,
             notes,
             held: line.held,
+            charts: line.charts,
         });
     }
 }
@@ -207,6 +212,7 @@ mod tests {
             notes: Vec::new(),
             findings,
             held: Vec::new(),
+            charts: Vec::new(),
         }
     }
 

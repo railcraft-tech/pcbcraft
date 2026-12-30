@@ -33,7 +33,16 @@ pub struct Line {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Level {
     pub name: String,
-    pub value: f64,
+    pub course: Course,
+}
+
+/// How high a limit is from one side of the chart to the other.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Course {
+    /// The same everywhere.
+    Flat(f64),
+    /// Another one from place to place, and between two pieces there is none.
+    Pieces(Vec<Vec<(f64, f64)>>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +58,58 @@ pub const MOST_LINES: usize = 8;
 #[error("{0}")]
 pub struct ChartError(pub String);
 
+impl Level {
+    pub fn flat(name: impl Into<String>, value: f64) -> Self {
+        Self {
+            name: name.into(),
+            course: Course::Flat(value),
+        }
+    }
+
+    fn values(&self) -> impl Iterator<Item = f64> + '_ {
+        let (flat, pieces) = match &self.course {
+            Course::Flat(value) => (Some(*value), &[][..]),
+            Course::Pieces(pieces) => (None, pieces.as_slice()),
+        };
+        let bent = pieces.iter().flatten().map(|point| point.1);
+        flat.into_iter().chain(bent)
+    }
+
+    fn places(&self) -> impl Iterator<Item = f64> + '_ {
+        let pieces = match &self.course {
+            Course::Flat(_) => &[][..],
+            Course::Pieces(pieces) => pieces.as_slice(),
+        };
+        pieces.iter().flatten().map(|point| point.0)
+    }
+}
+
 impl Chart {
+    pub fn over_time(title: Option<String>, panels: Vec<Panel>) -> Self {
+        Self {
+            title,
+            across: "Time".into(),
+            unit: "s".into(),
+            scale: Scale::Linear,
+            panels,
+        }
+    }
+
+    pub fn over_frequency(title: Option<String>, panels: Vec<Panel>) -> Self {
+        Self {
+            title,
+            across: "Frequency".into(),
+            unit: "Hz".into(),
+            scale: Scale::Logarithmic,
+            panels,
+        }
+    }
+
+    /// Itself, when it can be drawn.
+    pub fn drawable(self) -> Option<Self> {
+        self.check().is_ok().then_some(self)
+    }
+
     /// Whether it can be drawn.
     pub fn check(&self) -> Result<(), ChartError> {
         let refuse = |text: String| Err(ChartError(text));
@@ -80,9 +140,12 @@ impl Chart {
                     }
                 }
             }
-            for Level { name, value } in &panel.levels {
-                if !(value.is_finite() && panel.scale.shows(*value)) {
-                    return refuse(format!("the level {name} is not on the axis"));
+            for level in &panel.levels {
+                let is_shown = |scale: Scale, value: f64| value.is_finite() && scale.shows(value);
+                if !(level.values().all(|value| is_shown(panel.scale, value))
+                    && level.places().all(|place| is_shown(self.scale, place)))
+                {
+                    return refuse(format!("the level {} is not on the axis", level.name));
                 }
             }
         }
@@ -93,10 +156,12 @@ impl Chart {
         Ok(())
     }
 
-    /// The first and the last place across that a line has.
+    /// The first and the last place across that a line or a limit has.
     pub fn ends(&self) -> (f64, f64) {
         let lines = self.panels.iter().flat_map(|panel| &panel.lines);
-        range(lines.flat_map(|line| line.points.iter().map(|point| point.0)))
+        let lines = lines.flat_map(|line| line.points.iter().map(|point| point.0));
+        let levels = self.panels.iter().flat_map(|panel| &panel.levels);
+        range(lines.chain(levels.flat_map(Level::places)))
     }
 }
 
@@ -105,7 +170,7 @@ impl Panel {
     pub fn axis(&self) -> Axis {
         let lines = self.lines.iter();
         let values = lines.flat_map(|line| line.points.iter().map(|point| point.1));
-        let (low, high) = range(values.chain(self.levels.iter().map(|level| level.value)));
+        let (low, high) = range(values.chain(self.levels.iter().flat_map(Level::values)));
         Axis::around(low, high, self.scale, &self.unit)
     }
 }
@@ -377,6 +442,32 @@ mod tests {
         assert!(axis.to > axis.from, "{axis:?}");
         let axis = Axis::around(1e-12, 1e12, Scale::Logarithmic, "Ω");
         assert!(axis.ticks.len() <= 10, "{:?}", texts(&axis));
+    }
+
+    #[test]
+    fn a_limit_that_ends_beyond_the_lines_makes_the_chart_wider() {
+        let mut panel = Panel {
+            name: "Level".into(),
+            unit: "dBµV".into(),
+            scale: Scale::Linear,
+            lines: vec![Line {
+                name: "trace".into(),
+                points: vec![(2e5, 40.0), (1e6, 50.0)],
+            }],
+            levels: vec![Level {
+                name: "limit".into(),
+                course: Course::Pieces(vec![
+                    vec![(1.5e5, 66.0), (5e5, 56.0)],
+                    vec![(5e6, 60.0), (3e7, 60.0)],
+                ]),
+            }],
+        };
+        let own = Chart::over_frequency(None, vec![panel.clone()]);
+        assert_eq!((own.ends(), own.check()), ((1.5e5, 3e7), Ok(())));
+        let axis = own.panels[0].axis();
+        assert!(axis.from <= 40.0 && axis.to >= 66.0, "{axis:?}");
+        panel.levels[0].course = Course::Pieces(vec![vec![(0.0, 66.0), (5e5, 56.0)]]);
+        assert_eq!(Chart::over_frequency(None, vec![panel]).drawable(), None);
     }
 
     #[test]

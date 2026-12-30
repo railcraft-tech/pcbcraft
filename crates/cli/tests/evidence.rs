@@ -215,6 +215,15 @@ fn ngspice_values_stand_in_the_record_with_their_limits() {
     }
     // Every sheet, also the one below the first.
     entry(&data["files"], "path", "channel.kicad_sch");
+    let picture = entry(&data["pictures"], "subtest", "high");
+    assert_eq!(picture["picture"], "board-evidence-charts/hold-high.png");
+    let page = std::fs::read_to_string(project.0.join("board-evidence.md")).unwrap();
+    for name in ["hold-high.png", "hold-low.png"] {
+        let file = format!("board-evidence-charts/{name}");
+        assert!(page.contains(&format!("](<{file}>)")), "{page}");
+        let bytes = std::fs::read(project.0.join(file)).unwrap();
+        assert!(bytes.starts_with(b"\x89PNG"), "{name}");
+    }
 
     let (_, page, _) = project.export(&["-o", "-"], &["KICAD_CLI"]);
     assert!(page.contains("1 test: 1 without a result"), "{page}");

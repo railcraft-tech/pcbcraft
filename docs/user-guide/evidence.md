@@ -7,14 +7,16 @@ The documentation of a product should say what was calculated and checked, and f
 ```text
 $ pcbcraft export evidence
 23 tests: 3 failed, 4 with a warning, 1 skipped, 15 in order. 2 test files could not run
+Wrote /home/me/power-meter/board-evidence-charts/plug-peak.png
 Wrote /home/me/power-meter/board-evidence.md
 Wrote /home/me/power-meter/board-evidence.json
 ```
 
 - `board-evidence.md` is a page to read. What failed stands first, then what has no result, and what is in order comes near the end.
 - `board-evidence.json` has everything, for machines and for the archive. Where the page cuts a long list, it says so, and the rest is here.
+- `board-evidence-charts` has a chart for each curve that a test judged, with its limit. The page shows them.
 
-Both come from the same run. Keep them together with the project as it was, for example under the same tag of git.
+All of them come from the same run. Keep them together with the project as it was, for example under the same tag of git.
 
 **The record proves no conformity.** It has calculations and checks of design files, and no measurement. It does not say that the product meets a law or a standard. That is for the manufacturer to decide, and usually needs a laboratory too.
 
@@ -22,7 +24,7 @@ Both come from the same run. Keep them together with the project as it was, for 
 
 Without an option all tests in `tests/pcbcraft` run. `--group quick` and `--name emc` take a part of them, as with `tests run`, and the record then names the test files that it left out.
 
-`-o out/rev-C` writes `out/rev-C.md` and `out/rev-C.json`. With `.md` or `.json` at the end only that file is written, and so with `--format human` or `--format json`. `-o -` prints the page. A page alone still points to the JSON file for what it cuts, so keep both for the archive.
+`-o out/rev-C` writes `out/rev-C.md`, `out/rev-C.json`, and the folder `out/rev-C-charts`. With `.md` or `.json` at the end only that file is written, and so with `--format human` or `--format json`. The charts belong to the page, so the data alone has none. `-o -` prints the page, without charts. A page alone still points to the JSON file for what it cuts, so keep both for the archive.
 
 The exit code is 0 when the record is written, also when tests failed, because a record with failures is a good record. Use `tests run` in CI. The exit code is 1 when a file of the project changed while the tests ran: nobody knows then which state the results belong to, so make the record again. A mistake in the question, such as an unknown group, is 2, and no file is written.
 
@@ -42,6 +44,7 @@ It does not take a saved report of `tests run --format json`. Such a report does
 | Warnings | Somebody has to judge these |
 | Skipped | `tests.skipped` in `pcbcraft.yaml` names the line, or the file of the test turns it off. Write down why |
 | In order | What each test measured, and its limit where it knows both. "Nothing found" is only about what the test looks at |
+| Charts | What [`Simulation`](tests/Simulation.md), [`PortImmunity`](tests/PortImmunity.md), and [`FrequencyResponse`](tests/FrequencyResponse.md) calculated and [`SpectrumLimits`](tests/SpectrumLimits.md) read, over the time or the frequencies that the test looks at. The dashed line is the limit. Energy has no curve |
 | What the tests say about themselves | What they left out or assumed |
 | Files | The project, its sheets, the board, the test files, `pcbcraft.yaml`, and what else a test names, each with its SHA-256 and the revision and date of its title block |
 | Programs | The versions of pcbcraft, KiCad, ngspice, GHDL, and Elmer. They are what a test could ask, and not what it did ask |
@@ -62,6 +65,7 @@ The SHA-256 tells whether a file is still the one that was tested: `sha256sum bo
 | `asked` | `directory`, `only` for a part of the tests, `notRun`, and in `tests` each file with its `type` and `spec`, so with its limits |
 | `files` | `path`, `sha256`, `title`, `revision`, `date`, and `openInKicad` or `changed` when that is so |
 | `documents` | `name`, `file`, `sha256` |
+| `pictures` | The charts: `test`, `subtest`, and `file` as in `run.tests`, and in `picture` the path of the chart from the JSON file |
 
 A key without a value is left out. No missing value is written as 0 or as `null`. `run.summary.failed` also counts the tests without a result, as in `tests run`; the page and the message count them apart.
 

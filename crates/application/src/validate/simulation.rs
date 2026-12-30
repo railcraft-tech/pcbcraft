@@ -85,13 +85,24 @@ impl Spec {
     fn lines(&self, graph: &NetGraph, simulator: &dyn CircuitSimulator) -> Result<Vec<Line>> {
         let circuit = self.circuit.circuit(graph)?;
         let args = TransientArgs::new(self.time.clone(), self.step.clone());
-        let result = circuit.transient(simulator, &args, TEST_LIMIT)?;
-        let lines = self.expect.iter().map(|(name, expected)| {
-            let line = expected.line(name, &result);
-            line.with_context(|| name.clone())
-        });
+        let runs = [(
+            String::new(),
+            circuit.transient(simulator, &args, TEST_LIMIT)?,
+        )];
+        let result = &runs[0].1;
+        let judged = |name: &str, expected: &Expected| {
+            let line = expected.line(name, result)?;
+            let chart = expected.chart(&line.name, &runs)?;
+            anyhow::Ok(Line {
+                charts: chart.into_iter().collect(),
+                ..line
+            })
+        };
+        let lines = self.expect.iter();
+        let lines =
+            lines.map(|(name, expected)| judged(name, expected).with_context(|| name.clone()));
         let mut lines: Vec<Line> = lines.collect::<Result<_>>()?;
-        let mut notes = clamp_notes(&result);
+        let mut notes = clamp_notes(result);
         notes.extend(self.circuit.notes(&circuit));
         // Any of the lines may be skipped, so each says it.
         for line in &mut lines {
@@ -110,6 +121,7 @@ impl Spec {
 mod tests {
     use std::time::Duration;
 
+    use pcbcraft_domain::chart::Level;
     use pcbcraft_domain::circuit::RawPlot;
     use pcbcraft_domain::net::{copper_net, Component, Pin};
 
@@ -234,6 +246,31 @@ mod tests {
             ]
         );
         assert_eq!(lines[1].notes, lines[0].notes);
+    }
+
+    #[test]
+    fn a_line_has_the_curve_that_it_judged_with_its_limits() {
+        let own = spec(json!({
+            "peak": { "signal": "VIN", "max": "25V", "min": "-1V", "to": "50us" },
+            "surge": { "signal": "I(wire)", "above": "30A", "longest": "20us" },
+            "heat": { "energy": "C1", "max": "1J" }
+        }));
+        let lines = own.lines(&graph(), &Ringing).unwrap();
+        let chart = |name: &str| {
+            let line = lines.iter().find(|own| own.name.starts_with(name));
+            line.unwrap().charts.first()
+        };
+        let peak = chart("peak").unwrap();
+        assert_eq!(peak.title.as_deref(), Some("peak VIN 0 V to 30 V"));
+        assert!((peak.ends().1 - 5e-5).abs() < 1e-12, "{:?}", peak.ends());
+        let panel = &peak.panels[0];
+        assert_eq!((&*panel.unit, &*panel.lines[0].name), ("V", "VIN"));
+        let limits = [Level::flat("at least", -1.0), Level::flat("at most", 25.0)];
+        assert_eq!(panel.levels, limits);
+        let panel = &chart("surge").unwrap().panels[0];
+        assert_eq!(panel.name, "Current");
+        assert_eq!(panel.levels, [Level::flat("at most 20 µs above", 30.0)]);
+        assert_eq!(chart("heat"), None);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use anyhow::{anyhow, Result};
-use pcbcraft_domain::chart::{labelled, Axis, Chart, Line, Panel};
+use pcbcraft_domain::chart::{labelled, Axis, Chart, Course, Level, Line, Panel};
 use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, StrokeDash,
     Transform,
@@ -158,8 +158,16 @@ fn names_at_the_end(panel: &Panel) -> Vec<String> {
     let lines = lines.map(|line| line.name.clone());
     let levels = panel.levels.iter();
     lines
-        .chain(levels.map(|own| format!("{} {}", own.name, labelled(own.value, &panel.unit))))
+        .chain(levels.map(|own| format!("{}{}", own.name, height(own, &panel.unit))))
         .collect()
+}
+
+/// What stands behind the name of a level: its value, when it has only one.
+fn height(level: &Level, unit: &str) -> String {
+    match level.course {
+        Course::Flat(value) => format!(" {}", labelled(value, unit)),
+        Course::Pieces(_) => String::new(),
+    }
 }
 
 /// `text`, or as much of it as fits.
@@ -234,6 +242,22 @@ impl Area<'_> {
     fn y(&self, value: f64) -> f32 {
         self.bottom - self.up.share(value) as f32 * (self.bottom - self.top)
     }
+
+    fn places(&self, points: &[(f64, f64)]) -> Vec<(f32, f32)> {
+        let points = points.iter();
+        points.map(|(x, y)| (self.x(*x), self.y(*y))).collect()
+    }
+
+    /// The straight and bent pieces of a level.
+    fn pieces(&self, level: &Level) -> Vec<Vec<(f32, f32)>> {
+        match &level.course {
+            Course::Flat(value) => {
+                let y = self.y(*value);
+                vec![vec![(self.left, y), (self.right, y)]]
+            }
+            Course::Pieces(pieces) => pieces.iter().map(|own| self.places(own)).collect(),
+        }
+    }
 }
 
 fn draw_panel(sheet: &mut Sheet, panel: &Panel, area: &Area, colour: usize) {
@@ -259,17 +283,19 @@ fn draw_panel(sheet: &mut Sheet, panel: &Panel, area: &Area, colour: usize) {
     let margin = WIDTH - EDGE - area.right - GAP;
     let mut taken = Vec::new();
     for level in &panel.levels {
-        let y = area.y(level.value);
-        let line = path(&[(area.left, y), (area.right, y)]);
-        sheet.stroke(line, QUIET_INK, 1.5, Some((6.0, 4.0)));
-        let number = labelled(level.value, &panel.unit);
-        let room = margin - measure(&format!(" {number}"), TEXT).width;
-        let name = format!("{} {number}", fitting(&level.name, TEXT, room));
-        sheet.beside(&name, area, y, &mut taken);
+        let pieces = area.pieces(level);
+        for own in &pieces {
+            sheet.stroke(path(own), QUIET_INK, 1.5, Some((6.0, 4.0)));
+        }
+        let height = height(level, &panel.unit);
+        let room = margin - measure(&height, TEXT).width;
+        let name = format!("{}{height}", fitting(&level.name, TEXT, room));
+        if let Some((_, y)) = pieces.last().and_then(|own| own.last()) {
+            sheet.beside(&name, area, *y, &mut taken);
+        }
     }
     for (index, line) in panel.lines.iter().enumerate() {
-        let points = line.points.iter();
-        let points: Vec<_> = points.map(|(x, y)| (area.x(*x), area.y(*y))).collect();
+        let points = area.places(&line.points);
         sheet.stroke(path(&points), LINES[colour + index], LINE, None);
     }
     // One line is named above already, and lines that end together only there.
@@ -301,16 +327,15 @@ struct Taken {
 
 impl Taken {
     fn of(panel: &Panel, area: &Area) -> Self {
-        let place = |point: &(f64, f64)| (area.x(point.0), area.y(point.1));
-        let steps = panel.lines.iter().flat_map(|line| line.points.windows(2));
-        let lines = steps.map(|step| [place(&step[0]), place(&step[1])]);
-        let levels = panel.levels.iter().map(|level| {
-            let y = area.y(level.value);
-            [(area.left, y), (area.right, y)]
-        });
+        let lines = panel.lines.iter().map(|line| area.places(&line.points));
+        let levels = panel.levels.iter().flat_map(|level| area.pieces(level));
+        let steps = |own: Vec<(f32, f32)>| {
+            let steps = own.windows(2).map(|step| [step[0], step[1]]);
+            steps.collect::<Vec<_>>()
+        };
         Self {
             labels: Vec::new(),
-            lines: lines.chain(levels).collect(),
+            lines: lines.chain(levels).flat_map(steps).collect(),
         }
     }
 
@@ -489,7 +514,7 @@ fn path(points: &[(f32, f32)]) -> Option<Path> {
 
 #[cfg(test)]
 mod tests {
-    use pcbcraft_domain::chart::{Level, Scale};
+    use pcbcraft_domain::chart::Scale;
 
     use super::*;
 
@@ -517,10 +542,7 @@ mod tests {
                         line("VIN", |time| 20.0 * (1.0 - ring(time))),
                         line("source", |_| 20.0),
                     ],
-                    levels: vec![Level {
-                        name: "converter".into(),
-                        value: 36.0,
-                    }],
+                    levels: vec![Level::flat("converter", 36.0)],
                 },
                 Panel {
                     name: "Current".into(),

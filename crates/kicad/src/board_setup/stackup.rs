@@ -425,7 +425,7 @@ mod tests {
         let board = parse_board(text).unwrap();
         let stack = Stack::of(&board, &facts).unwrap();
         assert!(
-            !stack.is_guess && stack.assumed.is_empty(),
+            stack.has_heights && stack.assumed.is_empty(),
             "{:?}",
             stack.assumed
         );

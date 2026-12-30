@@ -272,6 +272,7 @@ fn execute(
     let cards = ProjectCards;
     let scratch = ScratchDir::new("tests");
     let simulator = programs::circuit_simulator(&scratch);
+    let elmer = programs::installed_elmer(&scratch);
     let drawings = providers::easyeda();
     let corrections = settings.config.export.corrections.as_ref();
     let corrections = corrections.map(|path| place(cwd, path));
@@ -285,6 +286,10 @@ fn execute(
         footprints: &kicad,
         symbols: &kicad,
         simulator: &*simulator,
+        field_solver: match &elmer {
+            Ok(elmer) => Ok(elmer),
+            Err(err) => Err(err.to_string()),
+        },
         placements: &kicad,
         corrections: corrections.as_deref(),
         drawings: &drawings,

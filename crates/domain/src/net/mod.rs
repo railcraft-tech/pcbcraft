@@ -2,6 +2,7 @@ mod component;
 mod connection;
 mod direct;
 mod graph;
+pub mod pins;
 pub mod roles;
 
 pub use component::Component;

@@ -10,9 +10,9 @@ use pcbcraft_domain::names::unknown;
 use serde_json::Value;
 
 use crate::ports::{
-    BoardSource, BrokenFile, CircuitSimulator, EasyedaCad, Fabrication, FootprintLibrary,
-    NetGraphSource, PartCards, PartStock, PlacementSource, SchematicSymbols, SolidSource,
-    SuiteHeader, TestLine, TestPrinter, TestStatus, UsedParts,
+    BoardSource, BrokenFile, CircuitSimulator, EasyedaCad, Fabrication, FieldSolver,
+    FootprintLibrary, NetGraphSource, PartCards, PartStock, PlacementSource, SchematicSymbols,
+    SolidSource, SuiteHeader, TestLine, TestPrinter, TestStatus, UsedParts,
 };
 
 pub struct TestContext<'a> {
@@ -25,6 +25,9 @@ pub struct TestContext<'a> {
     pub footprints: &'a dyn FootprintLibrary,
     pub symbols: &'a dyn SchematicSymbols,
     pub simulator: &'a dyn CircuitSimulator,
+    /// What calculates fields, or why nothing does. A test that wants it warns
+    /// then, so that a computer without it does not fail a good board.
+    pub field_solver: Result<&'a dyn FieldSolver, String>,
     pub placements: &'a dyn PlacementSource,
     /// The corrections of the CPL for a test that names none.
     pub corrections: Option<&'a Path>,
@@ -512,6 +515,7 @@ pub(crate) mod tests {
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
+            field_solver: Err("no solver".into()),
             placements: &NoAssembly,
             corrections: None,
             drawings: &NoAssembly,
@@ -802,6 +806,7 @@ pub(crate) mod tests {
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
+            field_solver: Err("no solver".into()),
             placements: &NoAssembly,
             corrections: None,
             drawings: &NoAssembly,
@@ -890,6 +895,7 @@ pub(crate) mod tests {
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &NoSimulator,
+            field_solver: Err("no solver".into()),
             placements: &NoAssembly,
             corrections: None,
             drawings: &NoAssembly,

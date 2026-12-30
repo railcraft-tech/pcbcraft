@@ -136,7 +136,7 @@ A lithium cell has to have a transport test report (UN 38.3), usually also IEC 6
 - [cap-loops](../scripts/cap-loops.rhai) for the capacitors of the charger and the vias in its exposed pad.
 - `net_dump` for BAT and sense lines, `geometry_get_distance_between` for charger, capacitors, and NTC connector.
 - `ResistorPower` for sense resistors, `VoltageRating` for the input node.
-- `switching-copper` for a switching charger.
+- `switching-copper` and `converter-loop` for a switching charger. The second measures from PMID, not from VBUS.
 - Not measured: heat, charge current, position of the NTC in the case.
 
 ## Usual mistakes

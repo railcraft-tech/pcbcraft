@@ -395,6 +395,7 @@ mod tests {
             layers: ["F.Cu", "F.Mask", "F.Paste"].map(String::from).to_vec(),
             parts: Vec::new(),
             net: None,
+            pin_name: None,
             pin_type: None,
             usage: None,
         }

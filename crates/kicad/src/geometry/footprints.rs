@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use pcbcraft_domain::footprint::{Drawing, Footprint, Model, Pad, PadKind, Placed};
+use pcbcraft_domain::footprint::{Drawing, Footprint, Model, Pad, PadKind, Placed, METAL_FIELD};
 use pcbcraft_domain::geometry::{opposite_layer, Point};
 
 use super::graphics::font_size;
@@ -99,6 +99,7 @@ impl Reader {
             is_in_bom: !attributes.contains(&"exclude_from_bom"),
             is_in_position_file: !attributes.contains(&"exclude_from_pos_files"),
             is_unfitted: attributes.contains(&"dnp"),
+            metal: property(expr, METAL_FIELD).filter(|text| !text.trim().is_empty()),
             is_soldered: attributes
                 .iter()
                 .any(|own| ["smd", "through_hole"].contains(own)),
@@ -130,8 +131,10 @@ impl Reader {
         let layers = layer_tokens(expr).into_iter();
         let usages = children(expr).iter();
         let mut usages = usages.filter(|item| head(item) == Some("property"));
+        let number = atom_at(expr, 1).unwrap_or_default();
+        let pin_name = child_atom(expr, "pinfunction").map(|name| pin_name(name, number));
         Pad {
-            number: atom_at(expr, 1).unwrap_or_default().to_string(),
+            number: number.to_string(),
             kind: match atom_at(expr, 2) {
                 Some("thru_hole") => PadKind::Through,
                 Some("np_thru_hole") => PadKind::Hole,
@@ -154,6 +157,7 @@ impl Reader {
                 .map(|part| self.drawing(part))
                 .collect(),
             net: net_of(expr, &self.nets).filter(|net| !net.is_empty()),
+            pin_name: pin_name.map(str::to_string),
             pin_type: child_atom(expr, "pintype").map(str::to_string),
             usage: usages
                 .find_map(|item| atom_at(item, 1)?.strip_prefix("pad_prop_"))
@@ -229,6 +233,13 @@ impl Reader {
     }
 }
 
+/// KiCad 10 writes the number of the pad behind the name of the pin: `PMID_23`.
+fn pin_name<'a>(written: &'a str, number: &str) -> &'a str {
+    let own = written.strip_suffix(number);
+    let own = own.and_then(|own| own.strip_suffix('_'));
+    own.filter(|own| !own.is_empty()).unwrap_or(written)
+}
+
 /// The texts for the reference and the value, which older files keep among the
 /// drawings. Everybody moves them on the board.
 fn is_field(item: &SExpr) -> bool {
@@ -281,6 +292,7 @@ mod tests {
       (net 0 "") (net 1 "VBUS")
       (footprint "own:Joystick" (layer "B.Cu") (at 100 50 90)
       (property "Reference" "J6" (at 3 9 90) (layer "B.SilkS"))
+      (property "Metal-Diameter" "front 8, back 6" (at 0 0 90) (layer "B.Fab") (hide yes))
       (attr smd exclude_from_bom)
       (fp_text user "UP" (at 1 4 90) (layer "B.Fab") (effects (font (size 0.8 0.7)) (justify mirror)))
       (fp_line (start -5 5) (end 5 5) (stroke (width 0.12) (type solid)) (layer "B.SilkS"))
@@ -289,7 +301,7 @@ mod tests {
       (fp_arc (start 1 0) (mid 0 1) (end -1 0) (stroke (width 0.1) (type solid)) (layer "B.Fab"))
       (fp_poly (pts (xy 0 0) (xy 1 0) (xy 1 -2)) (stroke (width 0.1) (type solid)) (fill yes) (layer "B.Fab"))
       (pad "1" smd roundrect (at -5.9 -3.25 60) (size 1.6 1.3) (layers "B.Cu" "B.Mask" "B.Paste") (roundrect_rratio 0.15)
-        (net 1 "VBUS") (pintype "input"))
+        (net 1 "VBUS") (pinfunction "VBUS_1") (pintype "input"))
       (pad "2" thru_hole oval (at 5.9 -1 90) (size 1.6 2) (drill oval 0.8 1.2 (offset 0.1 -0.2)) (layers "*.Cu" "*.Mask") (property pad_prop_heatsink))
       (pad "3" smd custom (at 0 -2 90) (size 0.5 0.5) (layers "B.Cu" "B.Mask") (options (anchor rect))
         (primitives (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 -2)) (width 0.1) (fill yes))))
@@ -302,6 +314,8 @@ mod tests {
         let found = differences(&board[0], &library);
         assert!(found.is_empty(), "{found:?}");
         assert_eq!((library.pads.len(), library.drawings.len()), (4, 6));
+        assert_eq!(board[0].metal.as_deref(), Some("front 8, back 6"));
+        assert_eq!(library.metal, None);
 
         let older = BOARD.replace("(at -5.9 -3.25 60)", "(at -5.9 3.25 60)");
         let found = differences(&parse_footprints(&older).unwrap()[0], &library);
@@ -309,6 +323,16 @@ mod tests {
             found.pads,
             ["pad 1 is at -5.90,-3.25 instead of -5.90,3.25"]
         );
+    }
+
+    #[test]
+    fn a_pin_name_does_not_end_in_the_number_of_its_pad() {
+        assert_eq!(pin_name("PMID_23", "23"), "PMID");
+        assert_eq!(pin_name("D+_A6", "A6"), "D+");
+        // As KiCad 9 writes them.
+        assert_eq!(pin_name("PMID", "23"), "PMID");
+        assert_eq!(pin_name("_1", "1"), "_1");
+        assert_eq!(pin_name("", ""), "");
     }
 
     #[test]
@@ -325,6 +349,7 @@ mod tests {
         let pad = &part.pads[0];
         assert_eq!(pad.net.as_deref(), Some("VBUS"));
         assert_eq!(pad.pin_type.as_deref(), Some("input"));
+        assert_eq!(pad.pin_name.as_deref(), Some("VBUS"));
         assert!(pad.is_on("F.Mask") && !pad.is_on("B.Mask"));
         assert_eq!(part.place.layer("F.Mask"), "B.Mask");
         assert_eq!(part.pads[1].usage.as_deref(), Some("heatsink"));

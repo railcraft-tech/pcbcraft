@@ -12,8 +12,16 @@ Built after [plan 018](context/plans/018-what-was-left-open.md).
 - `d.widen(#{ net, to })`: wider tracks for a net as far as there is room, and what is in the way where there is none.
 - The test `Models3D`: a 3D model that is missing, lies beside its part, or is in the board or above it. With `cases` it checks parts, pins, and the board against a STEP file of a case.
 - `b.clearance_3d()` in scripts, also for a draft: how close parts, their pins, and the bare board come to a STEP file or to other parts, where, and whether they go through each other.
+- `EMCValidator`, `pair-impedance`: the impedance of USB, HDMI, SuperSpeed, and Ethernet pairs, calculated with Elmer and compared with what they need.
+- `EMCValidator`, `converter-loop`: the hot loop of each switching converter, and whether a small ceramic capacitor or the place for a snubber is missing.
+- The test `MetalClearance`: copper of another net under a nut, a washer, or the head of a screw. The field `Metal-Diameter` of a part says how wide the metal is.
 - `geometry find-free` for a via says in `almost` why there is no place: where one nearly fits, what is in the way, and how much is missing.
 - `d.apply()` changes texts and lines on a board that is open in KiCad too, with version 0.2 or later of `pcbcraft-kicad-bridge`.
+
+### Changed
+
+- `b.impedance` is much faster on boards with large pours.
+- The names of pins come from the schematic when the board file has none.
 
 ### Fixed
 

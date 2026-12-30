@@ -271,6 +271,7 @@ mod tests {
             layers: layers.iter().map(|layer| layer.to_string()).collect(),
             parts: Vec::new(),
             net: None,
+            pin_name: None,
             pin_type: None,
             usage: None,
         }

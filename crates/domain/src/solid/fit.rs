@@ -143,6 +143,7 @@ mod tests {
     fn pad(x: f64, drill: Option<f64>) -> Pad {
         Pad {
             number: "1".into(),
+            pin_name: None,
             kind: if drill.is_some() {
                 PadKind::Through
             } else {

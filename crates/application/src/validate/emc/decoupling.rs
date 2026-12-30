@@ -139,26 +139,21 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
 /// symbol without any supply pin does not know its pins, so it is not asked.
 fn supply_pads<'p>(model: &Model<'_>, ic: &'p Part, sense_pins: &[String]) -> Vec<&'p Pad> {
     let kind = |pad: &Pad| {
-        let kind = model.design.pin_types.get(&pin_name(ic, pad))?;
+        let kind = model.design.pin_types.get(&ic.pin(pad))?;
         kind.split('+').next()
     };
     let knows_its_pins = ic.pads.iter().any(|pad| kind(pad) == Some("power_in"));
     let looks = |pad: &Pad| {
-        knows_its_pins && kind(pad) == Some("input") || sense_pins.contains(&pin_name(ic, pad))
+        knows_its_pins && kind(pad) == Some("input") || sense_pins.contains(&ic.pin(pad))
     };
     let pads = ic.pads.iter().filter(|pad| is_power(&pad.net));
     pads.filter(|pad| !looks(pad)).collect()
 }
 
-fn pin_name(part: &Part, pad: &Pad) -> String {
-    let number = pad.number.as_deref().unwrap_or_default();
-    format!("{}.{number}", part.reference)
-}
-
 /// A pin in the settings that is not on the board is a typo.
 fn unknown_pins(model: &Model<'_>, sense_pins: &[String]) -> Vec<Finding> {
     let parts = model.parts.iter();
-    let names = parts.flat_map(|part| part.pads.iter().map(|pad| pin_name(part, pad)));
+    let names = parts.flat_map(|part| part.pads.iter().map(|pad| part.pin(pad)));
     let names: BTreeSet<String> = names.collect();
     let known: Vec<&str> = names.iter().map(String::as_str).collect();
     let wrong = sense_pins.iter().filter(|name| !names.contains(*name));

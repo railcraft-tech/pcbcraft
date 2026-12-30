@@ -2,7 +2,7 @@
 //! centrelines, zones, deduplicated vias, and the Edge.Cuts outline.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
@@ -11,7 +11,7 @@ use pcbcraft_domain::geometry::{
 };
 use pcbcraft_domain::parts::{parse_quantity, Dimension};
 
-use super::nets::{is_ground, is_power};
+use super::nets::{is_ground, is_power, pair_names};
 use crate::geometry::{board_area, covered, PLANE_FILL};
 use crate::validate::spatial::{PointGrid, Segments};
 
@@ -41,6 +41,10 @@ pub struct Design {
     pub values: HashMap<String, String>,
     /// Electrical type of a pin in its symbol, such as `input`, by `U1.36`.
     pub pin_types: HashMap<String, String>,
+    /// Name of a pin in its symbol, such as `VBUS`, by `U1.36`.
+    pub pin_names: HashMap<String, String>,
+    /// References of the parts that are marked "do not populate".
+    pub unfitted: HashSet<String>,
     pub rules: Option<Arc<ClearanceRules>>,
 }
 
@@ -56,6 +60,12 @@ pub(super) struct Part {
 }
 
 impl Part {
+    /// `U1.36`, as [`Design`] names a pin.
+    pub fn pin(&self, pad: &Pad) -> String {
+        let number = pad.number.as_deref().unwrap_or_default();
+        format!("{}.{number}", self.reference)
+    }
+
     /// Pads with a net, those that share a number counted once.
     pub fn pins(&self) -> impl Iterator<Item = &Pad> {
         let mut numbers = HashSet::new();
@@ -207,6 +217,30 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// The name of a pin in the symbol of its part.
+    pub fn pin_name(&self, part: &Part, pad: &Pad) -> Option<&str> {
+        self.design
+            .pin_names
+            .get(&part.pin(pad))
+            .map(String::as_str)
+    }
+
+    pub fn is_fitted(&self, part: &Part) -> bool {
+        !self.design.unfitted.contains(&part.reference)
+    }
+
+    /// Differential pairs by their names, the positive net first. Both halves
+    /// have tracks.
+    pub fn pairs(&self) -> Vec<[&str; 2]> {
+        let nets: BTreeSet<&str> = self.tracks.iter().map(|own| own.net.as_str()).collect();
+        let pairs = nets.iter().filter_map(|net| {
+            let (_, is_positive, partner) = pair_names(net)?;
+            let partner = nets.get(partner.as_str())?;
+            (!is_positive).then_some([*partner, *net])
+        });
+        pairs.collect()
+    }
+
     /// Everything that joins copper layers: vias and plated pads.
     pub fn barrels(&self) -> impl Iterator<Item = &Via> {
         self.vias.iter().chain(&self.plated)
@@ -245,6 +279,11 @@ impl<'a> Model<'a> {
         }
         let nearest = grounds.iter().skip(1).position(|is_ground| *is_ground);
         gaps.iter().take(nearest.unwrap_or(0) + 1).sum()
+    }
+
+    /// From one outer layer to the other.
+    pub fn height_mm(&self) -> f64 {
+        self.gaps().iter().sum()
     }
 
     /// The insulation between each copper layer and the next, front to back.

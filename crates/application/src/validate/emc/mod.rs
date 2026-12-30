@@ -6,6 +6,7 @@ mod board_edge;
 mod cavity;
 mod classify;
 mod clock_routing;
+mod converter_loop;
 mod crosstalk;
 mod decoupling;
 mod diff_pair_skew;
@@ -15,6 +16,7 @@ mod harmonic_limits;
 mod inductor_leakage;
 mod io_filtering;
 mod model;
+mod pair_impedance;
 use pcbcraft_domain::net::roles as nets;
 mod return_path;
 mod stackup;
@@ -34,18 +36,37 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::scheduler::TestContext;
-use super::validator::{checks_schema, spec_schema, Job, Line, ValidatorInterface};
-use crate::ports::{Finding, TestStatus};
+use super::validator::{checks_schema, ready_jobs, spec_schema, Job, Line, ValidatorInterface};
+use crate::ports::{FieldSolver, Finding, TestStatus};
 use model::{Design, Model};
 
 const DETAIL_CAP: usize = 12;
+
+/// What calculates fields, or why nothing does.
+pub type Solver<'a> = Result<&'a dyn FieldSolver, &'a str>;
+
+/// What a check has to say, or the work that is left when a program has to
+/// calculate first. That starts when its line is asked for, so a line that is
+/// skipped costs nothing.
+enum Answer {
+    Now(Line),
+    Later(Work),
+}
+
+type Work = Box<dyn FnOnce(&BoardGeometry, &BoardFacts, Solver<'_>) -> Line>;
+
+impl From<Line> for Answer {
+    fn from(line: Line) -> Self {
+        Self::Now(line)
+    }
+}
 
 /// One registered check. `run` parses the check's settings and measures the board.
 struct CheckDef {
     name: &'static str,
     default_enabled: bool,
     schema: fn() -> Value,
-    run: fn(&Model<'_>, &Value) -> Result<Line>,
+    run: fn(&Model<'_>, &Value) -> Result<Answer>,
 }
 
 const CHECKS: &[CheckDef] = &[
@@ -53,91 +74,103 @@ const CHECKS: &[CheckDef] = &[
         name: "ground-plane",
         default_enabled: true,
         schema: ground_plane::schema,
-        run: |model, settings| Ok(ground_plane::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(ground_plane::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "decoupling",
         default_enabled: true,
         schema: decoupling::schema,
-        run: |model, settings| Ok(decoupling::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(decoupling::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "io-filtering",
         default_enabled: true,
         schema: io_filtering::schema,
-        run: |model, settings| Ok(io_filtering::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(io_filtering::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "switching-copper",
         default_enabled: true,
         schema: switching_copper::schema,
-        run: |model, settings| Ok(switching_copper::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(switching_copper::run(model, &parse(settings)?).into()),
+    },
+    CheckDef {
+        name: "converter-loop",
+        default_enabled: true,
+        schema: converter_loop::schema,
+        run: |model, settings| Ok(converter_loop::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "clock-routing",
         default_enabled: true,
         schema: clock_routing::schema,
-        run: |model, settings| Ok(clock_routing::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(clock_routing::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "via-stitching",
         default_enabled: true,
         schema: via_stitching::schema,
-        run: |model, settings| Ok(via_stitching::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(via_stitching::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "board-edge",
         default_enabled: true,
         schema: board_edge::schema,
-        run: |model, settings| Ok(board_edge::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(board_edge::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "return-path",
         default_enabled: true,
         schema: return_path::schema,
-        run: |model, settings| Ok(return_path::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(return_path::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "crosstalk",
         default_enabled: true,
         schema: crosstalk::schema,
-        run: |model, settings| Ok(crosstalk::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(crosstalk::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "esd-path",
         default_enabled: true,
         schema: esd_path::schema,
-        run: |model, settings| Ok(esd_path::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(esd_path::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "inductor-leakage",
         default_enabled: true,
         schema: inductor_leakage::schema,
-        run: |model, settings| Ok(inductor_leakage::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(inductor_leakage::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "diff-pair-skew",
         default_enabled: true,
         schema: diff_pair_skew::schema,
-        run: |model, settings| Ok(diff_pair_skew::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(diff_pair_skew::run(model, &parse(settings)?).into()),
+    },
+    CheckDef {
+        name: pair_impedance::NAME,
+        default_enabled: true,
+        schema: pair_impedance::schema,
+        run: |model, settings| Ok(pair_impedance::run(model, &parse(settings)?)),
     },
     CheckDef {
         name: "stackup",
         default_enabled: true,
         schema: stackup::schema,
-        run: |model, settings| Ok(stackup::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(stackup::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "cavity-resonance",
         default_enabled: true,
         schema: cavity::schema,
-        run: |model, settings| Ok(cavity::run(model, &parse(settings)?)),
+        run: |model, settings| Ok(cavity::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "harmonic-limits",
         default_enabled: false,
         schema: harmonic_limits::schema,
-        run: |_, settings| Ok(harmonic_limits::run(&parse(settings)?)),
+        run: |_, settings| Ok(harmonic_limits::run(&parse(settings)?).into()),
     },
 ];
 
@@ -186,13 +219,14 @@ pub fn scaffold_checks() -> Value {
     Value::Object(checks)
 }
 
-/// `facts` gives the stackup; without it the checks assume usual heights.
-pub fn evaluate(
+/// One answer for each check, by its name. `facts` gives the stackup; without it
+/// the checks assume usual heights.
+fn evaluate(
     board: &BoardGeometry,
     facts: &BoardFacts,
     design: &Design,
     spec: &Value,
-) -> Result<Vec<Line>> {
+) -> Result<Vec<(&'static str, Answer)>> {
     let spec: Spec = serde_json::from_value(spec.clone()).context("spec EMCValidator")?;
     for name in spec.checks.keys() {
         if !CHECKS.iter().any(|check| check.name == name) {
@@ -200,21 +234,21 @@ pub fn evaluate(
         }
     }
     let model = Model::new(board, facts, design);
-    let mut lines = Vec::with_capacity(CHECKS.len());
+    let mut answers = Vec::with_capacity(CHECKS.len());
     for check in CHECKS {
         let (enabled, settings) = match spec.checks.get(check.name) {
             Some(config) => (config.enabled, &config.settings),
             None => (check.default_enabled, &Value::Null),
         };
         if !enabled {
-            lines.push(skipped(check.name));
+            answers.push((check.name, skipped(check.name).into()));
             continue;
         }
-        let line =
+        let answer =
             (check.run)(&model, settings).with_context(|| format!("{} settings", check.name))?;
-        lines.push(line);
+        answers.push((check.name, answer));
     }
-    Ok(lines)
+    Ok(answers)
 }
 
 impl ValidatorInterface for EMCValidator {
@@ -251,6 +285,20 @@ impl ValidatorInterface for EMCValidator {
         )
     }
 
+    fn unknown_names(&self, spec: &Value, ctx: &TestContext<'_>) -> Vec<String> {
+        let Ok(spec) = serde_json::from_value::<Spec>(spec.clone()) else {
+            return Vec::new();
+        };
+        let check = spec.checks.get(pair_impedance::NAME);
+        let settings = check.filter(|check| check.enabled);
+        let settings = settings.and_then(|check| parse(&check.settings).ok());
+        let board = ctx.boards.load(Path::new(&spec.project));
+        match (settings, board) {
+            (Some(settings), Ok(board)) => pair_impedance::unknown_nets(&settings, &board),
+            _ => Vec::new(),
+        }
+    }
+
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
         let parsed: Spec = serde_json::from_value(spec.clone()).context("spec EMCValidator")?;
         let project = Path::new(&parsed.project);
@@ -258,24 +306,52 @@ impl ValidatorInterface for EMCValidator {
         let facts = ctx.boards.facts(project)?;
         // A project without readable schematics still gets every geometric check.
         let symbols = ctx.symbols.symbols(project).unwrap_or_default();
-        let values = symbols.into_iter();
         let footprints = ctx.boards.footprints(project)?;
-        let pins = footprints.iter().flat_map(|part| {
-            let types = part.pads.iter().filter_map(|pad| {
-                let name = format!("{}.{}", part.reference, pad.number);
-                Some((name, pad.pin_type.clone()?))
-            });
-            types.collect::<Vec<_>>()
-        });
-        let design = Design {
-            values: values.map(|part| (part.reference, part.value)).collect(),
-            pin_types: pins.collect(),
+        let mut design = Design {
             rules: ctx.boards.rules(project)?,
+            ..Design::default()
         };
-        Ok(super::validator::ready_jobs(
-            file_name,
-            evaluate(&board, &facts, &design, spec)?,
-        ))
+        for part in symbols {
+            for (number, name) in part.pins {
+                let pin = format!("{}.{number}", part.reference);
+                design.pin_names.insert(pin, name);
+            }
+            design.values.insert(part.reference, part.value);
+        }
+        // The board says it last: a part there may be older than the schematic.
+        for part in footprints.iter() {
+            if part.is_unfitted {
+                design.unfitted.insert(part.reference.clone());
+            }
+            for pad in &part.pads {
+                let pin = || format!("{}.{}", part.reference, pad.number);
+                if let Some(kind) = &pad.pin_type {
+                    design.pin_types.insert(pin(), kind.clone());
+                }
+                if let Some(name) = &pad.pin_name {
+                    design.pin_names.insert(pin(), name.clone());
+                }
+            }
+        }
+        let answers = evaluate(&board, &facts, &design, spec)?.into_iter();
+        let jobs = answers.flat_map(|(name, answer)| match answer {
+            Answer::Now(line) => ready_jobs(file_name, vec![line]),
+            Answer::Later(work) => {
+                let project = parsed.project.clone();
+                let run = move |ctx: &TestContext<'_>| {
+                    let project = Path::new(&project);
+                    let solver = ctx.field_solver.as_ref().copied();
+                    let (board, facts) = (ctx.boards.load(project)?, ctx.boards.facts(project)?);
+                    Ok(work(&board, &facts, solver.map_err(String::as_str)))
+                };
+                vec![Job {
+                    label: name.into(),
+                    subtest: true,
+                    run: Box::new(run),
+                }]
+            }
+        });
+        Ok(jobs.collect())
     }
 }
 
@@ -385,24 +461,19 @@ mod tests {
             "project": "board.kicad_pro",
             "checks": { "nope": { "enabled": true } }
         });
-        let error = evaluate(
-            &quiet(),
-            &BoardFacts::default(),
-            &Design::default(),
-            &unknown,
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("unknown EMC check 'nope'"));
+        let error = |spec: &Value| {
+            let (board, facts, design) = (quiet(), BoardFacts::default(), Design::default());
+            let answers = evaluate(&board, &facts, &design, spec);
+            format!("{:#}", answers.err().expect("an error"))
+        };
+        let own = error(&unknown);
+        assert!(own.contains("unknown EMC check 'nope'"), "{own}");
         let bad = json!({
             "project": "board.kicad_pro",
             "checks": { "crosstalk": { "settings": { "bogus": 1 } } }
         });
-        let error =
-            evaluate(&quiet(), &BoardFacts::default(), &Design::default(), &bad).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("crosstalk settings"),
-            "{error:#}"
-        );
+        let own = error(&bad);
+        assert!(own.contains("crosstalk settings"), "{own}");
     }
 
     #[test]
@@ -410,7 +481,9 @@ mod tests {
         let (board, facts, design) = (quiet(), BoardFacts::default(), Design::default());
         let model = Model::new(&board, &facts, &design);
         for check in CHECKS {
-            let found = (check.run)(&model, &Value::Null).unwrap();
+            let Answer::Now(found) = (check.run)(&model, &Value::Null).unwrap() else {
+                panic!("{} asks a program about a board without pairs", check.name);
+            };
             assert_eq!(found.name, check.name);
         }
     }
@@ -448,7 +521,15 @@ mod tests {
                 "board-edge": { "settings": { "heightFactor": 3.0 } },
                 "crosstalk": { "settings": { "widthFactor": 3.0 } },
                 "decoupling": { "settings": { "clusterMm": 2.0, "hfMaxUf": 1.0 } },
-                "io-filtering": { "settings": { "minPins": 5 } }
+                "io-filtering": { "settings": { "minPins": 5 } },
+                "converter-loop": { "settings": { "maxMm": 8, "nearMm": 2, "smallUf": 0.1 } },
+                "pair-impedance": {
+                    "settings": {
+                        "tolerancePercent": 15,
+                        "pairs": [{ "nets": ["A", "B"], "ohms": 120, "tolerancePercent": 5 }],
+                        "ignore": ["C"]
+                    }
+                }
             }
         });
         assert!(validator.validate(&spec).is_ok());

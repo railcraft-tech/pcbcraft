@@ -6,8 +6,8 @@ use pcbcraft_domain::geometry::{
 };
 use serde_json::{json, Value};
 
-use super::evaluate;
 use super::model::Design;
+use super::{evaluate, Answer, Solver};
 use crate::validate::validator::Line;
 
 pub fn spec_only() -> Value {
@@ -27,7 +27,24 @@ pub fn run(board: &BoardGeometry, spec: &Value) -> Vec<Line> {
 }
 
 pub fn run_with_facts(board: &BoardGeometry, facts: &BoardFacts, spec: &Value) -> Vec<Line> {
-    evaluate(board, facts, &Design::default(), spec).unwrap()
+    run_with(board, facts, &Design::default(), spec, NO_SOLVER)
+}
+
+pub const NO_SOLVER: Solver<'static> = Err("Elmer is not installed");
+
+pub fn run_with(
+    board: &BoardGeometry,
+    facts: &BoardFacts,
+    design: &Design,
+    spec: &Value,
+    solver: Solver<'_>,
+) -> Vec<Line> {
+    let answers = evaluate(board, facts, design, spec).unwrap().into_iter();
+    let lines = answers.map(|(_, answer)| match answer {
+        Answer::Now(line) => line,
+        Answer::Later(work) => work(board, facts, solver),
+    });
+    lines.collect()
 }
 
 /// A stackup with these dielectric heights, top to bottom, and εr 4.
@@ -57,7 +74,7 @@ pub fn run_with_values(board: &BoardGeometry, values: &[(&str, &str)], spec: &Va
 }
 
 pub fn run_with_design(board: &BoardGeometry, design: &Design, spec: &Value) -> Vec<Line> {
-    evaluate(board, &BoardFacts::default(), design, spec).unwrap()
+    run_with(board, &BoardFacts::default(), design, spec, NO_SOLVER)
 }
 
 pub fn line<'a>(lines: &'a [Line], name: &str) -> &'a Line {

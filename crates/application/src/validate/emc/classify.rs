@@ -1,6 +1,7 @@
 //! Part roles guessed from the reference prefix and the footprint name.
 
 use super::model::Part;
+use super::nets::Link;
 
 pub(super) fn prefix_is(reference: &str, prefixes: &[&str]) -> bool {
     let prefix = ref_prefix(reference);
@@ -61,6 +62,16 @@ pub(super) fn is_external(part: &Part) -> bool {
     named(part, &["USB", "ETH", "HDMI", "RJ45", "TYPE-C", "TYPE_C"])
 }
 
+/// What the pairs of a connector carry. One of type C can come without the word
+/// USB in its name.
+pub(super) fn link_of_connector(part: &Part) -> Option<Link> {
+    if !is_connector(part) {
+        return None;
+    }
+    let is_type_c = || named(part, &["TYPE-C", "TYPE_C"]).then_some(Link::Usb);
+    Link::named(split_footprint(part).1).or_else(is_type_c)
+}
+
 pub(super) fn is_filter(part: &Part) -> bool {
     const WORDS: &[&str] = &["FERRITE", "BEAD", "CHOKE", "COMMONMODE", "COMMON_MODE"];
     prefix_is(&part.reference, &["FB"])
@@ -88,6 +99,17 @@ pub(super) fn is_tvs(part: &Part) -> bool {
         || contains_word(&value, &["TVS", "USBLC", "RCLAMP", "PRTR"])
         || (prefix_is(&part.reference, &["D", "U", "TVS", "ESD"])
             && FAMILIES.iter().any(|family| value.starts_with(family)))
+}
+
+/// A capacitor of a kind that is no ceramic says so in its footprint: `CP_` in
+/// the libraries of KiCad, `CAP-SMD_BD` and `CASE-` in those of EasyEDA.
+pub(super) fn is_ceramic(part: &Part) -> bool {
+    let name = split_footprint(part).1.to_ascii_uppercase();
+    prefix_is(&part.reference, &["C"])
+        && !["CP_", "CAP-SMD_BD", "CASE-"]
+            .iter()
+            .any(|start| name.starts_with(start))
+        && !contains_word(&name, &["ELEC", "TANTAL", "POLAR"])
 }
 
 pub(super) fn is_power_inductor(part: &Part) -> bool {

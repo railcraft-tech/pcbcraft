@@ -33,8 +33,8 @@ pub struct Switches {
     /// Do not use GHDL: no ghdl_run.
     #[arg(long)]
     no_ghdl: bool,
-    /// Do not use Elmer: no elmer_run, no provider elmer for impedances, and no
-    /// impedance, current, and heat in scripts.
+    /// Do not use Elmer: no elmer_run, no provider elmer for impedances, no
+    /// impedance, current, and heat in scripts, and no pair-impedance in tests.
     #[arg(long)]
     no_elmer: bool,
     /// Do not use openEMS: no openems_run, and no fields in scripts.
@@ -108,6 +108,16 @@ program!(ngspice, Ngspice);
 program!(ghdl, Ghdl);
 program!(elmer, Elmer);
 program!(openems, OpenEms);
+
+/// Elmer, or why it cannot be asked: turned off, or not installed.
+pub fn installed_elmer(scratch: &ScratchDir) -> Result<Elmer> {
+    let elmer = elmer(scratch)?;
+    ensure!(
+        elmer.is_installed(),
+        "Elmer is not installed: install it, or set the variable ELMERSOLVER to the program ElmerSolver"
+    );
+    Ok(elmer)
+}
 
 /// How long a raw run may take when nobody says.
 pub const SECONDS: u64 = 120;

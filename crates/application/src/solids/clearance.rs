@@ -460,6 +460,7 @@ mod tests {
         if drill.is_some() {
             part.pads.push(Pad {
                 number: "3".into(),
+                pin_name: None,
                 kind: PadKind::Through,
                 shape: "circle".into(),
                 at: Point::new(0.0, 0.0),

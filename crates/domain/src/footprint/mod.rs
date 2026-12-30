@@ -3,8 +3,10 @@
 //! compared, and a rule can ask what a pad has without knowing the side.
 
 mod compare;
+mod metal;
 
 pub use compare::{alike, changes, differences, Differences};
+pub use metal::{Metal, ScrewHole, METAL_FIELD};
 
 use crate::geometry::{opposite_layer, rotate_point, stadium, Outline, Point, Window};
 
@@ -19,6 +21,8 @@ pub struct Footprint {
     pub is_in_position_file: bool,
     /// Marked "do not populate".
     pub is_unfitted: bool,
+    /// What the field [`METAL_FIELD`] says, when the part has it.
+    pub metal: Option<String>,
     /// Its type says that it is soldered: SMD or through-hole, and not another.
     pub is_soldered: bool,
     /// Some of its pads join two nets on purpose.
@@ -129,6 +133,8 @@ pub struct Pad {
     /// What a custom pad is put together from.
     pub parts: Vec<Drawing>,
     pub net: Option<String>,
+    /// The name of the pin in the symbol, such as `VBUS`.
+    pub pin_name: Option<String>,
     /// The electrical type of the pin in the symbol, such as `input`.
     pub pin_type: Option<String>,
     /// What KiCad knows about its use, such as `heatsink`.
@@ -226,6 +232,7 @@ mod tests {
     fn a_long_hole_turns_with_its_pad() {
         let mut pad = Pad {
             number: "1".into(),
+            pin_name: None,
             kind: PadKind::Through,
             shape: "oval".into(),
             at: Point::new(5.0, 1.0),

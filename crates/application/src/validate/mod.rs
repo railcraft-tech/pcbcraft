@@ -10,6 +10,7 @@ mod erc;
 mod footprint_sync;
 mod init;
 mod jlcpcb_dfm;
+mod metal_clearance;
 mod models;
 mod net_names;
 mod pad_mask;

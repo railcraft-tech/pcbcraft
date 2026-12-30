@@ -14,3 +14,5 @@ A mounting hole or a fiducial must stay out of the BOM and the position file, an
 ```
 
 One line per such part, named by its reference. A part that is in the BOM, in the position file, or carries a catalog number fails. A board with none of these footprints passes, and the report says so. A skip is `Attributes.H1`.
+
+What lies under the screw in such a hole is checked by [`MetalClearance`](MetalClearance.md).

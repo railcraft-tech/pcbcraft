@@ -37,9 +37,11 @@ pub(super) fn limit_schema(units: &[Unit]) -> Value {
 fn pattern(unit: Unit) -> String {
     let either_case = |ending: &str| {
         let letters = ending.chars();
-        let letters = letters.map(|own| match own.is_ascii_alphabetic() {
-            true => format!("[{}{own}]", own.to_ascii_uppercase()),
-            false => own.to_string(),
+        let letters = letters.map(|own| match own {
+            // The two ways to write the sign, and the letter that stands for it.
+            'u' => "[Uu\u{b5}\u{3bc}]".to_string(),
+            own if own.is_ascii_alphabetic() => format!("[{}{own}]", own.to_ascii_uppercase()),
+            own => own.to_string(),
         });
         letters.collect::<String>()
     };
@@ -151,14 +153,16 @@ impl Limits {
 
 #[cfg(test)]
 mod tests {
+    use pcbcraft_domain::spectrum::LevelUnit;
     use serde_json::json;
 
+    use super::super::validator::compiled;
     use super::*;
 
     #[test]
     fn a_limit_needs_a_unit_that_fits() {
         let is_right = |units: &[Unit], text: &str| {
-            let schema = jsonschema::validator_for(&limit_schema(units)).unwrap();
+            let schema = compiled(&limit_schema(units)).unwrap();
             schema.is_valid(&json!(text))
         };
         for (units, text, wanted) in [
@@ -170,6 +174,9 @@ mod tests {
             (&[Unit::Ohm], "4k7", false),
             (&[Unit::Decibel], "-20dB", true),
             (&[Unit::Decibel], "-20V", false),
+            (&LevelUnit::UNITS, "56dBµV", true),
+            (&LevelUnit::UNITS, "56 dBuV/m", true),
+            (&LevelUnit::UNITS, "56dB", false),
         ] {
             assert_eq!(is_right(units, text), wanted, "{text}");
         }

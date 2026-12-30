@@ -1,6 +1,7 @@
 //! One implementation per test type.
 
 use anyhow::Result;
+use jsonschema::{Draft, Validator as JsonValidator};
 use serde_json::{json, Map, Value};
 
 use crate::ports::{Finding, Held, TestStatus};
@@ -201,6 +202,13 @@ pub fn spec_schema(properties: Value, required: &[&str]) -> Value {
     })
 }
 
+/// The schema as a run checks it. The tests of a type ask the same, because each
+/// draft leaves out in silence the words that it does not know.
+pub(crate) fn compiled(schema: &Value) -> Result<JsonValidator> {
+    let mut options = JsonValidator::options();
+    Ok(options.with_draft(Draft::Draft202012).build(schema)?)
+}
+
 /// The schema of `checks` in a spec: settings for single checks, by their name.
 pub(super) fn checks_schema(names: &[&str], settings: impl Fn(&str) -> Value) -> Value {
     let checks = names.iter();
@@ -259,6 +267,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
     use super::port_immunity::PortImmunity;
     use super::routing_angles::RoutingAngles;
     use super::simulation::Simulation;
+    use super::spectrum_limits::SpectrumLimits;
     use super::thermal_vias::ThermalVias;
     static ALL: &[&dyn ValidatorInterface] = &[
         &ErcValidator,
@@ -286,6 +295,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
         &Simulation,
         &FrequencyResponse,
         &PortImmunity,
+        &SpectrumLimits,
         &Logic,
         &EMCValidator,
     ];

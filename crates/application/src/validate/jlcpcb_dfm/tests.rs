@@ -1,3 +1,4 @@
+use super::super::validator::compiled;
 use super::*;
 use pcbcraft_domain::geometry::{
     rectangle, stadium, ClearanceClass, FootprintName, Outline, PadForm, Point, Shape, Source,
@@ -983,7 +984,7 @@ fn an_allowed_part_that_is_not_on_the_board_is_a_mistake() {
 #[test]
 fn the_schema_knows_the_checks_that_can_allow_a_part() {
     let schema = JLCPCBDFM.schema();
-    let validator = jsonschema::validator_for(&schema).unwrap();
+    let validator = compiled(&schema).unwrap();
     let with = |checks: Value| json!({ "project": "board.kicad_pro", "checks": checks });
     let good = with(json!({ "smd-pad-spacing": { "allow": ["U4"] } }));
     assert!(validator.is_valid(&good));

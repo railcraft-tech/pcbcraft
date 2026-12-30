@@ -112,6 +112,7 @@ mod tests {
     use pcbcraft_domain::circuit::RawPlot;
     use pcbcraft_domain::net::{copper_net, Component, Pin};
 
+    use super::super::validator::compiled;
     use super::*;
     use crate::ports::TestStatus;
 
@@ -326,7 +327,7 @@ mod tests {
 
     #[test]
     fn the_schema_wants_a_unit_and_a_limit() {
-        let schema = jsonschema::validator_for(&Simulation.schema()).unwrap();
+        let schema = compiled(&Simulation.schema()).unwrap();
         let with = |expect: Value| {
             let mut spec = Simulation.scaffold("board.kicad_pro");
             spec["expect"] = expect;

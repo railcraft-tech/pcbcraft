@@ -383,11 +383,12 @@ fn drift(what: &Disturbance, expected: &Expected, result: &Transient) -> Result<
 mod tests {
     use pcbcraft_domain::net::{copper_net, Pin};
 
+    use super::super::validator::compiled;
     use super::*;
 
     #[test]
     fn the_schema_knows_the_keys_of_each_event() {
-        let schema = jsonschema::validator_for(&PortImmunity.schema()).unwrap();
+        let schema = compiled(&PortImmunity.schema()).unwrap();
         let with = |event: Value| {
             let mut spec = PortImmunity.scaffold("board.kicad_pro");
             spec["events"] = json!({ "a": event });

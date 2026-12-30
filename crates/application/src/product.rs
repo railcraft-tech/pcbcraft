@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::circuit::Unit;
+use pcbcraft_domain::names::unknown;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -29,6 +30,33 @@ pub struct Port {
     /// The longest cable that is used with it, in metres.
     pub cable: Option<f64>,
     pub is_shielded: bool,
+}
+
+impl Product {
+    /// The key `harmonics_of` of a test, in hertz: a name of `frequencies`, or a
+    /// frequency.
+    pub(crate) fn harmonics_of(&self, value: Option<&Value>) -> Result<Option<f64>> {
+        let Some(value) = value else {
+            return Ok(None);
+        };
+        let name = value.as_str().unwrap_or_default();
+        if let Some(hertz) = self.frequencies.get(name) {
+            return Ok(Some(*hertz));
+        }
+        let hertz = amount(value, Unit::Hertz).ok().filter(|own| *own > 0.0);
+        hertz.map(Some).with_context(|| {
+            format!(
+                "harmonics_of is a frequency or a name under product.frequencies in \
+                 pcbcraft.yaml: {}",
+                self.unknown_frequency(name)
+            )
+        })
+    }
+
+    pub(crate) fn unknown_frequency(&self, name: &str) -> String {
+        let known: Vec<&str> = self.frequencies.keys().map(String::as_str).collect();
+        unknown("frequency", name, &known)
+    }
 }
 
 /// As somebody writes it, with units.

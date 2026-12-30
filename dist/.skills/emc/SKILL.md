@@ -7,10 +7,11 @@ description: >
   return-path vias, crosstalk, ESD placement, unprotected pins of ports,
   inductor leakage, diff-pair
   skew and impedance, stackup, cavity resonance, and a user-supplied
-  harmonic limit screen. Use when the user asks about EMC, EMI, radiated or conducted
-  emissions, FCC, CE, CISPR, ground plane, decoupling, clock routing,
-  switching noise, differential skew, or whether a board will pass EMC
-  testing.
+  harmonic limit screen, and holds the measured trace of a spectrum analyser or
+  an EMI receiver against a limit line. Use when the user asks about EMC, EMI,
+  radiated or conducted emissions, FCC, CE, CISPR, LISN, a CSV trace,
+  quasi-peak, ground plane, decoupling, clock routing, switching noise,
+  differential skew, or whether a board will pass EMC testing.
 ---
 
 # EMC
@@ -90,7 +91,7 @@ How to repair a finding: [emc-design](../pcbcraft/knowledge/emc-design.md), [rou
 | `pair-impedance` | `tolerancePercent` 10, `pairs` none, `ignore` none | The impedance between the two tracks of a fast pair as it is routed, by the calculation of `b.impedance`: from the copper around the pair and the stackup of the board, with the program Elmer. USB should have 90 Ω, HDMI and Ethernet 100 Ω. These are known by the name of the net, its sheet, or a connector whose footprint is called USB, HDMI, RJ45, or type C. Everything else, such as CAN and RS-485, only when `pairs` names it: `[{ "nets": ["/CAN_P", "/CAN_N"], "ohms": 120 }]`, with a `tolerancePercent` of its own if you like. A pair of `pairs` that is off fails, a guessed one warns. A guessed pair counts from 15 mm on, HDMI and SuperSpeed from 3 mm, Ethernet from 25 mm. `ignore` takes nets of pairs that need no impedance, such as USB with 12 Mbit/s. The number is the mean along the line. When less than half of it could be calculated, because the two run apart or in arcs there, the test warns. It also warns when such a pair is on a board without a stackup, and when Elmer is not installed or turned off: then nothing was calculated, and nothing fails. |
 | `stackup` | `minPlaneFill` 0.25 | Two copper layers pass. More layers fail when two neighbouring layers both lack a ground or power zone covering `minPlaneFill` of the outline. A pair between two solid ground pours, each over at least 60% of the outline, only warns: both layers have their plane, and what is left is crosstalk between the two, so route them at right angles. |
 | `cavity-resonance` | omitted `epsilonR` | Passes. For every two neighbouring planes (ground or power pours over at least 25% of the outline), reports `f10`, `f01`, and `f11` of the outline in MHz, for lab planning. |
-| `harmonic-limits` | off | Screens RMS lines the user supplies against bands the user supplies. |
+| `harmonic-limits` | off | Screens RMS lines the user supplies against bands the user supplies. A trace in a file is for the test `SpectrumLimits`, see below. |
 
 `board-edge` and `crosstalk` take `dielectricHeightMm`. Omitted, the height under each outer layer comes from the board's stackup (Board Setup, Physical Stackup), and `return-path` uses the same heights. A board without a stackup gets 1.6 mm on two copper layers and 0.2 mm on four or more, so set the stackup before you trust these three. `epsilonR` of `cavity-resonance` omitted means the stackup's value, or 4.4.
 
@@ -125,6 +126,44 @@ Turn `harmonic-limits` on only with numbers the user provides, and record where 
 ```
 
 `limitColumn` is `peak`, `quasiPeak`, or `average`. A limit is a flat number or `{ "start", "stop" }`, linear in log frequency across the band. Margin is limit minus level. Below 0 fails. Below `designMarginDb` warns. The report says the comparison is not a compliance determination.
+
+This is for a handful of numbers. It knows no detector, no bandwidth, and no gaps between the points. When there is a CSV file, use `SpectrumLimits`.
+
+## Measured traces
+
+`SpectrumLimits` holds the CSV file of an analyser, a receiver, or a simulation against limit lines. `pcbcraft tests init type SpectrumLimits mains` writes a start.
+
+```json
+{
+  "type": "SpectrumLimits",
+  "spec": {
+    "trace": {
+      "file": "traces/line-peak.csv", "unit": "dBµV", "detector": "peak", "bandwidth": "9kHz",
+      "factors": { "limiter": "10dB", "cable": { "file": "traces/cable.csv" } }
+    },
+    "limits": {
+      "quasi-peak": {
+        "source": "the standard that the user named, its edition, and the table",
+        "detector": "quasi-peak", "bandwidth": "9kHz",
+        "bands": [
+          { "from": "150kHz", "to": "1MHz", "limit": ["60dBµV", "50dBµV"] },
+          { "from": "1MHz", "to": "30MHz", "limit": "50dBµV" }
+        ]
+      }
+    },
+    "reserve": "6dB"
+  }
+}
+```
+
+More keys of `trace`: `column` and `frequency` (the unit of the first column) when the file does not make it clear, `impedance` for `dBm`, `swept`, and `gives`, the unit after the factor of a probe or an antenna, such as `dBµA`. A factor is added; a file with `"subtract": true` is taken away. Beside `limits`: `from`, `to`, `harmonics_of`, and `frequencies`, the names of `product.frequencies` that a peak may come from.
+
+- **Ask, do not guess:** the detector, the bandwidth, what lies between product and analyser (attenuator, limiter, cable, probe with its factor), and whether the analyser swept with a positive peak detector (`"swept": true`). Look into the lines above the numbers of the file first, many of these stand there.
+- **Limits come from the user or from a source that you have read,** and `source` says which, with the edition. Never fill in a table of a standard from memory.
+- A peak trace below a limit for quasi-peak or average passes. Above it there is no result: tell the user at which frequencies to measure again, and with what. An average trace never shows that a limit for quasi-peak is kept.
+- A finding "no points there" or "apart" is about the measurement and not about the board. Do not shorten the limit with `from` and `to` to make it pass, unless the user wants only this part.
+- "It fits the 3rd harmonic of U3" needs `product.frequencies`, with the frequency that was measured. It is a hint where to look. The proof is to switch the source off.
+- A line that passes is about this trace. Never say that the product passes the standard.
 
 ## Limits of the screen
 

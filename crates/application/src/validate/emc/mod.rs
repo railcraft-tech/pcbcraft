@@ -464,17 +464,10 @@ fn object_schema(properties: Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use super::super::validator::compiled;
     use super::test_support::*;
     use super::*;
-    use jsonschema::{Draft, Validator as JsonValidator};
     use pcbcraft_domain::geometry::Source;
-
-    fn compiled() -> JsonValidator {
-        JsonValidator::options()
-            .with_draft(Draft::Draft7)
-            .build(&EMCValidator.schema())
-            .unwrap()
-    }
 
     #[test]
     fn a_quiet_two_layer_board_passes_and_skips_harmonic_limits() {
@@ -550,7 +543,7 @@ mod tests {
 
     #[test]
     fn the_schema_rejects_an_unknown_check_and_accepts_the_scaffold() {
-        let validator = compiled();
+        let validator = compiled(&EMCValidator.schema()).unwrap();
         let unknown = json!({
             "project": "board.kicad_pro",
             "checks": { "nope": { "enabled": true, "settings": {} } }
@@ -570,7 +563,7 @@ mod tests {
 
     #[test]
     fn every_setting_the_schema_accepts_also_deserializes() {
-        let validator = compiled();
+        let validator = compiled(&EMCValidator.schema()).unwrap();
         let spec = json!({
             "project": "board.kicad_pro",
             "checks": {

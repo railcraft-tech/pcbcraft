@@ -1113,6 +1113,7 @@ mod tests {
             corrections: None,
             drawings: &super::super::scheduler::tests::NoAssembly,
             solids: &super::super::scheduler::tests::NoSolids,
+            files: &super::super::scheduler::tests::NoFiles,
             product: &NO_PRODUCT,
         })
     }

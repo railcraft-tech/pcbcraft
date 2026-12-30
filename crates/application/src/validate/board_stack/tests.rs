@@ -7,7 +7,7 @@ use pcbcraft_domain::geometry::{
 };
 use pcbcraft_domain::solid::Solid;
 
-use super::super::validator::Line;
+use super::super::validator::{compiled, Line};
 use super::*;
 use crate::ports::{PartModel, PartModels, SolidSource, TestStatus};
 
@@ -169,8 +169,8 @@ fn pad(number: &str, at: (f64, f64), drill: f64, net: &str) -> Pad {
 
 /// The lines of the test, or what is wrong in its file.
 fn tried(boards: &Boards, spec: Value) -> Result<Vec<Line>, Vec<String>> {
-    let compiled = jsonschema::validator_for(&BoardStack.schema()).unwrap();
-    assert!(compiled.is_valid(&spec), "{spec}");
+    let rules = compiled(&BoardStack.schema()).unwrap();
+    assert!(rules.is_valid(&spec), "{spec}");
     let spec: Spec = serde_json::from_value(spec).unwrap();
     let (own, joints) = joints(&spec, boards).unwrap()?;
     let lines = joints

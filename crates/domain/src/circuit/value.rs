@@ -16,6 +16,11 @@ pub enum Unit {
     Metre,
     Joule,
     Decibel,
+    DecibelMicrovolt,
+    DecibelMicroampere,
+    DecibelMilliwatt,
+    DecibelMicrovoltPerMetre,
+    DecibelMicroamperePerMetre,
 }
 
 impl Unit {
@@ -33,6 +38,11 @@ impl Unit {
             Self::Metre => &["m"],
             Self::Joule => &["j"],
             Self::Decibel => &["db"],
+            Self::DecibelMicrovolt => &["dbuv"],
+            Self::DecibelMicroampere => &["dbua"],
+            Self::DecibelMilliwatt => &["dbm"],
+            Self::DecibelMicrovoltPerMetre => &["dbuv/m"],
+            Self::DecibelMicroamperePerMetre => &["dbua/m"],
         }
     }
 
@@ -49,6 +59,11 @@ impl Unit {
             Self::Metre => "1.5m",
             Self::Joule => "40mJ",
             Self::Decibel => "-20dB",
+            Self::DecibelMicrovolt => "56dBµV",
+            Self::DecibelMicroampere => "40dBµA",
+            Self::DecibelMilliwatt => "-41.3dBm",
+            Self::DecibelMicrovoltPerMetre => "30dBµV/m",
+            Self::DecibelMicroamperePerMetre => "3.5dBµA/m",
         }
     }
 
@@ -66,7 +81,24 @@ impl Unit {
             Self::Metre => "m",
             Self::Joule => "J",
             Self::Decibel => "dB",
+            Self::DecibelMicrovolt => "dBµV",
+            Self::DecibelMicroampere => "dBµA",
+            Self::DecibelMilliwatt => "dBm",
+            Self::DecibelMicrovoltPerMetre => "dBµV/m",
+            Self::DecibelMicroamperePerMetre => "dBµA/m",
         }
+    }
+
+    /// Whether it is a level, which takes no prefix: a decibel, or one of something.
+    pub fn is_decibel(self) -> bool {
+        self.symbol().starts_with("dB")
+    }
+
+    /// Whether a text ends with this unit. `56dBµV` ends with volts too, so the
+    /// longer unit has to be asked first.
+    pub fn is_named_in(self, text: &str) -> bool {
+        let text = with_ascii_units(text.trim()).to_ascii_lowercase();
+        self.endings().iter().any(|own| text.ends_with(own))
     }
 }
 
@@ -81,13 +113,16 @@ pub fn read(text: &str, unit: Unit) -> Fallible<f64> {
         is_one &= !word.contains(|c: char| c.is_ascii_digit());
         compact.push_str(word);
     }
-    let compact = compact
-        .replace(['\u{3a9}', '\u{2126}', 'ω'], "ohm")
-        .replace(['µ', 'μ'], "u");
+    let compact = with_ascii_units(&compact);
     match number(&compact, unit) {
         Some(value) if is_one => Ok(value),
         _ => refuse!("'{text}' is not a value such as {}", unit.example()),
     }
+}
+
+fn with_ascii_units(text: &str) -> String {
+    text.replace(['\u{3a9}', '\u{2126}', 'ω'], "ohm")
+        .replace(['µ', 'μ'], "u")
 }
 
 fn number(compact: &str, unit: Unit) -> Option<f64> {
@@ -113,7 +148,7 @@ fn number(compact: &str, unit: Unit) -> Option<f64> {
     // has no prefix but its own.
     let is_mistake = match unit {
         Unit::Farad | Unit::Henry => value >= 1e3,
-        Unit::Decibel => plain(body).is_none(),
+        own if own.is_decibel() => plain(body).is_none(),
         _ => false,
     };
     (!is_mistake).then_some(sign * value)

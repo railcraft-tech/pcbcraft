@@ -13,7 +13,7 @@ use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::validate::TestFile;
 use pcbcraft_kicad::project::resolve_in;
 use pcbcraft_kicad::saved::SavedFile;
-use pcbcraft_kicad::{KiCad, ProjectCards};
+use pcbcraft_kicad::{KiCad, ProjectCards, ProjectFiles};
 use pcbcraft_suppliers::LiveStock;
 
 use super::args::{InitTypeArgs, OutputFormat, RunArgs, SingleRunArgs, TestsDir};
@@ -416,6 +416,7 @@ pub fn run_all(
         corrections: corrections.as_deref(),
         drawings: &drawings,
         solids: &kicad,
+        files: &ProjectFiles,
         product: &config.product,
     };
     run_tests_skipping(tests, broken, &ctx, printer, &config.skipped, comparison)
@@ -690,15 +691,26 @@ pub fn files_named(spec: &mut serde_json::Value) -> Vec<&mut serde_json::Value> 
             "models" => found.extend(value.as_array_mut().into_iter().flatten()),
             "cases" => found.extend(each(value, "step")),
             "boards" => found.extend(each(value, "project")),
-            "benches" => {
-                let benches = value.as_object_mut().into_iter();
-                let benches = benches.flat_map(|own| own.values_mut());
-                found.extend(benches.filter_map(|own| own.get_mut("file")));
+            "benches" => found.extend(files_of(value)),
+            "trace" => {
+                for (key, value) in value.as_object_mut().into_iter().flatten() {
+                    match key.as_str() {
+                        "file" => found.push(value),
+                        "factors" => found.extend(files_of(value)),
+                        _ => {}
+                    }
+                }
             }
             _ => {}
         }
     }
     found
+}
+
+/// The files of entries that have names.
+fn files_of(entries: &mut serde_json::Value) -> impl Iterator<Item = &mut serde_json::Value> {
+    let entries = entries.as_object_mut().into_iter().flatten();
+    entries.filter_map(|(_, own)| own.get_mut("file"))
 }
 
 /// A key of each item of a list.
@@ -800,13 +812,18 @@ mod tests {
         let mut spec = serde_json::json!({
             "project": "../own.kicad_pro",
             "cases": [{ "step": "case.step", "at": [0, 0] }],
-            "boards": [{ "project": "/io/io.kicad_pro" }, { "project": "io.kicad_pro" }, { "pins": {} }]
+            "boards": [{ "project": "/io/io.kicad_pro" }, { "project": "io.kicad_pro" }, { "pins": {} }],
+            "trace": { "file": "line.csv", "factors": { "cable": { "file": "cable.csv" }, "pad": "10dB" } }
         });
         absolutize(Path::new("/own/tests/stack.json"), &mut spec);
         assert_eq!(spec["project"], "/own/tests/../own.kicad_pro");
         assert_eq!(spec["cases"][0]["step"], "/own/tests/case.step");
         assert_eq!(spec["boards"][0]["project"], "/io/io.kicad_pro");
         assert_eq!(spec["boards"][1]["project"], "/own/tests/io.kicad_pro");
+        assert_eq!(spec["trace"]["file"], "/own/tests/line.csv");
+        let factors = &spec["trace"]["factors"];
+        assert_eq!(factors["cable"]["file"], "/own/tests/cable.csv");
+        assert_eq!(factors["pad"], "10dB");
     }
 
     #[test]

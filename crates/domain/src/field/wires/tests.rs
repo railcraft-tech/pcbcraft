@@ -406,3 +406,66 @@ fn a_part_that_is_none_says_what_to_write() {
         "along begins at 40 mm, and the line ends after 30.00 mm"
     );
 }
+
+/// A line of 20 mm to a second pad, and a third pad at the end of a track that
+/// leaves it at `x`.
+fn with_a_third_pad(x: f64) -> BoardGeometry {
+    let shapes = vec![
+        pad("F.Cu", 0.0, 0.0),
+        pad("F.Cu", 20.0, 0.0),
+        pad("F.Cu", x, 10.0),
+        track("F.Cu", (0.0, 0.0), (20.0, 0.0), 0.2),
+        track("F.Cu", (x, 0.0), (x, 10.0), 0.2),
+    ];
+    board(&LAYERS, shapes)
+}
+
+#[test]
+fn a_branch_is_measured_from_the_end_of_the_line() {
+    let branch = |x: f64| {
+        let own = with_a_third_pad(x);
+        let stack = Stack::of(&own, &BoardFacts::default()).unwrap();
+        let [from, to, other] = [0, 1, 2].map(|shape| terminal("J", shape, 0.0));
+        let found = Wires::new(&own, &stack, "A").branch(&from, &to, &other);
+        found.unwrap()
+    };
+    let before = branch(13.0);
+    assert!((before.before_end - 7.0).abs() < 0.01, "{before:?}");
+    let at = before.at.unwrap();
+    assert!((at.x - 13.0).abs() < 0.01 && at.y.abs() < 0.01, "{at:?}");
+    assert!(branch(20.0).before_end < 0.01);
+}
+
+#[test]
+fn nothing_branches_off_where_no_copper_leads() {
+    let mut own = with_a_third_pad(13.0);
+    own.shapes.pop();
+    let stack = Stack::of(&own, &BoardFacts::default()).unwrap();
+    let [from, to, other] = [0, 1, 2].map(|shape| terminal("J", shape, 0.0));
+    let wires = Wires::new(&own, &stack, "A");
+    assert_eq!(wires.branch(&from, &to, &other), None);
+}
+
+#[test]
+fn two_ways_side_by_side_are_half_as_long_and_a_shared_one_is_not() {
+    // From a pad of 1 mm to pads 3.5 mm to its left and right: 2.5 mm of track.
+    let shapes = vec![
+        pad("F.Cu", 0.0, 0.0),
+        pad("F.Cu", -3.5, 0.0),
+        pad("F.Cu", 3.5, 0.0),
+        track("F.Cu", (0.0, 0.0), (-3.5, 0.0), 0.2),
+        track("F.Cu", (0.0, 0.0), (3.5, 0.0), 0.2),
+    ];
+    let own = board(&LAYERS, shapes);
+    let stack = Stack::of(&own, &BoardFacts::default()).unwrap();
+    let wires = Wires::new(&own, &stack, "A");
+    let far = |links: &[_], ends: &[_]| wires.millimetres(0, links, ends);
+    let one = far(&[], &[(1, 0.5)]).unwrap();
+    assert!((one - 3.0).abs() < 0.02, "{one}");
+    let two = far(&[], &[(1, 0.5), (2, 0.5)]).unwrap();
+    assert!((two - 1.5).abs() < 0.02, "{two}");
+    // The two tracks meet again, and two ways go on from there.
+    let shared = far(&[([1, 2], 0.0)], &[(1, 1.0), (1, 1.0)]).unwrap();
+    assert!((shared - 1.75).abs() < 0.02, "{shared}");
+    assert_eq!(far(&[], &[]), None);
+}

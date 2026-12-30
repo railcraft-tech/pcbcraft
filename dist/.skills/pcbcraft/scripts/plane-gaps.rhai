@@ -11,10 +11,12 @@
 //
 // Reads the pours as they were last filled. Fill the zones and save first.
 // Between two planes the nearer one counts, by the stackup in the board file.
-// `alsoOver` names the farther one when it has copper at the gap: then the
-// field is weaker but not free. Two planes at about the same distance count as
-// one, and so do both when the stackup is missing: then a gap in only one of
-// them is not reported.
+// `alsoOver` names the farther one when it is whole along the gap: copper of one
+// net, with no hole that costs more than `detour`. Then the return current goes
+// on there, on a longer way through the board but without a loop around the gap,
+// so the `status` is "warning". Everything else is "failed" and comes first. Two
+// planes at about the same distance count as one, and so do both when the
+// stackup is missing: then a gap in only one of them is not reported.
 // `near` lists what lies in the plane at the gap. Ground beside the track on
 // its own layer is not counted, though it carries a part of the return current.
 // Not found: a track that runs along the edge of a gap without crossing it.
@@ -194,6 +196,34 @@ fn way(sheets, vias, a, b, net, reach, step, cell) {
     -1.0
 }
 
+// The net of `this` plane when a return current can follow these points in it,
+// else -1. A hole that costs no more than `detour` does not count, such as that
+// of a via. `starts` and `stops` say that the track itself starts or stops there.
+fn net_along(points, starts, stops, detour, step, cell) {
+    let net = -1;
+    let last = points[0];
+    let hole = false;
+    for p in points {
+        let here = this.net_at(p[0], p[1], step, net);
+        if here < 0 { hole = true; continue; }
+        if net >= 0 && here != net { return -1; }
+        if hole {
+            let cost = between(last, p);
+            if net >= 0 {
+                let around = way([this], [], last, p, net, detour + 1.0, step, cell);
+                if around < 0.0 { return -1; }
+                cost = around - cost;
+            } else if !starts { return -1; }
+            if cost > detour { return -1; }
+        }
+        net = here;
+        last = p;
+        hole = false;
+    }
+    if hole && (!stops || between(last, points[points.len() - 1]) > detour) { return -1; }
+    net
+}
+
 // Where a net goes through the board.
 fn holes(b, net) { b.shapes(#{ source: "hole", layer: "drill", net: net }).map(|s| s.at) }
 
@@ -361,6 +391,7 @@ for i in 0..b.layers.len() {
                 let last = ();
                 let keep = -1;
                 let gap = 0.0;
+                let bare = [];
                 let start = line[0];
                 for k in 1..line.len() {
                     let from = line[k - 1];
@@ -379,19 +410,21 @@ for i in 0..b.layers.len() {
                             let hit = planes[l].net_at(x, y, STEP, keep);
                             if hit >= 0 { reference = hit; if hit == keep { break; } }
                         }
-                        if reference < 0 { gap += size / count; continue; }
+                        if reference < 0 { gap += size / count; bare.push([x, y]); continue; }
                         if gap > 0.0 || (keep >= 0 && reference != keep) {
                             let here = [x, y];
                             let origin = last ?? start;
-                            found.push(#{ net: net, layer: layer, from: origin, to: here, gap: gap, before: keep, after: reference, starts: last == () });
+                            found.push(#{ net: net, layer: layer, from: origin, to: here, gap: gap, before: keep, after: reference, starts: last == (), along: [origin] + bare + [here] });
                         }
                         last = [x, y];
                         keep = reference;
                         gap = 0.0;
+                        bare = [];
                     }
                 }
                 if gap > 0.0 {
-                    found.push(#{ net: net, layer: layer, from: last ?? start, to: at, gap: gap, before: keep, after: -1, starts: last == () });
+                    let origin = last ?? start;
+                    found.push(#{ net: net, layer: layer, from: origin, to: at, gap: gap, before: keep, after: -1, starts: last == (), along: [origin] + bare });
                 }
             }
         }
@@ -408,6 +441,7 @@ for g in found {
         plane: beside[g.layer],
         at: middle(g.from, g.to).map(|v| (v * 100.0).round() / 100.0),
         gapMm: short(g.gap),
+        status: "failed",
         weight: 0.0,
     };
     if g.after < 0 || g.starts {
@@ -460,11 +494,19 @@ for g in found {
     }
     row.near = cut;
     let other = farther[g.layer];
-    if other != () && planes[other].net_at(mid[0], mid[1], STEP, g.before) >= 0 { row.alsoOver = other; }
+    let below = if other == () { -1 } else { planes[other].net_along(g.along, g.starts, g.after < 0, detour, STEP, CELL) };
+    if below >= 0 {
+        row.status = "warning";
+        row.alsoOver = other;
+        row.finding += `, but ${other} (${names[below]}) on the other side is whole there`;
+    } else {
+        row.weight += 10000.0;
+    }
     result.push(row);
 }
 result.sort(|a, b| if a.weight < b.weight { 1 } else if a.weight > b.weight { -1 } else { 0 });
 let total = result.len();
+let warnings = result.filter(|row| row.status == "warning").len();
 let by_net = #{};
 for row in result { by_net[row.net] = (by_net[row.net] ?? 0) + 1; }
 if total > limit { result = result.extract(0, limit); }
@@ -483,4 +525,4 @@ if (ARGS.picture ?? false) && result.len() > 0 {
 }
 let worst = [];
 for row in result { row.remove("weight"); worst.push(row); }
-#{ planes: shares, nets: wanted.len(), lines: checked, lengthMm: short(length), findings: total, byNet: by_net, worst: worst, withoutPlane: open, stackup: if height == () { "missing: both neighbours of a layer count" } else { "used" } }
+#{ planes: shares, nets: wanted.len(), lines: checked, lengthMm: short(length), findings: total, warnings: warnings, byNet: by_net, worst: worst, withoutPlane: open, stackup: if height == () { "missing: both neighbours of a layer count" } else { "used" } }

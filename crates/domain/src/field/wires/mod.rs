@@ -7,6 +7,7 @@
 
 mod along;
 mod carried;
+mod lengths;
 mod network;
 
 use std::collections::BTreeMap;
@@ -22,6 +23,7 @@ use super::{cover, is_copper, Barrel, Stack, LINES};
 
 pub use along::{AlongError, Part};
 pub use carried::{Carried, Narrow};
+pub use lengths::Branch;
 
 /// Copper that is this close touches, and a wire is not shorter.
 const TOUCH_MM: f64 = 1e-3;

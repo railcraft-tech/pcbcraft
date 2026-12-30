@@ -29,7 +29,7 @@ The `pcbcraft` skill also teaches the agent how to design a board. `knowledge/` 
 
 The skill also brings five [scripts](scripting.md) for what no test measures. The agent runs them with `script_run`, and you can run them yourself from the installed folder, for example `pcbcraft script run .claude/skills/pcbcraft/scripts/plane-gaps.rhai`:
 
-- `plane-gaps`: tracks that cross a gap in the plane beside them, and how many millimetres the return current has to go around. `--arg net=NAME` for one net, `--arg picture=true` for a picture of the worst place.
+- `plane-gaps`: tracks that cross a gap in the plane beside them, and how many millimetres the return current has to go around. A gap is only a warning when the plane on the other side of the track is whole there, and the text names that plane. `--arg net=NAME` for one net, `--arg picture=true` for a picture of the worst place.
 - `cap-loops`: the way from the pins of a chip to each capacitor and back, with the vias at the capacitor and in the exposed pad. `--arg chip=U3`.
 - `compare-boards`: two boards, or the board and a draft, side by side: vias and track length of each net, how many pads have a place for a via, and how far each supply pin is from its nearest capacitor. `--arg 'boards=["old/board.kicad_pcb","board.kicad_pcb"]'`.
 - `rf-line`: ground beside a 50 Ω line, spacing of the ground vias on each side, and width. `--arg net=RF`.

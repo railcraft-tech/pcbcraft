@@ -10,15 +10,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::clock_routing::clock_tokens;
-use super::model::{Model, Via, Zone};
+use super::model::{Model, Via, Zone, PLANE_FILL};
 use super::nets::{is_ground, is_power, net_has_token};
 use super::{finish, object_schema, pass};
 use crate::geometry::{free_json, round_mm, Fit, FreeOptions};
 use crate::ports::{Finding, Repair, TestStatus};
 use crate::validate::validator::Line;
-
-/// A copper layer at least this full of ground or power pour is a plane.
-const PLANE_FILL: f64 = 0.25;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]

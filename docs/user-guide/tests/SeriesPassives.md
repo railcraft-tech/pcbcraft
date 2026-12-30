@@ -22,4 +22,4 @@ Run `pcbcraft components sync` first. `DNP` parts are skipped.
 }
 ```
 
-The line starts with that key, so a skip is `SeriesPassives.R1/R2`. No series pair fails the file.
+The line starts with that key, so a skip is `SeriesPassives.R1/R2`. A board without such a pair passes with the words `no two parts in series`, unless `expect` names one.

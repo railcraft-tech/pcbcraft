@@ -561,7 +561,11 @@ fn series(
         }
     }
     if lines.is_empty() {
-        return Ok(vec![failed_file(file_name, "no series passives")]);
+        return Ok(vec![Line {
+            subtest: false,
+            notes: vec!["no two parts in series".into()],
+            ..Line::passed(file_name, Vec::new())
+        }]);
     }
     Ok(lines)
 }
@@ -1576,6 +1580,36 @@ mod tests {
             lines[0]
         );
         assert!(lines[0].name.contains("20kohm"), "{}", lines[0].name);
+    }
+
+    #[test]
+    fn a_board_without_a_series_pair_fails_only_when_one_is_expected() {
+        let graph = || NetGraph {
+            components: vec![component("R1", "10k", "C1")],
+            nets: vec![
+                copper_net("IN", vec![pin("R1", "1"), pin("U1", "1")], vec![]),
+                copper_net("OUT", vec![pin("R1", "2"), pin("U1", "2")], vec![]),
+            ],
+        };
+        let lines = |spec: Value| {
+            let cards = FixedCards(vec![card("C1", "10k", "0%", "", "")]);
+            run(
+                "SeriesPassives",
+                "series",
+                &spec,
+                &FixedGraph(graph()),
+                &cards,
+            )
+            .unwrap()
+        };
+        let nothing = lines(json!({"project": "board.kicad_pro"}));
+        assert_eq!(nothing.len(), 1);
+        assert_eq!(nothing[0].status, crate::ports::TestStatus::Passed);
+        assert_eq!(nothing[0].printed(), ["no two parts in series"]);
+        let expect = json!({"R1/R2": {"min": "19k", "max": "21k"}});
+        let missing = lines(json!({"project": "board.kicad_pro", "expect": expect}));
+        assert_eq!(missing[0].status, crate::ports::TestStatus::Failed);
+        assert_eq!(missing[0].name, "R1/R2");
     }
 
     #[test]

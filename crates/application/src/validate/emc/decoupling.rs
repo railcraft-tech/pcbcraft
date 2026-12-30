@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 
 use pcbcraft_domain::geometry::{distance, Point};
 use pcbcraft_domain::names::unknown;
-use pcbcraft_domain::parts::{parse_quantity, Dimension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -303,7 +302,7 @@ fn hf_finding(model: &Model<'_>, caps: &[&Part], rail: &str, hf_max_uf: f64) -> 
     let values: Vec<f64> = caps
         .iter()
         .filter(|cap| cap.pads.iter().any(|pad| pad.net == rail))
-        .filter_map(|cap| farads(model.design.values.get(&cap.reference)?))
+        .filter_map(|cap| model.farads(cap))
         .collect();
     let smallest_uf = values.into_iter().min_by(f64::total_cmp)? * 1e6;
     if smallest_uf <= hf_max_uf * (1.0 + 1e-9) {
@@ -315,11 +314,6 @@ fn hf_finding(model: &Model<'_>, caps: &[&Part], rail: &str, hf_max_uf: f64) -> 
             .net(rail)
             .measured(smallest_uf, hf_max_uf, "µF"),
     )
-}
-
-fn farads(value: &str) -> Option<f64> {
-    let quantity = parse_quantity(value).ok()?;
-    (quantity.dimension == Dimension::Farad).then_some(quantity.si)
 }
 
 #[cfg(test)]
@@ -481,6 +475,9 @@ mod tests {
         let found = line(&lines, "decoupling");
         assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
         assert_eq!(found.texts(), vec!["+3V3 has no capacitor of 1 µF or less"]);
+        // The voltage behind the value changes nothing.
+        let lines = run_with_values(&board, &[("C1", "10uF 10V")], &spec_only());
+        assert_eq!(line(&lines, "decoupling").status, TestStatus::Warning);
         let lines = run_with_values(&board, &[("C1", "100n")], &spec_only());
         assert_eq!(line(&lines, "decoupling").status, TestStatus::Passed);
         // Unreadable or missing values skip the value rule.

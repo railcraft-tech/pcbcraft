@@ -377,11 +377,7 @@ impl Draft {
             *self = before;
             return self.routed_json(&[], first);
         }
-        for item in &mut self.items {
-            if item.id >= first {
-                item.batch = first;
-            }
-        }
+        self.as_one_step(first);
         self.routed_json(&before.items, first)
     }
 

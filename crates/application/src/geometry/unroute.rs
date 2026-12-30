@@ -73,7 +73,7 @@ impl Draft {
         let picked = self.base.pick(pick, &self.gone(), locks)?;
         let copper = &self.base.copper;
         let mut answer = copper_json(&self.base, &picked.items);
-        answer["stays"] = self.stays_json(&picked.stays);
+        answer["stays"] = self.stays_json(&picked.stays, None);
         answer["otherNets"] = json!(copper_nets(&self.base, &picked.foreign));
         let ids = picked.items.iter().map(|&item| copper[item].id.clone());
         let ids: Vec<String> = ids.collect();
@@ -85,11 +85,12 @@ impl Draft {
         Ok(answer)
     }
 
-    /// What cannot go, by net and reason.
-    fn stays_json(&self, stays: &BTreeSet<usize>) -> Value {
+    /// What cannot go, by net and reason. `other` is the reason for what nothing
+    /// holds.
+    pub(super) fn stays_json(&self, stays: &BTreeSet<usize>, other: Option<&'static str>) -> Value {
         let mut groups: BTreeMap<_, BTreeSet<usize>> = BTreeMap::new();
         for &item in stays {
-            let why = self.base.copper[item].hold.map(Hold::as_str);
+            let why = self.base.copper[item].hold.map(Hold::as_str).or(other);
             let key = (self.base.copper_net(item), why);
             groups.entry(key).or_default().insert(item);
         }

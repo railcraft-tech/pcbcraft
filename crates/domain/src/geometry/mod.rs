@@ -22,7 +22,7 @@ mod raster;
 mod rim;
 pub use area::NamedArea;
 pub use clearance::{apply_clearance, ClearanceRules, NetClass, NetPattern, NetRule};
-pub use contact::{contact, crossings, is_joined, Contact};
+pub use contact::{contact, crossings, is_joined, thickness, Contact};
 pub use corners::{bend_degrees, cut_ways, track_paths, TrackAngle};
 pub use custom::{
     is_drilled, millimetres, parse_condition, AreaAsk, Asked, AskedLengths, Bans, CustomRule,

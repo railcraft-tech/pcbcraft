@@ -1,18 +1,18 @@
 //! Repairs of tracks that are there: sharp corners cut off, and ends led to
 //! the middle of a pad.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use pcbcraft_domain::geometry::maze::through;
 use pcbcraft_domain::geometry::{
-    bend_degrees, contains, cut_ways, distance, outline_window, stadium_axis, Change,
-    GeometryError, Outline, Point, Source,
+    bend_degrees, contains, cut_ways, distance, outline_window, Change, GeometryError, Point,
+    Source,
 };
 use serde_json::{json, Value};
 
 use super::check::Candidate;
 use super::draft::{point_json, Draft};
-use super::dump::round_mm;
+use super::runs::Run;
 
 /// A bend this much over the limit is rounding.
 const SLACK_DEGREES: f64 = 0.5;
@@ -21,21 +21,6 @@ const MEETS_MM: f64 = 1e-4;
 /// The end of a track and the middle of a via that are so near are one point.
 /// KiCad gives the middle of some pads a nanometre beside where it is.
 const ONE_POINT_MM: f64 = 1e-3;
-
-/// A track that may be changed.
-struct Run {
-    id: Id,
-    net: String,
-    layer: String,
-    width: f64,
-    points: Vec<Point>,
-}
-
-#[derive(Clone, PartialEq)]
-enum Id {
-    Base(String),
-    Item(u32),
-}
 
 /// A bend between two tracks, or in one.
 struct Corner {
@@ -177,58 +162,13 @@ impl Draft {
                 }
             }
         }
-        // One step for `undo`.
-        let new = self.items.iter_mut().filter(|item| item.id >= first);
-        new.for_each(|item| item.batch = first);
-        Ok(json!({ "ok": left.is_empty(), "fixed": fixed, "left": left }))
-    }
-
-    /// The tracks that may be changed. Those of the draft are lines with
-    /// corners, those of the board are straight.
-    fn runs(&self, nets: &[String]) -> Vec<Run> {
-        let is_wanted = |net: &str| nets.is_empty() || nets.iter().any(|own| own == net);
-        let (base, gone) = (self.base(), self.gone());
-        let mut runs = Vec::new();
-        for (index, item) in base.copper.iter().enumerate() {
-            let Some(net) = base.copper_net(index).filter(|net| is_wanted(net)) else {
-                continue;
-            };
-            let shape = &base.shapes[item.shapes.start];
-            let Outline::Path(path) = &shape.occupied else {
-                continue;
-            };
-            let is_free = shape.source == Source::Track && item.hold.is_none();
-            let axis = stadium_axis(path).filter(|_| is_free && !gone.contains(&index));
-            if let Some((.., half)) = axis {
-                runs.push(Run {
-                    id: Id::Base(item.id.clone()),
-                    net: net.into(),
-                    layer: shape.layer.clone(),
-                    width: shape.width.unwrap_or_else(|| round_mm(2.0 * half)),
-                    points: item.ends.to_vec(),
-                });
-            }
-        }
-        for item in &self.items {
-            if let Change::Track {
-                net,
-                layer,
-                width,
-                points,
-            } = &item.change
-            {
-                if is_wanted(net) {
-                    runs.push(Run {
-                        id: Id::Item(item.id),
-                        net: net.clone(),
-                        layer: layer.clone(),
-                        width: *width,
-                        points: points.clone(),
-                    });
-                }
-            }
-        }
-        runs
+        self.as_one_step(first);
+        Ok(json!({
+            "ok": left.is_empty(),
+            "added": !fixed.is_empty(),
+            "fixed": fixed,
+            "left": left,
+        }))
     }
 
     fn corners(&self, runs: &[Run], most: f64) -> Vec<Corner> {
@@ -312,21 +252,7 @@ impl Draft {
         corner: &Corner,
     ) -> Result<Result<u32, Value>, GeometryError> {
         let before = self.clone();
-        let mut ids = BTreeSet::new();
-        for run in corner.runs.iter().map(|&run| &runs[run]) {
-            match &run.id {
-                Id::Base(id) => {
-                    ids.insert(id.clone());
-                }
-                Id::Item(id) => {
-                    self.remove(*id).expect("it is there");
-                }
-            }
-        }
-        if !ids.is_empty() {
-            let ids = ids.into_iter().collect();
-            self.put(Change::Unroute { ids });
-        }
+        self.lift(corner.runs.iter().map(|&run| &runs[run]));
         let own = &runs[corner.runs[0]];
         let (line, nth) = (&corner.line, corner.nth);
         let mut violations = json!([]);
@@ -395,7 +321,10 @@ mod tests {
         // On a pad of its own net it is no bend.
         let mut draft = corner_at(table().pad("R3", "SDA", 0.0, 0.0));
         let answer = draft.fix_corners(&[], 45.0).unwrap();
-        assert_eq!(answer, json!({ "ok": true, "fixed": [], "left": [] }));
+        assert_eq!(
+            answer,
+            json!({ "ok": true, "added": false, "fixed": [], "left": [] })
+        );
         // Another net in the corner, closer than it should be already.
         let gnd = table().track("GND", "F.Cu", (-0.35, 0.35), (-3.0, 3.0));
         let mut draft = corner_at(gnd);

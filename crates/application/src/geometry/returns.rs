@@ -283,9 +283,7 @@ impl Draft {
         };
         let batch = self.next;
         let mut done = self.stitch_all(&net, nets, options)?;
-        for item in self.items.iter_mut().filter(|item| item.id >= batch) {
-            item.batch = batch;
-        }
+        self.as_one_step(batch);
         done["net"] = json!(net);
         done["unit"] = json!("mm");
         Ok(done)

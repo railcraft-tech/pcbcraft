@@ -39,6 +39,7 @@ impl Draft {
             radius,
             step,
             count,
+            ..
         } = options.search;
         let rotations = match options.rotations.as_slice() {
             [] => vec![now.rotation],
@@ -186,6 +187,7 @@ mod tests {
                 radius,
                 step: 0.1,
                 count: 3,
+                almost: Some(0),
             },
             rotations: Vec::new(),
             back: None,

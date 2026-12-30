@@ -104,7 +104,7 @@ impl Table {
         self.copper(copper, [on(radius, from), on(radius, to)]);
     }
 
-    pub(super) fn locked(mut self) -> Self {
+    pub(in super::super) fn locked(mut self) -> Self {
         self.0.copper.last_mut().unwrap().hold = Some(Hold::Locked);
         self
     }

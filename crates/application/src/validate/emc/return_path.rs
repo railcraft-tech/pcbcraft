@@ -125,6 +125,7 @@ impl<'a> Places<'a> {
             radius: reach,
             step: STEP_MM,
             count: PLACES,
+            almost: Some(0),
         };
         // A net class with a via that the board forbids has no answer.
         let free = free_json(&self.board, self.rules, at, &via, &options).ok()?;

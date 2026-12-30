@@ -765,7 +765,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "geometry_find_free",
-            description: "The nearest places to a point where a via of a net, or a part of a given size, fits. For a via (net) every rule of geometry_check holds there. For a part (size) its courtyard clears the courtyards, pads, holes, and keepouts of that face and stays inside the board; tracks and vias under it do not count against a place, since they can be routed again, and crosses lists them with their net; coversPrint lists the silkscreen there. For a part that is on the board, find_place in a script checks its own pads too. free is sorted by distance and empty when nothing fits within radius. Millimetres in board coordinates, Y downward.",
+            description: "The nearest places to a point where a via of a net, or a part of a given size, fits. For a via (net) every rule of geometry_check holds there. For a part (size) its courtyard clears the courtyards, pads, holes, and keepouts of that face and stays inside the board; tracks and vias under it do not count against a place, since they can be routed again, and crosses lists them with their net; coversPrint lists the silkscreen there. For a part that is on the board, find_place in a script checks its own pads too. free is sorted by distance and empty when nothing fits within radius. For a via almost then says why: the places at which least is missing, with inTheWay, what each breaks and by how much. Millimetres in board coordinates, Y downward.",
             input_schema: schema(
                 json!({
                     "near": {"type": "string", "description": "Where to look around, as \"X,Y\"."},
@@ -778,6 +778,7 @@ fn registry() -> Vec<Tool> {
                     "radius": {"type": "number", "description": "How far from the point to look, in millimetres. Defaults to 5."},
                     "step": {"type": "number", "description": "Distance between tried places, in millimetres. Defaults to 0.1."},
                     "count": {"type": "integer", "description": "Places returned at most. Defaults to 5."},
+                    "almost": {"type": "integer", "description": "Also name so many places at which a via nearly fits, with what is in the way. Defaults to 3 when nothing is free, and to 0 otherwise."},
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
                 }),

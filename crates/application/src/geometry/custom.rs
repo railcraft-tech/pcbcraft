@@ -558,6 +558,7 @@ pub(crate) mod tests {
             radius: 3.0,
             step: 0.1,
             count: 1,
+            almost: Some(0),
         };
         let rules = with(rules(), vec![no_vias("one layer", "A.NetName == 'SDA'")]);
         let free = |net| free_json(&board(), &rules, at(0.0, 3.0), &fit(net), &options).unwrap();

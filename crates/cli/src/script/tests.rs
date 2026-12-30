@@ -2092,6 +2092,24 @@ fn a_draft_leads_ends_to_pads_and_cuts_corners_off() {
 }
 
 #[test]
+fn a_draft_widens_the_tracks_of_a_net() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let d = board().draft();
+        let answer = d.widen(#{ net: "SIG", to: 0.4, layers: "F.Cu" });
+        emit([[answer.added, answer.ids.len() > 0], [true, true]]);
+        emit([d.items().filter(|item| item.kind == "track").all(|item| item.width > 0.25), true]);
+        emit([d.summary().ok, true]);
+        d.undo();
+        emit([d.items(), []]);
+        "#,
+        4,
+    );
+}
+
+#[test]
 fn a_draft_starts_from_the_items_of_another() {
     let dir = board();
     assert_pairs(

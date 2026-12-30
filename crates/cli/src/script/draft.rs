@@ -7,7 +7,7 @@ use anyhow::Context;
 pub use pcbcraft_application::geometry::Draft as Model;
 use pcbcraft_application::geometry::{
     point_from_json, AttemptOptions, BesideOptions, Candidate, DraftPicture, Face, Interrupted,
-    MoveTo, Selection, StitchOptions, StitchTo, Stop, OWN_RULES,
+    MoveTo, Selection, StitchOptions, StitchTo, Stop, Widening, OWN_RULES,
 };
 use pcbcraft_application::live::draft_of;
 use pcbcraft_domain::geometry::{GeometryError, Locks, TrackAngle};
@@ -75,6 +75,17 @@ struct CornerArgs {
     nets: Vec<String>,
     /// The largest bend that stays, in degrees.
     angle: Option<f64>,
+}
+
+/// Tracks to make wider.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WidenArgs {
+    net: String,
+    /// The width that they should have.
+    to: f64,
+    #[serde(default)]
+    layers: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -320,6 +331,16 @@ pub fn register(registrar: &mut Registrar) {
             let args: CornerArgs = draft.board.args(args, &["nets"])?;
             let most = args.angle.unwrap_or(45.0);
             Ok(draft.model.fix_corners(&args.nets, most)?)
+        })
+    });
+    registrar.method("Draft", "widen", |draft: &mut Draft, args: Map| {
+        draft.change("widen", |draft| {
+            let args: WidenArgs = draft.board.args(args, &["layers"])?;
+            Ok(draft.model.widen(Widening {
+                net: &args.net,
+                to: args.to,
+                layers: &args.layers,
+            })?)
         })
     });
     registrar.method("Draft", "unroute", |draft: &mut Draft, net: &str| {

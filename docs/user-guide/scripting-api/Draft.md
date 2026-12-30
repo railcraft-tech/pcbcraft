@@ -265,6 +265,32 @@ let answer = d.fix_corners(#{ nets: ["SIG"] });
 
 `fixed` lists the corners with `net`, `layer`, `at`, `degrees`, and the `id` of the new track that is there instead. `left` has those without room for a cut of 0.25 mm, with `violations` that say what is in the way. One track with corners replaces the two that met. `undo` takes back all of it, but does not bring back tracks of the draft that were replaced.
 
+### .widen(args)
+
+Give the tracks of a net a larger width, piece by piece: `#{ net, to, layers }`. `to` is the width they should have, in millimetres. Without `layers` it takes those on all copper layers. It changes the tracks of the board and those of the draft, and never makes one narrower.
+
+```rhai
+let d = board().draft();
+let answer = d.widen(#{ net: "+5V", to: 1.5 });
+for place in answer.narrow {
+    print(`${place.widthMm} mm on ${place.layer} from ${place.from} to ${place.to}`);
+    print(place.inTheWay);
+}
+```
+
+Where there is no room for `to`, a track is as wide as the rules allow, in steps of 0.05 mm. A wide piece between two narrow ones is left out when it would be shorter than it is wide. Beside a pad that is soldered the track is not wider than the pad: a wide one would draw the heat out of the joint. Vias are not looked at, so ask `b.current` afterwards whether they carry the current. A pour carries more than any track, so take a [zone](#zoneargs) when there is a free area.
+
+| Key | Meaning |
+|---|---|
+| `ok` | All of the net is as wide as `to` |
+| `ids` | The new tracks. `undo` takes back all of them in one step, but does not bring back tracks of the draft that were replaced |
+| `leastMm` | The narrowest track that the net has now on these layers |
+| `lengthMm` | `asWide` and `narrower`: how much of the length has the width, and how much has not |
+| `narrow` | The places that stayed narrow, the narrowest first, at most 20 of the `narrowPlaces`: `layer`, `from`, `to`, `lengthMm`, `widthMm`, and `inTheWay` |
+| `stays` | Tracks that it may not change, with the reason in `why`: `locked`, `in a group`, `part of a length tuning pattern`, or `arc` |
+
+`inTheWay` is a list like `violations`, for the narrowest piece at the width `to`. `missingMm` says how much farther away each thing would have to be. The rule `pad-width` stands for the pad of the net itself: `gapMm` is how wide the track can be there.
+
 ### .keepout(args)
 
 Keep an area free while you plan: `#{ points, layers, temporary: true }`, with three or more corners. It is on every copper layer when `layers` is left out. New tracks, vias, and moved parts of this draft that come into it break the rule `keepout`, `route` and `autoroute` go around it, and `d.as_board().find_free(...)` finds no place in it. Pours go through. What the board has there already stays.
@@ -649,7 +675,7 @@ This is the only check that knows every rule in `.kicad_dru`, also those under `
 
 ### .as_board()
 
-The board with the draft on it as a [`Board`](Board.md), to ask it anything a `Board` answers: `d.as_board().find_free(#{ near: [20, 20], net: "GND" })` finds a place that the draft leaves free. It does not follow later changes of the draft. `unrouted` and `draft` do not work on it.
+The board with the draft on it as a [`Board`](Board.md), to ask it anything a `Board` answers: `d.as_board().find_free(#{ near: [20, 20], net: "GND" })` finds a place that the draft leaves free, or says what is in the way of one. It does not follow later changes of the draft. `unrouted` and `draft` do not work on it.
 
 ### .apply(args)
 

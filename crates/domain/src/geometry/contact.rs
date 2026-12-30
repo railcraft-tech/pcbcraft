@@ -84,7 +84,7 @@ pub fn contact(one: &Outline, other: &Outline, least: f64) -> Option<Contact> {
 }
 
 /// How wide a track is, or anything else at its middle.
-fn thickness(outline: &Outline) -> f64 {
+pub fn thickness(outline: &Outline) -> f64 {
     let window = outline_window(outline);
     let middle = middle_line(outline).map_or(window.center(), |line| line.0);
     let dot = Outline::Circle {

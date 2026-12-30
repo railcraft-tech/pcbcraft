@@ -6,6 +6,16 @@ What changes for whoever uses pcbcraft, newest first. There are no numbered rele
 
 Built after [plan 018](context/plans/018-what-was-left-open.md).
 
+### Added
+
+- `d.widen(#{ net, to })`: wider tracks for a net as far as there is room, and what is in the way where there is none.
+- `geometry find-free` for a via says in `almost` why there is no place: where one nearly fits, what is in the way, and how much is missing.
+
+### Fixed
+
+- All footprints of the libraries of KiCad can be read, also those with trapezoid pads, and with arcs, rectangles, and curves in a pad.
+- `verified` of `d.summary()` is no longer about a `d.verify()` from before `d.fix_corners`.
+
 ## 2026-12-30
 
 ### Added

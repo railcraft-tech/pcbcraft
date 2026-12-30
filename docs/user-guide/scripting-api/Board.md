@@ -111,6 +111,8 @@ Whether a new via or track may go somewhere on the board as it is. For several p
 
 The nearest places where a via or a part fits. The keys of `geometry_find_free`: `#{ near: [20, 20], net: "SIG" }` or `#{ near: [20, 20], size: [3, 2], side: "back", ignore: "R1" }`.
 
+When there is no place for a via, `almost` lists those that nearly fit, with `missingMm` and with `inTheWay`, what would have to move and how far ([geometry.md](../geometry.md#may-i-put-this-here)). `almost: 5` asks for more of them, or for some beside free places. About the way out of one pad ask [`escape`](#escapereference-pad).
+
 With `size` it looks for a box, the courtyard of a part that has no pads yet. Tracks and vias do not make a place less free: `crosses` lists those in the box, by `source` and `net`, and `coversPrint` the texts and lines of the silkscreen there, as `covers` of [`d.text`](Draft.md#textwords-args) does. For a part of the board use `find_place`.
 
 ### .find_place(reference, args)

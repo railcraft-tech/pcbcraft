@@ -37,7 +37,7 @@ What a disturbance at a connector does to the circuit behind it: a supply that g
 | Key | Meaning |
 |---|---|
 | `port` | `pin` is the pin where the disturbance comes in, `J1.1`, and `return` the one where the current goes back, by default the ground. `supply` is the voltage that feeds the port, with `supply_ohms` for source and cable, 0.1 Ω by default. Leave it out for a line of signals |
-| `project`, `ground`, `schematic`, `parts` | The circuit behind the port, as in [`Simulation`](Simulation.md). A clamp is a `diode` with `breakdown`, `clamp`, and `clamp_at` from its datasheet |
+| `project`, `ground`, `schematic`, `parts` | The circuit behind the port, as in [`Simulation`](Simulation.md). A clamp is a `diode` with `breakdown`, `clamp`, and `clamp_at` from its datasheet, and `both_ways` when it works in both directions |
 | `events` | What happens, each with a name without spaces. Each is a line of its own |
 | `expect` | The limits, as in [`Simulation`](Simulation.md), with `events` for those that a limit is for. Without it a limit is for all. The time counts from the beginning of the event |
 
@@ -48,7 +48,7 @@ What a disturbance at a connector does to the circuit behind it: a supply that g
 | `dip` | `for`, and `to`, 0 V by default | The supply goes to this voltage and comes back, both within 1 µs (IEC 61000-4-29). It pulls the port down with it. For a plug that is pulled out, put a diode in front of the circuit |
 | `esd` | `level` | A contact discharge: 3.7 A for each kilovolt within a nanosecond, and half of it after 30 ns (IEC 61000-4-2) |
 | `surge` | `level`, and `ohms`: 2 between the lines of a supply, 12 from a line to the earth, 42 on a line of signals | 1.2/50 µs into an open port, and 8/20 µs into a short (IEC 61000-4-5) |
-| `burst` | `level`, `pulses`, 3 by default, and `every`, `10us` by default | Pulses that rise in 5 ns and take 50 ns, through 33 nF into a supply or 100 pF into a line of signals (IEC 61000-4-4). A whole burst has 75 of them. When something still moves from pulse to pulse, a note says so, and `energy` is that of the calculated pulses only |
+| `burst` | `level`, `pulses`, 3 by default, and `every`, `10us` by default | Pulses that rise in 5 ns and take 50 ns, through 33 nF into a supply or 100 pF into a line of signals (IEC 61000-4-4). A clamp around a thick cable has up to 1 nF, and more comes through then. A whole burst has 75 of them. When something still moves from pulse to pulse, a note says so, and `energy` is that of the calculated pulses only |
 
 Each event can have `time`: how long to look, counted from its beginning. By default that is 200 ns for `esd`, 120 µs for `surge`, three times `for` for a `dip`, and until the last period is over for a `burst`. A capacitor behind a resistor is charged for longer than a discharge lasts. When a signal is still on its way to its limit at the end, the line is a warning that asks for more time.
 
@@ -56,7 +56,9 @@ All but `dip` are calculated with both signs, and each text begins with the one 
 
 ## The way to the ground
 
-At 15 A in a nanosecond, each nanohenry between a clamp and the ground adds some 10 V to what the clamp lets through. So the copper matters as much as the clamp. **`layout` takes the inductance from the board:** `"layout": "D1.2"` for an inductor in `parts` is the way from this pad to the plane of the second net, with its tracks and vias. Move the clamp away from its via, and the test sees it. It works in `Simulation` and `FrequencyResponse` too. Fill the zones and save first.
+At 4 kV the current rises to 15 A in less than a nanosecond, so each nanohenry between a clamp and the ground adds 15 to 20 V to what the clamp lets through. So the copper matters as much as the clamp. **`layout` takes the inductance from the board:** `"layout": "D1.2"` for an inductor in `parts` is the way from this pad to the plane of the second net, with its tracks and vias. Move the clamp away from its via, and the test sees it. It works in `Simulation` and `FrequencyResponse` too. Fill the zones and save first. The leads inside the clamp are not copper of the board: when its package has some, add an inductor of about 1 nH for them.
+
+Above the current `clamp_at` the voltage of a clamp goes on in a straight line. A limit for `I(D1)` tells you when a pulse is more than the datasheet speaks of.
 
 ## The answer
 

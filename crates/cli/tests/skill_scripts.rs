@@ -669,4 +669,27 @@ fn ngspice_scripts_answer() {
     let faster = sheets.json("pdn", &[&args[..], &["bandwidth=200kHz"]].concat());
     assert_eq!(faster["ok"], true, "{faster}");
     assert!(number(&faster["dipVolts"]) < 0.03, "{faster}");
+
+    // The pins of U1 stand for a clamp at the plug, 2 nH from the ground.
+    let clamp = |more: &str| {
+        let text = format!(
+            r#"clamps={{"U1":{{"breakdown":6.4,"clamp":9.2,"clamp_at":40,"nh":2{more}}}}}"#
+        );
+        let events = r#"events={"esd":{"kind":"esd","level":"4kV","time":"1us"}}"#;
+        let real = r#"real={"C1":{"value":"10nF"}}"#;
+        sheets.json("port-events", &["pin=J1.1", &text, events, real])
+    };
+    let one = clamp("");
+    assert_eq!(one["returns"]["U1"], 2.0, "{one}");
+    let volts = |report: &Value, side: &str| number(&report["events"]["esd"]["volts"]["+5V"][side]);
+    let behind = &one["events"]["esd"]["volts"]["/MCU/SENSE"];
+    assert!(number(&behind["max"]) > 5.0, "{one}");
+    let amperes = number(&one["events"]["esd"]["clampAmperes"]["U1"]);
+    assert!((5.0..16.0).contains(&amperes), "{one}");
+    assert!(volts(&one, "max") + volts(&one, "min") > 1.0, "{one}");
+    let both = clamp(r#","both_ways":true"#);
+    assert!(
+        (volts(&both, "max") + volts(&both, "min")).abs() < 0.1,
+        "{both}"
+    );
 }

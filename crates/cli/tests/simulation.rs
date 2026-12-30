@@ -10,9 +10,9 @@ use serde_json::{json, Value};
 struct Project(PathBuf);
 
 impl Project {
-    fn new() -> Self {
+    fn new(name: &str) -> Self {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/crosscheck");
-        let dir = std::env::temp_dir().join(format!("pcbcraft-simulation-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pcbcraft-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for file in std::fs::read_dir(fixture).unwrap() {
             let file = file.unwrap();
@@ -67,7 +67,7 @@ impl Drop for Project {
 #[test]
 #[ignore = "needs kicad-cli"]
 fn without_ngspice_a_run_never_turns_green() {
-    let project = Project::new();
+    let project = Project::new("simulation-missing");
     let tests = project.0.join("tests/pcbcraft");
     std::fs::create_dir_all(&tests).unwrap();
     let write = |name: &str, kind: &str, spec: Value| {
@@ -114,7 +114,7 @@ fn without_ngspice_a_run_never_turns_green() {
 #[test]
 #[ignore = "needs ngspice and kicad-cli"]
 fn ngspice_holds_a_circuit_against_its_limits() {
-    let project = Project::new();
+    let project = Project::new("simulation-limits");
     // 12 V · 10 / 14.7 is 8.163 V.
     let limits = json!({
         "early": { "signal": "SIG", "max": "0.01V", "to": "1ms" },

@@ -396,9 +396,13 @@ fn blocked(errors: String, format: OutputFormat) -> Outcome {
 
 /// The schematic and board of every project under test, as they are now.
 fn project_files(cwd: &Path, tests: &[LoadedTest]) -> Vec<SavedFile> {
-    let paths: BTreeSet<PathBuf> = tests
-        .iter()
-        .filter_map(|test| test.spec.get("project")?.as_str())
+    // The other boards of a stack are under test as well.
+    let specs = tests.iter().flat_map(|test| {
+        let boards = test.spec.get("boards").and_then(|own| own.as_array());
+        std::iter::once(&test.spec).chain(boards.into_iter().flatten())
+    });
+    let paths: BTreeSet<PathBuf> = specs
+        .filter_map(|spec| spec.get("project")?.as_str())
         .filter_map(|project| resolve_in(cwd, Some(Path::new(project)), None, None).ok())
         .flat_map(|project| [project.schematic, project.board])
         .flatten()
@@ -631,11 +635,11 @@ fn absolutize_paths(base: &Path, spec: &mut serde_json::Value) {
     }
     let models = spec.get_mut("models").and_then(|own| own.as_array_mut());
     models.into_iter().flatten().for_each(absolute);
-    let cases = spec.get_mut("cases").and_then(|own| own.as_array_mut());
-    let cases = cases.into_iter().flatten();
-    cases
-        .filter_map(|own| own.get_mut("step"))
-        .for_each(absolute);
+    for (list, key) in [("cases", "step"), ("boards", "project")] {
+        let items = spec.get_mut(list).and_then(|own| own.as_array_mut());
+        let items = items.into_iter().flatten();
+        items.filter_map(|own| own.get_mut(key)).for_each(absolute);
+    }
     let benches = spec.get_mut("benches").and_then(|own| own.as_object_mut());
     let benches = benches.into_iter().flat_map(|own| own.values_mut());
     benches
@@ -710,7 +714,7 @@ pub fn format_test_list(tests: &[LoadedTest], broken: &[BrokenFile], types: &[&s
 
 #[cfg(test)]
 mod tests {
-    use super::{format_test_list, keep_grouped, keep_named};
+    use super::{absolutize, format_test_list, keep_grouped, keep_named};
     use crate::commands::args::{InitTypeArgs, OutputFormat, RunArgs, SingleRunArgs, TestsDir};
     use crate::commands::output::scratch;
     use crate::commands::output::Frontend;
@@ -718,6 +722,20 @@ mod tests {
     use serde_json::json;
     use std::fs;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn every_file_in_a_spec_is_found_from_the_place_of_the_test() {
+        let mut spec = serde_json::json!({
+            "project": "../own.kicad_pro",
+            "cases": [{ "step": "case.step", "at": [0, 0] }],
+            "boards": [{ "project": "/io/io.kicad_pro" }, { "project": "io.kicad_pro" }, { "pins": {} }]
+        });
+        absolutize(Path::new("/own/tests/stack.json"), &mut spec);
+        assert_eq!(spec["project"], "/own/tests/../own.kicad_pro");
+        assert_eq!(spec["cases"][0]["step"], "/own/tests/case.step");
+        assert_eq!(spec["boards"][0]["project"], "/io/io.kicad_pro");
+        assert_eq!(spec["boards"][1]["project"], "/own/tests/io.kicad_pro");
+    }
 
     #[test]
     fn the_list_puts_project_tests_above_the_known_types() {

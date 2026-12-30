@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
+use pcbcraft_domain::names::{is_made_up, is_unconnected};
 use pcbcraft_domain::schematic::{shown, Item, Nets, Plan, Schematic, Spot};
 use pcbcraft_domain::validate::{Severity, Violation, ViolationItem};
 use serde_json::{json, Value};
@@ -175,7 +176,7 @@ impl Basis {
 /// Nets that have another name in KiCad now. The names that KiCad makes up from a
 /// pin change with every part, and nobody relies on them.
 fn renamed(before: &[TrialNet], after: &[TrialNet]) -> Vec<Value> {
-    let is_made_up = |name: &str| name.starts_with("Net-(") || name.starts_with("unconnected-(");
+    let is_made_up = |name: &str| is_made_up(name) || is_unconnected(name);
     let names: BTreeSet<&str> = after.iter().map(|net| net.name.as_str()).collect();
     let nets = after.iter();
     let nets = nets.flat_map(|net| net.pins.iter().map(|pin| (pin, net.name.as_str())));

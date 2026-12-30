@@ -12,14 +12,12 @@ pub(super) fn prefix_is(reference: &str, prefixes: &[&str]) -> bool {
 
 /// Library and footprint name. Only the name tells what a part is: a project
 /// library can be called anything, `usb-parts` for one.
-fn split_footprint(part: &Part) -> (&str, &str) {
-    part.footprint
-        .split_once(':')
-        .unwrap_or(("", part.footprint.as_str()))
+fn split_name(footprint: &str) -> (&str, &str) {
+    footprint.split_once(':').unwrap_or(("", footprint))
 }
 
 fn named(part: &Part, needles: &[&str]) -> bool {
-    contains_word(split_footprint(part).1, needles)
+    contains_word(split_name(&part.footprint).1, needles)
 }
 
 fn contains_word(text: &str, needles: &[&str]) -> bool {
@@ -33,27 +31,34 @@ fn contains_word(text: &str, needles: &[&str]) -> bool {
 const CONNECTOR_PINS: usize = 2;
 
 pub(super) fn is_connector(part: &Part) -> bool {
-    if is_tvs(part) || part.pins().count() < CONNECTOR_PINS {
-        return false;
-    }
-    let library = split_footprint(part).0.to_ascii_uppercase();
-    prefix_is(&part.reference, &["J"])
-        || library.starts_with("CONNECTOR")
-        || named(
-            part,
-            &[
-                "CONNECTOR",
-                "PINHEADER",
-                "PIN_HEADER",
-                "USB",
-                "HDMI",
-                "RJ45",
-            ],
-        )
+    !is_tvs(part)
+        && part.pins().count() >= CONNECTOR_PINS
+        && is_called_connector(&part.reference, &part.footprint)
+}
+
+pub(in crate::validate) fn is_called_connector(reference: &str, footprint: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "CONNECTOR",
+        "PINHEADER",
+        "PIN_HEADER",
+        "USB",
+        "HDMI",
+        "RJ45",
+    ];
+    let (library, name) = split_name(footprint);
+    prefix_is(reference, &["J"])
+        || library.to_ascii_uppercase().starts_with("CONNECTOR")
+        || contains_word(name, WORDS)
 }
 
 pub(super) fn is_external(part: &Part) -> bool {
-    named(part, &["USB", "ETH", "HDMI", "RJ45", "TYPE-C", "TYPE_C"])
+    is_external_footprint(&part.footprint)
+}
+
+/// Whether a cable from outside goes into it.
+pub(in crate::validate) fn is_external_footprint(footprint: &str) -> bool {
+    const WORDS: &[&str] = &["USB", "ETH", "HDMI", "RJ45", "TYPE-C", "TYPE_C"];
+    contains_word(split_name(footprint).1, WORDS)
 }
 
 /// What the pairs of a connector carry. One of type C can come without the word
@@ -63,7 +68,7 @@ pub(super) fn link_of_connector(part: &Part) -> Option<Link> {
         return None;
     }
     let is_type_c = || named(part, &["TYPE-C", "TYPE_C"]).then_some(Link::Usb);
-    Link::named(split_footprint(part).1).or_else(is_type_c)
+    Link::named(split_name(&part.footprint).1).or_else(is_type_c)
 }
 
 pub(super) fn is_filter(part: &Part) -> bool {

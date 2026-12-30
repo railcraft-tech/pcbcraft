@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use pcbcraft_domain::names::is_unconnected;
+use pcbcraft_domain::names::{is_made_up, is_unconnected};
 use pcbcraft_domain::net::CopperNet;
 use serde::Deserialize;
 use serde_json::Value;
@@ -37,11 +37,6 @@ impl ValidatorInterface for NetNames {
         let graph = ctx.graph.load(Path::new(&spec.project))?;
         Ok(ready_jobs(file_name, lines(file_name, &graph.nets)))
     }
-}
-
-/// KiCad's name for a junction that nobody labeled.
-fn is_automatic(name: &str) -> bool {
-    name.trim().starts_with("Net-(")
 }
 
 /// A pin that touches nothing. It is not a net waiting for a label.
@@ -90,7 +85,7 @@ fn lines(file_name: &str, nets: &[CopperNet]) -> Vec<Line> {
 
 fn has_name(name: &str) -> bool {
     let name = name.trim();
-    !name.is_empty() && !is_automatic(name)
+    !name.is_empty() && !is_made_up(name)
 }
 
 fn line_name(name: &str) -> String {

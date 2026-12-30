@@ -135,7 +135,7 @@ For each finding give the place, what happens because of it, and the smallest ch
 - `board_setup` sets the limits of the fabricator, `stackup_apply` its stackup, and `board_net_classes_add` the widths, which `impedance_calculate` finds for 50, 90, or 100 Ω. Do all of it before routing.
 - `board_summary` gives the parts, the outline, and the nets for a review. `board_unrouted` lists what is missing.
 - For what the tests do not measure there are scripts: [plane-gaps](../scripts/plane-gaps.rhai), [cap-loops](../scripts/cap-loops.rhai), [compare-boards](../scripts/compare-boards.rhai), [rf-line](../scripts/rf-line.rhai), [decoder-pins](../scripts/decoder-pins.rhai). Run them with `script_run`.
-- `tests_init_defaults` writes the basic tests. `ERCValidator`, `DRCValidator`, `EMCValidator`, and `JLCPCBDFM` cover the mechanical part of the review list.
+- `tests_init_defaults` writes the basic tests. `ERCValidator`, `DRCValidator`, `EMCValidator`, and `JLCPCBDFM` cover the mechanical part of the review list. `BoardStack` compares two boards that are plugged together, or a board and the pins of a module.
 - Not measured: pinouts against the datasheet, heat, currents, and anything about the case. Say so in the review.
 
 ## Usual mistakes

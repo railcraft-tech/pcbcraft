@@ -3,4 +3,6 @@
 
 mod clearance;
 
-pub use clearance::{Body, Case, CaseAt, CaseTurn, Clearance, ClearanceOptions, Pair, Scene};
+pub use clearance::{
+    Between, Body, Case, CaseAt, CaseTurn, Clearance, ClearanceOptions, Pair, Scene,
+};

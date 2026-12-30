@@ -130,6 +130,7 @@ Clamps go to the ground *plane* at the connector, through two vias or more, not 
 - `net_dump` for the lengths and vias of D+ and D−, and for both CC nets: each has to have its own resistor.
 - `board_net_classes_add` with pair width and gap.
 - `VoltageRating` for VBUS.
+- `BoardStack` when the socket is on a board of its own: a ground pin within 5.5 mm of D+ and D− where they go over, and one within 15 mm of the socket.
 - [plane-gaps](../scripts/plane-gaps.rhai) with both nets: `script_run` with the argument net=["USB_D_P","USB_D_N"].
 - Not measured: impedance, stubs, capacitance of the clamp.
 

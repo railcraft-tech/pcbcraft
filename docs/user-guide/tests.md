@@ -86,7 +86,7 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 
 `pcbcraft tests init defaults` writes `erc-test.json`, `drc-test.json`, and `availability-test.json` when they are missing. The availability file sets `defaultMinimum` to 10. Omitting that field later means 100. One `.kicad_pro` in the current directory is written into `spec.project` as a path relative to the JSON file. Zero or several projects leave `project.kicad_pro` for you to set. It also writes `tests.groups` in `pcbcraft.yaml`, creating the file when it is missing and keeping `skipped` when it is already there. `supplier` lists `availability-test`. `quick` is created empty.
 
-`pcbcraft tests init type ResistorPower power` writes one skeleton. The type and a file name, without an extension, are both required. `tests init defaults` creates only the three files above. Any other type starts from `tests init type`. The new file is added to a group: `PartAvailability` and `CplRotation` go to `supplier`, `Enumeration` and `NetNames` go to `schematics` and `quick`, `RoutingAngles`, `FootprintSync`, `PadMask`, `ThermalVias`, and `MetalClearance` go to `quick` and `pcb`, `Models3D` goes to `pcb`, and every other type except `ERCValidator` and `DRCValidator` goes to `quick`. ERC and DRC are not added to a group.
+`pcbcraft tests init type ResistorPower power` writes one skeleton. The type and a file name, without an extension, are both required. `tests init defaults` creates only the three files above. Any other type starts from `tests init type`. The new file is added to a group: `PartAvailability` and `CplRotation` go to `supplier`, `Enumeration` and `NetNames` go to `schematics` and `quick`, `RoutingAngles`, `FootprintSync`, `PadMask`, `ThermalVias`, `MetalClearance`, and `BoardStack` go to `quick` and `pcb`, `Models3D` goes to `pcb`, and every other type except `ERCValidator` and `DRCValidator` goes to `quick`. ERC and DRC are not added to a group.
 
 ## Types
 
@@ -98,6 +98,7 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 - [`Models3D`](tests/Models3D.md) — every 3D model is there, lies on its part, and is neither in the board nor above it.
 - [`ThermalVias`](tests/ThermalVias.md) — the large pad under a chip has vias to a pour on another layer. `failVias` and `warnVias` are the limits.
 - [`MetalClearance`](tests/MetalClearance.md) — no copper of another net under a nut, a washer, or the head of a screw. The field `Metal-Diameter` of a part says how wide its metal is.
+- [`BoardStack`](tests/BoardStack.md) — two boards that are plugged together, or a board and a module: the nets on both sides of the connectors, a connector that is mirrored or beside its place, the holes for screws, a ground pin beside what needs it, and the parts between the boards.
 - [`RoutingAngles`](tests/RoutingAngles.md) — track bends. Up to `max` passes, up to `minError` warns, and a sharper bend fails. `nets` overrides `min`, `max`, and `minError` for one net.
 - [`Attributes`](tests/Attributes.md) — mounting holes and fiducials stay out of the BOM, the position file, and the catalogs.
 - [`Enumeration`](tests/Enumeration.md) — every placed symbol has a numbered reference. `R?`, `#PWR?`, and a prefix with no digit fail.

@@ -70,7 +70,7 @@ A picture comes with a line that says which millimetres it shows. `labels: true`
 
 `export_2d` and `geometry_dump` with `format: "png"` take `mark`, a list of marks drawn on the picture in board millimetres, such as `{"kind": "arrow", "from": [10, 20], "to": [15, 20], "color": "cyan"}`. `script_api` with `object: "Mark"` documents them. `geometry_dump` takes `net`, a list of nets to keep; a net or layer the board does not have is an error. `net_dump` takes `format: "json"` for the pins, the joins, and `unjoined`, the pins no track or via reaches. `output: "inline"` on a PDF or zip is an error: pass a path.
 
-`skills_install` is `pcbcraft skills install`. `target` is `cursor` or `claude`. `cursor` writes the skills bundled in the binary into `.cursor/skills/pcbcraft` under `cwd`. `claude` writes each skill into its own folder in `.claude/skills`. `global` is `--global`. It writes `~/.cursor/skills/pcbcraft` or `~/.claude/skills` instead. Omit `global` to write into the project. `force` is `--force`: for `claude`, it replaces a skill of the same name that pcbcraft did not write. Without it such a skill is an error and nothing is written.
+`skills_install` is `pcbcraft skills install`. `target` is `cursor`, `claude`, or `codex`. `cursor` writes the skills bundled in the binary into `.cursor/skills/pcbcraft` under `cwd`. `claude` writes each skill into its own folder in `.claude/skills`, and `codex` in `.agents/skills`. `global` is `--global`. It writes `~/.cursor/skills/pcbcraft`, `~/.claude/skills`, or `~/.agents/skills` instead. Omit `global` to write into the project. `force` is `--force`: for `claude` and `codex`, it replaces a skill of the same name that pcbcraft did not write. Without it such a skill is an error and nothing is written.
 
 ## Cursor
 
@@ -109,3 +109,34 @@ From a terminal:
 ```text
 claude mcp add --transport stdio pcbcraft -- pcbcraft mcp
 ```
+
+## Codex
+
+In `~/.codex/config.toml`, for every project:
+
+```toml
+[mcp_servers.pcbcraft]
+command = "pcbcraft"
+args = ["mcp"]
+tool_timeout_sec = 600
+```
+
+The same entry in `.codex/config.toml` of a project enables the server for that project only. Codex reads that file only in a project that you trust.
+
+From a terminal, which writes the file in the home directory:
+
+```text
+codex mcp add pcbcraft -- pcbcraft mcp
+```
+
+Two things differ from other clients:
+
+- **Timeout.** Codex gives up on a tool call after `tool_timeout_sec`, 60 seconds by default. A simulation, a field calculation, or a long test run can take longer. `codex mcp add` does not set it, so add the line by hand.
+- **Environment.** Codex passes only a few variables to the server, such as `HOME` and `PATH`. Name every other variable that pcbcraft has to see in `env_vars`, or set its value in `env`:
+
+```toml
+env_vars = ["KICAD_CLI", "NGSPICE"]
+```
+
+pcbcraft reads `KICAD_CLI`, `KICAD_API_SOCKET`, `KICAD_API_TOKEN`, `NGSPICE`, `GHDL`, `ELMERSOLVER`, `OPENEMS`, `XDG_CACHE_HOME`, and the KiCad path variables of your library tables, such as `KICAD10_FOOTPRINT_DIR`. You need none of them when the programs are on the path and everything is in its usual place.
+

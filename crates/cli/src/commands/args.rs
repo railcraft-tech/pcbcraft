@@ -551,14 +551,14 @@ pub struct DownloadArgs {
 #[derive(Debug, Args, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstallSkillsArgs {
-    /// `cursor` writes .cursor/skills/pcbcraft/<skill>. `claude` writes .claude/skills/<skill>.
-    #[arg(value_parser = ["cursor", "claude"])]
+    /// `cursor` writes .cursor/skills/pcbcraft/<skill>. `claude` writes .claude/skills/<skill>. `codex` writes .agents/skills/<skill>.
+    #[arg(value_parser = ["cursor", "claude", "codex"])]
     pub target: String,
     /// Write into the home directory instead of the current project.
     #[arg(long)]
     #[serde(default)]
     pub global: bool,
-    /// `claude` only: replace a skill of the same name that pcbcraft did not write.
+    /// `claude` and `codex`: replace a skill of the same name that pcbcraft did not write.
     #[arg(long)]
     #[serde(default)]
     pub force: bool,

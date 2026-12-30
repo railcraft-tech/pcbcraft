@@ -15,7 +15,7 @@ description: >
 
 # pcbcraft
 
-Use the `pcbcraft` binary. These instructions are bundled in that binary. `pcbcraft skills install cursor` writes them under `.cursor/skills/pcbcraft`. `pcbcraft skills install claude` writes each under `.claude/skills/<skill>`. `--global` writes them under the home directory instead. Do not edit `.kicad_sch`, `.kicad_pcb`, or `.kicad_pro` to produce these outputs. `pcbcraft board setup` and `pcbcraft board net-classes add|remove` are the exceptions. `board setup` writes the project rules, `.kicad_dru`, and the solder-mask lines in the board setup, then reloads are required. Read numbers and violations from the command output. MCP tools from `pcbcraft mcp` are the same commands. Each one requires `cwd`, an absolute project directory.
+Use the `pcbcraft` binary. These instructions are bundled in that binary. `pcbcraft skills install cursor` writes them under `.cursor/skills/pcbcraft`. `pcbcraft skills install claude` writes each under `.claude/skills/<skill>`, and `pcbcraft skills install codex` under `.agents/skills/<skill>`. `--global` writes them under the home directory instead. Do not edit `.kicad_sch`, `.kicad_pcb`, or `.kicad_pro` to produce these outputs. `pcbcraft board setup` and `pcbcraft board net-classes add|remove` are the exceptions. `board setup` writes the project rules, `.kicad_dru`, and the solder-mask lines in the board setup, then reloads are required. Read numbers and violations from the command output. MCP tools from `pcbcraft mcp` are the same commands. Each one requires `cwd`, an absolute project directory.
 
 ## Design knowledge
 

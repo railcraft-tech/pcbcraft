@@ -897,12 +897,12 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "skills_install",
-            description: "Write the skills bundled in this binary into .cursor/skills/pcbcraft/<skill> or .claude/skills/<skill>. global writes them in the home directory.",
+            description: "Write the skills bundled in this binary into .cursor/skills/pcbcraft/<skill>, .claude/skills/<skill>, or .agents/skills/<skill>. global writes them in the home directory.",
             input_schema: schema(
                 json!({
-                    "target": {"type": "string", "enum": ["cursor", "claude"], "description": "cursor writes .cursor/skills/pcbcraft/<skill>. claude writes .claude/skills/<skill>."},
-                    "global": {"type": "boolean", "description": "Write into the home directory: ~/.cursor/skills/pcbcraft or ~/.claude/skills. Omit it to write into the project."},
-                    "force": {"type": "boolean", "description": "claude only: replace a skill of the same name that pcbcraft did not write. Without it the command refuses and names the folder. Defaults to false."}
+                    "target": {"type": "string", "enum": ["cursor", "claude", "codex"], "description": "cursor writes .cursor/skills/pcbcraft/<skill>. claude writes .claude/skills/<skill>. codex writes .agents/skills/<skill>."},
+                    "global": {"type": "boolean", "description": "Write into the home directory: ~/.cursor/skills/pcbcraft, ~/.claude/skills, or ~/.agents/skills. Omit it to write into the project."},
+                    "force": {"type": "boolean", "description": "claude and codex: replace a skill of the same name that pcbcraft did not write. Without it the command refuses and names the folder. Defaults to false."}
                 }),
                 &["target"],
             ),

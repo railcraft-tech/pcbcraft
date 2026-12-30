@@ -85,6 +85,7 @@ pcbcraft kicad update-pcb --apply
 pcbcraft kicad resolve take_back
 pcbcraft skills install cursor
 pcbcraft skills install claude --global
+pcbcraft skills install codex
 pcbcraft mcp
 ```
 
@@ -119,6 +120,19 @@ In the project, `.mcp.json`:
   }
 }
 ```
+
+## Codex
+
+In `~/.codex/config.toml`, or in `.codex/config.toml` of a project that Codex trusts:
+
+```toml
+[mcp_servers.pcbcraft]
+command = "pcbcraft"
+args = ["mcp"]
+tool_timeout_sec = 600
+```
+
+`codex mcp add pcbcraft -- pcbcraft mcp` adds the server to the file in the home directory. Add the timeout there by hand: a long simulation needs more than Codex waits by default. [MCP](docs/MCP.md#codex) says which environment variables Codex has to pass on.
 
 ## Notice
 

@@ -529,9 +529,7 @@ fn plane_pours(board: &BoardGeometry, stack: &Stack, area: &WayArea) -> Vec<(usi
         let name = &stack.copper[*layer].name;
         let shapes = board.shapes.iter().enumerate();
         let pours = shapes.filter(|(_, own)| {
-            own.source == Source::Zone
-                && own.layer == *name
-                && own.net.as_ref() == area.nets.first()
+            own.is_area_of_net() && own.layer == *name && own.net.as_ref() == area.nets.first()
         });
         let pours: Vec<(usize, f64)> = pours
             .map(|(index, own)| (index, outline_area(&own.occupied).abs()))

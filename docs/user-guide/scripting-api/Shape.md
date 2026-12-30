@@ -22,6 +22,8 @@ A `Shape` that is emitted, or passed to a tool inside a map, becomes the map of 
 
 `pad`, `track`, `via`, `zone`, `keepout`, `courtyard`, `hole`, `edge`, or `graphic`.
 
+A `graphic` is what somebody drew: a line, a polygon, or a text, on any layer. In KiCad a line or a shape on a copper layer can have a net. Then `.net` has it, and the shape counts as copper of this net everywhere: tracks of the net may touch it and end in it, and copper of other nets keeps its clearance.
+
 ### .layer
 
 The layer it is on, for example `F.Cu`. A pad or via that goes through the board has one shape on every copper layer.

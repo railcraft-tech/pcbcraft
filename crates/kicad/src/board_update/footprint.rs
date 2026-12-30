@@ -1,11 +1,12 @@
 //! A footprint of a library as a part of the board, and changes of a part that
 //! is there, in the text of the file.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::board_update::{Aspect, Difference, Marks, PadNet, WantedPart};
 use pcbcraft_domain::geometry::Point;
+use pcbcraft_domain::variant::Variation;
 use uuid::Uuid;
 
 use super::placed::FILTERS;
@@ -16,9 +17,10 @@ use crate::layout::{laid_out, quoted};
 use crate::net::{atom_at, parse_sexp};
 use crate::print::set_hidden;
 use crate::sexp_util::gets_id;
+use crate::variants::footprint_form;
 
 /// What a part on a board has and one in a library does not, or has of its own.
-pub(super) const OWN: [&str; 14] = [
+pub(super) const OWN: [&str; 15] = [
     "version",
     "generator",
     "generator_version",
@@ -33,6 +35,7 @@ pub(super) const OWN: [&str; 14] = [
     "units",
     "locked",
     "placed",
+    "variant",
 ];
 
 /// The marks that follow the schematic. The others say what the footprint is.
@@ -137,6 +140,7 @@ pub(super) fn on_board(definition: &str, part: &WantedPart, placing: &Placing) -
         None => own.push_str(&attributes_of(mark.as_slice(), part.marks)),
     }
     edits.insert(last.unwrap_or(layer).end, own);
+    edits.insert(end_of_drawing(text, root), forms_of(&part.variants));
     Ok(laid(&edits.made_in(text), 1))
 }
 
@@ -147,6 +151,17 @@ pub(super) fn laid(text: &str, depth: usize) -> String {
     } else {
         laid_out(text, depth)
     }
+}
+
+/// Where KiCad writes the variants: behind all that is drawn.
+fn end_of_drawing(text: &str, footprint: Form) -> usize {
+    let fonts = footprint.child(text, "embedded_fonts");
+    let end = fonts.map_or(footprint.end - 1, |fonts| fonts.start);
+    text[..end].trim_end().len()
+}
+
+fn forms_of(variants: &BTreeMap<String, Variation>) -> String {
+    variants.values().map(footprint_form).collect()
 }
 
 /// Which symbol a part is from. One without a symbol says nothing.
@@ -197,6 +212,8 @@ pub(super) struct InPlace<'a> {
     pub form: Form,
     pub angle: f64,
     pub is_back: bool,
+    /// What its variants change from now on.
+    pub variants: BTreeMap<String, Variation>,
 }
 
 impl InPlace<'_> {
@@ -222,7 +239,7 @@ impl InPlace<'_> {
             Some(form) => set_property(text, *form, value, edits),
             None => new.push_str(&field(name, value, self.angle, self.is_back)),
         };
-        let (mut marks, mut is_linked) = (false, false);
+        let (mut marks, mut is_linked, mut has_variants) = (false, false, false);
         for Difference { what, to, .. } in differences {
             match what {
                 Aspect::Reference => set("Reference", to, edits),
@@ -230,6 +247,7 @@ impl InPlace<'_> {
                 Aspect::Field(name) => set(name, to, edits),
                 Aspect::Unfitted | Aspect::NotInBom | Aspect::NotInPositions => marks = true,
                 Aspect::Symbol => is_linked = true,
+                Aspect::Variant(_) => has_variants = true,
                 Aspect::Footprint | Aspect::Pad(_) => {}
             }
         }
@@ -250,6 +268,13 @@ impl InPlace<'_> {
                 Some(attributes) => set_marks(text, attributes, None, wanted, edits),
                 None => new.push_str(&attributes_of(&[], wanted.marks)),
             }
+        }
+        if has_variants {
+            for old in children.iter().filter(|own| own.head(text) == "variant") {
+                edits.remove(text, *old);
+            }
+            let new = indented(&forms_of(&self.variants), 2);
+            edits.insert(end_of_drawing(text, form), new);
         }
         let changed = |number: &str| {
             let mut pads = differences.iter();

@@ -12,6 +12,7 @@ use pcbcraft_domain::parts::LCSC_FIELDS;
 
 use super::bom::designators;
 use super::cpl::is_fiducial;
+use super::panel::PanelPart;
 
 /// What the BOM and the CPL say about different parts. The names are sorted.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -58,21 +59,27 @@ impl ListComparison {
         Ok(Some(found))
     }
 
-    /// For a panel with these copies: a part that is named for every copy is
-    /// named once, as on the board.
-    pub fn of_each_board(self, copies: &[String]) -> Self {
+    /// For a panel of these boards: a part that is named for every copy of a board
+    /// is named once, as on the board, and with several boards as `relay:R1`.
+    pub(super) fn of_each_board(self, boards: &[PanelPart]) -> Self {
         let once = |parts: Vec<String>| {
             let all: BTreeSet<&str> = parts.iter().map(String::as_str).collect();
-            let is_on_each = |part: &str| {
-                let mut names = copies.iter().map(|copy| format!("{part}_{copy}"));
-                names.all(|name| all.contains(name.as_str()))
+            let on_each = |name: &str| {
+                let (part, copy) = part_of(name)?;
+                let mut boards = boards.iter();
+                let board = boards.find(|board| board.copies.iter().any(|own| own == copy))?;
+                let mut names = board.copies.iter().map(|copy| format!("{part}_{copy}"));
+                let is_on_each = names.all(|name| all.contains(name.as_str()));
+                is_on_each.then(|| match &board.name {
+                    Some(name) => format!("{name}:{part}"),
+                    None => part.to_string(),
+                })
             };
             let mut found: Vec<String> = Vec::new();
             for name in &parts {
-                let part = part_of(name).map(|(part, _)| part);
-                let name = part.filter(|part| is_on_each(part)).unwrap_or(name);
-                if !found.iter().any(|own| own == name) {
-                    found.push(name.to_string());
+                let name = on_each(name).unwrap_or_else(|| name.clone());
+                if !found.contains(&name) {
+                    found.push(name);
                 }
             }
             found
@@ -154,7 +161,11 @@ mod tests {
         let bom = "Designator,LCSC Part #\n\"J1_B1,J1_B2,J2_B1,J2_B2\",\n\"R1_B1,R1_B2\",C1\n";
         let cpl = "Designator,Mid X\nJ1_B1,1\nJ1_B2,1\nR1_B1,1\nLED_B9,1\n";
         let found = ListComparison::of(bom, cpl).unwrap().unwrap();
-        let found = found.of_each_board(&copies);
+        let board = PanelPart {
+            copies: copies.into(),
+            ..PanelPart::default()
+        };
+        let found = found.of_each_board(&[board]);
         assert_eq!(found.without_number, ["J1"]);
         assert_eq!(found.by_hand, ["J2"]);
         assert_eq!(found.not_placed, ["R1_B2"]);

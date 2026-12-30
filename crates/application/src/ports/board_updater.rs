@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use pcbcraft_domain::board_update::{BoardUpdate, PlacedBoard, WantedPart};
+use pcbcraft_domain::board_update::{BoardUpdate, PlacedBoard, Wanted, WantedPart};
 use pcbcraft_domain::validate::Violation;
 
 /// Brings the file of a board in line with its schematic.
 pub trait BoardUpdater: Sync {
     /// What the schematic wants on its board.
-    fn wanted(&self, schematic: &Path) -> anyhow::Result<Vec<WantedPart>>;
+    fn wanted(&self, schematic: &Path) -> anyhow::Result<Wanted>;
 
     fn text(&self, board: &Path) -> anyhow::Result<String>;
 

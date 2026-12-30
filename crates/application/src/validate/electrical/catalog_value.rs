@@ -12,6 +12,10 @@ impl ValidatorInterface for CatalogValue {
         "CatalogValue"
     }
 
+    fn knows_variants(&self) -> bool {
+        true
+    }
+
     fn schema(&self) -> Value {
         spec_schema(
             json!({ "project": { "type": "string", "minLength": 1 } }),

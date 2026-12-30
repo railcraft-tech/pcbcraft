@@ -6,12 +6,13 @@
 
 use std::collections::HashMap;
 
+use pcbcraft_domain::electrical::is_ceramic_capacitor;
 use pcbcraft_domain::geometry::{distance, filled_separation, Shape, Source};
 use pcbcraft_domain::net::pins::{ConverterPin, ConverterRole};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::classify::{is_ceramic, is_connector, is_power_inductor, is_tvs, prefix_is};
+use super::classify::{is_connector, is_power_inductor, is_tvs, prefix_is};
 use super::model::{shape_center, Model, Pad, Part};
 use super::nets::{is_ground, is_switch_node};
 use super::{finish, number_schema, object_schema, tokens};
@@ -347,7 +348,7 @@ fn judge(
         .as_ref()
         .map_or(0.0, |[from, to]| copper.gap(from, to));
     let mut ways: Vec<(f64, &Part, Option<f64>)> = capacitors(model, net)
-        .filter(|part| is_ceramic(part))
+        .filter(|part| is_ceramic_capacitor(&part.reference, &part.footprint))
         .map(|part| (part, model.farads(part)))
         .filter(|(_, farads)| farads.is_none_or(|own| own >= LEAST_FARADS * (1.0 - 1e-9)))
         .map(|(part, farads)| {

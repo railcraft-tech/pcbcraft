@@ -16,7 +16,9 @@ use pcbcraft_domain::validate::Violation;
 
 use crate::command::KiCadCli;
 use crate::erc::parse_report;
+use crate::panel::ensure_schematic;
 use crate::scratch::ScratchDir;
+use crate::variants::{ensure_in_schematic, ensure_on_board};
 
 #[derive(Debug, Clone)]
 pub struct KiCad {
@@ -94,8 +96,13 @@ impl KiCad {
     }
 
     /// The Gerbers of the layers that the board is plotted with in KiCad.
-    pub(crate) fn plot(&self, board: &Path, output_dir: &Path) -> Result<()> {
-        self.cli.run_to_file(&[
+    pub(crate) fn plot(
+        &self,
+        board: &Path,
+        variant: Option<&str>,
+        output_dir: &Path,
+    ) -> Result<()> {
+        let mut args: Vec<String> = vec![
             "pcb".into(),
             "export".into(),
             "gerbers".into(),
@@ -103,14 +110,17 @@ impl KiCad {
             "--check-zones".into(),
             "--output".into(),
             output_dir.display().to_string(),
-            board.display().to_string(),
-        ])
+        ];
+        args.extend(on_board_in(board, variant)?);
+        args.push(board.display().to_string());
+        self.cli.run_to_file(&args)
     }
 
     /// Orthographic top view of the 3D board, with the camera aimed by `frame`.
     pub fn render_top(
         &self,
         board: &Path,
+        variant: Option<&str>,
         output: &Path,
         pixels: u32,
         side: &str,
@@ -132,6 +142,7 @@ impl KiCad {
             "--output".into(),
             output.display().to_string(),
         ];
+        args.extend(on_board_in(board, variant)?);
         args.push("--pivot".into());
         args.push(format!("{},{},0", frame.pivot_x_cm, frame.pivot_y_cm));
         args.push("--zoom".into());
@@ -243,6 +254,22 @@ pub(crate) fn board_of(project: &Path) -> Result<std::path::PathBuf> {
     resolved.board.context("the project has no board")
 }
 
+fn in_variant(name: Option<&str>) -> impl Iterator<Item = String> + '_ {
+    let words = name.into_iter().flat_map(|name| ["--variant", name]);
+    words.map(String::from)
+}
+
+/// The words that ask for a board in a variant that it has.
+fn on_board_in<'a>(
+    board: &Path,
+    variant: Option<&'a str>,
+) -> Result<impl Iterator<Item = String> + 'a> {
+    if let Some(name) = variant {
+        ensure_on_board(board, name)?;
+    }
+    Ok(in_variant(variant))
+}
+
 pub(crate) fn read_board(board: &Path) -> Result<String> {
     std::fs::read_to_string(board).with_context(|| format!("read {}", board.display()))
 }
@@ -255,12 +282,15 @@ impl NetGraphSource for KiCad {
 }
 
 impl Fabrication for KiCad {
-    fn export_bom(&self, schematic: &Path, output: &Path) -> Result<()> {
+    fn export_bom(&self, schematic: &Path, variant: Option<&str>, output: &Path) -> Result<()> {
         // Projects name the LCSC field differently, so every known name is
         // exported and `jlcpcb_bom` keeps the filled one. It also joins the
         // rows that differ only in their spare parts.
         let numbers = format!("{},{LCSC_FALLBACK_FIELD}", LCSC_FIELDS.join(","));
-        self.cli.run_to_file(&[
+        if let Some(name) = variant {
+            ensure_in_schematic(schematic, name)?;
+        }
+        let mut args: Vec<String> = vec![
             "sch".into(),
             "export".into(),
             "bom".into(),
@@ -279,11 +309,13 @@ impl Fabrication for KiCad {
             ",".into(),
             "--ref-range-delimiter".into(),
             String::new(),
-            schematic.display().to_string(),
-        ])
+        ];
+        args.extend(in_variant(variant));
+        args.push(schematic.display().to_string());
+        self.cli.run_to_file(&args)
     }
 
-    fn export_pos(&self, board: &Path, output: &Path) -> Result<()> {
+    fn export_pos(&self, board: &Path, variant: Option<&str>, output: &Path) -> Result<()> {
         let mut args: Vec<String> = vec![
             "pcb".into(),
             "export".into(),
@@ -302,12 +334,13 @@ impl Fabrication for KiCad {
         if plots_from_aux_origin(board) {
             args.push("--use-drill-file-origin".into());
         }
+        args.extend(on_board_in(board, variant)?);
         args.push(board.display().to_string());
         self.cli.run_to_file(&args)
     }
 
-    fn export_gerbers(&self, board: &Path, output_dir: &Path) -> Result<()> {
-        self.plot(board, output_dir)?;
+    fn export_gerbers(&self, board: &Path, variant: Option<&str>, output_dir: &Path) -> Result<()> {
+        self.plot(board, variant, output_dir)?;
         self.add_v_cuts(board, output_dir)
     }
 
@@ -408,6 +441,7 @@ impl Fabrication for KiCad {
 
     fn erc(&self, schematic: &Path) -> Result<Vec<Violation>> {
         let path = schematic_file(schematic);
+        ensure_schematic(&path)?;
         let dir = ScratchDir::new("erc");
         let output = dir.join("erc.json");
         self.cli.run_to_file(&[
@@ -508,7 +542,7 @@ mod tests {
     fn bom_groups_by_value_so_different_values_never_share_a_row() {
         let (kicad, dir, log) = recording_cli("bom");
         kicad
-            .export_bom(&dir.join("radio.kicad_sch"), &dir.join("bom.csv"))
+            .export_bom(&dir.join("radio.kicad_sch"), None, &dir.join("bom.csv"))
             .unwrap();
         let args = recorded(&log);
         assert_eq!(
@@ -578,7 +612,9 @@ mod tests {
                 format!("(kicad_pcb (setup (pcbplotparams (useauxorigin {flag}))))"),
             )
             .unwrap();
-            kicad.export_pos(&board, &dir.join("pos.csv")).unwrap();
+            kicad
+                .export_pos(&board, None, &dir.join("pos.csv"))
+                .unwrap();
             assert_eq!(
                 recorded(&log).contains(&"--use-drill-file-origin".to_string()),
                 expected

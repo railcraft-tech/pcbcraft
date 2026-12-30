@@ -15,7 +15,7 @@ description: >
 
 # pcbcraft
 
-Use the `pcbcraft` binary. These instructions are bundled in that binary. `pcbcraft skills install cursor` writes them under `.cursor/skills/pcbcraft`. `pcbcraft skills install claude` writes each under `.claude/skills/<skill>`. `--global` writes them under the home directory instead. Do not edit `.kicad_sch`, `.kicad_pcb`, or `.kicad_pro` to produce these outputs. `pcbcraft board setup` and `pcbcraft board net-classes add|remove` are the exceptions. `board setup` writes the project rules, `.kicad_dru`, and the solder-mask lines in the board setup, then reloads are required. Read numbers and violations from the command output. MCP tools from `pcbcraft mcp` are the same commands. Each one requires `cwd`, an absolute project directory.
+Use the `pcbcraft` binary. These instructions are bundled in that binary. `pcbcraft skills install cursor` writes them under `.cursor/skills/pcbcraft`. `pcbcraft skills install claude` writes each under `.claude/skills/<skill>`, and `pcbcraft skills install codex` under `.agents/skills/<skill>`. `--global` writes them under the home directory instead. Do not edit `.kicad_sch`, `.kicad_pcb`, or `.kicad_pro` to produce these outputs. `pcbcraft board setup` and `pcbcraft board net-classes add|remove` are the exceptions. `board setup` writes the project rules, `.kicad_dru`, and the solder-mask lines in the board setup, then reloads are required. Read numbers and violations from the command output. MCP tools from `pcbcraft mcp` are the same commands. Each one requires `cwd`, an absolute project directory.
 
 ## Design knowledge
 
@@ -75,11 +75,12 @@ The command checks the written files with `kicad-cli`. If the board or the rules
 ## Export
 
 - `pcbcraft export bom <project.kicad_pro>` writes a JLCPCB BOM. A symbol names its spare parts in the field `LCSC-Fallback` (numbers separated by commas, the best one first). `--use-fallback SW1,SW2` orders them, `SW1=C318884` a certain one. Give `export cpl` the same option. The `lcsc` skill says how to choose spare parts.
+- `--variant NAME` on `export bom|pos|cpl|gerbers|2d` takes a variant of KiCad 10: one board, fitted in another way. Give the BOM and the CPL the same one. When the board does not know it yet, run `kicad update-pcb --apply`. Tests of parts take `"variant": "NAME"` in their spec. To make a variant, see the `pcbcraft-schematic` skill.
 - `export bom` and `export cpl` compare the two lists and exit with 1 when they do not match: a placed part without an LCSC number or outside the BOM, or an ordered part that is not placed. The files are written. Do not pass them on before that is repaired in the schematic: a number in `LCSC`, or *Exclude from position files* or *from bill of materials*.
 - `pcbcraft export pos <project.kicad_pro>` writes the raw KiCad position CSV.
 - `pcbcraft export cpl <project.kicad_pro>` writes the five-column JLCPCB CPL. A second run on an already corrected file mirrors the bottom again. Pass a fresh KiCad position file, not the previous CPL.
 - `pcbcraft export gerbers <project.kicad_pro> -o board.zip`. A note names rules of the project that are looser than the fabricator's, and the smallest thing on the board that each limits. *But nothing on the board is so small* needs no repair. Otherwise DRC was silent about it: run `board setup` for the fabricator the user orders from, then DRC again, before the files go out.
-- `pcbcraft panel make <project.kicad_pro> --rows 2 --columns 3` makes a panel: a board of its own in `panel/`, held by tabs, or cut with `--cut v-cut`. **Ask first whether one is needed**: JLCPCB makes panels of rectangular boards itself from the files of one board. The exports then take `panel/<board>-panel.kicad_pro`. Read `notes`, `fabricator`, and `drc.new` in the answer to the user. After every change of the board make it again, and never edit it.
+- `pcbcraft panel make <project.kicad_pro> --rows 2 --columns 3` makes a panel: a board of its own in `panel/`, held by tabs, or cut with `--cut v-cut`. **Ask first whether one is needed**: JLCPCB makes panels of rectangular boards itself from the files of one board. The exports then take `panel/<board>-panel.kicad_pro`. Tabs go where no part is near. `--tab-sides left` keeps them to one side, and `--tab-at left=104.5` puts one by hand. When only one side can have tabs, or a connector reaches over it, `--outside right` turns half of the boards by 180°, so that this side is at the frame on every board. Several projects make a panel of different boards, and `--rows relay:3` is then for the board `relay` alone: they need the same layers, thickness, and stackup, and JLCPCB takes extra for it. A panel that is made more than once belongs into `pcbcraft.yaml` under `panels:`, with the flags as keys, and `pcbcraft panel make order` makes the one called `order`. A refusal names what is in the way and the flags that work. Read `notes`, `fabricator`, and `drc.new` in the answer to the user. After every change of the board make it again, and never edit it.
 - `pcbcraft export drawing <project.kicad_pro>` puts front above back on one A4 page. `--side front` or `--side back` selects one face. `--full` asks for color.
 - `pcbcraft export 2d <project.kicad_pro>` writes a square PNG of the orthographic 3D view. `--side front` or `--side back` selects the face. `--symbol J1` frames that footprint and shows its own side, or the one that `--side` names. `--around-space` defaults to 5 mm.
 
@@ -147,6 +148,7 @@ These types are not created by `tests init defaults`. `tests init type` writes o
 - `ParallelPassives` reports the equivalent of resistors that share both nets.
 - `SeriesPassives` reports the equivalent of two resistors or two capacitors whose middle net has only those two pins.
 - `Simulation` calculates a few parts over time with ngspice and fails when a signal leaves its limits. Find the answer with a script first, and make a test of it when a later change must not break it. For a ceramic capacitor write `keeps`, the share that voltage leaves of it, and no `value`: a value hides later changes of the schematic.
+- `Logic` runs tests in VHDL on the connections of the schematic and fails when chips do not work together. Find out with `ghdl_run` first, as the `pcbcraft-ghdl` skill says, and keep the test when it passes. It needs GHDL, and fails without it.
 - `EMCValidator` is the EMC risk screen. See the `emc` skill.
 
 Rails are objects with string `min` and `max`, both required, for example `"3.3V"`. A bare number is a schema error. Run `pcbcraft components sync` before these tests.
@@ -173,7 +175,7 @@ Rails are objects with string `min` and `max`, both required, for example `"3.3V
 
 ## Nets
 
-`pcbcraft net GND dump` prints track widths, the pin count, the routed length by layer with the via count, and the direct pin-to-pin joins. A join is tracks, arcs, and vias between two pins with no other pin between them; a track or via joins a pad when its copper touches the pad. A pour is not a join, so `no track join:` lists the pins nothing routed reaches: unrouted pins, or pins tied by a pour. The pin list is cached in `.pcbcraft/net.sqlite` and rebuilt when a schematic or the board changes. The same net name can appear as more than one component.
+`pcbcraft net GND dump` prints track widths, the pin count, the routed length by layer with the via count, and the direct pin-to-pin joins. A join is tracks, arcs, and vias between two pins with no other pin between them; a track or via joins a pad when its copper touches the pad. A pour is not a join, so `no track join:` lists the pins nothing routed reaches: unrouted pins, or pins tied by a pour. The pin list is cached in `.pcbcraft/net.json` and rebuilt when a schematic or the board changes. The same net name can appear as more than one component.
 
 ## Scripts
 

@@ -1573,7 +1573,7 @@ fn a_board_member_fails_like_a_tool() {
         ),
         (
             r#"b.nearest("SIG", [21, 24], #{ source: "edge" })"#,
-            "ask for pad, track, via, or zone",
+            "ask for pad, track, via, zone, or graphic",
         ),
         (r#"b.picture(#{ format: "json" })"#, "always a PNG"),
         (

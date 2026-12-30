@@ -15,11 +15,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{ensure, Context, Result};
 use pcbcraft_application::ports::{BoardUpdater, Definition, FoundFootprint, UpdatedBoard};
 use pcbcraft_domain::board_update::{
-    rows, BoardUpdate, PartUpdate, PlacedBoard, WantedPart, STANDARD_FIELDS,
+    rows, BoardUpdate, PartUpdate, PlacedBoard, Wanted, WantedPart, STANDARD_FIELDS,
 };
 use pcbcraft_domain::footprint::changes;
 use pcbcraft_domain::geometry::{outline_window, Placement, Point, Source, Window};
+use pcbcraft_domain::schematic::{Page, Schematic};
 use pcbcraft_domain::validate::Violation;
+use pcbcraft_domain::variant::{Variant, Variation};
 use uuid::Uuid;
 
 use crate::board_text::{board_sexp, TRANSFORMS};
@@ -28,36 +30,39 @@ use crate::draft::move_footprint;
 use crate::fabrication::{KiCad, Zones};
 use crate::form::{Edits, Form};
 use crate::geometry::{library_footprint, parse_board};
-use crate::layout::quoted;
+use crate::layout::{laid_out, quoted};
 use crate::libraries::{Libraries, Table};
 use crate::net::parse_sexp;
+use crate::netlist::Netlist;
 use crate::schematic::read;
 use crate::schematic_edit::trial::Copy;
 use crate::schematic_edit::write;
 use crate::scratch::ScratchDir;
+use crate::variants;
 use footprint::{on_board, with_texts_of, InPlace, Placing};
 use placed::{pad_numbers, place_of, placed_board};
 use texts::with_texts_of_most;
 
+/// One of these is in every board, and the list of variants stands behind them.
+const BEFORE_VARIANTS: [&str; 4] = ["version", "layers", "setup", "property"];
+
 /// The file of each page by its name, `/power/`. A sheet names the files below it
 /// from its own folder, so what the netlist says of a file is not enough.
-fn files_by_page(schematic: &Path) -> Result<BTreeMap<String, String>> {
-    let own = read(schematic)?;
-    let pages = own.pages.iter();
-    let files = pages.map(|page| (page.name.clone(), own.sheets[page.sheet].file.clone()));
-    Ok(files.collect())
+fn files_by_page(schematic: &Schematic) -> BTreeMap<String, String> {
+    let file = |page: &Page| schematic.sheets[page.sheet].file.clone();
+    let pages = schematic.pages.iter();
+    pages.map(|page| (page.name.clone(), file(page))).collect()
 }
 
 impl BoardUpdater for KiCad {
-    fn wanted(&self, schematic: &Path) -> Result<Vec<WantedPart>> {
-        let folder = ScratchDir::new("netlist");
-        let output = folder.join("board.net");
-        let words = ["sch", "export", "netlist", "--output"].map(String::from);
-        let files = [&output, schematic].map(|path| path.display().to_string());
-        self.cli.run(&[&words[..], &files[..]].concat())?;
-        let mut parts = netlist::wanted_parts(&std::fs::read_to_string(&output)?)?;
+    fn wanted(&self, schematic: &Path) -> Result<Wanted> {
+        let list = Netlist::for_board(&self.cli, schematic)?;
+        let mut parts = netlist::wanted_parts(&list);
         let folder = schematic.parent().unwrap_or(Path::new("."));
-        let files = files_by_page(schematic)?;
+        let schematic = read(schematic)?;
+        let files = files_by_page(&schematic);
+        let fitted = schematic.fitted_parts();
+        let variants = schematic.variants.clone();
         let mut sheets: BTreeMap<PathBuf, bool> = BTreeMap::new();
         for part in &mut parts {
             let file = files.get(&part.sheet).unwrap_or(&part.sheet_file);
@@ -67,8 +72,19 @@ impl BoardUpdater for KiCad {
                 text.is_ok_and(|text| text.contains("(in_pos_files "))
             });
             part.says_positions = *says;
+            let fitted = fitted.get(part.reference.as_str());
+            part.other_footprints = fitted.map_or_else(BTreeMap::new, |own| own.footprints.clone());
+            for Variant { name, .. } in &variants {
+                let own = fitted.and_then(|own| own.variants.get(name)).cloned();
+                let own = own.unwrap_or_else(|| Variation::new(name));
+                let has = |field: &str| {
+                    field == "Value" || part.fields.iter().any(|(own, _)| own == field)
+                };
+                let own = own.on_footprint(has);
+                part.variants.insert(name.clone(), own);
+            }
         }
-        Ok(parts)
+        Ok(Wanted { parts, variants })
     }
 
     fn text(&self, board: &Path) -> Result<String> {
@@ -335,6 +351,7 @@ impl Editor<'_> {
             edits.remove(self.text, form(extra.placed)?);
         }
         self.rename_copper(update, &mut edits);
+        self.list_variants(&update.variants, &mut edits);
         let added_at = self.add(&update.add, &mut edits)?;
         Ok(UpdatedBoard {
             text: edits.made_in(self.text),
@@ -365,6 +382,7 @@ impl Editor<'_> {
                 form,
                 angle,
                 is_back,
+                variants: wanted.variants_on(&old.variants),
             };
             return place.update(wanted, &part.differences, edits);
         }
@@ -377,6 +395,7 @@ impl Editor<'_> {
         };
         let wanted = &WantedPart {
             marks: wanted.marks_on(old.marks),
+            variants: wanted.variants_on(&old.variants),
             ..wanted.clone()
         };
         let new = on_board(self.definition(wanted)?, wanted, &placing)?;
@@ -420,6 +439,31 @@ impl Editor<'_> {
             if let Some(own) = moves.find(|own| Some(&own.from) == name.as_ref()) {
                 edits.replace(net, format!("(net {})", quoted(&own.to)));
             }
+        }
+    }
+
+    /// Behind the setup and the texts of the board, as KiCad has them.
+    fn list_variants(&self, new: &[Variant], edits: &mut Edits) {
+        if new.is_empty() {
+            return;
+        }
+        let mut all = self.placed.variants.clone();
+        for own in new {
+            match all.iter_mut().find(|old| old.name == own.name) {
+                Some(old) => *old = own.clone(),
+                None => all.push(own.clone()),
+            }
+        }
+        let list = laid_out(&variants::board_list(&all), 1);
+        if let Some(old) = self.root.child(self.text, "variants") {
+            edits.replace(old, list);
+            return;
+        }
+        let children = self.root.children(self.text);
+        let mut before = children.iter().rev();
+        let before = before.find(|own| BEFORE_VARIANTS.contains(&own.head(self.text)));
+        if let Some(before) = before {
+            edits.insert(before.end, format!("\n\t{list}"));
         }
     }
 

@@ -1,6 +1,6 @@
 # What two boards showed right before the order
 
-Status: planned on 2026-12-29, built on 2026-12-30. What was put off is in [plan 018](018-what-was-left-open.md).
+Status: planned on 2026-12-29, built on 2026-12-30. What was put off is in [plan 019](019-what-was-left-open.md).
 
 The two agents of [plan 014](014-routing-of-a-dense-board.md) kept writing after that plan was finished:
 
@@ -101,7 +101,7 @@ They count as much as wrong results: 359 lines that are not true hide the one th
 
 ### Not now
 
-The user decided on 2026-12-30: all of these are built in [plan 018](018-what-was-left-open.md). The description of a part against its nets (L-Y30) and the type of a pin (L-Y42) are refused.
+The user decided on 2026-12-30: all of these are built in [plan 019](019-what-was-left-open.md). The description of a part against its nets (L-Y30) and the type of a pin (L-Y42) are refused.
 
 | # | What | Why not here |
 |---|---|---|

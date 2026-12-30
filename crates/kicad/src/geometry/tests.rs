@@ -1290,3 +1290,47 @@ fn a_zone_brings_its_rules_and_a_rule_area_what_it_forbids() {
     let read = super::binary::decode(&super::binary::encode(&board)).unwrap();
     assert_eq!(read, board);
 }
+
+#[test]
+fn a_shape_drawn_on_copper_has_the_net_that_the_file_says() {
+    // KiCad 9 numbers its nets, KiCad 10 names them. Copper without solder mask
+    // is on two layers.
+    for (net, of_shape) in [(r#"(net 1 "GND")"#, "(net 1)"), ("", r#"(net "GND")"#)] {
+        let board = parse_board(&format!(
+            r#"(kicad_pcb (version 20241229) (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) {net}
+              (gr_poly (pts (xy 0 0) (xy 9 0) (xy 9 9)) (stroke (width 0) (type solid)) (fill yes)
+                (layer "B.Cu") {of_shape} (uuid "a"))
+              (gr_line (start 0 0) (end 9 0) (stroke (width 0.5) (type solid))
+                (layers "F.Cu" "F.Mask") {of_shape} (uuid "b"))
+              (gr_circle (center 20 0) (end 22 0) (stroke (width 0.2) (type solid)) (fill no)
+                (layer "F.Cu") (uuid "c"))
+              (gr_text "GND" (at 5 5) (layer "F.Cu") (uuid "d")))"#
+        ))
+        .unwrap();
+        let shapes = of(&board, Source::Graphic).into_iter();
+        let nets: Vec<(&str, Option<&str>)> = shapes
+            .map(|shape| {
+                if let ClearanceClass::Copper { net } = &shape.clearance_class {
+                    assert_eq!(*net, shape.net, "{shape:?}");
+                }
+                (shape.layer.as_str(), shape.net.as_deref())
+            })
+            .collect();
+        // The ring is two arcs, and a text has no net.
+        assert_eq!(
+            nets,
+            [
+                ("B.Cu", Some("GND")),
+                ("F.Cu", Some("GND")),
+                ("F.Mask", None),
+                ("F.Cu", None),
+                ("F.Cu", None),
+                ("F.Cu", None),
+            ]
+        );
+        let areas = board.shapes.iter().filter(|shape| shape.is_area_of_net());
+        assert_eq!(areas.count(), 2);
+        let read = super::binary::decode(&super::binary::encode(&board)).unwrap();
+        assert_eq!(read, board);
+    }
+}

@@ -14,8 +14,9 @@ pub struct UsedPart {
 
 /// Part numbers taken from the schematic.
 pub trait UsedParts {
-    /// One entry for each number of each symbol.
-    fn list(&self, project: &Path) -> anyhow::Result<Vec<UsedPart>>;
+    /// One entry for each number of each symbol that is ordered: that is fitted
+    /// and in the BOM, in the variant when there is one.
+    fn list(&self, project: &Path, variant: Option<&str>) -> anyhow::Result<Vec<UsedPart>>;
 }
 
 /// Live stock for one catalog id. `Ok(None)` means the catalog returned no quantity.

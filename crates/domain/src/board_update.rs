@@ -4,6 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::geometry::{Point, Window};
+use crate::variant::{Variant, Variation};
+
+/// What a schematic wants on its board.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Wanted {
+    pub parts: Vec<WantedPart>,
+    pub variants: Vec<Variant>,
+}
 
 /// A part as the schematic wants it on the board.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -28,6 +36,12 @@ pub struct WantedPart {
     /// Whether its sheet can say that a part is not in the position files. One
     /// from before KiCad 10 cannot.
     pub says_positions: bool,
+    /// Every variant that the schematic knows, by its name, and what it changes
+    /// about this part. That can be nothing.
+    pub variants: BTreeMap<String, Variation>,
+    /// The footprints that variants name instead of the usual one, by the variant.
+    /// No board can have them.
+    pub other_footprints: BTreeMap<String, String>,
     /// By the number of the pad.
     pub pads: BTreeMap<String, PadNet>,
     /// The id of its footprint, for a part of the board that has no symbol and
@@ -52,6 +66,21 @@ impl WantedPart {
             is_not_in_positions: self.marks.is_not_in_positions || is_kept,
             ..self.marks
         }
+    }
+
+    /// What the variants change about it on the board, where `own` is what they
+    /// do now. A variant that the schematic does not know stays as it is.
+    pub fn variants_on(&self, own: &BTreeMap<String, Variation>) -> BTreeMap<String, Variation> {
+        let mut all = own.clone();
+        for (name, new) in &self.variants {
+            let mut new = new.clone();
+            if !self.says_positions {
+                let old = own.get(name).and_then(|old| old.in_pos);
+                new.in_pos = new.in_pos.or(old);
+            }
+            all.insert(name.clone(), new);
+        }
+        all
     }
 
     /// What the pads with these numbers are connected to, in the order of the
@@ -97,6 +126,8 @@ pub struct PlacedPart {
     pub footprint: String,
     pub fields: Vec<(String, String)>,
     pub marks: Marks,
+    /// What variants change about it, by their names.
+    pub variants: BTreeMap<String, Variation>,
     /// It is not meant to have a symbol.
     pub is_board_only: bool,
     pub is_locked: bool,
@@ -132,6 +163,7 @@ impl PlacedPart {
             fields: self.fields.iter().filter(is_own).cloned().collect(),
             marks: self.marks,
             says_positions: true,
+            variants: self.variants.clone(),
             pads: pads.cloned().collect(),
             placed_id: Some(self.id.clone()),
             ..WantedPart::default()
@@ -142,8 +174,22 @@ impl PlacedPart {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PlacedBoard {
     pub parts: Vec<PlacedPart>,
+    pub variants: Vec<Variant>,
     /// By the net.
     pub copper: BTreeMap<String, Copper>,
+}
+
+impl PlacedBoard {
+    /// Those that the board does not list, or with another description. A
+    /// schematic without a description says nothing about it.
+    pub fn new_variants(&self, wanted: &[Variant]) -> Vec<Variant> {
+        let is_there = |new: &&Variant| {
+            let mut own = self.variants.iter().filter(|own| own.name == new.name);
+            own.any(|own| new.description.is_empty() || own.description == new.description)
+        };
+        let new = wanted.iter().filter(|new| !is_there(new));
+        new.cloned().collect()
+    }
 }
 
 /// The tracks, vias, and zones of a net.
@@ -185,6 +231,8 @@ pub struct BoardUpdate {
     /// Wanted parts that the board does not have.
     pub add: Vec<usize>,
     pub parts: Vec<PartUpdate>,
+    /// What the list of variants gets.
+    pub variants: Vec<Variant>,
     /// Placed parts that the schematic does not have.
     pub extra: Vec<Extra>,
     pub nets: Vec<NetMove>,
@@ -222,6 +270,8 @@ pub enum Aspect {
     Unfitted,
     NotInBom,
     NotInPositions,
+    /// What the variant with this name changes about the part.
+    Variant(String),
     /// The net of the pads with this number.
     Pad(String),
 }
@@ -272,6 +322,7 @@ impl BoardUpdate {
     pub fn is_empty(&self) -> bool {
         self.add.is_empty()
             && self.parts.is_empty()
+            && self.variants.is_empty()
             && self.nets.is_empty()
             && !self.extra.iter().any(|extra| extra.is_deleted)
             && !self.left.iter().any(|left| left.is_deleted)
@@ -524,6 +575,11 @@ fn differences(placed: &PlacedPart, wanted: &WantedPart, pads: &[PadMove]) -> Ve
     for (what, from, to) in marks {
         check(what, Some(word(from)), word(to));
     }
+    let usual = Variation::default();
+    for (name, new) in wanted.variants_on(&placed.variants) {
+        let own = placed.variants.get(&name).unwrap_or(&usual).in_words();
+        check(Aspect::Variant(name), Some(&own), &new.in_words());
+    }
     let mut seen = BTreeSet::new();
     for own in pads {
         if seen.insert((own.number, own.from, &own.to)) {
@@ -622,6 +678,50 @@ pub fn rows(board: Option<Window>, parts: &[(&str, Window)]) -> Vec<Point> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_variant_follows_the_schematic_that_knows_it() {
+        let unfitted = |name: &str| Variation {
+            dnp: Some(true),
+            in_pos: Some(false),
+            ..Variation::new(name)
+        };
+        let of = |names: &[&str]| {
+            let own = names.iter().map(|name| (name.to_string(), unfitted(name)));
+            own.collect::<BTreeMap<String, Variation>>()
+        };
+        let mut wanted = WantedPart {
+            says_positions: true,
+            ..WantedPart::default()
+        };
+        wanted
+            .variants
+            .insert("Lite".into(), Variation::new("Lite"));
+        let own = wanted.variants_on(&of(&["Lite", "Mine"]));
+        assert_eq!(own["Lite"].in_words(), "as usual");
+        assert_eq!(own["Mine"], unfitted("Mine"));
+        wanted.says_positions = false;
+        let own = wanted.variants_on(&of(&["Lite"]));
+        assert_eq!(own["Lite"].in_words(), "in position files: no");
+    }
+
+    #[test]
+    fn the_list_of_a_board_gets_what_it_lacks() {
+        let variant = |name: &str, description: &str| Variant {
+            name: name.into(),
+            description: description.into(),
+        };
+        let board = PlacedBoard {
+            variants: vec![variant("Full", "all"), variant("Lite", "cheap")],
+            ..PlacedBoard::default()
+        };
+        let wanted = [
+            variant("Full", ""),
+            variant("Lite", "small"),
+            variant("New", ""),
+        ];
+        assert_eq!(board.new_variants(&wanted), wanted[1..]);
+    }
+
     fn pads(nets: &[(&str, &str)]) -> Vec<(String, PadNet)> {
         let pad = |(number, net): &(&str, &str)| {
             let net = PadNet {
@@ -663,6 +763,7 @@ mod tests {
         PlacedBoard {
             parts,
             copper: copper.iter().map(|net| copper_of(net, 0)).collect(),
+            ..PlacedBoard::default()
         }
     }
 

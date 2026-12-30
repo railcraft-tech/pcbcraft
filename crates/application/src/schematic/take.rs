@@ -10,7 +10,7 @@ use pcbcraft_domain::schematic::{
 };
 use serde_json::{json, Value};
 
-use super::read::{area_json, part_pins, pins_json, spot_json};
+use super::read::{area_json, part_pins, pins_json, spot_json, variation_json};
 use super::steps::*;
 use super::Basis;
 
@@ -60,6 +60,7 @@ impl State {
             Step::Place(own) => self.place(own, basis),
             Step::Move(own) => self.move_part(own),
             Step::Set(own) => self.set(own, basis),
+            Step::Variant(own) => self.variant(own),
             Step::Delete(own) => self.delete(own),
             Step::Connect(own) => self.connect(own),
             Step::Net(own) => self.net(own),
@@ -572,7 +573,42 @@ impl State {
         })
     }
 
+    fn variant(&mut self, own: VariantStep) -> Result<Taken> {
+        let is_new = self.plan().add_variant(&own.name)?;
+        let answer = json!({"variant": own.name, "isNew": is_new});
+        Ok(Taken::done(Step::Variant(own), answer))
+    }
+
+    /// Changes a part in one variant only.
+    fn vary(&mut self, own: SetStep, variant: &str) -> Result<Taken> {
+        ensure!(
+            own.symbol.is_none() && own.refresh.is_none() && own.pins_by.is_none(),
+            "a part has the same symbol in every variant"
+        );
+        ensure!(own.force.is_none(), "force goes with symbol");
+        let fields = named_fields(&own.value, &own.footprint, &own.fields)?;
+        let marks = own.marks();
+        ensure!(
+            !fields.is_empty() || !marks.is_empty(),
+            "set in a variant needs value, fields, dnp, in_bom, or in_pos"
+        );
+        self.plan().vary(&own.r#ref, variant, marks, &fields)?;
+        let found = &self.plan.part(&own.r#ref)?[0];
+        let path = &self.plan.schematic().pages[found.page].path;
+        let used = found.symbol.used_on(path);
+        let differs = used.and_then(|used| used.variants.get(variant));
+        let answer = json!({
+            "ref": own.r#ref,
+            "variant": variant,
+            "differs": differs.map_or_else(|| json!({}), variation_json),
+        });
+        Ok(Taken::done(Step::Set(own), answer))
+    }
+
     fn set(&mut self, mut own: SetStep, basis: &Basis) -> Result<Taken> {
+        if let Some(variant) = own.variant.clone() {
+            return self.vary(own, &variant);
+        }
         if own.refresh.take() == Some(true) {
             ensure!(
                 own.symbol.is_none(),
@@ -581,11 +617,7 @@ impl State {
             own.symbol = Some(self.plan.part(&own.r#ref)?[0].symbol.lib_id.clone());
         }
         let fields = named_fields(&own.value, &own.footprint, &own.fields)?;
-        let marks = Marks {
-            dnp: own.dnp,
-            in_bom: own.in_bom,
-            in_pos: own.in_pos,
-        };
+        let marks = own.marks();
         ensure!(
             !fields.is_empty() || !marks.is_empty() || own.symbol.is_some(),
             "set needs value, footprint, fields, dnp, in_bom, in_pos, symbol, or refresh"

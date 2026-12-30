@@ -69,7 +69,12 @@ pub fn register(registrar: &mut Registrar) {
         draft.step("clear", &[], args)
     });
     // Those that need nothing else.
-    for (kind, key) in [("sheet", "name"), ("group", "name"), ("delete", "ref")] {
+    for (kind, key) in [
+        ("sheet", "name"),
+        ("group", "name"),
+        ("variant", "name"),
+        ("delete", "ref"),
+    ] {
         registrar.method(TYPE, kind, move |draft: &mut SchematicDraft, name: &str| {
             draft.step(kind, &[(key, name.into())], Map::new())
         });

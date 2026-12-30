@@ -116,10 +116,9 @@ fn a_sheet_pin_goes_with_the_label_of_its_name() {
         symbol.uses = ["one", "two"]
             .into_iter()
             .enumerate()
-            .map(|(index, page)| super::super::Use {
-                path: format!("/main/{page}"),
-                reference: format!("{name}0{}", index + 1),
-                unit: 1,
+            .map(|(index, page)| {
+                let (path, name) = (format!("/main/{page}"), format!("{name}0{}", index + 1));
+                super::super::Use::new(&path, &name, 1)
             })
             .collect();
     }

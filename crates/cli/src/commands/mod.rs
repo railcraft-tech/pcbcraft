@@ -92,12 +92,15 @@ pub fn tools() -> &'static [Tool] {
 }
 
 fn registry() -> Vec<Tool> {
+    let variant = json!({"type": "string", "description": "A variant of KiCad 10, by its name. Omit it for the usual way to fit the board."});
     let files = json!({
         "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
         "output": {"type": "string", "description": "Output file, relative to cwd. Omit it for the default name next to the project. - prints a text file, and inline returns the file in the response."},
         "schematic": {"type": "string", "description": "The .kicad_sch file, when it is not next to the project file."},
         "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
     });
+    let mut in_variant = files.clone();
+    in_variant["variant"] = variant.clone();
     let use_fallback = json!({
         "type": "array",
         "items": {"type": "string"},
@@ -179,7 +182,7 @@ fn registry() -> Vec<Tool> {
             description: "Save a finished draft of the schematic, as the last step of a change. Plan first with schematic().draft() in script_run: it draws the lines, labels, and frames, refuses what overlaps, and shows pictures. KiCad checks a copy: its netlist has to be that of the draft, and its ERC no worse than before. Then the sheets are saved, all or none. Otherwise on_errors decides. ok true: confirmed and saved. takenBack true: the project is as before, go back to the draft. kept true: the change waits in a copy; end it with kicad_resolve and document schematic. The schematic editor of KiCad 10 has to be closed, and the user opens it again to see the change. That of KiCad 11 may stay open when everything in it is saved, and shows the change at once. In a script, apply() of a schematic draft does the same.",
             input_schema: schema(
                 json!({
-                    "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All steps of the draft, exactly as its items() returns them, each with its kind: sheet, group, place, move, set, delete, clear, sweep, connect, net, power, source, disconnect, no_connect, text, or set_text, and the arguments that the method of that name takes. Places are in steps of 1.27 mm."},
+                    "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All steps of the draft, exactly as its items() returns them, each with its kind: sheet, group, place, move, set, variant, delete, clear, sweep, connect, net, power, source, disconnect, no_connect, text, or set_text, and the arguments that the method of that name takes. Places are in steps of 1.27 mm."},
                     "name": {"type": "string", "description": "What the change is called, for example \"USB input\". Made from the steps when left out."},
                     "on_errors": {"type": "string", "enum": kicad::ON_ERRORS, "description": "When KiCad finds new errors or other connections than the draft: take_back drops the change, keep leaves it in a copy that can be opened in KiCad. Defaults to kicad.on_errors in pcbcraft.yaml, otherwise take_back."},
                     "accept": {"type": "array", "items": {"type": "string", "enum": kicad::READING_RULES}, "description": "Rules for reading that the draft may break, as rule in violations names them, for example [\"near\"] on a sheet that is as dense already. All others still hold."},
@@ -351,34 +354,36 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "panel_make",
-            description: "Make a panel: rows x columns copies of the board in one piece, with rails, fiducials, tooling holes, and tabs with rows of holes (cut: tabs) or V-cuts, as a KiCad board of its own beside the board, which is only read. First ask whether one is needed: JLCPCB makes panels of rectangular boards itself from the files of one board. A panel of your own is for other outlines, for tabs, which its economic assembly asks for, and for other fabricators. The tabs go where no part, copper, or hole is near, at the same places on every copy. Nets are called B2/GND and parts R1_B2 in the panel, the silkscreen stays, and pours are frozen as they are on the board. drc.new is what KiCad's DRC finds on the panel and not on the board, with the copies it is on; with a new error nothing is written unless on_errors is keep. fabricator.breaks names limits that the panel does not keep, overEdge the parts that reach over an edge with something beside it. Then run the commands in next: the exports work on the project of the panel. After a change of the board make the panel anew with the same arguments, and never edit it.",
+            description: "Make a panel: rows x columns copies of a board in one piece, with rails, fiducials, tooling holes, and tabs with rows of holes (cut: tabs) or V-cuts, as a KiCad board of its own beside the board, which is only read. First ask whether one is needed: JLCPCB makes panels of rectangular boards itself from the files of one board. A panel of your own is for other outlines, for tabs, which its economic assembly asks for, for other fabricators, and for different boards in one order. The tabs go where no part, copper, or hole is near, at the same places on every copy. Nets are called B2/GND and parts R1_B2 in the panel, the silkscreen stays, and pours are frozen as they are on the board. drc.new is what KiCad's DRC finds on the panel and not on the board, with the copies it is on; with a new error nothing is written unless on_errors is keep. fabricator.breaks names limits that the panel does not keep, overEdge the parts that reach over an edge with something beside it. Then run the commands in next: the exports work on the project of the panel. After a change of the board make the panel anew with the same arguments, and never edit it. Several boards in input make a panel of different boards: they need the same layers, thickness, and stackup, or the panel is refused with what differs. The copies are numbered through all boards, copies in the answer says which is of which, and the fabricator may take more for it (fabricator.cost).",
             input_schema: schema(
                 json!({
-                    "rows": {"type": "integer", "minimum": 1, "description": "Boards from top to bottom."},
-                    "columns": {"type": "integer", "minimum": 1, "description": "Boards from left to right."},
+                    "rows": for_each_board(json!({"type": "integer", "minimum": 1}), "Copies of a board from top to bottom. A panel of one board needs it. Different boards are there once each without it.", "[2, \"relay:1\"]"),
+                    "columns": for_each_board(json!({"type": "integer", "minimum": 1}), "Copies of a board from left to right, as rows.", "[2, \"relay:1\"]"),
+                    "outside": for_each_board(json!({"type": "string", "enum": ["top", "bottom", "left", "right"]}), "The side of the boards that is at both ends of the panel, for example the one with the connector: boards in the other half are turned by 180°. Use it when only one side can have tabs, with that side here and in tab_sides, or when a part reaches over a side. With the side across from it the connectors face each other. Without it all boards lie the same way.", "[\"relay:right\"]"),
                     "cut": {"type": "string", "enum": ["tabs", "v-cut"], "description": "How the boards come apart. tabs (default): milled around, held by tabs with rows of holes. v-cut: scored in straight lines, only for rectangular boards with sharp corners."},
                     "gap": {"type": "number", "description": "Between two boards and to the rails, in millimetres. Defaults to 2. With V-cuts there is none."},
                     "rails": {"type": "string", "enum": ["frame", "top-bottom", "left-right", "none"], "description": "Where the rails are. Defaults to frame with tabs, and to top-bottom with V-cuts."},
                     "rail_width": {"type": "number", "description": "Width of the rails in millimetres. Defaults to 5."},
-                    "tab_width": {"type": "number", "description": "Width of a tab in millimetres. Defaults to 5, which is five holes."},
-                    "tab_sides": {"type": "string", "enum": ["auto", "all", "top-bottom", "left-right"], "description": "The sides of a board that have tabs. auto (default) takes two sides for a board up to 30 mm when they hold everything, and all four for a larger one."},
+                    "tab_width": {"type": "number", "description": "Width of a tab in millimetres. Defaults to 5, which is five holes and the least that JLCPCB takes."},
+                    "tab_sides": {"type": "array", "items": {"type": "string"}, "description": "The sides of a board that have tabs, for example [\"left\"], when parts that must not bend are at the others: auto, all, top-bottom, left-right, top, bottom, left, or right. auto (default) takes two sides for a board up to 30 mm when they hold everything, and all four for a larger one. Every board has to hang on a rail, or on a board that does, and between two boards there is a tab only where both have one: with left alone that is a panel of one column. Otherwise the panel is refused, with the pieces it would fall into. With different boards, one of them has its own with its name in front: \"relay:left\"."},
+                    "tab_at": {"type": "array", "items": {"type": "string"}, "description": "Instead of tab_sides: where the tabs are, for example [\"left=104.5\", \"top-bottom=120\"]. X on the board for the top and the bottom, Y for the left and the right, as in tabs.onEachBoard of the answer. A place on something is refused. With different boards: \"relay:left=104.5\"."},
                     "marks": {"type": "boolean", "description": "Put three fiducials and four tooling holes into the rails. Defaults to true."},
                     "fab": {"type": "string", "enum": ["jlcpcb", "pcbway"], "description": "Whose limits the answer compares the panel with. Defaults to jlcpcb."},
-                    "output": {"type": "string", "description": "The .kicad_pcb file of the panel. Defaults to panel/<board>-panel.kicad_pcb beside the board. A file that is no panel of pcbcraft is never written over."},
+                    "output": {"type": "string", "description": "The .kicad_pcb file of the panel. Defaults to panel/<board>-panel.kicad_pcb beside the board, with the names of all boards. A file that is no panel of pcbcraft is never written over."},
                     "on_errors": {"type": "string", "enum": ["refuse", "keep"], "description": "What to do when the DRC finds errors that the board does not have. refuse (default) writes nothing."},
                     "dry_run": {"type": "boolean", "description": "Check everything and write nothing."},
-                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
-                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                    "input": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}], "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd. A list of them makes a panel of different boards, which are called by the names of their files. Or the name of a panel under panels in pcbcraft.yaml, which has the same keys as this tool; other arguments then replace what it says."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file. Only for a panel of one board."}
                 }),
-                &["rows", "columns"],
+                &[],
             ),
-            run: |cwd, args: panel::PanelMakeArgs| panel::make(cwd, &args),
+            run: |cwd, args: panel::PanelMakeArgs| panel::make(cwd, args),
         },
         tool! {
             name: "export_bom",
             description: "Write a JLCPCB-shaped bill of materials.",
             input_schema: {
-                let mut properties = files.clone();
+                let mut properties = in_variant.clone();
                 properties["use_fallback"] = use_fallback.clone();
                 schema(properties, &[])
             },
@@ -387,7 +392,7 @@ fn registry() -> Vec<Tool> {
         tool! {
             name: "export_pos",
             description: "Write the raw KiCad position file.",
-            input_schema: schema(files.clone(), &[]),
+            input_schema: schema(in_variant.clone(), &[]),
             run: |cwd, args: args::FileArgs| export::pos(cwd, &args),
         },
         tool! {
@@ -398,6 +403,7 @@ fn registry() -> Vec<Tool> {
                     "input": {"type": "string", "description": "A project, a board, or an existing KiCad position CSV. Defaults to the project in cwd."},
                     "output": {"type": "string", "description": "Output CSV, relative to cwd. Defaults to <project>-cpl.csv. - prints it, and inline returns it in the response."},
                     "bom": {"type": "string", "description": "A JLCPCB BOM CSV to read footprints from, when input is a position CSV. With a project the BOM is exported."},
+                    "variant": variant,
                     "use_fallback": use_fallback,
                     "local": {"type": "string", "description": "The project's corrections.yaml: transformations by lcsc, ref, or footprint, with x and y in millimetres and rotation in degrees. They are applied last and win. Defaults to the file that pcbcraft.yaml names under export as corrections. Its format is in the user guide, exporting.md."},
                     "db": {"type": "string", "description": "A rotation database CSV to use instead of the downloaded JLCPCB one."},
@@ -417,7 +423,7 @@ fn registry() -> Vec<Tool> {
         tool! {
             name: "export_gerbers",
             description: "Write Gerbers and drill files into a zip.",
-            input_schema: schema(files.clone(), &[]),
+            input_schema: schema(in_variant.clone(), &[]),
             run: |cwd, args: args::FileArgs| export::gerbers(cwd, &args),
         },
         tool! {
@@ -446,6 +452,7 @@ fn registry() -> Vec<Tool> {
                     "side": {"type": "string", "enum": ["front", "back"], "description": "front or back. Defaults to the side of the footprint with symbol, and to front without it."},
                     "around_space": {"type": "string", "description": "Extra space around the symbol. Defaults to 5mm. Requires symbol."},
                     "width": {"type": "integer", "description": "Square image side in pixels. Defaults to 1024."},
+                    "variant": {"type": "string", "description": "A variant of KiCad 10, by its name. Parts that it leaves out are not in the picture."},
                     "mark": marks_property(),
                     "labels": {"type": "boolean", "description": "Name every part on the picture."},
                     "grid": {"type": "number", "description": "Draw a grid with this many millimetres between lines, numbered along the top and left edge. Use it to read positions off the picture."},
@@ -856,6 +863,7 @@ fn registry() -> Vec<Tool> {
                     "high": {"type": "array", "items": {"type": "string"}, "description": "Supply nets that are on from the start, for example [\"VCC\"]. Ground is low by its name. A supply that is not named here is driven by the test or by the model of a regulator."},
                     "wire": {"type": "array", "items": {"type": "string"}, "description": "Parts with two pins that are a wire here, such as a series resistor, for example [\"R5\"]."},
                     "settle": {"type": "string", "description": "How long a net may float or be unknown before it is reported. Defaults to 50ns."},
+                    "mutate": {"type": "boolean", "description": "Is the test any good? When it passes, make mistakes in the connections, one after the other: lines and enables swapped, pins open, pull-ups missing. mutate.unnoticed lists those that the test did not notice. Takes some seconds."},
                     "input": {"type": "string", "description": "A .kicad_pro or .kicad_sch file. Defaults to the project in cwd."}
                 }),
                 &[],
@@ -898,12 +906,12 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "skills_install",
-            description: "Write the skills bundled in this binary into .cursor/skills/pcbcraft/<skill> or .claude/skills/<skill>. global writes them in the home directory.",
+            description: "Write the skills bundled in this binary into .cursor/skills/pcbcraft/<skill>, .claude/skills/<skill>, or .agents/skills/<skill>. global writes them in the home directory.",
             input_schema: schema(
                 json!({
-                    "target": {"type": "string", "enum": ["cursor", "claude"], "description": "cursor writes .cursor/skills/pcbcraft/<skill>. claude writes .claude/skills/<skill>."},
-                    "global": {"type": "boolean", "description": "Write into the home directory: ~/.cursor/skills/pcbcraft or ~/.claude/skills. Omit it to write into the project."},
-                    "force": {"type": "boolean", "description": "claude only: replace a skill of the same name that pcbcraft did not write. Without it the command refuses and names the folder. Defaults to false."}
+                    "target": {"type": "string", "enum": ["cursor", "claude", "codex"], "description": "cursor writes .cursor/skills/pcbcraft/<skill>. claude writes .claude/skills/<skill>. codex writes .agents/skills/<skill>."},
+                    "global": {"type": "boolean", "description": "Write into the home directory: ~/.cursor/skills/pcbcraft, ~/.claude/skills, or ~/.agents/skills. Omit it to write into the project."},
+                    "force": {"type": "boolean", "description": "claude and codex: replace a skill of the same name that pcbcraft did not write. Without it the command refuses and names the folder. Defaults to false."}
                 }),
                 &["target"],
             ),
@@ -986,6 +994,15 @@ fn length(description: &str) -> Value {
     json!({"type": "string", "description": format!("{description} Millimetres, for example 0.2 or 0.2mm.")})
 }
 
+/// An argument of a panel: one value for all boards, or a list in which a board has
+/// its own with its name in front.
+fn for_each_board(one: Value, description: &str, example: &str) -> Value {
+    json!({
+        "anyOf": [one, {"type": "array", "items": {"type": ["string", "integer"]}}],
+        "description": format!("{description} With different boards, one of them has its own with its name in front: {example}.")
+    })
+}
+
 fn profile_names() -> Vec<String> {
     BoardProfile::value_variants()
         .iter()
@@ -1060,6 +1077,9 @@ mod tests {
             .and_then(|values| values.first())
         {
             return first.clone();
+        }
+        if let Some(first) = property["anyOf"].get(0) {
+            return sample(first);
         }
         match property["type"].as_str() {
             Some("string") => json!("x"),

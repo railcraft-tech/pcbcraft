@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -9,10 +9,11 @@ use sha2::{Digest, Sha256};
 use super::board::track_widths;
 use super::build::assemble;
 use super::cache::NetCache;
-use super::schematic::components_and_sheets;
+use super::schematic::{parts_and_sheets, SheetPart};
 use crate::command::KiCadCli;
-use crate::netlist::parse_design;
-use crate::scratch::ScratchDir;
+use crate::netlist::Netlist;
+use crate::panel::ensure_schematic;
+use crate::schematic::read;
 
 /// The project name KiCad records in `(instances (project …))`: the stem of
 /// the root schematic.
@@ -30,51 +31,86 @@ pub fn load_graph(cli: &KiCadCli, project: &Project) -> Result<NetGraph> {
         .context("project has no schematic")?;
     let board = project.board.as_ref().context("project has no board")?;
     let sheets = collect_sheets(schematic)?;
-    let mut files = sheets;
+    let mut files = sheets.clone();
     files.push(board.clone());
+    // It names the variants.
+    let own = schematic.with_extension("kicad_pro");
+    files.extend(own.is_file().then_some(own));
     let mut hashes = BTreeMap::new();
     for path in &files {
         hashes.insert(path.display().to_string(), hash_file(path)?);
     }
-    let mut cache = NetCache::open(&project.net_cache())?;
-    if let Some(graph) = cache.load_if_fresh(&hashes)? {
+    let cache = NetCache::at(project.net_cache());
+    if let Some(graph) = cache.load(&hashes) {
         return Ok(graph);
     }
-    let name = project_name(schematic);
-    let mut components = Vec::new();
-    for path in files
-        .iter()
-        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("kicad_sch"))
-    {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("cannot read {}", path.display()))?;
-        let (found, _) = components_and_sheets(&text, &name)?;
-        merge_components(&mut components, found);
-    }
-    let dir = ScratchDir::new("graph");
-    let net_path = dir.join("net.xml");
-    cli.run(&[
-        "sch".into(),
-        "export".into(),
-        "netlist".into(),
-        "--format".into(),
-        "kicadxml".into(),
-        "--output".into(),
-        net_path.display().to_string(),
-        schematic.display().to_string(),
-    ])?;
-    let xml = std::fs::read_to_string(&net_path)
-        .with_context(|| format!("cannot read the netlist {}", net_path.display()))?;
-    let (_design, groups) = parse_design(&xml)?;
     let board_text = std::fs::read_to_string(board)
         .with_context(|| format!("cannot read {}", board.display()))?;
-    let widths = track_widths(&board_text)?;
-    let graph = assemble(components, groups, &widths);
-    cache.store(&hashes, &graph)?;
+    let graph = graph_of(cli, schematic, &sheets, &track_widths(&board_text)?)?;
+    cache.store(&hashes, &graph);
     Ok(graph)
 }
 
+/// The parts of a schematic, without a board, as a variant has them. This needs
+/// no KiCad.
+pub(crate) fn parts_in_variant(schematic: &Path, variant: Option<&str>) -> Result<Vec<Component>> {
+    let (components, variants) = parts_of(schematic, &collect_sheets(schematic)?)?;
+    let graph = NetGraph {
+        components,
+        variants,
+        ..NetGraph::default()
+    };
+    Ok(graph.in_variant(variant)?.components)
+}
+
+fn graph_of(
+    cli: &KiCadCli,
+    schematic: &Path,
+    sheets: &[PathBuf],
+    widths: &HashMap<String, Vec<f64>>,
+) -> Result<NetGraph> {
+    let (parts, variants) = parts_of(schematic, sheets)?;
+    let list = Netlist::of(cli, schematic)?;
+    Ok(assemble(parts, variants, list.groups(), widths))
+}
+
+/// Those that are not as usual in a variant, by its name.
+type Varied = BTreeMap<String, Vec<Component>>;
+
+/// The parts as they usually are, and what is different in the variants.
+fn parts_of(schematic: &Path, sheets: &[PathBuf]) -> Result<(Vec<Component>, Varied)> {
+    let name = project_name(schematic);
+    let mut parts: Vec<SheetPart> = Vec::new();
+    for path in sheets {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        let (found, _) = parts_and_sheets(&text, &name)?;
+        for part in found {
+            if !parts.iter().any(|own| own.reference == part.reference) {
+                parts.push(part);
+            }
+        }
+    }
+    let schematic = read(schematic)?;
+    let named = schematic.variants.iter();
+    let mut variants: Varied = named.map(|own| (own.name.clone(), Vec::new())).collect();
+    // Its sheets say as much about a part as the part itself.
+    let fitted = schematic.fitted_parts();
+    for part in &mut parts {
+        let Some(own) = fitted.get(part.reference.as_str()) else {
+            continue;
+        };
+        part.fitting = own.usual;
+        for (name, variation) in &own.variants {
+            let varied = part.varied(variation).component();
+            variants.entry(name.clone()).or_default().push(varied);
+        }
+    }
+    Ok((parts.iter().map(SheetPart::component).collect(), variants))
+}
+
 pub(crate) fn collect_sheets(root: &Path) -> Result<Vec<PathBuf>> {
+    ensure_schematic(root)?;
     let mut pending = vec![root.to_path_buf()];
     let mut seen = Vec::new();
     while let Some(path) = pending.pop() {
@@ -83,7 +119,7 @@ pub(crate) fn collect_sheets(root: &Path) -> Result<Vec<PathBuf>> {
         }
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("cannot read {}", path.display()))?;
-        let (_, sheets) = components_and_sheets(&text, "")?;
+        let (_, sheets) = parts_and_sheets(&text, "")?;
         seen.push(path.clone());
         let dir = path.parent().unwrap_or_else(|| Path::new("."));
         for sheet in sheets {
@@ -92,18 +128,6 @@ pub(crate) fn collect_sheets(root: &Path) -> Result<Vec<PathBuf>> {
     }
     seen.sort();
     Ok(seen)
-}
-
-fn merge_components(into: &mut Vec<Component>, found: Vec<Component>) {
-    for component in found {
-        if into
-            .iter()
-            .any(|have| have.reference == component.reference)
-        {
-            continue;
-        }
-        into.push(component);
-    }
 }
 
 fn hash_file(path: &Path) -> Result<String> {

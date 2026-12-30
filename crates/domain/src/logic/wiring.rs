@@ -17,6 +17,8 @@ pub struct ModelPin {
     pub name: String,
     /// Nothing drives a net from here.
     pub is_input: bool,
+    /// It only feeds the part. A model seldom looks at it.
+    pub is_supply: bool,
 }
 
 /// What several parts can share.
@@ -54,6 +56,8 @@ pub struct Net {
     /// A supply that is there from the start. The test cannot drive it.
     pub level: Option<Level>,
     pub pulls: Vec<Pull>,
+    /// A part that has no model is on it too.
+    pub goes_on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,7 +98,7 @@ fn port(number: &str) -> String {
 
 impl Model {
     /// Every port once: numbers can differ in what a port cannot have.
-    fn ports(&self) -> Vec<String> {
+    pub(super) fn ports(&self) -> Vec<String> {
         let mut taken = BTreeSet::new();
         let ports = self.pins.iter().map(|pin| {
             let first = port(&pin.number);
@@ -281,7 +285,7 @@ begin
 end;
 "#;
 
-fn line(text: &mut String, line: &str) {
+pub(super) fn line(text: &mut String, line: &str) {
     writeln!(text, "{line}").expect("a string takes everything");
 }
 
@@ -294,6 +298,7 @@ mod tests {
             number: number.into(),
             name: name.into(),
             is_input,
+            is_supply: false,
         }
     }
 
@@ -301,7 +306,7 @@ mod tests {
         Net {
             name: name.into(),
             level,
-            pulls: Vec::new(),
+            ..Net::default()
         }
     }
 

@@ -24,6 +24,8 @@ A name that matches nothing (a net, a footprint reference, a layer, a test, a te
 
 `kicad_schematic_apply` is `pcbcraft kicad schematic-apply`: it lets KiCad check a finished draft of the schematic on a copy, and saves its sheets. It takes `changes` in the same way, from `items()` of a schematic draft. The schematic editor of KiCad 10 has to be closed for it. That of KiCad 11 can stay open and shows the change at once. `kicad_resolve` with `document: "schematic"` ends a change that was kept, and takes back the one that was saved last. See [Saving a schematic](user-guide/kicad.md#saving-a-schematic). Reading and drawing a schematic has no tools of its own: `script_run` with [`schematic()`](user-guide/scripting-api/Schematic.md) does it.
 
+`export_bom`, `export_pos`, `export_cpl`, `export_gerbers`, and `export_2d` take `variant`, the name of a variant of KiCad 10. See [Variants](user-guide/exporting.md#variants).
+
 `kicad_update_pcb` is `pcbcraft kicad update-pcb`: what the board needs to follow the schematic, and with `apply` the change of its file, when nobody has the board open. New errors in the DRC end it as `on_errors` says, like a draft. `refresh` takes the footprints of the parts it names from the library anew, and `footprint` gives another one to a part that is only on the board. `delete_extra` deletes parts that the schematic does not have, and `delete_copper` the copper of nets that no pad has any more. See [Update the board from the schematic](user-guide/kicad.md#update-the-board-from-the-schematic).
 
 `board_setup` is `pcbcraft board setup PROFILE`. `profile` is `jlcpcb`, `pcbway`, `custom`, or `show`. Any other value is refused. Pass `file` when the profile is `custom`.
@@ -32,7 +34,7 @@ A name that matches nothing (a net, a footprint reference, a layer, a test, a te
 
 `stackup_list` and `stackup_apply` are `pcbcraft stackup list|apply`, and `impedance_calculate` is `pcbcraft impedance`. `provider` is required: `jlcpcb` asks JLCPCB over the network, `elmer` calculates on this computer, and neither stands in for the other. Only the numbers of a cross-section are sent. `stackup_apply` writes the board file and refuses a board that KiCad has open. `epsilon` takes a number or `"material"`. See [Stackups and track widths](user-guide/stackups.md).
 
-`panel_make` is `pcbcraft panel make`: several copies of the board in one piece, as a KiCad board of its own in the folder `panel`. The board itself is only read. `rows` and `columns` are required. When KiCad finds an error in the panel that the board does not have, nothing is written and the exit code is 1, with the answer. Pass the project of the panel to `export_gerbers`, `export_bom`, and `export_cpl`. See [Panels](user-guide/panels.md).
+`panel_make` is `pcbcraft panel make`: several copies of the board in one piece, as a KiCad board of its own in the folder `panel`. The board itself is only read. A panel of one board needs `rows` and `columns`. A list of projects in `input` makes a panel of different boards, and the name of a panel under `panels` in `pcbcraft.yaml` makes that one. When KiCad finds an error in the panel that the board does not have, nothing is written and the exit code is 1, with the answer. Pass the project of the panel to `export_gerbers`, `export_bom`, and `export_cpl`. See [Panels](user-guide/panels.md).
 
 `parts_search` is `pcbcraft parts search`. The CLI reads a JSON attribute object from the `params` file, or from stdin when that is `-`. The tool takes that object as `attributes`. `param` is the list of `key=value` entries, the same as repeating `-p`.
 
@@ -54,11 +56,11 @@ A name that matches nothing (a net, a footprint reference, a layer, a test, a te
 
 `spice_run` is `pcbcraft spice run`. It gives a netlist that you wrote to ngspice as it is, passed as `netlist` or as `file` relative to `cwd`. It is the last resort: a [`Circuit`](user-guide/scripting-api/Circuit.md) in `script_run` takes the values from the schematic and says what it leaves out. `signal` is the list of signals to return, `points` adds points of their curves, and `format: "png"` draws them. See [Netlists for ngspice](user-guide/spice.md).
 
-`ghdl_run` is `pcbcraft ghdl run`. It checks with GHDL whether chips work together. `part` is a list such as `["U1=ls245"]`: pcbcraft writes the connections of these parts as VHDL. Without `file` and `vhdl` it returns this text. With them it runs your models of the parts and your test. `ok` is `false` when an assertion failed or the test did not come to its end, and the exit code is then 1, with the answer. See [Logic](user-guide/ghdl.md).
+`ghdl_run` is `pcbcraft ghdl run`. It checks with GHDL whether chips work together. `part` is a list such as `["U1=ls245"]`: pcbcraft writes the connections of these parts as VHDL. Without `file` and `vhdl` it returns this text. With them it runs your models of the parts and your test. `ok` is `false` when an assertion failed or the test did not come to its end, and the exit code is then 1, with the answer. `mutate: true` asks whether the test is any good: pcbcraft makes mistakes in the connections, one after the other, and `mutate.unnoticed` lists those that the test did not notice. See [Logic](user-guide/ghdl.md).
 
 `elmer_run` is `pcbcraft elmer run`, and `openems_run` is `pcbcraft openems run`. They give an input that you wrote by hand to Elmer or openEMS as it is. A `file` runs in its own folder. A text, passed as `sif` or `xml`, runs in a folder that is gone afterwards, unless `output` names one. They are the last resort: the methods [`impedance`, `current`, `heat`, and `fields`](user-guide/scripting-api/Board.md) of a `Board` in `script_run` take the copper from the board and say what they leave out. See [Fields on the board](user-guide/fields.md).
 
-These four tools are listed only when their program is installed. The variables `NGSPICE`, `GHDL`, `ELMERSOLVER`, and `OPENEMS` name another program than the one on the path. `pcbcraft mcp --no-ngspice --no-ghdl --no-elmer --no-openems` turns programs off, one switch for each. A script that needs one that is turned off gets an error with the name of the switch, and the test type `Simulation` fails without ngspice. `EMCValidator.pair-impedance` only warns without Elmer. The programs can start other programs and write files when their input says so, so turn them off for a server whose clients must not.
+These four tools are listed only when their program is installed. The variables `NGSPICE`, `GHDL`, `ELMERSOLVER`, and `OPENEMS` name another program than the one on the path. `pcbcraft mcp --no-ngspice --no-ghdl --no-elmer --no-openems` turns programs off, one switch for each. A script that needs one that is turned off gets an error with the name of the switch, and the test types `Simulation` and `Logic` fail without ngspice and GHDL. `EMCValidator.pair-impedance` only warns without Elmer. The programs can start other programs and write files when their input says so, so turn them off for a server whose clients must not.
 
 `script_api` documents what a script can use. Without `object` it returns the index. With `object` it returns that page and its signatures: an allowlist name such as `Image` or `tools`, or a tool name such as `export_2d`. It also returns the pages of the user guide, such as `geometry`, `kicad`, or `scripting`, and takes a link as the pages have it. `format: "json"` returns the allowlist as data. The pages are [docs/user-guide/scripting-api](user-guide/scripting-api/README.md).
 
@@ -70,7 +72,7 @@ A picture comes with a line that says which millimetres it shows. `labels: true`
 
 `export_2d` and `geometry_dump` with `format: "png"` take `mark`, a list of marks drawn on the picture in board millimetres, such as `{"kind": "arrow", "from": [10, 20], "to": [15, 20], "color": "cyan"}`. `script_api` with `object: "Mark"` documents them. `geometry_dump` takes `net`, a list of nets to keep; a net or layer the board does not have is an error. `net_dump` takes `format: "json"` for the pins, the joins, and `unjoined`, the pins no track or via reaches. `output: "inline"` on a PDF or zip is an error: pass a path.
 
-`skills_install` is `pcbcraft skills install`. `target` is `cursor` or `claude`. `cursor` writes the skills bundled in the binary into `.cursor/skills/pcbcraft` under `cwd`. `claude` writes each skill into its own folder in `.claude/skills`. `global` is `--global`. It writes `~/.cursor/skills/pcbcraft` or `~/.claude/skills` instead. Omit `global` to write into the project. `force` is `--force`: for `claude`, it replaces a skill of the same name that pcbcraft did not write. Without it such a skill is an error and nothing is written.
+`skills_install` is `pcbcraft skills install`. `target` is `cursor`, `claude`, or `codex`. `cursor` writes the skills bundled in the binary into `.cursor/skills/pcbcraft` under `cwd`. `claude` writes each skill into its own folder in `.claude/skills`, and `codex` in `.agents/skills`. `global` is `--global`. It writes `~/.cursor/skills/pcbcraft`, `~/.claude/skills`, or `~/.agents/skills` instead. Omit `global` to write into the project. `force` is `--force`: for `claude` and `codex`, it replaces a skill of the same name that pcbcraft did not write. Without it such a skill is an error and nothing is written.
 
 ## Cursor
 
@@ -109,3 +111,33 @@ From a terminal:
 ```text
 claude mcp add --transport stdio pcbcraft -- pcbcraft mcp
 ```
+
+## Codex
+
+In `~/.codex/config.toml`, for every project:
+
+```toml
+[mcp_servers.pcbcraft]
+command = "pcbcraft"
+args = ["mcp"]
+tool_timeout_sec = 600
+```
+
+The same entry in `.codex/config.toml` of a project enables the server for that project only. Codex reads that file only in a project that you trust.
+
+From a terminal, which writes the file in the home directory:
+
+```text
+codex mcp add pcbcraft -- pcbcraft mcp
+```
+
+Two things differ from other clients:
+
+- **Timeout.** Codex gives up on a tool call after `tool_timeout_sec`, 60 seconds by default. A simulation, a field calculation, or a long test run can take longer. `codex mcp add` does not set it, so add the line by hand.
+- **Environment.** Codex passes only a few variables to the server, such as `HOME` and `PATH`. Name every other variable that pcbcraft has to see in `env_vars`, or set its value in `env`:
+
+```toml
+env_vars = ["KICAD_CLI", "NGSPICE"]
+```
+
+pcbcraft reads `KICAD_CLI`, `KICAD_API_SOCKET`, `KICAD_API_TOKEN`, `NGSPICE`, `GHDL`, `ELMERSOLVER`, `OPENEMS`, `XDG_CACHE_HOME`, and the KiCad path variables of your library tables, such as `KICAD10_FOOTPRINT_DIR`. You need none of them when the programs are on the path and everything is in its usual place.

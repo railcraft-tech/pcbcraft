@@ -47,7 +47,7 @@ pub use field_solver::{FieldSolver, RawCase, RawFile, RawFiles, RawProgram, Wave
 pub use finding::{Finding, Repair};
 pub use footprint_exporter::{Exported, FootprintExporter, PartFootprint, ProjectLibrary};
 pub use footprint_library::{FootprintLibrary, InLibrary};
-pub use logic_simulator::{LogicJob, LogicLog, LogicSimulator};
+pub use logic_simulator::{LogicJob, LogicLog, LogicSimulator, RunStopped};
 pub use net_classes::NetClassStore;
 pub use net_graph::NetGraphSource;
 pub use panel_files::{MadePanel, Origin, PanelFiles, PanelSource};

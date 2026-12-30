@@ -152,6 +152,52 @@ fn a_part_takes_over_what_changed_and_nothing_else() {
     assert_eq!(without, expected);
 }
 
+/// What one variant changes about a part.
+fn varied(name: &str, change: impl FnOnce(&mut Variation)) -> (String, Variation) {
+    let mut own = Variation::new(name);
+    change(&mut own);
+    (name.to_string(), own)
+}
+
+#[test]
+fn a_part_takes_over_its_variants_and_keeps_those_of_the_board() {
+    let of_board = "\n\t\t(variant\n\t\t\t(name \"Mine\")\n\t\t\t(dnp yes)\n\t\t)";
+    let end = "\t\t\t(uuid \"p1b\")\n\t\t)";
+    let old = "\n\t\t(variant (name \"Full\") (dnp yes))";
+    let board = BOARD.replace(end, &format!("{end}{old}{of_board}"));
+    let mut part = wanted("R1", "own:R", ["A", ""]);
+    part.pads.remove("2");
+    let lite = varied("Lite", |own| {
+        own.dnp = Some(false);
+        own.in_bom = Some(false);
+        own.fields.insert("Value".into(), "2\"k".into());
+    });
+    part.variants = [varied("Full", |_| {}), lite].into();
+    let parts = [part];
+    for footprint in ["own:R", "own:R2"] {
+        let mut parts = parts.clone();
+        parts[0].footprint = footprint.into();
+        let placed = placed_board(&board).unwrap();
+        let mut update = compare(&parts, &placed, &Wishes::default());
+        let variant = Variant {
+            name: "Lite".into(),
+            description: "cheap".into(),
+        };
+        update.variants = placed.new_variants(std::slice::from_ref(&variant));
+        let made = KiCad::from_env().updated(&board, &parts, &placed, &update, &library());
+        let made = made.unwrap().text;
+        follows(&parts, &made);
+        let new = "\n\t\t(variant\n\t\t\t(name \"Lite\")\n\t\t\t(dnp no)\n\t\t\t(exclude_from_bom \
+                   yes)\n\t\t\t(field\n\t\t\t\t(name \"Value\")\n\t\t\t\t(value \"2\\\"k\")\n\t\t\t)\n\t\t)";
+        assert!(made.contains(&format!("{new}{of_board}")), "{made}");
+        assert!(!made.contains("\"Full\""), "{made}");
+        let list = "\n\t(variants\n\t\t(variant\n\t\t\t(name \"Lite\")\n\t\t\t(description \
+                    \"cheap\")\n\t\t)\n\t)\n\t(footprint";
+        assert!(made.contains(list), "{made}");
+        assert_eq!(placed_board(&made).unwrap().variants, [variant]);
+    }
+}
+
 #[test]
 fn a_new_part_comes_from_the_library_and_waits_below_the_board() {
     let mut new = wanted("R2", "own:R2", ["A", "GND"]);
@@ -774,7 +820,7 @@ fn the_file_of_a_page_is_found_in_the_folder_of_its_sheet() {
     ] {
         fs::write(folder.join(file), text).unwrap();
     }
-    let files = files_by_page(&folder.join("a.kicad_sch")).unwrap();
+    let files = files_by_page(&read(&folder.join("a.kicad_sch")).unwrap());
     let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (&**a, &**b)).collect();
     assert_eq!(
         files,

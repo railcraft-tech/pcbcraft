@@ -53,6 +53,11 @@ pub fn part_of(name: &str) -> Option<(&str, &str)> {
     (is_copy && !part.is_empty()).then_some((part, copy))
 }
 
+/// 2 for the copy `B2`, or `B02`.
+pub fn number_of(copy: &str) -> Option<usize> {
+    copy.strip_prefix('B')?.parse().ok()
+}
+
 impl Copy {
     pub fn name(&self, names: Names) -> String {
         names.copy(self.number)
@@ -70,6 +75,7 @@ mod tests {
         assert_eq!(names.net(3, ""), "");
         assert_eq!(names.part(3, "R1"), "R1_B03");
         assert_eq!(part_of("R1_B03"), Some(("R1", "B03")));
+        assert_eq!((number_of("B03"), number_of("R3")), (Some(3), None));
         assert_eq!(part_of("J_USB_B2"), Some(("J_USB", "B2")));
         for own in ["R1", "R1_B", "R1_2", "_B2", "TP_BAT"] {
             assert_eq!(part_of(own), None, "{own}");

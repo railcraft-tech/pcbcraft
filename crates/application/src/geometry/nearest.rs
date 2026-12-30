@@ -92,13 +92,19 @@ pub(super) fn nearest(
     from: Point,
     options: &NearestOptions,
 ) -> Result<Vec<Near>, GeometryError> {
-    let copper = [Source::Pad, Source::Track, Source::Via, Source::Zone];
+    let copper = [
+        Source::Pad,
+        Source::Track,
+        Source::Via,
+        Source::Zone,
+        Source::Graphic,
+    ];
     if let Some(name) = options.sources.iter().flatten().find(|name| {
         let is_copper = |source: Source| copper.contains(&source);
         Source::parse(name).is_some_and(|source| !is_copper(source))
     }) {
         return Err(GeometryError::Unknown(format!(
-            "'{name}' is no copper; ask for pad, track, via, or zone"
+            "'{name}' is no copper; ask for pad, track, via, zone, or graphic"
         )));
     }
     let filter = ShapeFilter {
@@ -127,7 +133,8 @@ pub(super) fn nearest(
 }
 
 /// How far away copper is, and where on it a track ends: on the middle line of
-/// a track, in the middle of a pad or via, and a little inside a pour.
+/// a track, in the middle of a pad or via, and a little inside a pour or a drawn
+/// shape.
 fn seen_from(shape: &Shape, from: Point) -> (f64, Point) {
     let outline = &shape.occupied;
     let edge = nearest_point(outline, from);
@@ -146,7 +153,7 @@ fn seen_from(shape: &Shape, from: Point) -> (f64, Point) {
             .map(|(start, end)| closest_on_segment(from, start, end))
             // An arc.
             .or_else(|| inside(shape.width.unwrap_or_default() / 2.0).filter(|_| !is_on_it)),
-        Source::Zone => None,
+        Source::Zone | Source::Graphic => None,
         _ => Some(outline_window(outline).center()).filter(|middle| contains(outline, *middle)),
     };
     let at = own
@@ -217,6 +224,12 @@ mod tests {
         assert!(distance(place, at(1.75, 1.0)) < 1e-9);
         let on_it = at(0.5, 0.5);
         assert_eq!(seen_from(&pour, on_it), (0.0, on_it));
+        let drawn = Shape {
+            source: Source::Graphic,
+            ..pour.clone()
+        };
+        let from = at(3.0, 1.0);
+        assert_eq!(seen_from(&drawn, from), seen_from(&pour, from));
     }
 
     #[test]

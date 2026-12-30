@@ -94,7 +94,9 @@ impl Review<'_> {
         let mistakes: Vec<Value> = mistakes.map(|own| self.mistake(own)).collect();
         let refused = self.refused();
         let footprints = self.draft.footprints();
+        let unused = self.draft.state.plan.unused_variants();
         let is_ok = refused.is_empty()
+            && unused.is_empty()
             && violations.is_empty()
             && no_room.is_empty()
             && open.is_empty()
@@ -126,6 +128,7 @@ impl Review<'_> {
             "withoutSource": without_source,
             "wrong": mistakes,
             "badFootprints": footprints.bad,
+            "unusedVariants": unused,
             "labels": labels.collect::<Vec<_>>(),
             "madeUpNames": made_up,
             "withoutGroup": self.without_group(),
@@ -399,6 +402,11 @@ fn text(summary: &Value) -> String {
             "nets without a source",
         ),
         counted("wrong", "wrong connection", "wrong connections"),
+        counted(
+            "unusedVariants",
+            "variant without a part",
+            "variants without a part",
+        ),
         counted(
             "badFootprints",
             "footprint that does not fit",

@@ -228,6 +228,7 @@ pub static EXPOSED: &[Exposed] = &[
         members: Members::Listed(&[
             "path",
             "sheets",
+            "variants",
             "parts",
             "nets",
             "part",
@@ -260,6 +261,7 @@ pub static EXPOSED: &[Exposed] = &[
             "place",
             "move",
             "set",
+            "variant",
             "delete",
             "connect",
             "net",

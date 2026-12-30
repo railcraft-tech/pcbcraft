@@ -106,12 +106,17 @@ impl Project {
 
     /// The exit code, the answer, and stderr.
     fn run(&self, args: &[&str]) -> (Option<i32>, Value, String) {
-        let output = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
-            .args(["ghdl", "run"])
-            .args(args)
-            .current_dir(&self.0)
-            .output()
-            .unwrap();
+        self.pcbcraft(&[&["ghdl", "run"], args].concat(), None)
+    }
+
+    /// The same for any command, with another program in place of GHDL.
+    fn pcbcraft(&self, args: &[&str], ghdl: Option<&str>) -> (Option<i32>, Value, String) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pcbcraft"));
+        command.args(args).current_dir(&self.0);
+        if let Some(ghdl) = ghdl {
+            command.env("GHDL", ghdl);
+        }
+        let output = command.output().unwrap();
         let answer = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
         let err = String::from_utf8_lossy(&output.stderr).into_owned();
         (output.status.code(), answer, err)
@@ -241,6 +246,8 @@ struct Chip {
     ground: usize,
     /// 0 when the test switches the supply.
     supply: usize,
+    /// Inputs that can change places, because the chip treats them alike.
+    equal: &'static [[usize; 2]],
     test: &'static str,
 }
 
@@ -282,6 +289,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 2, 4, 5, 9, 10, 12, 13],
         ground: 7,
         supply: 14,
+        equal: &[],
         test: "
     drive((1, 4, 10, 13), \"0000\"); drive((2, 5, 9, 12), \"1010\");
     see((3, 6, 8, 11), \"1010\", \"all on\");
@@ -295,6 +303,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 2, 4, 6, 8, 11, 13, 15, 17, 19],
         ground: 10,
         supply: 20,
+        equal: &[],
         test: "
     drive((1, 19), \"00\"); drive((2, 4, 6, 8), \"1000\"); drive((11, 13, 15, 17), \"0100\");
     see((18, 16, 14, 12), \"1000\", \"group 1\"); see((9, 7, 5, 3), \"0100\", \"group 2\");
@@ -307,6 +316,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 2, 3, 4, 5, 6, 7, 8, 9, 19],
         ground: 10,
         supply: 20,
+        equal: &[[1, 19]],
         test: "
     drive((1, 19), \"00\"); drive((2, 3, 4, 5, 6, 7, 8, 9), x\"B1\");
     see((18, 17, 16, 15, 14, 13, 12, 11), x\"B1\", \"on\");
@@ -318,6 +328,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 19],
         ground: 10,
         supply: 20,
+        equal: &[],
         test: "
     drive((1, 19), \"10\"); drive((2, 3, 4, 5, 6, 7, 8, 9), x\"B1\");
     see((18, 17, 16, 15, 14, 13, 12, 11), x\"B1\", \"A to B\");
@@ -333,6 +344,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 3, 5, 9, 11, 13],
         ground: 7,
         supply: 14,
+        equal: &[],
         test: "
     drive((1, 3, 5, 9, 11, 13), \"10H0L1\"); see((2, 4, 6, 8, 10, 12), \"010110\", \"inverted\");",
     },
@@ -342,6 +354,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 3, 5, 9, 11, 13],
         ground: 7,
         supply: 14,
+        equal: &[],
         test: "
     drive((1, 3, 5, 9, 11, 13), \"101001\"); see((2, 4, 6, 8, 10, 12), \"Z0Z00Z\", \"open drain\");",
     },
@@ -351,6 +364,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 2, 4, 5, 9, 10, 12, 13],
         ground: 7,
         supply: 14,
+        equal: &[[1, 2], [4, 5], [9, 10], [12, 13]],
         test: "
     drive((1, 2, 4, 5, 9, 10, 12, 13), \"11100100\"); see((3, 6, 8, 11), \"1000\", \"and\");",
     },
@@ -360,6 +374,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 2, 3, 4, 5, 6],
         ground: 8,
         supply: 16,
+        equal: &[[4, 5]],
         test: "
     drive((4, 5, 6), \"001\"); drive((3, 2, 1), \"010\");
     see((15, 14, 13, 12, 11, 10, 9, 7), \"11011111\", \"address 2\");
@@ -373,6 +388,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18],
         ground: 10,
         supply: 20,
+        equal: &[[2, 3], [4, 5], [6, 7], [8, 9], [11, 12], [13, 14], [15, 16], [17, 18]],
         test: "
     drive(1, '0'); drive((2, 4, 6, 8, 11, 13, 15, 17), x\"96\"); drive((3, 5, 7, 9, 12, 14, 16, 18), \"H00H0HH0\");
     see(19, '0', \"the same\");
@@ -384,6 +400,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 2, 3, 4, 5, 6, 7, 8, 9, 11],
         ground: 10,
         supply: 20,
+        equal: &[],
         test: "
     drive((1, 11), \"01\"); drive((2, 3, 4, 5, 6, 7, 8, 9), x\"B1\");
     see((19, 18, 17, 16, 15, 14, 13, 12), x\"B1\", \"through\");
@@ -397,6 +414,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 3, 4, 7, 8, 11, 13, 14, 17, 18],
         ground: 10,
         supply: 20,
+        equal: &[],
         test: "
     drive((1, 11), \"01\"); drive((3, 4, 7, 8, 13, 14, 17, 18), x\"B1\");
     see((2, 5, 6, 9, 12, 15, 16, 19), x\"B1\", \"through\");
@@ -409,6 +427,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 2, 3, 4, 5, 6, 7, 8, 9, 11],
         ground: 10,
         supply: 20,
+        equal: &[],
         test: "
     drive((1, 11), \"00\"); drive((2, 3, 4, 5, 6, 7, 8, 9), x\"B1\"); edge(11);
     drive((2, 3, 4, 5, 6, 7, 8, 9), x\"00\");
@@ -421,6 +440,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 2, 3, 4, 10, 11, 12, 13],
         ground: 7,
         supply: 14,
+        equal: &[],
         test: "
     drive((1, 2, 3, 4), \"0101\"); drive((13, 12, 11, 10), \"1100\");
     see((5, 6, 9, 8), \"0110\", \"clear and set\");
@@ -433,6 +453,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[10, 11, 12, 13, 14],
         ground: 8,
         supply: 16,
+        equal: &[],
         test: "
     drive((10, 11, 12, 13), \"1001\"); see((15, 1, 2, 3, 4, 5, 6, 7), \"ZZZZZZZZ\", \"off\");
     for i in 7 downto 0 loop
@@ -448,6 +469,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15],
         ground: 8,
         supply: 16,
+        equal: &[[2, 15]],
         test: "
     drive((1, 2, 15, 10), \"0000\"); drive((6, 5, 4, 3, 14, 13, 12, 11), x\"B1\"); wait for 30 ns; drive(1, '1');
     for i in 7 downto 0 loop
@@ -460,6 +482,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[1],
         ground: 0,
         supply: 0,
+        equal: &[],
         test: "
     -- A level shifter: the gate at its supply, and a pull-up on each side.
     drive((1, 2, 3), \"1HH\"); see((2, 3), \"HH\", \"idle\");
@@ -477,6 +500,8 @@ const CHIPS: &[Chip] = &[
         inputs: &[1, 3],
         ground: 2,
         supply: 0,
+        // It needs its supply and its enable, and that is all a level can say.
+        equal: &[[1, 3]],
         test: "
     drive((1, 3, 4), \"00H\"); see((5, 4), \"00\", \"off\");
     drive((1, 3), \"11\"); see(5, '0', \"not yet\"); wait for 500 ns; see((5, 4), \"10\", \"on\");
@@ -488,6 +513,7 @@ const CHIPS: &[Chip] = &[
         inputs: &[3],
         ground: 1,
         supply: 0,
+        equal: &[],
         test: "
     drive(3, '0'); see(2, '0', \"no supply\"); drive(3, '1'); see(2, '0', \"holds\");
     wait for 200 ns; see(2, '1', \"lets go\"); drive(3, '0'); see(2, '0', \"a drop\");",
@@ -553,13 +579,32 @@ fn ghdl_runs_every_model_of_the_skill() {
         let own = alone(chip, &text);
         let part = format!("U1={}", chip.name);
         // Many pins float here for a while, which is not what this is about.
-        let mut args = vec!["all.vhd", "--part", &part, "--settle", "1ms"];
+        let mut args = vec!["all.vhd", "--part", &part, "--settle", "1ms", "--mutate"];
         if chip.supply > 0 {
             args.extend(["--high", "+3V3"]);
         }
         let (code, answer, err) = own.run(&args);
         if code != Some(0) {
             wrong.push(format!("{}: {answer:#} {err}", chip.name));
+        }
+        // Every pin is called alike, so every pair of them was swapped once.
+        let same = answer["mutate"]["changeNothing"].as_array();
+        let mut same: Vec<_> = same
+            .into_iter()
+            .flatten()
+            .map(|own| own.to_string())
+            .collect();
+        same.sort_by_key(|own| own.len());
+        let equal = chip.equal.iter().map(|[one, other]| {
+            format!("\"U1.{one} (x) and U1.{other} (x) swapped: /P{one} and /P{other}\"")
+        });
+        let mut equal: Vec<String> = equal.collect();
+        equal.sort_by_key(|own| own.len());
+        if same != equal {
+            wrong.push(format!(
+                "{}: {same:?} change nothing, not {equal:?}",
+                chip.name
+            ));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -696,40 +741,36 @@ fn card(name: &str, decoder: &[(usize, &str)], transceiver: &[(usize, &str)]) ->
         named(&["nCS", "+3V3"]),
     ]
     .concat();
-    let numbers: Vec<String> = (1..=20).map(|pin| pin.to_string()).collect();
-    let pins = |count: usize, inputs: &[usize], names: &[(usize, &'static str)], kind| {
-        let own = numbers.iter().take(count).enumerate();
-        own.map(|(index, number)| {
-            let name = names.iter().find(|own| own.0 == index + 1);
-            let kind = if inputs.contains(&(index + 1)) {
-                "input"
-            } else {
-                kind
+    let make = |name, pins: &[&str], inputs: &[usize], kind| {
+        let numbers: Vec<String> = (1..=pins.len()).map(|pin| pin.to_string()).collect();
+        let pins = numbers.iter().zip(pins).enumerate();
+        let pins = pins.map(|(index, (number, name))| {
+            let kind = match *name {
+                "VCC" | "GND" => "power_in",
+                _ if inputs.contains(&(index + 1)) => "input",
+                _ => kind,
             };
-            (number.clone(), name.map_or("x", |own| own.1), kind)
-        })
-        .collect::<Vec<_>>()
+            (number.as_str(), *name, kind)
+        });
+        symbol(name, &pins.collect::<Vec<_>>())
     };
-    let make = |name, pins: Vec<(String, &str, &str)>| {
-        let pins: Vec<_> = pins
-            .iter()
-            .map(|own| (own.0.as_str(), own.1, own.2))
-            .collect();
-        symbol(name, &pins)
-    };
+    let decoder_pins = [
+        "A0", "A1", "A2", "~{E1}", "~{E2}", "E3", "~{Y7}", "GND", "~{Y6}", "~{Y5}", "~{Y4}",
+        "~{Y3}", "~{Y2}", "~{Y1}", "~{Y0}", "VCC",
+    ];
+    let transceiver_pins = [
+        "A->B", "A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "GND", "B7", "B6", "B5", "B4",
+        "B3", "B2", "B1", "B0", "CE", "VCC",
+    ];
     let place = |index, reference, name, nets: Vec<String>| {
         let nets: Vec<&str> = nets.iter().map(String::as_str).collect();
         part(index, reference, name, &nets)
     };
-    let shown = [(1, "A0"), (13, "~{Y2}")];
     Project::with(
         name,
         &[
-            make(
-                "138",
-                pins(16, &[1, 2, 3, 4, 5, 6, 8, 16], &shown, "output"),
-            ),
-            make("245", pins(20, &[1, 10, 19, 20], &[], "tri_state")),
+            make("138", &decoder_pins, &[1, 2, 3, 4, 5, 6], "output"),
+            make("245", &transceiver_pins, &[1, 19], "tri_state"),
         ],
         &[
             place(0, "U1", "138", wrong(u1, decoder)),
@@ -775,8 +816,8 @@ fn ghdl_answers_what_the_example_of_the_skill_shows() {
         .iter()
         .map(|own| serde_json::from_str(own).unwrap())
         .collect();
-    let [look, test, shown] = &calls[..] else {
-        panic!("the page has two calls and an answer");
+    let [look, test, shown, _] = &calls[..] else {
+        panic!("the page has two calls and two answers");
     };
     let run = |project: &Project, call: &Value| {
         let args = arguments(call);
@@ -845,4 +886,147 @@ fn ghdl_runs_the_examples_without_a_schematic() {
     assert_eq!(code, Some(1), "{err}");
     let shown: Value = serde_json::from_str(&blocks(&guide, "json")[0]).unwrap();
     assert_eq!(answer, shown);
+}
+
+/// The example of the skill as a test that stays with the project. `changes` go
+/// into its spec.
+fn kept(project: &Project, changes: Value) {
+    let folder = project.0.join("tests/pcbcraft");
+    std::fs::create_dir_all(folder.join("logic")).unwrap();
+    for (from, to) in [("models.vhd", "models.vhd"), ("test.vhd", "bus.vhd")] {
+        let to = folder.join("logic").join(to);
+        std::fs::copy(project.0.join(from), to).unwrap();
+    }
+    let guide = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/user-guide/tests/Logic.md"
+    );
+    let guide = std::fs::read_to_string(guide).unwrap();
+    let shown = blocks(&guide, "json")[0].replace("board.kicad_pro", "bus.kicad_pro");
+    let mut own: Value = serde_json::from_str(&shown).unwrap();
+    for (key, change) in changes.as_object().unwrap() {
+        own["spec"][key] = change.clone();
+    }
+    std::fs::write(folder.join("card.json"), own.to_string()).unwrap();
+}
+
+#[test]
+#[ignore = "needs ghdl"]
+fn ghdl_runs_a_test_that_stays_with_the_project() {
+    let run = |project: &Project, ghdl| {
+        kept(project, json!({}));
+        let args = ["tests", "run", "--name", "card", "--format", "json"];
+        let (code, answer, err) = project.pcbcraft(&args, ghdl);
+        let findings = answer["findings"].as_array().cloned().unwrap_or_default();
+        let texts = findings.iter().map(|own| own["message"].to_string());
+        (code, texts.collect::<Vec<_>>().join("\n"), err)
+    };
+    let (code, found, err) = run(&card("kept", &[], &[]), None);
+    assert_eq!((code, found.as_str()), (Some(0), ""), "{err}");
+
+    let swapped = card("kept-swapped", &[], &[(12, "IO5"), (13, "IO6")]);
+    let (code, found, err) = run(&swapped, None);
+    assert_eq!(code, Some(1), "{err}");
+    let wanted = "write 00100000: the device sees 01000000 at 3250ns (bus.vhd:32)";
+    assert!(found.contains(wanted), "{found}");
+
+    // Without the program nothing is known of the board, so nothing passes.
+    let (code, found, _) = run(&card("kept-none", &[], &[]), Some("/no/such/ghdl"));
+    assert_eq!(code, Some(1));
+    assert!(found.contains("install GHDL"), "{found}");
+
+    // A net with another name is one that the test cannot see any more.
+    let renamed = card("kept-renamed", &[(6, "A17")], &[]);
+    let (code, found, _) = run(&renamed, None);
+    assert_eq!(code, Some(1));
+    assert!(found.contains("no declaration for"), "{found}");
+
+    let own = card("kept-new", &[], &[]);
+    let args = ["tests", "init", "type", "Logic", "bus"];
+    let (code, _, err) = own.pcbcraft(&args, None);
+    assert_eq!(code, Some(0), "{err}");
+    let groups = std::fs::read_to_string(own.0.join("pcbcraft.yaml")).unwrap();
+    assert!(
+        groups.contains("quick:\n") && groups.contains("- bus"),
+        "{groups}"
+    );
+}
+
+/// The same test with a pattern in which every second bit is alike.
+fn weaken(project: &Project) {
+    let path = project.0.join("test.vhd");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let good = "one := (others => '0'); one(i) := '1';";
+    assert!(text.contains(good), "{text}");
+    let weak = "if i mod 2 = 0 then one := x\"55\"; else one := x\"AA\"; end if;";
+    std::fs::write(path, text.replace(good, weak)).unwrap();
+}
+
+#[test]
+#[ignore = "needs ghdl"]
+fn ghdl_says_which_mistakes_a_test_does_not_notice() {
+    let run = |project: &Project| {
+        let parts = ["--part", "U1=ls138", "--part", "U2=ls245"];
+        let args = ["models.vhd", "test.vhd", "--high", "+3V3", "--mutate"];
+        project.run(&[&args[..], &parts].concat())
+    };
+    let own = card("mutate", &[], &[]);
+    let (code, answer, err) = run(&own);
+    assert_eq!(code, Some(0), "{answer:#} {err}");
+    let found = &answer["mutate"];
+    assert_eq!(found["unnoticed"], json!([]), "{answer:#}");
+    // Both enables are alike. And the card is at address 1010: it stays there with
+    // the two zeros swapped, or the two ones, and nobody uses the other outputs.
+    let equal = [
+        "U1.1 (A0) and U1.3 (A2) swapped: /A4 and /A6",
+        "U1.2 (A1) and U1.6 (E3) swapped: /A5 and /A7",
+        "U1.4 (~{E1}) and U1.5 (~{E2}) swapped: /nIORQ and GND",
+    ];
+    assert_eq!(found["changeNothing"], json!(equal));
+    assert_eq!(found["of"], found["tried"]);
+
+    weaken(&own);
+    let (code, answer, err) = run(&own);
+    assert_eq!(code, Some(0), "a weak test still passes: {answer:#} {err}");
+    let shown = blocks(&page("SKILL.md"), "json").pop().unwrap();
+    let shown: Value = serde_json::from_str(&shown).unwrap();
+    assert!(holds(&answer, &shown), "{answer:#}");
+    let texts = answer["mutate"]["unnoticed"].to_string();
+    assert!(!texts.contains("/D0 and /D1"), "{texts}");
+
+    // A test that fails anyway says nothing about a mistake.
+    let (code, answer, _) = run(&card("mutate-bad", &[], &[(12, "IO5"), (13, "IO6")]));
+    assert_eq!(code, Some(1));
+    assert_eq!(answer["mutate"]["tried"], 0, "{answer:#}");
+}
+
+#[test]
+#[ignore = "needs ghdl"]
+fn ghdl_warns_of_mistakes_that_no_test_of_the_project_notices() {
+    let run = |project: &Project| {
+        kept(project, json!({ "mutate": true }));
+        let args = ["tests", "run", "--name", "card", "--format", "json"];
+        let (code, answer, err) = project.pcbcraft(&args, None);
+        let findings = answer["findings"].as_array().cloned();
+        let findings = findings.unwrap_or_else(|| panic!("{answer:#} {err}"));
+        (code, findings, answer["tests"].to_string())
+    };
+    let own = card("kept-mutate", &[], &[]);
+    let (code, found, lines) = run(&own);
+    assert_eq!((code, found), (Some(0), Vec::new()));
+    assert!(lines.contains("96 of 96 mistakes noticed"), "{lines}");
+
+    weaken(&own);
+    let (code, found, lines) = run(&own);
+    assert_eq!(code, Some(0), "a weak test does not make the board wrong");
+    // Every swap of two lines with the same level in 55 and AA, on both sides.
+    assert!(lines.contains("72 of 96 mistakes noticed"), "{lines}");
+    let wanted = "no test notices: U2.2 (A0) and U2.4 (A2) swapped: /D0 and /D2";
+    let one = found.iter().find(|own| own["message"] == wanted);
+    let one = one.unwrap_or_else(|| panic!("{found:#?}"));
+    assert_eq!(
+        (&one["severity"], &one["ref"], &one["pad"], &one["net"]),
+        (&json!("warning"), &json!("U2"), &json!("2"), &json!("/D0")),
+        "{one:#}"
+    );
 }

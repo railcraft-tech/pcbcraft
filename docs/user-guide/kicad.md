@@ -256,6 +256,8 @@ In a script and over MCP it is `kicad_update_pcb`, with the same options: `kicad
 
 A part of the board belongs to the symbol that KiCad noted in it, so a new reference is a change and not a new part. What follows the schematic: reference, value, fields, footprint, the sheet, the marks *do not populate*, *exclude from BOM* and *exclude from position files*, and the net of every pad. A sheet that was last saved before KiCad 10 cannot say *exclude from position files*, so that mark stays as the board has it.
 
+The variants of KiCad 10 come along too: their list, and what each changes about a part. A variant that only the board has stays as it is, and `notes` names it. When a variant only got another name in the schematic, delete the old one in KiCad. A variant that names another footprint for a part is in `notes` too: the board has [one footprint for all variants](exporting.md#variants).
+
 The fields of the symbol win over those of the footprint, also when they are empty: that is how KiCad's parity check compares them. A field that only the footprint has stays.
 
 - New parts stand in rows below the board, sheet by sheet. Place them with a [draft](scripting-api/Draft.md) afterwards.
@@ -275,10 +277,11 @@ The answer:
 |---|---|
 | `ok` | Nothing is in the way, and an update with `--apply` was saved |
 | `upToDate` | The board follows the schematic already |
-| `summary` | How many changes there are of each kind: parts `added`, `deleted`, and `extra` (not in the schematic, and they stay), parts with another or a new footprint (`footprints`), `values`, `pads` that go to another net, `nets` whose copper goes along, and `fields` |
+| `summary` | How many changes there are of each kind: parts `added`, `deleted`, and `extra` (not in the schematic, and they stay), parts with another or a new footprint (`footprints`), `values`, `pads` that go to another net, `nets` whose copper goes along, `fields`, and `variants`, parts for which a variant changes something else |
 | `add` | New parts: `ref`, `value`, `footprint`, `sheet`, `from` (`library` or `board`), and `at` |
 | `change` | Parts whose value, footprint, reference, marks, or nets change: `ref`, `newFootprint`, and `changes`, each with `what`, `from`, and `to` |
 | `fields` | Changes of the other fields, such as `Description` and `LCSC`, which the copper does not depend on: `field`, `from` (`null` when the part does not have it), `to`, and `refs`, all parts that get this change |
+| `variants` | Variants that the list of the board gets |
 | `extra` | Parts that the schematic does not have: `ref`, `value`, `footprint`, `locked`, and `deleted` |
 | `nets` | Nets whose copper gets a new name: `from`, `to`, and `copper`, the number of tracks, vias, and zones |
 | `oldNets` | Nets with copper that no pad has any more: `net`, `copper`, and `deleted` |

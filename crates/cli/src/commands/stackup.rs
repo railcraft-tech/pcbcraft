@@ -11,7 +11,6 @@ use pcbcraft_application::stackup::{
     Wanted,
 };
 use pcbcraft_domain::field::Stack;
-use pcbcraft_domain::geometry::Source;
 use pcbcraft_domain::stackup::Build;
 use pcbcraft_kicad::board_setup::{apply_stackup, read_build};
 use pcbcraft_kicad::project::{require_file, resolve_in};
@@ -253,7 +252,7 @@ fn impedance_result(cwd: &Path, args: &ImpedanceArgs) -> Result<Outcome> {
     let candidates = candidates(args, board.as_ref(), path.as_deref())?;
     let zones = |layer: &str| {
         let shapes = board.iter().flat_map(|own| own.board.shapes.iter());
-        let own = shapes.filter(|own| own.source == Source::Zone && own.layer == layer);
+        let own = shapes.filter(|own| own.is_area_of_net() && own.layer == layer);
         let mut nets: Vec<String> = own.filter_map(|own| own.net.clone()).collect();
         nets.sort_unstable();
         nets.dedup();

@@ -1,5 +1,5 @@
-//! The project of a panel: the rules of the board, the class of each net under
-//! its new names, and which board it is a panel of.
+//! The project of a panel: the rules of a board, the class of each of its nets
+//! under their new names, and of which boards it is a panel.
 
 use std::collections::BTreeSet;
 
@@ -8,27 +8,34 @@ use pcbcraft_domain::geometry::ClearanceRules;
 use pcbcraft_domain::panel::Panel;
 use serde_json::{json, Map, Value};
 
-/// Text variables of the project. KiCad keeps them when it saves the panel.
+/// Text variables of the project. KiCad keeps them when it saves the panel. Those
+/// of a second board have `_2` behind them, and so on.
 const PANEL_OF: &str = "PANEL_OF";
 const BOARD_SHA256: &str = "PANEL_BOARD_SHA256";
+/// How many copies a board has, when there are several boards.
+const COPIES: &str = "PANEL_COPIES";
 /// These are about a schematic, or about the sheets of one.
 const NOT_OF_A_PANEL: [&str; 5] = ["boards", "cvpcb", "erc", "schematic", "sheets"];
 
+/// A board, for the project.
 pub(super) struct Source<'a> {
-    /// The way from the panel to the board.
-    pub board: &'a str,
-    pub sha256: &'a str,
-    /// The text of the project of the board, when it has one.
+    /// The way from the panel to it.
+    pub board: String,
+    pub sha256: String,
+    /// The text of its project, when it has one.
     pub project: Option<&'a str>,
     pub rules: Option<&'a ClearanceRules>,
+    pub nets: &'a BTreeSet<String>,
 }
 
+/// With the settings of the board that has this index.
 pub(super) fn panel_project(
-    source: &Source,
+    sources: &[Source],
+    index: usize,
     panel: &Panel,
-    nets: &BTreeSet<String>,
     file_name: &str,
 ) -> Result<String> {
+    let source = &sources[index];
     let project = source.project.map(serde_json::from_str).transpose();
     let project = project.context("the project of the board is not JSON")?;
     let mut project = project.unwrap_or_else(|| json!({}));
@@ -53,26 +60,39 @@ pub(super) fn panel_project(
     let nets_of = within(root, &["net_settings"]);
     nets_of.insert("net_colors".into(), Value::Null);
     nets_of.insert("netclass_patterns".into(), json!([]));
-    nets_of.insert("netclass_assignments".into(), classes(source, panel, nets));
+    nets_of.insert("netclass_assignments".into(), classes(source, index, panel));
     let variables = within(root, &["text_variables"]);
-    variables.insert(PANEL_OF.into(), source.board.into());
-    variables.insert(BOARD_SHA256.into(), source.sha256.into());
+    for (index, own) in sources.iter().enumerate() {
+        variables.insert(key(PANEL_OF, index), own.board.clone().into());
+        variables.insert(key(BOARD_SHA256, index), own.sha256.clone().into());
+        if sources.len() > 1 {
+            let copies = panel.copies.iter().filter(|copy| copy.board == index);
+            variables.insert(key(COPIES, index), copies.count().to_string().into());
+        }
+    }
     Ok(serde_json::to_string_pretty(&project)? + "\n")
 }
 
-/// The classes of every net that has others than the default one.
-fn classes(source: &Source, panel: &Panel, nets: &BTreeSet<String>) -> Value {
+fn key(name: &str, index: usize) -> String {
+    match index {
+        0 => name.to_string(),
+        index => format!("{name}_{}", index + 1),
+    }
+}
+
+/// The classes of every net of a board that has others than the default one.
+fn classes(source: &Source, index: usize, panel: &Panel) -> Value {
     let Some(rules) = source.rules else {
         return Value::Null;
     };
     let mut found = Map::new();
-    for net in nets {
+    for net in source.nets {
         let mut classes = rules.net_rule(Some(net)).classes;
         classes.retain(|class| class != "Default");
         if classes.is_empty() {
             continue;
         }
-        for copy in &panel.copies {
+        for copy in panel.copies.iter().filter(|copy| copy.board == index) {
             found.insert(panel.names.net(copy.number, net), json!(classes));
         }
     }
@@ -93,11 +113,29 @@ fn within<'a>(root: &'a mut Map<String, Value>, path: &[&str]) -> &'a mut Map<St
     })
 }
 
-/// What the text variables of a project say about the board of the panel: the
-/// way to it, and the SHA-256 it had.
-pub(super) fn panel_of(project: &str) -> Option<(String, String)> {
+/// What the project of a panel says about one of its boards.
+#[derive(Debug, PartialEq)]
+pub(super) struct Of {
+    /// The way to it.
+    pub board: String,
+    /// What it had when the panel was made.
+    pub sha256: String,
+    /// `None` when all copies are of this one.
+    pub copies: Option<usize>,
+}
+
+/// The boards of a panel, in the order of their copies. `None` when it is no panel.
+pub(super) fn panel_of(project: &str) -> Option<Vec<Of>> {
     let project: Value = serde_json::from_str(project).ok()?;
     let variables = project.get("text_variables")?;
-    let text = |key: &str| Some(variables.get(key)?.as_str()?.to_string());
-    Some((text(PANEL_OF)?, text(BOARD_SHA256).unwrap_or_default()))
+    let boards = (0..).map_while(|index| {
+        let text = |name: &str| Some(variables.get(key(name, index))?.as_str()?.to_string());
+        Some(Of {
+            board: text(PANEL_OF)?,
+            sha256: text(BOARD_SHA256).unwrap_or_default(),
+            copies: text(COPIES).and_then(|own| own.parse().ok()),
+        })
+    });
+    let boards: Vec<Of> = boards.collect();
+    (!boards.is_empty()).then_some(boards)
 }

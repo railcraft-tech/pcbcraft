@@ -1,10 +1,13 @@
 //! The boxes of the sheets below: their size, and places for their pins.
 
+use std::collections::BTreeMap;
+
 use super::drawn::{Look, Owner};
 use super::font::{shown, Align, Style};
 use super::place::{units, Area, Spot, Way, GRID};
 use super::rules::TEXT_GAP;
 use super::{Field, LabelShape, SheetBox, SheetPin};
+use crate::variant::Fitting;
 
 /// Pins are this far from each other, and from the corners of the box.
 const STEP: i64 = 2 * GRID;
@@ -111,6 +114,8 @@ pub fn in_rows(boxes: &[NewBox]) -> Vec<SheetBox> {
             area: Area::between(corner, corner + size),
             pins: Vec::new(),
             fields: Vec::new(),
+            fitting: Fitting::default(),
+            variants: BTreeMap::new(),
         };
         new.fields = new.usual_fields().into();
         new.describe(&own.description);
@@ -202,6 +207,8 @@ impl NewBox {
             area: Area::between(corner, corner + size),
             pins: Vec::new(),
             fields: Vec::new(),
+            fitting: Fitting::default(),
+            variants: BTreeMap::new(),
         };
         own.fields = own.usual_fields().into();
         own.describe(&self.description);

@@ -36,6 +36,7 @@ fn install_with_home(cwd: &Path, args: &InstallSkillsArgs, home: Option<&Path>) 
     let (folder, layout) = match args.target.as_str() {
         "cursor" => (".cursor/skills", Layout::Grouped),
         "claude" => (".claude/skills", Layout::Flat),
+        "codex" => (".agents/skills", Layout::Flat),
         other => {
             return Outcome::error(2, format!("unknown skills target '{other}'\n"));
         }
@@ -427,6 +428,49 @@ mod tests {
         assert_ne!(fs::read(skills.join("emc/SKILL.md")).unwrap(), b"theirs");
         assert!(skills.join("emc/notes.md").is_file());
         let _ = fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn codex_gets_flat_folders_in_the_agents_directory() {
+        let cwd = scratch("skills-codex-project");
+        let home = scratch("skills-codex-home");
+        let codex = |global, force| {
+            super::install_with_home(
+                &cwd,
+                &InstallSkillsArgs {
+                    target: "codex".into(),
+                    global,
+                    force,
+                },
+                Some(&home),
+            )
+            .deliver(Frontend::Cli)
+        };
+        let skills = cwd.join(".agents/skills");
+        fs::create_dir_all(skills.join("emc")).unwrap();
+        fs::write(skills.join("emc/SKILL.md"), "theirs").unwrap();
+
+        let refused = codex(false, false);
+        assert_eq!(refused.code, 1, "{}", refused.stderr);
+        assert_eq!(
+            fs::read_to_string(skills.join("emc/SKILL.md")).unwrap(),
+            "theirs"
+        );
+
+        let forced = codex(false, true);
+        assert_eq!(forced.code, 0, "{}", forced.stderr);
+        for name in skill_names() {
+            assert!(skills.join(&name).join("SKILL.md").is_file(), "{name}");
+        }
+        assert!(skills.join(INSTALLED_LIST).is_file());
+
+        let global = codex(true, false);
+        assert_eq!(global.code, 0, "{}", global.stderr);
+        assert!(home.join(".agents/skills/emc/SKILL.md").is_file());
+        assert!(!cwd.join(".codex").exists());
+        assert!(!home.join(".codex").exists());
+        let _ = fs::remove_dir_all(&cwd);
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

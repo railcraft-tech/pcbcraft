@@ -36,7 +36,7 @@ pub fn board_summary(board: &BoardGeometry) -> Value {
                     }
                 }
             }
-            Source::Track | Source::Via | Source::Zone => {
+            Source::Track | Source::Via | Source::Zone | Source::Graphic => {
                 if let Some(net) = shape.net.as_deref() {
                     routed.insert(net);
                 }

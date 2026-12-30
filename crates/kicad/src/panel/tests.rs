@@ -1,8 +1,11 @@
+use std::collections::BTreeSet;
+
 use pcbcraft_application::ports::Origin;
 use pcbcraft_domain::geometry::outline_window;
-use pcbcraft_domain::panel::{Cut, Edges, Layout, Places, Rails, Wishes};
+use pcbcraft_domain::panel::{Block, Cut, Edges, Layout, Places, Rails, Side, Wishes};
 
 use super::*;
+use crate::form::Form;
 
 const TEXT: &str = r#"(kicad_pcb
 	(version 20260206)
@@ -50,6 +53,7 @@ fn wishes(cut: Cut) -> Wishes {
         rail_mm: 5.0,
         tab_mm: 5.0,
         marks: true,
+        outside: None,
     }
 }
 
@@ -58,18 +62,27 @@ fn panel_of_board(geometry: &pcbcraft_domain::geometry::BoardGeometry, wishes: W
     let edges = Edges::of(geometry).unwrap();
     let layout = Layout::new(&edges.outline, wishes).unwrap();
     let middle = outline_window(&edges.outline).center();
-    let places = Places {
-        level: vec![middle.x],
-        upright: Vec::new(),
+    let mut places = Places::default();
+    places.add(Side::Top, middle.x);
+    places.add(Side::Bottom, middle.x);
+    let block = Block {
+        layout: &layout,
+        edges: &edges,
+        places: &places,
+        into_mm: 0.0,
     };
-    Panel::build(&layout, &edges, &places, 0.0).unwrap()
+    Panel::build(&[block]).unwrap()
+}
+
+fn panel_text(text: &str, panel: &Panel, folder: &str) -> Result<board::PanelText> {
+    board::panel_text(&[board::BoardText { text, folder }], panel)
 }
 
 #[test]
 fn each_copy_has_its_own_places_names_and_ids() {
     let geometry = parse_board(TEXT).unwrap();
     let panel = panel_of_board(&geometry, wishes(Cut::Tabs));
-    let made = board::panel_text(TEXT, &panel, "../board").unwrap();
+    let made = panel_text(TEXT, &panel, "../board").unwrap();
     let text = &made.text;
     for own in [
         "(segment (start 1 2) (end 3 4.000001) (width 0.2) (layer \"F.Cu\") (net \"B1//D+\")",
@@ -100,12 +113,12 @@ fn each_copy_has_its_own_places_names_and_ids() {
     // The reference of each copy, and the names of what only the panel has.
     let own = panel.tabs.len() + panel.fiducials.len() + panel.tooling.len();
     assert_eq!(text.matches("(hide yes)").count(), 2 + 2 * own);
-    let nets: Vec<&str> = made.nets.iter().map(String::as_str).collect();
+    let nets: Vec<&str> = made.nets[0].iter().map(String::as_str).collect();
     assert_eq!(nets, ["/D+", "GND"]);
     assert_eq!(made.areas.iter().collect::<Vec<_>>(), ["RF"]);
     // The next one is the same, and what it says about a copper area leads to
     // the zone.
-    let again = board::panel_text(TEXT, &panel, "../board").unwrap();
+    let again = panel_text(TEXT, &panel, "../board").unwrap();
     assert_eq!(&again.text, text);
     let zone = Origin::Copy {
         number: 2,
@@ -119,10 +132,73 @@ fn each_copy_has_its_own_places_names_and_ids() {
 }
 
 #[test]
+fn a_turned_copy_is_upside_down_with_all_its_texts() {
+    let geometry = parse_board(TEXT).unwrap();
+    let turned = Wishes {
+        outside: Some(Side::Left),
+        ..wishes(Cut::Tabs)
+    };
+    let panel = panel_of_board(&geometry, turned);
+    let made = panel_text(TEXT, &panel, "../board").unwrap();
+    let text = &made.text;
+    // The second board is 12 mm to the right, and turned about its middle.
+    for own in [
+        "(segment (start 1 2) (end 3 4.000001)",
+        "(segment (start 21 8) (end 19 5.999999) (width 0.2) (layer \"F.Cu\") (net \"B2//D+\")",
+        "(at 5 5 90)",
+        "(at 17 5 270)",
+        "(at 0.8 0 90)",
+        "(at 0.8 0 270)",
+        "(xy 20.5 8.5)",
+        "(xy 21 9) (xy 20 9) (xy 20 8)",
+    ] {
+        assert!(text.contains(own), "{own} is not in {text}");
+    }
+    // KiCad would turn a text of a part back to where it can be read.
+    let shown = text.split("(fp_text user \"R1\"").skip(1);
+    let shown = shown.map(|own| own.split("(layer").next().unwrap().trim());
+    let shown: Vec<String> = shown
+        .map(|own| own.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    let turned = [
+        "(at 0 -1.4 270) (unlocked yes)",
+        "(at 0 0 270) (unlocked yes)",
+    ];
+    assert_eq!(shown[..2], ["(at 0 -1.4 90)", "(at 0 0 90)"]);
+    assert_eq!(shown[2..], turned);
+
+    // In a text box, a table, and a dimension the angles are elsewhere.
+    let more = r#"(gr_text_box "A" (start 1 1) (end 4 3) (layer "F.SilkS"))
+	(gr_text_box "B" (start 1 1) (end 4 3) (angle 270) (layer "F.SilkS"))
+	(gr_text "C" (at 2 2) (layer "F.SilkS"))
+	(target plus (at 6 7) (size 2) (width 0.1) (layer "F.SilkS"))
+	(dimension (type orthogonal) (layer "Dwgs.User") (pts (xy 1 1) (xy 2 3)) (height 4)
+		(style (text_position_mode 0) (keep_text_aligned yes)) (gr_text "2" (at 1 5 0)))
+	(embedded_fonts no)"#;
+    let text = TEXT.replace("(embedded_fonts no)", more);
+    let made = panel_text(&text, &panel, ".").unwrap();
+    for own in [
+        "(gr_text_box \"A\" (start 21 9) (end 18 7) (angle 180)",
+        "(gr_text_box \"B\" (start 21 9) (end 18 7) (angle 90)",
+        "(gr_text \"C\" (at 20 8 180)",
+        "(target plus (at 16 3) (size 2)",
+        "(pts (xy 21 9) (xy 20 7)) (height -4)",
+        "(text_position_mode 2) (keep_text_aligned no)) (gr_text \"2\" (at 21 5 180))",
+    ] {
+        let words: Vec<&str> = made.text.split_whitespace().collect();
+        assert!(
+            words.join(" ").contains(own),
+            "{own} is not in {}",
+            made.text
+        );
+    }
+}
+
+#[test]
 fn v_cuts_get_a_layer_that_is_free() {
     let geometry = parse_board(TEXT).unwrap();
     let panel = panel_of_board(&geometry, wishes(Cut::VCut));
-    let made = board::panel_text(TEXT, &panel, ".").unwrap();
+    let made = panel_text(TEXT, &panel, ".").unwrap();
     assert!(
         made.text.contains("(41 \"User.2\" user \"V-Cut\")"),
         "{}",
@@ -137,8 +213,134 @@ fn v_cuts_get_a_layer_that_is_free() {
     let plot = "(layerselection 0x00000000_00000000_00000000_020000af)";
     assert!(made.text.contains(plot), "{}", made.text);
     let odd = TEXT.replace("(group \"G\"", "(gizmo \"G\"");
-    let error = board::panel_text(&odd, &panel, ".").err().unwrap();
+    let error = panel_text(&odd, &panel, ".").err().unwrap();
     assert!(error.to_string().contains("'gizmo'"), "{error}");
+}
+
+#[test]
+fn two_boards_in_one_file_keep_what_each_has() {
+    let geometry = parse_board(TEXT).unwrap();
+    // Another board with the same ids, a layer and a file of its own, and a hole
+    // in the list of what is plotted.
+    let other = TEXT
+        .replace(
+            "(39 \"User.1\" user \"Notes\")",
+            "(39 \"User.1\" user \"Glue\") (41 \"User.2\" user)",
+        )
+        .replace("000000af)", "00000050)")
+        .replace(
+            "(setup ",
+            "(setup (stackup (layer \"F.Cu\" (type \"copper\"))) ",
+        )
+        .replace("\"/D+\"", "\"/D-\"")
+        .replace(
+            "(embedded_fonts no)",
+            "(embedded_files (file (name \"logo\") (checksum \"1\")))",
+        );
+    let edges = Edges::of(&geometry).unwrap();
+    let frame = Wishes {
+        rails: Rails::Frame,
+        ..wishes(Cut::Tabs)
+    };
+    let layout = Layout::new(&edges.outline, frame).unwrap();
+    let layouts = Layout::together(vec![layout.clone(), layout]).unwrap();
+    let mut places = Places::default();
+    places.add(Side::Top, 5.0);
+    let blocks = layouts.iter().map(|layout| Block {
+        layout,
+        edges: &edges,
+        places: &places,
+        into_mm: 0.0,
+    });
+    let panel = Panel::build(&blocks.collect::<Vec<_>>()).unwrap();
+    let of = |other: &str| {
+        let boards = [("../a", TEXT), ("../b", other)];
+        board::panel_text(
+            &boards.map(|(folder, text)| board::BoardText { text, folder }),
+            &panel,
+        )
+    };
+    let made = of(&other).unwrap();
+    let text = &made.text;
+    for own in [
+        // The first one names the layers that both have.
+        "(39 \"User.1\" user \"Notes\")",
+        "(41 \"User.2\" user)",
+        "(stackup (layer \"F.Cu\" (type \"copper\")))",
+        "(layerselection 0x00000000_00000000_00000000_020000ff)",
+        "(embedded_files\n\t\t(file (name \"logo\") (checksum \"1\"))\n\t)",
+        "(net \"B2//D+\")",
+        "(net \"B3//D-\")",
+        "\"Reference\" \"R1_B4\"",
+        "${KIPRJMOD}/../a/3d/r.step",
+        "${KIPRJMOD}/../b/3d/r.step",
+    ] {
+        assert!(text.contains(own), "{own} is not in {text}");
+    }
+    assert!(!text.contains("Glue") && !text.contains("(net \"B1//D-\")"));
+    assert_eq!(text.matches("(aux_axis_origin").count(), 1);
+    let nets: Vec<Vec<&String>> = made.nets.iter().map(|own| own.iter().collect()).collect();
+    assert_eq!(nets, [["/D+", "GND"], ["/D-", "GND"]]);
+    // The same thing on both boards has its own id in each copy.
+    let ids = text.matches("(uuid ").count();
+    let known: std::collections::HashSet<&str> = text
+        .split("(uuid \"")
+        .skip(1)
+        .map(|own| &own[..36])
+        .collect();
+    assert_eq!(known.len(), ids);
+    let logo = |checksum: &str| {
+        let file = format!("(embedded_files (file (name \"logo\") (checksum \"{checksum}\")))");
+        TEXT.replace("(embedded_fonts no)", &file)
+    };
+    let boards = [logo("1"), logo("2")];
+    let boards = boards
+        .each_ref()
+        .map(|text| board::BoardText { text, folder: "." });
+    let error = board::panel_text(&boards, &panel).err().unwrap();
+    assert!(error.to_string().contains("'logo'"), "{error}");
+}
+
+#[test]
+fn a_project_knows_the_boards_of_its_panel() {
+    let geometry = parse_board(TEXT).unwrap();
+    let mut panel = panel_of_board(&geometry, wishes(Cut::Tabs));
+    let nets = BTreeSet::new();
+    let source = |board: &str| project::Source {
+        board: board.into(),
+        sha256: digest(board),
+        project: Some(r#"{"text_variables": {"MAKER": "me"}}"#),
+        rules: None,
+        nets: &nets,
+    };
+    let one = project::panel_project(&[source("a.kicad_pcb")], 0, &panel, "p").unwrap();
+    assert!(!one.contains("PANEL_COPIES") && one.contains("MAKER"));
+    let own = project::panel_of(&one).unwrap();
+    assert_eq!((own.len(), own[0].copies), (1, None));
+
+    panel.copies[1].board = 1;
+    panel.copies.push(panel.copies[1]);
+    let both = [source("a.kicad_pcb"), source("../b.kicad_pcb")];
+    let both = project::panel_project(&both, 0, &panel, "p").unwrap();
+    let dir = ScratchDir::new("panel-origin");
+    std::fs::create_dir_all(dir.join("")).unwrap();
+    std::fs::write(dir.join("p.kicad_pro"), &both).unwrap();
+    std::fs::write(dir.join("a.kicad_pcb"), "a.kicad_pcb").unwrap();
+    let found = origin(&dir.join("p.kicad_pcb")).unwrap().boards;
+    let [one, other] = &found[..] else {
+        panic!("{both}");
+    };
+    assert!(one.has("B1") && !one.has("B2") && !one.is_outdated);
+    assert!(other.has("B2") && other.has("B03") && !other.has("B4") && other.is_outdated);
+
+    // Tests of the parts get the names of the boards.
+    let error = ensure_schematic(&dir.join("p.kicad_sch")).unwrap_err();
+    let error = error.to_string();
+    assert!(
+        error.contains("a.kicad_pro or ") && error.contains("b.kicad_pro"),
+        "{error}"
+    );
+    assert!(ensure_schematic(&dir.join("other.kicad_sch")).is_ok());
 }
 
 #[test]

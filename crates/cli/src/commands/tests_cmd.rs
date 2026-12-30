@@ -273,6 +273,7 @@ fn execute(
     let scratch = ScratchDir::new("tests");
     let simulator = programs::circuit_simulator(&scratch);
     let elmer = programs::installed_elmer(&scratch);
+    let logic = programs::logic_simulator(&scratch);
     let drawings = providers::easyeda();
     let corrections = settings.config.export.corrections.as_ref();
     let corrections = corrections.map(|path| place(cwd, path));
@@ -281,15 +282,18 @@ fn execute(
         used_parts: &kicad,
         stock: &stock,
         graph: &kicad,
+        variant: None,
         cards: &cards,
         boards: &kicad,
         footprints: &kicad,
         symbols: &kicad,
+        schematics: &kicad,
         simulator: &*simulator,
         field_solver: match &elmer {
             Ok(elmer) => Ok(elmer),
             Err(err) => Err(err.to_string()),
         },
+        logic: &*logic,
         placements: &kicad,
         corrections: corrections.as_deref(),
         drawings: &drawings,
@@ -616,19 +620,27 @@ fn absolutize(json_path: &Path, spec: &mut serde_json::Value) {
 
 /// The files that a spec can name.
 fn absolutize_paths(base: &Path, spec: &mut serde_json::Value) {
+    // An absolute path stays as it is.
+    let absolute = |own: &mut serde_json::Value| {
+        if let Some(path) = own.as_str().map(|path| base.join(path)) {
+            *own = path.display().to_string().into();
+        }
+    };
     for key in ["project", "local"] {
-        // An absolute path stays as it is.
-        let path = spec[key].as_str().map(|path| base.join(path));
-        if let Some(path) = path {
-            spec[key] = path.display().to_string().into();
-        }
+        spec.get_mut(key).into_iter().for_each(absolute);
     }
+    let models = spec.get_mut("models").and_then(|own| own.as_array_mut());
+    models.into_iter().flatten().for_each(absolute);
     let cases = spec.get_mut("cases").and_then(|own| own.as_array_mut());
-    for case in cases.into_iter().flatten() {
-        if let Some(path) = case["step"].as_str().map(|path| base.join(path)) {
-            case["step"] = path.display().to_string().into();
-        }
-    }
+    let cases = cases.into_iter().flatten();
+    cases
+        .filter_map(|own| own.get_mut("step"))
+        .for_each(absolute);
+    let benches = spec.get_mut("benches").and_then(|own| own.as_object_mut());
+    let benches = benches.into_iter().flat_map(|own| own.values_mut());
+    benches
+        .filter_map(|own| own.get_mut("file"))
+        .for_each(absolute);
 }
 
 pub fn keep_named(files: &mut Vec<(String, PathBuf)>, name: &str) -> String {

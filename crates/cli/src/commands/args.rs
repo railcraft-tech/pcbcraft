@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, ValueEnum};
 use pcbcraft_application::validate::known_types;
-use serde::de::Error as _;
+use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -108,6 +108,19 @@ pub fn spice_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::
     OutputFormat::restricted(d, SPICE_FORMATS)
 }
 
+/// A list, or its only value without the brackets.
+pub fn one_or_more<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    match Value::deserialize(deserializer)? {
+        Value::Array(own) => own.into_iter().map(serde_json::from_value).collect(),
+        own => serde_json::from_value(own).map(|own| vec![own]),
+    }
+    .map_err(D::Error::custom)
+}
+
 /// What a picture of the board has a colour for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -154,6 +167,9 @@ pub struct FileArgs {
     pub input: Option<PathBuf>,
     #[arg(short, long)]
     pub output: Option<PathBuf>,
+    /// A variant of KiCad 10, by its name [default: the usual way to fit the board].
+    #[arg(long, value_name = "NAME")]
+    pub variant: Option<String>,
     #[arg(long)]
     pub schematic: Option<PathBuf>,
     #[arg(long)]
@@ -167,6 +183,9 @@ pub struct BomArgs {
     pub input: Option<PathBuf>,
     #[arg(short, long)]
     pub output: Option<PathBuf>,
+    /// A variant of KiCad 10, by its name [default: the usual way to fit the board].
+    #[arg(long, value_name = "NAME")]
+    pub variant: Option<String>,
     /// Order a spare part from the field LCSC-Fallback: `SW1,SW2` takes the
     /// best one of each, `SW1=C318884` a certain one.
     #[arg(long, value_delimiter = ',', value_name = "REF[=NUMBER]")]
@@ -186,6 +205,9 @@ pub struct CplArgs {
     pub output: Option<PathBuf>,
     #[arg(long)]
     pub bom: Option<PathBuf>,
+    /// A variant of KiCad 10, by its name [default: the usual way to fit the board].
+    #[arg(long, value_name = "NAME")]
+    pub variant: Option<String>,
     /// Order a spare part from the field LCSC-Fallback: `SW1,SW2` takes the
     /// best one of each, `SW1=C318884` a certain one.
     #[arg(long, value_delimiter = ',', value_name = "REF[=NUMBER]")]
@@ -260,6 +282,11 @@ pub struct TwoDArgs {
     #[arg(long, default_value_t = 1024)]
     #[serde(default = "default_width")]
     pub width: u32,
+    /// A variant of KiCad 10, by its name. Parts that it leaves out are not in the
+    /// picture [default: the usual way to fit the board].
+    #[arg(long, value_name = "NAME")]
+    #[serde(default)]
+    pub variant: Option<String>,
     /// A mark drawn on the picture in board millimetres, as JSON, for example
     /// `{"kind":"arrow","from":[10,20],"to":[15,20]}`. Repeatable.
     #[arg(long, value_parser = super::marks::mark_json)]
@@ -292,6 +319,7 @@ impl Default for TwoDArgs {
             side: None,
             around_space: None,
             width: default_width(),
+            variant: None,
             mark: Vec::new(),
             labels: false,
             grid: None,
@@ -551,14 +579,14 @@ pub struct DownloadArgs {
 #[derive(Debug, Args, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstallSkillsArgs {
-    /// `cursor` writes .cursor/skills/pcbcraft/<skill>. `claude` writes .claude/skills/<skill>.
-    #[arg(value_parser = ["cursor", "claude"])]
+    /// `cursor` writes .cursor/skills/pcbcraft/<skill>. `claude` writes .claude/skills/<skill>. `codex` writes .agents/skills/<skill>.
+    #[arg(value_parser = ["cursor", "claude", "codex"])]
     pub target: String,
     /// Write into the home directory instead of the current project.
     #[arg(long)]
     #[serde(default)]
     pub global: bool,
-    /// `claude` only: replace a skill of the same name that pcbcraft did not write.
+    /// `claude` and `codex`: replace a skill of the same name that pcbcraft did not write.
     #[arg(long)]
     #[serde(default)]
     pub force: bool,

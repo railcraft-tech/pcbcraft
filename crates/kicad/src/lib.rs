@@ -40,6 +40,7 @@ mod schematic_edit;
 pub mod scratch;
 mod turn_over;
 pub mod used_parts;
+mod variants;
 mod waiting_change;
 
 pub use command::KiCadCli;

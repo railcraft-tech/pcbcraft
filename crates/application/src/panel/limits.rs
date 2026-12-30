@@ -7,7 +7,7 @@ use pcbcraft_domain::geometry::{outline_window, Source, Window};
 use pcbcraft_domain::panel::{Cut, Layout, Side};
 use serde_json::{json, Value};
 
-use super::hundredths;
+use super::{hundredths, Read};
 use crate::ports::PanelSource;
 use crate::validate::body_shapes;
 
@@ -18,7 +18,44 @@ const OVER_MM: f64 = 0.05;
 const LISTED: usize = 10;
 
 /// The limits that a panel does not keep, and the parts that reach over an edge.
-pub(super) fn broken(fab: &FabProfile, layout: &Layout, source: &PanelSource) -> Value {
+pub(super) fn broken(fab: &FabProfile, boards: &[Read]) -> Value {
+    let mut json = json!({"name": fab.name});
+    let mut breaks = Vec::new();
+    if boards.len() > 1 {
+        let most = fab.panel.and_then(|panel| panel.boards);
+        if let Some(most) = most.filter(|most| boards.len() > *most) {
+            breaks.push(format!(
+                "{} different boards are more than the {most} of one panel",
+                boards.len()
+            ));
+        }
+        json["cost"] = json!("a panel of different boards costs extra. Compare its price with that of an order for each board");
+    }
+    let mut over = Vec::new();
+    for own in boards {
+        let (mut parts, own_breaks) = broken_by(fab, &own.layout, own.source);
+        if let Some(name) = own.name {
+            parts
+                .iter_mut()
+                .for_each(|part| part["board"] = json!(name));
+        }
+        over.extend(parts);
+        // The gap and the tabs are the same for all.
+        for own in own_breaks {
+            if !breaks.contains(&own) {
+                breaks.push(own);
+            }
+        }
+    }
+    json["breaks"] = json!(breaks);
+    if !over.is_empty() {
+        json["overEdge"] = json!(over);
+    }
+    json
+}
+
+/// The parts over an edge, and the limits that the copies of one board break.
+fn broken_by(fab: &FabProfile, layout: &Layout, source: &PanelSource) -> (Vec<Value>, Vec<String>) {
     let mut breaks = Vec::new();
     let limits = fab.panel.unwrap_or_default();
     let wishes = layout.wishes;
@@ -28,6 +65,12 @@ pub(super) fn broken(fab: &FabProfile, layout: &Layout, source: &PanelSource) ->
                 breaks.push(format!(
                     "the gap of {} mm is under {least} mm",
                     hundredths(wishes.gap_mm)
+                ));
+            }
+            if let Some(least) = limits.tab_mm.filter(|least| wishes.tab_mm < least - 1e-9) {
+                breaks.push(format!(
+                    "a tab of {} mm is under {least} mm, the least for one with holes",
+                    hundredths(wishes.tab_mm)
                 ));
             }
         }
@@ -42,7 +85,7 @@ pub(super) fn broken(fab: &FabProfile, layout: &Layout, source: &PanelSource) ->
                     ));
                 }
             }
-            let thickness = source.thickness_mm.zip(limits.v_cut_thickness_mm);
+            let thickness = source.make.thickness_mm.zip(limits.v_cut_thickness_mm);
             if let Some((own, least)) = thickness.filter(|(own, least)| own < least) {
                 breaks.push(format!(
                     "a board of {own} mm is too thin for V-cuts, which need {least} mm"
@@ -68,11 +111,7 @@ pub(super) fn broken(fab: &FabProfile, layout: &Layout, source: &PanelSource) ->
             listed(&near)
         ));
     }
-    let mut json = json!({"name": fab.name, "breaks": breaks});
-    if !over.is_empty() {
-        json["overEdge"] = json!(over);
-    }
-    json
+    (over, breaks)
 }
 
 /// How far something reaches past a side of the board. Negative while it stays
@@ -155,7 +194,8 @@ fn parts(layout: &Layout, source: &PanelSource, least: f64) -> (Vec<Value>, Vec<
     (over, near)
 }
 
-fn listed(names: &[String]) -> String {
+/// The first names, and how many more there are.
+pub(super) fn listed(names: &[String]) -> String {
     let first = names[..names.len().min(LISTED)].join(", ");
     match names.len().checked_sub(LISTED) {
         Some(more @ 1..) => format!("{first}, and {more} more"),

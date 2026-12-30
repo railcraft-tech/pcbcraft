@@ -22,7 +22,14 @@ pub struct LogicLog {
     pub text: String,
 }
 
-pub trait LogicSimulator {
+/// A run that went wild and had to be stopped, or that stopped before anything
+/// happened. The simulator itself is in order.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct RunStopped(pub String);
+
+/// Several runs can go on at once.
+pub trait LogicSimulator: Sync {
     /// Files that the source reads or writes are relative to `dir`.
     fn run(&self, job: &LogicJob, dir: &Path, limit: Duration) -> anyhow::Result<LogicLog>;
 }

@@ -384,16 +384,16 @@ impl<'a> Web<'a> {
             }
         }
         ends.sort_by(|left, right| left.0.x.total_cmp(&right.0.x));
-        let of = |source: Source| {
+        let of = |is_wanted: fn(&Shape) -> bool| {
             (0..board.shapes.len()).filter(move |&index| {
                 let shape = &board.shapes[index];
-                shape.source == source && shape.net.as_deref() == Some(net)
+                is_wanted(shape) && shape.net.as_deref() == Some(net)
             })
         };
         let mut web = Self {
             board,
-            pads: of(Source::Pad).collect(),
-            zones: of(Source::Zone).collect(),
+            pads: of(|shape| shape.source == Source::Pad).collect(),
+            zones: of(Shape::is_area_of_net).collect(),
             rough: BTreeMap::new(),
             aside: BTreeMap::new(),
             items,

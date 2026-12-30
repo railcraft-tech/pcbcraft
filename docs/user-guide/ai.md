@@ -1,6 +1,6 @@
 # AI
 
-`pcbcraft mcp` serves every command as a tool. The tool name is the command with underscores (`geometry_is_occupied`). Each call needs `cwd`, the absolute project directory. In Cursor, `.cursor/mcp.json` (or `~/.cursor/mcp.json`). In Claude Code, `.mcp.json`.
+`pcbcraft mcp` serves every command as a tool. The tool name is the command with underscores (`geometry_is_occupied`). Each call needs `cwd`, the absolute project directory. In Cursor, `.cursor/mcp.json` (or `~/.cursor/mcp.json`). In Claude Code, `.mcp.json`:
 
 ```json
 {
@@ -13,15 +13,26 @@
 }
 ```
 
+In Codex, `~/.codex/config.toml` (or `.codex/config.toml` of a trusted project):
+
+```toml
+[mcp_servers.pcbcraft]
+command = "pcbcraft"
+args = ["mcp"]
+tool_timeout_sec = 600
+```
+
+Codex waits 60 seconds for a tool by default and passes only a few environment variables to the server. See [Codex in MCP](../MCP.md#codex).
+
 Some tools need another program: `spice_run` ngspice, `ghdl_run` GHDL, `elmer_run` Elmer, and `openems_run` openEMS. The server lists them when the program is there. To turn one off, also for scripts, add its switch to `args`: `["mcp", "--no-openems"]`. The others are `--no-ngspice`, `--no-ghdl`, and `--no-elmer`. See [MCP](../MCP.md).
 
 ## Skills
 
-`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are ten: `pcbcraft`, `pcbcraft-scripting`, `pcbcraft-spice`, `pcbcraft-fields`, `pcbcraft-ghdl`, `pcbcraft-kicad`, `pcbcraft-schematic`, `pcb-automated-tests`, `lcsc`, and `emc`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `--global` writes them for every project: `~/.cursor/skills/pcbcraft` or `~/.claude/skills`. Both editors read skills from the home directory.
+`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are ten: `pcbcraft`, `pcbcraft-scripting`, `pcbcraft-spice`, `pcbcraft-fields`, `pcbcraft-ghdl`, `pcbcraft-kicad`, `pcbcraft-schematic`, `pcb-automated-tests`, `lcsc`, and `emc`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `pcbcraft skills install codex` writes them the same way into `.agents/skills`, where Codex looks for them. `--global` writes them for every project: `~/.cursor/skills/pcbcraft`, `~/.claude/skills`, or `~/.agents/skills`.
 
-An existing copy of a bundled file is replaced, and copies in the layout of an older version are removed. Other skill directories are left in place. For Claude, `.claude/skills/pcbcraft/.installed-skills` lists the folders that pcbcraft wrote. If a skill of the same name is there that pcbcraft did not write, for example your own `emc`, the command writes nothing and names it. `--force` replaces its files.
+An existing copy of a bundled file is replaced, and copies in the layout of an older version are removed. Other skill directories are left in place. For Claude and Codex, `pcbcraft/.installed-skills` in that directory lists the folders that pcbcraft wrote. If a skill of the same name is there that pcbcraft did not write, for example your own `emc`, the command writes nothing and names it. `--force` replaces its files.
 
-The MCP tool is `skills_install`, with `target` set to `cursor` or `claude`. `global` and `force` are the flags.
+The MCP tool is `skills_install`, with `target` set to `cursor`, `claude`, or `codex`. `global` and `force` are the flags.
 
 ### Design knowledge
 

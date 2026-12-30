@@ -472,7 +472,7 @@ fn run() -> Result<()> {
             ScriptKind::Api(args) => emit(commands::script::api(&cwd, &args)),
         },
         Command::Panel { kind } => match kind {
-            PanelKind::Make(args) => emit(commands::panel::make(&cwd, &args)),
+            PanelKind::Make(args) => emit(commands::panel::make(&cwd, args)),
         },
         Command::Stackup { kind } => match kind {
             StackupKind::List(args) => emit(commands::stackup::list(&cwd, &args)),
@@ -660,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn skills_install_accepts_cursor_or_claude() {
+    fn skills_install_accepts_the_known_targets() {
         let cli = super::Cli::try_parse_from(["pcbcraft", "skills", "install", "cursor"]).unwrap();
         match cli.command {
             super::Command::Skills {
@@ -683,6 +683,7 @@ mod tests {
             }
             _ => panic!("expected skills install"),
         }
+        assert!(super::Cli::try_parse_from(["pcbcraft", "skills", "install", "codex"]).is_ok());
         let err = match super::Cli::try_parse_from(["pcbcraft", "skills", "install", "vim"]) {
             Ok(_) => panic!("unknown target was accepted"),
             Err(err) => err,

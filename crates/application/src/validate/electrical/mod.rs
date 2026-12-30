@@ -1100,12 +1100,15 @@ mod tests {
             used_parts: &NoParts,
             stock: &NoStock,
             graph,
+            variant: None,
             cards,
             boards: &NO_BOARD,
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
+            schematics: &super::super::scheduler::tests::NoSchematic,
             simulator: &super::super::scheduler::tests::NoSimulator,
             field_solver: Err("no solver".into()),
+            logic: &super::super::scheduler::tests::NoSimulator,
             placements: &super::super::scheduler::tests::NoAssembly,
             corrections: None,
             drawings: &super::super::scheduler::tests::NoAssembly,
@@ -1132,13 +1135,28 @@ mod tests {
 
     struct NoFab;
     impl Fabrication for NoFab {
-        fn export_bom(&self, _: &std::path::Path, _: &std::path::Path) -> Result<()> {
+        fn export_bom(
+            &self,
+            _: &std::path::Path,
+            _: Option<&str>,
+            _: &std::path::Path,
+        ) -> Result<()> {
             Ok(())
         }
-        fn export_pos(&self, _: &std::path::Path, _: &std::path::Path) -> Result<()> {
+        fn export_pos(
+            &self,
+            _: &std::path::Path,
+            _: Option<&str>,
+            _: &std::path::Path,
+        ) -> Result<()> {
             Ok(())
         }
-        fn export_gerbers(&self, _: &std::path::Path, _: &std::path::Path) -> Result<()> {
+        fn export_gerbers(
+            &self,
+            _: &std::path::Path,
+            _: Option<&str>,
+            _: &std::path::Path,
+        ) -> Result<()> {
             Ok(())
         }
         fn export_drill_split(&self, _: &std::path::Path, _: &std::path::Path) -> Result<()> {
@@ -1168,7 +1186,11 @@ mod tests {
     }
     struct NoParts;
     impl UsedParts for NoParts {
-        fn list(&self, _: &std::path::Path) -> Result<Vec<crate::ports::UsedPart>> {
+        fn list(
+            &self,
+            _: &std::path::Path,
+            _: Option<&str>,
+        ) -> Result<Vec<crate::ports::UsedPart>> {
             Ok(Vec::new())
         }
     }
@@ -1285,6 +1307,7 @@ mod tests {
                 copper_net(left_net, vec![pin(reference, "1"), pin("U1", "1")], vec![]),
                 copper_net(right_net, vec![pin(reference, "2"), pin("U1", "2")], vec![]),
             ],
+            ..NetGraph::default()
         }
     }
 
@@ -1482,6 +1505,7 @@ mod tests {
                 ),
                 copper_net("GND", vec![pin("R2", "2"), pin("U1", "3")], vec![]),
             ],
+            ..NetGraph::default()
         };
         let lines = run(
             "Divider",
@@ -1587,6 +1611,7 @@ mod tests {
                     vec![],
                 ),
             ],
+            ..NetGraph::default()
         };
         let lines = run(
             "ParallelPassives",
@@ -1617,6 +1642,7 @@ mod tests {
                 copper_net("MID", vec![pin("R1", "2"), pin("R2", "1")], vec![]),
                 copper_net("OUT", vec![pin("R2", "2"), pin("U1", "2")], vec![]),
             ],
+            ..NetGraph::default()
         };
         let lines = run(
             "SeriesPassives",
@@ -1646,6 +1672,7 @@ mod tests {
                 copper_net("IN", vec![pin("R1", "1"), pin("U1", "1")], vec![]),
                 copper_net("OUT", vec![pin("R1", "2"), pin("U1", "2")], vec![]),
             ],
+            ..NetGraph::default()
         };
         let lines = |spec: Value| {
             let cards = FixedCards(vec![card("C1", "10k", "0%", "", "")]);
@@ -1687,6 +1714,7 @@ mod tests {
                     vec![],
                 ),
             ],
+            ..NetGraph::default()
         };
         let lines = run(
             "TimeConstant",
@@ -1796,6 +1824,7 @@ mod tests {
                 copper_net("A", vec![pin("R1", "1"), pin("C1", "1")], vec![]),
                 copper_net("B", vec![pin("R1", "2"), pin("C1", "2")], vec![]),
             ],
+            ..NetGraph::default()
         };
         let lines = run(
             "TimeConstant",

@@ -99,7 +99,8 @@ Leaded HASL is not RoHS: do not use it in a product.
 - **Width of the machine rails:** 5 mm on two opposite sides without parts, or a panel frame.
 - Fiducials: 1 mm copper dot, 2 mm mask opening, three on the panel or board, not symmetrical, at least 3 to 5 mm from the edge. Many assembly services add their own to panels. Two more beside chips with a pitch below 0.5 mm.
 - **Is a panel needed?** JLCPCB makes one of a rectangular board itself, with V-cuts and rails, from the files of the one board. Make one with `panel_make` for another outline, for tabs, or for a fabricator that does not do it.
-- V-cut: straight lines through the whole panel, board at least 0.8 to 1 mm. Tabs with small holes ("mouse bites") for other shapes; they leave a rough edge. JLCPCB's economic assembly takes tabs only, its standard assembly both.
+- **Different boards in one panel:** they must have the same layers, thickness, stackup, and finish. JLCPCB takes up to ten designs and charges extra for more than one, so ask the price of separate orders as well. A mistake on one of them means that all are made again.
+- V-cut: straight lines through the whole panel, board at least 0.8 to 1 mm. Tabs with small holes ("mouse bites") for other shapes; they leave a rough edge. A tab with holes is at least 5 mm wide at JLCPCB. JLCPCB's economic assembly takes tabs only, its standard assembly both.
 - **Parts away from the cut:** 3 mm, ceramic capacitors 5 mm and parallel to it. Separating bends the board.
 - Connectors that hang over the edge collide with the neighbour or the rail.
 - Mounting holes: M3 = 3.2 mm, M2.5 = 2.7 mm, M2 = 2.2 mm. Keep copper and parts free below head and washer: 7 mm for M3. Solder mask does not insulate there, a tightened screw rubs through it. Plated and connected to ground only when that is intended: [emc-design](emc-design.md).
@@ -147,7 +148,7 @@ Moisture-sensitive parts (modules, QFN, LEDs) have a time limit after the bag is
 - `PadMask`: a soldered pad without an opening in the solder mask, an SMD pad without paste. KiCad's DRC and the fabricator say nothing about them.
 - `MetalClearance`: tracks, vias, and pours of another net under a nut or the head of a screw. The field Metal-Diameter of the hole says how wide the metal is; without it nothing is checked.
 - `Attributes` (holes and fiducials not in the BOM), `Enumeration`, `PartAvailability`.
-- `panel_make`: tabs away from parts and copper, and the DRC of the panel against that of the board. The exports take the project of the panel.
+- `panel_make`: tabs away from parts and copper, and the DRC of the panel against that of the board. A side with parts that must not bend can be left without tabs, and a tab can be put where you want it. Half of the boards can be turned, so that the side with the connector is at the frame on all of them. The exports take the project of the panel.
 - `export_bom`, `export_cpl`, `export_gerbers`, `export_drawing`. `export_2d` for a look at both sides.
 - `footprint_compare`: a footprint that was copied and changed, against its original.
 - Not measured: footprint against the datasheet, tombstoning, reach of a test probe, orientation in the preview of the service.

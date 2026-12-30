@@ -3,12 +3,17 @@
 //! Places are whole numbers of KiCad's unit, 0.1 µm, because things on a sheet
 //! connect where their points are exactly the same. y grows downward.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::variant::{Fitting, Variant, Variation};
+
 mod boxes;
 mod bus;
 mod cut;
 mod difference;
 mod draw;
 mod drawn;
+mod fitted;
 mod font;
 mod footprint;
 mod ids;
@@ -30,6 +35,7 @@ pub use cut::Cut;
 pub use difference::{Difference, Identified};
 pub use draw::{draw, Canvas, Linked, Outcome, Reason, Sign, Wish};
 pub use drawn::{drawn, Drawn, Look, Owner};
+pub use fitted::FittedPart;
 pub use font::{shown, Align, Style};
 pub use footprint::LibFootprint;
 pub use moved::Placed;
@@ -58,6 +64,11 @@ pub struct Schematic {
     pub pages: Vec<Page>,
     /// Buses that have a name of their own, with their members.
     pub aliases: Vec<(String, Vec<String>)>,
+    /// The ways to fit the board besides the usual one.
+    pub variants: Vec<Variant>,
+    /// Those that the project does not list. They are there only as long as a part
+    /// or a sheet names them.
+    pub unlisted_variants: BTreeSet<String>,
 }
 
 /// One use of a sheet in the project.
@@ -205,6 +216,10 @@ pub struct SheetBox {
     pub area: Area,
     pub pins: Vec<SheetPin>,
     pub fields: Vec<Field>,
+    /// All parts below are left out with it.
+    pub fitting: Fitting,
+    /// What variants change about that, by the page with the box and by their names.
+    pub variants: BTreeMap<String, BTreeMap<String, Variation>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

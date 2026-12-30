@@ -1,5 +1,5 @@
 //! Which copper layers are planes: how much of the board their pours cover, as
-//! they were filled last.
+//! they were filled last, and drawn shapes with a net.
 
 use pcbcraft_domain::geometry::{
     outline_area, outline_window, BoardGeometry, Edges, Source, Window,
@@ -15,7 +15,7 @@ pub(crate) fn covered(
     let area = board_area(board).filter(|area| *area > 1e-6);
     let pours = board.shapes.iter().filter(|shape| {
         let net = shape.net.as_deref();
-        shape.source == Source::Zone && net.is_some_and(&counts)
+        shape.is_area_of_net() && net.is_some_and(&counts)
     });
     let pours: Vec<(&str, f64)> = pours
         .map(|shape| (shape.layer.as_str(), outline_area(&shape.occupied)))

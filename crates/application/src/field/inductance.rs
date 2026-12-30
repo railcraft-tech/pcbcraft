@@ -250,7 +250,7 @@ impl Ask<'_> {
                 let has_pour = board.shapes.iter().any(|own| {
                     own.layer == name
                         && own.net.as_deref() == Some(self.net)
-                        && own.source == pcbcraft_domain::geometry::Source::Zone
+                        && own.is_area_of_net()
                 });
                 match layer {
                     Some(layer) if has_pour => Ok(layer),
@@ -633,7 +633,7 @@ mod tests {
             net: Some(net.into()),
             width: None,
             blocks: true,
-            clearance_class: ClearanceClass::None,
+            clearance_class: ClearanceClass::Copper { net: None },
             clearance_mm: 0.0,
             mask_expansion_mm: 0.0,
             drill_length_mm: None,

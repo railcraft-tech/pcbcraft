@@ -1361,8 +1361,8 @@ impl<'a> Site<'a> {
         // too narrow there: whether it is one to the via, and its index.
         type Best = ((f32, f64), usize, Option<(bool, usize)>);
         let mut best: Option<Best> = None;
-        for cell in 0..self.grid.len() {
-            let mut worst = (fields.via[cell], None);
+        for (cell, to_via) in fields.via.iter().enumerate() {
+            let mut worst = (*to_via, None);
             if !on_copper(cell) {
                 let to = least(&starts, cell).unwrap_or((f32::INFINITY, 0));
                 if to.0 > worst.0 {

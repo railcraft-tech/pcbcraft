@@ -51,7 +51,7 @@ impl KiCad {
         std::fs::write(&copy, text)?;
         let plots = dir.join("plots");
         std::fs::create_dir(&plots)?;
-        self.plot(&copy, &plots)?;
+        self.plot(&copy, None, &plots)?;
         let (new, old) = (outline_plot(&plots)?, outline_plot(gerbers)?);
         std::fs::copy(new, old).context("write the outline with the V-cuts")?;
         Ok(())

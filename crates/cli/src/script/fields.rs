@@ -1,6 +1,7 @@
 //! The methods of `Board` that ask a field solver: `impedance`, `current`, and
-//! `heat` with Elmer, and `fields` with openEMS.
+//! `heat` with Elmer, and `fields` with openEMS. `inductance` needs none.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use pcbcraft_application::field::{self, Plate};
@@ -55,6 +56,16 @@ pub fn register(registrar: &mut Registrar) {
             })
         },
     );
+    registrar.method(
+        "Board",
+        "inductance",
+        |board: &mut Board, from: &str, net: &str| board.inductance(from, net, Map::new()),
+    );
+    registrar.method(
+        "Board",
+        "inductance",
+        |board: &mut Board, from: &str, net: &str, args: Map| board.inductance(from, net, args),
+    );
     registrar.method("Board", "heat", |board: &mut Board, parts: Map| {
         board.heat(parts, Map::new())
     });
@@ -98,6 +109,17 @@ impl Board {
             let args = board.read(args.into())?;
             let elmer = programs::elmer(board.scratch())?;
             field::impedance(&elmer, plate, net, partner, &args, left)
+        })
+    }
+
+    fn inductance(&self, from: &str, net: &str, args: Map) -> Fallible<Dynamic> {
+        self.field("inductance", |plate, board, _| {
+            let args = board.read(args.into())?;
+            // A capacitor that nobody solders carries nothing.
+            let parts = KiCad::from_env().footprints(&board.loaded().saved.path)?;
+            let unfitted = parts.iter().filter(|own| own.is_unfitted);
+            let unfitted: BTreeSet<String> = unfitted.map(|own| own.reference.clone()).collect();
+            field::inductance(plate, from, net, &args, &unfitted)
         })
     }
 

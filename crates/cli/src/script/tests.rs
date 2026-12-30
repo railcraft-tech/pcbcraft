@@ -917,7 +917,7 @@ fn run_some_examples<'a>(pages: impl IntoIterator<Item = &'a str>, only_with: &[
                 sheets()
             } else if has(&["project"]) {
                 project()
-            } else if has(&["elmer", "openems"]) {
+            } else if has(&["planes", "elmer", "openems"]) {
                 lines()
             } else {
                 board()
@@ -935,10 +935,11 @@ fn run_examples<'a>(pages: impl IntoIterator<Item = &'a str>, only_with: &[&str]
     assert!(count > 0, "no example needs {only_with:?}");
 }
 
-/// What an example can need, in this order, and a test runs it. A project is a
-/// board with its schematic. The last one takes the network, so nothing runs it.
-const NEEDS: [&[&str]; 12] = [
+/// What an example can need, in this order, and a test runs it. Planes are those of
+/// the board with fast lines. A project is a board with its schematic. The last one takes the network, so nothing runs it.
+const NEEDS: [&[&str]; 13] = [
     &[],
+    &["planes"],
     &["schematic"],
     &["kicad-cli"],
     &["kicad-cli", "schematic"],
@@ -993,6 +994,11 @@ fn the_board_examples_in_the_guide_and_the_skill_run() {
 #[test]
 fn the_schematic_examples_run() {
     run_examples(pages_with_sheets(), &["schematic"]);
+}
+
+#[test]
+fn the_examples_with_planes_run() {
+    run_examples(pages_with_programs(), &["planes"]);
 }
 
 /// Needs `kicad-cli`: `cargo test -p pcbcraft -- --ignored kicad_examples`.

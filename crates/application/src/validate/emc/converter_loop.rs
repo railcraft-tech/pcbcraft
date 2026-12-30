@@ -16,8 +16,10 @@ use super::classify::{is_connector, is_power_inductor, is_tvs, prefix_is};
 use super::model::{shape_center, Model, Pad, Part};
 use super::nets::{is_ground, is_switch_node};
 use super::{finish, number_schema, object_schema, tokens};
+use crate::field::{loop_nh, Plate};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
+use crate::workers::{processors, side_by_side};
 
 /// Less cannot hold the voltage: 1 A for 10 ns takes 1 V from 10 nF.
 const LEAST_FARADS: f64 = 10e-9;
@@ -54,24 +56,25 @@ pub(super) fn schema() -> Value {
 }
 
 pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
-    let copper = Copper::of(model);
-    let (mut notes, mut findings) = (Vec::new(), Vec::new());
+    let copper = Copper::on(model);
+    let mut found = Vec::new();
     let fitted = || model.parts.iter().filter(|part| model.is_fitted(part));
     for coil in fitted().filter(|part| is_power_inductor(part)) {
         for part in fitted().filter(|part| !is_connector(part)) {
             match loops(model, coil, part) {
                 Known::Nothing => {}
-                Known::Unsure(note) => notes.push(note),
-                Known::Loops(own) => {
-                    for own in own {
-                        let (note, finding) = judge(model, &copper, &own, settings);
-                        notes.push(note);
-                        findings.extend(finding);
-                    }
-                }
+                Known::Unsure(note) => found.push(Err(note)),
+                Known::Loops(own) => found.extend(own.into_iter().map(Ok)),
             }
         }
     }
+    // The inductance of a loop takes up to a second.
+    let lines = side_by_side(&found, processors(), |own| match own {
+        Ok(own) => judge(model, &copper, own, settings),
+        Err(note) => (note.clone(), None),
+    });
+    let (notes, findings): (Vec<String>, Vec<Option<Finding>>) = lines.into_iter().unzip();
+    let findings = findings.into_iter().flatten().collect();
     Line {
         notes,
         ..finish("converter-loop", findings)
@@ -378,7 +381,9 @@ fn judge(
         true => nearest.reference.clone(),
         false => format!("{} ({})", nearest.reference, nearest.value),
     };
-    let way = format!("{mm:.1} mm from {net} through {through} and back from ground");
+    let nh = copper.nh(model, own, nearest);
+    let nh = nh.map_or(String::new(), |nh| format!(" and about {nh:.1} nH"));
+    let way = format!("{mm:.1} mm{nh} from {net} through {through} and back from ground");
     let (text, limit) = if *mm > settings.max_mm + 1e-6 {
         let limit = settings.max_mm;
         (format!("{name}: {way}, more than {limit} mm"), limit)
@@ -422,40 +427,66 @@ fn snubber(model: &Model<'_>, switch: &str) -> String {
 
 /// The copper of the pads.
 struct Copper<'a> {
-    pads: HashMap<&'a str, Vec<&'a Shape>>,
+    shapes: &'a [Shape],
+    /// The places of its pads in `shapes`, for each part.
+    pads: HashMap<&'a str, Vec<usize>>,
     /// Between the outer layers.
     height: f64,
 }
 
 impl<'a> Copper<'a> {
-    fn of(model: &Model<'a>) -> Self {
-        let mut pads: HashMap<&str, Vec<&Shape>> = HashMap::new();
-        for shape in &model.board.shapes {
+    fn on(model: &Model<'a>) -> Self {
+        let shapes = &model.board.shapes;
+        let mut pads: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (index, shape) in shapes.iter().enumerate() {
             if let (Source::Pad, Some(reference)) = (shape.source, shape.reference.as_deref()) {
-                pads.entry(reference).or_default().push(shape);
+                pads.entry(reference).or_default().push(index);
             }
         }
         let height = model.height_mm();
-        Self { pads, height }
+        Self {
+            shapes,
+            pads,
+            height,
+        }
+    }
+
+    fn of(&self, own: &Pads<'_>) -> Vec<usize> {
+        let of_part = self.pads.get(own.part.reference.as_str());
+        let is_own = |index: &usize| {
+            let shape = &self.shapes[*index];
+            let at = shape_center(shape);
+            let mut pads = own.pads.iter();
+            pads.any(|pad| pad.number == shape.pad && distance(pad.at, at) < 1e-6)
+        };
+        let shapes = of_part.into_iter().flatten().copied();
+        shapes.filter(is_own).collect()
+    }
+
+    /// The inductance of the loop, by its tracks, vias, and pours. It is said and
+    /// not judged: before the board is routed there is none. A loop with a diode
+    /// has two ways, and nobody can say it with one number.
+    fn nh(&self, model: &Model<'_>, own: &Loop<'_>, capacitor: &Part) -> Option<f64> {
+        if own.diode.is_some() {
+            return None;
+        }
+        let plate = Plate {
+            board: model.board,
+            facts: model.facts,
+            refilled: &[],
+        };
+        let (from, to) = (self.of(&own.out), self.of(&own.back));
+        loop_nh(plate, &from, &capacitor.reference, &to)
     }
 
     /// The straight way between the edges of the nearest two pads. Tracks are
     /// never shorter. Between the two sides of the board comes its thickness.
     fn gap(&self, from: &Pads<'_>, to: &Pads<'_>) -> f64 {
-        let shapes = |own: &Pads<'_>| -> Vec<&Shape> {
-            let of_part = self.pads.get(own.part.reference.as_str());
-            let is_own = |shape: &&&Shape| {
-                let at = shape_center(shape);
-                let mut pads = own.pads.iter();
-                pads.any(|pad| pad.number == shape.pad && distance(pad.at, at) < 1e-6)
-            };
-            let shapes = of_part.into_iter().flatten();
-            shapes.filter(is_own).copied().collect()
-        };
-        let (from, to) = (shapes(from), shapes(to));
+        let (from, to) = (self.of(from), self.of(to));
         let pairs = from
             .iter()
             .flat_map(|one| to.iter().map(move |two| (one, two)));
+        let pairs = pairs.map(|(one, two)| (&self.shapes[*one], &self.shapes[*two]));
         let gaps = pairs.map(|(one, two)| {
             let through = if one.layer == two.layer {
                 0.0
@@ -591,6 +622,23 @@ mod tests {
         assert_eq!(line.status, TestStatus::Passed, "{:?}", line.details);
         let none = "buck U1 with L1 has no ceramic capacitor between +12V and ground";
         assert_eq!(buck().warning(), none);
+    }
+
+    #[test]
+    fn a_loop_that_is_routed_has_its_inductance_beside_its_length() {
+        let mut own = buck().capacitor("C1", "100nF", "+12V", (20.0, 21.0));
+        let joined = [
+            ("+12V", (20.0, 20.0), (20.0, 21.0)),
+            ("GND", (21.0, 20.0), (21.0, 21.0)),
+        ];
+        let tracks = joined.map(|(net, (x, y), (to_x, to_y))| {
+            segment_track(net, "F.Cu", Point::new(x, y), Point::new(to_x, to_y), 0.4)
+        });
+        own.board.shapes.extend(tracks);
+        assert_eq!(
+            own.notes(),
+            ["buck U1 with L1: 1.0 mm and about 1.0 nH from +12V through C1 and back from ground, no place for a snubber"]
+        );
     }
 
     #[test]

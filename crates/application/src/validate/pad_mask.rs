@@ -8,7 +8,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use pcbcraft_domain::footprint::{Footprint, Pad, PadKind};
 use pcbcraft_domain::geometry::{window_gap, Window};
-use pcbcraft_domain::names::{natural, unknown};
+use pcbcraft_domain::names::{letters, natural, unknown};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -116,10 +116,8 @@ fn is_for_contact(part: &Footprint) -> bool {
         let usage = pad.usage.as_deref().unwrap_or_default();
         usage.starts_with("fiducial") || usage == "testpoint"
     };
-    let letters = part
-        .reference
-        .trim_end_matches(|c: char| c.is_ascii_digit());
-    matches!(letters, "TP" | "FID" | "JP") || part.pads.iter().any(is_so)
+    let kind = letters(&part.reference);
+    matches!(kind.as_str(), "TP" | "FID" | "JP") || part.pads.iter().any(is_so)
 }
 
 /// Copper that nobody buys or places and that has no opening at all, such as an

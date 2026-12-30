@@ -149,7 +149,7 @@ impl Carried<'_, '_> {
                     }
                 }
                 // The pieces of one wall come one after the other.
-                Way::Wall { at } => match holes.last_mut() {
+                Way::Wall { at, .. } => match holes.last_mut() {
                     Some(last) if last.0 == at => last.1 = last.1.max(amps),
                     _ => holes.push((at, amps)),
                 },

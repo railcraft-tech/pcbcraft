@@ -55,6 +55,13 @@ pub fn is_unconnected(net: &str) -> bool {
     net.trim().starts_with("unconnected-(")
 }
 
+/// What a reference says about the kind of a part: `C` of `C12`, in capitals.
+pub fn letters(reference: &str) -> String {
+    let own = reference.chars();
+    let own = own.take_while(|own| own.is_ascii_alphabetic());
+    own.collect::<String>().to_ascii_uppercase()
+}
+
 /// Sorts names by the numbers in them: `R2` before `R10`, and `U1.2` before
 /// `U1.10`.
 pub fn natural(name: &str) -> Vec<(String, u64)> {
@@ -129,6 +136,12 @@ fn quoted(names: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reference_begins_with_the_letters_of_its_kind() {
+        let own = ["C12", "fb1", "TVS2A", "#PWR01", "C"];
+        assert_eq!(own.map(letters), ["C", "FB", "TVS", "", "C"]);
+    }
 
     #[test]
     fn case_and_a_sheet_path_are_one_suggestion() {

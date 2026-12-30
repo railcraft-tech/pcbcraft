@@ -5,6 +5,7 @@
 mod current;
 mod heat;
 mod impedance;
+mod inductance;
 mod raw;
 mod waves;
 mod width;
@@ -12,6 +13,8 @@ mod width;
 pub use current::{current, CurrentArgs};
 pub use heat::{heat, HeatArgs};
 pub use impedance::{impedance, Depth, ImpedanceArgs, NoAnswer, PairFields, Routed};
+pub(crate) use inductance::loop_nh;
+pub use inductance::{inductance, InductanceArgs};
 pub use raw::{elmer_answer, openems_answer};
 pub use waves::{fields, FieldsArgs, FieldsWork};
 pub use width::FieldCalculator;

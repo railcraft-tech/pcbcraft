@@ -22,3 +22,4 @@ pub mod schematic;
 pub mod solids;
 pub mod stackup;
 pub mod validate;
+mod workers;

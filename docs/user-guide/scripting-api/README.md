@@ -11,7 +11,7 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 ## The board
 
 - [`board`](Board.md#board): open the project's board once. Start here for anything that asks the board more than one question.
-- [`Board`](Board.md): the open board: `parts`, `nets`, `part`, `pad`, `pads`, `shapes`, `texts`, `rules`, `check`, `find_free`, `find_place`, `escape`, `nearest`, `is_occupied`, `distance`, `clearance_3d`, `picture`, `unrouted`, `draft`. Fields on its copper, with Elmer and openEMS: `impedance`, `current`, `heat`, `fields`.
+- [`Board`](Board.md): the open board: `parts`, `nets`, `part`, `pad`, `pads`, `shapes`, `texts`, `rules`, `check`, `find_free`, `find_place`, `escape`, `nearest`, `is_occupied`, `distance`, `clearance_3d`, `picture`, `unrouted`, `draft`. Fields on its copper: `inductance`, and with Elmer and openEMS `impedance`, `current`, `heat`, `fields`.
 - [`Draft`](Draft.md): proposed tracks, vias, zones, moved parts, texts, and removed tracks that are checked against the board and each other: `track`, `via`, `stitch`, `route`, `autoroute`, `improve`, `fix_corners`, `widen`, `keepout`, `zone`, `text`, `line`, `set_text`, `erase`, `move`, `find_place`, `arrange`, `unroute`, `undo`, `remove`, `items`, `summary`, `picture`, `verify`, `as_board`, `apply`. Whole blocks that stay or go together: `attempt`, `variants`, `reject`, `choose`, `attempts`, `report`.
 - [`Shape`](Shape.md): one pad, track, via, or pour from `b.shapes(...)`.
 
@@ -27,7 +27,7 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 - [`Circuit`](Circuit.md): a few parts with a source and a load, for ngspice: `resistor`, `capacitor`, `inductor`, `diode`, `mosfet`, `voltage`, `current`, `load`, `set`, `remove`, `parts`, `nets`, `gaps`, `netlist`, `transient`, `impedance`, `gain`.
 - [`Transient`](Transient.md): voltages and currents over time: `time`, `signal`, `at`, `crossings`, `energy`, `points`, `chart`.
 - [`chart`](chart.md): draw lines over each other: variants of a circuit, or an impedance over frequency.
-- [`impedance`, `current`, `heat`, `fields`](Board.md) of a `Board`: what happens in the copper of the board. See [Fields on the board](../fields.md).
+- [`impedance`, `inductance`, `current`, `heat`, `fields`](Board.md) of a `Board`: what happens in the copper of the board. See [Fields on the board](../fields.md).
 - [`impedance_calculate`](tools.md#impedance_calculate): how wide a line has to be, before there is one. [`stackup_list`](tools.md#stackup_list) and [`stackup_apply`](tools.md#stackup_apply) bring the stackup of a factory into the board. See [Stackups and track widths](../stackups.md).
 - [`ghdl_run`](tools.md#ghdl_run): whether chips work together. [`spice_run`](tools.md#spice_run), [`elmer_run`](tools.md#elmer_run), and [`openems_run`](tools.md#openems_run) take an input that you wrote by hand, for what nothing above answers.
 

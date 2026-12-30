@@ -190,6 +190,7 @@ Take a formula, a table of the knowledge files, or a test first. When they do no
 | How high does this voltage or current go, does it ring, is the filter damped, what does this transistor stage do? | A ready script above, then `schematic().circuit([...])` in a script | ngspice | [pcbcraft-spice](../pcbcraft-spice/SKILL.md) |
 | How wide is 50 or 90 Ω, before routing? | `impedance_calculate` | Elmer, or JLCPCB's server | The knowledge file about stackups |
 | Has this line 50 Ω, or this pair 90 Ω, as it is routed? | `b.impedance` in a script | Elmer | [pcbcraft-fields](../pcbcraft-fields/SKILL.md) |
+| Is this decoupling capacitor any good, is one via enough, what does the clamp have in series? | `b.inductance` | None | the same |
 | How much voltage is lost in the copper, and how warm does it get? | `b.current` | Elmer | the same |
 | How warm does the board get under this part, and do more vias help? | `b.heat` | Elmer | the same |
 | What does a gap in the plane or a via do to a fast signal? | The ready script `plane-gaps` finds gaps, and `b.fields` says what one costs | openEMS | the same |

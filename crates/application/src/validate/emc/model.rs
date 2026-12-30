@@ -1,9 +1,8 @@
 //! The board reduced to what the EMC checks measure: parts with pads, track
 //! centrelines, zones, deduplicated vias, and the Edge.Cuts outline.
 
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pcbcraft_domain::geometry::{
     boundary_segments, distance, outline_area, outline_window, BoardFacts, BoardGeometry,
@@ -101,7 +100,7 @@ pub(super) struct Zone<'a> {
     pub window: Window,
     pub area: f64,
     pub outline: &'a Outline,
-    segments: OnceCell<Segments>,
+    segments: OnceLock<Segments>,
 }
 
 impl Zone<'_> {
@@ -164,7 +163,7 @@ impl<'a> Model<'a> {
                             window: outline_window(&shape.occupied),
                             area: outline_area(&shape.occupied),
                             outline: &shape.occupied,
-                            segments: OnceCell::new(),
+                            segments: OnceLock::new(),
                         });
                     }
                 }

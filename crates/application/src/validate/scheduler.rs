@@ -306,6 +306,7 @@ fn record(
         item.line.details.clear();
         item.line.notes.clear();
         item.line.findings.clear();
+        item.line.held.clear();
         item.failed = false;
         item.assertions = 0;
     }
@@ -369,6 +370,7 @@ fn finished_line(group: &str, file: &str, line: super::validator::Line) -> Finis
             duration: Duration::ZERO,
             notes: line.notes,
             findings: line.details,
+            held: line.held,
         },
         assertions: line.assertions,
         failed,
@@ -387,6 +389,7 @@ fn skipped_line(group: &str, file: &str, name: &str, subtest: bool) -> FinishedT
             details: Vec::new(),
             notes: Vec::new(),
             findings: Vec::new(),
+            held: Vec::new(),
         },
         assertions: 0,
         failed: false,

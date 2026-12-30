@@ -19,7 +19,7 @@ use super::validator::{spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::disturb::{EventArgs, SupplyArgs};
 use crate::circuit::spec::{with_circuit, CircuitSpec};
 use crate::circuit::Circuit;
-use crate::ports::{CircuitSimulator, Finding};
+use crate::ports::{CircuitSimulator, Finding, Held};
 
 pub struct PortImmunity;
 
@@ -287,6 +287,7 @@ impl Event {
             self.what.standard()
         )];
         let mut findings: Vec<Finding> = Vec::new();
+        let mut held = Vec::new();
         for what in std::iter::once(self.what).chain(self.what.turned()) {
             let result = self.result(simulator, &what)?;
             // With both signs each text says for which it is.
@@ -302,6 +303,10 @@ impl Event {
                     text: format!("{sign}{}", own.text),
                     ..own
                 }));
+                held.extend(line.held.into_iter().map(|own| Held {
+                    what: format!("{sign}{}", own.what),
+                    ..own
+                }));
                 if let Some(drift) = drift(&what, expected, &result)? {
                     notes.push(format!("{sign}{drift}"));
                 }
@@ -315,6 +320,7 @@ impl Event {
         let count = findings.len();
         Ok(Line {
             notes,
+            held,
             ..Line::from_findings(&name, findings, count)
         })
     }

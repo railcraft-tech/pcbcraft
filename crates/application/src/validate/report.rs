@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::baseline::{BaselineCounts, BARE};
 use super::scheduler::{stable_label, RunTotals};
-use crate::ports::{BrokenFile, Finding, TestLine, TestStatus, Unanswered};
+use crate::ports::{BrokenFile, Finding, Held, TestLine, TestStatus, Unanswered};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RunReport {
@@ -57,10 +57,14 @@ pub struct TestName {
     pub file: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TestResult {
     #[serde(flatten)]
     pub name: TestName,
+    /// The line as it is printed, when it says more than the name: usually what
+    /// was measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
     pub status: TestStatus,
     /// It could not find out all that it is asked.
     #[serde(rename = "noResult", skip_serializing_if = "std::ops::Not::not")]
@@ -68,6 +72,9 @@ pub struct TestResult {
     /// What the test says besides its findings.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// What is inside its limits, from the tests that say it as data.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<Held>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -129,6 +136,8 @@ impl RunReport {
             test: line.group,
             file: line.file,
         };
+        let known = name.subtest.as_ref().unwrap_or(&name.file);
+        let text = (line.name != *known).then_some(line.name);
         let mut notes = line.notes;
         let before = self.findings.len();
         for finding in line.findings {
@@ -156,9 +165,11 @@ impl RunReport {
         }
         self.tests.push(TestResult {
             name,
+            line: text,
             status: line.status,
             no_result,
             notes,
+            held: line.held,
         });
     }
 }
@@ -195,6 +206,7 @@ mod tests {
             details: Vec::new(),
             notes: Vec::new(),
             findings,
+            held: Vec::new(),
         }
     }
 
@@ -252,5 +264,20 @@ mod tests {
         assert_eq!(report.findings.len(), 1);
         assert_eq!(report.findings[0].severity, FindingSeverity::Error);
         assert_eq!(report.findings[0].name.subtest, None);
+    }
+
+    #[test]
+    fn a_line_that_says_what_it_measured_keeps_its_words() {
+        let lines = vec![
+            line("peak VIN 0 V to 12 V", TestStatus::Passed, Vec::new()),
+            line("esd-path", TestStatus::Passed, Vec::new()),
+        ];
+        let report = RunReport::new(lines, &RunTotals::default(), None);
+        assert_eq!(report.tests[0].name.subtest.as_deref(), Some("peak"));
+        assert_eq!(
+            report.tests[0].line.as_deref(),
+            Some("peak VIN 0 V to 12 V")
+        );
+        assert_eq!(report.tests[1].line, None);
     }
 }

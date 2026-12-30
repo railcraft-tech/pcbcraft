@@ -74,6 +74,26 @@ pub struct Area {
     pub y_max: f64,
 }
 
+/// A value that was held against a limit and is on its right side. What is on
+/// the wrong side is a [`Finding`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Held {
+    /// Such as `VIN`, or `the energy in D1`.
+    pub what: String,
+    pub value: f64,
+    #[serde(flatten)]
+    pub limit: Limit,
+    /// The unit of the value and of the limit.
+    pub unit: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Limit {
+    Min(f64),
+    Max(f64),
+}
+
 impl Finding {
     pub fn new(status: TestStatus, text: impl Into<String>) -> Self {
         Self {

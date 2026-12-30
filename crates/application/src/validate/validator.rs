@@ -3,7 +3,7 @@
 use anyhow::Result;
 use serde_json::{json, Map, Value};
 
-use crate::ports::{Finding, TestStatus};
+use crate::ports::{Finding, Held, TestStatus};
 
 use super::scheduler::TestContext;
 
@@ -18,6 +18,8 @@ pub struct Line {
     /// compares them all and the data of a run lists them all, so nothing is
     /// left out here.
     pub details: Vec<Finding>,
+    /// What is inside its limits. The data of a run has it, and nothing prints it.
+    pub held: Vec<Held>,
     /// Findings printed; the rest are counted. `None` prints all of them.
     pub cap: Option<usize>,
     /// Print which findings of a failed line only warn.
@@ -33,6 +35,7 @@ impl Default for Line {
             status: TestStatus::Passed,
             notes: Vec::new(),
             details: Vec::new(),
+            held: Vec::new(),
             cap: None,
             marks_warnings: false,
             assertions: 1,

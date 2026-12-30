@@ -187,6 +187,7 @@ mod tests {
             details: Vec::new(),
             notes: Vec::new(),
             findings: Vec::new(),
+            held: Vec::new(),
         });
         printer.summary(&RunSummary {
             elapsed: Duration::from_millis(904),
@@ -221,6 +222,7 @@ mod tests {
             details: vec!["error: clearance".into()],
             notes: Vec::new(),
             findings: Vec::new(),
+            held: Vec::new(),
         });
         printer.summary(&RunSummary {
             elapsed: Duration::from_millis(10),
@@ -253,6 +255,7 @@ mod tests {
             details: vec!["2 parts are not compared".into(), "a finding".into()],
             notes: vec!["2 parts are not compared".into()],
             findings: Vec::new(),
+            held: Vec::new(),
         });
         let text = String::from_utf8(buffer).unwrap();
         assert_eq!(
@@ -275,6 +278,7 @@ mod tests {
             details: Vec::new(),
             notes: Vec::new(),
             findings: Vec::new(),
+            held: Vec::new(),
         });
         printer.summary(&RunSummary {
             elapsed: Duration::from_millis(1),
@@ -307,6 +311,7 @@ mod tests {
             details: vec!["0.150 mm is below the recommended 0.200 mm".into()],
             notes: Vec::new(),
             findings: Vec::new(),
+            held: Vec::new(),
         });
         printer.summary(&RunSummary {
             elapsed: Duration::from_millis(4),

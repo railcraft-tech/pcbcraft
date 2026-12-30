@@ -45,7 +45,7 @@ pub use drawing_renderer::DrawingRenderer;
 pub use easyeda::{CadDocument, EasyedaCad, FootprintStore, SavedFootprint};
 pub use fabrication::Fabrication;
 pub use field_solver::{FieldSolver, RawCase, RawFile, RawFiles, RawProgram, WaveRun, WaveSolver};
-pub use finding::{Finding, Repair};
+pub use finding::{Finding, Held, Limit, Repair};
 pub use footprint_exporter::{Exported, FootprintExporter, PartFootprint, ProjectLibrary};
 pub use footprint_library::{FootprintLibrary, InLibrary};
 pub use logic_simulator::{LogicJob, LogicLog, LogicSimulator, RunStopped};

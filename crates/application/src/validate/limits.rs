@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::validator::Line;
 use crate::circuit::arguments::amount;
 use crate::circuit::short;
-use crate::ports::{Finding, TestStatus};
+use crate::ports::{Finding, Held, Limit, TestStatus};
 
 /// `min`, `max`, or both, as the file of a test has them.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -71,6 +71,20 @@ pub(super) fn beyond(text: String, value: f64, limit: f64, unit: Unit) -> Findin
     }
 }
 
+/// `what` is a value on the right side of its limit.
+pub(super) fn within(what: &str, value: f64, limit: Limit, unit: Unit) -> Held {
+    let limit = match limit {
+        Limit::Min(own) => Limit::Min(short(own)),
+        Limit::Max(own) => Limit::Max(short(own)),
+    };
+    Held {
+        what: what.into(),
+        value: short(value),
+        limit,
+        unit: unit.symbol(),
+    }
+}
+
 /// Whether a value is above a limit by more than a rounding error.
 pub(super) fn is_above(value: f64, limit: f64) -> bool {
     value > limit + limit.abs() * 1e-9
@@ -115,6 +129,12 @@ impl Limits {
             too_high.map(|max| finding(highest, max, "above")),
             too_low.map(|min| finding(lowest, min, "below")),
         ];
+        let held = [
+            max.filter(|_| too_high.is_none())
+                .map(|max| within(what, highest.value, Limit::Max(max), unit)),
+            min.filter(|_| too_low.is_none())
+                .map(|min| within(what, lowest.value, Limit::Min(min), unit)),
+        ];
         let [from, to] = own.map(|own| labelled(own.value, unit.symbol()));
         let range = match lowest.value == highest.value {
             true => to,
@@ -122,11 +142,10 @@ impl Limits {
         };
         let findings: Vec<Finding> = findings.into_iter().flatten().collect();
         let count = findings.len();
-        Ok(Line::from_findings(
-            &format!("{name} {range}"),
-            findings,
-            count,
-        ))
+        Ok(Line {
+            held: held.into_iter().flatten().collect(),
+            ..Line::from_findings(&format!("{name} {range}"), findings, count)
+        })
     }
 }
 
@@ -167,5 +186,19 @@ mod tests {
         let line = line.unwrap();
         assert_eq!(line.name, "clamp D1 takes 20 mJ");
         assert_eq!(line.texts(), ["the energy in D1 is 20 mJ, above 10 mJ"]);
+        assert_eq!(line.held, []);
+    }
+
+    #[test]
+    fn what_is_inside_its_limit_is_said_with_the_limit() {
+        let limits = json!({ "min": "4.5V", "max": "25V" });
+        let limits: Limits = serde_json::from_value(limits).unwrap();
+        let own = [4.0, 24.0].map(|value| Reading { value, at: None });
+        let line = limits.line("rail VIN", "VIN", Unit::Volt, own).unwrap();
+        assert_eq!(line.texts(), ["VIN is 4 V, below 4.5 V"]);
+        assert_eq!(
+            serde_json::to_value(&line.held).unwrap(),
+            json!([{ "what": "VIN", "value": 24.0, "max": 25.0, "unit": "V" }])
+        );
     }
 }

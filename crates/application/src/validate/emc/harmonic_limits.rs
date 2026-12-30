@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use pcbcraft_domain::spectrum::{Band, Point};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -120,45 +121,26 @@ pub(super) fn run(settings: &Settings) -> Line {
         TestStatus::Passed,
         format!("citation: {}", settings.citation.trim()),
     ));
+    let points = settings.spectrum.iter().map(|own| Point {
+        hertz: own.frequency_hz,
+        level: own.level,
+    });
+    let points: Vec<Point> = points.collect();
     for band in &settings.bands {
         let limit = match column {
             "peak" => band.peak.as_ref(),
             "quasiPeak" => band.quasi_peak.as_ref(),
             _ => band.average.as_ref(),
         };
-        let points: Vec<&SpectralLine> = settings
-            .spectrum
-            .iter()
-            .filter(|line| {
-                line.frequency_hz + 1e-9 >= band.start_hz
-                    && line.frequency_hz <= band.stop_hz + 1e-9
-            })
-            .collect();
-        let Some(limit) = limit.filter(|_| !points.is_empty()) else {
+        let margin = limit.and_then(|limit| band.line(limit).smallest_margin(&points));
+        let Some(found) = margin else {
             findings.push(Finding::new(
                 TestStatus::Warning,
                 format!("{} not assessed", band.name),
             ));
             continue;
         };
-        let mut worst: Option<(f64, &SpectralLine, f64)> = None;
-        for point in &points {
-            let at = limit_at(limit, point.frequency_hz, band.start_hz, band.stop_hz);
-            let margin = round_db(at - point.level);
-            let replace = worst
-                .map(|(so_far, other, _)| {
-                    margin < so_far - 1e-12
-                        || ((margin - so_far).abs() < 1e-12
-                            && point.frequency_hz < other.frequency_hz)
-                })
-                .unwrap_or(true);
-            if replace {
-                worst = Some((margin, point, at));
-            }
-        }
-        let Some((margin, point, at)) = worst else {
-            continue;
-        };
+        let (point, at, margin) = (found.point, found.limit, found.decibels);
         let (status, word) = if margin + 1e-12 >= settings.design_margin_db {
             (TestStatus::Passed, "at_or_below_limit_screen")
         } else if margin >= 0.0 {
@@ -168,32 +150,26 @@ pub(super) fn run(settings: &Settings) -> Line {
         };
         let text = format!(
             "{} {:.0} Hz level {:.3} limit {:.3} margin {:.3} dB {word}",
-            band.name, point.frequency_hz, point.level, at, margin
+            band.name, point.hertz, point.level, at, margin
         );
         findings.push(Finding::new(status, text).measured(point.level, at, "dB"));
     }
     finish("harmonic-limits", findings)
 }
 
-fn limit_at(limit: &LimitValue, frequency: f64, start_hz: f64, stop_hz: f64) -> f64 {
-    match limit {
-        LimitValue::Flat(value) => *value,
-        LimitValue::Slope { start, stop } => {
-            if (stop_hz - start_hz).abs() < 1e-9 || (frequency - start_hz).abs() <= 1e-6 {
-                return *start;
-            }
-            if (frequency - stop_hz).abs() <= 1e-6 {
-                return *stop;
-            }
-            let value = start
-                + (stop - start) * (frequency / start_hz).log10() / (stop_hz / start_hz).log10();
-            round_db(value)
+impl BandLimit {
+    fn line(&self, limit: &LimitValue) -> Band {
+        let (start, stop) = match limit {
+            LimitValue::Flat(value) => (*value, *value),
+            LimitValue::Slope { start, stop } => (*start, *stop),
+        };
+        Band {
+            from: self.start_hz,
+            to: self.stop_hz,
+            start,
+            stop,
         }
     }
-}
-
-fn round_db(value: f64) -> f64 {
-    (value * 1e6).round() / 1e6
 }
 
 pub(super) fn schema() -> Value {
@@ -293,5 +269,44 @@ mod tests {
             .details
             .iter()
             .any(|detail| detail.text.contains("not a compliance determination")));
+    }
+
+    /// Baselines and scripts know these texts.
+    #[test]
+    fn each_band_is_judged_at_the_point_with_the_smallest_margin() {
+        let settings = json!({
+            "designMarginDb": 3,
+            "citation": " a table ",
+            "spectrum": [
+                { "frequencyHz": 5000000, "level": 51.5 },
+                { "frequencyHz": 1000000, "level": 61 },
+                { "frequencyHz": 1700000, "level": 61 },
+                { "frequencyHz": 500000, "level": 60 }
+            ],
+            "bands": [
+                { "name": "falling", "startHz": 500000, "stopHz": 1800000, "peak": { "start": 70, "stop": 60 } },
+                { "name": "flat", "startHz": 1800000, "stopHz": 5000000, "peak": 54 },
+                { "name": "other", "startHz": 500000, "stopHz": 1800000, "average": 50 },
+                { "name": "empty", "startHz": 6000000, "stopHz": 7000000, "peak": 50 }
+            ]
+        });
+        let line = super::run(&serde_json::from_value(settings).unwrap());
+        assert_eq!(line.status, TestStatus::Failed);
+        assert_eq!(
+            line.texts(),
+            [
+                "falling 1700000 Hz level 61.000 limit 60.446 margin -0.554 dB above_limit_screen",
+                "flat 5000000 Hz level 51.500 limit 54.000 margin 2.500 dB near_limit",
+                "other not assessed",
+                "empty not assessed",
+                "This comparison is not a compliance determination.",
+                "citation: a table",
+            ]
+        );
+        let worst = &line.details[0];
+        assert_eq!(
+            (worst.value, worst.limit, worst.unit),
+            (Some(61.0), Some(60.446225), Some("dB"))
+        );
     }
 }

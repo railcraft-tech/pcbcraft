@@ -243,6 +243,25 @@ Leave pins open on purpose, with KiCad's cross on them. A part instead of a pin 
 
 A note on a sheet or in a group: `at`, the left end of its first line at half the height, `size` in millimetres, 1.27 without it, `sheet`, and `group`. Use it for what the drawing does not say, such as `"I2C address 0x48"`. What a sheet is for goes into its `description`.
 
+### .set_text(id, args)
+
+Change a text that is there: `text`, the new words, `at`, and `size` in millimetres. What is left out stays as it is, also what pcbcraft does not know, such as bold or a colour. The ids are in [`s.sheets`](Schematic.md#sheets) under `notes`. `at` counts as it does there. The answer has `sheet` and `group`.
+
+```rhai
+// needs: schematic
+let s = schematic();
+let d = s.draft();
+for sheet in s.sheets {
+    for note in sheet.notes {
+        if note.kind != "text" || !note.text.contains("0x48") { continue; }
+        let words = note.text;
+        words.replace("0x48", "0x49");
+        d.set_text(note.id, #{ text: words });
+    }
+}
+d.report()
+```
+
 ## Tidying up
 
 ### .clear(args)
@@ -295,7 +314,7 @@ What the draft adds up to:
 |---|---|
 | `ok` | The next seven lists are empty |
 | `refused` | Parts that were not placed or moved, or did not get another symbol, and have no other place yet: `ref`, `step`, and `near`, what they would be too near to |
-| `violations` | What the draft makes hard to read, as [`problems`](Schematic.md#problems) has it, with `group` and with `at` counted from its zero |
+| `violations` | What the draft makes hard to read, as [`problems`](Schematic.md#problems) has it, with `group` and with `at` counted from its zero. A flaw that was there before counts only when one of the two things came there or moved |
 | `noRoom` | What was asked for and has no place on the paper: a group, or a line or a label at a pin, also at one on the box of a sheet. `near` names up to three things that are in the way at a pin. `U4 itself` means that the pin points into its own symbol |
 | `openPins` | Pins of new parts that nothing is connected to |
 | `withoutSource` | Supply nets on which KiCad finds no source |
@@ -356,7 +375,7 @@ Let KiCad check the draft on a copy of the project, and compare it with the proj
 | `ok` | No new error, no wrong connection, and `isReadable` |
 | `isReadable` | `violations` and `noRoom` are empty |
 | `errors` | The number of new findings that are errors |
-| `appeared` | New findings of the ERC: `rule`, `severity`, `message`, `sheet`, and `items` with `what`, `at`, and `group` |
+| `appeared` | New findings of the ERC: `rule`, `severity`, `message`, `sheet`, and `items` with `what`, `at`, `atMm`, and `group` |
 | `gone` | Errors that the draft solves, in the same form |
 | `goneWarnings` | How many warnings of each rule are gone |
 | `wrong` | Pins that KiCad's netlist connects differently than the draft, or does not have. KiCad 11 leaves out a pin for which the footprint has no pad |

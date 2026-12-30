@@ -11,7 +11,7 @@ use pcbcraft_domain::validate::{Severity, Violation, ViolationItem};
 use serde_json::{json, Value};
 
 use super::draft::Draft;
-use super::read::spot_json;
+use super::read::set_spot;
 use super::Basis;
 use crate::geometry::{by_place, by_uuid, total, unmatched};
 use crate::ports::{ErcFinding, SchematicFiles, SchematicTrial, TrialNet};
@@ -108,7 +108,7 @@ impl Draft {
             let page = self.state.plan.page(&own.finding.sheet).ok();
             finding_json(own.finding, |value, at| match page {
                 Some(page) => self.set_place(value, page, at),
-                None => value["at"] = spot_json(at),
+                None => set_spot(value, at, Spot::default()),
             })
         });
         // What a draft makes better is of no use in every detail.
@@ -118,9 +118,11 @@ impl Draft {
         for own in gone_warnings {
             *by_rule.entry(&own.finding.violation.kind).or_default() += 1;
         }
-        let gone = gone
-            .iter()
-            .map(|own| finding_json(own.finding, |value, at| value["at"] = spot_json(at)));
+        let gone = gone.iter().map(|own| {
+            finding_json(own.finding, |value, at| {
+                set_spot(value, at, Spot::default())
+            })
+        });
         let answer = json!({
             "ok": confirmed && is_readable,
             "isReadable": is_readable,

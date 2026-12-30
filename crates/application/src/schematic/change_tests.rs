@@ -275,6 +275,42 @@ fn texts_drawings_and_leftovers_go() {
         (&json!(false), &json!([]))
     );
     let mut by_id = draft.clone();
+    let words = json!({"kind": "set_text", "id": "old", "text": "New block diagram"});
+    let answer = step(&mut by_id, words);
+    assert_eq!(
+        (&answer["ok"], &answer["sheet"]),
+        (&json!(true), &json!("/"))
+    );
+    let look = json!({"kind": "set_text", "id": "old", "at": [30, 100], "size": 2});
+    step(&mut by_id, look);
+    let note = by_id.as_basis().sheets()[0]["notes"][0].clone();
+    assert_eq!(note["text"], "New block diagram");
+    assert_eq!(
+        (&note["at"], &note["size"]),
+        (&json!([30, 100]), &json!(2.0))
+    );
+    let mistakes = [
+        (
+            json!({"kind": "set_text", "id": "old"}),
+            "say what is to be different",
+        ),
+        (
+            json!({"kind": "set_text", "id": "old", "text": " "}),
+            "the text is empty",
+        ),
+        (
+            json!({"kind": "set_text", "id": "arrow", "size": 2}),
+            "is a drawing",
+        ),
+        (
+            json!({"kind": "set_text", "id": "none", "size": 2}),
+            "no text and no drawing",
+        ),
+    ];
+    for (own, why) in mistakes {
+        let err = refused(&mut by_id, own);
+        assert!(err.contains(why), "{err}");
+    }
     step(&mut by_id, json!({"kind": "clear", "ids": ["arrow"]}));
     let answer = step(&mut by_id, json!({"kind": "clear", "sheet": "/"}));
     assert_eq!(answer["count"], 1);

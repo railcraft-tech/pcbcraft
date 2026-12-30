@@ -52,11 +52,16 @@ pub(super) fn justify(style: Style) -> Option<String> {
     (!across.is_empty() || !down.is_empty()).then(|| format!("(justify{across}{down})"))
 }
 
+pub(super) fn font_size(size: i64) -> String {
+    let size = length(size);
+    format!("(size {size} {size})")
+}
+
 pub(super) fn effects(style: Style) -> String {
-    let size = length(style.size);
+    let size = font_size(style.size);
     let bold = if style.bold { " (bold yes)" } else { "" };
     let justify = justify(style).unwrap_or_default();
-    format!("(effects (font (size {size} {size}){bold}) {justify})")
+    format!("(effects (font {size}{bold}) {justify})")
 }
 
 /// Where a field is and which way it reads.

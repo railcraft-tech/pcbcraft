@@ -27,6 +27,13 @@ pub(super) fn spot_json(spot: Spot) -> Value {
     json!([steps(spot.x), steps(spot.y)])
 }
 
+/// Sets where something is: in steps from the zero of a group or of the sheet,
+/// and in millimetres from the corner of the sheet, as KiCad shows it.
+pub(super) fn set_spot(value: &mut Value, at: Spot, zero: Spot) {
+    value["at"] = spot_json(at - zero);
+    value["atMm"] = json!([round(mm(at.x)), round(mm(at.y))]);
+}
+
 pub(super) fn area_json(area: Area) -> Value {
     json!({
         "xMin": steps(area.min.x),
@@ -62,8 +69,8 @@ pub(super) fn flaw_json(sheet: &Sheet, path: &str, flaw: &Flaw) -> Value {
     let mut value = json!({
         "rule": flaw.kind,
         "what": sheet.name_of(flaw.owner, path),
-        "at": spot_json(flaw.at),
     });
+    set_spot(&mut value, flaw.at, Spot::default());
     if let Some(other) = flaw.other {
         value["other"] = json!(sheet.name_of(other, path));
     }
@@ -172,8 +179,10 @@ impl Basis {
                 "kind": Clearable::of(own.kind),
                 "area": area_json(own.note.area),
             });
-            if let NoteKind::Text { text, .. } = &own.note.kind {
+            if let NoteKind::Text { text, at, style } = &own.note.kind {
                 value["text"] = json!(text);
+                value["at"] = spot_json(*at);
+                value["size"] = json!(round(mm(style.size)));
             }
             if let Place::Group(group) = own.place {
                 value["group"] = json!(self.plan.groups()[group].name);
@@ -212,6 +221,12 @@ impl Basis {
             "in_bom": symbol.in_bom,
             "in_pos": symbol.in_pos,
         });
+        let others = ["Reference", "Value", "Footprint"];
+        let fields = symbol.fields.iter();
+        let fields = fields.filter(|own| !others.contains(&&*own.name) && !own.value.is_empty());
+        value["fields"] = fields
+            .map(|field| (field.name.clone(), json!(field.value)))
+            .collect();
         if let Place::Group(group) = found.place {
             value["group"] = json!(self.plan.groups()[group].name);
         }
@@ -224,18 +239,11 @@ impl Basis {
         value
     }
 
-    /// One part with its fields, and all pins with the nets that they are on.
+    /// One part, and all pins with the nets that they are on.
     pub fn part(&self, reference: &str) -> Result<Value> {
         let units = self.plan.part(reference)?;
         let first = &units[0];
         let mut value = self.part_json(first);
-        let fields = first.symbol.fields.iter();
-        let others = ["Reference", "Value", "Footprint"];
-        let fields =
-            fields.filter(|field| !others.contains(&&*field.name) && !field.value.is_empty());
-        value["fields"] = fields
-            .map(|field| (field.name.clone(), json!(field.value)))
-            .collect();
         value["pins"] = self.pins_of(&units);
         if units.len() > 1 {
             value["units"] = units.iter().map(|found| self.part_json(found)).collect();

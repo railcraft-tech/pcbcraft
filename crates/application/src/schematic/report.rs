@@ -11,7 +11,7 @@ use pcbcraft_domain::schematic::{
 use serde_json::{json, Value};
 
 use super::draft::{Act, Draft, Drawn};
-use super::read::{area_json, flaw_json, references, spot_json};
+use super::read::{area_json, flaw_json, references, set_spot, spot_json};
 
 /// A sheet that a draft changes.
 pub(super) struct Changed<'a> {
@@ -62,16 +62,16 @@ impl Draft {
         })
     }
 
-    /// Sets `at` to a place on a page as a step would have it: with the `group`
-    /// that is there, and counted from its zero.
+    /// Sets the place of something on a page as a step would have it: with the
+    /// `group` that is there, and counted from its zero.
     pub(super) fn set_place(&self, value: &mut Value, page: usize, at: Spot) {
         let drawing = &self.drawn().drawing;
         let sheet_of = |page: usize| drawing.schematic.pages[page].sheet;
-        value["at"] = spot_json(at);
+        set_spot(value, at, Spot::default());
         for (group, drawn) in self.state.plan.groups().iter().zip(&drawing.groups) {
             let is_there = sheet_of(group.page) == sheet_of(page);
             if let Some(drawn) = drawn.filter(|drawn| is_there && drawn.area.holds(at)) {
-                value["at"] = spot_json(at - drawn.zero);
+                set_spot(value, at, drawn.zero);
                 value["group"] = json!(group.name);
             }
         }

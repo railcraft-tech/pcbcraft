@@ -129,6 +129,7 @@ For a new revision:
 
 - **Another symbol for a part**: `d.set("U1", #{ symbol: "Library:Name", value: ... })`, and `d.refresh_symbol("U1")` when its symbol was corrected in the library. Never delete the part and place it again: it would lose its id, its fields, and its footprint on the board. Read `gonePins` and `newPins` in the answer.
 - **Leftovers**: `s.problems()` lists lines, labels, and supply symbols that no part is connected to as `orphan`. `d.sweep()` takes them away, and `d.clear("MCU")` takes loose texts and drawings. Say what goes before you apply it, because a label can wait for a part that comes later.
+- **Texts that are not true any more**, such as an I2C address or the name of a chip: `d.set_text(id, #{ text: "..." })`, with the ids of `s.sheets` under `notes`. After a change of a part look through these texts, because nothing else finds them.
 - **Title blocks**: `d.sheet("/", #{ rev: "B", date: "2026-12-28", all_sheets: true })`.
 - **Not in the BOM or the position files**: `in_bom: false` and `in_pos: false` in `place` and `set`.
 - **Label or line** at some pins, when the usual choice is not good: `style: "label"` or `"line"` in `net` and `connect`.

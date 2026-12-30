@@ -1,7 +1,7 @@
 //! Takes away what no step for a part would find: texts and drawings, and what
 //! is left of parts that are gone.
 
-use super::super::{Note, Orphan};
+use super::super::{units, Note, Orphan, Placed, Style};
 use super::*;
 
 /// Kinds of things that connect nothing.
@@ -94,18 +94,60 @@ impl Plan {
     /// Takes the texts and drawings with these ids away.
     pub fn remove_notes(&mut self, ids: &[String]) -> Fallible<()> {
         for id in ids {
-            let places = (0..self.schematic.sheets.len()).map(Place::Sheet);
-            let mut places = places.chain((0..self.groups.len()).map(Place::Group));
-            let found = places.find_map(|place| {
-                let mut notes = self.content(place).notes.iter();
-                Some((place, notes.position(|note| note.id == *id)?))
-            });
-            let Some((place, index)) = found else {
-                refuse!("no text and no drawing has the id '{id}'. s.sheets lists them under notes, without the frames and titles of groups")
-            };
+            let (place, index) = self.note_place(id)?;
             self.content_mut(place).notes.remove(index);
         }
         Ok(())
+    }
+
+    /// Gives a text other words, another place, or another size in millimetres.
+    /// How it looks otherwise stays. Returns where it is.
+    pub fn edit_text(
+        &mut self,
+        id: &str,
+        words: Option<&str>,
+        at: Option<Spot>,
+        size: Option<f64>,
+    ) -> Fallible<Place> {
+        let (place, index) = self.note_place(id)?;
+        let note = &mut self.content_mut(place).notes[index];
+        let NoteKind::Text {
+            text,
+            at: was,
+            style,
+        } = &note.kind
+        else {
+            refuse!("'{id}' is a drawing and has no words")
+        };
+        let mut new = note.clone();
+        if words.is_some() || size.is_some() {
+            if note.area != style.ink(text).moved(*was) {
+                refuse!("the text '{id}' is turned or in a box. Only its place can be changed here")
+            }
+            let style = Style {
+                size: size.map_or(style.size, units),
+                ..*style
+            };
+            new = Note::text(note.id.clone(), words.unwrap_or(text), *was, style);
+        }
+        if let Some(at) = at {
+            new.shift(at - *was);
+        }
+        *note = new;
+        Ok(place)
+    }
+
+    fn note_place(&self, id: &str) -> Fallible<(Place, usize)> {
+        let places = (0..self.schematic.sheets.len()).map(Place::Sheet);
+        let mut places = places.chain((0..self.groups.len()).map(Place::Group));
+        let found = places.find_map(|place| {
+            let mut notes = self.content(place).notes.iter();
+            Some((place, notes.position(|note| note.id == *id)?))
+        });
+        match found {
+            Some(found) => Ok(found),
+            None => refuse!("no text and no drawing has the id '{id}'. s.sheets lists them under notes, without the frames and titles of groups"),
+        }
     }
 
     /// Takes away what no part is connected to on a sheet, and pins of boxes that

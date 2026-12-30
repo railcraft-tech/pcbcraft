@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use pcbcraft_application::ports::{SchematicFiles, SchematicTrial, SheetStore, SymbolLibrary};
 use pcbcraft_domain::schematic::{
-    Label, LabelKind, LabelShape, NoteKind, PinMatch, Placed, Plan, Spot, Stamp, Turn, Use, Way,
-    Wire,
+    units, Label, LabelKind, LabelShape, Note, NoteKind, PinMatch, Placed, Plan, Spot, Stamp,
+    Style, Turn, Use, Way, Wire,
 };
 
 use super::trial::Copy;
@@ -179,6 +179,40 @@ fn a_moved_part_keeps_what_is_not_understood() {
     assert!(text.contains("(at 76.2 76.2 90)"), "{text}");
     assert!(text.contains("(color 1 2 3 1)"), "{text}");
     assert!(text.contains("(uuid \"pin-1\")"), "{text}");
+}
+
+#[test]
+fn a_text_with_other_words_keeps_its_font_and_its_colour() {
+    let content = r#"(text "Sense 8.3 V" (exclude_from_sim yes) (at 80 40 0)
+            (effects (font (face "Serif") (size 2 2) (bold yes) (color 1 2 3 1)) (justify left))
+            (uuid "words"))"#;
+    let before = sheet("main", &resistor("own:R", 1.27), content);
+    let (_folder, main) = project(&[("demo.kicad_sch", before)]);
+    let written = changed(&main, |new| {
+        let note = &mut new.sheets[0].notes[0];
+        let NoteKind::Text { style, .. } = &note.kind else {
+            panic!("{note:?}");
+        };
+        let style = Style {
+            size: units(2.5),
+            ..*style
+        };
+        let at = Spot::from_mm(80.01, 50.8);
+        *note = Note::text(note.id.clone(), "Sense \"7.9 V\"", at, style);
+    });
+    let text = &written["demo.kicad_sch"];
+    for own in [
+        r#"(text "Sense \"7.9 V\""#,
+        "(exclude_from_sim yes)",
+        "(at 80.01 50.8 0)",
+        r#"(face "Serif")"#,
+        "(size 2.5 2.5)",
+        "(bold yes)",
+        "(color 1 2 3 1)",
+        "(justify left)",
+    ] {
+        assert!(text.contains(own), "no {own} in {text}");
+    }
 }
 
 #[test]

@@ -145,6 +145,7 @@ impl SheetText {
         change.simple("label", &old.labels, &new.labels, items::label)?;
         let note = |own: &Note| match self.form(&own.id) {
             Some(text) if own.kind == NoteKind::Frame => resized(text, own.area),
+            Some(text) if matches!(own.kind, NoteKind::Text { .. }) => retold(text, own),
             _ => items::note(own),
         };
         change.simple("drawing", &old.notes, &new.notes, note)?;
@@ -700,6 +701,35 @@ fn resized(text: &str, area: Area) -> Option<String> {
     for (name, corner) in [("start", area.min), ("end", area.max)] {
         let place = format!("({name} {})", items::xy(corner));
         edits.replace(form.child(text, name)?, place);
+    }
+    Some(edits.made_in(text))
+}
+
+/// The text of a note with other words, another place, or another size. Its
+/// colour and its font look as before.
+fn retold(text: &str, own: &Note) -> Option<String> {
+    let NoteKind::Text {
+        text: words,
+        at,
+        style,
+    } = &own.kind
+    else {
+        return None;
+    };
+    let form = Form::first(text)?;
+    let mut edits = Edits::default();
+    edits.replace_span(form.string_span(text, 0)?, quoted(words));
+    let [x, y, ..] = form.child(text, "at")?.number_spans(text)[..] else {
+        return None;
+    };
+    edits.replace_span((x.0, y.1), items::xy(*at));
+    let size = items::font_size(style.size);
+    let font = form
+        .child(text, "effects")
+        .and_then(|own| own.child(text, "font"))?;
+    match font.child(text, "size") {
+        Some(old) => edits.replace(old, size),
+        None => edits.insert(font.end - 1, size),
     }
     Some(edits.made_in(text))
 }

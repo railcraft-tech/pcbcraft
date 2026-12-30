@@ -591,7 +591,8 @@ fn one_more_unit_is_like_the_first() {
     let part = draft.as_basis().part("U1").unwrap();
     assert_eq!(part["units"].as_array().unwrap().len(), 2);
     assert_eq!(part["units"][1]["value"], "LM358");
-    assert_eq!(part["fields"]["MPN"], "LM358D");
+    assert_eq!(part["fields"], json!({ "MPN": "LM358D" }));
+    assert_eq!(draft.as_basis().parts()[0]["fields"], part["fields"]);
     // A value may come as a number.
     let set = step(&mut draft, json!({"kind": "set", "ref": "U1", "value": 47}));
     assert_eq!(set["value"], "47");
@@ -997,7 +998,7 @@ fn kicad_has_the_last_word() {
     );
     assert_eq!(
         answer["appeared"][0]["items"][0],
-        json!({"what": "Symbol d", "at": [46, 40]})
+        json!({"what": "Symbol d", "at": [46, 40], "atMm": [58.42, 50.8]})
     );
     assert_eq!(
         answer["wrong"],

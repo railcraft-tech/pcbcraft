@@ -26,6 +26,8 @@ pub enum Step {
     /// These pins stay open.
     NoConnect(PinsStep),
     Text(TextStep),
+    /// Changes a text that is there.
+    SetText(SetTextStep),
     /// Takes texts and drawings away.
     Clear(ClearStep),
     /// Takes away what no part is connected to.
@@ -251,6 +253,17 @@ pub struct TextStep {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SetTextStep {
+    /// One of the ids of `s.sheets`.
+    pub id: String,
+    pub text: Option<String>,
+    pub at: Option<Steps>,
+    /// In millimetres.
+    pub size: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ClearStep {
     pub sheet: Option<String>,
     pub group: Option<String>,
@@ -372,6 +385,7 @@ impl Step {
             Self::Disconnect(own) => format!("disconnect {}", pins(&own.pins)),
             Self::NoConnect(own) => format!("no_connect {}", pins(&own.pins)),
             Self::Text(own) => format!("text \"{}\"", own.text),
+            Self::SetText(own) => format!("set_text {}", own.id),
             Self::Clear(own) => match (&own.ids, &own.group, &own.sheet) {
                 (Some(ids), ..) => format!("clear {}", ids.join(", ")),
                 (None, Some(place), _) | (None, None, Some(place)) => format!("clear {place}"),

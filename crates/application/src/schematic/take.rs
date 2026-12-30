@@ -68,6 +68,7 @@ impl State {
             Step::Disconnect(own) => self.disconnect(own),
             Step::NoConnect(own) => self.no_connect(own),
             Step::Text(own) => self.text(own),
+            Step::SetText(own) => self.set_text(own),
             Step::Clear(own) => self.clear(own),
             Step::Sweep(own) => self.sweep(own),
         }
@@ -842,17 +843,27 @@ impl State {
     fn text(&mut self, mut own: TextStep) -> Result<Taken> {
         let (sheet, group) = (own.sheet.as_deref(), own.group.as_deref());
         let place = self.place_for(sheet, group, None, Some(own.at))?;
-        ensure!(!own.text.trim().is_empty(), "the text is empty");
         let size = own.size.unwrap_or(1.27);
-        ensure!(
-            (0.5..=20.0).contains(&size),
-            "the size of a text is in millimetres, from 0.5 to 20"
-        );
+        check_text(Some(&own.text), Some(size))?;
         self.plan().write(&own.text, own.at.spot(), size, place);
         let (sheet, group) = self.names_of(place);
         (own.sheet, own.group) = self.stored(place);
         let answer = json!({"sheet": sheet, "group": group});
         Ok(Taken::done(Step::Text(own), answer))
+    }
+
+    fn set_text(&mut self, own: SetTextStep) -> Result<Taken> {
+        let (words, at) = (own.text.as_deref(), own.at.map(Steps::spot));
+        ensure!(
+            words.is_some() || at.is_some() || own.size.is_some(),
+            "say what is to be different: text, at, or size. d.clear(#{{ ids: [\"{}\"] }}) takes it away",
+            own.id
+        );
+        check_text(words, own.size)?;
+        let place = self.plan().edit_text(&own.id, words, at, own.size)?;
+        let (sheet, group) = self.names_of(place);
+        let answer = json!({"sheet": sheet, "group": group});
+        Ok(Taken::done(Step::SetText(own), answer))
     }
 
     fn clear(&mut self, mut own: ClearStep) -> Result<Taken> {
@@ -905,6 +916,18 @@ impl State {
         }
         Ok(Taken::done(Step::Sweep(own), answer))
     }
+}
+
+fn check_text(words: Option<&str>, size: Option<f64>) -> Result<()> {
+    ensure!(
+        words.is_none_or(|words| !words.trim().is_empty()),
+        "the text is empty"
+    );
+    ensure!(
+        size.is_none_or(|size| (0.5..=20.0).contains(&size)),
+        "the size of a text is in millimetres, from 0.5 to 20"
+    );
+    Ok(())
 }
 
 const NO_PLACE: &str = "say where with at: [x, y], or with from: \"U1.3\" and by: [x, y], in steps of 1.27 mm to the right and down";

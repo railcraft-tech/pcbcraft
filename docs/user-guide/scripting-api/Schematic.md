@@ -19,7 +19,7 @@ A failing method throws the same map as a tool, a [`ToolError`](ToolError.md), w
 
 ## Places and names
 
-**Places are steps of 1.27 mm**, the grid that KiCad's pins sit on, from the upper left corner of the sheet to the right and down: `[10, 4]` is 12.7 mm to the right and 5.08 mm down. Every pin is a whole number of steps. Things that are not on the grid have decimals. Only the room between things, in the keys that end in `Mm`, is in millimetres.
+**Places are steps of 1.27 mm**, the grid that KiCad's pins sit on, from the upper left corner of the sheet to the right and down: `[10, 4]` is 12.7 mm to the right and 5.08 mm down. Every pin is a whole number of steps. Things that are not on the grid have decimals. Only keys that end in `Mm` are in millimetres: the room between things, and `atMm`, the place on the sheet as KiCad shows it, for whoever looks there.
 
 **Sheets** are named by their path, as in KiCad: `/` is the main sheet, `/Power/` the sheet named Power on it, and `/Power/Input/` one below that. Where a method takes a sheet, the name alone or its file will do when only one sheet has it: `Input`, or `input.kicad_sch`.
 
@@ -53,7 +53,7 @@ Every sheet, one map for each place in the project that shows it, in the order o
 | `parts` | The number of its parts |
 | `groups` | The groups of parts: `group`, the name for a draft, `title`, `area`, and `parts`, their references |
 | `frames` | Frames with a title that a draft cannot use as a group: `title`, `area`, and `why` |
-| `notes` | Texts and drawings that belong to no frame: `id`, `kind`, that is `text`, `graphics`, or `pictures`, `text`, `area`, and `group` when it is in one. [`clear`](SchematicDraft.md#clearargs) takes them away |
+| `notes` | Texts and drawings that belong to no frame: `id`, `kind`, that is `text`, `graphics`, or `pictures`, `text`, `area`, and `group` when it is in one. A text also has `at`, the left end of its first line, and `size` in millimetres. [`clear`](SchematicDraft.md#clearargs) takes them away, and [`set_text`](SchematicDraft.md#set_textid-args) changes a text |
 | `isShared` | Another sheet of the project shows the same file. A change to one is a change to all of them |
 
 A group is a rectangle with a title inside its upper edge. Anything drawn like that is one, also when a person drew it. It is called by the first line of its title. When two groups are called the same, the second is `Load (2)`.
@@ -62,7 +62,7 @@ An area is `#{ xMin, yMin, xMax, yMax }` in steps.
 
 ### .parts
 
-Every part, sorted by its reference, and once for each of its units: `ref`, `value`, `symbol` as `Library:Name`, `footprint`, `sheet`, `group` when it is in one, `at`, `rotation`, `mirror` when it is mirrored, `unit` when it has several, `dnp`, true for a part that is not fitted, and `in_bom` and `in_pos`, whether it is in the bill of materials and in the position files. Supply symbols and flags are not in the list.
+Every part, sorted by its reference, and once for each of its units: `ref`, `value`, `symbol` as `Library:Name`, `footprint`, `sheet`, `group` when it is in one, `at`, `rotation`, `mirror` when it is mirrored, `unit` when it has several, `dnp`, true for a part that is not fitted, `in_bom` and `in_pos`, whether it is in the bill of materials and in the position files, and `fields`, its other fields as a map, such as `MPN`. Supply symbols and flags are not in the list.
 
 ### .nets
 
@@ -70,7 +70,7 @@ Every net with a name or a connection: `net`, `pins`, how many pins of parts are
 
 ### .part(reference)
 
-One part, as in `.parts`, with `fields`, its other fields as a map, and `pins`. A part with several units has `units` as well, with the place of each.
+One part, as in `.parts`, with `pins`. A part with several units has `units` as well, with the place of each.
 
 ### .pins(reference)
 
@@ -137,7 +137,7 @@ What makes the sheets hard to read, and what is left over, as an array:
 | `outside` | It goes over the border of the paper, or over the title block |
 | `orphan` | A line, a label, or a supply symbol that no part is connected to, or the pin of a sheet box without a label on its sheet. [`sweep`](SchematicDraft.md#sweepsheet) takes them away |
 
-Each has `what`, `other`, the second thing, `at`, and `sheet`. This is about reading only. Whether the circuit is right is up to KiCad's ERC: `tests_run` with an [`ERCValidator`](../tests.md) runs it.
+Each has `what`, `other`, the second thing, `at`, `atMm`, and `sheet`. This is about reading only. Whether the circuit is right is up to KiCad's ERC: `tests_run` with an [`ERCValidator`](../tests.md) runs it.
 
 ### .picture(args)
 

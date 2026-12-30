@@ -266,6 +266,7 @@ pub static EXPOSED: &[Exposed] = &[
             "disconnect",
             "no_connect",
             "text",
+            "set_text",
             "refresh_symbol",
             "clear",
             "sweep",

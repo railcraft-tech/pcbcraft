@@ -33,6 +33,7 @@ pub fn register(registrar: &mut Registrar) {
         ("set", "ref"),
         ("delete", "ref"),
         ("text", "text"),
+        ("set_text", "id"),
     ] {
         registrar.method(
             TYPE,

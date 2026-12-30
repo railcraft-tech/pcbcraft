@@ -1,6 +1,7 @@
 //! What makes a page hard to read. The same rules find the free places while a
 //! page is drawn.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -72,18 +73,47 @@ pub fn flaws(sheet: &Sheet, path: &str) -> Vec<Flaw> {
 
 /// The flaws that a change to a sheet is the reason for, and how many others it
 /// has. They are about something that was added or changed. What was moved
-/// together is to each other as before.
+/// together is to each other as before, and so are two things that stayed
+/// where they were and had the same flaw, whatever else changed about them.
 pub fn new_flaws(before: &Sheet, after: &Sheet, path: &str) -> (Vec<Flaw>, usize) {
     let moves = after.moves_since(before);
     let move_of = |owner: Owner| moves.get(after.id_of(owner));
-    let is_old = |flaw: &Flaw| match (move_of(flaw.owner), flaw.other) {
+    let is_as_before = |flaw: &Flaw| match (move_of(flaw.owner), flaw.other) {
         (Some(by), Some(other)) => move_of(other) == Some(by),
         (Some(by), None) => *by == Spot::default(),
         (None, _) => false,
     };
+    let known: OnceCell<HashSet<Known>> = OnceCell::new();
+    let is_known = |flaw: &Flaw| {
+        let known = known.get_or_init(|| {
+            let flaws = flaws(before, path).into_iter();
+            flaws.map(|flaw| before.known(&flaw)).collect()
+        });
+        known.contains(&after.known(flaw))
+    };
+    let is_old = |flaw: &Flaw| is_as_before(flaw) || is_known(flaw);
     let flaws = flaws(after, path).into_iter();
     let (old, new): (Vec<Flaw>, Vec<Flaw>) = flaws.partition(is_old);
     (new, old.len())
+}
+
+/// A flaw as it can be found again on the sheet of another time: what it is,
+/// and between which things at which places.
+type Known<'a> = (FlawKind, [Option<(&'a str, &'a str, Spot)>; 2]);
+
+impl Sheet {
+    fn known(&self, flaw: &Flaw) -> Known<'_> {
+        let thing = |owner: Owner| {
+            let field = match owner {
+                Owner::Field(index, field) => self.symbols[index].fields[field].name.as_str(),
+                _ => "",
+            };
+            (self.id_of(owner), field, self.spot_of(owner))
+        };
+        let mut things = [Some(thing(flaw.owner)), flaw.other.map(thing)];
+        things.sort_unstable();
+        (flaw.kind, things)
+    }
 }
 
 /// How two things belong together. What is connected may touch.
@@ -454,6 +484,24 @@ mod tests {
         // Unless both were moved the same way.
         after.symbols[1].at += Spot::new(GRID, 0);
         assert_eq!(new_flaws(&before, &after, "/main"), (Vec::new(), 1));
+    }
+
+    #[test]
+    fn a_part_with_another_value_does_not_answer_for_what_was_there() {
+        let lib = part("Device:R", &["1"], &["2"]);
+        let mut old = symbol("R1", "10k", &lib, at(40, 40));
+        // The value lies on the part.
+        old.fields.retain(|own| own.name == "Value");
+        old.fields[0].at = at(40, 40);
+        let before = sheet(vec![old]);
+        assert_eq!(kinds(&before), [FlawKind::Overlap]);
+        let mut after = before.clone();
+        after.symbols[0].set("Value", "8.2k");
+        assert_eq!(new_flaws(&before, &after, "/main"), (Vec::new(), 1));
+        // A value that is moved there is new.
+        let mut free = before.clone();
+        free.symbols[0].fields[0].at = at(40, 45);
+        assert_eq!(new_flaws(&free, &after, "/main").0.len(), 1);
     }
 
     #[test]

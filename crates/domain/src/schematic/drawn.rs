@@ -2,6 +2,7 @@
 
 use super::boxes::file_text;
 use super::font::{shown, Align, Style};
+use super::moved::Placed;
 use super::nets::unit_letter;
 use super::place::{Area, Spot, Way};
 use super::symbol::{Field, LibSymbol, PlacedPin, Symbol};
@@ -133,6 +134,20 @@ impl Sheet {
             Owner::Label(index) => &self.labels[index].id,
             Owner::Box(index) => &self.boxes[index].id,
             Owner::Note(index) => &self.notes[index].id,
+        }
+    }
+
+    /// The point that a thing is known by.
+    pub fn spot_of(&self, owner: Owner) -> Spot {
+        match owner {
+            Owner::Symbol(index) => self.symbols[index].spot(),
+            Owner::Field(index, field) => self.symbols[index].fields[field].at,
+            Owner::Wire(index) => self.wires[index].spot(),
+            Owner::Junction(index) => self.junctions[index].spot(),
+            Owner::NoConnect(index) => self.no_connects[index].spot(),
+            Owner::Label(index) => self.labels[index].spot(),
+            Owner::Box(index) => self.boxes[index].spot(),
+            Owner::Note(index) => self.notes[index].spot(),
         }
     }
 

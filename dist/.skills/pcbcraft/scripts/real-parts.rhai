@@ -20,13 +20,25 @@ fn is_electrolytic(part) {
     if footprint.contains(":C_") { return false; }
 }
 
-// The circuit with what its parts are in use. `real` has what somebody knows of
-// them, by reference. For the rest, a ceramic capacitor gets 5 mΩ, and from 1 uF
+// "R", "C", "L", or "FB" for a part whose value says what it does, and () for any
+// other.
+fn passive(name) {
+    ["R", "C", "L", "FB"].find(|own| {
+        name.starts_with(own) && name.len() > own.len() && name.sub_string(own.len(), 1) in "0123456789"
+    })
+}
+
+// The circuit of these parts with what they are in use. `real` has what somebody
+// knows of them, by reference, and a bead needs its `value` there when that of the
+// schematic is a part number. For the rest, a ceramic capacitor gets 5 mΩ, and from 1 uF
 // on half of its value, which is what voltage may leave of it. An electrolytic
 // gets 0.3 ohms, and a coil 20 mΩ. When neither the symbol nor the footprint
 // says which capacitor it is, one from 47 uF on is taken for an electrolytic and
 // is in `guessed`. `esl` is for each capacitor, or ().
-fn in_use(s, c, real, esl) {
+fn in_use(s, refs, ground, real, esl) {
+    let beads = #{};
+    for name in refs { if name.starts_with("FB") && real[name] != () { beads[name] = real[name]; } }
+    let c = s.circuit(refs, #{ ground: ground, real: beads });
     let names = c.parts.map(|part| part.name);
     for name in real.keys() { if !(name in names) { throw `${name} is none of the parts here. There are ${names}`; } }
     let assumed = #{};

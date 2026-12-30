@@ -9,7 +9,7 @@ use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use super::{Circuit, Ends, PartKind};
+use super::{Circuit, Ends, Known, PartKind};
 use crate::field::{inductance, InductanceArgs, Plate};
 use crate::ports::BoardSource;
 
@@ -144,19 +144,14 @@ impl CircuitSpec {
     }
 
     pub fn circuit(&self, graph: &NetGraph) -> Result<Circuit> {
-        let references: Vec<String> = self.schematic.keys().cloned().collect();
-        let mut circuit = Circuit::from_graph(graph, &references, self.ground.as_deref())?;
-        for (name, Taken { keeps, changes }) in &self.schematic {
+        let taken = self.schematic.iter();
+        let known = taken.map(|(name, own)| (name.clone(), own.changes.clone()));
+        let known: Known = known.collect();
+        let mut circuit = Circuit::from_graph(graph, &known, self.ground.as_deref())?;
+        for (name, own) in &self.schematic {
             // One that is not fitted is not there to be changed.
-            if !circuit.has(name) {
-                continue;
-            }
-            if let Some(share) = keeps {
-                circuit.keep(name, *share).with_context(|| name.clone())?;
-            }
-            if !changes.is_empty() {
-                let set = circuit.set(name, changes.clone());
-                set.with_context(|| name.clone())?;
+            if let Some(share) = own.keeps.filter(|_| circuit.has(name)) {
+                circuit.keep(name, share).with_context(|| name.clone())?;
             }
         }
         for (name, part) in &self.parts {

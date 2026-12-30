@@ -31,7 +31,7 @@ let net = s.net(ARGS.net).net;
 let zero = s.net(ground).net;
 let refs = parts::capacitors(s, [net], zero);
 if refs.len() == 0 { throw `no capacitor from ${net} to ${zero}`; }
-let taken = parts::in_use(s, s.circuit(refs, #{ ground: ground }), ARGS.real ?? #{}, ());
+let taken = parts::in_use(s, refs, ground, ARGS.real ?? #{}, ());
 let c = taken.circuit;
 // A pair of wires of 0.5 mm²: 0.7 uH and 70 mΩ for each metre there and back.
 c.voltage("supply", ["source", ground], #{ step: [0, ARGS.volts], at: "1us", rise: "100ns" });

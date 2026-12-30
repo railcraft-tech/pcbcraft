@@ -64,6 +64,11 @@ impl Board {
 /// A schematic with C1 on +5V, C2 and C3 on +3V3, and an inductor L1 from +5V to
 /// the net SENSE.
 fn sheets(name: &str) -> Board {
+    sheets_with(name, ["L1", "2.2uH"])
+}
+
+/// The same with this reference and value for the part in the place of L1.
+fn sheets_with(name: &str, [reference, value]: [&str; 2]) -> Board {
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/small-schematic"
@@ -75,8 +80,8 @@ fn sheets(name: &str) -> Board {
         let mut text = std::fs::read_to_string(entry.path()).unwrap();
         if entry.file_name() == "mcu.kicad_sch" {
             text = text
-                .replace("\"R1\"", "\"L1\"")
-                .replace("\"10k\"", "\"2.2uH\"");
+                .replace("\"R1\"", &format!("\"{reference}\""))
+                .replace("\"10k\"", &format!("\"{value}\""));
         }
         std::fs::write(dir.join(entry.file_name()), text).unwrap();
     }
@@ -567,6 +572,26 @@ fn scripts_that_simulate_say_what_they_need() {
         let error = sheets.run(script, args).unwrap_err();
         assert!(error.contains(wanted), "{script} {args:?}: {error}");
     }
+}
+
+/// Run with `make test-spice`.
+#[test]
+#[ignore = "needs ngspice"]
+fn ngspice_scripts_take_a_bead_with_a_part_number() {
+    let sheets = sheets_with("bead", ["FB1", "BLM18AG601SN1D"]);
+    let args = ["coil=FB1", "net=/MCU/SENSE", "hz=500kHz"];
+    let error = sheets.run("emi-filter", &args).unwrap_err();
+    assert!(
+        error.contains("give the bead a value of its own"),
+        "{error}"
+    );
+    let real = r#"real={"FB1":{"value":"600R","resistance":"0.4Ω"}}"#;
+    let filter = sheets.json("emi-filter", &[&args[..], &[real]].concat());
+    assert_eq!(filter["filter"], json!(["FB1", "C1"]));
+    let events = r#"events={"esd":{"kind":"esd","level":"4kV"}}"#;
+    let port = sheets.json("port-events", &["pin=J1.1", events, real]);
+    let parts = port["parts"].as_array().unwrap();
+    assert!(parts.contains(&json!("FB1")), "{port}");
 }
 
 /// Run with `make test-spice`.

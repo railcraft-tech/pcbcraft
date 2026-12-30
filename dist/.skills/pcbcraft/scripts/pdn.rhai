@@ -42,7 +42,7 @@ let net = s.net(ARGS.net).net;
 let zero = s.net(ground).net;
 let refs = parts::capacitors(s, [net], zero);
 if refs.len() == 0 { throw `no capacitor from ${net} to ${zero}`; }
-let taken = parts::in_use(s, s.circuit(refs, #{ ground: ground }), ARGS.real ?? #{}, 1e-9);
+let taken = parts::in_use(s, refs, ground, ARGS.real ?? #{}, 1e-9);
 
 let c = taken.circuit;
 let around = 2.0 * PI() * bandwidth;

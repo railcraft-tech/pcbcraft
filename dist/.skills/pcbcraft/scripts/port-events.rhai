@@ -16,14 +16,17 @@
 //            to the ground in nanohenries, in place of that of the board
 //   load     what the circuit takes at the port, in amperes (0)
 //   real     what the other parts are in use, by reference, for example
-//            {"C1":{"value":"5uF","esr":"3mΩ"}}
+//            {"C1":{"value":"5uF","esr":"3mΩ"}}. A bead whose value in the
+//            schematic is a part number needs its ohms at 100 MHz here:
+//            {"FB1":{"value":"600R","resistance":"0.1Ω"}}
 //   watch    nets to look at, for example ["VIN","+5V"]. Without it the port and
 //            the nets one step behind it
 //   ground   the net that everything returns to (GND)
 //   picture  1 also gives a picture of each event
 //
-// The parts are the resistors, capacitors, and coils that are on the net of the
-// pin, and those one step behind a resistor or a coil. The way from a clamp to
+// The parts are the resistors, capacitors, coils, and beads that are on the net of
+// the pin, and those one step behind one of them in the line. What else is on these
+// nets, such as a chip, is only named in the notes. The way from a clamp to
 // the ground plane is measured on the board and stands in `returns`: at 4 kV it adds
 // 15 to 20 V for each nanohenry. Fill the zones and save first. The leads inside
 // the clamp are not in it, about 1 nH in a package that has some. `volts` has the
@@ -55,11 +58,12 @@ let refs = [];
 for round in 0..2 {
     let next = nets;
     for part in s.parts {
-        let kind = part.ref.sub_string(0, 1);
-        if part.dnp || part.ref in refs || !(kind in ["R", "C", "L"]) || part.ref.len() < 2 { continue; }
-        if !(part.ref.sub_string(1, 1) in "0123456789") { continue; }
+        let kind = parts::passive(part.ref);
+        if part.dnp || part.ref in refs || kind == () { continue; }
         let ends = s.pins(part.ref).map(|pin| pin.net);
         if ends.len() != 2 || !(ends[0] in nets || ends[1] in nets) { continue; }
+        // A net that only a capacitor leads to has no voltage of its own.
+        if kind == "C" && !ends.all(|end| end == zero || end in nets) { continue; }
         // A part to a supply or another line leads away from the port.
         refs.push(part.ref);
         if kind != "C" { for end in ends { if end != zero && !(end in next) { next.push(end); } } }
@@ -67,7 +71,7 @@ for round in 0..2 {
     nets = next;
     if round == 0 { behind = nets; }
 }
-let taken = parts::in_use(s, s.circuit(refs, #{ ground: ground }), ARGS.real ?? #{}, 1e-9);
+let taken = parts::in_use(s, refs, ground, ARGS.real ?? #{}, 1e-9);
 let c = taken.circuit;
 
 let returns = #{};

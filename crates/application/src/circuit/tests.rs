@@ -4,7 +4,7 @@ use std::time::Duration;
 use pcbcraft_domain::circuit::RawPlot;
 use serde_json::{json, Map, Value};
 
-use super::{Circuit, Ends, PartKind, SweepArgs, TransientArgs};
+use super::{Circuit, Ends, Known, PartKind, SweepArgs, TransientArgs};
 use crate::ports::CircuitSimulator;
 use crate::schematic::Basis;
 
@@ -354,7 +354,8 @@ fn supply() -> std::rc::Rc<Basis> {
 #[test]
 fn parts_come_from_the_schematic() {
     let basis = supply();
-    let circuit = Circuit::from_schematic(&basis, &["R1".into()], None).unwrap();
+    let nothing = Known::new();
+    let circuit = Circuit::from_schematic(&basis, &["R1".into()], &nothing, None).unwrap();
     let row = json!({
         "name": "R1", "kind": "resistor", "value": 10e3, "nets": ["+5V", "Net-(U1-EN)"]
     });
@@ -362,9 +363,47 @@ fn parts_come_from_the_schematic() {
     let gaps = circuit.gaps().join("\n");
     assert!(gaps.contains("on +5V but not in the circuit: U1"), "{gaps}");
 
-    let err = Circuit::from_schematic(&basis, &["U1".into()], None).unwrap_err();
+    let err = Circuit::from_schematic(&basis, &["U1".into()], &nothing, None).unwrap_err();
     let err = format!("{err:#}");
     assert!(err.contains("only R, C, L, and FB"), "{err}");
-    let err = Circuit::from_schematic(&basis, &["C77".into()], None).unwrap_err();
+    let err = Circuit::from_schematic(&basis, &["C77".into()], &nothing, None).unwrap_err();
     assert!(format!("{err:#}").contains("no part 'C77'"));
+    let known = Known::from([("C77".into(), map(json!({ "esr": "5mΩ" })))]);
+    let err = Circuit::from_schematic(&basis, &["R1".into()], &known, None).unwrap_err();
+    assert!(format!("{err:#}").contains("no part 'C77'"));
+}
+
+#[test]
+fn a_bead_with_a_part_number_takes_its_value_from_who_knows_it() {
+    use pcbcraft_domain::net::{copper_net, Component, NetGraph, Pin};
+    let pin = |number: &str| Pin {
+        reference: "FB1".into(),
+        number: number.into(),
+        name: String::new(),
+    };
+    let graph = NetGraph {
+        nets: vec![
+            copper_net("VBUS", vec![pin("1")], vec![]),
+            copper_net("VIN", vec![pin("2")], vec![]),
+        ],
+        components: vec![Component {
+            reference: "FB1".into(),
+            value: "BLM18AG601SN1D".into(),
+            in_bom: true,
+            in_pos_files: true,
+            ..Component::default()
+        }],
+        ..NetGraph::default()
+    };
+    let taken = |known: Value| {
+        let known = Known::from([("FB1".into(), map(known))]);
+        Circuit::from_graph(&graph, &known, None)
+    };
+    let bead = taken(json!({ "value": "600R", "resistance": "0.4Ω" })).unwrap();
+    let row = json!({
+        "name": "FB1", "kind": "bead", "value": "600R", "resistance": "0.4Ω", "nets": ["VBUS", "VIN"]
+    });
+    assert_eq!(bead.parts(), json!([row]));
+    let err = format!("{:#}", taken(json!({ "resistance": "0.4Ω" })).unwrap_err());
+    assert!(err.contains("give the bead a value of its own"), "{err}");
 }

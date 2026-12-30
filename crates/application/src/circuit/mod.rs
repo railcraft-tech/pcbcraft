@@ -16,12 +16,12 @@ pub use pcbcraft_domain::circuit::Transient;
 pub use raw::{run_raw, RawAnswer};
 pub use run::{Question, SweepArgs, TransientArgs};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::circuit as domain;
 use pcbcraft_domain::circuit::{NetParts, Part};
-use pcbcraft_domain::names::natural;
+use pcbcraft_domain::names::{natural, unknown};
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -35,6 +35,10 @@ pub const GROUND: &str = "GND";
 
 /// What is left of a coil or a resistor that is bridged, in ohms.
 const WIRE: f64 = 1e-3;
+
+/// What somebody knows of parts better than the schematic does, by their names:
+/// the same arguments that a part described by hand has.
+pub type Known = BTreeMap<String, Map<String, Value>>;
 
 /// A copy goes its own way.
 #[derive(Debug, Clone)]
@@ -100,23 +104,27 @@ impl Circuit {
         })
     }
 
-    /// The resistors, capacitors, and inductors called `references`, with the
-    /// nets and values that they have in the schematic.
+    /// The resistors, capacitors, inductors, and beads called `references`, with
+    /// the nets and values that they have in the schematic, and what is known
+    /// better.
     pub fn from_schematic(
         basis: &Basis,
         references: &[String],
+        known: &Known,
         ground: Option<&str>,
     ) -> Result<Self> {
+        let names: Vec<&str> = references.iter().map(String::as_str).collect();
+        if let Some(name) = known.keys().find(|name| !references.contains(name)) {
+            bail!("{}", unknown("part", name, &names));
+        }
         let find = |reference: &str| basis.part_on_nets(reference);
-        Self::taken(basis.parts_on_nets(), find, references, ground)
+        let parts = names.into_iter().map(|name| (name, known.get(name)));
+        Self::taken(basis.parts_on_nets(), find, parts, ground)
     }
 
-    /// The same from the parts and nets that the tests of a project look at.
-    pub fn from_graph(
-        graph: &NetGraph,
-        references: &[String],
-        ground: Option<&str>,
-    ) -> Result<Self> {
+    /// The same with all of `parts` from the parts and nets that the tests of a
+    /// project look at.
+    pub fn from_graph(graph: &NetGraph, parts: &Known, ground: Option<&str>) -> Result<Self> {
         let names = graph.components.iter().map(|part| part.reference.as_str());
         let names: BTreeSet<&str> = names.collect();
         let mut nets = NetParts::new();
@@ -148,26 +156,37 @@ impl Circuit {
                 nets: ends.into_iter().map(|(_, net)| net.clone()).collect(),
             })
         };
-        Self::taken(nets, find, references, ground)
+        let parts = parts.iter().map(|(name, known)| (&**name, Some(known)));
+        Self::taken(nets, find, parts, ground)
     }
 
-    fn taken(
+    fn taken<'a>(
         nets: NetParts,
         find: impl Fn(&str) -> Result<PartOnNets>,
-        references: &[String],
+        parts: impl Iterator<Item = (&'a str, Option<&'a Map<String, Value>>)>,
         ground: Option<&str>,
     ) -> Result<Self> {
         let mut own = Self::on(nets, ground)?;
-        for reference in references {
+        for (reference, known) in parts {
             let part = find(reference);
-            part.and_then(|part| own.take(part, reference))
+            part.and_then(|part| own.take(part, reference, known))
                 .with_context(|| format!("take {reference} from the schematic"))?;
         }
         Ok(own)
     }
 
-    fn take(&mut self, part: PartOnNets, reference: &str) -> Result<()> {
-        let Some(kind) = arguments::kind_of(reference, &part.value) else {
+    fn take(
+        &mut self,
+        part: PartOnNets,
+        reference: &str,
+        known: Option<&Map<String, Value>>,
+    ) -> Result<()> {
+        // With a value of its own nobody asks what the schematic says: for a bead
+        // that is often the number of the part.
+        let value = known.and_then(|own| own.get("value"));
+        let value = value.filter(|own| !own.is_null());
+        let says = value.and_then(Value::as_str).unwrap_or(&part.value);
+        let Some(kind) = arguments::kind_of(reference, says) else {
             bail!(
                 "only R, C, L, and FB have a value that says what they do. Describe on the nets of \
                  {reference} what it does there: load or current for what a chip takes, diode, or \
@@ -181,10 +200,17 @@ impl Circuit {
             self.model.skip(reference);
             return Ok(());
         }
-        // 100nF is 1e-7, not 1.0000000000000001e-7.
-        let value = run::short(arguments::written(kind, &part.value)?);
-        let args = Map::from_iter([("value".to_string(), json!(value))]);
-        self.put(kind, reference, Ends::from([one, other]), args, true)
+        let value = match value {
+            Some(value) => value.clone(),
+            // 100nF is 1e-7, not 1.0000000000000001e-7.
+            None => json!(run::short(arguments::written(kind, &part.value)?)),
+        };
+        let args = Map::from_iter([("value".to_string(), value)]);
+        self.put(kind, reference, Ends::from([one, other]), args, true)?;
+        match known {
+            Some(known) => self.set(reference, known.clone()),
+            None => Ok(()),
+        }
     }
 
     /// A part on its nets. `value` is a map of arguments, or the value alone.

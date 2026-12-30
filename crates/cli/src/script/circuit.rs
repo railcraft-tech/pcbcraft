@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use pcbcraft_application::chart::{self, ChartArgs};
 use pcbcraft_application::circuit::{
-    measure, Circuit as Model, Ends, PartKind, Transient as Curves,
+    measure, Circuit as Model, Ends, Known, PartKind, Transient as Curves,
 };
 use pcbcraft_application::schematic::Basis;
 use pcbcraft_domain::chart::Chart;
@@ -40,6 +40,15 @@ pub struct Transient(Rc<Curves>);
 #[serde(deny_unknown_fields)]
 struct Options {
     ground: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TakenOptions {
+    ground: Option<String>,
+    /// What the parts are in use.
+    #[serde(default)]
+    real: Known,
 }
 
 pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
@@ -282,8 +291,8 @@ impl Circuit {
         args: Map,
     ) -> anyhow::Result<Self> {
         let references: Vec<String> = arguments(references.into())?;
-        let options: Options = arguments(args.into())?;
-        let model = Model::from_schematic(basis, &references, options.ground.as_deref())?;
+        let TakenOptions { ground, real } = arguments(args.into())?;
+        let model = Model::from_schematic(basis, &references, &real, ground.as_deref())?;
         Ok(Self {
             session: Rc::clone(session),
             model,

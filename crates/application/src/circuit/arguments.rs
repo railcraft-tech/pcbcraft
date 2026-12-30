@@ -130,7 +130,7 @@ pub(super) fn written(kind: PartKind, text: &str) -> Result<f64> {
         return read_written(own, Unit::Ohm).ok().with_context(|| {
             format!(
                 "'{text}' does not begin with its impedance at 100 MHz, such as 600R; write it \
-                 into the schematic, or add a bead by hand"
+                 into the schematic, or give the bead a value of its own"
             )
         });
     }

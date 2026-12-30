@@ -2,13 +2,15 @@
 // and whether it makes some of it larger. Compares the filter of the schematic
 // with a piece of wire in its place, with ngspice.
 //
-//   coil    the inductor of the filter, for example L1. Required
+//   coil    the inductor of the filter, for example L1, or its bead. Required
 //   net     its net on the side of the converter. Required
 //   hz      what the converter switches with, for example "500kHz". Required
 //   more    other parts of the filter, for example ["R3","C9"] for a damping
 //           branch. Resistors, capacitors, and coils
 //   real    what the parts are in use, by reference, for example
-//           {"L1":{"resistance":"40mΩ"},"C1":{"value":"5uF","esr":"3mΩ"}}
+//           {"L1":{"resistance":"40mΩ"},"C1":{"value":"5uF","esr":"3mΩ"}}. A
+//           bead whose value in the schematic is a part number needs its ohms at
+//           100 MHz here: {"FB1":{"value":"600R","resistance":"0.1Ω"}}
 //   ohms    the resistance that the noise comes from (1)
 //   ground  the net that everything returns to (GND)
 //   picture 1 also gives a picture of the effect over frequency
@@ -39,7 +41,7 @@ let filter = [ARGS.coil];
 filter.append(parts::capacitors(s, [outside], zero));
 for name in ARGS.more ?? [] { if !(name in filter) { filter.push(name); } }
 let own = parts::capacitors(s, [inside], zero).filter(|name| !(name in filter));
-let taken = parts::in_use(s, s.circuit(filter + own, #{ ground: ground }), ARGS.real ?? #{}, 1e-9);
+let taken = parts::in_use(s, filter + own, ground, ARGS.real ?? #{}, 1e-9);
 
 let c = taken.circuit;
 c.voltage("noise", ["inside the converter", zero], 0);

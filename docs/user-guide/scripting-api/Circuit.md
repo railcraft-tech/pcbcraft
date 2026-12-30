@@ -55,7 +55,7 @@ The value of a part of the schematic is read from its field, where more may foll
 
 ### .bead(name, nets, value)
 
-A ferrite bead. `value` is its impedance at 100 MHz in ohms, as datasheets rate it, and `resistance` that of its winding: `c.bead("FB1", ["VBUS", "VIN"], #{ value: "600R", resistance: "0.4Ω" })`. It counts as a resistor of these ohms with an inductor and 0.6 pF beside it, and has its impedance within a tenth. In the schematic `600R`, `600R@100MHz`, and `FB600R` are read, `0R` is a link in its place, and a part number is not read.
+A ferrite bead. `value` is its impedance at 100 MHz in ohms, as datasheets rate it, and `resistance` that of its winding: `c.bead("FB1", ["VBUS", "VIN"], #{ value: "600R", resistance: "0.4Ω" })`. It counts as a resistor of these ohms with an inductor and 0.6 pF beside it, and has its impedance within a tenth. In the schematic `600R`, `600R@100MHz`, and `FB600R` are read, `0R` is a link in its place, and a part number is not read: give such a bead its ohms with `real` of [`s.circuit`](Schematic.md#circuitreferences-args).
 
 **A bead does far less than this under current.** Two that Analog Devices measured had 15 and 30 % of their inductance left at a fifth of the rated current, and a tenth at half of it, where 100 Ω were 10 Ω ([AN-1368](https://www.analog.com/media/en/technical-documentation/application-notes/AN-1368.pdf)). So give it the share that is left: `c.set("FB1", #{ value: "90R" })`, or in the file of a test `"schematic": { "FB1": { "keeps": 0.15 } }`. A discharge or a surge brings more than the rated current, so look at the circuit without the bead as well: `c.without(["FB1"])`.
 

@@ -144,6 +144,7 @@ United Kingdom: UKCA, with CE still accepted for many products. USA: FCC part 15
 
 ## Check it with pcbcraft
 
+- The way through all of it for one board, with the settings, the tests, and the plan for the laboratory: [pcbcraft-certification](../../pcbcraft-certification/SKILL.md).
 - `EMCValidator` as a risk screen. Its result is not evidence of conformity and must not be named as such in the file.
 - `export_bom`, `export_drawing`, and `components_show` deliver papers for the technical file.
 - `export_evidence` writes down which tests ran on which files, with values, limits, and gaps, for the design calculations in the file. It is no test report of a laboratory: [pcbcraft-evidence](../../pcbcraft-evidence/SKILL.md).

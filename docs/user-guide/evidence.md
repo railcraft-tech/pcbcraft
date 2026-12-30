@@ -84,4 +84,4 @@ product:
 
 The names are yours, and the paths are relative to `pcbcraft.yaml`. The record lists a file with its SHA-256, and names what is still missing. pcbcraft does not read these files: whether one shows what its name says is for a person to judge.
 
-The skill [`pcbcraft-evidence`](ai.md#skills) helps an agent to get from what a product has to show to the tests and documents for it.
+The skill [`pcbcraft-evidence`](ai.md#skills) tells an agent how to make, read, and compare such records. Which tests and documents a product needs for EMC, a radio, or CE is in the skill `pcbcraft-certification`.

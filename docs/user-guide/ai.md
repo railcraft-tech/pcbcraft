@@ -28,11 +28,22 @@ Some tools need another program: `spice_run` ngspice, `ghdl_run` GHDL, `elmer_ru
 
 ## Skills
 
-`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are eleven: `pcbcraft`, `pcbcraft-scripting`, `pcbcraft-spice`, `pcbcraft-fields`, `pcbcraft-ghdl`, `pcbcraft-kicad`, `pcbcraft-schematic`, `pcb-automated-tests`, `lcsc`, `emc`, and `pcbcraft-evidence`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `pcbcraft skills install codex` writes them the same way into `.agents/skills`, where Codex looks for them. `--global` writes them for every project: `~/.cursor/skills/pcbcraft`, `~/.claude/skills`, or `~/.agents/skills`.
+`pcbcraft skills install cursor` writes the skills stored in the binary into `.cursor/skills/pcbcraft` in the current directory. There are twelve: `pcbcraft`, `pcbcraft-scripting`, `pcbcraft-spice`, `pcbcraft-fields`, `pcbcraft-ghdl`, `pcbcraft-kicad`, `pcbcraft-schematic`, `pcb-automated-tests`, `lcsc`, `emc`, `pcbcraft-certification`, and `pcbcraft-evidence`, each in its own folder inside that `pcbcraft` directory. `pcbcraft skills install claude` writes the same folders directly into `.claude/skills`, because Claude Code looks for skills only one level deep. `pcbcraft skills install codex` writes them the same way into `.agents/skills`, where Codex looks for them. `--global` writes them for every project: `~/.cursor/skills/pcbcraft`, `~/.claude/skills`, or `~/.agents/skills`.
 
 An existing copy of a bundled file is replaced, and copies in the layout of an older version are removed. Other skill directories are left in place. For Claude and Codex, `pcbcraft/.installed-skills` in that directory lists the folders that pcbcraft wrote. If a skill of the same name is there that pcbcraft did not write, for example your own `emc`, the command writes nothing and names it. `--force` replaces its files.
 
 The MCP tool is `skills_install`, with `target` set to `cursor`, `claude`, or `codex`. `global` and `force` are the flags.
+
+### EMC, radio, and CE
+
+Four skills share this subject, and each has one part of it:
+
+| Skill | It answers |
+|---|---|
+| `pcbcraft-certification` | How do I prepare this board for the laboratory? What to ask about the product, what to write into `pcbcraft.yaml`, which tests to add, what their results mean, what to repair first, and what only a measurement or a paper can show |
+| `emc` | What does this finding of `EMCValidator` mean, and how is it repaired? |
+| `pcbcraft`, its page on EU rules | Which laws and standards are there? |
+| `pcbcraft-evidence` | What exactly was checked for this revision, and with what result? Also without any CE, before an order or for a customer |
 
 ### Design knowledge
 

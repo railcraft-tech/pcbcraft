@@ -9,6 +9,15 @@ Built after [plan 021](context/plans/021-a-review-for-ce.md).
 ### Added
 
 - [`export evidence`](docs/user-guide/evidence.md) draws a chart of each curve that `Simulation`, `PortImmunity`, `FrequencyResponse`, and `SpectrumLimits` judged, with its limit, into a folder beside the page, and the page shows them.
+- The skill `pcbcraft-certification`: how to prepare a board for EMC and radio approval, from the questions about the product to `pcbcraft.yaml`, the tests for each kind of connector, what their results mean, and the plan for the laboratory.
+
+### Changed
+
+- The skill `pcbcraft-evidence` is only about the record: how to make, read, and compare it. What a product has to show, and which tests that needs, is in `pcbcraft-certification` now.
+
+### Fixed
+
+- `EMCValidator` knows a clamp, a Zener diode, a bead, or a common mode choke by its symbol too. A diode drawn as `D_TVS`, with an order code that says nothing, was taken for no clamp by `port-protection`.
 
 ## 2026-12-30
 

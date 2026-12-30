@@ -9,14 +9,16 @@ description: >
   skew and impedance, stackup, cavity resonance, and a user-supplied
   harmonic limit screen, and holds the measured trace of a spectrum analyser or
   an EMI receiver against a limit line. Use when the user asks about EMC, EMI,
-  radiated or conducted emissions, FCC, CE, CISPR, LISN, a CSV trace,
-  quasi-peak, ground plane, decoupling, clock routing, switching noise,
-  differential skew, or whether a board will pass EMC testing.
+  radiated or conducted emissions, CISPR, LISN, a CSV trace, quasi-peak,
+  ground plane, decoupling, clock routing, switching noise, or differential
+  skew, or what a finding of EMCValidator means and how to repair it. To
+  prepare a whole product for CE, RED, or FCC, begin with
+  pcbcraft-certification.
 ---
 
 # EMC
 
-A product that failed a test, or a design before layout: read [emc-design](../pcbcraft/knowledge/emc-design.md) first, then use the check below. CE, RED, and RoHS: [compliance-eu](../pcbcraft/knowledge/compliance-eu.md). Measuring and limits: [testing](../pcbcraft/knowledge/testing.md). A record of the results for the documentation of the product: [pcbcraft-evidence](../pcbcraft-evidence/SKILL.md).
+A product that failed a test, or a design before layout: read [emc-design](../pcbcraft/knowledge/emc-design.md) first, then use the check below. A product that has to get through EMC or radio approval, from the questions to the user to the plan for the laboratory: [pcbcraft-certification](../pcbcraft-certification/SKILL.md). The rules of CE, RED, and RoHS: [compliance-eu](../pcbcraft/knowledge/compliance-eu.md). Measuring and limits: [testing](../pcbcraft/knowledge/testing.md). A record of the results for the documentation of the product: [pcbcraft-evidence](../pcbcraft-evidence/SKILL.md).
 
 This is a layout risk screen. It does not decide FCC, CISPR, CE, or MIL-STD compliance. A failed subtest is a layout problem to fix or accept. A warning stays in the report and does not fail the run.
 
@@ -62,10 +64,10 @@ A net is judged by its own name, without the sheet path: `/3V3 buck/BOOT` is `BO
 - A power rail starts with `+`, or has a voltage token (`3V3`, `5V`, `12V`, `1V8`, `3.3V`, `1.8V`, `V5`, `PP3V3`), or a `VCC`, `VDD`, `VEE`, `VIN`, `VBUS`, `VBAT`, `VSYS`, or `VMOT` token, with an optional `A`/`D`/`P` domain prefix (`AVDD`, `DVCC`, `PVIN`).
 - A name that also has a control or sense token (`EN`, `SHDN`, `PG`, `PGOOD`, `DET`, `SENSE`, `FB`, `MON`, `ADC`, `FAULT`, `SEL`, …) is a signal, not a rail, so `5V_EN` and `EN_5V0` are not checked as rails.
 
-A part is judged by its reference, its footprint name, and its value. The library name does not count, except one that starts with `Connector`.
+A part is judged by its reference, its footprint name, its value, and the name of its symbol. The library name does not count, except one of a footprint that starts with `Connector`.
 
-- A TVS or ESD part has `TVS`, `ESD`, `USBLC`, `RCLAMP`, `PRTR`, `SRV05`, or `SP050` in the footprint name, or a value of a known family, such as `USBLC6-2SC6`, `SMBJ24A`, `PESD5V0S1BA`, or `TPD4E05`.
-- A ferrite has `FERRITE`, `BEAD`, or `CHOKE` in the footprint name or the value, an `FB` reference, or a value such as `600R@100MHz`.
+- A TVS or ESD part has `TVS`, `ESD`, `USBLC`, `RCLAMP`, `PRTR`, `SRV05`, or `SP050` in the footprint name, a symbol such as `D_TVS`, or a value or a symbol of a known family, such as `USBLC6-2SC6`, `SMBJ24A`, `PESD5V0S1BA`, or `TPD4E05`.
+- A ferrite has `FERRITE`, `BEAD`, or `CHOKE` in the footprint name or the value, a symbol such as `FerriteBead`, an `FB` reference, or a value such as `600R@100MHz`.
 - A connector has a `J` reference, or a footprint named as one, and at least two pins with nets. A lone solder pad called `J1` is not a connector for any subtest. Pads that share a number are one pin.
 
 How to repair a finding: [emc-design](../pcbcraft/knowledge/emc-design.md), [routing](../pcbcraft/knowledge/routing.md), and [grounding-noise](../pcbcraft/knowledge/grounding-noise.md). Their numbers are design goals and often stricter than the limits here.

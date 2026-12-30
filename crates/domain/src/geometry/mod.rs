@@ -16,6 +16,7 @@ mod necks;
 mod offset;
 mod own_rules;
 mod patches;
+mod plate;
 mod pour;
 mod print;
 mod raster;
@@ -30,12 +31,13 @@ pub use custom::{
     Quantity, Side, Unread, Yard, FILLED_LENGTHS,
 };
 pub use draft::{footprint_motion, joined_copper, map_outline, opposite_layer, Change, Placement};
-pub use facts::{BoardFacts, Dielectric, EmptyZone};
+pub use facts::{BoardFacts, Dielectric, EmptyZone, USUAL_THICKNESS_MM};
 pub use islands::{Cells, Each, Islands};
 pub use necks::{distances, necks, Neck};
 use offset::offset_path;
 pub use offset::outline_area;
 pub use own_rules::{Minimum, OwnRule, OwnRules};
+pub use plate::{BarePlate, Edges};
 pub use pour::{Forbids, IslandRule, PadLink, Pour, Relief};
 pub use print::{is_print_layer, NewPrint, Print, PrintChange, Restyle, Text};
 pub use raster::Grid;

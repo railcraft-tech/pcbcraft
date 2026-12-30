@@ -167,6 +167,7 @@ pub static EXPOSED: &[Exposed] = &[
             "nearest",
             "is_occupied",
             "distance",
+            "clearance_3d",
             "picture",
             "unrouted",
             "impedance",

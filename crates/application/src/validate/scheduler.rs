@@ -11,8 +11,8 @@ use serde_json::Value;
 
 use crate::ports::{
     BoardSource, BrokenFile, CircuitSimulator, EasyedaCad, Fabrication, FootprintLibrary,
-    NetGraphSource, PartCards, PartStock, PlacementSource, SchematicSymbols, SuiteHeader, TestLine,
-    TestPrinter, TestStatus, UsedParts,
+    NetGraphSource, PartCards, PartStock, PlacementSource, SchematicSymbols, SolidSource,
+    SuiteHeader, TestLine, TestPrinter, TestStatus, UsedParts,
 };
 
 pub struct TestContext<'a> {
@@ -29,6 +29,7 @@ pub struct TestContext<'a> {
     /// The corrections of the CPL for a test that names none.
     pub corrections: Option<&'a Path>,
     pub drawings: &'a dyn EasyedaCad,
+    pub solids: &'a dyn SolidSource,
 }
 
 #[derive(Debug, Clone)]
@@ -452,6 +453,26 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) struct NoSolids;
+    impl SolidSource for NoSolids {
+        fn models(
+            &self,
+            _: &Path,
+            _: &dyn Fn(&str) -> bool,
+        ) -> Result<Vec<crate::ports::PartModels>> {
+            anyhow::bail!("no solids here")
+        }
+        fn file(&self, _: &Path) -> Result<std::sync::Arc<pcbcraft_domain::solid::Solid>> {
+            anyhow::bail!("no solids here")
+        }
+        fn board(
+            &self,
+            _: &pcbcraft_domain::geometry::BarePlate,
+        ) -> Result<std::sync::Arc<pcbcraft_domain::solid::Solid>> {
+            anyhow::bail!("no solids here")
+        }
+    }
+
     pub(crate) struct NoAssembly;
     impl PlacementSource for NoAssembly {
         fn placement_files(
@@ -494,6 +515,7 @@ pub(crate) mod tests {
             placements: &NoAssembly,
             corrections: None,
             drawings: &NoAssembly,
+            solids: &NoSolids,
         }
     }
 
@@ -783,6 +805,7 @@ pub(crate) mod tests {
             placements: &NoAssembly,
             corrections: None,
             drawings: &NoAssembly,
+            solids: &NoSolids,
         };
         let tests = vec![
             LoadedTest {
@@ -870,6 +893,7 @@ pub(crate) mod tests {
             placements: &NoAssembly,
             corrections: None,
             drawings: &NoAssembly,
+            solids: &NoSolids,
         };
         let tests = vec![LoadedTest {
             name: "availability-test".into(),

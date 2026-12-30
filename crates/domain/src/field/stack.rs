@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-use crate::geometry::{BoardFacts, BoardGeometry};
+use crate::geometry::{BoardFacts, BoardGeometry, USUAL_THICKNESS_MM};
 use crate::stackup::{Line, Sheet, SheetKind, Stackup, StackupError};
 
 /// The relative permittivity of air.
@@ -16,7 +16,6 @@ const MASK_EPSILON: f64 = 3.8;
 const FR4_EPSILON: f64 = 4.4;
 const OUTER_MM: f64 = 0.035;
 const INNER_MM: f64 = 0.0175;
-const BOARD_MM: f64 = 1.6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CopperLayer {
@@ -87,9 +86,9 @@ impl Stack {
                 .collect()
         } else {
             assumed.push(format!(
-                "a board of {BOARD_MM} mm FR4 with a permittivity of {FR4_EPSILON}, because the file has no stackup"
+                "a board of {USUAL_THICKNESS_MM} mm FR4 with a permittivity of {FR4_EPSILON}, because the file has no stackup"
             ));
-            let each = (BOARD_MM - copper_mm) / gaps.max(1) as f64;
+            let each = (USUAL_THICKNESS_MM - copper_mm) / gaps.max(1) as f64;
             vec![(each, FR4_EPSILON); gaps]
         };
         let mut z = copper_mm + slabs.iter().map(|own| own.0).sum::<f64>();

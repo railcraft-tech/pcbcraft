@@ -20,6 +20,7 @@ mod prints;
 mod routing;
 mod schematic;
 mod schematic_draft;
+mod solids;
 mod tools;
 mod values;
 mod via_places;

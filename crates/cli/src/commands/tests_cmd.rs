@@ -288,6 +288,7 @@ fn execute(
         placements: &kicad,
         corrections: corrections.as_deref(),
         drawings: &drawings,
+        solids: &kicad,
     };
     let totals = run_tests_skipping(
         tests,
@@ -615,6 +616,12 @@ fn absolutize_paths(base: &Path, spec: &mut serde_json::Value) {
         let path = spec[key].as_str().map(|path| base.join(path));
         if let Some(path) = path {
             spec[key] = path.display().to_string().into();
+        }
+    }
+    let cases = spec.get_mut("cases").and_then(|own| own.as_array_mut());
+    for case in cases.into_iter().flatten() {
+        if let Some(path) = case["step"].as_str().map(|path| base.join(path)) {
+            case["step"] = path.display().to_string().into();
         }
     }
 }

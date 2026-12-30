@@ -238,12 +238,12 @@ impl BoardSource for KiCad {
     }
 }
 
-fn board_of(project: &Path) -> Result<std::path::PathBuf> {
+pub(crate) fn board_of(project: &Path) -> Result<std::path::PathBuf> {
     let resolved = crate::project::resolve(Some(project), None, None)?;
     resolved.board.context("the project has no board")
 }
 
-fn read_board(board: &Path) -> Result<String> {
+pub(crate) fn read_board(board: &Path) -> Result<String> {
     std::fs::read_to_string(board).with_context(|| format!("read {}", board.display()))
 }
 

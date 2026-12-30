@@ -11,7 +11,7 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 ## The board
 
 - [`board`](Board.md#board): open the project's board once. Start here for anything that asks the board more than one question.
-- [`Board`](Board.md): the open board: `parts`, `nets`, `part`, `pad`, `pads`, `shapes`, `texts`, `rules`, `check`, `find_free`, `find_place`, `escape`, `nearest`, `is_occupied`, `distance`, `picture`, `unrouted`, `draft`. Fields on its copper, with Elmer and openEMS: `impedance`, `current`, `heat`, `fields`.
+- [`Board`](Board.md): the open board: `parts`, `nets`, `part`, `pad`, `pads`, `shapes`, `texts`, `rules`, `check`, `find_free`, `find_place`, `escape`, `nearest`, `is_occupied`, `distance`, `clearance_3d`, `picture`, `unrouted`, `draft`. Fields on its copper, with Elmer and openEMS: `impedance`, `current`, `heat`, `fields`.
 - [`Draft`](Draft.md): proposed tracks, vias, zones, moved parts, texts, and removed tracks that are checked against the board and each other: `track`, `via`, `stitch`, `route`, `autoroute`, `improve`, `fix_corners`, `widen`, `keepout`, `zone`, `text`, `line`, `set_text`, `erase`, `move`, `find_place`, `arrange`, `unroute`, `undo`, `remove`, `items`, `summary`, `picture`, `verify`, `as_board`, `apply`. Whole blocks that stay or go together: `attempt`, `variants`, `reject`, `choose`, `attempts`, `report`.
 - [`Shape`](Shape.md): one pad, track, via, or pour from `b.shapes(...)`.
 

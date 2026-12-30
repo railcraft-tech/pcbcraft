@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::layout::Beside;
-use super::{Copy, Layout, Names, PanelError, Places, Side, BITE_MM, BITE_PITCH_MM};
+use super::{Copy, Layout, PanelError, Places, Side, BITE_MM, BITE_PITCH_MM};
 use crate::geometry::{distance, outline_window, polygon, window_gap, Piece, Point, Rim, Window};
 
 /// So much an edge may slope or bend below a tab. More is a corner or a notch.
@@ -26,7 +26,7 @@ pub struct Foot {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tab {
-    /// Index of the copy that it was made for, and the side of the board there.
+    /// The number of the copy that it was made for, and the side of the board there.
     pub copy: usize,
     pub side: Side,
     /// The copy that it goes to, and the side of the board there. A rail is `None`.
@@ -168,6 +168,7 @@ impl Foot {
 }
 
 /// The outlines of all boards and rails with the tabs between them, and the tabs.
+/// The outside of a frame has none.
 pub(super) fn opened(
     layout: &Layout,
     rim: &Rim,
@@ -175,7 +176,7 @@ pub(super) fn opened(
     into: f64,
 ) -> Result<(Vec<Piece>, Vec<Tab>), PanelError> {
     let rails = layout.rails();
-    let facing: Vec<Rim> = rails.iter().map(|rail| Rim::of(&rail.facing)).collect();
+    let facing: Vec<Rim> = rails.iter().map(Rim::of).collect();
     let boards = layout.copies.len();
     let index_of = |beside: Beside| match beside {
         Beside::Copy(copy) => copy,
@@ -249,9 +250,9 @@ pub(super) fn opened(
                 taken.push(own);
                 lines.extend([0, 1].map(|end| Piece::line(near[end], far[end])));
                 tabs.push(Tab {
-                    copy: index,
+                    copy: copy.number,
                     side,
-                    other: other.map(|(own, back, _)| (own, back)),
+                    other: other.map(|(own, back, _)| (layout.copies[own].number, back)),
                     at: start,
                     bites,
                 });
@@ -277,8 +278,6 @@ pub(super) fn opened(
         };
         lines.extend(left.ok_or(PanelError::TabsMeet)?);
     }
-    let outside = rails.iter().filter_map(|rail| rail.outside.as_ref());
-    lines.extend(outside.flat_map(|own| Rim::of(own).pieces().to_vec()));
     Ok((lines, tabs))
 }
 
@@ -302,7 +301,6 @@ fn meeting(layout: &Layout) -> String {
 /// frame with B1; B2; B3`.
 fn told(layout: &Layout, pieces: &[Vec<usize>]) -> String {
     const LISTED: usize = 6;
-    let names = Names::of(layout.copies.len());
     let some = |own: Vec<String>, word: &str| match own.len().checked_sub(LISTED) {
         Some(more @ 1..) => format!("{}, and {more} more", own[..LISTED].join(word)),
         _ => own.join(word),
@@ -310,7 +308,9 @@ fn told(layout: &Layout, pieces: &[Vec<usize>]) -> String {
     let piece = |own: &Vec<usize>| {
         let (boards, rails): (Vec<usize>, Vec<usize>) =
             own.iter().partition(|index| **index < layout.copies.len());
-        let boards = boards.iter().map(|index| layout.copies[*index].name(names));
+        let boards = boards
+            .iter()
+            .map(|index| layout.copies[*index].name(layout.names));
         let boards = some(boards.collect(), ", ");
         let rails = rails
             .iter()

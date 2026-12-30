@@ -10,7 +10,8 @@ use pcbcraft_domain::geometry::{
     filled_separation, outline_window, overlap_depth, rectangle, window_gap, BoardGeometry,
     ClearanceRules, EdgeGrid, Outline, Point, Rim, Shape, Source, Window,
 };
-use pcbcraft_domain::panel::{Edges, Foot, Layout, Panel, PanelError, Places, Side, BITE_MM};
+use pcbcraft_domain::panel::BITE_MM;
+use pcbcraft_domain::panel::{Block, Edges, Foot, Layout, Panel, PanelError, Places, Side, Tab};
 
 use super::blockers::{name_of, Blockers};
 use super::hundredths;
@@ -144,13 +145,22 @@ struct Spot {
     near: Vec<(Side, f64, Vec<Near>)>,
 }
 
+#[derive(Default)]
 pub(super) struct Placed {
-    pub panel: Panel,
+    pub tabs: Vec<Tab>,
     pub places: Places,
     pub into_mm: f64,
     /// The parts around each tab.
     pub near: Vec<(Side, f64, Vec<Near>)>,
     pub notes: Vec<String>,
+}
+
+impl Placed {
+    /// The sides of the board at which some copy has a tab.
+    pub fn sides(&self) -> BTreeSet<Side> {
+        let ends = self.tabs.iter().flat_map(Tab::ends);
+        ends.map(|(_, side)| side).collect()
+    }
 }
 
 pub(super) struct Finder<'a> {
@@ -240,7 +250,7 @@ impl<'a> Finder<'a> {
     pub(super) fn place_on(&self, on: &BTreeSet<Side>, found: &[&Found]) -> Result<Placed, String> {
         let placed = self.held_by(found);
         let mut placed = placed.map_err(|problems| told(&problems))?;
-        placed.notes.extend(self.unused(&placed.panel, on));
+        placed.notes.extend(self.unused(&placed.sides(), on));
         Ok(placed)
     }
 
@@ -321,14 +331,13 @@ impl<'a> Finder<'a> {
         let mut placed = placed.map_err(|error| error.to_string())?;
         let wanted = found.iter().filter(|own| !own.spots.is_empty());
         let wanted = wanted.map(|own| own.sides[0]).collect();
-        placed.notes.extend(self.unused(&placed.panel, &wanted));
+        placed.notes.extend(self.unused(&placed.sides(), &wanted));
         Ok(placed)
     }
 
     /// Sides that should have tabs, where no board of the panel has one.
-    fn unused(&self, panel: &Panel, wanted: &BTreeSet<Side>) -> Vec<String> {
-        let held = panel.sides();
-        let unused = wanted.difference(&held).map(|side| {
+    fn unused(&self, held: &BTreeSet<Side>, wanted: &BTreeSet<Side>) -> Vec<String> {
+        let unused = wanted.difference(held).map(|side| {
             let other = match self.layout.meets_opposite(*side) {
                 true => format!("at the {} of the other one too", side.opposite().as_str()),
                 false => format!("at the {} of the turned one too, upside down", side.as_str()),
@@ -385,18 +394,26 @@ impl<'a> Finder<'a> {
         }
         // To a hundredth, so that rounding brings no hole nearer.
         let into = (into * 100.0 + 1e-6).floor() / 100.0;
-        let panel = Panel::build(&self.layout, self.edges, &places, into)?;
-        let held = panel.sides();
-        near.retain(|(side, ..)| held.contains(side));
-        notes.extend(too_near(&near));
-        notes.extend(one_sided(&panel));
-        Ok(Placed {
-            panel,
+        let block = Block {
+            layout: &self.layout,
+            edges: self.edges,
+            places: &places,
+            into_mm: into,
+        };
+        let panel = Panel::build(&[block])?;
+        let alone = one_sided(&panel);
+        let mut placed = Placed {
+            tabs: panel.tabs,
             places,
             into_mm: into,
             near,
             notes,
-        })
+        };
+        let held = placed.sides();
+        placed.near.retain(|(side, ..)| held.contains(side));
+        placed.notes.extend(too_near(&placed.near));
+        placed.notes.extend(alone);
+        Ok(placed)
     }
 
     /// The best places for tabs on some sides that have them at the same places.
@@ -630,8 +647,8 @@ fn too_near(near: &[(Side, f64, Vec<Near>)]) -> Option<String> {
 fn one_sided(panel: &Panel) -> Option<String> {
     let mut sides = BTreeSet::new();
     let mut boards = Vec::new();
-    for (index, copy) in panel.copies.iter().enumerate() {
-        let held = panel.held_at(index);
+    for copy in &panel.copies {
+        let held = panel.held_at(copy.number);
         if held.len() == 1 {
             boards.push(copy.name(panel.names));
             sides.extend(held.into_iter().map(Side::as_str));

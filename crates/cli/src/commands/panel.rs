@@ -1,17 +1,19 @@
-//! `pcbcraft panel make`: several copies of a board in one piece.
+//! `pcbcraft panel make`: several copies of one or more boards in one piece.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, ValueEnum};
-use pcbcraft_application::panel::{self, Request, TabSides};
+use pcbcraft_application::panel::{self, BoardRequest, Request, TabSides};
 use pcbcraft_domain::fab;
+use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::panel::{Cut, Places, Rails, Side, Wishes};
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::saved::SavedFile;
 use pcbcraft_kicad::KiCad;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 
 use super::args::one_or_more;
 use super::output::{place, Outcome};
@@ -39,10 +41,8 @@ pub enum RailKind {
     None,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum SideKind {
-    #[default]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum SideKind {
     Auto,
     All,
     TopBottom,
@@ -69,24 +69,62 @@ impl SideKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum OneSide {
-    Top,
-    Bottom,
-    Left,
-    Right,
+/// A value for all boards of a panel, or for the one whose name is in front of it:
+/// `2`, `relay:left`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct For {
+    board: Option<String>,
+    text: String,
 }
 
-impl OneSide {
-    fn side(self) -> Side {
-        match self {
-            Self::Top => Side::Top,
-            Self::Bottom => Side::Bottom,
-            Self::Left => Side::Left,
-            Self::Right => Side::Right,
+impl From<&str> for For {
+    fn from(text: &str) -> Self {
+        match text.rsplit_once(':') {
+            Some((board, own)) => Self {
+                board: Some(board.trim().into()),
+                text: own.trim().into(),
+            },
+            None => Self {
+                board: None,
+                text: text.trim().into(),
+            },
         }
     }
+}
+
+impl<'de> Deserialize<'de> for For {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match Value::deserialize(deserializer)? {
+            Value::String(text) => Ok(Self::from(text.as_str())),
+            Value::Number(own) => Ok(Self::from(own.to_string().as_str())),
+            other => Err(serde::de::Error::custom(format!(
+                "expected a number or a text, not {other}"
+            ))),
+        }
+    }
+}
+
+/// What holds for a board: the values with its name, and without any those for all.
+fn of_board<'a>(all: &'a [For], board: &str) -> Vec<&'a str> {
+    let named = |name: Option<&str>| {
+        let own = all.iter().filter(move |own| own.board.as_deref() == name);
+        own.map(|own| own.text.as_str()).collect::<Vec<_>>()
+    };
+    let own = named(Some(board));
+    match own.is_empty() {
+        true => named(None),
+        false => own,
+    }
+}
+
+/// One of the words that a flag knows.
+fn word<T: ValueEnum>(kind: &str, text: &str) -> Result<T> {
+    T::from_str(text, false).map_err(|_| {
+        let words = T::value_variants().iter();
+        let words: Vec<_> = words.filter_map(ValueEnum::to_possible_value).collect();
+        let words: Vec<&str> = words.iter().map(|word| word.get_name()).collect();
+        anyhow::anyhow!(unknown(kind, text, &words))
+    })
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum, Deserialize)]
@@ -112,18 +150,22 @@ fn yes() -> bool {
 #[derive(Debug, Args, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PanelMakeArgs {
-    /// Boards from top to bottom.
-    #[arg(long)]
-    rows: usize,
-    /// Boards from left to right.
-    #[arg(long)]
-    columns: usize,
+    /// Copies of a board from top to bottom. With different boards one number for
+    /// all, and `relay:2` for the board relay. Those of each board stay together.
+    #[arg(long, value_delimiter = ',', value_name = "COUNT")]
+    #[serde(default, deserialize_with = "one_or_more")]
+    rows: Vec<For>,
+    /// Copies of a board from left to right, in the same way.
+    #[arg(long, value_delimiter = ',', value_name = "COUNT")]
+    #[serde(default, deserialize_with = "one_or_more")]
+    columns: Vec<For>,
     /// The side of the boards that is at both ends of the panel, for example the
-    /// one with the connector. For that, the boards in the other half are turned by
-    /// 180°. With the side across from it, the connectors face each other.
-    #[arg(long, value_enum, value_name = "SIDE")]
-    #[serde(default)]
-    outside: Option<OneSide>,
+    /// one with the connector: top, bottom, left, or right. For that, the boards in
+    /// the other half are turned by 180°. With the side across from it, the
+    /// connectors face each other. `relay:right` is for the board relay.
+    #[arg(long, value_delimiter = ',', value_name = "SIDE")]
+    #[serde(default, deserialize_with = "one_or_more")]
+    outside: Vec<For>,
     /// How the boards come apart.
     #[arg(long, value_enum, default_value_t)]
     #[serde(default)]
@@ -147,17 +189,19 @@ pub struct PanelMakeArgs {
     #[serde(default)]
     tab_width: Option<f64>,
     /// The sides of a board that have tabs, one or several: `left`, or
-    /// `left,top-bottom`. Between two boards there are only tabs when both of the
-    /// sides that meet there have them.
-    #[arg(long, value_enum, value_delimiter = ',', value_name = "SIDE")]
+    /// `left,top-bottom`. Also right, top, bottom, left-right, all, and auto, the
+    /// default. Between two boards there are only tabs when both of the sides that
+    /// meet there have them. `relay:left` is for the board relay.
+    #[arg(long, value_delimiter = ',', value_name = "SIDE")]
     #[serde(default, deserialize_with = "one_or_more")]
-    tab_sides: Vec<SideKind>,
+    tab_sides: Vec<For>,
     /// Where the tabs are, instead of a search: `left=104.5`, with X on the board
     /// for the top and the bottom, and Y for the left and the right. Several of
-    /// them, and `left-right=104.5` for both sides.
+    /// them, and `left-right=104.5` for both sides. `relay:left=104.5` is for the
+    /// board relay.
     #[arg(long, value_delimiter = ',', value_name = "SIDE=MM")]
     #[serde(default, deserialize_with = "one_or_more")]
-    tab_at: Vec<String>,
+    tab_at: Vec<For>,
     /// Put fiducials and tooling holes into the rails.
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set, value_name = "BOOL")]
     #[serde(default = "yes")]
@@ -167,7 +211,7 @@ pub struct PanelMakeArgs {
     #[serde(default)]
     fab: PanelFab,
     /// The .kicad_pcb file of the panel. Defaults to panel/<board>-panel.kicad_pcb
-    /// beside the board.
+    /// beside the board, with the names of all boards.
     #[arg(long, short)]
     #[serde(default)]
     output: Option<PathBuf>,
@@ -183,9 +227,10 @@ pub struct PanelMakeArgs {
     #[arg(long)]
     #[serde(default)]
     board: Option<PathBuf>,
-    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
-    #[serde(default)]
-    input: Option<PathBuf>,
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file. Several of them make a panel of
+    /// different boards.
+    #[serde(default, deserialize_with = "one_or_more")]
+    input: Vec<PathBuf>,
 }
 
 pub fn make(cwd: &Path, args: &PanelMakeArgs) -> Outcome {
@@ -193,37 +238,70 @@ pub fn make(cwd: &Path, args: &PanelMakeArgs) -> Outcome {
 }
 
 fn made(cwd: &Path, args: &PanelMakeArgs) -> Result<Outcome> {
-    let project = resolve_in(cwd, args.input.as_deref(), None, args.board.as_deref())?;
-    let board = project.board.context("the project has no board")?;
-    require_file(&board, "board")?;
-    let saved = SavedFile::of(&board);
+    let boards = args.boards(cwd)?;
+    let names = names_of(&boards)?;
+    let saved = boards.iter().map(|board| SavedFile::of(board));
+    let saved: Vec<SavedFile> = saved.collect();
     let output = match &args.output {
         Some(output) => place(cwd, output),
-        None => beside(&board)?,
+        None => beside(&boards[0], &names),
     };
     let fab = match args.fab {
         PanelFab::Jlcpcb => fab::jlcpcb(),
         PanelFab::Pcbway => fab::pcbway(),
     };
+    args.ensure_known(&names)?;
+    let asked = names.iter().zip(&boards).map(|(name, board)| {
+        Ok(BoardRequest {
+            name,
+            board,
+            wishes: args.wishes(name, boards.len() == 1)?,
+            sides: args.sides(name)?,
+        })
+    });
     let request = Request {
-        board: &board,
+        boards: asked.collect::<Result<_>>()?,
         output: &output,
-        wishes: args.wishes()?,
-        sides: args.sides()?,
         fab: &fab,
         keeps_errors: args.on_errors == OnErrors::Keep,
         is_trial: args.dry_run,
     };
     let (answer, is_good) = panel::make(&KiCad::from_env(), &request)?;
-    let mut outcome = Outcome::json(answer)?.about([saved]);
+    let mut outcome = Outcome::json(answer)?.about(saved);
     outcome.code = i32::from(!is_good);
     Ok(outcome)
+}
+
+/// What the boards are called: by their files, and with as many of their folders as
+/// it takes when two files have the same name.
+pub(super) fn names_of(boards: &[PathBuf]) -> Result<Vec<String>> {
+    let named = |board: &Path, folders: usize| {
+        let board = board.with_extension("");
+        let parts: Vec<_> = board.iter().map(|part| part.to_string_lossy()).collect();
+        parts[parts.len().saturating_sub(folders + 1)..].join("/")
+    };
+    let names = boards.iter().enumerate().map(|(index, board)| {
+        let others = || boards.iter().enumerate().filter(|(other, _)| *other != index);
+        let name = named(board, 0);
+        ensure!(
+            others().all(|(_, other)| other != board),
+            "{name} is there twice. How many copies a board has is said with --rows and --columns, such as --rows {name}:2"
+        );
+        let differs = |own: &String, folders: usize| {
+            others().all(|(_, other)| named(other, folders) != *own)
+        };
+        let folders = 0..board.iter().count();
+        let mut names = folders.map(|folders| (named(board, folders), folders));
+        let own = names.find(|(own, folders)| differs(own, *folders));
+        Ok(own.map_or(name, |(own, _)| own))
+    });
+    names.collect()
 }
 
 /// `left=104.5`
 fn place_of(text: &str) -> Result<(&'static [Side], f64)> {
     let parts = text.split_once('=').and_then(|(side, along)| {
-        let side = SideKind::from_str(side.trim(), false).ok()?;
+        let side = <SideKind as ValueEnum>::from_str(side.trim(), false).ok()?;
         let along: f64 = along.trim().parse().ok()?;
         (side != SideKind::Auto && along.is_finite()).then_some((side.sides(), along))
     });
@@ -233,26 +311,92 @@ fn place_of(text: &str) -> Result<(&'static [Side], f64)> {
 }
 
 /// A folder with two projects has none to find by itself, so the panel gets a
-/// folder of its own.
-fn beside(board: &Path) -> Result<PathBuf> {
-    let name = board.file_stem().context("the board has no name")?;
-    let name = format!("{}-panel.kicad_pcb", name.to_string_lossy());
-    Ok(board.with_file_name("panel").join(name))
+/// folder of its own, beside the first board.
+fn beside(board: &Path, names: &[String]) -> PathBuf {
+    let name = names.join("-").replace('/', "-");
+    let folder = board.with_file_name("panel");
+    folder.join(format!("{name}-panel.kicad_pcb"))
 }
 
 impl PanelMakeArgs {
-    fn sides(&self) -> Result<TabSides> {
-        let has_auto = self.tab_sides.contains(&SideKind::Auto);
-        if has_auto && self.tab_sides.iter().any(|own| *own != SideKind::Auto) {
+    fn boards(&self, cwd: &Path) -> Result<Vec<PathBuf>> {
+        let board = self.board.as_deref();
+        ensure!(
+            board.is_none() || self.input.len() < 2,
+            "--board is for a panel of one board. Name the .kicad_pcb files themselves instead"
+        );
+        let mut inputs: Vec<Option<&Path>> =
+            self.input.iter().map(|own| Some(own.as_path())).collect();
+        if inputs.is_empty() {
+            inputs.push(None);
+        }
+        let boards = inputs.into_iter().map(|input| {
+            let project = resolve_in(cwd, input, None, board)?;
+            let board = project.board.context("the project has no board")?;
+            require_file(&board, "board")?;
+            Ok(board)
+        });
+        boards.collect()
+    }
+
+    /// A value for a board that the panel does not have would be lost in silence.
+    fn ensure_known(&self, names: &[String]) -> Result<()> {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let all = [
+            &self.rows,
+            &self.columns,
+            &self.outside,
+            &self.tab_sides,
+            &self.tab_at,
+        ];
+        let named = all
+            .into_iter()
+            .flatten()
+            .filter_map(|own| own.board.as_deref());
+        for name in named {
+            ensure!(
+                names.contains(&name),
+                unknown("board of this panel", name, &names)
+            );
+        }
+        Ok(())
+    }
+
+    /// How many copies of a board there are in one direction. Several boards can be
+    /// there once each, but one board alone needs no panel.
+    fn count(&self, all: &[For], flag: &str, board: &str, is_one: bool) -> Result<usize> {
+        match of_board(all, board)[..] {
+            [] if is_one => bail!("say how many copies of the board the panel has: --rows and --columns"),
+            [] => Ok(1),
+            [own] => own
+                .parse()
+                .with_context(|| format!("--{flag} is a number of boards, not '{own}'")),
+            [..] => bail!("--{flag} has more than one number for {board}. One for a board only has its name in front: {board}:2"),
+        }
+    }
+
+    fn outside(&self, board: &str) -> Result<Option<Side>> {
+        match of_board(&self.outside, board)[..] {
+            [] => Ok(None),
+            [own] => match word::<SideKind>("side", own)?.sides() {
+                [side] => Ok(Some(*side)),
+                _ => bail!("--outside is one side: top, bottom, left, or right"),
+            },
+            [..] => bail!("--outside has more than one side for {board}"),
+        }
+    }
+
+    fn sides(&self, board: &str) -> Result<TabSides> {
+        let own = of_board(&self.tab_sides, board).into_iter();
+        let own = own.map(|own| word::<SideKind>("side", own));
+        let own = own.collect::<Result<Vec<SideKind>>>()?;
+        let has_auto = own.contains(&SideKind::Auto);
+        if has_auto && own.iter().any(|own| *own != SideKind::Auto) {
             bail!("--tab-sides auto chooses the sides itself, so it goes alone");
         }
-        let on: BTreeSet<Side> = self
-            .tab_sides
-            .iter()
-            .flat_map(|own| own.sides())
-            .copied()
-            .collect();
-        if self.tab_at.is_empty() {
+        let on: BTreeSet<Side> = own.iter().flat_map(|own| own.sides()).copied().collect();
+        let at = of_board(&self.tab_at, board);
+        if at.is_empty() {
             return Ok(match on.is_empty() {
                 true => TabSides::Auto,
                 false => TabSides::On(on),
@@ -262,14 +406,14 @@ impl PanelMakeArgs {
             bail!("--tab-at says where all tabs are, and --tab-sides where to look for places. Pass one of them");
         }
         let mut places = Places::default();
-        for own in &self.tab_at {
+        for own in at {
             let (sides, along) = place_of(own)?;
             sides.iter().for_each(|side| places.add(*side, along));
         }
         Ok(TabSides::At(places))
     }
 
-    fn wishes(&self) -> Result<Wishes> {
+    fn wishes(&self, board: &str, is_one: bool) -> Result<Wishes> {
         let cut = match self.cut {
             CutKind::Tabs => Cut::Tabs,
             CutKind::VCut => Cut::VCut,
@@ -278,7 +422,7 @@ impl PanelMakeArgs {
             if self.gap.is_some_and(|gap| gap != 0.0) {
                 bail!("with V-cuts the boards touch each other, so there is no gap");
             }
-            if self.tab_width.is_some() || self.sides()? != TabSides::Auto {
+            if self.tab_width.is_some() || self.sides(board)? != TabSides::Auto {
                 bail!("a panel with V-cuts has no tabs");
             }
         }
@@ -289,15 +433,15 @@ impl PanelMakeArgs {
             (Some(RailKind::None), _) => Rails::None,
         };
         Ok(Wishes {
-            rows: self.rows,
-            columns: self.columns,
+            rows: self.count(&self.rows, "rows", board, is_one)?,
+            columns: self.count(&self.columns, "columns", board, is_one)?,
             cut,
             gap_mm: self.gap.unwrap_or(GAP_MM),
             rails,
             rail_mm: self.rail_width.unwrap_or(RAIL_MM),
             tab_mm: self.tab_width.unwrap_or(TAB_MM),
             marks: self.marks,
-            outside: self.outside.map(OneSide::side),
+            outside: self.outside(board)?,
         })
     }
 }
@@ -312,7 +456,65 @@ mod tests {
         let mut own = json!({"rows": 2, "columns": 1});
         let more = more.as_object().unwrap().clone();
         own.as_object_mut().unwrap().extend(more);
-        serde_json::from_value::<PanelMakeArgs>(own)?.sides()
+        serde_json::from_value::<PanelMakeArgs>(own)?.sides("relay")
+    }
+
+    #[test]
+    fn a_value_is_for_all_boards_or_for_the_one_it_names() {
+        let own = json!({"rows": [2, "relay:1"], "columns": 3, "outside": "relay:right",
+            "tab_sides": ["left", "relay:top", "relay:bottom"], "tab_at": "main:left=3"});
+        let args = serde_json::from_value::<PanelMakeArgs>(own).unwrap();
+        let names = ["main", "relay"].map(str::to_string);
+        args.ensure_known(&names).unwrap();
+        let [main, relay] = ["main", "relay"].map(|name| args.wishes(name, false).unwrap());
+        assert_eq!((main.rows, main.columns, main.outside), (2, 3, None));
+        assert_eq!((relay.rows, relay.columns), (1, 3));
+        assert_eq!(relay.outside, Some(Side::Right));
+        let on = [Side::Top, Side::Bottom].into();
+        assert_eq!(args.sides("relay").unwrap(), TabSides::On(on));
+        // Tabs are where somebody puts them, or on a side, and that for each board.
+        assert!(args.sides("main").is_err());
+        let error = args.ensure_known(&["main".into(), "relays".into()]);
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("did you mean 'relays'"), "{error}");
+
+        // One board alone has to say how many, and different ones are there once.
+        let none = serde_json::from_value::<PanelMakeArgs>(json!({})).unwrap();
+        assert!(none
+            .wishes("main", true)
+            .unwrap_err()
+            .to_string()
+            .contains("--rows"));
+        assert_eq!(none.wishes("main", false).unwrap().rows, 1);
+        for wrong in [
+            json!({"rows": "two"}),
+            json!({"rows": [1, 2]}),
+            json!({"outside": "all"}),
+        ] {
+            let args = serde_json::from_value::<PanelMakeArgs>(wrong.clone()).unwrap();
+            assert!(args.wishes("main", false).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn boards_are_called_by_their_files() {
+        let names = |all: &[&str]| names_of(&all.iter().map(PathBuf::from).collect::<Vec<_>>());
+        let own = names(&["a/main.kicad_pcb", "b/relay.kicad_pcb"]).unwrap();
+        assert_eq!(own, ["main", "relay"]);
+        let file = beside(Path::new("a/main.kicad_pcb"), &own);
+        assert_eq!(file, Path::new("a/panel/main-relay-panel.kicad_pcb"));
+        let own = names(&["a/board.kicad_pcb", "b/board.kicad_pcb"]).unwrap();
+        assert_eq!(own, ["a/board", "b/board"]);
+        let file = beside(Path::new("a/board.kicad_pcb"), &own);
+        assert_eq!(file, Path::new("a/panel/a-board-b-board-panel.kicad_pcb"));
+        let own = names(&[
+            "/a/hw/board.kicad_pcb",
+            "/b/hw/board.kicad_pcb",
+            "/b/x.kicad_pcb",
+        ]);
+        assert_eq!(own.unwrap(), ["a/hw/board", "b/hw/board", "x"]);
+        let error = names(&["a/main.kicad_pcb", "a/main.kicad_pcb"]).unwrap_err();
+        assert!(error.to_string().contains("twice"), "{error}");
     }
 
     #[test]

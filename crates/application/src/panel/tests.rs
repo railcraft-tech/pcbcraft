@@ -7,7 +7,7 @@ use pcbcraft_domain::fab;
 use pcbcraft_domain::geometry::{
     polygon, rectangle, BoardGeometry, ClearanceClass, FootprintName, Outline, Shape, Source,
 };
-use pcbcraft_domain::panel::Side;
+use pcbcraft_domain::panel::{Make, Places, Side};
 use pcbcraft_domain::validate::ViolationItem;
 
 use super::*;
@@ -87,19 +87,37 @@ struct Fake {
     board: BoardGeometry,
     on_board: Vec<Violation>,
     on_panel: Vec<Violation>,
+    /// Of the board `relay.kicad_pcb`: what is on it, how it is made, and what the
+    /// DRC says about the panel with its rules.
+    relay: Option<(BoardGeometry, Make, Vec<Violation>)>,
     origins: HashMap<String, Origin>,
     written: AtomicUsize,
 }
 
+fn usual() -> Make {
+    Make {
+        copper_layers: 2,
+        thickness_mm: Some(1.6),
+        choices: vec![("solder mask", "Green".into())],
+        ..Make::default()
+    }
+}
+
 impl PanelFiles for Fake {
     fn source(&self, board: &Path) -> Result<PanelSource> {
+        let relay = self.relay.as_ref();
+        let relay = relay.filter(|_| board == Path::new("relay.kicad_pcb"));
+        let (geometry, make) = match relay {
+            Some((geometry, make, _)) => (geometry, make.clone()),
+            None => (&self.board, usual()),
+        };
         Ok(PanelSource {
             board: board.into(),
             file: String::new(),
             text: String::new(),
-            geometry: Arc::new(self.board.clone()),
+            geometry: Arc::new(geometry.clone()),
             rules: None,
-            thickness_mm: Some(1.6),
+            make,
             violations: self.on_board.clone(),
             edges: HashSet::from(["edge".to_string()]),
             nets: ["n1", "n2", "n3"]
@@ -112,12 +130,13 @@ impl PanelFiles for Fake {
         Ok(())
     }
 
-    fn make(&self, _: &PanelSource, _: &Panel, _: &Path) -> Result<MadePanel> {
+    fn make(&self, _: &[PanelSource], _: &Panel, _: &Path) -> Result<MadePanel> {
+        let relay = self.relay.iter().map(|own| own.2.clone());
         Ok(MadePanel {
             board: String::new(),
             project: String::new(),
             rules: None,
-            violations: self.on_panel.clone(),
+            violations: [self.on_panel.clone()].into_iter().chain(relay).collect(),
             origins: self.origins.clone(),
             left_out: Vec::new(),
         })
@@ -134,6 +153,7 @@ fn fake(board: BoardGeometry) -> Fake {
         board,
         on_board: Vec::new(),
         on_panel: Vec::new(),
+        relay: None,
         origins: HashMap::new(),
         written: AtomicUsize::new(0),
     }
@@ -154,14 +174,25 @@ fn wishes(rows: usize, columns: usize, cut: Cut, rails: Rails) -> Wishes {
 }
 
 fn asked(files: &Fake, wishes: Wishes, sides: TabSides) -> Result<(Value, bool)> {
+    asked_of(files, &[("b", wishes, sides)])
+}
+
+fn asked_of(files: &Fake, boards: &[(&str, Wishes, TabSides)]) -> Result<(Value, bool)> {
     let fab = fab::jlcpcb();
+    let paths = boards.iter().map(|own| format!("{}.kicad_pcb", own.0));
+    let paths: Vec<PathBuf> = paths.map(PathBuf::from).collect();
+    let boards = boards.iter().zip(&paths);
+    let boards = boards.map(|((name, wishes, sides), board)| BoardRequest {
+        name,
+        board,
+        wishes: *wishes,
+        sides: sides.clone(),
+    });
     make(
         files,
         &Request {
-            board: Path::new("b.kicad_pcb"),
+            boards: boards.collect(),
             output: Path::new("panel/b-panel.kicad_pcb"),
-            wishes,
-            sides,
             fab: &fab,
             keeps_errors: false,
             is_trial: false,
@@ -633,6 +664,104 @@ fn a_row_of_holes_passes_between_two_vias() {
     assert!((place * 2.0).fract().abs() > 1e-6, "{answer}");
 }
 
+/// `b` with 2 copies, and a smaller `relay` with one.
+fn two_boards(files: &Fake, sides: [TabSides; 2]) -> Result<(Value, bool)> {
+    let [one, other] = sides;
+    let own = |rows| wishes(rows, 1, Cut::Tabs, Rails::Frame);
+    asked_of(files, &[("b", own(2), one), ("relay", own(1), other)])
+}
+
+const AUTO: [TabSides; 2] = [TabSides::Auto, TabSides::Auto];
+
+#[test]
+fn different_boards_get_tabs_of_their_own_in_one_panel() {
+    let relay = board(20.0, 20.0, vec![part("C1", 10.0, 2.0, 2.0)]);
+    let files = Fake {
+        relay: Some((relay, usual(), Vec::new())),
+        ..fake(board(40.0, 40.0, vec![]))
+    };
+    let (answer, is_good) = two_boards(&files, [on(&[Side::Left]), on(&[Side::Top])]).unwrap();
+    assert!(is_good, "{answer}");
+    let copies = answer["copies"].as_array().unwrap().iter();
+    let copies: Vec<Value> = copies
+        .map(|own| json!([own["name"], own["board"]]))
+        .collect();
+    assert_eq!(
+        json!(copies),
+        json!([["B1", "b"], ["B2", "b"], ["B3", "relay"]])
+    );
+    let [one, other] = &answer["boards"].as_array().unwrap()[..] else {
+        panic!("{answer}");
+    };
+    assert_eq!(
+        (&one["name"], &one["board"]),
+        (&"b".into(), &"b.kicad_pcb".into())
+    );
+    assert_eq!(at(one, "left"), [20.0]);
+    assert_eq!(one["tabs"]["count"], 2);
+    // As far from the capacitor as it gets.
+    assert!((at(other, "top")[0] - 10.0).abs() > 5.0, "{other}");
+    assert!(answer.get("tabs").is_none() && answer.get("board").is_none());
+    let notes = answer["notes"].to_string();
+    for own in [
+        "\"b: held at one side only (left): B1, B2",
+        "\"relay: held at one side only (top): B3",
+    ] {
+        assert!(notes.contains(own), "{own} is not in {notes}");
+    }
+    assert!(answer["fabricator"]["cost"]
+        .as_str()
+        .unwrap()
+        .contains("extra"));
+    assert_eq!(answer["fabricator"]["breaks"], json!([]));
+
+    // What does not fit says of which board it speaks.
+    let error = two_boards(&files, [TabSides::Auto, TabSides::At(Places::default())]);
+    assert!(format!("{:#}", error.unwrap_err()).starts_with("relay: "));
+    let many = vec![("b", wishes(1, 1, Cut::Tabs, Rails::Frame), TabSides::Auto); 11];
+    let (answer, _) = asked_of(&files, &many).unwrap();
+    let breaks = answer["fabricator"]["breaks"].to_string();
+    assert!(breaks.contains("11 different boards"), "{breaks}");
+}
+
+#[test]
+fn boards_that_cannot_be_made_in_one_piece_are_refused() {
+    let with = |make: Make| {
+        let files = Fake {
+            relay: Some((board(20.0, 20.0, vec![]), make, Vec::new())),
+            ..fake(board(40.0, 40.0, vec![]))
+        };
+        two_boards(&files, AUTO).map(|own| own.0["notes"].to_string())
+    };
+    let error = with(Make {
+        thickness_mm: Some(1.0),
+        ..usual()
+    });
+    assert_eq!(
+        error.unwrap_err().to_string(),
+        "b and relay cannot be made in one piece, because a panel has one of each: the board is 1.6 and 1 mm thick"
+    );
+    let blue = with(Make {
+        choices: vec![("solder mask", "Blue".into())],
+        ..usual()
+    });
+    let note = "solder mask: b says Green, and relay Blue. A panel has only one";
+    assert!(blue.unwrap().contains(note));
+    let files = fake(board(40.0, 40.0, vec![]));
+    let v_cut = |name| {
+        (
+            name,
+            wishes(1, 1, Cut::VCut, Rails::TopBottom),
+            TabSides::Auto,
+        )
+    };
+    let error = asked_of(&files, &[v_cut("b"), v_cut("relay")]).unwrap_err();
+    assert!(
+        error.to_string().contains("different boards need tabs"),
+        "{error}"
+    );
+}
+
 #[test]
 fn v_cuts_say_what_is_too_close_to_them() {
     let shapes = vec![
@@ -694,6 +823,30 @@ fn what_has_no_id_is_found_on_a_turned_copy_by_its_place() {
         let (answer, _) = asked(&files, wishes, TabSides::Auto).unwrap();
         assert_eq!(answer["drc"]["errors"], errors, "{answer}");
     }
+}
+
+#[test]
+fn each_board_is_measured_by_its_own_rules() {
+    let of = |number| Origin::Copy {
+        number,
+        id: "a".into(),
+    };
+    let wide = |id| violation("clearance", Severity::Error, &[id], 5.0);
+    let files = |on_panel, on_relay| Fake {
+        relay: Some((board(20.0, 20.0, vec![]), usual(), on_relay)),
+        origins: HashMap::from([("a1".into(), of(1)), ("a3".into(), of(3))]),
+        on_panel,
+        ..fake(board(40.0, 40.0, vec![]))
+    };
+    // What the rules of one board say about the other does not count.
+    let (answer, is_good) = two_boards(&files(vec![wide("a3")], vec![wide("a1")]), AUTO).unwrap();
+    assert!(is_good, "{answer}");
+    assert_eq!(answer["drc"]["onPanel"], 0);
+    let all = [wide("a1"), wide("a3"), wide("e")];
+    let (answer, _) = two_boards(&files(all.to_vec(), all.to_vec()), AUTO).unwrap();
+    let new = answer["drc"]["new"].as_array().unwrap().iter();
+    let copies: Vec<&Value> = new.map(|own| &own["copies"]).collect();
+    assert_eq!(json!(copies), json!([["B1"], [], ["B3"]]));
 }
 
 #[test]

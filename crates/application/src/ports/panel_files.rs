@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{BoardGeometry, ClearanceRules};
-use pcbcraft_domain::panel::Panel;
+use pcbcraft_domain::panel::{Make, Panel};
 use pcbcraft_domain::validate::Violation;
 
-/// The board that a panel is made of, and the files of the panel.
+/// The boards that a panel is made of, and the files of the panel.
 pub trait PanelFiles: Sync {
     /// The board with its zones filled anew, and what the DRC says about it. The
     /// file itself stays as it is.
@@ -17,9 +17,14 @@ pub trait PanelFiles: Sync {
     fn may_write(&self, output: &Path) -> anyhow::Result<()>;
 
     /// The files of a panel for this place, and what the DRC says about them.
-    /// Nothing is written yet.
-    fn make(&self, source: &PanelSource, panel: &Panel, output: &Path)
-        -> anyhow::Result<MadePanel>;
+    /// Nothing is written yet. A `Copy::board` of the panel is an index of
+    /// `sources`.
+    fn make(
+        &self,
+        sources: &[PanelSource],
+        panel: &Panel,
+        output: &Path,
+    ) -> anyhow::Result<MadePanel>;
 
     /// Writes them, and says which files there are now.
     fn write(&self, output: &Path, made: &MadePanel) -> anyhow::Result<Vec<PathBuf>>;
@@ -34,7 +39,7 @@ pub struct PanelSource {
     pub text: String,
     pub geometry: Arc<BoardGeometry>,
     pub rules: Option<Arc<ClearanceRules>>,
-    pub thickness_mm: Option<f64>,
+    pub make: Make,
     pub violations: Vec<Violation>,
     /// The ids of what is drawn on the layer of the outline.
     pub edges: HashSet<String>,
@@ -45,9 +50,11 @@ pub struct PanelSource {
 #[derive(Debug, Clone)]
 pub struct MadePanel {
     pub board: String,
+    /// The settings and the rules are those of the first board.
     pub project: String,
     pub rules: Option<String>,
-    pub violations: Vec<Violation>,
+    /// About the whole panel, once with the rules of each board.
+    pub violations: Vec<Vec<Violation>>,
     /// Where an id of the panel comes from. An id that is not here belongs to
     /// something that only the panel has.
     pub origins: HashMap<String, Origin>,

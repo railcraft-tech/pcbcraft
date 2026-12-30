@@ -46,7 +46,17 @@ fn on_sides(all: &[(Side, &[f64])]) -> Places {
 
 fn build(edges: &Edges, wishes: Wishes, places: &Places) -> Result<Panel, PanelError> {
     let layout = Layout::new(&edges.outline, wishes)?;
-    Panel::build(&layout, edges, places, 0.3)
+    Panel::build(&[block(&layout, edges, places)])
+}
+
+fn block<'a>(layout: &'a Layout, edges: &'a Edges, places: &'a Places) -> Block<'a> {
+    let into_mm = 0.3;
+    Block {
+        layout,
+        edges,
+        places,
+        into_mm,
+    }
 }
 
 /// The pieces as closed outlines. Every end has to meet exactly one other.
@@ -119,7 +129,7 @@ fn holes_are_at_the_boards_and_not_at_the_rails() {
     let rows: Vec<usize> = panel.tabs.iter().map(|tab| tab.bites.len()).collect();
     // 7 tabs are between two boards.
     assert_eq!(rows.iter().filter(|rows| **rows == 2).count(), 7);
-    let first = panel.tabs.iter().find(|tab| tab.copy == 0).unwrap();
+    let first = panel.tabs.iter().find(|tab| tab.copy == 1).unwrap();
     assert_eq!((first.side, first.bites.len()), (Side::Top, 1));
     let row = &first.bites[0];
     assert_eq!(row.len(), 5);
@@ -131,7 +141,12 @@ fn holes_are_at_the_boards_and_not_at_the_rails() {
         assert!((row[index].y - 50.0).abs() < 1e-9);
     }
     let layout = Layout::new(&board().outline, TABS).unwrap();
-    let away = Panel::build(&layout, &board(), &places(&[115.0], &[]), 0.1).unwrap();
+    let (edges, places) = (board(), places(&[115.0], &[]));
+    let own = Block {
+        into_mm: 0.1,
+        ..block(&layout, &edges, &places)
+    };
+    let away = Panel::build(&[own]).unwrap();
     let highest = away.tabs[0].bites[0][0].y;
     assert!((highest - 49.8).abs() < 1e-9, "{highest}");
 }
@@ -194,7 +209,7 @@ fn a_tab_between_two_boards_stands_on_a_place_of_both() {
     let panel = of(3, 1, &[left]).unwrap();
     loops(&panel.edges);
     assert_eq!(panel.tabs.len(), 3);
-    for copy in 0..3 {
+    for copy in 1..=3 {
         assert_eq!(panel.held_at(copy), [Side::Left].into());
     }
     // The second column would hang on the right side of the first one.
@@ -206,8 +221,8 @@ fn a_tab_between_two_boards_stands_on_a_place_of_both() {
     let panel = of(2, 2, &top_and_bottom).unwrap();
     loops(&panel.edges);
     let held = [Side::Top, Side::Bottom];
-    assert_eq!(panel.held_at(3), held.into());
-    assert_eq!(panel.held_at(0).len(), 3);
+    assert_eq!(panel.held_at(4), held.into());
+    assert_eq!(panel.held_at(1).len(), 3);
     // Both sides have a tab, but not at the same place.
     let aside = [(Side::Top, &[110.0][..]), (Side::Bottom, &[120.0])];
     assert!(matches!(of(3, 1, &aside), Err(PanelError::Loose { .. })));
@@ -236,8 +251,8 @@ fn boards_are_turned_to_have_one_side_outside() {
     let panel = of(2, 2, Side::Right, &[right]).unwrap();
     let all = loops(&panel.edges);
     assert_eq!((turned(&panel), panel.tabs.len()), (vec![1, 3], 4));
-    for (copy, own) in panel.copies.iter().enumerate() {
-        assert_eq!(panel.held_at(copy), [Side::Right].into());
+    for own in &panel.copies {
+        assert_eq!(panel.held_at(own.number), [Side::Right].into());
         assert!(!is_board(&all, own.place(point(105.0, 55.0))));
         assert!(is_board(&all, own.place(point(125.0, 65.0))));
     }
@@ -274,6 +289,67 @@ fn boards_are_turned_to_have_one_side_outside() {
     assert_eq!(panel.tabs.len(), 2 + 2 + 1);
     let error = of(2, 1, Side::Right, &[right]).unwrap_err();
     assert!(matches!(error, PanelError::NothingTurned { .. }), "{error}");
+}
+
+#[test]
+fn different_boards_have_windows_of_their_own_in_one_frame() {
+    let small = Edges {
+        outline: rectangle(point(5.0, 6.0), 10.0, 12.0),
+        cutouts: Vec::new(),
+    };
+    let layouts = |wishes: [Wishes; 2]| {
+        let [one, other] = wishes;
+        let own = Layout::new(&board().outline, one).unwrap();
+        vec![own, Layout::new(&small.outline, other).unwrap()]
+    };
+    let one = |rows, columns| Wishes {
+        rows,
+        columns,
+        ..TABS
+    };
+    let together = Layout::together(layouts([one(2, 1), one(1, 3)])).unwrap();
+    // 44 x 56 and 48 x 26 mm share a rail. Beside each other they need 87 x 56 mm,
+    // and one over the other 48 x 77.
+    let window = together[1].window;
+    assert_eq!((window.width(), window.height()), (48.0, 77.0));
+    assert_eq!(together[0].window, window);
+    let edges = board();
+    let (middle, own) = (places(&[115.0], &[]), places(&[5.0], &[]));
+    let blocks = [
+        block(&together[0], &edges, &middle),
+        block(&together[1], &small, &own),
+    ];
+    let panel = Panel::build(&blocks).unwrap();
+    let all = loops(&panel.edges);
+    let copies = panel.copies.iter();
+    let copies: Vec<_> = copies.map(|own| (own.number, own.board, own.row)).collect();
+    assert_eq!(
+        copies,
+        [(1, 0, 0), (2, 0, 1), (3, 1, 0), (4, 1, 0), (5, 1, 0)]
+    );
+    assert_eq!(panel.copies[0].by, point(0.0, 0.0));
+    // The frame of the second one starts where the last rail of the first is.
+    let by = panel.copies[2].by;
+    assert_eq!(by.y, 50.0 - 7.0 + 56.0 - 5.0 + 7.0);
+    assert!(is_board(&all, point(by.x + 5.0, by.y + 6.0)));
+    assert!(is_board(&all, point(by.x + 5.0, by.y - 4.5)), "the rail");
+    assert!(is_board(&all, point(window.x_max - 1.0, 60.0)), "the frame");
+    assert_eq!(panel.tabs.len(), 3 + 2 * 3);
+    assert_eq!(panel.held_at(5), [Side::Top, Side::Bottom].into());
+    assert_eq!((panel.fiducials.len(), panel.tooling.len()), (3, 4));
+
+    // 63 x 34 is less than 44 x 55.
+    let both = Layout::together(layouts([one(1, 1), one(1, 1)])).unwrap();
+    assert_eq!(both[0].window.width(), 44.0 + 24.0 - 5.0);
+    let v_cut = Wishes {
+        cut: Cut::VCut,
+        ..one(1, 1)
+    };
+    let error = Layout::together(layouts([one(1, 1), v_cut])).unwrap_err();
+    assert_eq!(error, PanelError::NoFrame);
+    let many = layouts([one(1, 1), one(1, 1)]).into_iter().cycle().take(13);
+    let error = Layout::together(many.collect()).unwrap_err();
+    assert_eq!(error, PanelError::TooManyKinds(13));
 }
 
 #[test]

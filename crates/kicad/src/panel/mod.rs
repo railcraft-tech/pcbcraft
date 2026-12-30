@@ -1,7 +1,9 @@
 //! A panel as KiCad files: a board that has the copies as they are, its project,
-//! and its rules. The board itself is only read.
+//! and its rules. The boards themselves are only read.
 
+mod alike;
 mod board;
+mod once;
 mod own;
 mod project;
 mod rules;
@@ -10,6 +12,8 @@ mod texts;
 mod turn;
 mod v_cut;
 
+use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,34 +21,60 @@ use anyhow::{ensure, Context, Result};
 use pcbcraft_application::ports::{MadePanel, PanelFiles, PanelSource};
 use pcbcraft_application::validate::relative_path;
 use pcbcraft_domain::geometry::OwnRules;
-use pcbcraft_domain::panel::Panel;
+use pcbcraft_domain::panel::{number_of, Panel};
+use pcbcraft_domain::validate::Violation;
 
 use crate::closed_board::{digest, read};
 use crate::fabrication::{KiCad, Zones};
-use crate::form::Form;
 use crate::geometry::{board_items, load_clearance_rules, parse_board};
 use crate::record;
 use crate::saved::open_in_kicad;
 use crate::scratch::ScratchDir;
 
-/// The board that a panel was made of.
+/// The boards that a panel was made of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanelOrigin {
+    pub boards: Vec<PanelBoard>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelBoard {
     pub board: PathBuf,
     /// Whether the file of the board is another one now, or not there.
     pub is_outdated: bool,
+    /// The numbers of its copies. `None` when all copies are of this board.
+    copies: Option<Range<usize>>,
+}
+
+impl PanelBoard {
+    /// Whether a copy, such as `B2`, is one of this board.
+    pub fn has(&self, copy: &str) -> bool {
+        let Some(own) = &self.copies else {
+            return true;
+        };
+        number_of(copy).is_some_and(|number| own.contains(&number))
+    }
 }
 
 /// `None` when this board is no panel of pcbcraft.
 pub fn origin(panel: &Path) -> Option<PanelOrigin> {
     let project = std::fs::read_to_string(panel.with_extension(PROJECT)).ok()?;
-    let (board, sha256) = project::panel_of(&project)?;
-    let board = folder_of(panel).join(board);
-    let now = std::fs::read_to_string(&board);
-    Some(PanelOrigin {
-        is_outdated: now.map_or(true, |text| digest(&text) != sha256),
-        board,
-    })
+    let mut next = 1;
+    let boards = project::panel_of(&project)?.into_iter().map(|own| {
+        let board = folder_of(panel).join(own.board);
+        // Without the `panel/../..` in between, for messages.
+        let board = board.canonicalize().unwrap_or(board);
+        let now = std::fs::read_to_string(&board);
+        let first = next;
+        next += own.copies.unwrap_or(0);
+        PanelBoard {
+            is_outdated: now.map_or(true, |text| digest(&text) != own.sha256),
+            board,
+            copies: own.copies.map(|_| first..next),
+        }
+    });
+    let boards = boards.collect();
+    Some(PanelOrigin { boards })
 }
 
 const BOARD: &str = "kicad_pcb";
@@ -53,6 +83,11 @@ const RULES: &str = "kicad_dru";
 
 impl PanelFiles for KiCad {
     fn source(&self, board: &Path) -> Result<PanelSource> {
+        ensure!(
+            origin(board).is_none(),
+            "{} is a panel already. Make one of its boards",
+            board.display()
+        );
         let file = read(board)?;
         let checked = self.drc_of_copy(board, &file, Zones::RefillAndSave, &OwnRules::default());
         let (violations, text) = checked?;
@@ -65,9 +100,9 @@ impl PanelFiles for KiCad {
         Ok(PanelSource {
             board: board.to_path_buf(),
             file,
+            make: alike::make_of(&text, &geometry)?,
             geometry: Arc::new(geometry),
             rules: rules.transpose()?,
-            thickness_mm: thickness(&text),
             violations,
             edges: board::edge_ids(&text),
             nets: items
@@ -102,49 +137,64 @@ impl PanelFiles for KiCad {
         Ok(())
     }
 
-    fn make(&self, source: &PanelSource, panel: &Panel, output: &Path) -> Result<MadePanel> {
-        let folder = relative_path(folder_of(output), folder_of(&source.board));
-        let read_beside = |extension: &str| {
-            let file = source.board.with_extension(extension);
-            file.is_file().then(|| read(&file)).transpose()
-        };
-        let (project, rules) = (read_beside(PROJECT)?, read_beside(RULES)?);
-        let variables = texts::variables(&source.text, &source.board, project.as_deref());
-        let text = texts::resolved(&source.text, &variables);
-        let made = board::panel_text(&text, panel, &folder)?;
-        let sha256 = digest(&source.file);
-        let of = project::Source {
-            board: &relative_path(folder_of(output), &source.board),
-            sha256: &sha256,
-            project: project.as_deref(),
-            rules: source.rules.as_deref(),
-        };
+    fn make(&self, sources: &[PanelSource], panel: &Panel, output: &Path) -> Result<MadePanel> {
+        let sources = sources.iter().map(|own| Beside::of(own, output));
+        let sources = sources.collect::<Result<Vec<Beside>>>()?;
+        let boards = sources.iter().map(|own| board::BoardText {
+            text: &own.text,
+            folder: &own.folder,
+        });
+        let made = board::panel_text(&boards.collect::<Vec<_>>(), panel)?;
+        let of = sources
+            .iter()
+            .zip(&made.nets)
+            .map(|(own, nets)| project::Source {
+                board: relative_path(folder_of(output), &own.source.board),
+                sha256: digest(&own.source.file),
+                project: own.project.as_deref(),
+                rules: own.source.rules.as_deref(),
+                nets,
+            });
+        let of: Vec<project::Source> = of.collect();
         let name = output.with_extension(PROJECT);
         let name = name.file_name().unwrap_or_default().to_string_lossy();
-        let project = project::panel_project(&of, panel, &made.nets, &name)?;
         let has_tabs = !panel.tabs.is_empty();
-        let rules = (rules.is_some() || has_tabs).then(|| {
-            let text = rules.as_deref().unwrap_or_default();
-            rules::panel_rules(text, panel.names, &made.areas, has_tabs)
+        let has_rules = sources.iter().any(|own| own.rules.is_some()) || has_tabs;
+        let mut left_out = Vec::new();
+        // The rules of a board hold for its own copies, so each has its turn.
+        let with_rules_of = sources.iter().enumerate().map(|(index, own)| {
+            let rules = has_rules.then(|| {
+                let text = own.rules.as_deref().unwrap_or_default();
+                rules::panel_rules(text, panel.names, &made.areas, has_tabs)
+            });
+            left_out.extend(rules.iter().flat_map(|own| own.left_out.clone()));
+            Ok(MadePanel {
+                board: made.text.clone(),
+                project: project::panel_project(&of, index, panel, &name)?,
+                rules: rules.map(|own| own.text),
+                violations: Vec::new(),
+                origins: HashMap::new(),
+                left_out: Vec::new(),
+            })
         });
-        let left_out = rules.as_ref().map(|own| own.left_out.clone());
-        let mut made = MadePanel {
-            board: made.text,
-            project,
-            rules: rules.map(|own| own.text),
-            violations: Vec::new(),
+        let with_rules_of = with_rules_of.collect::<Result<Vec<MadePanel>>>()?;
+        left_out.dedup();
+        let violations = std::thread::scope(|scope| {
+            let runs = with_rules_of.iter();
+            let runs: Vec<_> = runs.map(|own| scope.spawn(|| self.checked(own))).collect();
+            let found = runs.into_iter().map(|run| {
+                let found = run.join();
+                found.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            });
+            found.collect::<Result<Vec<_>>>()
+        })?;
+        let first = with_rules_of.into_iter().next();
+        Ok(MadePanel {
+            violations,
             origins: made.origins,
-            left_out: left_out.unwrap_or_default(),
-        };
-        let dir = ScratchDir::new("panel");
-        let trial = dir.join("panel.kicad_pcb");
-        for (file, text) in files(&trial, &made) {
-            std::fs::write(file, text)?;
-        }
-        made.violations = self
-            .run_drc(&trial, Zones::AsFilled, true)
-            .context("check the panel with the DRC of KiCad")?;
-        Ok(made)
+            left_out,
+            ..first.context("a panel needs a board")?
+        })
     }
 
     fn write(&self, output: &Path, made: &MadePanel) -> Result<Vec<PathBuf>> {
@@ -171,14 +221,50 @@ fn files<'a>(output: &Path, made: &'a MadePanel) -> Vec<(PathBuf, &'a str)> {
     files
 }
 
-fn folder_of(file: &Path) -> &Path {
-    file.parent().unwrap_or(Path::new(""))
+/// The files of a board that a panel takes something of.
+struct Beside<'a> {
+    source: &'a PanelSource,
+    /// Of the board, with what its variables stand for.
+    text: String,
+    /// The way from the panel to the board.
+    folder: String,
+    project: Option<String>,
+    rules: Option<String>,
 }
 
-fn thickness(text: &str) -> Option<f64> {
-    let general = Form::first(text)?.child(text, "general")?;
-    let own = general.child(text, "thickness")?.numbers(text);
-    own.first().copied()
+impl<'a> Beside<'a> {
+    fn of(source: &'a PanelSource, output: &Path) -> Result<Self> {
+        let read_beside = |extension: &str| {
+            let file = source.board.with_extension(extension);
+            file.is_file().then(|| read(&file)).transpose()
+        };
+        let (project, rules) = (read_beside(PROJECT)?, read_beside(RULES)?);
+        let variables = texts::variables(&source.text, &source.board, project.as_deref());
+        Ok(Self {
+            text: texts::resolved(&source.text, &variables),
+            folder: relative_path(folder_of(output), folder_of(&source.board)),
+            source,
+            project,
+            rules,
+        })
+    }
+}
+
+impl KiCad {
+    /// What the DRC says about a panel that is not written yet.
+    fn checked(&self, made: &MadePanel) -> Result<Vec<Violation>> {
+        let dir = ScratchDir::new("panel");
+        let trial = dir.join("panel.kicad_pcb");
+        for (file, text) in files(&trial, made) {
+            std::fs::write(file, text)?;
+        }
+        let found = self.run_drc(&trial, Zones::AsFilled, true);
+        found.context("check the panel with the DRC of KiCad")
+    }
+}
+
+fn folder_of(file: &Path) -> &Path {
+    file.parent().unwrap_or(Path::new(""))
 }
 
 #[cfg(test)]

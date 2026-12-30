@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_application::export::{
-    bom_of_copies, copies, correct_panel, correct_position, is_header_only, jlcpcb_bom,
-    mechanical_page, unused_corrections_note, ListComparison,
+    bom_of_panel, choices_of, compare_panel, copies, correct_panel, correct_position,
+    is_header_only, jlcpcb_bom, mechanical_page, unused_corrections_note, JlcpcbBom,
+    ListComparison, PanelPart,
 };
 use pcbcraft_application::geometry::{symbol_view, Guides};
 use pcbcraft_application::ports::{BoardSource, Fabrication, RotationDb};
@@ -21,7 +22,7 @@ use pcbcraft_kicad::board_setup::{loose_rules, LooseRules};
 use pcbcraft_kicad::dxf::parse_outline;
 use pcbcraft_kicad::excellon;
 use pcbcraft_kicad::gerbers::zip_bytes;
-use pcbcraft_kicad::panel::{self, PanelOrigin};
+use pcbcraft_kicad::panel::{self, PanelBoard};
 use pcbcraft_kicad::placement_files::corrections_beside;
 use pcbcraft_kicad::project::{require_file, resolve_in};
 use pcbcraft_kicad::rotation_db::{read_overlay, CachedRotationDb};
@@ -32,6 +33,7 @@ use pcbcraft_render::{png_size, PdfRenderer};
 use super::args::{BomArgs, CplArgs, DrawingArgs, FileArgs, TwoDArgs};
 use super::load_config;
 use super::output::{place, MediaType, Outcome, ScratchDir, Target};
+use super::panel::names_of;
 
 pub fn bom(cwd: &Path, args: &BomArgs) -> Outcome {
     Outcome::from_result(bom_result(cwd, args))
@@ -57,11 +59,12 @@ pub fn two_d(cwd: &Path, args: &TwoDArgs) -> Outcome {
     Outcome::from_result(two_d_result(cwd, args))
 }
 
-/// The project of a panel has no schematic. Its board has one.
+/// The boards of a panel. Its own project has no schematic, and theirs have one.
+#[derive(Default)]
 struct OfPanel {
-    origin: PanelOrigin,
-    /// `B1`, `B2`, and so on.
-    copies: Vec<String>,
+    boards: Vec<PathBuf>,
+    /// Of each board, in the same order.
+    parts: Vec<PanelPart>,
 }
 
 fn of_panel(project: &Project) -> Result<Option<OfPanel>> {
@@ -73,42 +76,83 @@ fn of_panel(project: &Project) -> Result<Option<OfPanel>> {
     };
     let geometry = KiCad::from_env().load(board)?;
     let parts = geometry.footprints.iter();
-    let copies = copies(parts.map(|part| part.reference.as_str()));
-    Ok(Some(OfPanel { origin, copies }))
+    let all = copies(parts.map(|part| part.reference.as_str()));
+    let boards: Vec<PathBuf> = origin.boards.iter().map(|own| own.board.clone()).collect();
+    let names = names_of(&boards)?;
+    let is_one = boards.len() == 1;
+    let parts = origin
+        .boards
+        .iter()
+        .zip(names)
+        .map(|(own, name)| PanelPart {
+            name: (!is_one).then_some(name),
+            copies: all.iter().filter(|copy| own.has(copy)).cloned().collect(),
+            ..PanelPart::default()
+        });
+    Ok(Some(OfPanel {
+        parts: parts.collect(),
+        boards,
+    }))
 }
 
 /// Files of an old panel are of an old board.
 fn panel_note(board: &Path) -> String {
-    match panel::origin(board) {
-        Some(origin) if origin.is_outdated => format!(
+    let boards = panel::origin(board).map_or_else(Vec::new, |origin| origin.boards);
+    let old = boards.iter().filter(|own| own.is_outdated);
+    let old: Vec<String> = old
+        .map(|own: &PanelBoard| own.board.display().to_string())
+        .collect();
+    match old.is_empty() {
+        true => String::new(),
+        false => format!(
             "this panel is of an older {}. Make it again with `pcbcraft panel make` and the same arguments\n",
-            origin.board.display()
+            old.join(" and ")
         ),
-        _ => String::new(),
     }
 }
 
-/// The schematic with the parts of a project. `named` is the one that the caller
-/// asked for.
-fn schematic_of(project: &Project, of: Option<&OfPanel>, named: bool) -> Result<PathBuf> {
-    let own = project.schematic.clone();
-    let schematic = match of.filter(|_| !named) {
-        Some(of) => Some(of.origin.board.with_extension("kicad_sch")),
-        None => own,
+/// The bill of a project, or of each board of a panel, with the schematic that it
+/// is from. The boards of a panel keep theirs.
+fn bills(
+    project: &Project,
+    of: Option<&mut OfPanel>,
+    named: Option<&Path>,
+    choices: &[FallbackChoice],
+) -> Result<Vec<(PathBuf, JlcpcbBom)>> {
+    let schematics = match &of {
+        Some(of) if of.boards.len() > 1 && named.is_some() => {
+            bail!("a panel of several boards takes the schematic of each one, so leave out --schematic")
+        }
+        Some(of) if named.is_none() => {
+            let own = of
+                .boards
+                .iter()
+                .map(|board| board.with_extension("kicad_sch"));
+            own.collect()
+        }
+        _ => vec![project.schematic.clone().context("no schematic")?],
     };
-    let schematic = schematic.context("no schematic")?;
-    require_file(&schematic, "schematic")?;
-    Ok(schematic)
-}
-
-/// Whether both lists of an order, of a board or of a panel, are about the same
-/// parts. `bom` is that of one board.
-fn compare(bom: &str, positions: &str, of: Option<&OfPanel>) -> Result<Option<ListComparison>> {
-    let Some(of) = of else {
-        return ListComparison::of(bom, positions);
+    let choices = match &of {
+        Some(of) => choices_of(choices, &of.parts)?,
+        None => vec![choices.to_vec()],
     };
-    let found = ListComparison::of(&bom_of_copies(bom, &of.copies)?, positions)?;
-    Ok(found.map(|found| found.of_each_board(&of.copies)))
+    let dir = ScratchDir::new("bom");
+    let temp = dir.join("bom.csv");
+    let kicad = KiCad::from_env();
+    let bills = schematics
+        .into_iter()
+        .zip(choices)
+        .map(|(schematic, choices)| {
+            require_file(&schematic, "schematic")?;
+            kicad.export_bom(&schematic, &temp)?;
+            let bom = jlcpcb_bom(&fs::read_to_string(&temp)?, &choices)?;
+            Ok((schematic, bom))
+        });
+    let bills = bills.collect::<Result<Vec<_>>>()?;
+    for (part, (_, bom)) in of.into_iter().flat_map(|of| &mut of.parts).zip(&bills) {
+        part.bom = bom.csv.clone();
+    }
+    Ok(bills)
 }
 
 fn bom_result(cwd: &Path, args: &BomArgs) -> Result<Outcome> {
@@ -119,27 +163,44 @@ fn bom_result(cwd: &Path, args: &BomArgs) -> Result<Outcome> {
         args.board.as_deref(),
     )?;
     let choices = FallbackChoice::parse_all(&args.use_fallback)?;
-    let of_panel = of_panel(&project)?;
-    let schematic = schematic_of(&project, of_panel.as_ref(), args.schematic.is_some())?;
-    let mut files = vec![SavedFile::of(&schematic)];
-    let dir = ScratchDir::new("bom");
-    let temp = dir.join("bom.csv");
-    let kicad = KiCad::from_env();
-    kicad.export_bom(&schematic, &temp)?;
-    let bom = jlcpcb_bom(&fs::read_to_string(&temp)?, &choices)?;
+    let mut of_panel = of_panel(&project)?;
+    let named = args.schematic.as_deref();
+    let bills = bills(&project, of_panel.as_mut(), named, &choices)?;
+    let mut files: Vec<SavedFile> = bills.iter().map(|(own, _)| SavedFile::of(own)).collect();
+    let of_panel = of_panel.as_ref();
+    let csv = match of_panel {
+        Some(of) => bom_of_panel(&of.parts)?,
+        None => bills[0].1.csv.clone(),
+    };
     let mut compared = None;
     if let Some(board) = project.board.as_ref().filter(|board| board.is_file()) {
         files.push(SavedFile::of(board));
+        let dir = ScratchDir::new("bom");
         let temp = dir.join("pos.csv");
-        kicad.export_pos(board, &temp)?;
+        KiCad::from_env().export_pos(board, &temp)?;
         let positions = fs::read_to_string(&temp)?;
         if !is_header_only(&positions) {
-            compared = compare(&bom.csv, &positions, of_panel.as_ref())?;
+            compared = match of_panel {
+                Some(of) => compare_panel(&of.parts, &positions)?,
+                None => ListComparison::of(&csv, &positions)?,
+            };
         }
     }
-    let (csv, whose) = match &of_panel {
-        Some(of) => (bom_of_copies(&bom.csv, &of.copies)?, " of each board"),
-        None => (bom.csv, ""),
+    let names = of_panel.map_or_else(Vec::new, |of| {
+        of.parts.iter().map(|own| &own.name).collect()
+    });
+    let mut without_number: Vec<String> = Vec::new();
+    for (index, (_, bom)) in bills.iter().enumerate() {
+        let name = names.get(index).and_then(|name| name.as_ref());
+        without_number.extend(bom.without_number.iter().map(|part| match name {
+            Some(name) => format!("{name}:{part}"),
+            None => part.clone(),
+        }));
+    }
+    let whose = if of_panel.is_some() {
+        " of each board"
+    } else {
+        ""
     };
     let file = csv_file(
         cwd,
@@ -151,12 +212,12 @@ fn bom_result(cwd: &Path, args: &BomArgs) -> Result<Outcome> {
     let file = match compared {
         Some(compared) => with_comparison(file, &compared),
         // Nothing is placed yet, so there is no CPL that could differ.
-        None if bom.without_number.is_empty() => file,
+        None if without_number.is_empty() => file,
         None => file.after(&format!(
             "{} parts{whose} have no LCSC number (field {}): {}\n",
-            bom.without_number.len(),
+            without_number.len(),
             LCSC_FIELDS.join(", "),
-            bom.without_number.join(" ")
+            without_number.join(" ")
         )),
     };
     Ok(file.about(files))
@@ -197,45 +258,52 @@ fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
 }
 
 fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
-    let lists = assembly_lists(cwd, args)?;
+    let mut lists = assembly_lists(cwd, args)?;
     let db = CachedRotationDb {
         cache_dir: args.cache_dir.as_ref().map(|path| place(cwd, path)),
         explicit: args.db.as_ref().map(|path| place(cwd, path)),
     };
     let database = db.load(args.update)?;
-    let own = own_corrections(cwd, args.local.as_deref())?;
     let mut extras = Vec::new();
     for path in &args.corrections {
         extras.push(read_overlay(&place(cwd, path))?);
     }
-    let (positions, bom) = (&lists.positions, lists.bom.as_deref());
-    let local = own.as_ref().map(|(_, text)| text.as_str());
-    let (csv, changes) = match &lists.of_panel {
-        Some(_) => {
-            let own = correct_panel(positions, bom, &database, local, &extras)?;
-            let changes = own.told(args.verbose);
-            (own.csv, changes)
+    let positions = &lists.positions;
+    let mut report = panel_note(&lists.origin);
+    let (csv, changes, compared) = match &mut lists.of_panel {
+        Some(of) => {
+            let is_one = of.boards.len() == 1;
+            for (board, part) in of.boards.iter().zip(&mut of.parts) {
+                // Boards from two projects have corrections of their own.
+                let folder = board.parent().filter(|_| !is_one && args.local.is_none());
+                let own = folder.filter(|folder| folder.join("pcbcraft.yaml").is_file());
+                let (said, text) = corrections(own.unwrap_or(cwd), args, board)?;
+                if !report.contains(&said) {
+                    report += &said;
+                }
+                part.corrections = text;
+            }
+            let own = correct_panel(positions, &of.parts, &database, &extras)?;
+            let compared = compare_panel(&of.parts, &own.csv)?;
+            (own.csv.clone(), own.told(args.verbose), compared)
         }
         None => {
+            let (said, local) = corrections(cwd, args, &lists.origin)?;
+            report += &said;
+            let (bom, local) = (lists.bom.as_deref(), local.as_deref());
             let own = correct_position(positions, bom, &database, local, &extras)?;
             let changes = own.told(args.verbose);
-            (own.csv, changes)
+            let compared = match bom {
+                Some(bom) => ListComparison::of(bom, &own.csv)?,
+                None => None,
+            };
+            (own.csv, changes, compared)
         }
-    };
-    let compared = match bom {
-        Some(bom) => compare(bom, &csv, lists.of_panel.as_ref())?,
-        None => None,
     };
     let compared = compared.unwrap_or_default();
-    let report = match (args.quiet, &own) {
-        (true, Some(_)) => String::new(),
-        (true, None) => unused_warning(&lists.origin),
-        (false, Some((file, _))) => {
-            format!("Corrections of the project: {}\n{changes}", file.display())
-        }
-        (false, None) => format!("{}{changes}", unused_warning(&lists.origin)),
-    };
-    let report = panel_note(&lists.origin) + report.as_str();
+    if !args.quiet {
+        report += &changes;
+    }
     if args.dry_run {
         let note = Outcome::note(format!("{report}Not writing (dry-run).\n"));
         return Ok(with_comparison(note, &compared).about(lists.saved));
@@ -245,18 +313,27 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
     Ok(with_comparison(file.after(&report), &compared).about(lists.saved))
 }
 
-/// The corrections of a panel lie beside its board.
-fn unused_warning(origin: &Path) -> String {
-    let board = panel::origin(origin).map(|own| own.board);
-    let file = corrections_beside(board.as_deref().unwrap_or(origin));
-    let note = file.map(|file| format!("warning: {}\n", unused_corrections_note(&file)));
-    note.unwrap_or_default()
+/// What there is to say about the corrections of a project, and their text.
+/// `origin` is its board, or a position file.
+fn corrections(cwd: &Path, args: &CplArgs, origin: &Path) -> Result<(String, Option<String>)> {
+    Ok(match own_corrections(cwd, args.local.as_deref())? {
+        Some((_, text)) if args.quiet => (String::new(), Some(text)),
+        Some((file, text)) => {
+            let said = format!("Corrections of the project: {}\n", file.display());
+            (said, Some(text))
+        }
+        None => {
+            let file = corrections_beside(origin);
+            let note = file.map(|file| format!("warning: {}\n", unused_corrections_note(&file)));
+            (note.unwrap_or_default(), None)
+        }
+    })
 }
 
 /// What a CPL is made from.
 struct AssemblyLists {
     positions: String,
-    /// Of one board, also for a panel.
+    /// The boards of a panel have their own.
     bom: Option<String>,
     of_panel: Option<OfPanel>,
     /// The board, or the position file.
@@ -299,21 +376,20 @@ fn lists_of_project(
         args.schematic.as_deref(),
         args.board.as_deref(),
     )?;
-    let of_panel = of_panel(&project)?;
-    let schematic = schematic_of(&project, of_panel.as_ref(), args.schematic.is_some())?;
+    let mut of_panel = of_panel(&project)?;
     let board = project.board.as_ref().context("no board")?;
     require_file(board, "board")?;
-    let saved = vec![SavedFile::of(&schematic), SavedFile::of(board)];
+    let named = args.schematic.as_deref();
+    let bills = bills(&project, of_panel.as_mut(), named, choices)?;
+    let files = bills.iter().map(|(schematic, _)| schematic).chain([board]);
+    let saved = files.map(|file| SavedFile::of(file)).collect();
     let dir = ScratchDir::new("cpl");
-    let kicad = KiCad::from_env();
-    let bom_path = dir.join("bom.csv");
     let pos_path = dir.join("pos.csv");
-    kicad.export_bom(&schematic, &bom_path)?;
-    kicad.export_pos(board, &pos_path)?;
-    let bom = fs::read_to_string(&bom_path)?;
+    KiCad::from_env().export_pos(board, &pos_path)?;
+    let bom = bills.into_iter().next().map(|(_, bom)| bom.csv);
     Ok(AssemblyLists {
         positions: fs::read_to_string(&pos_path)?,
-        bom: Some(jlcpcb_bom(&bom, choices)?.csv),
+        bom: bom.filter(|_| of_panel.is_none()),
         of_panel,
         origin: board.clone(),
         stem: project.stem(),

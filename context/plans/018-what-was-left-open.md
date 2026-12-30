@@ -146,6 +146,33 @@ The case of the report works: the decoder, 2 x 2, `--outside right --tab-sides r
 
 **Texts with variables.** Found on the way to different boards in one panel, where `${REVISION}` can only be that of one of them. It was wrong with one board as well: `${PROJECTNAME}` and `${FILENAME}` printed the name of the panel on the silkscreen, and `${R1:VALUE}` printed `<Unknown reference: R1>`. Now the copies get the values of their board. Tried with 13 variables, plotted from the board and from its panel. On the demos of KiCad and on our own boards only one text has such a variable, the `${REVISION}` of the Jetson board.
 
+**Different boards in one panel.** `panel make main.kicad_pro relay.kicad_pro --rows relay:3`. Decided:
+
+- The copies of one board stay together, as a block in a window of its own, and all blocks are in one frame with a strip between them. A tab needs something to stand on, and beside a board of another size there is not always one. PCBWay asks for the same: "we suggest add tab routes between boards instead of V-scoring". So there are only tabs, and only a frame. Of all ways to break the blocks into rows the one with the smallest area is taken.
+- **The copies are numbered through the whole panel**, so what a copy is called says its board as well. `B3/GND` and `R1_B3` never meet another one, and nothing has to be refused because of names. A second mark for the board, such as `relay.R1_B3`, would only have made the designators longer. `copies` in the answer has the table.
+- One way to say for which board something is: `relay:3`, `relay:left`, `relay:left=104.5`. Without a name it is for all.
+- Refused are other numbers of layers, a thickness of the board, the copper, or the insulation that differs by more than 5 %, a permittivity by more than 15 %, and other values in Board Setup that hold for the whole file, such as `pad_to_mask_clearance`. In a panel they would change one of the boards in silence. A colour or a finish that differs is a note. Embedded files of one name with different contents are refused too.
+- **Each board is measured by its own rules.** The project of a panel can only have one set, that of the first board. So `panel make` lets `kicad-cli` check the panel once for each board, with its project and custom rules, and takes from each run what is about this board. KiCad's own window measures all of them by the rules of the first, and the documentation says so.
+- The BOM is made from the schematic of each board, and rows with the same part become one. The corrections are those of each project.
+
+What the fabricators say, read on 2026-12-30:
+
+| Fabricator | Designs | Cost |
+|---|---|---|
+| JLCPCB | [Up to 10](https://jlcpcb.com/help/article/instructions-for-ordering): "the number of designs in the panelized Gerber file should be no more than 10" | [Extra](https://jlcpcb.com/help/article/in-what-cases-will-there-be-charged-extra): "If there is more than 1 design in your file, an extra cost will be applied." How many are free differs from page to page |
+| PCBWay | No number found | [Extra](https://www.pcbway.com/blog/Engineering_Technical/Why_is_there_additional_cost_for_panel_PCBs_.html), and "if something wrong with just one kind board, the entire board has to be scrapped" |
+
+So `PanelLimits.boards` is 10 for JLCPCB and unknown for PCBWay, and `fabricator.cost` is said for both. A turned copy is no design of its own.
+
+Tried with KiCad 10.0.9:
+
+| Panel | Result |
+|---|---|
+| The decoder and its programming board | Refused: 6 and 4 copper layers |
+| `ecc83-pp` and `microwave` | Refused: `pad_to_mask_clearance` is 0 and 0.2 |
+| `ecc83-pp` twice and `interf_u` twice, one turned | Every line and flash of the Gerbers of each board is there, each part in the CPL at its place, each value in the BOM, and the DRC finds nothing new |
+| `complex_hierarchy`, `interf_u` twice, and `pic_programmer` | 174 x 429 mm, nothing new in the DRC, 179 parts in the CPL. One DRC of the panel takes 10 s. The three run at the same time, which took 26 s in all instead of 34 |
+
 ### Converters, pairs, and stacks of boards (B)
 
 **`pair-impedance` (L-Z5).**

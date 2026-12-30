@@ -6,14 +6,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_application::ports::Origin;
-use pcbcraft_domain::panel::Panel;
+use pcbcraft_domain::panel::{Copy, Panel};
 
+use super::once::{Once, Whole};
 use super::own;
 use super::template::{nanometres, Bit, Gaps, Place, Template};
 use super::texts::Shown;
 use super::turn::turned;
 use crate::board_text::TRANSFORMS;
-use crate::form::{Edits, Form};
+use crate::form::Form;
 use crate::layout::quoted;
 
 pub(super) const EDGE: &str = "Edge.Cuts";
@@ -50,11 +51,18 @@ const COPIED: [&str; 10] = [
 ];
 const REFERENCE: &str = "${REFERENCE}";
 
+/// A board to be copied.
+pub(super) struct BoardText<'a> {
+    pub text: &'a str,
+    /// Leads from the folder of the panel to that of the board.
+    pub folder: &'a str,
+}
+
 pub(super) struct PanelText {
     pub text: String,
-    /// The nets of the board, by their names on it.
-    pub nets: BTreeSet<String>,
-    /// The names of its rule areas, those in footprints too.
+    /// The nets of each board, by their names on it.
+    pub nets: Vec<BTreeSet<String>>,
+    /// The names of the rule areas of all boards, those in footprints too.
     pub areas: BTreeSet<String>,
     pub origins: HashMap<String, Origin>,
 }
@@ -73,68 +81,49 @@ pub(super) fn edge_ids(text: &str) -> HashSet<String> {
         .collect()
 }
 
-/// `folder` leads from the folder of the panel to that of the board.
-pub(super) fn panel_text(text: &str, panel: &Panel, folder: &str) -> Result<PanelText> {
-    let root = Form::first(text).filter(|root| root.head(text) == "kicad_pcb");
-    let root = root.context("expected a kicad_pcb file")?;
-    let format = root.child(text, "version");
-    let format = format.and_then(|own| own.numbers(text).first().copied());
-    let is_relative = format.is_some_and(|format| format >= TRANSFORMS);
-    let board = Board {
-        text,
-        folder,
-        is_relative,
-    };
+pub(super) fn panel_text(boards: &[BoardText], panel: &Panel) -> Result<PanelText> {
+    let wholes = boards.iter().map(|own| whole(own.text));
+    let wholes = wholes.collect::<Result<Vec<Whole>>>()?;
+    let (first, others) = wholes.split_first().context("a panel needs a board")?;
+    let Whole { text, root } = *first;
+    let is_relative = has_transforms(*first);
+    if others.iter().any(|own| has_transforms(*own) != is_relative) {
+        bail!("one board is in the format of KiCad 11 and another one is not. Save them all with the same KiCad");
+    }
     let v_cut = match panel.v_cuts.is_empty() {
         true => None,
         false => Some(own::v_cut_layer(text, root)?),
     };
-    let outline = own::layer_number(text, root, EDGE);
-    let mut before = String::new();
-    for item in root.children(text) {
-        let head = item.head(text);
-        if ONCE.contains(&head) {
-            before.push_str("\n\t");
-            before.push_str(&once(text, item, panel, v_cut.as_ref(), outline));
-        } else if head == "net" {
-            bail!("the board is in the format of KiCad 9 or older, which kicad-cli 10 turns into the new one");
-        } else if !is_copied(head) && !LEFT_OUT.contains(&head) {
-            bail!("the board has an item '{head}', and pcbcraft does not know how to copy it into a panel");
-        }
-    }
-    let copied = board.all()?;
-    let turned = match panel.copies.iter().any(|copy| copy.is_turned) {
-        true => {
-            let text = turned(text)?;
-            let board = Board {
-                text: &text,
-                ..board
-            };
-            board.all()?
-        }
-        false => Vec::new(),
+    let once = Once {
+        first: *first,
+        others: others.to_vec(),
+        panel,
+        v_cut: v_cut.as_ref(),
+        outline: own::layer_number(text, root, EDGE),
     };
-    let nets = copied.iter().flat_map(Template::nets);
-    let nets = nets.map(str::to_string).collect();
+    let mut out = "(kicad_pcb".to_string();
+    let once_items = root.children(text).into_iter();
+    for item in once_items.filter(|item| ONCE.contains(&item.head(text))) {
+        out.push_str("\n\t");
+        out.push_str(&once.item(item)?);
+    }
+    for list in once.lists()? {
+        out.push_str("\n\t");
+        out.push_str(&list);
+    }
     let mut origins = HashMap::new();
-    let mut out = format!("(kicad_pcb{before}");
-    for copy in &panel.copies {
-        let number = copy.number;
-        let place = Place {
-            number,
-            by: [copy.by.x, copy.by.y].map(nanometres),
-            names: panel.names,
-        };
-        let mut known = |id: String, of: &str| {
-            let of = of.to_string();
-            if !of.is_empty() {
-                origins.insert(id, Origin::Copy { number, id: of });
-            }
-        };
-        for item in if copy.is_turned { &turned } else { &copied } {
-            out.push_str("\n\t");
-            item.write(&place, &mut out, &mut known);
-        }
+    let mut nets = Vec::new();
+    for (index, own) in boards.iter().enumerate() {
+        let copies = panel.copies.iter().filter(|copy| copy.board == index);
+        let copies: Vec<&Copy> = copies.collect();
+        nets.push(copied(
+            own,
+            is_relative,
+            &copies,
+            panel,
+            &mut out,
+            &mut origins,
+        )?);
     }
     let layer = v_cut.as_ref().map(|layer| layer.name.as_str());
     let copper = own::outer_copper(text, root);
@@ -149,9 +138,79 @@ pub(super) fn panel_text(text: &str, panel: &Panel, folder: &str) -> Result<Pane
     Ok(PanelText {
         text: out,
         nets,
-        areas: rule_areas(text, root),
+        areas: wholes
+            .iter()
+            .flat_map(|own| rule_areas(own.text, own.root))
+            .collect(),
         origins,
     })
+}
+
+/// A board of which pcbcraft knows every item.
+fn whole(text: &str) -> Result<Whole<'_>> {
+    let root = Form::first(text).filter(|root| root.head(text) == "kicad_pcb");
+    let root = root.context("expected a kicad_pcb file")?;
+    for item in root.children(text) {
+        let head = item.head(text);
+        if head == "net" {
+            bail!("the board is in the format of KiCad 9 or older, which kicad-cli 10 turns into the new one");
+        } else if !ONCE.contains(&head) && !is_copied(head) && !LEFT_OUT.contains(&head) {
+            bail!("the board has an item '{head}', and pcbcraft does not know how to copy it into a panel");
+        }
+    }
+    Ok(Whole { text, root })
+}
+
+/// Whether it is in the format in which parts have places of their own.
+fn has_transforms(own: Whole) -> bool {
+    let format = own.root.child(own.text, "version");
+    let format = format.and_then(|format| format.numbers(own.text).first().copied());
+    format.is_some_and(|format| format >= TRANSFORMS)
+}
+
+/// Writes the copies of one board, and gives its nets.
+fn copied(
+    own: &BoardText,
+    is_relative: bool,
+    copies: &[&Copy],
+    panel: &Panel,
+    out: &mut String,
+    origins: &mut HashMap<String, Origin>,
+) -> Result<BTreeSet<String>> {
+    let templates = |text: &str| {
+        let folder = own.folder;
+        let board = Board {
+            text,
+            folder,
+            is_relative,
+        };
+        board.all()
+    };
+    let straight = templates(own.text)?;
+    let turned = match copies.iter().any(|copy| copy.is_turned) {
+        true => templates(&turned(own.text)?)?,
+        false => Vec::new(),
+    };
+    for copy in copies {
+        let number = copy.number;
+        let place = Place {
+            number,
+            by: [copy.by.x, copy.by.y].map(nanometres),
+            names: panel.names,
+        };
+        let mut known = |id: String, of: &str| {
+            let of = of.to_string();
+            if !of.is_empty() {
+                origins.insert(id, Origin::Copy { number, id: of });
+            }
+        };
+        for item in if copy.is_turned { &turned } else { &straight } {
+            out.push_str("\n\t");
+            item.write(&place, out, &mut known);
+        }
+    }
+    let nets = straight.iter().flat_map(Template::nets);
+    Ok(nets.map(str::to_string).collect())
 }
 
 fn is_copied(head: &str) -> bool {
@@ -175,57 +234,6 @@ fn is_edge(text: &str, item: Form) -> bool {
     let layer = item.child(text, "layer");
     (head.starts_with("gr_") || head.starts_with("fp_"))
         && layer.and_then(|layer| layer.string(text, 0)).as_deref() == Some(EDGE)
-}
-
-/// A setting of the board, as the panel has it. `outline` is the number of the
-/// layer of the outline.
-fn once(
-    text: &str,
-    item: Form,
-    panel: &Panel,
-    v_cut: Option<&own::UserLayer>,
-    outline: Option<u32>,
-) -> String {
-    let mut edits = Edits::default();
-    match item.head(text) {
-        "layers" => {
-            let new = v_cut.and_then(|layer| layer.entry.as_ref());
-            if let Some(entry) = new {
-                edits.insert(item.end - 1, format!("\t{entry}\n\t"));
-            }
-        }
-        // Positions and Gerbers are counted from here when the board asks for it.
-        "setup" => {
-            let window = panel.window;
-            let [x, y] = [window.x_min, window.y_max].map(crate::draft::mm);
-            let origin = format!("(aux_axis_origin {x} {y})");
-            match item.child(text, "aux_axis_origin") {
-                Some(old) => edits.replace(old, origin),
-                None => edits.insert(item.end - 1, format!("\t{origin}\n\t")),
-            }
-            // Nobody can make a panel without a file of its outline.
-            let plot = item.child(text, "pcbplotparams");
-            let layers = plot.and_then(|plot| plot.child(text, "layerselection"));
-            if let (Some(layers), Some(outline)) = (layers, outline) {
-                if let Some(with) = with_layer(layers.text(text), outline) {
-                    edits.replace(layers, with);
-                }
-            }
-        }
-        _ => {}
-    }
-    let whole = edits.made_in(text);
-    let grown = whole.len() as isize - text.len() as isize;
-    whole[item.start..(item.end as isize + grown) as usize].to_string()
-}
-
-/// `(layerselection 0x00000000_000000af)` with the bit of this layer.
-fn with_layer(selection: &str, number: u32) -> Option<String> {
-    let (start, digits) = selection.strip_suffix(')')?.split_once("0x")?;
-    let mask = u128::from_str_radix(&digits.trim().replace('_', ""), 16).ok()?;
-    let digits = format!("{:032x}", mask | 1_u128.checked_shl(number)?);
-    let groups: Vec<&str> = (0..4).map(|nth| &digits[nth * 8..][..8]).collect();
-    Some(format!("{start}0x{})", groups.join("_")))
 }
 
 struct Board<'a> {

@@ -25,13 +25,18 @@ impl Project {
             std::env::temp_dir().join(format!("pcbcraft-panel-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        Self(dir).and(folder)
+    }
+
+    /// With the files of another project beside its own.
+    fn and(self, folder: &Path) -> Self {
         for file in std::fs::read_dir(folder).unwrap() {
             let file = file.unwrap();
             if file.path().is_file() {
-                std::fs::copy(file.path(), dir.join(file.file_name())).unwrap();
+                std::fs::copy(file.path(), self.0.join(file.file_name())).unwrap();
             }
         }
-        Self(dir)
+        self
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -56,6 +61,19 @@ impl Project {
         let [out, err] = [run.stdout, run.stderr].map(|text| String::from_utf8(text).unwrap());
         assert!(run.status.success(), "{args:?}: {out}{err}");
         (out, err)
+    }
+
+    /// The rows of a BOM or a CPL. The parts of the demos have no LCSC numbers, so
+    /// for them the command ends with a complaint.
+    fn list(&self, kind: &str, of: &str) -> Vec<Vec<String>> {
+        let args = ["export", kind, of, "-o", "-"];
+        let database: &[&str] = if kind == "cpl" {
+            &["--db", "db.csv"]
+        } else {
+            &[]
+        };
+        let run = self.run(&[&args, database].concat());
+        rows(std::str::from_utf8(&run.stdout).unwrap())
     }
 
     fn panel(&self, args: &[&str]) -> Value {
@@ -94,20 +112,22 @@ impl Project {
     /// The CPL of the panel has each part of the board once for each copy, at its
     /// place there, on the same face, and turned with it.
     fn each_part_is_placed(&self, board: &str, panel: &str, spots: &[Spot]) {
-        let cpl = |of: &str| self.pcbcraft(&["export", "cpl", of, "--db", "db.csv", "-o", "-"]);
-        let [own, of_panel] = [board, panel].map(|of| rows(&cpl(of).0));
+        let [own, mut of_panel] = [board, panel].map(|of| self.list("cpl", of));
+        assert!(!own.is_empty());
+        let copies: Vec<&str> = spots.iter().map(|spot| spot.copy.as_str()).collect();
+        of_panel.retain(|row| copies.contains(&row[0].rsplit_once('_').unwrap().1));
         assert_eq!(of_panel.len(), spots.len() * own.len());
         let mm = |cell: &str| (cell.parse::<f64>().unwrap() * 1e6).round() as i64;
         for row in &own {
-            for (index, spot) in spots.iter().enumerate() {
-                let name = format!("{}_B{}", row[0], index + 1);
+            for spot in spots {
+                let name = format!("{}_{}", row[0], spot.copy);
                 let there = of_panel.iter().find(|own| own[0] == name).unwrap();
                 let [at, from] = [there, row].map(|own| [mm(&own[1]), mm(&own[2])]);
                 assert_eq!(at, spot.place(from), "{name}");
                 assert_eq!(there[3], row[3], "{name}");
                 let [to, from] = [there, row].map(|own| own[4].parse::<f64>().unwrap());
                 let turn = if spot.is_turned { 180.0 } else { 0.0 };
-                assert_eq!((from + turn).rem_euclid(360.0), to, "{name}");
+                assert_eq!((from + turn - to).rem_euclid(360.0), 0.0, "{name}");
             }
         }
     }
@@ -228,6 +248,8 @@ fn alike(one: &(String, Vec<[i64; 2]>), other: &(String, Vec<[i64; 2]>)) -> bool
 
 /// Where a copy is in the Gerbers, whose Y goes up.
 struct Spot {
+    /// `B2`
+    copy: String,
     is_turned: bool,
     by: [i64; 2],
 }
@@ -253,9 +275,30 @@ fn spots(answer: &Value, board: [f64; 2], panel: [f64; 2]) -> Vec<Spot> {
         };
         let by = [x + from_x - panel[0], panel[1] - y - from_y];
         let by = by.map(|mm| (mm * 1e6).round() as i64);
-        Spot { is_turned, by }
+        Spot {
+            copy: copy["name"].as_str().unwrap().into(),
+            is_turned,
+            by,
+        }
     });
     spots.collect()
+}
+
+/// The copies of one of several boards, and what the Gerbers count from, from the
+/// files themselves.
+fn spots_of(answer: &Value, name: &str, [board, panel]: [String; 2]) -> Vec<Spot> {
+    let origin = |text: &str| {
+        let own = text.split_once("(aux_axis_origin ");
+        let Some((_, own)) = own.filter(|_| text.contains("(useauxorigin yes)")) else {
+            return [0.0, 0.0];
+        };
+        let mut own = own.split([' ', ')']).map(|own| own.parse().unwrap());
+        [own.next().unwrap(), own.next().unwrap()]
+    };
+    let mut answer = answer.clone();
+    let copies = answer["copies"].as_array_mut().unwrap();
+    copies.retain(|copy| copy["board"] == name);
+    spots(&answer, origin(&board), origin(&panel))
 }
 
 fn rows(csv: &str) -> Vec<Vec<String>> {
@@ -296,13 +339,12 @@ fn a_panel_with_tabs_is_the_board_once_for_each_copy() {
     }
     assert!(own.contains_key("via-hole-to-copper"));
 
-    let bom = |of: &str| rows(&project.pcbcraft(&["export", "bom", of, "-o", "-"]).0);
     let names = |bom: Vec<Vec<String>>| {
         let cells = bom.into_iter().map(|row| row[0].clone());
         cells.collect::<Vec<_>>().join(",")
     };
-    let parts = names(bom("board.kicad_pro"));
-    let of_panel = names(bom(made));
+    let parts = names(project.list("bom", "board.kicad_pro"));
+    let of_panel = names(project.list("bom", made));
     let of_panel: BTreeSet<&str> = of_panel.split(',').collect();
     let copies = ["B1", "B2", "B3", "B4"];
     let each = |part: &str| copies.map(|copy| format!("{part}_{copy}"));
@@ -354,6 +396,64 @@ fn a_turned_copy_is_the_board_upside_down() {
         let made = "panel/board-panel.kicad_pro";
         project.each_part_is_placed("board.kicad_pro", made, &spots);
     }
+}
+
+#[test]
+#[ignore = "needs kicad-cli and the demos of KiCad"]
+fn different_boards_are_each_what_they_are_alone() {
+    let folder = |name: &str| Path::new(DEMOS).join(name);
+    let project = Project::of("different", &folder("ecc83")).and(&folder("interf_u"));
+    let names = ["ecc83-pp", "interf_u"];
+    let boards = names.map(|name| format!("{name}.kicad_pcb"));
+    // The rows of the second are turned to each other, those of the first are not.
+    let args = ["--rows", "interf_u:2", "--outside", "interf_u:top"];
+    let more = ["--columns", "ecc83-pp:2"];
+    let answer = project.panel(&[&[&*boards[0], &*boards[1]], &args[..], &more[..]].concat());
+    let drc = &answer["drc"];
+    assert_eq!([&drc["errors"], &drc["warnings"]], [0, 0], "{drc}");
+    assert!(answer["fabricator"]["cost"].is_string(), "{answer}");
+
+    let made = "panel/ecc83-pp-interf_u-panel";
+    let [board, sheet] = ["kicad_pcb", "kicad_pro"].map(|kind| format!("{made}.{kind}"));
+    let panel = project.gerbers(&board);
+    let values = |bom: Vec<Vec<String>>| -> BTreeMap<String, String> {
+        let rows = bom.into_iter().flat_map(|row| {
+            let names: Vec<String> = row[0].split(',').map(str::to_string).collect();
+            names.into_iter().map(move |name| (name, row[1].clone()))
+        });
+        rows.collect()
+    };
+    let of_panel = values(project.list("bom", &sheet));
+    std::fs::write(project.path("db.csv"), DATABASE).unwrap();
+    let mut parts = 0;
+    for (name, file) in names.iter().zip(&boards) {
+        let texts = [project.read(file), project.read(&board)];
+        let spots = spots_of(&answer, name, texts);
+        assert_eq!(spots.len(), 2);
+        assert_eq!(spots[1].is_turned, *name == "interf_u");
+        for (layer, own) in project.gerbers(file) {
+            if !layer.starts_with("Profile") {
+                assert_eq!(own.missing_in(&panel[&layer], &spots), 0, "{name}: {layer}");
+            }
+        }
+        let own = format!("{name}.kicad_pro");
+        project.each_part_is_placed(&own, &sheet, &spots);
+        // Both have an R1, and each has its own value.
+        for (part, value) in values(project.list("bom", &own)) {
+            for spot in &spots {
+                assert_eq!(of_panel[&format!("{part}_{}", spot.copy)], value, "{name}");
+                parts += 1;
+            }
+        }
+    }
+    assert_eq!(of_panel.len(), parts);
+
+    // One of four layers cannot be in one piece with one of two.
+    let project = project.and(Path::new(FIXTURE));
+    let run = project.run(&["panel", "make", &boards[0], "board.kicad_pcb"]);
+    let error = String::from_utf8(run.stderr).unwrap();
+    let is_refused = !run.status.success() && error.contains("2 and 4 copper layers");
+    assert!(is_refused, "{error}");
 }
 
 #[test]

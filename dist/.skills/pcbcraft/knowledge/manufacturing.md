@@ -99,6 +99,7 @@ Leaded HASL is not RoHS: do not use it in a product.
 - **Width of the machine rails:** 5 mm on two opposite sides without parts, or a panel frame.
 - Fiducials: 1 mm copper dot, 2 mm mask opening, three on the panel or board, not symmetrical, at least 3 to 5 mm from the edge. Many assembly services add their own to panels. Two more beside chips with a pitch below 0.5 mm.
 - **Is a panel needed?** JLCPCB makes one of a rectangular board itself, with V-cuts and rails, from the files of the one board. Make one with `panel_make` for another outline, for tabs, or for a fabricator that does not do it.
+- **Different boards in one panel:** they must have the same layers, thickness, stackup, and finish. JLCPCB takes up to ten designs and charges extra for more than one, so ask the price of separate orders as well. A mistake on one of them means that all are made again.
 - V-cut: straight lines through the whole panel, board at least 0.8 to 1 mm. Tabs with small holes ("mouse bites") for other shapes; they leave a rough edge. A tab with holes is at least 5 mm wide at JLCPCB. JLCPCB's economic assembly takes tabs only, its standard assembly both.
 - **Parts away from the cut:** 3 mm, ceramic capacitors 5 mm and parallel to it. Separating bends the board.
 - Connectors that hang over the edge collide with the neighbour or the rail.

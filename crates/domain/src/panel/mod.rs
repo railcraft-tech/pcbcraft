@@ -1,13 +1,15 @@
-//! Several copies of a board in one piece, with rails around them and cuts at
-//! which they come apart. All of it is lines, holes, and places; what a board
-//! file says about them is for the adapter.
+//! Several copies of a board, or of several boards, in one piece, with rails
+//! around them and cuts at which they come apart. All of it is lines, holes, and
+//! places; what a board file says about them is for the adapter.
 
+mod alike;
 mod layout;
 mod names;
 mod tabs;
 
-pub use layout::{Layout, Rail};
-pub use names::{part_of, Names};
+pub use alike::Make;
+pub use layout::Layout;
+pub use names::{number_of, part_of, Names};
 pub use tabs::{Foot, Tab};
 
 use std::collections::BTreeSet;
@@ -24,6 +26,9 @@ pub const FIDUCIAL_MM: f64 = 1.0;
 pub const FIDUCIAL_MASK_MM: f64 = 2.0;
 /// Of the holes that hold the panel in a machine.
 pub const TOOLING_MM: f64 = 2.0;
+/// Different boards in one panel. Every way to break them into rows is tried, and
+/// JLCPCB takes 10.
+const MOST_KINDS: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cut {
@@ -152,8 +157,11 @@ impl Side {
 /// One board of the panel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Copy {
-    /// From 1, row by row.
+    /// From 1 in the whole panel, board by board, and row by row.
     pub number: usize,
+    /// Which one it is a copy of, when there are several boards.
+    pub board: usize,
+    /// Among the copies of the same board.
     pub row: usize,
     pub column: usize,
     /// By 180°.
@@ -242,6 +250,18 @@ impl Edges {
     }
 }
 
+/// The copies of one board, and what holds them.
+#[derive(Debug, Clone, Copy)]
+pub struct Block<'a> {
+    pub layout: &'a Layout,
+    pub edges: &'a Edges,
+    /// Only for tabs.
+    pub places: &'a Places,
+    /// How far the holes of a tab reach into the board, at most half of
+    /// [`BITE_MM`].
+    pub into_mm: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Panel {
     pub names: Names,
@@ -264,6 +284,12 @@ pub enum PanelError {
     TooFew,
     #[error("a panel of {0} boards is more than the 400 that pcbcraft makes")]
     TooMany(usize),
+    #[error(
+        "{0} different boards are more than the {MOST_KINDS} that pcbcraft puts into one panel"
+    )]
+    TooManyKinds(usize),
+    #[error("different boards need tabs and a rail all around them (cut: tabs, rails: frame). A V-cut goes straight through the whole panel, so also through the boards beside it, and boards of different sizes do not hold each other")]
+    NoFrame,
     #[error("the {side} side of every board is at the outside of the panel already, because it has one {line}. Boards are turned where there are two or more")]
     NothingTurned {
         side: &'static str,
@@ -287,18 +313,14 @@ pub enum PanelError {
     Loose { pieces: String, meeting: String },
 }
 
-impl Panel {
-    /// `places` are only for tabs. `into_board` is how far the holes of a tab
-    /// reach into the board, at most half of [`BITE_MM`].
-    pub fn build(
-        layout: &Layout,
-        edges: &Edges,
-        places: &Places,
-        into_board: f64,
-    ) -> Result<Self, PanelError> {
-        let rim = Rim::of(&edges.outline);
+impl Block<'_> {
+    /// Every line at which it is milled, and the tabs. The outside of the panel is
+    /// not one of them.
+    fn cut(&self) -> Result<(Vec<Piece>, Vec<Tab>), PanelError> {
+        let layout = self.layout;
+        let rim = Rim::of(&self.edges.outline);
         let mut lines = Vec::new();
-        for cutout in &edges.cutouts {
+        for cutout in &self.edges.cutouts {
             let cutout = Rim::of(cutout);
             for copy in &layout.copies {
                 let pieces = cutout.pieces().iter();
@@ -307,21 +329,35 @@ impl Panel {
         }
         let mut tabs = Vec::new();
         match layout.wishes.cut {
-            Cut::VCut => {
-                layout::is_rectangle(&rim)?;
-                lines.extend(Rim::of(&layout.outer()).pieces());
-            }
+            Cut::VCut => layout::is_rectangle(&rim)?,
             Cut::Tabs => {
-                let (opened, found) = tabs::opened(layout, &rim, places, into_board)?;
+                let (opened, found) = tabs::opened(layout, &rim, self.places, self.into_mm)?;
                 lines.extend(opened);
                 tabs = found;
             }
         }
+        Ok((lines, tabs))
+    }
+}
+
+impl Panel {
+    /// Of one block, or of those that [`Layout::together`] has put beside each
+    /// other.
+    pub fn build(blocks: &[Block]) -> Result<Self, PanelError> {
+        let layout = blocks.first().ok_or(PanelError::TooFew)?.layout;
+        let (mut edges, mut tabs) = (Vec::new(), Vec::new());
+        for block in blocks {
+            let (lines, found) = block.cut()?;
+            edges.extend(lines);
+            tabs.extend(found);
+        }
+        edges.extend(layout.outside());
+        let copies = blocks.iter().flat_map(|own| &own.layout.copies);
         Ok(Self {
-            names: Names::of(layout.copies.len()),
-            copies: layout.copies.clone(),
+            names: layout.names,
+            copies: copies.copied().collect(),
             window: layout.window,
-            edges: lines,
+            edges,
             v_cuts: layout.v_cuts(),
             tabs,
             fiducials: layout.fiducials(),
@@ -333,17 +369,11 @@ impl Panel {
         self.tabs.iter().flat_map(Tab::holes)
     }
 
-    /// The sides at which a copy hangs on something, by its index.
+    /// The sides at which the copy with this number hangs on something.
     pub fn held_at(&self, copy: usize) -> BTreeSet<Side> {
         let ends = self.tabs.iter().flat_map(Tab::ends);
-        let own = ends.filter(|(index, _)| *index == copy);
+        let own = ends.filter(|(number, _)| *number == copy);
         own.map(|(_, side)| side).collect()
-    }
-
-    /// The sides at which some copy hangs on something.
-    pub fn sides(&self) -> BTreeSet<Side> {
-        let ends = self.tabs.iter().flat_map(Tab::ends);
-        ends.map(|(_, side)| side).collect()
     }
 }
 

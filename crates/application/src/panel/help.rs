@@ -106,7 +106,7 @@ impl Finder<'_> {
 
 /// `left=104.5, right=104.5`, as `--tab-at` takes them.
 fn at(placed: &Placed) -> String {
-    let sides = placed.panel.sides();
+    let sides = placed.sides();
     let places = sides.iter().flat_map(|side| {
         let own = placed.places.on(*side).iter();
         own.map(|along| format!("{}={}", side.as_str(), hundredths(*along)))

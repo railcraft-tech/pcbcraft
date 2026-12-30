@@ -1,6 +1,6 @@
 # Panels
 
-A panel is several copies of a board in one piece. A machine places the parts on all of them in one go, and then they are broken apart. `pcbcraft panel make` makes one from your board:
+A panel is several copies of a board in one piece, or several [different boards](#different-boards). A machine places the parts on all of them in one go, and then they are broken apart. `pcbcraft panel make` makes one from your board:
 
 ```sh
 pcbcraft panel make board.kicad_pro --rows 2 --columns 2
@@ -21,7 +21,8 @@ Make a panel of your own when:
 
 - the board is not a rectangle, or has round corners,
 - you want tabs. JLCPCB's economic assembly takes no V-cuts,
-- the fabricator does not make panels, or you want to know beforehand where the tabs are.
+- the fabricator does not make panels, or you want to know beforehand where the tabs are,
+- the boards of a device are to come out of one order and one run of the machine.
 
 ## Tabs or V-cuts
 
@@ -36,7 +37,7 @@ Make a panel of your own when:
 
 | Flag | Meaning |
 |---|---|
-| `--rows`, `--columns` | How many boards from top to bottom, and from left to right |
+| `--rows`, `--columns` | How many boards from top to bottom, and from left to right. [Different boards](#different-boards) are there once each without them |
 | `--outside` | `top`, `bottom`, `left`, or `right`: this side of the boards is at both ends of the panel, and for that some boards are [turned](#turned-boards) by 180° |
 | `--cut` | `tabs` or `v-cut` |
 | `--gap` | Between two boards and to the rails, in millimetres. 2 by default |
@@ -47,7 +48,7 @@ Make a panel of your own when:
 | `--tab-at` | Where the tabs are, instead of a search: `left=104.5`, and several with commas |
 | `--marks false` | No fiducials and no tooling holes in the rails |
 | `--fab` | Whose limits the answer compares the panel with: `jlcpcb` or `pcbway` |
-| `--output` | The board file of the panel. `panel/<board>-panel.kicad_pcb` beside the board by default |
+| `--output` | The board file of the panel. `panel/<board>-panel.kicad_pcb` beside the board by default, with the names of all boards |
 | `--on-errors keep` | Write the panel even if KiCad finds new errors in it |
 | `--dry-run` | Check everything and write nothing |
 
@@ -97,18 +98,40 @@ The first column is turned, and its right side hangs on the left rail. The secon
 - Parts, texts, and everything else are turned with the board, and the silkscreen too. In the CPL the parts of these copies have 180° more.
 - `turn` is 180 in `copies` for such a board. To find a place of the board there, take it away from `by`: X in the panel is `by.x - x`.
 
+## Different boards
+
+Name several projects, and they get into one frame:
+
+```sh
+pcbcraft panel make main/main.kicad_pro relay/relay.kicad_pro --rows relay:3
+```
+
+A board is called by the name of its file. When two files have the same one, the folder is part of it: `left/board` and `right/board`.
+
+- **`relay:3` is for one board, and `3` is for all.** This holds for `--rows`, `--columns`, `--outside`, `--tab-sides`, and `--tab-at`, and several stand with commas: `--rows 2,relay:3`. What a board has of its own replaces what is for all.
+- The copies of one board stay together, and a strip of the frame is between them and the next board. pcbcraft chooses the arrangement with the smallest area. The frame is needed, because boards of different sizes do not hold each other, so there are no V-cuts and no other `--rails`.
+- The copies are numbered through the whole panel, and `copies` in the answer says which is of which board. With two copies of `main` and three of `relay`, `R1_B2` is the R1 of a main board, and `R1_B4` that of a relay board. So an R1 on both of them is no problem. Rows of the BOM with the same part become one row.
+- The boards must be made alike, or the panel is refused with what differs: the number of copper layers, the thickness of the board, its copper, and its insulation, and what Board Setup says once for all pads, such as the margin of the solder mask. A colour or a finish that differs is a note, because you choose it in the order.
+- KiCad measures each board in the panel by the rules of its own project, and `drc` counts them together. The project of the panel has the rules of the **first** board, so when you run the DRC in KiCad's window, the other boards are measured by those as well.
+- Every board has its own `corrections.yaml`, from the `pcbcraft.yaml` in its folder. `--local FILE` is for all of them, and an `R1` in it is the R1 of each board. A spare part is ordered for one board by the name in the panel: `--use-fallback SW1_B4` takes it for all relay boards.
+
+**What it costs.** JLCPCB takes [up to ten designs](https://jlcpcb.com/help/article/instructions-for-ordering) in one panel, and [charges extra](https://jlcpcb.com/help/article/in-what-cases-will-there-be-charged-extra) when there is more than one. `fabricator.breaks` says when there are more, and `fabricator.cost` reminds you of the price. PCBWay names no number. Two small orders are often cheaper than one of this kind, so compare them. And when one of the boards has a mistake, you order all of them again.
+
 ## The answer
 
 | Key | Meaning |
 |---|---|
 | `ok` | `false` when KiCad finds an error that the board does not have. Then nothing is written, and the exit code is 1 |
 | `written` | Whether the files are there |
-| `sizeMm`, `copies` | The size of the panel, and how far each copy is from the board (`by`, in millimetres). A [turned](#turned-boards) one has `turn` |
+| `sizeMm`, `copies` | The size of the panel, and how far each copy is from the board (`by`, in millimetres). A [turned](#turned-boards) one has `turn`, and with different boards each has the name of its `board` |
+| `board` | The file of the board |
+| `boards` | With different boards, instead of `board` and `tabs`: the `name`, the file (`board`), and the `tabs` of each |
 | `tabs` | How many tabs and holes, how far the holes reach into the board, and the tabs of one board (`onEachBoard`) with the `nearest` part and all that are `tooNear` |
 | `vCuts` | The number of V-cuts |
 | `marks` | The number of fiducials and tooling holes |
 | `fabricator.breaks` | Limits of the fabricator that the panel does not keep. The panel is written all the same |
 | `fabricator.overEdge` | Parts that reach over an edge with something beside it, and how far |
+| `fabricator.cost` | With different boards: that they cost extra |
 | `drc` | What KiCad finds in the panel. `new` lists only what your board does not have, and in which copies |
 | `notes` | Parts near a tab, sides with fewer tabs or none, boards that are held at one side only, and missing fiducials |
 | `leftOut` | Custom rules that could not be taken over |
@@ -131,4 +154,4 @@ The panel is a KiCad project of its own. Open it, look at it, measure in it, but
 3. Look at the preview: all copies, the gaps, and the V-cuts.
 4. With assembly look at the parts of **every** copy. JLCPCB does not write whether it wants the CPL of the whole panel or of one board. pcbcraft exports the whole panel. Files for one board come from the project of the board.
 
-A panel holds copies of one board. Several designs in one panel are not possible, and neither is a turn by 90°.
+Boards are turned by 180° only, and not by 90°.

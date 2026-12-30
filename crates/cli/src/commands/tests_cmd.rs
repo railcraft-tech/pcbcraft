@@ -220,7 +220,7 @@ fn load_single(cwd: &Path, args: &SingleRunArgs) -> Result<LoadedTest, Outcome> 
             format!("unknown test type '{}'\n", args.type_name),
         ));
     }
-    let mut spec = match spec_object(args) {
+    let mut spec = match spec_object(args).and_then(|spec| spec_of_a_file(spec, &args.type_name)) {
         Ok(spec) => spec,
         Err(message) => return Err(Outcome::error(2, message)),
     };
@@ -244,6 +244,19 @@ fn spec_object(args: &SingleRunArgs) -> Result<serde_json::Value, String> {
             }
         }
         (None, None) => Err("pass the test spec as JSON on stdin\n".into()),
+    }
+}
+
+/// Takes the spec out of a whole test file. No spec has the keys of one.
+fn spec_of_a_file(given: serde_json::Value, type_name: &str) -> Result<serde_json::Value, String> {
+    match (&given["type"], &given["spec"]) {
+        (serde_json::Value::String(own), spec) if spec.is_object() => match own == type_name {
+            true => Ok(spec.clone()),
+            false => Err(format!(
+                "this is a test of the type {own}, not {type_name}\n"
+            )),
+        },
+        _ => Ok(given),
     }
 }
 
@@ -586,11 +599,12 @@ fn init_type_result(cwd: &Path, args: &InitTypeArgs) -> Result<Outcome> {
     }
     let test_name = name.strip_suffix(".json").unwrap_or(name);
     let names = [test_name];
-    let additions: Vec<(&str, &[&str])> = groups_for_type(type_name)
-        .iter()
-        .copied()
-        .map(|group| (group, names.as_slice()))
-        .collect();
+    let own_group = args.group.as_deref();
+    let groups = own_group
+        .as_ref()
+        .map_or(groups_for_type(type_name), std::slice::from_ref);
+    let additions = groups.iter().map(|group| (*group, names.as_slice()));
+    let additions: Vec<(&str, &[&str])> = additions.collect();
     if !additions.is_empty() {
         if let Err(output) = write_group_file(cwd, &additions) {
             return Ok(output);
@@ -1167,7 +1181,7 @@ DRCValidator
         let power = InitTypeArgs {
             type_name: Some("ResistorPower".into()),
             name: Some("power.json".into()),
-            directory: None,
+            ..InitTypeArgs::default()
         };
         let output = super::init_type(&cwd, &power).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
@@ -1186,7 +1200,7 @@ DRCValidator
         let stock = InitTypeArgs {
             type_name: Some("PartAvailability".into()),
             name: Some("stock".into()),
-            directory: None,
+            ..InitTypeArgs::default()
         };
         let output = super::init_type(&cwd, &stock).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
@@ -1197,11 +1211,23 @@ DRCValidator
         );
         assert_eq!(config.groups["quick"], vec!["power".to_string()]);
 
+        let heat = InitTypeArgs {
+            type_name: Some("ResistorPower".into()),
+            name: Some("heat".into()),
+            group: Some("certification".into()),
+            ..InitTypeArgs::default()
+        };
+        let output = super::init_type(&cwd, &heat).deliver(Frontend::Cli);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let config = read_groups(&cwd);
+        assert_eq!(config.groups["certification"], ["heat"]);
+        assert_eq!(config.groups["quick"], ["power"]);
+
         let erc_dir = scratch("groups-erc");
         let erc = InitTypeArgs {
             type_name: Some("ERCValidator".into()),
             name: Some("my-erc".into()),
-            directory: None,
+            ..InitTypeArgs::default()
         };
         let output = super::init_type(&erc_dir, &erc).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
@@ -1211,7 +1237,7 @@ DRCValidator
         let enumeration = InitTypeArgs {
             type_name: Some("Enumeration".into()),
             name: Some("enumeration".into()),
-            directory: None,
+            ..InitTypeArgs::default()
         };
         let output = super::init_type(&cwd, &enumeration).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
@@ -1236,7 +1262,7 @@ DRCValidator
         let net_names = InitTypeArgs {
             type_name: Some("NetNames".into()),
             name: Some("net-names".into()),
-            directory: None,
+            ..InitTypeArgs::default()
         };
         let output = super::init_type(&cwd, &net_names).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
@@ -1259,7 +1285,7 @@ DRCValidator
         let angles = InitTypeArgs {
             type_name: Some("RoutingAngles".into()),
             name: Some("angles".into()),
-            directory: None,
+            ..InitTypeArgs::default()
         };
         let output = super::init_type(&cwd, &angles).deliver(Frontend::Cli);
         assert_eq!(output.code, 0, "{}", output.stderr);
@@ -1274,6 +1300,17 @@ DRCValidator
         assert!(text.contains("90deg"), "{text}");
         let _ = fs::remove_dir_all(&cwd);
         let _ = fs::remove_dir_all(&erc_dir);
+    }
+
+    #[test]
+    fn a_whole_file_of_a_test_is_as_good_as_its_spec() {
+        let spec = serde_json::json!({ "project": "board.kicad_pro" });
+        let file = serde_json::json!({ "type": "Divider", "spec": spec });
+        let of = |given: &serde_json::Value| super::spec_of_a_file(given.clone(), "Divider");
+        assert_eq!(of(&spec), Ok(spec.clone()));
+        assert_eq!(of(&file), Ok(spec));
+        let err = super::spec_of_a_file(file, "Logic").unwrap_err();
+        assert_eq!(err, "this is a test of the type Divider, not Logic\n");
     }
 
     #[test]

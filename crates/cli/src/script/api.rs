@@ -17,7 +17,7 @@ use serde_json::json;
 
 use pcbcraft_domain::overlay::{COLOR_NAMES, MARK_KINDS, STYLE_KEYS};
 
-use super::guide::{Link, GUIDE};
+use super::guide::{self, Link};
 use crate::commands::output::Outcome;
 use crate::commands::tools;
 
@@ -732,13 +732,10 @@ pub fn describe(cwd: &Path, object: Option<&str>, json: bool) -> Result<Outcome>
 
 fn unknown(object: &str) -> String {
     let names: Vec<&str> = EXPOSED.iter().map(|entry| entry.name).collect();
-    let pages = GUIDE
-        .iter()
-        .filter_map(|page| page.file.strip_suffix(".md"));
     format!(
-        "no script object '{object}'. Known: {}, the name of a tool, or a page of the guide: {}",
+        "no script object '{object}'. Known: {}, the name of a tool, a type of test, or a page of the guide: {}",
         names.join(", "),
-        pages.collect::<Vec<_>>().join(", ")
+        guide::names().collect::<Vec<_>>().join(", ")
     )
 }
 

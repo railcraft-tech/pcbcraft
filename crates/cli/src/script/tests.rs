@@ -721,6 +721,9 @@ fn links_of_the_pages_lead_to_the_guide() {
             page(&format!("../{file}"));
         }
     }
+    for kind in pcbcraft_application::validate::known_types() {
+        assert!(page(kind).starts_with(&format!("# {kind}")), "{kind}");
+    }
     for entry in EXPOSED {
         for link in entry.page.text.split("](").skip(1) {
             let link = link.split(')').next().unwrap_or_default();

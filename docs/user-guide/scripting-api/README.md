@@ -2,7 +2,7 @@
 
 [Scripting](../scripting.md)
 
-A script sees only the names on this page. Each one is on an allowlist in `crates/cli/src/script/api.rs`, and the engine is built from that list alone. `pcbcraft script api NAME` and the MCP tool `script_api` with `object` print the same pages, followed by the exact signatures. A page of the user guide that one of them links to is there as well: `script api kicad`, or the link itself, such as `script api ../kicad.md#saving-a-schematic`.
+A script sees only the names on this page. Each one is on an allowlist in `crates/cli/src/script/api.rs`, and the engine is built from that list alone. `pcbcraft script api NAME` and the MCP tool `script_api` with `object` print the same pages, followed by the exact signatures. A page of the user guide that one of them links to is there as well: `script api kicad`, or the link itself, such as `script api ../kicad.md#saving-a-schematic`. So is the page of each [type of test](../tests.md#types), with all keys of its `spec`: `script api PortImmunity`.
 
 ## Tools
 

@@ -531,7 +531,8 @@ fn registry() -> Vec<Tool> {
                 json!({
                     "type_name": {"type": "string", "description": "Validator type."},
                     "name": {"type": "string", "description": "File name without an extension."},
-                    "directory": {"type": "string", "description": "Directory of JSON files. Defaults to tests/pcbcraft."}
+                    "directory": {"type": "string", "description": "Directory of JSON files. Defaults to tests/pcbcraft."},
+                    "group": {"type": "string", "description": "The group in pcbcraft.yaml that gets the test, in place of those of its type."}
                 }),
                 &[],
             ),
@@ -545,7 +546,7 @@ fn registry() -> Vec<Tool> {
                     "type_name": {"type": "string", "description": "Validator type, for example ERCValidator."},
                     "spec": {
                         "type": "object",
-                        "description": "Test spec. The same object a test file stores under spec. project is relative to cwd.",
+                        "description": "Test spec. The same object a test file stores under spec, or the whole of such a file. project is relative to cwd.",
                         "additionalProperties": true
                     },
                     "baseline": {"type": "string", "description": "Report only findings that are not in this baseline file, relative to cwd, and count the new, known, and gone ones. Known failures do not fail the run. Use it after an edit to see what the edit broke."},
@@ -852,10 +853,10 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "script_api",
-            description: "Document the scripting API of script_run. Without object, the index of every name a script can use. With object, that page and its signatures; object may also be a tool name or a page of the user guide.",
+            description: "Document the scripting API of script_run. Without object, the index of every name a script can use. With object, that page and its signatures; object may also be a tool name, a type of test, or a page of the user guide.",
             input_schema: schema(
                 json!({
-                    "object": {"type": "string", "description": "An allowlist name such as Artifact or tools, a tool name such as export_2d, or a page of the user guide such as geometry, kicad, or scripting. A link as the pages have it works too."},
+                    "object": {"type": "string", "description": "An allowlist name such as Artifact or tools, a tool name such as export_2d, a type of test such as PortImmunity with all keys of its spec, or a page of the user guide such as geometry, kicad, or scripting. A link as the pages have it works too."},
                     "format": format_property(SCRIPT_API_FORMATS, "human prints the page, json the allowlist entries. Defaults to human.")
                 }),
                 &[],

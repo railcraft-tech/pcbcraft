@@ -16,8 +16,8 @@ macro_rules! pages {
     };
 }
 
-/// The pages of `docs/user-guide/`. Its index has nothing that the one of the
-/// script API needs.
+/// The pages of `docs/user-guide/`, and one for each type of test. The index has
+/// nothing that the one of the script API needs.
 pub static GUIDE: &[Page] = pages![
     "ai.md",
     "board-setup.md",
@@ -38,10 +38,51 @@ pub static GUIDE: &[Page] = pages![
     "spice.md",
     "stackups.md",
     "tests.md",
+    "tests/Attributes.md",
+    "tests/BoardStack.md",
+    "tests/CatalogValue.md",
+    "tests/CplRotation.md",
+    "tests/DRCValidator.md",
+    "tests/Divider.md",
+    "tests/EMCValidator.md",
+    "tests/ERCValidator.md",
+    "tests/Enumeration.md",
+    "tests/FootprintSync.md",
+    "tests/FrequencyResponse.md",
+    "tests/JLCPCBDFM.md",
+    "tests/Logic.md",
+    "tests/MetalClearance.md",
+    "tests/Models3D.md",
+    "tests/NetNames.md",
+    "tests/PadMask.md",
+    "tests/ParallelPassives.md",
+    "tests/PartAvailability.md",
+    "tests/PortImmunity.md",
+    "tests/RadioIntegration.md",
+    "tests/ResistorPower.md",
+    "tests/RoutingAngles.md",
+    "tests/SeriesPassives.md",
+    "tests/Simulation.md",
+    "tests/SpectrumLimits.md",
+    "tests/ThermalVias.md",
+    "tests/TimeConstant.md",
+    "tests/VoltageRating.md",
 ];
 
-/// What somebody asks for: the name of a page, or a link as pages have them,
-/// `../kicad.md#saving-a-schematic`.
+/// The names of the pages, without those of the types of tests.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    let own = GUIDE.iter().filter(|page| !page.file.contains('/'));
+    own.map(|page| name_of(page.file))
+}
+
+/// The name of the page behind a path or a link.
+fn name_of(file: &str) -> &str {
+    let name = file.rsplit_once('/').map_or(file, |(_, name)| name);
+    name.strip_suffix(".md").unwrap_or(name)
+}
+
+/// What somebody asks for: the name of a page or of a type of test, or a link as
+/// pages have them, `../kicad.md#saving-a-schematic`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Link<'a> {
     pub name: &'a str,
@@ -52,15 +93,14 @@ pub struct Link<'a> {
 impl<'a> Link<'a> {
     pub fn of(asked: &'a str) -> Self {
         let file = asked.split('#').next().unwrap_or(asked).trim();
-        let (folder, name) = file.rsplit_once('/').unwrap_or(("", file));
         Self {
-            name: name.strip_suffix(".md").unwrap_or(name),
-            is_to_guide: folder == "..",
+            name: name_of(file),
+            is_to_guide: file.starts_with("../"),
         }
     }
 
     pub fn is(&self, page: &Page) -> bool {
-        page.file.strip_suffix(".md") == Some(self.name)
+        name_of(page.file) == self.name
     }
 
     pub fn page(&self) -> Option<&'static Page> {

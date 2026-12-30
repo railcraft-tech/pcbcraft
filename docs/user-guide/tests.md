@@ -35,7 +35,7 @@ A [baseline](#what-did-my-edit-break) never has such a test, and never makes it 
 
 ## One run
 
-`pcbcraft tests single-run ResistorPower` reads the spec JSON from stdin and does not write a file. `project` is relative to the current directory. A check without subtests is named after the type. Exit codes match `tests run`.
+`pcbcraft tests single-run ResistorPower` reads the spec JSON from stdin and does not write a file. It takes a whole test file as well, with `type` and `spec`. `project` is relative to the current directory. A check without subtests is named after the type. Exit codes match `tests run`.
 
 ```text
 pcbcraft tests single-run ResistorPower <<'EOF'
@@ -101,7 +101,7 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 
 `pcbcraft tests init defaults` writes `erc-test.json`, `drc-test.json`, and `availability-test.json` when they are missing. The availability file sets `defaultMinimum` to 10. Omitting that field later means 100. One `.kicad_pro` in the current directory is written into `spec.project` as a path relative to the JSON file. Zero or several projects leave `project.kicad_pro` for you to set. It also writes `tests.groups` in `pcbcraft.yaml`, creating the file when it is missing and keeping `skipped` when it is already there. `supplier` lists `availability-test`. `quick` is created empty.
 
-`pcbcraft tests init type ResistorPower power` writes one skeleton. The type and a file name, without an extension, are both required. `tests init defaults` creates only the three files above. Any other type starts from `tests init type`. The new file is added to a group in `pcbcraft.yaml`, where your comments and blank lines stay as they are: `PartAvailability` and `CplRotation` go to `supplier`, `Enumeration` and `NetNames` go to `schematics` and `quick`, `RoutingAngles`, `FootprintSync`, `PadMask`, `ThermalVias`, `MetalClearance`, and `BoardStack` go to `quick` and `pcb`, `Models3D` goes to `pcb`, and every other type except `ERCValidator` and `DRCValidator` goes to `quick`. ERC and DRC are not added to a group.
+`pcbcraft tests init type ResistorPower power` writes one skeleton. The type and a file name, without an extension, are both required. `tests init defaults` creates only the three files above. Any other type starts from `tests init type`. The new file is added to a group in `pcbcraft.yaml`, where your comments and blank lines stay as they are: `PartAvailability` and `CplRotation` go to `supplier`, `Enumeration` and `NetNames` go to `schematics` and `quick`, `RoutingAngles`, `FootprintSync`, `PadMask`, `ThermalVias`, `MetalClearance`, and `BoardStack` go to `quick` and `pcb`, `Models3D` goes to `pcb`, and every other type except `ERCValidator` and `DRCValidator` goes to `quick`. ERC and DRC are not added to a group. `--group NAME` puts the file into that group alone.
 
 ## Types
 

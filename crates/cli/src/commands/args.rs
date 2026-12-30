@@ -416,6 +416,9 @@ pub struct InitTypeArgs {
     /// Directory of JSON files. Defaults to tests/pcbcraft.
     #[arg(long)]
     pub directory: Option<PathBuf>,
+    /// The group in pcbcraft.yaml that gets the test, in place of those of its type.
+    #[arg(long)]
+    pub group: Option<String>,
 }
 
 #[derive(Debug, Args, Deserialize)]
@@ -424,7 +427,8 @@ pub struct SingleRunArgs {
     /// Validator type.
     #[arg(value_parser = known_type_names(), hide_possible_values = true)]
     pub type_name: String,
-    /// Test spec. The CLI reads this from stdin. MCP passes the object.
+    /// Test spec, or a whole test file. The CLI reads this from stdin. MCP passes
+    /// the object.
     #[arg(skip)]
     #[serde(default)]
     pub spec: Option<Value>,

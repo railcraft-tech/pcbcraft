@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use pcbcraft_domain::geometry::{Shape, Source};
+use pcbcraft_domain::geometry::{PadForm, Shape, Source};
 
 use super::validator::some;
 
@@ -10,13 +10,13 @@ use super::validator::some;
 const NAMED: usize = 4;
 
 /// Whether a shape is copper: a track, a via, a pad, a pour, or a drawing on a
-/// copper layer.
+/// copper layer. KiCad draws a hole without copper as a pad too.
 pub(super) fn is_copper(shape: &Shape) -> bool {
     let is_kind = matches!(
         shape.source,
         Source::Track | Source::Pad | Source::Via | Source::Zone | Source::Graphic
     );
-    is_kind && shape.layer.ends_with(".Cu")
+    is_kind && shape.layer.ends_with(".Cu") && shape.pad_form != Some(PadForm::NonPlated)
 }
 
 /// `2 tracks, 1 via, pad R3.1`.

@@ -218,12 +218,14 @@ impl Antenna {
             }
         }
         let nets = nets.into_iter();
-        nets.map(|(net, shapes)| self.finding(net, &shapes))
+        nets.map(|(net, shapes)| self.finding(net, &shapes, &board.copper_layers))
             .collect()
     }
 
-    fn finding(&self, net: &str, shapes: &[&Shape]) -> Finding {
-        let layers: BTreeSet<&str> = shapes.iter().map(|shape| shape.layer.as_str()).collect();
+    fn finding(&self, net: &str, shapes: &[&Shape], layers: &[String]) -> Finding {
+        let layers = layers.iter().map(String::as_str);
+        let has_it = |layer: &&str| shapes.iter().any(|shape| shape.layer == *layer);
+        let layers: Vec<&str> = layers.filter(has_it).collect();
         let mut things_once: Vec<&Shape> = Vec::new();
         for shape in shapes {
             let is_same = |own: &&Shape| {
@@ -235,7 +237,6 @@ impl Antenna {
                 things_once.push(shape);
             }
         }
-        let layers: Vec<&str> = layers.into_iter().collect();
         let of = match net {
             "" => "without a net".to_string(),
             net => format!("of {net}"),
@@ -304,7 +305,7 @@ impl Antenna {
 
 #[cfg(test)]
 mod tests {
-    use pcbcraft_domain::geometry::{rectangle, EmptyZone, Forbids, IslandRule, PadLink};
+    use pcbcraft_domain::geometry::{rectangle, EmptyZone, Forbids, IslandRule, PadForm, PadLink};
     use serde_json::json;
 
     use super::*;
@@ -405,8 +406,8 @@ mod tests {
             line.texts(),
             [
                 "pad C3.1 of +3V3 in the area of the antenna of U1, on B.Cu",
-                "1 track, 1 via, 1 pour of GND in the area of the antenna of U1, on B.Cu, F.Cu, \
-                 In1.Cu, In2.Cu"
+                "1 track, 1 via, 1 pour of GND in the area of the antenna of U1, on F.Cu, In1.Cu, \
+                 In2.Cu, B.Cu"
             ]
         );
     }
@@ -425,7 +426,9 @@ mod tests {
         let mut logo = pad("G1", "", MIDDLE);
         logo.source = Source::Graphic;
         logo.net = None;
-        let line = checked(vec![logo]);
+        let mut hole = pad("H1", "", MIDDLE);
+        hole.pad_form = Some(PadForm::NonPlated);
+        let line = checked(vec![logo, hole]);
         assert_eq!(
             line.texts(),
             ["1 drawing without a net in the area of the antenna of U1, on F.Cu"]

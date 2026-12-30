@@ -45,6 +45,10 @@ impl ValidatorInterface for RadioIntegration {
         &["quick", "pcb"]
     }
 
+    fn scaffold(&self, project: &str) -> Value {
+        json!({ "project": project, "radiated": [], "exposure": [] })
+    }
+
     fn schema(&self) -> Value {
         let limit = |units: &[Unit], own: Value| {
             let mut properties = json!({
@@ -156,7 +160,7 @@ impl Spec {
         });
         let wrong = keep_out.chain(limits);
         wrong
-            .map(|(key, text)| format!("{key}: {text} under product.radio in pcbcraft.yaml"))
+            .map(|(key, text)| format!("{key}: product.radio in pcbcraft.yaml has {text}"))
             .collect()
     }
 }

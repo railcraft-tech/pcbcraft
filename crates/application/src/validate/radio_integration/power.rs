@@ -56,6 +56,11 @@ fn db(value: f64) -> String {
     labelled(value, Unit::Decibel.symbol())
 }
 
+/// What somebody sets has to stay inside the limit, so no digit is rounded up.
+fn rounded_down(value: f64) -> f64 {
+    (value * 10.0 + 1e-6).floor() / 10.0
+}
+
 fn warning(radio: &Radio, text: String) -> Finding {
     let text = format!("{}: {text}", told(radio));
     Finding::new(TestStatus::Warning, text).part(&radio.part)
@@ -138,7 +143,7 @@ pub(super) fn radiated(radios: &[Radio], limits: &[RadiatedLimit]) -> Result<Lin
                     "{} radiates {own_text}, above {max_text}; with this antenna the transmitter \
                      may give {} at most",
                     told(radio),
-                    dbm(max - gain + loss)
+                    dbm(rounded_down(max - gain + loss))
                 );
                 let finding = beyond(text, own, *max, Unit::DecibelMilliwatt);
                 findings.push(finding.part(&radio.part));
@@ -305,6 +310,8 @@ mod tests {
             (found.value, found.limit, found.unit),
             (Some(21.0), Some(20.0), Some("dBm"))
         );
+        let uneven = radiated_by(&[radio(Some(5.23))], "2.4GHz");
+        assert!(uneven.texts()[0].ends_with("may give 15.7 dBm at most"));
         let at_the_limit = radiated_by(&[radio(Some(4.0))], "2.4GHz");
         assert_eq!(at_the_limit.status, TestStatus::Passed);
     }

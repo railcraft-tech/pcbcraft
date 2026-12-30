@@ -769,3 +769,105 @@ fn a_picture_can_name_the_parts_and_fade_all_but_one_net() {
     let (ok, error, _) = picture("dot.png", &["--width", "3"]);
     assert!(!ok && error.contains("64 to 4096"), "{error}");
 }
+
+/// A module at the upper edge, whose footprint keeps copper from its antenna on
+/// the two sides that a board with two layers has.
+const MODULE: &str = r#"
+  (footprint "RF:Module" (layer "F.Cu") (at 30 16)
+    (property "Reference" "U1" (at 0 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at -4 2) (size 1 1) (layers "F.Cu") (net 2 "SIG"))
+    (zone (layers "F.Cu" "B.Cu")
+      (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
+      (polygon (pts (xy 25 10) (xy 35 10) (xy 35 15) (xy 25 15)))))"#;
+
+/// The board of the fixture with four layers, a radio, and one via between the
+/// inner ones.
+fn board_with_a_radio(name: &str, via_at: &str, gain: &str) -> Board {
+    let board = Board::new(name);
+    let path = board.0.join("board.kicad_pcb");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let inner = "(0 \"F.Cu\" signal) (1 \"In1.Cu\" signal) (2 \"In2.Cu\" signal)";
+    let text = text
+        .replace("(0 \"F.Cu\" signal)", inner)
+        .replace("(xy 11 11) (xy 39 11)", "(xy 11 16) (xy 39 16)");
+    let via = format!(
+        "(via buried (at {via_at}) (size 0.6) (drill 0.3) (layers \"In1.Cu\" \"In2.Cu\") (net 1))"
+    );
+    let end = text.trim_end().strip_suffix(')').unwrap();
+    std::fs::write(&path, format!("{end}{MODULE}\n  {via})\n")).unwrap();
+    let product = format!(
+        "product:\n  radio:\n    - {{ part: U1, band: 2.4GHz, power: 17dBm, loss: 1dB{gain} }}\n"
+    );
+    std::fs::write(board.0.join("pcbcraft.yaml"), product).unwrap();
+    board
+}
+
+fn radio_findings(board: &Board) -> (Option<i32>, Vec<(String, String)>) {
+    let spec = serde_json::json!({
+        "project": "board.kicad_pro",
+        "radiated": [{ "band": "2.4GHz", "max": "20dBm", "source": "EN 300 328 V2.2.2" }]
+    });
+    let args = [
+        "tests",
+        "single-run",
+        "RadioIntegration",
+        "--format",
+        "json",
+    ];
+    let output = board.run(&args, Some(&spec.to_string()));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    let findings = report["findings"].as_array().into_iter().flatten();
+    let text = |own: &Value| own.as_str().unwrap().to_string();
+    let findings = findings.map(|own| (text(&own["severity"]), text(&own["message"])));
+    (output.status.code(), findings.collect())
+}
+
+#[test]
+fn a_via_below_an_antenna_and_a_strong_antenna_fail() {
+    let good = board_with_a_radio("radio-good", "30 20", ", gain: 2dBi");
+    assert_eq!(radio_findings(&good), (Some(0), Vec::new()));
+
+    let bad = board_with_a_radio("radio-bad", "30 12", ", gain: 5dBi");
+    let (code, findings) = radio_findings(&bad);
+    assert_eq!(code, Some(1));
+    let error = |text: &str| ("error".to_string(), text.to_string());
+    assert_eq!(
+        findings,
+        [
+            error("1 via of GND in the area of the antenna of U1, on In1.Cu, In2.Cu"),
+            error(
+                "U1 at 2.4 GHz radiates 21 dBm, above 20 dBm; with this antenna the transmitter \
+                 may give 16 dBm at most"
+            ),
+        ]
+    );
+
+    let open = board_with_a_radio("radio-open", "30 20", "");
+    let (code, findings) = radio_findings(&open);
+    assert_eq!((code, findings.len()), (Some(0), 1));
+    assert_eq!(findings[0].0, "warning");
+    assert!(
+        findings[0].1.ends_with("does not say: gain"),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_test_of_a_radio_stops_when_the_product_has_none_or_another() {
+    let board = board_with_a_radio("radio-names", "30 20", "");
+    let path = board.0.join("pcbcraft.yaml");
+    let said = |product: &str| {
+        std::fs::write(&path, product).unwrap();
+        let spec = r#"{ "project": "board.kicad_pro" }"#;
+        let output = board.run(&["tests", "single-run", "RadioIntegration"], Some(spec));
+        assert_eq!(output.status.code(), Some(2));
+        String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout)
+    };
+    assert!(said("tests: {}\n").contains("pcbcraft.yaml says nothing of a radio"));
+    let wrong = said("product: { radio: [{ part: U9, band: 2.4GHz }] }\n");
+    assert!(
+        wrong.contains("product.radio in pcbcraft.yaml: no part 'U9'"),
+        "{wrong}"
+    );
+}

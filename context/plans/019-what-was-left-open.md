@@ -74,7 +74,7 @@ Work is divided between three agents and me. Each has a branch from `open-points
 | 1 | Panels | 2026-12-30, installed |
 | 2 | Single functions | 2026-12-30, installed |
 | 3 | Large functions | 2026-12-30, installed |
-| 4 | What waited for use | 2026-12-30, installed. The order of a panel is left to the user, and texts on an open board wait for version 0.2.0 of the bridge |
+| 4 | What waited for use | 2026-12-30, installed. The order of a panel is left to the user |
 | 5 | All suites, trials on copies of real boards, review | 2026-12-30 |
 
 ## Decisions on the way
@@ -452,7 +452,7 @@ Found on the way: on vme-wren the transceiver IC17 connects `VMEF.D8` to `VMEPX.
 - `d.improve` takes no wishes as `arrange` does. `within` bounds how far a part goes, and `stay` names those that must not. Wishes can follow when somebody misses them.
 - `d.widen` tries the widths with the same check that new tracks get, instead of working them out from the gaps. Rule areas and custom rules that ask for a width need no code of their own that way. It holds a track to the width of a soldered pad beside that pad, which no rule of KiCad asks for. It does not change the width in a via, because KiCad warns of a track that ends beside the middle of one.
 - `d.fix_corners` did not say that it had changed the draft, so `verified` in the summary was still that of an older `d.verify`. It says `added` now.
-- Texts and lines on a board that is open in KiCad need two new edits of the bridge, `print` and `restyle`. They are on the branch `texts` of its repository, as version 0.2.0, which is not released yet. pcbcraft still names 0.1.0 in `kicad-client/release`, because the checksums of a release are known only after it. It asks the bridge for its version and refuses texts with an older one, so nothing breaks until then. After the release: copy its `SHA256SUMS`, change `VERSION`.
+- Texts and lines on a board that is open in KiCad need two new edits of the bridge, `print` and `restyle`. They came with version 0.2.0, released on 2026-12-30, and `kicad-client/release` names it since. The checksums of a release are known only after it, so the bridge goes first and pcbcraft follows. pcbcraft asks the bridge for its version and refuses texts with an older one.
 - KiCad does not turn over what the same commit has changed before: a part came back with its old text. So the bridge has the part turned over first, and works out where the text is to be on the other side.
 - Tried with KiCad 10.0.9 in a window that nobody sees: all 1610 texts of a copy of longfred-v1b, moved, turned, resized, and hidden or shown at once, were as asked for, and came back as they were. `make test-kicad-window` does the same on the board of the tests.
 - Found on the way: KiCad gives a keepout of a footprint the settings that the *project* has for new zones, not its own defaults, when the part comes back through the API. `kicad::geometry::snags` compares with KiCad's defaults, so with other defaults in the project a move is not refused before. `apply` finds it afterwards and undoes it. To say it before, the snags would have to know the project, which `parse_board` does not get. Left as it is.

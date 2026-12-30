@@ -39,7 +39,7 @@ Built after [plan 019](context/plans/019-what-was-left-open.md) and [plan 020](c
 - The test `BoardStack` compares two boards that are plugged together: the nets on both sides of the connectors, a connector that is mirrored, turned, or beside its place, the holes for screws, and a ground that is far from a fast pair or a socket on the other board. With `standoffMm` it also checks the room between the parts. A module without a project is a list of its pins ([guide](docs/user-guide/tests/BoardStack.md)).
 - The test `MetalClearance`: copper of another net under a nut, a washer, or the head of a screw. The field `Metal-Diameter` of a part says how wide the metal is.
 - `geometry find-free` for a via says in `almost` why there is no place: where one nearly fits, what is in the way, and how much is missing.
-- `d.apply()` changes texts and lines on a board that is open in KiCad too, with version 0.2 or later of `pcbcraft-kicad-bridge`.
+- `d.apply()` changes texts and lines on a board that is open in KiCad too. It comes with version 0.2.0 of `pcbcraft-kicad-bridge`, which replaces an older one by itself.
 - `panel make --tab-sides` takes single sides and several of them, and `--tab-at` puts tabs where you want them. A panel in which a board hangs on nothing is refused, with the pieces it would fall into.
 - `panel make` says when a tab is narrower than the fabricator asks for: 5 mm at JLCPCB, 2 mm at PCBWay.
 - `panel make --outside right` turns half of the boards by 180°, so that this side of the boards is at both ends of the panel. A refused panel suggests it when it helps.

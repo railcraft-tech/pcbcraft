@@ -83,7 +83,7 @@ What it does, in this order:
 
 A new via that no track and no pad of its net touches, such as one between two ground planes, becomes a *free* via, as when you place it by hand. KiCad 10.0.7 and later then leave its net alone. An older one can give it the net of a pour around it, and then `apply` takes the change back and says so.
 
-A draft can hold new tracks, vias, moved parts, and removed tracks together. So it can new and changed texts and lines, when the [bridge](#the-kicad-bridge) has version 0.2 or later. New copper zones go only to [a board that is not open](#a-board-that-is-not-open). With something in the draft that an open board cannot get, `apply` refuses it before anything changes. Close the board there and apply again, or do it by hand. Keepouts of a draft are never written, they are only for planning. The answer:
+A draft can hold new tracks, vias, moved parts, and removed tracks together. So it can new and changed texts and lines. New copper zones go only to [a board that is not open](#a-board-that-is-not-open). With something in the draft that an open board cannot get, `apply` refuses it before anything changes. Close the board there and apply again, or do it by hand. Keepouts of a draft are never written, they are only for planning. The answer:
 
 | Key | Meaning |
 |---|---|

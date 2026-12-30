@@ -398,7 +398,7 @@ for dy in [-3, 3, -5, 5] {
 d.items()
 ```
 
-On a board that is open in KiCad, `apply` changes texts and lines only with version 0.2 or later of the [bridge](../kicad.md#the-kicad-bridge). With an older one, close the board first.
+On a board that is open in KiCad, `apply` changes texts and lines there. Only an older [bridge](../kicad.md#the-kicad-bridge) that `PCBCRAFT_KICAD_BRIDGE` names, before version 0.2, cannot do that.
 
 ### .line(args)
 

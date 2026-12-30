@@ -20,6 +20,7 @@ const SECTIONS: usize = 8;
 const MOST_SECTIONS: usize = 40;
 /// Cuts to calculate at once. Each keeps two processors busy.
 const AT_ONCE: usize = 4;
+const NO_TIME: &str = "there was no time left for the field";
 /// Of light, in millimetres per picosecond.
 const LIGHT: f64 = 0.299_792_458;
 
@@ -65,9 +66,8 @@ struct Section {
 struct Line {
     /// Those with the most track first.
     sections: Vec<Section>,
-    /// How many other cuts there are, and how much track has them.
-    others: usize,
-    skipped: f64,
+    /// How many of them are calculated.
+    wanted: usize,
     /// Without the partner beside it, or without any other copper near.
     alone: f64,
     /// In pads and corners.
@@ -76,13 +76,7 @@ struct Line {
 }
 
 impl Line {
-    fn of(
-        plate: Plate,
-        stack: &Stack,
-        net: &str,
-        partner: Option<&str>,
-        depth: Depth,
-    ) -> Result<Self> {
+    fn of(plate: Plate, stack: &Stack, net: &str, partner: Option<&str>) -> Result<Self> {
         for net in [Some(net), partner].into_iter().flatten() {
             plate.board.known_net(net)?;
         }
@@ -122,32 +116,40 @@ impl Line {
         }
         let mut sections: Vec<Section> = sections.into_values().collect();
         sections.sort_by(|a, b| b.length.total_cmp(&a.length));
-        let whole: f64 = sections.iter().map(|own| own.length).sum();
-        let mut reached = 0.0;
-        let enough = sections.iter().take(depth.sections).take_while(|own| {
-            let is_wanted = reached < depth.share * whole;
-            reached += own.length;
-            is_wanted
-        });
-        let others = sections.split_off(enough.count());
         Ok(Self {
+            wanted: sections.len(),
             sections,
-            others: others.len(),
-            skipped: others.iter().map(|own| own.length).sum(),
             alone,
             wider,
             arcs,
         })
     }
 
+    fn take(&mut self, depth: Depth) {
+        let whole = length(&self.sections);
+        let mut reached = 0.0;
+        let enough = self.sections.iter().take(depth.sections);
+        let enough = enough.take_while(|own| {
+            let is_wanted = reached < depth.share * whole;
+            reached += own.length;
+            is_wanted
+        });
+        self.wanted = enough.count();
+    }
+
+    /// The cuts that are calculated, and the others.
+    fn parts(&self) -> (&[Section], &[Section]) {
+        self.sections.split_at(self.wanted)
+    }
+
     /// Of the cuts that are calculated.
     fn solved(&self) -> f64 {
-        self.sections.iter().map(|own| own.length).sum()
+        length(self.parts().0)
     }
 
     /// Each cut counts as much as it has track.
     fn mean(&self, found: &[Impedance], of: impl Fn(&Impedance) -> f64) -> f64 {
-        let all = self.sections.iter().zip(found);
+        let all = self.parts().0.iter().zip(found);
         all.map(|(section, own)| of(own) * section.length)
             .sum::<f64>()
             / self.solved()
@@ -163,7 +165,7 @@ impl Line {
             lowest,
             highest,
             length: self.solved(),
-            skipped: self.skipped,
+            skipped: length(self.parts().1),
             at: usual.place.at,
             layer: layer(usual.cut.layer),
             width: usual.cut.width(),
@@ -171,6 +173,11 @@ impl Line {
             planes: planes.collect(),
         }
     }
+}
+
+/// How much track has one of these cuts.
+fn length(sections: &[Section]) -> f64 {
+    sections.iter().map(|own| own.length).sum()
 }
 
 /// The lowest and the highest.
@@ -201,13 +208,15 @@ pub fn impedance(
         sections: most,
         share: 1.0,
     };
-    let line = Line::of(plate, &stack, net, partner, depth)?;
-    let cuts: Vec<&Cut> = line.sections.iter().map(|own| &own.cut).collect();
+    let mut line = Line::of(plate, &stack, net, partner)?;
+    line.take(depth);
+    let (sections, others) = line.parts();
+    let cuts: Vec<&Cut> = sections.iter().map(|own| &own.cut).collect();
     let found = solve_all(solver, &stack, &cuts, left);
     let found: Vec<Impedance> = found.into_iter().collect::<Result<_>>()?;
 
     let delay = |own: &Impedance| own.epsilon.sqrt() / LIGHT;
-    let rows = line.sections.iter().zip(&found).map(|(section, own)| {
+    let rows = sections.iter().zip(&found).map(|(section, own)| {
         let layer = |index: usize| plate.board.copper_layers[index].as_str();
         let cut = &section.cut;
         let planes = cut.references(&stack);
@@ -232,6 +241,7 @@ pub fn impedance(
     let Line {
         alone, wider, arcs, ..
     } = line;
+    let skipped = length(others);
     let mut gaps = plate.gaps(&stack, &[]);
     gaps.push(MASK_AND_SIDES.into());
     gaps.push("vias; and other tracks count as grounded copper".into());
@@ -251,11 +261,11 @@ pub fn impedance(
         };
         gaps.push(format!("{} mm of {net} {why}", short(alone)));
     }
-    if line.skipped > 0.0 {
+    if skipped > 0.0 {
         gaps.push(format!(
             "{} mm in {} other sections; pass sections for more than {most}",
-            short(line.skipped),
-            line.others
+            short(skipped),
+            others.len()
         ));
     }
     let [lowest, highest] = range(&found);
@@ -265,7 +275,7 @@ pub fn impedance(
         "ohms": short(line.mean(&found, |own| own.ohms)),
         "minOhms": short(lowest),
         "maxOhms": short(highest),
-        "lengthMm": short(line.solved() + line.skipped + alone + wider + arcs),
+        "lengthMm": short(line.solved() + skipped + alone + wider + arcs),
         "psPerMm": short(line.mean(&found, delay)),
         "sections": rows,
         "leftOut": gaps,
@@ -307,6 +317,7 @@ pub struct PairFields<'a> {
     plate: Plate<'a>,
     stack: Stack,
     left: Left<'a>,
+    lines: BTreeMap<[String; 2], Result<Line, NoAnswer>>,
     /// By the key of the cut.
     known: BTreeMap<String, Result<Impedance, String>>,
 }
@@ -318,19 +329,26 @@ impl<'a> PairFields<'a> {
             plate,
             stack: plate.stack()?.known()?,
             left,
+            lines: BTreeMap::new(),
             known: BTreeMap::new(),
         })
     }
 
     pub fn of(&mut self, pairs: &[[&str; 2]], depth: Depth) -> Vec<Result<Routed, NoAnswer>> {
-        let lines = pairs.iter().map(|[net, partner]| {
-            let line = Line::of(self.plate, &self.stack, net, Some(partner), depth);
-            line.map_err(|err| NoAnswer::NoLine(format!("{err:#}")))
-        });
-        let lines: Vec<Result<Line, NoAnswer>> = lines.collect();
+        self.find_lines(pairs);
+        for pair in pairs {
+            if let Some(Ok(line)) = self.lines.get_mut(&pair.map(String::from)) {
+                line.take(depth);
+            }
+        }
+        let lines = pairs
+            .iter()
+            .map(|pair| &self.lines[&pair.map(String::from)]);
+        let lines: Vec<&Result<Line, NoAnswer>> = lines.collect();
         // Pair by pair, so that some are complete when the time runs out.
         let (mut keys, mut cuts) = (Vec::new(), Vec::new());
-        for section in lines.iter().flatten().flat_map(|line| &line.sections) {
+        let chosen = lines.iter().filter_map(|line| line.as_ref().ok());
+        for section in chosen.flat_map(|line| line.parts().0) {
             let key = section.cut.key();
             if !self.known.contains_key(&key) && !keys.contains(&key) {
                 keys.push(key);
@@ -341,14 +359,35 @@ impl<'a> PairFields<'a> {
         let found = found.map(|own| own.map_err(|err| format!("{err:#}")));
         self.known.extend(keys.into_iter().zip(found));
         let answers = lines.into_iter().map(|line| {
-            let line = line?;
-            let own = line.sections.iter().map(|own| &self.known[&own.cut.key()]);
+            let line = line.as_ref().map_err(Clone::clone)?;
+            let own = line.parts().0.iter().map(|own| &self.known[&own.cut.key()]);
             let own: Result<Vec<Impedance>, String> = own.cloned().collect();
             let own = own.map_err(NoAnswer::NotSolved)?;
             Ok(line.routed(self.plate, &self.stack, &own))
         });
         answers.collect()
     }
+
+    /// The cuts across lines that are not known yet. On a large board that takes
+    /// long as well, so what is left after half of the time goes without.
+    fn find_lines(&mut self, pairs: &[[&str; 2]]) {
+        let is_new = |pair: &&[&str; 2]| !self.lines.contains_key(&pair.map(String::from));
+        let new: Vec<[&str; 2]> = pairs.iter().filter(is_new).copied().collect();
+        let half = (self.left)() / 2;
+        let found = side_by_side(&new, processors(), |[net, partner]| {
+            if (self.left)() <= half {
+                return Err(NoAnswer::NotSolved(NO_TIME.into()));
+            }
+            let line = Line::of(self.plate, &self.stack, net, Some(partner));
+            line.map_err(|err| NoAnswer::NoLine(format!("{err:#}")))
+        });
+        let new = new.into_iter().map(|pair| pair.map(String::from));
+        self.lines.extend(new.zip(found));
+    }
+}
+
+fn processors() -> usize {
+    thread::available_parallelism().map_or(1, |own| own.get())
 }
 
 /// Each of the cuts, some of them at the same time.
@@ -358,24 +397,33 @@ fn solve_all(
     cuts: &[&Cut],
     left: Left,
 ) -> Vec<Result<Impedance>> {
-    let processors = thread::available_parallelism().map_or(1, |own| own.get());
-    let workers = (processors / 2).clamp(1, AT_ONCE).min(cuts.len());
+    let workers = (processors() / 2).clamp(1, AT_ONCE);
+    side_by_side(cuts, workers, |cut| solve(solver, stack, cut, left))
+}
+
+/// The answers in the order of the questions.
+fn side_by_side<T: Sync, A: Send>(
+    questions: &[T],
+    workers: usize,
+    answer: impl Fn(&T) -> A + Sync,
+) -> Vec<A> {
     let next = AtomicUsize::new(0);
     let work = || {
         let mut own = Vec::new();
         loop {
             let index = next.fetch_add(1, Ordering::Relaxed);
-            let Some(cut) = cuts.get(index) else {
+            let Some(question) = questions.get(index) else {
                 return own;
             };
-            own.push((index, solve(solver, stack, cut, left)));
+            own.push((index, answer(question)));
         }
     };
-    let mut found: Vec<(usize, Result<Impedance>)> = thread::scope(|scope| {
-        let workers: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
+    let mut found: Vec<(usize, A)> = thread::scope(|scope| {
+        let workers = (0..workers.min(questions.len())).map(|_| scope.spawn(work));
+        let workers: Vec<_> = workers.collect();
         let found = workers.into_iter();
         found
-            .flat_map(|worker| worker.join().expect("the solver does not panic"))
+            .flat_map(|worker| worker.join().expect("no worker panics"))
             .collect()
     });
     found.sort_by_key(|(index, _)| *index);
@@ -391,7 +439,7 @@ pub(super) fn solve(
     left: Left,
 ) -> Result<Impedance> {
     let limit = left();
-    ensure!(!limit.is_zero(), "there was no time left for the field");
+    ensure!(!limit.is_zero(), NO_TIME);
     let questions = cut.questions(stack);
     let (filled, empty) = thread::scope(|scope| {
         let other = scope.spawn(|| solver.solve(&questions[1], limit));

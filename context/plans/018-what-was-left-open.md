@@ -103,6 +103,9 @@ Written down as they are made, each worker under a heading of their own.
 | CM5_MINIMA_3 (demo) | 4 Ethernet, 4 HDMI, 2 USB | 98 to 100, 98 to 100, 87 and 91 Ω, right | 10.7 s |
 | tiny_tapeout, One-Air-Max, RoyalBlue54L (demos) | 1 USB each | 83 to 98 Ω, right | 1 to 4 s |
 | StickHub (demo), 2 layers | upstream port of a USB hub | 125 Ω, true: 0.15 mm wide with 1.5 mm to the ground | 9 s |
+| jetson-agx-thor-baseboard (demo, pads rewritten) | 40 USB, most of them SuperSpeed | 83 to 96 Ω, right | 44 s |
+
+On the Jetson board the first version took 9 minutes and calculated nothing: a cut across a large pour asked at each crossing whether it is inside. Now it asks once for a cut, the pairs are prepared side by side, and a pair that is not prepared within half of the minute is named as not calculated. That makes `b.impedance` faster on every board with pours.
 
 Measured while three other builds ran on the same 16 processors. jetson-agx-thor-baseboard and vme-wren cannot be read at all, because pcbcraft does not know `gr_arc` and `gr_rect` in a pad.
 

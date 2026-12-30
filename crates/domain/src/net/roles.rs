@@ -211,7 +211,8 @@ const DIFF_TOKENS: &[&str] = &[
     "TD", "RD", "TXD", "RXD", "HDMI", "MIPI", "PCIE", "SATA", "CLK", "DATA",
 ];
 
-const SLOW_PAIRS: &[&str] = &["CAN", "CANH", "RS485", "RS422", "MIC", "AUDIO"];
+/// `SBU` is the side band of USB-C.
+const SLOW_PAIRS: &[&str] = &["CAN", "CANH", "RS485", "RS422", "MIC", "AUDIO", "SBU"];
 
 /// What a fast pair carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,7 +248,10 @@ impl Link {
     /// By the net's own name, else by the sheet it is on: `/USB/D+` is USB,
     /// `/USB bridge/CAN_P` is not.
     pub fn of_net(net: &str) -> Option<Self> {
-        Self::named(leaf(net)).or_else(|| (!is_slow_pair(net)).then(|| Self::named(net))?)
+        if is_slow_pair(net) {
+            return None;
+        }
+        Self::named(leaf(net)).or_else(|| Self::named(net))
     }
 }
 
@@ -415,6 +419,7 @@ mod tests {
             ("/CM5/ETH_PI.TRD0_P", Some(Link::Ethernet)),
             ("/USB bridge/CAN_P", None),
             ("/USB bridge/RS485_P", None),
+            ("/USB/USBC1_SBU_P", None),
             ("LVDS_TX0+", None),
         ] {
             assert_eq!(Link::of_net(net), link, "{net}");

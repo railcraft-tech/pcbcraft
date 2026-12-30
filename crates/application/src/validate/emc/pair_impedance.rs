@@ -179,7 +179,8 @@ fn questions(model: &Model<'_>, settings: &Settings) -> (Vec<Question>, Vec<Stri
     let by_name = by_name.filter_map(|pair| Some((pair, Link::of_net(pair[0])?)));
     let mut guessed: Vec<([&str; 2], Link)> = by_name.collect();
     for (pair, link) in connector_pairs(model) {
-        if !guessed.iter().any(|(own, _)| *own == pair) {
+        // The pins of a connector may have the two the other way around.
+        if !guessed.iter().any(|(own, _)| own.contains(&pair[0])) {
             guessed.push((pair, link));
         }
     }
@@ -574,6 +575,9 @@ mod tests {
         assert!(by_net.contains("wanted 90 Ω"), "{by_net}");
         let jack = on("Connector_RJ:RJ45", ["/D+", "/D-"], pins);
         assert!(jack.contains("wanted 100 Ω"), "{jack}");
+        // The pair is known by its name, and the connector has it turned over.
+        let turned = on("Connector_USB:USB_A", ["/USB_D-", "/USB_D+"], pins);
+        assert_eq!(turned.matches("wanted").count(), 1, "{turned}");
         // A bus over the sockets of Ethernet, and a connector of any kind.
         let bus = on("Connector_RJ:RJ45", ["/CAN_P", "/CAN_N"], pins);
         let header = on("Connector:PinHeader_1x04", ["/D+", "/D-"], pins);
@@ -589,6 +593,29 @@ mod tests {
         let own = ask(&board, Ok(&solver), json!({}));
         assert_eq!(own.notes.len(), 2, "{own:?}");
         assert_eq!(solver.cuts(), 1);
+    }
+
+    #[test]
+    fn without_time_no_line_is_looked_for() {
+        let (board, facts) = (usb(30.0), stackup(&[1.5]));
+        let plate = Plate {
+            board: &board,
+            facts: &facts,
+            refilled: &[],
+        };
+        let solver = Pairs::of(90.0);
+        let ask = |left: Duration| {
+            let left = || left;
+            let mut fields = PairFields::new(&solver, plate, &left).unwrap();
+            fields.of(&[["/USB_DP", "/USB_DM"]], Depth::FEW).remove(0)
+        };
+        let late = ask(Duration::ZERO).unwrap_err();
+        assert!(
+            matches!(&late, NoAnswer::NotSolved(why) if why.contains("no time")),
+            "{late:?}"
+        );
+        assert_eq!(solver.cuts(), 0);
+        assert!(ask(Duration::from_secs(9)).is_ok());
     }
 
     #[test]

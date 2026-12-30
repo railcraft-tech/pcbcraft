@@ -39,14 +39,16 @@ pub fn spans(outline: &Outline, start: Point, along: Point, length: f64) -> Vec<
     let mut hits = ray_hits(outline, start, along);
     hits.sort_by(f64::total_cmp);
     let mut own = Vec::new();
-    // A line through a corner meets it twice or not at all, so ask when the
-    // count does not come out even from a start on the outside.
-    let is_plain = hits.len().is_multiple_of(2) && !contains(outline, start);
-    if is_plain {
+    if contains(outline, start) {
+        hits.insert(0, 0.0);
+    }
+    // A line through a corner meets it twice or not at all, so ask at each piece
+    // when the line does not end on the outside. That is slow in a large pour.
+    if hits.len().is_multiple_of(2) {
         own.extend(hits.chunks_exact(2).map(|pair| (pair[0], pair[1])));
     } else {
         let mut ends = vec![0.0];
-        ends.extend(hits);
+        ends.extend(hits.into_iter().filter(|hit| *hit < length));
         ends.push(length);
         for pair in ends.windows(2) {
             let middle = (pair[0] + pair[1]) / 2.0;
@@ -210,7 +212,7 @@ impl Barrel {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::geometry::{rectangle, stadium, ClearanceClass};
+    use crate::geometry::{polygon, rectangle, stadium, ClearanceClass};
 
     /// Copper of a net on a layer.
     pub fn shape(source: Source, layer: &str, net: &str, occupied: Outline) -> Shape {
@@ -296,6 +298,21 @@ pub(super) mod tests {
         assert_eq!(spans(&own, Point::new(0.0, 0.0), along, 9.0), [(0.0, 1.0)]);
         assert_eq!(spans(&own, Point::new(-3.0, 0.5), along, 3.0), [(2.0, 3.0)]);
         assert!(spans(&own, Point::new(-3.0, 1.5), along, 9.0).is_empty());
+        // From one leg of a U into the other.
+        let corners = [
+            (0.0, 0.0),
+            (5.0, 0.0),
+            (5.0, 4.0),
+            (3.0, 4.0),
+            (3.0, 1.0),
+            (2.0, 1.0),
+        ];
+        let corners = corners.into_iter().chain([(2.0, 4.0), (0.0, 4.0)]);
+        let corners: Vec<Point> = corners.map(|(x, y)| Point::new(x, y)).collect();
+        let own = polygon(&corners);
+        let start = Point::new(1.0, 2.0);
+        assert_eq!(spans(&own, start, along, 9.0), [(0.0, 1.0), (2.0, 4.0)]);
+        assert_eq!(spans(&own, start, along, 3.0), [(0.0, 1.0), (2.0, 3.0)]);
     }
 
     #[test]

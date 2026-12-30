@@ -3,8 +3,10 @@
 //! compared, and a rule can ask what a pad has without knowing the side.
 
 mod compare;
+mod metal;
 
 pub use compare::{alike, changes, differences, Differences};
+pub use metal::{Metal, ScrewHole, METAL_FIELD};
 
 use crate::geometry::{opposite_layer, rotate_point, Point, Window};
 
@@ -19,6 +21,8 @@ pub struct Footprint {
     pub is_in_position_file: bool,
     /// Marked "do not populate".
     pub is_unfitted: bool,
+    /// What the field [`METAL_FIELD`] says, when the part has it.
+    pub metal: Option<String>,
     /// Its type says that it is soldered: SMD or through-hole, and not another.
     pub is_soldered: bool,
     /// Some of its pads join two nets on purpose.

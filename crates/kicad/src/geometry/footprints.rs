@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use pcbcraft_domain::footprint::{Drawing, Footprint, Pad, PadKind, Placed};
+use pcbcraft_domain::footprint::{Drawing, Footprint, Pad, PadKind, Placed, METAL_FIELD};
 use pcbcraft_domain::geometry::{opposite_layer, Point};
 
 use super::graphics::font_size;
@@ -67,6 +67,7 @@ impl Reader {
             is_in_bom: !attributes.contains(&"exclude_from_bom"),
             is_in_position_file: !attributes.contains(&"exclude_from_pos_files"),
             is_unfitted: attributes.contains(&"dnp"),
+            metal: property(expr, METAL_FIELD).filter(|text| !text.trim().is_empty()),
             is_soldered: attributes
                 .iter()
                 .any(|own| ["smd", "through_hole"].contains(own)),
@@ -258,6 +259,7 @@ mod tests {
       (net 0 "") (net 1 "VBUS")
       (footprint "own:Joystick" (layer "B.Cu") (at 100 50 90)
       (property "Reference" "J6" (at 3 9 90) (layer "B.SilkS"))
+      (property "Metal-Diameter" "front 8, back 6" (at 0 0 90) (layer "B.Fab") (hide yes))
       (attr smd exclude_from_bom)
       (fp_text user "UP" (at 1 4 90) (layer "B.Fab") (effects (font (size 0.8 0.7)) (justify mirror)))
       (fp_line (start -5 5) (end 5 5) (stroke (width 0.12) (type solid)) (layer "B.SilkS"))
@@ -279,6 +281,8 @@ mod tests {
         let found = differences(&board[0], &library);
         assert!(found.is_empty(), "{found:?}");
         assert_eq!((library.pads.len(), library.drawings.len()), (4, 6));
+        assert_eq!(board[0].metal.as_deref(), Some("front 8, back 6"));
+        assert_eq!(library.metal, None);
 
         let older = BOARD.replace("(at -5.9 -3.25 60)", "(at -5.9 3.25 60)");
         let found = differences(&parse_footprints(&older).unwrap()[0], &library);

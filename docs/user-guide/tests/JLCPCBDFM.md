@@ -48,7 +48,7 @@ Copper of one net has two lines, because a small gap there is no short circuit, 
 
 Both leave out a gap whose middle is covered by other copper of that net. A skip of `JLCPCBDFM.same-net-spacing` covers both lines, as it did when they were one.
 
-Two mistakes in a footprint are not limits of the process, so another test looks for them: a pad that is covered by solder mask, and an SMD pad without paste. Add [`PadMask`](PadMask.md) beside this one.
+Two mistakes in a footprint are not limits of the process, so another test looks for them: a pad that is covered by solder mask, and an SMD pad without paste. Add [`PadMask`](PadMask.md) beside this one. Copper under a nut or the head of a screw is no limit of the process either: that is [`MetalClearance`](MetalClearance.md).
 
 A value under the published minimum fails: copper spacing, annular ring, holes, slots, copper-to-edge, and two bodies that overlap. A value between that minimum and the recommendation is a warning. Silkscreen and package-to-package spacing are warnings. The board is still fabricated.
 

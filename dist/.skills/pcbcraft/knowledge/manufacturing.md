@@ -102,7 +102,7 @@ Leaded HASL is not RoHS: do not use it in a product.
 - V-cut: straight lines through the whole panel, board at least 0.8 to 1 mm. Tabs with small holes ("mouse bites") for other shapes; they leave a rough edge. JLCPCB's economic assembly takes tabs only, its standard assembly both.
 - **Parts away from the cut:** 3 mm, ceramic capacitors 5 mm and parallel to it. Separating bends the board.
 - Connectors that hang over the edge collide with the neighbour or the rail.
-- Mounting holes: M3 = 3.2 mm, M2.5 = 2.7 mm, M2 = 2.2 mm. Keep copper and parts free below head and washer: 7 mm for M3. Plated and connected to ground only when that is intended: [emc-design](emc-design.md).
+- Mounting holes: M3 = 3.2 mm, M2.5 = 2.7 mm, M2 = 2.2 mm. Keep copper and parts free below head and washer: 7 mm for M3. Solder mask does not insulate there, a tightened screw rubs through it. Plated and connected to ground only when that is intended: [emc-design](emc-design.md).
 - Inner corners are round: cutter 1.6 to 2 mm, radius 0.8 to 1 mm.
 
 ## Test and use
@@ -145,6 +145,7 @@ Moisture-sensitive parts (modules, QFN, LEDs) have a time limit after the bag is
 
 - `board_setup`, then `DRCValidator`. `JLCPCBDFM` with `annular-ring`, `mask-bridge`, `copper-to-edge`, `body-to-edge`, `body-spacing`, `silk-width`, and others. `assembly-size` says when a small board with parts on both sides needs a panel or rails. A part whose own footprint breaks a limit goes into `checks: #{ "smd-pad-spacing": #{ allow: ["U4"] } }`, not the whole check into `tests.skipped`.
 - `PadMask`: a soldered pad without an opening in the solder mask, an SMD pad without paste. KiCad's DRC and the fabricator say nothing about them.
+- `MetalClearance`: tracks, vias, and pours of another net under a nut or the head of a screw. The field Metal-Diameter of the hole says how wide the metal is; without it nothing is checked.
 - `Attributes` (holes and fiducials not in the BOM), `Enumeration`, `PartAvailability`.
 - `panel_make`: tabs away from parts and copper, and the DRC of the panel against that of the board. The exports take the project of the panel.
 - `export_bom`, `export_cpl`, `export_gerbers`, `export_drawing`. `export_2d` for a look at both sides.

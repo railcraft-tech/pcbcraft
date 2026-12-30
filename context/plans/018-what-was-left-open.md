@@ -24,7 +24,7 @@ From the first panel of a real board, the decoder of 30 × 16 mm (R-26 to R-30 o
 |---|---|---|---|
 | L-Z5 | A USB pair with 160 Ω, and `EMCValidator` is silent | `pair-impedance`: the pairs whose names or connectors say what they are (USB 90 Ω, Ethernet 100 Ω, HDMI 100 Ω, CAN and RS-485 only when the test names them), or that the test names. The number comes from the use case behind `b.impedance`. Without a stackup in the file, or without a solver, the line is a warning that says so, never a pass | B |
 | L-Y26 | The loop of a converter is not looked at | `converter-loop`: input and output capacitors of a converter, how far the loop goes, and whether a small ceramic is there. Which pins these are follows from the nets around the inductor and from the names of the pins | B |
-| L-Z2 | Copper under a metal nut | The field **`Metal-Diameter`** of a part, in millimetres, on both sides or `front 8, back 6`. `JLCPCBDFM` stays about the factory, so this is `metal-clearance` beside `body-spacing`, for copper of another net, tracks, and vias under it | B |
+| L-Z2 | Copper under a metal nut | The field **`Metal-Diameter`** of a part, in millimetres, on both sides or `front 8, back 6`. `JLCPCBDFM` stays about the factory, so this is a test type of its own, `MetalClearance`, for copper of another net, tracks, and vias under it | B |
 | D-14 | Wider supply tracks | `d.widen(#{ net, to })`: as wide as the rules allow, piece by piece, and the places where it stayed narrow, with what is in the way | me |
 | D-7 | Why is there no place for a via? | `d.why_no_via(at, #{ net })`: the nearest places that are almost legal, what limits each, and how much is missing | me |
 | | 190 footprints of KiCad cannot be read | Pads with an arc in their own shape, and trapezoid pads | me |
@@ -127,6 +127,24 @@ Measured while three other builds ran on the same 16 processors. jetson-agx-thor
 | jetson-agx-thor-baseboard, vme-wren (demos, pads rewritten) | 16 bucks, 4 of them in one chip | 0.8 to 4.8 mm, nothing to report |
 | pic_programmer (demo) | 1 boost with a diode | 32 mm through an axial 22 µF: true |
 | 12 other demos | none | nothing said, also not about filters with an inductor |
+
+**`MetalClearance` (L-Z2).**
+
+- It is a test type and not a line of `JLCPCBDFM`: no factory has a limit for it, and a board for PCBWay needs it too. `PadMask` stands beside `JLCPCBDFM` for the same reason.
+- A pour of ground under metal that is not connected is no finding. Most boards that were tried have one there, and the case is ground on most devices. A second ground is one, and so is every other net.
+- Head and nut are one piece of metal, so the pad on one side gives its net to both.
+- What is closer than 0.2 mm to the edge only warns: M3 has 0.1 to 0.2 mm of play in its hole.
+- Nothing is guessed. The note names the holes without the field, which are the footprints `MountingHole` and those that are nothing but a hole of at least 1.6 mm with one pad.
+- The metal is round. The frame of the switch at `H3` is 7.9 × 13.2 mm, so its field says 7.9 and the corners are not looked at.
+
+| Board, with the field added to a copy | Result |
+|---|---|
+| longfred-v1b before the ring of ground, `H3` with `front 7.9, back 11` | 8 nets under the nut, 1 under the frame: the case of the report |
+| longfred-v1b on 2026-12-29 and today, `H3` | right, on GND |
+| the same boards, `H1` with 6 mm | a via of `/EPD_RST` 2.82 mm from the middle of the hole, 0.18 mm under the head: true, when the head has 6 mm |
+| plux22-programming-board, CM5_MINIMA_3, ecc83, pic_programmer, RoyalBlue54L, tiny_tapeout, vme-wren: 32 holes with the usual head | nothing to report |
+| jetson-agx-thor-baseboard, 13 holes with the usual head | 5 warnings for copper 0.00 to 0.13 mm beside the head |
+| all boards without the field | nothing said beside the note |
 
 ### Solids and logic (C)
 

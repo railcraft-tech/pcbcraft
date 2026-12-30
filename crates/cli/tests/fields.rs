@@ -2,10 +2,11 @@
 //! are known, and the raw runs of Elmer and openEMS. Run with
 //! `make test-fields`.
 
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 struct Board(PathBuf);
 
@@ -160,6 +161,52 @@ fn elmer_finds_the_impedance_that_the_factory_gives() {
     near(&answer[0]["ohms"], 50.0, 0.03);
     assert_eq!(answer[0]["kind"], "single");
     near(&answer[1]["ohms"], 90.0, 0.03);
+}
+
+/// The line of `EMCValidator.pair-impedance`, for a pair that should have so
+/// many ohms, and how the run ended.
+fn pair_test(own: &Board, ohms: u32, elmer: Option<&str>) -> (Option<i32>, Value) {
+    let pairs = json!([{ "nets": ["D+", "D-"], "ohms": ohms }]);
+    let spec = json!({
+        "project": "board.kicad_pro",
+        "checks": { "pair-impedance": { "settings": { "pairs": pairs } } }
+    });
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pcbcraft"));
+    command.args(["tests", "single-run", "EMCValidator", "--format", "json"]);
+    command.current_dir(&own.0).stdin(Stdio::piped());
+    command.stdout(Stdio::piped()).stderr(Stdio::null());
+    if let Some(elmer) = elmer {
+        command.env("ELMERSOLVER", elmer);
+    }
+    let mut child = command.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(spec.to_string().as_bytes()).unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).expect("JSON output");
+    let findings = report["findings"].as_array().unwrap().iter();
+    let own = findings.filter(|own| own["subtest"] == "pair-impedance");
+    (output.status.code(), own.cloned().collect())
+}
+
+#[test]
+#[ignore = "needs elmer"]
+fn elmer_tests_a_pair_against_the_ohms_that_the_test_names() {
+    let own = Board::with_lines("pair", &plane("In1.Cu", (0.3, 0.3), (19.7, 19.7)));
+    let (_, found) = pair_test(&own, 90, None);
+    assert_eq!(found, json!([]));
+    let (_, found) = pair_test(&own, 120, None);
+    assert_eq!(found[0]["severity"], "error", "{found}");
+    near(&found[0]["value"], 90.0, 0.03);
+}
+
+#[test]
+fn a_computer_without_a_solver_does_not_fail_a_pair() {
+    let own = Board::with_lines("no-solver", &plane("In1.Cu", (0.3, 0.3), (19.7, 19.7)));
+    let (_, found) = pair_test(&own, 120, Some("/there/is/no/ElmerSolver"));
+    assert_eq!(found[0]["severity"], "warning", "{found}");
+    let text = found[0]["message"].as_str().unwrap();
+    assert!(text.contains("Elmer is not installed"), "{text}");
 }
 
 #[test]

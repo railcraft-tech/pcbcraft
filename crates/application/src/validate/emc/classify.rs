@@ -1,6 +1,7 @@
 //! Part roles guessed from the reference prefix and the footprint name.
 
 use super::model::Part;
+use super::nets::Link;
 
 pub(super) fn prefix_is(reference: &str, prefixes: &[&str]) -> bool {
     let prefix = ref_prefix(reference);
@@ -59,6 +60,16 @@ pub(super) fn is_connector(part: &Part) -> bool {
 
 pub(super) fn is_external(part: &Part) -> bool {
     named(part, &["USB", "ETH", "HDMI", "RJ45", "TYPE-C", "TYPE_C"])
+}
+
+/// What the pairs of a connector carry. One of type C can come without the word
+/// USB in its name.
+pub(super) fn link_of_connector(part: &Part) -> Option<Link> {
+    if !is_connector(part) {
+        return None;
+    }
+    let is_type_c = || named(part, &["TYPE-C", "TYPE_C"]).then_some(Link::Usb);
+    Link::named(split_footprint(part).1).or_else(is_type_c)
 }
 
 pub(super) fn is_filter(part: &Part) -> bool {

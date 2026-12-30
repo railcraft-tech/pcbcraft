@@ -1105,6 +1105,7 @@ mod tests {
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
             simulator: &super::super::scheduler::tests::NoSimulator,
+            field_solver: Err("no solver".into()),
             placements: &super::super::scheduler::tests::NoAssembly,
             corrections: None,
             drawings: &super::super::scheduler::tests::NoAssembly,

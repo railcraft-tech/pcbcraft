@@ -114,6 +114,14 @@ The checks measure filled copper. Fill the zones in KiCad (`B`) and save the boa
           "innerPsPerMm": 7
         }
       },
+      "pair-impedance": {
+        "enabled": true,
+        "settings": {
+          "tolerancePercent": 10,
+          "pairs": [],
+          "ignore": []
+        }
+      },
       "stackup": {
         "enabled": true,
         "settings": { "minPlaneFill": 0.25 }
@@ -179,6 +187,7 @@ A part is judged by its reference, its footprint name, and its value. The librar
 | `esd-path` | `maxMm` 15, `searchMm` 50, `viaRadiusMm` 3, `groundMm` 1.5, `branchMm` 1.5 | A TVS or ESD part within `searchMm` of a connector. The distance is between their pads, to a connector on one of the part's lines when there is one. Warns past `maxMm`. Fails when no copper leads from its ground pad to a ground via within `viaRadiusMm`. Warns when that way is longer than `groundMm`: the track to the via and the via down to the ground plane, where ways side by side count as less than one. A clamp with no ground pad needs no via. Warns when a part hangs on the line more than `branchMm` before the clamp, seen from the connector along the copper. Capacitors and test points may stand there, and supplies are left out: nets with the name of one, or with 1 µF or more to ground. |
 | `inductor-leakage` | `warnMm` 15, `failMm` 8 | An `L` reference whose footprint and value name no ferrite, bead, or shielded part, closer than `warnMm` to a `Y` reference or a crystal, ADC, op-amp, or RF footprint. Fails inside `failMm`. The line says whether the two parts are on the same side of the board. |
 | `diff-pair-skew` | `limitPs` 50, `psPerMm` 5.5, `innerPsPerMm` 7 | Pairs ending `_P`/`_N`, `_DP`/`_DM`, `_D+`/`_D-`, or `+`/`-` when the name also has a diff-pair token (`D`, `USB`, `LVDS`, `CAN`, `RS485`, `MIC`, `TX`, `RX`, `ETH`, `HDMI`, …), so `BAT+`/`BAT-` and `SPK+`/`SPK-` are not pairs. Skew is the difference in delay, counted with `psPerMm` on the outer layers and `innerPsPerMm` between them. The protocol is read from the net's own name, then from its sheet. A pair with no protocol, and a `CAN`, `RS485`, `RS422`, `MIC`, or `AUDIO` pair, warns above `limitPs`. `USB` without `SS`, `TX`, or `RX` fails above 25 ps. `PCIE`, `HDMI`, or USB SuperSpeed fails above 5 ps. `ETH` or `RJ45` fails above 50 ps. These three warn above half their limit. |
+| `pair-impedance` | `tolerancePercent` 10, `pairs` none, `ignore` none | The impedance between the two tracks of a fast pair as it is routed, by the calculation of `b.impedance`: from the copper around the pair and the stackup of the board, with the program Elmer. USB should have 90 Ω, HDMI and Ethernet 100 Ω. These are known by the name of the net, its sheet, or a connector whose footprint is called USB, HDMI, RJ45, or type C. Everything else, such as CAN and RS-485, only when `pairs` names it: `[{ "nets": ["/CAN_P", "/CAN_N"], "ohms": 120 }]`, with a `tolerancePercent` of its own if you like. A pair of `pairs` that is off fails, a guessed one warns. A guessed pair counts from 15 mm on, HDMI and SuperSpeed from 3 mm, Ethernet from 25 mm. `ignore` takes nets of pairs that need no impedance, such as USB with 12 Mbit/s. The number is the mean along the line. Warns when such a pair is on a board without a stackup, and when Elmer is not installed or turned off: then nothing was calculated, and nothing fails. |
 | `stackup` | `minPlaneFill` 0.25 | Two copper layers pass. More layers fail when two adjacent layers are both without a ground or power zone covering `minPlaneFill` of the outline. A pair between two solid ground pours, each over at least 60% of the outline, only warns: both layers have their plane, and what is left is crosstalk between the two, so route them at right angles. |
 | `cavity-resonance` | omitted `epsilonR` | Passes. For every two neighbouring planes (ground or power pours over at least 25% of the outline), reports `f10`, `f01`, and `f11` of the outline in MHz, for lab planning. |
 | `harmonic-limits` | off; `designMarginDb` 0, `limitColumn` `peak` | Compares RMS spectral lines with bands supplied in `settings`. `spectrum`, `bands`, and `citation` are required. There is no built-in limit table. |
@@ -187,6 +196,10 @@ Where the limits of two checks come from:
 
 - `esd-path`: a pulse of 8 kV by IEC 61000-4-2 rises to 30 A in less than a nanosecond, and a millimetre of track or via has about 0.7 nH. So 1.5 mm are about 1 nH, which adds 30 to 40 V to the voltage of the clamp. It does so in the way to ground (`groundMm`) and between a branch and the clamp (`branchMm`). The pulse brings 1.2 µC, which 1 µF takes up with 1.2 V: that is why supplies are left out of the order.
 - `clock-routing`: above a whole plane the return current flows right below the line, and the loop is only as high as the dielectric, on an outer layer as well as inside. Without the plane it goes around, and that loop radiates. `outerFraction` and the 0.3 mm are rules of thumb, not values of a standard.
+
+- `pair-impedance`: a line is short while a signal runs along it within a sixth of the time that its edge takes. The edge of USB with 480 Mbit/s takes 500 ps, so that is 15 mm. For Ethernet it would be more, but the makers of its chips ask for 100 Ω from an inch on. No name says how fast USB runs, so a guessed pair only warns.
+
+`pair-impedance` calculates each cross-section once, also when several pairs have it, and first those that most of a line has. A line that looks wrong is then calculated in more places before it is reported. That takes 1 to 3 seconds for a pair, and 11 s for ten pairs. After a minute it stops and names the pairs that are left. `EMCValidator.pair-impedance` under `skipped` in `pcbcraft.yaml` leaves the calculation out.
 
 `limitColumn` is `peak`, `quasiPeak`, or `average`. A limit is a number, or `{ "start", "stop" }` varying linearly with log frequency. Levels are RMS in the same unit as the limits. A margin below 0 fails. A margin below `designMarginDb` warns. The line says this comparison is not a compliance determination.
 

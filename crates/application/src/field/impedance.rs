@@ -1,9 +1,12 @@
 //! The impedance of the tracks of a net, from cuts across them.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use anyhow::{bail, ensure, Result};
 use pcbcraft_domain::field::{places, Cut, Impedance, Place, Stack};
+use pcbcraft_domain::geometry::Point;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -15,6 +18,8 @@ const STEP_MM: f64 = 1.0;
 /// Different cuts to calculate, those with the most track first.
 const SECTIONS: usize = 8;
 const MOST_SECTIONS: usize = 40;
+/// Cuts to calculate at once. Each keeps two processors busy.
+const AT_ONCE: usize = 4;
 /// Of light, in millimetres per picosecond.
 const LIGHT: f64 = 0.299_792_458;
 
@@ -25,12 +30,156 @@ pub struct ImpedanceArgs {
     sections: Option<usize>,
 }
 
+/// Which of the different cuts of a line are calculated: those with the most
+/// track first, until one of the two is reached.
+#[derive(Debug, Clone, Copy)]
+pub struct Depth {
+    sections: usize,
+    /// Of the length that has a cut.
+    share: f64,
+}
+
+impl Depth {
+    /// Says about what a line has.
+    pub const FEW: Self = Self {
+        sections: SECTIONS,
+        share: 0.9,
+    };
+    /// What is left out does not change the number by much: many short ends, each
+    /// with a cut of its own.
+    pub const MOST: Self = Self {
+        sections: MOST_SECTIONS,
+        share: 0.9,
+    };
+}
+
 /// Pieces of track with the same cut.
 struct Section {
     cut: Cut,
     /// The middle of the first piece.
     place: Place,
     length: f64,
+}
+
+/// The tracks of a net, or of a pair, as cuts across them.
+struct Line {
+    /// Those with the most track first.
+    sections: Vec<Section>,
+    /// How many other cuts there are, and how much track has them.
+    others: usize,
+    skipped: f64,
+    /// Without the partner beside it, or without any other copper near.
+    alone: f64,
+    /// In pads and corners.
+    wider: f64,
+    arcs: f64,
+}
+
+impl Line {
+    fn of(
+        plate: Plate,
+        stack: &Stack,
+        net: &str,
+        partner: Option<&str>,
+        depth: Depth,
+    ) -> Result<Self> {
+        for net in [Some(net), partner].into_iter().flatten() {
+            plate.board.known_net(net)?;
+        }
+        ensure!(partner != Some(net), "a pair takes two different nets");
+        let (places, arcs) = places(plate.board, stack, net, STEP_MM);
+        ensure!(!places.is_empty(), "{net} has no straight tracks");
+
+        let mut sections: BTreeMap<String, Section> = BTreeMap::new();
+        let (mut alone, mut wider) = (0.0, 0.0);
+        for (place, length) in places {
+            let Some(cut) = Cut::across(plate.board, stack, place, net, partner) else {
+                alone += length;
+                continue;
+            };
+            if cut.is_wider(place) {
+                wider += length;
+                continue;
+            }
+            let section = sections.entry(cut.key()).or_insert(Section {
+                cut,
+                place,
+                length: 0.0,
+            });
+            section.length += length;
+        }
+        if sections.is_empty() {
+            ensure!(
+                wider == 0.0,
+                "{net} has no track that is longer than its pads"
+            );
+            match partner {
+                Some(partner) => bail!("no track of {partner} runs beside {net} on the same layer"),
+                None => {
+                    bail!("there is no other copper near {net}, so its tracks have no impedance")
+                }
+            }
+        }
+        let mut sections: Vec<Section> = sections.into_values().collect();
+        sections.sort_by(|a, b| b.length.total_cmp(&a.length));
+        let whole: f64 = sections.iter().map(|own| own.length).sum();
+        let mut reached = 0.0;
+        let enough = sections.iter().take(depth.sections).take_while(|own| {
+            let is_wanted = reached < depth.share * whole;
+            reached += own.length;
+            is_wanted
+        });
+        let others = sections.split_off(enough.count());
+        Ok(Self {
+            sections,
+            others: others.len(),
+            skipped: others.iter().map(|own| own.length).sum(),
+            alone,
+            wider,
+            arcs,
+        })
+    }
+
+    /// Of the cuts that are calculated.
+    fn solved(&self) -> f64 {
+        self.sections.iter().map(|own| own.length).sum()
+    }
+
+    /// Each cut counts as much as it has track.
+    fn mean(&self, found: &[Impedance], of: impl Fn(&Impedance) -> f64) -> f64 {
+        let all = self.sections.iter().zip(found);
+        all.map(|(section, own)| of(own) * section.length)
+            .sum::<f64>()
+            / self.solved()
+    }
+
+    fn routed(&self, plate: Plate, stack: &Stack, found: &[Impedance]) -> Routed {
+        let [lowest, highest] = range(found);
+        let usual = &self.sections[0];
+        let layer = |index: usize| plate.board.copper_layers[index].clone();
+        let planes = usual.cut.references(stack).into_iter().map(layer);
+        Routed {
+            ohms: self.mean(found, |own| own.ohms),
+            lowest,
+            highest,
+            length: self.solved(),
+            skipped: self.skipped,
+            at: usual.place.at,
+            layer: layer(usual.cut.layer),
+            width: usual.cut.width(),
+            gap: usual.cut.between().unwrap_or(0.0),
+            planes: planes.collect(),
+        }
+    }
+}
+
+/// The lowest and the highest.
+fn range(found: &[Impedance]) -> [f64; 2] {
+    let ohms = found.iter().map(|own| own.ohms);
+    [
+        ohms.clone().fold(f64::INFINITY, f64::min),
+        ohms.fold(0.0, f64::max),
+    ]
 }
 
 /// Of one net against the copper around it, or between two.
@@ -47,63 +196,18 @@ pub fn impedance(
         (1..=MOST_SECTIONS).contains(&most),
         "sections is from 1 to {MOST_SECTIONS}"
     );
-    for net in [Some(net), partner].into_iter().flatten() {
-        plate.board.known_net(net)?;
-    }
-    ensure!(partner != Some(net), "a pair takes two different nets");
     let stack = plate.stack()?.known()?;
-    let (places, arcs) = places(plate.board, &stack, net, STEP_MM);
-    ensure!(!places.is_empty(), "{net} has no straight tracks");
-
-    let mut sections: BTreeMap<String, Section> = BTreeMap::new();
-    let (mut alone, mut wider) = (0.0, 0.0);
-    for (place, length) in places {
-        let Some(cut) = Cut::across(plate.board, &stack, place, net, partner) else {
-            alone += length;
-            continue;
-        };
-        if cut.is_wider(place) {
-            wider += length;
-            continue;
-        }
-        let section = sections.entry(cut.key()).or_insert(Section {
-            cut,
-            place,
-            length: 0.0,
-        });
-        section.length += length;
-    }
-    if sections.is_empty() {
-        ensure!(
-            wider == 0.0,
-            "{net} has no track that is longer than its pads"
-        );
-        match partner {
-            Some(partner) => bail!("no track of {partner} runs beside {net} on the same layer"),
-            None => bail!("there is no other copper near {net}, so its tracks have no impedance"),
-        }
-    }
-    let mut sections: Vec<Section> = sections.into_values().collect();
-    sections.sort_by(|a, b| b.length.total_cmp(&a.length));
-    let whole: f64 = sections.iter().map(|own| own.length).sum();
-    let skipped: f64 = sections.iter().skip(most).map(|own| own.length).sum();
-    let count = sections.len();
-    sections.truncate(most);
-
-    let mut found = Vec::new();
-    for section in &sections {
-        found.push(solve(solver, &stack, &section.cut, left)?);
-    }
-    let solved = whole - skipped;
-    let mean = |of: &dyn Fn(&Impedance) -> f64| {
-        let all = sections.iter().zip(&found);
-        all.map(|(section, own)| of(own) * section.length)
-            .sum::<f64>()
-            / solved
+    let depth = Depth {
+        sections: most,
+        share: 1.0,
     };
-    let ohms = found.iter().map(|own| own.ohms);
+    let line = Line::of(plate, &stack, net, partner, depth)?;
+    let cuts: Vec<&Cut> = line.sections.iter().map(|own| &own.cut).collect();
+    let found = solve_all(solver, &stack, &cuts, left);
+    let found: Vec<Impedance> = found.into_iter().collect::<Result<_>>()?;
+
     let delay = |own: &Impedance| own.epsilon.sqrt() / LIGHT;
-    let rows = sections.iter().zip(&found).map(|(section, own)| {
+    let rows = line.sections.iter().zip(&found).map(|(section, own)| {
         let layer = |index: usize| plate.board.copper_layers[index].as_str();
         let cut = &section.cut;
         let planes = cut.references(&stack);
@@ -125,6 +229,9 @@ pub fn impedance(
     let rows: Vec<Value> = rows.collect();
 
     let nets: Vec<&str> = [Some(net), partner].into_iter().flatten().collect();
+    let Line {
+        alone, wider, arcs, ..
+    } = line;
     let mut gaps = plate.gaps(&stack, &[]);
     gaps.push(MASK_AND_SIDES.into());
     gaps.push("vias; and other tracks count as grounded copper".into());
@@ -144,24 +251,135 @@ pub fn impedance(
         };
         gaps.push(format!("{} mm of {net} {why}", short(alone)));
     }
-    if skipped > 0.0 {
+    if line.skipped > 0.0 {
         gaps.push(format!(
             "{} mm in {} other sections; pass sections for more than {most}",
-            short(skipped),
-            count - most
+            short(line.skipped),
+            line.others
         ));
     }
+    let [lowest, highest] = range(&found);
     Ok(json!({
         "nets": nets,
         "kind": if partner.is_some() { "differential" } else { "single" },
-        "ohms": short(mean(&|own| own.ohms)),
-        "minOhms": short(ohms.clone().fold(f64::INFINITY, f64::min)),
-        "maxOhms": short(ohms.fold(0.0, f64::max)),
-        "lengthMm": short(whole + alone + wider + arcs),
-        "psPerMm": short(mean(&delay)),
+        "ohms": short(line.mean(&found, |own| own.ohms)),
+        "minOhms": short(lowest),
+        "maxOhms": short(highest),
+        "lengthMm": short(line.solved() + line.skipped + alone + wider + arcs),
+        "psPerMm": short(line.mean(&found, delay)),
         "sections": rows,
         "leftOut": gaps,
     }))
+}
+
+/// The impedance between two nets, for a test that asks about many pairs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Routed {
+    /// Each piece of the line counts as much as it is long.
+    pub ohms: f64,
+    pub lowest: f64,
+    pub highest: f64,
+    /// How much of the line was calculated.
+    pub length: f64,
+    /// How much was not, because it has other cuts.
+    pub skipped: f64,
+    /// Where and what most of the line is.
+    pub at: Point,
+    pub layer: String,
+    pub width: f64,
+    pub gap: f64,
+    pub planes: Vec<String>,
+}
+
+/// Why there is no number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoAnswer {
+    /// The two do not run beside each other, or have no tracks.
+    NoLine(String),
+    /// The program gave no answer, or not in time.
+    NotSolved(String),
+}
+
+/// The impedance of many pairs of one board. A cut that several of them have is
+/// calculated once, and stays known for the next question.
+pub struct PairFields<'a> {
+    solver: &'a dyn FieldSolver,
+    plate: Plate<'a>,
+    stack: Stack,
+    left: Left<'a>,
+    /// By the key of the cut.
+    known: BTreeMap<String, Result<Impedance, String>>,
+}
+
+impl<'a> PairFields<'a> {
+    pub fn new(solver: &'a dyn FieldSolver, plate: Plate<'a>, left: Left<'a>) -> Result<Self> {
+        Ok(Self {
+            solver,
+            plate,
+            stack: plate.stack()?.known()?,
+            left,
+            known: BTreeMap::new(),
+        })
+    }
+
+    pub fn of(&mut self, pairs: &[[&str; 2]], depth: Depth) -> Vec<Result<Routed, NoAnswer>> {
+        let lines = pairs.iter().map(|[net, partner]| {
+            let line = Line::of(self.plate, &self.stack, net, Some(partner), depth);
+            line.map_err(|err| NoAnswer::NoLine(format!("{err:#}")))
+        });
+        let lines: Vec<Result<Line, NoAnswer>> = lines.collect();
+        // Pair by pair, so that some are complete when the time runs out.
+        let (mut keys, mut cuts) = (Vec::new(), Vec::new());
+        for section in lines.iter().flatten().flat_map(|line| &line.sections) {
+            let key = section.cut.key();
+            if !self.known.contains_key(&key) && !keys.contains(&key) {
+                keys.push(key);
+                cuts.push(&section.cut);
+            }
+        }
+        let found = solve_all(self.solver, &self.stack, &cuts, self.left).into_iter();
+        let found = found.map(|own| own.map_err(|err| format!("{err:#}")));
+        self.known.extend(keys.into_iter().zip(found));
+        let answers = lines.into_iter().map(|line| {
+            let line = line?;
+            let own = line.sections.iter().map(|own| &self.known[&own.cut.key()]);
+            let own: Result<Vec<Impedance>, String> = own.cloned().collect();
+            let own = own.map_err(NoAnswer::NotSolved)?;
+            Ok(line.routed(self.plate, &self.stack, &own))
+        });
+        answers.collect()
+    }
+}
+
+/// Each of the cuts, some of them at the same time.
+fn solve_all(
+    solver: &dyn FieldSolver,
+    stack: &Stack,
+    cuts: &[&Cut],
+    left: Left,
+) -> Vec<Result<Impedance>> {
+    let processors = thread::available_parallelism().map_or(1, |own| own.get());
+    let workers = (processors / 2).clamp(1, AT_ONCE).min(cuts.len());
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut own = Vec::new();
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some(cut) = cuts.get(index) else {
+                return own;
+            };
+            own.push((index, solve(solver, stack, cut, left)));
+        }
+    };
+    let mut found: Vec<(usize, Result<Impedance>)> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
+        let found = workers.into_iter();
+        found
+            .flat_map(|worker| worker.join().expect("the solver does not panic"))
+            .collect()
+    });
+    found.sort_by_key(|(index, _)| *index);
+    found.into_iter().map(|(_, own)| own).collect()
 }
 
 /// Two fields: with the insulation, and in a vacuum. They do not wait for each
@@ -172,9 +390,10 @@ pub(super) fn solve(
     cut: &Cut,
     left: Left,
 ) -> Result<Impedance> {
-    let questions = cut.questions(stack);
     let limit = left();
-    let (filled, empty) = std::thread::scope(|scope| {
+    ensure!(!limit.is_zero(), "there was no time left for the field");
+    let questions = cut.questions(stack);
+    let (filled, empty) = thread::scope(|scope| {
         let other = scope.spawn(|| solver.solve(&questions[1], limit));
         let own = solver.solve(&questions[0], limit);
         (own, other.join().expect("the solver does not panic"))

@@ -1,13 +1,13 @@
 //! Length mismatch inside differential pairs, as time skew.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::model::Model;
-use super::nets::{is_outer, leaf, net_has_token, pair_names};
-use super::{finish, number_schema, object_schema, tokens};
+use super::nets::{is_outer, Link};
+use super::{finish, number_schema, object_schema};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
@@ -50,19 +50,8 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         *delay.entry(track.net.as_str()).or_default() += track.length * ps_per_mm;
     }
     let mut findings = Vec::new();
-    let mut used = BTreeSet::new();
-    for (name, left) in &delay {
-        let Some((group, positive, negative)) = pair_names(name) else {
-            continue;
-        };
-        if !positive || used.contains(group.as_str()) {
-            continue;
-        }
-        let Some(right) = delay.get(negative.as_str()) else {
-            continue;
-        };
-        used.insert(group);
-        let skew = (left - right).abs();
+    for [name, negative] in model.pairs() {
+        let skew = (delay[name] - delay[negative]).abs();
         let rule = pair_rule(name, settings.limit_ps);
         let warn_ps = if rule.fail {
             rule.limit_ps * 0.5
@@ -83,7 +72,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         findings.push(
             Finding::new(status, text)
                 .net(name)
-                .other_net(&negative)
+                .other_net(negative)
                 .measured(skew, broken, "ps"),
         );
     }
@@ -95,37 +84,16 @@ struct PairRule {
     fail: bool,
 }
 
-/// The limit of the pair's protocol, told by its own name, else by the sheet it
-/// is on: `/USB/D+` is USB, `/USB bridge/CAN_P` is not.
+/// The limit of the pair's protocol.
 fn pair_rule(net: &str, generic_ps: f64) -> PairRule {
-    let own = leaf(net);
-    let slow = tokens(&["CAN", "CANH", "RS485", "RS422", "MIC", "AUDIO"]);
-    protocol_limit_ps(own)
-        .or_else(|| (!net_has_token(own, &slow)).then(|| protocol_limit_ps(net))?)
-        .map_or(
-            PairRule {
-                limit_ps: generic_ps,
-                fail: false,
-            },
-            |limit_ps| PairRule {
-                limit_ps,
-                fail: true,
-            },
-        )
-}
-
-fn protocol_limit_ps(name: &str) -> Option<f64> {
-    let name = name.to_ascii_uppercase();
-    let has = |word: &str| name.contains(word);
-    let usb = has("USB");
-    if has("PCIE") || has("HDMI") || (usb && (has("SS") || has("TX") || has("RX"))) {
-        Some(5.0)
-    } else if usb {
-        Some(25.0)
-    } else if has("ETH") || has("RJ45") {
-        Some(50.0)
-    } else {
-        None
+    let limit_ps = Link::of_net(net).map(|link| match link {
+        Link::Pcie | Link::Hdmi | Link::SuperSpeed => 5.0,
+        Link::Usb => 25.0,
+        Link::Ethernet => 50.0,
+    });
+    PairRule {
+        limit_ps: limit_ps.unwrap_or(generic_ps),
+        fail: limit_ps.is_some(),
     }
 }
 

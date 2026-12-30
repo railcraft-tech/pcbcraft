@@ -46,8 +46,8 @@ pub struct Stack {
     pub slabs: Vec<Slab>,
     /// What the board file does not say.
     pub assumed: Vec<String>,
-    /// The file has no heights for a board of more than two layers.
-    pub is_guess: bool,
+    /// The file says how far the layers are apart.
+    pub has_heights: bool,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -97,7 +97,7 @@ impl Stack {
             copper: Vec::new(),
             slabs: Vec::new(),
             assumed,
-            is_guess: !is_known && count > 2,
+            has_heights: is_known,
         };
         for (index, name) in board.copper_layers.iter().enumerate() {
             let is_outer = index == 0 || index + 1 == count;
@@ -128,7 +128,7 @@ impl Stack {
             copper: Vec::new(),
             slabs: Vec::new(),
             assumed: Vec::new(),
-            is_guess: false,
+            has_heights: true,
         };
         let heights = sides.iter().flatten().map(|side| side.mm);
         let count = heights.clone().count() + 1;
@@ -173,11 +173,12 @@ impl Stack {
         Stackup::new(name, copper, gaps.collect())
     }
 
-    /// Fails for a stack that is only a guess where the heights decide.
+    /// Fails for a stack that is only a guess where the heights decide. With two
+    /// layers there is only one height, and most boards have the same.
     pub fn known(self) -> Result<Self, StackError> {
-        match self.is_guess {
-            true => Err(StackError::NoStackup),
-            false => Ok(self),
+        match self.has_heights || self.copper.len() <= 2 {
+            true => Ok(self),
+            false => Err(StackError::NoStackup),
         }
     }
 

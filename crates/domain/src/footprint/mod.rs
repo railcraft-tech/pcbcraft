@@ -112,6 +112,8 @@ pub struct Pad {
     /// What a custom pad is put together from.
     pub parts: Vec<Drawing>,
     pub net: Option<String>,
+    /// The name of the pin in the symbol, such as `VBUS`.
+    pub pin_name: Option<String>,
     /// The electrical type of the pin in the symbol, such as `input`.
     pub pin_type: Option<String>,
     /// What KiCad knows about its use, such as `heatsink`.

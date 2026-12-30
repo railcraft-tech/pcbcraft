@@ -503,6 +503,7 @@ mod tests {
             layers: vec!["F.Cu".into(), "F.Mask".into()],
             parts: Vec::new(),
             net: None,
+            pin_name: None,
             pin_type: None,
             usage: None,
         });

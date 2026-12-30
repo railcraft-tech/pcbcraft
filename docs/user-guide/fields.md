@@ -17,6 +17,8 @@ let drop = b.current("+5V", #{ from: "J1", to: #{ "U2": 1.5 } });
 #{ millivolts: drop.drops[0].millivolts, warmer: drop.riseK, leftOut: drop.leftOut }
 ```
 
+The test [`EMCValidator.pair-impedance`](tests/EMCValidator.md) asks `b.impedance` for the USB, HDMI, and Ethernet pairs of a board, and for each pair that it names, so a later change does not spoil them in silence.
+
 Fill the zones, set the physical stackup, and save the board first. [`pcbcraft stackup apply`](stackups.md#stackup-apply) writes the stackup of a factory into the board. A proposal is calculated in the same way, before anything changes in KiCad: `d.as_board()` of a [`Draft`](scripting-api/Draft.md).
 
 ## What the numbers are worth
@@ -31,7 +33,7 @@ Fill the zones, set the physical stackup, and save the board first. [`pcbcraft s
 
 ## The programs
 
-The variables `ELMERSOLVER` and `OPENEMS` name the programs when they are not on the path. ElmerGrid is taken from beside ElmerSolver. A run stops when the time of the script is over. `pcbcraft mcp --no-elmer --no-openems` starts a server that does not use them. Without Elmer the provider `elmer` of `impedance_calculate` is an error, and `jlcpcb` still works.
+The variables `ELMERSOLVER` and `OPENEMS` name the programs when they are not on the path. ElmerGrid is taken from beside ElmerSolver. A run stops when the time of the script is over. `pcbcraft mcp --no-elmer --no-openems` starts a server that does not use them. Without Elmer the provider `elmer` of `impedance_calculate` is an error, and `jlcpcb` still works. The test `EMCValidator.pair-impedance` then warns that it calculated nothing, and does not fail.
 
 ## Inputs of your own
 

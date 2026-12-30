@@ -85,6 +85,27 @@ Written down as they are made, each worker under a heading of their own.
 
 ### Converters, pairs, and stacks of boards (B)
 
+**`pair-impedance` (L-Z5).**
+
+- A pair that the test names fails, a guessed one only warns. No name says whether USB runs with 480 or with 12 Mbit/s, and the fields of a board from the factory are ±10 % themselves.
+- A pair is guessed by the name of its net, by its sheet, or by a connector: its footprint says USB, HDMI, RJ45, or type C, and either the names of the pins or those of the nets make a pair. A bus with a slow name (CAN, RS-485) on an RJ45 is not guessed.
+- A guessed pair counts from a length on: 15 mm for USB, a sixth of its edge of 500 ps, 3 mm for HDMI and SuperSpeed, 25 mm for Ethernet. What is shorter is named in a note.
+- The number is the mean along the line. First come the cuts with the most track, at most 8. A line that looks wrong is then calculated up to 90 % of its length before it is reported: two of the demo boards of KiCad looked wrong by the first 8 cuts (80.6 and 104.2 Ω) and are right as a whole (82.0 and 97.7 Ω).
+- Four cuts are calculated at once, also for `b.impedance`, because each run of Elmer keeps one processor busy. The check is work that starts when its line is asked for, so a skipped line costs nothing.
+- Without Elmer it warns with the reason, also for a pair that the test names. The same when Elmer crashes or a minute is over.
+
+| Board | Pairs | Result | Time |
+|---|---|---|---|
+| longfred-v1b, 6 layers | `USB_A`, `USB_DP`/`USB_DN` | 91.5 and 82.1 Ω, right | 2.7 s |
+| its encoder board on 2026-12-29, 2 layers, no stackup | `USB_A` | 169 Ω, and no stackup: the case of the report | 5.7 s |
+| the same board today, 4 layers | `USB_A` | 97.0 Ω, right | 1.9 s |
+| plux22-decoder, its programming board | USB of 5 to 11 mm | too short | 0 s |
+| CM5_MINIMA_3 (demo) | 4 Ethernet, 4 HDMI, 2 USB | 98 to 100, 98 to 100, 87 and 91 Ω, right | 10.7 s |
+| tiny_tapeout, One-Air-Max, RoyalBlue54L (demos) | 1 USB each | 83 to 98 Ω, right | 1 to 4 s |
+| StickHub (demo), 2 layers | upstream port of a USB hub | 125 Ω, true: 0.15 mm wide with 1.5 mm to the ground | 9 s |
+
+Measured while three other builds ran on the same 16 processors. jetson-agx-thor-baseboard and vme-wren cannot be read at all, because pcbcraft does not know `gr_arc` and `gr_rect` in a pad.
+
 ### Solids and logic (C)
 
 ### Drafts and the router (me)

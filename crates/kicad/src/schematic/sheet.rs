@@ -409,7 +409,7 @@ fn first_bytes(letters: &[u8], count: usize) -> Vec<u8> {
         b'+' => 62,
         _ => 63,
     };
-    let groups = letters.chunks_exact(4).take(count.div_ceil(3));
+    let groups = letters.as_chunks::<4>().0.iter().take(count.div_ceil(3));
     let bytes = groups.flat_map(|group| {
         let bits = group
             .iter()

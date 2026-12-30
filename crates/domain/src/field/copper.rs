@@ -45,7 +45,7 @@ pub fn spans(outline: &Outline, start: Point, along: Point, length: f64) -> Vec<
     // A line through a corner meets it twice or not at all, so ask at each piece
     // when the line does not end on the outside. That is slow in a large pour.
     if hits.len().is_multiple_of(2) {
-        own.extend(hits.chunks_exact(2).map(|pair| (pair[0], pair[1])));
+        own.extend(hits.as_chunks().0.iter().map(|[from, to]| (*from, *to)));
     } else {
         let mut ends = vec![0.0];
         ends.extend(hits.into_iter().filter(|hit| *hit < length));

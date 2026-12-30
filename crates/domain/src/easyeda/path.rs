@@ -33,9 +33,9 @@ pub fn steps(path: &str) -> Result<Vec<Step>, Unsupported> {
         let base = |cursor: (f64, f64)| if relative { cursor } else { (0.0, 0.0) };
         match letter.to_ascii_uppercase() {
             'M' => {
-                for (index, pair) in args.chunks_exact(2).enumerate() {
+                for (index, [x, y]) in args.as_chunks().0.iter().enumerate() {
                     let at = base(cursor);
-                    cursor = (at.0 + pair[0], at.1 + pair[1]);
+                    cursor = (at.0 + x, at.1 + y);
                     // Pairs after the first are implicit line-tos.
                     if index == 0 {
                         start = cursor;
@@ -46,9 +46,9 @@ pub fn steps(path: &str) -> Result<Vec<Step>, Unsupported> {
                 }
             }
             'L' => {
-                for pair in args.chunks_exact(2) {
+                for [x, y] in args.as_chunks().0 {
                     let at = base(cursor);
-                    cursor = (at.0 + pair[0], at.1 + pair[1]);
+                    cursor = (at.0 + x, at.1 + y);
                     steps.push(Step::Line(cursor));
                 }
             }
@@ -65,16 +65,16 @@ pub fn steps(path: &str) -> Result<Vec<Step>, Unsupported> {
                 }
             }
             'A' => {
-                for arc in args.chunks_exact(7) {
+                for [radius_x, radius_y, phi, large, sweep, x, y] in args.as_chunks().0 {
                     let at = base(cursor);
-                    let to = (at.0 + arc[5], at.1 + arc[6]);
+                    let to = (at.0 + x, at.1 + y);
                     steps.push(Step::Arc {
                         from: cursor,
-                        radius_x: arc[0],
-                        radius_y: arc[1],
-                        phi: arc[2],
-                        large: arc[3] != 0.0,
-                        sweep: arc[4] != 0.0,
+                        radius_x: *radius_x,
+                        radius_y: *radius_y,
+                        phi: *phi,
+                        large: *large != 0.0,
+                        sweep: *sweep != 0.0,
                         to,
                     });
                     cursor = to;

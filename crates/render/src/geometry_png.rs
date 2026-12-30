@@ -324,7 +324,12 @@ fn outline_edges(layer: &mut Pixmap, dark: (u8, u8, u8)) {
     let width = layer.width() as usize;
     let height = layer.height() as usize;
     let data = layer.data_mut();
-    let alpha: Vec<u8> = data.chunks_exact(4).map(|pixel| pixel[3]).collect();
+    let alpha: Vec<u8> = data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| pixel[3])
+        .collect();
     for y in 0..height {
         for x in 0..width {
             let index = y * width + x;
@@ -422,7 +427,7 @@ pub(crate) fn encode(pixmap: &Pixmap) -> Result<Vec<u8>> {
 
 fn straight_alpha(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
-    for pixel in data.chunks_exact(4) {
+    for pixel in data.as_chunks::<4>().0 {
         let alpha = pixel[3];
         if alpha == 0 {
             out.extend_from_slice(&[0, 0, 0, 0]);

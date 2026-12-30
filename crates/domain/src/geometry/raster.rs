@@ -156,8 +156,8 @@ impl Grid {
                 self.along(path, reach, each);
                 let lines = self.lines(path);
                 for row in self.crossed_rows(outline) {
-                    for pair in crossings(&lines, self.y(row)).chunks_exact(2) {
-                        each(self.span(row, pair[0], pair[1]));
+                    for [from, to] in crossings(&lines, self.y(row)).as_chunks().0 {
+                        each(self.span(row, *from, *to));
                     }
                 }
             }
@@ -184,8 +184,8 @@ impl Grid {
                     }
                     Outline::Path(_) => crossings(&lines, y),
                 };
-                for pair in inside.chunks_exact(2) {
-                    let span = self.span(row, pair[0], pair[1]);
+                for [left, right] in inside.as_chunks().0 {
+                    let span = self.span(row, *left, *right);
                     if !span.is_empty() {
                         each(from..span.start);
                         from = span.end;

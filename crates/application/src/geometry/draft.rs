@@ -578,7 +578,7 @@ impl Draft {
     }
 
     /// Tracks and vias that touch a pad of the part, with the pad and where.
-    fn attached(&self, reference: &str) -> Vec<(usize, String, Point)> {
+    pub(super) fn attached(&self, reference: &str) -> Vec<(usize, String, Point)> {
         let mut found = Vec::new();
         for pad in self.part_shapes(reference) {
             if pad.source != Source::Pad || pad.net.is_none() {

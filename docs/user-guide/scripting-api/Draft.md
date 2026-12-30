@@ -253,6 +253,42 @@ let answer = d.autoroute(#{ keep: ["VCC"], time: 20 });
 - When the time was over, `missing` names only pads. `d.route(net)` on the result says what is in the way.
 - The same draft gives the same result, unless the time runs out.
 
+### .improve(args)
+
+Connect what `autoroute` left open, by making room for it: `d.improve()`, or `d.improve(#{ parts, stay, within, ... })` with the keys of [`autoroute`](#autorouteargs), such as `nets`, `keep`, `layers`, and `time`. It places and routes in turns:
+
+1. It takes a net that is open, and looks for the places where its cheapest way is too narrow.
+2. It tries steps there: only to route the net, to take the tracks and vias around the place away, or to move or turn a small part beside it. After each step it routes the net and all that the step took apart.
+3. The first step that leaves fewer connections open stays, and it begins again. When no step does, another net may stay open instead, as long as those nets were not open together before. The way out can begin there. The best draft on the way is the result.
+
+```rhai
+let d = board().draft();
+d.unroute("SIG");
+d.autoroute(#{ time: 20 });
+let answer = d.improve(#{ within: 0.5, stay: ["C1"], time: 20 });
+#{ ok: answer.ok, moved: answer.parts, open: answer.open }
+```
+
+| Argument | Meaning |
+|---|---|
+| `parts` | The parts that may move, as names or patterns such as `"C*"`. Without it: resistors, capacitors, inductors, and beads (`R`, `C`, `L`, `FB`) without holes, up to 4 mm long. Others, such as lamps, buttons, and plugs, only when you name them |
+| `stay` | Parts that stay, whatever `parts` says. Locked parts always do |
+| `within` | How far a part may be in the end from where it is now, in mm: 1 without it, and 0 for only turning it |
+
+`push: false` is not for it, because it has to move tracks. With `keep` it leaves the tracks of a net alone.
+
+| Key | Meaning |
+|---|---|
+| `ok` | None of the nets is open any more. `open` names the others |
+| `before`, `after` | How good the draft was and is: `missing`, the connections that are still to be made on the whole board, `lengthMm` of all tracks, and `vias`. Fewer missing ones count first, then length and vias, a via as 1.5 mm |
+| `steps` | What it did, in this order: `net`, `did` (`route`, `clear`, or `move`), and `open`, the nets that were open after it. `clear` has `at` and `radiusMm`, `move` has `ref`, `from`, and `to` |
+| `parts` | The parts that are somewhere else now, with `at`, `rotation`, `side`, and `movedMm` |
+| `tried`, `outOfTime` | How many steps were tried, and whether there was more to try |
+
+Run `autoroute` first. It connects many nets at a time, and this one takes them one by one, seconds for each on a dense board. On a board of 231 parts and six layers, `autoroute` left five connections open, and two after another 90 seconds. From the same five `improve` connected all in 85 seconds, and moved one capacitor by 0.5 mm.
+
+It knows distances, not circuits. A capacitor stays within `within` of its pin, but nobody asks whether that is still near enough, so look at `parts` and keep `stay` for a crystal, a feedback divider, and what else has to be where it is. All is one step for `undo`, but like after `autoroute`, tracks of the draft that gave way do not come back. The same draft gives the same result, unless the time runs out.
+
 ### .fix_corners(args)
 
 Cut off sharp corners of tracks, those of the board and those of the draft: `#{ nets, angle }`. `angle` is the largest bend that stays, 45 degrees without it. Without `nets` it looks at all of them. It takes what the test type [`RoutingAngles`](../tests.md#types) reports: bends in the open, not those on a pad, a via, or a pour of the net, nor those where more than two tracks meet. Locked tracks, groups, arcs, and corners between tracks of two widths stay.

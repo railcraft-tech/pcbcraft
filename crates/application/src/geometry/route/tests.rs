@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
     apply_clearance, distance, filled_separation, rectangle, stadium, BoardGeometry, Change,
-    ClearanceClass, ClearanceRules, CopperItem, Curve, Hold, IslandRule, NamedArea, NetClass,
-    Outline, PadLink, PathOutline, Point, Pour, Relief, Shape, Source,
+    ClearanceClass, ClearanceRules, CopperItem, Curve, FootprintName, Hold, IslandRule, NamedArea,
+    NetClass, Outline, PadLink, PathOutline, Point, Pour, Relief, Shape, Source,
 };
 use serde_json::{json, Value};
 
@@ -12,8 +12,9 @@ use super::super::check::Candidate;
 use super::super::draft::tests::at;
 use super::super::draft::Draft;
 use super::super::pours::tests::pour;
-use super::copper::{Copper, Piece, Use};
+use super::copper::{Copper, Use};
 use super::field::grids;
+use super::pieces::Piece;
 use super::router::Router;
 use super::site::Site;
 use super::{Cuts, RouteEnd, RouteOptions, Wanted};
@@ -132,6 +133,19 @@ impl Table {
             islands: IslandRule::Remove,
             ..pour(net, rectangle(at(0.0, 0.0), 19.0, 9.0))
         });
+        self
+    }
+
+    /// A part of its own with two pads at x, 1 mm from each other.
+    pub(super) fn two_pads(mut self, part: &str, nets: [&str; 2], x: f64) -> Self {
+        for (number, (net, y)) in nets.into_iter().zip([0.5, -0.5]).enumerate() {
+            self = self.pad(part, net, x, y);
+            let pad = self.0.shapes.last_mut().expect("it was added");
+            pad.pad = Some((number + 1).to_string());
+        }
+        let mut own = FootprintName::named(part, "Two");
+        own.at = at(x, 0.0);
+        self.0.footprints.push(own);
         self
     }
 

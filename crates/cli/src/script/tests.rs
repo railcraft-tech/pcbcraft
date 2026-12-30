@@ -1931,15 +1931,7 @@ fn a_draft_finds_the_way_for_a_net() {
 
 #[test]
 fn many_nets_take_the_sizes_of_their_class() {
-    let dir = board();
-    let file = dir.join("board.kicad_pro");
-    let mut project: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    project["net_settings"]["classes"] = json!([{
-        "name": "Default", "clearance": 0.2, "track_width": 0.3, "via_diameter": 0.6,
-        "via_drill": 0.3
-    }]);
-    std::fs::write(&file, project.to_string()).unwrap();
+    let dir = board_with_sizes();
     assert_pairs(
         &dir,
         r#"
@@ -2088,6 +2080,40 @@ fn a_draft_leads_ends_to_pads_and_cuts_corners_off() {
         emit([d.fix_corners(#{ angle: 120 }).fixed, []]);
         "#,
         3,
+    );
+}
+
+/// The board with widths and vias in its net class, for the router.
+fn board_with_sizes() -> ScratchDir {
+    let dir = board();
+    let file = dir.join("board.kicad_pro");
+    let mut project: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    project["net_settings"]["classes"] = json!([{
+        "name": "Default", "clearance": 0.2, "track_width": 0.3, "via_diameter": 0.6,
+        "via_drill": 0.3
+    }]);
+    std::fs::write(&file, project.to_string()).unwrap();
+    dir
+}
+
+#[test]
+fn a_draft_makes_room_for_what_is_open() {
+    let dir = board_with_sizes();
+    assert_pairs(
+        &dir,
+        r#"
+        let d = board().draft();
+        d.unroute("SIG");
+        let answer = d.improve(#{ nets: "SIG", within: 0.5, time: 20 });
+        emit([[answer.ok, answer.open], [true, []]]);
+        emit([[answer.before.missing - answer.after.missing, answer.steps[0].did], [2, "route"]]);
+        emit([d.improve(#{ nets: "SIG" }).steps, []]);
+        let told = "";
+        try { d.improve(#{ push: false }); } catch (err) { told = err.message; }
+        emit([told.contains("push"), true]);
+        "#,
+        4,
     );
 }
 

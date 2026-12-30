@@ -8,10 +8,11 @@ use pcbcraft_domain::geometry::{outline_window, stadium_axis, Outline, Point, Sh
 
 use super::super::check::Measure;
 use super::super::pours::Group;
-use super::copper::{Copper, Piece};
+use super::copper::Copper;
 use super::engine::InTime;
 use super::find::{beside, Finder, Mode, Part};
 use super::lay::{Broken, Spot};
+use super::pieces::Piece;
 use super::site::{Counted, Site};
 use super::traffic::Place;
 

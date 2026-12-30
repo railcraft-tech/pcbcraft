@@ -7,14 +7,15 @@ use std::sync::Arc;
 use pcbcraft_domain::geometry::maze::{tighten, CELL};
 use pcbcraft_domain::geometry::{
     distance, filled_separation, is_joined, outline_window, segment_distance, stadium_axis,
-    BoardGeometry, Change, CopperItem, Grid, Outline, Point, Shape, Source, Window,
+    BoardGeometry, Change, Grid, Outline, Point, Shape, Source, Window,
 };
 
-use super::super::check::{close, least_gap, near, place, reach, Candidate, Measure, Placed};
+use super::super::check::{least_gap, near, place, reach, Candidate, Measure, Placed};
 use super::super::draft::{length, Draft, DraftItem, PadId};
 use super::super::pours::{connected, starved, Fill, Fills, Group, Pads};
 use super::cuts::Poured;
 use super::field::{Drill, Field, Kit, Nets, Pen};
+use super::pieces::{Movable, Piece};
 use super::returns::Grounds;
 use super::router::nearest;
 use super::wishes::Priced;
@@ -42,43 +43,6 @@ pub(super) struct Tools {
     /// in `pens` of those that they do, the usual one first. None at all where
     /// they allow no tracks.
     pub only: BTreeMap<String, Vec<usize>>,
-}
-
-/// Which copper may be moved.
-#[derive(Debug, Clone, Default)]
-pub(super) enum Movable {
-    #[default]
-    Nothing,
-    /// All that is not held, but for some.
-    AllBut(Stay),
-}
-
-/// What stays where it is.
-#[derive(Debug, Clone)]
-pub(super) struct Stay {
-    nets: BTreeSet<String>,
-    /// The vias of this net, because signals need them where they are.
-    vias_of: Option<String>,
-    pieces: BTreeSet<Piece>,
-}
-
-impl Stay {
-    pub fn of(nets: BTreeSet<String>, vias_of: Option<String>) -> Self {
-        Self {
-            nets,
-            vias_of,
-            pieces: BTreeSet::new(),
-        }
-    }
-}
-
-/// A track or via that can be moved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Piece {
-    /// Of the board file, by its first shape.
-    Base(usize),
-    /// A change of the draft.
-    Item(u32),
 }
 
 /// What a piece is good for.
@@ -134,87 +98,6 @@ pub(super) struct Copper {
     /// that lost some until the last [`Self::refill`].
     before: Arc<BTreeMap<String, Pads>>,
     starved: Arc<BTreeMap<String, Pads>>,
-}
-
-impl Movable {
-    fn piece(&self, draft: &Draft, index: usize) -> Option<Piece> {
-        let Self::AllBut(stay) = self else {
-            return None;
-        };
-        let shape = &draft.board().shapes[index];
-        let net = shape.net.as_ref()?;
-        let is_track = shape.source == Source::Track;
-        if stay.nets.contains(net) || (!is_track && stay.vias_of.as_ref() == Some(net)) {
-            return None;
-        }
-        let base = draft.base();
-        let piece = if index < base.shapes.len() {
-            let item = base.copper_with(index)?;
-            item.hold
-                .is_none()
-                .then_some(Piece::Base(item.shapes.start))
-        } else {
-            draft.owners(None).of(index).map(Piece::Item)
-        };
-        piece.filter(|piece| !stay.pieces.contains(piece))
-    }
-
-    /// All but these, and but copper that nothing would say how to make
-    /// again: what no pad is connected to, and vias that no track goes to, such
-    /// as those that stitch two pours.
-    pub fn all_but(stay: Stay, draft: &Draft) -> Self {
-        let all = Self::AllBut(stay.clone());
-        let mut loose: BTreeMap<&str, BTreeSet<Piece>> = BTreeMap::new();
-        for (index, shape) in draft.board().shapes.iter().enumerate() {
-            if let Some((piece, net)) = all.piece(draft, index).zip(shape.net.as_deref()) {
-                loose.entry(net).or_default().insert(piece);
-            }
-        }
-        for (net, own) in &mut loose {
-            for group in draft.groups(net) {
-                for index in group.shapes {
-                    if let Some(piece) = all.piece(draft, index) {
-                        own.remove(&piece);
-                    }
-                }
-            }
-        }
-        let mut pieces: BTreeSet<Piece> = loose.into_values().flatten().collect();
-        pieces.extend(all.lone_vias(draft));
-        Self::AllBut(Stay { pieces, ..stay })
-    }
-
-    fn lone_vias(&self, draft: &Draft) -> BTreeSet<Piece> {
-        let board = draft.board();
-        let mut tracks: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
-        for (index, shape) in board.shapes.iter().enumerate() {
-            if let Some(net) = shape.net.as_ref().filter(|_| shape.source == Source::Track) {
-                tracks.entry((net, &shape.layer)).or_default().push(index);
-            }
-        }
-        let (mut all, mut held) = (BTreeSet::new(), BTreeSet::new());
-        for (index, via) in board.shapes.iter().enumerate() {
-            if via.source != Source::Via {
-                continue;
-            }
-            let Some((piece, net)) = self.piece(draft, index).zip(via.net.as_ref()) else {
-                continue;
-            };
-            all.insert(piece);
-            let window = board.shape_window(index).occupied;
-            let mut own = tracks
-                .get(&(net.as_str(), via.layer.as_str()))
-                .into_iter()
-                .flatten();
-            if own.any(|&track| {
-                close(board, track, window, TOUCH)
-                    && is_joined(&via.occupied, &board.shapes[track].occupied)
-            }) {
-                held.insert(piece);
-            }
-        }
-        &all - &held
-    }
 }
 
 impl Scene {
@@ -421,79 +304,32 @@ impl Copper {
         found
     }
 
-    /// The track or via of the board file with this first shape.
-    fn item(&self, first: usize) -> &CopperItem {
-        let item = self.draft.base().copper_with(first);
-        item.expect("a piece is a track or via")
-    }
-
-    /// Where the shapes of a change are on the board.
-    fn indexes_of(&self, id: u32) -> impl Iterator<Item = usize> + '_ {
-        let owners = self.draft.owners(None);
-        let shapes = self.draft.base().shapes.len()..self.board().shapes.len();
-        shapes.filter(move |&index| owners.of(index) == Some(id))
-    }
-
     pub fn shapes_of(&self, piece: Piece) -> Vec<Shape> {
         let shapes = &self.board().shapes;
-        match piece {
-            Piece::Base(first) => shapes[self.item(first).shapes.clone()].to_vec(),
-            Piece::Item(id) => {
-                let own = self.indexes_of(id);
-                own.map(|index| shapes[index].clone()).collect()
-            }
-        }
+        let own = self.draft.shapes_of(piece).into_iter();
+        own.map(|index| shapes[index].clone()).collect()
     }
 
     /// Whether a piece is still there.
     pub fn has(&self, piece: Piece) -> bool {
-        match piece {
-            Piece::Base(first) => !self.board().shapes[first].is_blank(),
-            Piece::Item(id) => self.draft.items.iter().any(|item| item.id == id),
-        }
+        self.draft.has(piece)
     }
 
     /// Take a piece away. The indexes of what comes later on the board move
     /// up, also those in the groups.
     pub fn take(&mut self, piece: Piece, groups: &mut [Group]) {
-        match piece {
-            Piece::Base(first) => {
-                let ids = vec![self.item(first).id.clone()];
-                self.draft.put(Change::Unroute { ids });
-            }
-            Piece::Item(id) => {
-                let gone: Vec<usize> = self.indexes_of(id).collect();
-                self.draft.remove(id).expect("it is on the draft");
-                for index in groups.iter_mut().flat_map(|group| &mut group.shapes) {
-                    *index -= gone.iter().filter(|gone| **gone < *index).count();
-                }
+        if let Piece::Item(_) = piece {
+            let gone = self.draft.shapes_of(piece);
+            for index in groups.iter_mut().flat_map(|group| &mut group.shapes) {
+                *index -= gone.iter().filter(|gone| **gone < *index).count();
             }
         }
+        self.draft.take(piece);
     }
 
     /// The ends of a track with its layer, or the middle of a via on all.
     pub fn ends(&self, piece: Piece) -> Vec<(Point, Option<String>)> {
-        match piece {
-            Piece::Base(first) => {
-                let item = self.item(first);
-                if item.shapes.len() > 1 {
-                    return vec![(item.ends[0], None)];
-                }
-                let layer = &self.draft.base().shapes[first].layer;
-                item.ends.map(|end| (end, Some(layer.clone()))).to_vec()
-            }
-            Piece::Item(id) => {
-                let item = self.draft.items.iter().find(|item| item.id == id);
-                match item.map(|item| &item.change) {
-                    Some(Change::Via { at, .. }) => vec![(*at, None)],
-                    Some(Change::Track { points, layer, .. }) => {
-                        let ends = [points.first(), points.last()].into_iter().flatten();
-                        ends.map(|end| (*end, Some(layer.clone()))).collect()
-                    }
-                    _ => Vec::new(),
-                }
-            }
-        }
+        self.draft.ends_of(piece)
     }
 
     /// How wide a track is.
@@ -616,7 +452,7 @@ impl Copper {
             Piece::Base(first) => {
                 let shape = &self.board().shapes[first];
                 axis(shape)?;
-                let ends = self.item(first).ends.to_vec();
+                let ends = self.draft.copper_from(first).ends.to_vec();
                 (&shape.layer, self.width(piece)?, ends)
             }
             Piece::Item(id) => {
@@ -744,7 +580,7 @@ impl Copper {
         let pens = scene.tools[net].pens.iter();
         let mut pens = pens.map(|pen| scene.kit.pens[*pen]);
         let pen = pens.find(|pen| pen.width == *width)?;
-        let own: Vec<usize> = self.indexes_of(id).collect();
+        let own: Vec<usize> = self.draft.shapes_of(Piece::Item(id));
         let shapes = own
             .iter()
             .map(|&index| &self.board().shapes[index].occupied);

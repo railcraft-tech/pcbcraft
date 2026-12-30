@@ -8,7 +8,9 @@ mod cuts;
 mod engine;
 mod field;
 mod find;
+mod improve;
 mod lay;
+mod pieces;
 mod plan;
 mod returns;
 mod router;
@@ -28,12 +30,14 @@ use pcbcraft_domain::names::unknown;
 use serde_json::{json, Value};
 
 pub use self::cuts::Cuts;
+pub use self::improve::ImproveOptions;
 pub use self::wishes::{Avoid, Costs, Pitch};
 
-use self::copper::{Copper, Movable, Scene, Stay, Tools};
+use self::copper::{Copper, Scene, Tools};
 use self::engine::{Engine, Left, Wanted};
 use self::field::{grids, Kit};
 use self::lay::Broken;
+use self::pieces::{Movable, Stay};
 use self::plan::Crowded;
 use self::router::Router;
 use self::site::Site;
@@ -101,6 +105,14 @@ struct Job {
     kit: Kit,
     tools: BTreeMap<String, Tools>,
     movable: Movable,
+}
+
+/// Why a net is still open: the cheapest way through copper of others.
+struct Reason {
+    /// The rules that it would break.
+    broken: Broken,
+    /// Its corners, or more points of it.
+    way: Vec<Point>,
 }
 
 impl Draft {
@@ -381,8 +393,8 @@ impl Draft {
         self.routed_json(&before.items, first)
     }
 
-    fn refuse_first(&mut self, broken: Option<Broken>) {
-        let first = broken.and_then(|broken| broken.into_iter().next());
+    fn refuse_first(&mut self, reason: Option<Reason>) {
+        let first = reason.and_then(|own| own.broken.into_iter().next());
         if let Some((piece, measures)) = first.filter(|_| self.in_attempt()) {
             self.refuse(&piece, &measures);
         }
@@ -464,7 +476,7 @@ impl Draft {
         own: &Wanted,
         options: &RouteOptions,
         why: &mut dyn FnMut() -> bool,
-    ) -> Result<(Vec<Value>, Option<Broken>), GeometryError> {
+    ) -> Result<(Vec<Value>, Option<Reason>), GeometryError> {
         let groups = self.groups(&own.net);
         let Some(mut groups) = own.open(self, groups) else {
             return Ok((Vec::new(), None));
@@ -520,13 +532,18 @@ impl Draft {
             let violations = violations_json(self.board(), measures, owners);
             answer["violations"] = json!(violations);
             let scene = &router.site.copper.scene;
+            let points = way.steps.iter().map(|(_, cell)| scene.grid().point(*cell));
+            let points: Vec<Point> = points.collect();
             let ends = [way.steps.first(), way.steps.last()].into_iter().flatten();
             let ends = ends.map(|(layer, cell)| {
                 let layer = scene.layers().nth(*layer).map(|layer| layer.1);
                 json!({"at": point_json(scene.grid().point(*cell)), "layer": layer})
             });
             answer["ends"] = ends.collect();
-            first = first.or(Some(broken));
+            first.get_or_insert(Reason {
+                broken,
+                way: points,
+            });
         }
         Ok((answers, first))
     }
@@ -576,6 +593,8 @@ impl Draft {
     }
 }
 
+#[cfg(test)]
+mod improve_tests;
 #[cfg(test)]
 mod return_tests;
 #[cfg(test)]

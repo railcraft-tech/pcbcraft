@@ -285,6 +285,7 @@ Found on the way: on vme-wren the transceiver IC17 connects `VMEF.D8` to `VMEPX.
 **Decided**
 
 - The netlist has one reader now, `kicad::netlist`. There were two, one for XML and one for s-expressions. The net graph takes the marks of a part from it. That mended a fault: the parts of a sheet that is left out as a whole counted as fitted.
+- KiCad leaves the parts that are kept off the board out of the s-expression format, and only out of that. The one reader took that format for everything at first, so such parts were missing in `net` and in the check of a draft. The comparison with KiCad's demos found it. Now `Netlist::of` reads the XML, which has all parts, and `Netlist::for_board` serves `kicad update-pcb`. Both are the same tree in KiCad, so all that comes after the parser is shared.
 - A test type does not know what a variant is. The scheduler gives it the net graph of the variant. A type that looks at copper refuses the key, because the copper is the same.
 - `PartAvailability` asks only for parts that somebody orders: fitted, and in the bill of materials. Without this rule a variant would make no difference to it.
 - `d.variant(name)` makes a variant, and `set` takes only names that are there, so that a slip of the pen makes none. It is called like `d.sheet(name)` and `d.group(name)`, which also find what is there already.

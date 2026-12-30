@@ -56,7 +56,7 @@ fn files_by_page(schematic: &Path) -> Result<BTreeMap<String, String>> {
 
 impl BoardUpdater for KiCad {
     fn wanted(&self, schematic: &Path) -> Result<Wanted> {
-        let list = Netlist::of(&self.cli, schematic)?;
+        let list = Netlist::for_board(&self.cli, schematic)?;
         let mut parts = netlist::wanted_parts(&list);
         let variants = variants::of_schematic(schematic, &list)?;
         let folder = schematic.parent().unwrap_or(Path::new("."));

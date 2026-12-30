@@ -10,6 +10,7 @@ description = "KiCad CLI and file adapters"
 pcbcraft-application = { path = "../application" }
 pcbcraft-domain = { path = "../domain" }
 anyhow = "1"
+roxmltree = "0.20"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = "1"
 serde_json = "1"

@@ -1540,6 +1540,7 @@ dependencies = [
  "anyhow",
  "pcbcraft-application",
  "pcbcraft-domain",
+ "roxmltree 0.20.0",
  "rusqlite",
  "serde",
  "serde_json",

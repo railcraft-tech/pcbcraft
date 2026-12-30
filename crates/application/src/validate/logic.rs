@@ -6,19 +6,26 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use anyhow::{Context, Result};
+use pcbcraft_domain::logic::Told;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::scheduler::TestContext;
-use super::validator::{spec_schema, Job, Line, ValidatorInterface};
-use crate::logic::{connect, read_sources, run_logic, Connections, WiringArgs, LIMIT};
-use crate::ports::{LogicJob, LogicSimulator};
+use super::validator::{some, spec_schema, Job, Line, ValidatorInterface};
+use crate::logic::{
+    connect, mutate, read_sources, run_logic, Connections, Mutation, WiringArgs, LIMIT,
+};
+use crate::ports::{Finding, LogicJob, LogicSimulator, TestStatus};
 use crate::schematic::Sheets;
 
 pub struct Logic;
 
 /// Findings printed for each test.
 const CAP: usize = 20;
+/// Mistakes and pins named in one note.
+const NAMED: usize = 6;
+/// The line about mistakes, and the key that asks for it.
+const MUTATE: &str = "mutate";
 
 #[derive(Debug, Deserialize)]
 struct Spec {
@@ -35,6 +42,9 @@ struct Spec {
     #[serde(default)]
     models: Vec<PathBuf>,
     benches: BTreeMap<String, Bench>,
+    /// Whether to try mistakes, and warn of those that no test notices.
+    #[serde(default)]
+    mutate: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -88,7 +98,7 @@ impl ValidatorInterface for Logic {
                     "type": "object",
                     "minProperties": 1,
                     // A line is skipped by its first word.
-                    "propertyNames": { "pattern": "^\\S+$" },
+                    "propertyNames": { "pattern": "^\\S+$", "not": { "const": MUTATE } },
                     "additionalProperties": {
                         "type": "object",
                         "additionalProperties": false,
@@ -100,7 +110,8 @@ impl ValidatorInterface for Logic {
                             "option": texts
                         }
                     }
-                }
+                },
+                "mutate": { "type": "boolean" }
             }),
             &["project", "schematic", "benches"],
         )
@@ -125,7 +136,15 @@ impl ValidatorInterface for Logic {
                 run: Box::new(move |ctx| ready.line(index, ctx.logic)),
             }
         });
-        Ok(jobs.collect())
+        let mut jobs: Vec<Job> = jobs.collect();
+        if spec.mutate {
+            jobs.push(Job {
+                label: MUTATE.into(),
+                subtest: true,
+                run: Box::new(move |ctx| ready.mutated(ctx.logic)),
+            });
+        }
+        Ok(jobs)
     }
 }
 
@@ -195,6 +214,65 @@ impl Ready {
         }
         Ok(line)
     }
+
+    fn mutated(&self, simulator: &dyn LogicSimulator) -> Result<Line> {
+        let jobs: Vec<LogicJob> = self.benches.iter().map(|(_, job)| job.clone()).collect();
+        let found = mutate(simulator, &jobs, &self.connections, &self.folder)?;
+        Ok(found.map_or_else(untried, |found| mutation(&found)))
+    }
+}
+
+/// A mistake says something only about a test that passes without it.
+fn untried() -> Line {
+    let text = "no mistake was tried, because a test fails without one";
+    Line::from_findings(MUTATE, vec![Finding::new(TestStatus::Warning, text)], CAP)
+}
+
+/// A mistake that nobody notices says that a test is weak, and not that the board
+/// is wrong. So it is a warning.
+fn mutation(found: &Mutation) -> Line {
+    let findings = found.unnoticed.iter().map(unnoticed).collect();
+    let mut line = Line::from_findings(MUTATE, findings, CAP);
+    let (noticed, counted) = (found.noticed(), found.tried - found.same.len());
+    // A note, because the data of a run has only the first word of a name.
+    let note = format!("{noticed} of {counted} mistakes noticed");
+    line.notes.push(note);
+    if found.tried < found.of {
+        let (tried, of) = (found.tried, found.of);
+        let note = format!("only {tried} of {of} mistakes were tried");
+        line.notes.push(note);
+    }
+    let unsure: Vec<String> = found.unsure.iter().map(|own| own.text.clone()).collect();
+    for (what, names) in [
+        ("not noticed, and may change nothing", &unsure),
+        ("no model looks at", &found.unused),
+    ] {
+        if !names.is_empty() {
+            line.notes.push(format!("{what}: {}", some(names, NAMED)));
+        }
+    }
+    line
+}
+
+fn unnoticed(own: &Told) -> Finding {
+    let mut finding = Finding::new(
+        TestStatus::Warning,
+        format!("no test notices: {}", own.text),
+    );
+    if let Some(part) = own.parts.first() {
+        let pad = own.pins.first().and_then(|pin| pin.rsplit_once('.'));
+        finding = finding.part(part).pad(pad.map(|(_, pad)| pad));
+    }
+    if let Some(part) = own.parts.get(1) {
+        finding = finding.other_part(part);
+    }
+    if let Some(net) = own.nets.first() {
+        finding = finding.net(net);
+    }
+    if let Some(net) = own.nets.get(1) {
+        finding = finding.other_net(net);
+    }
+    finding
 }
 
 #[cfg(test)]
@@ -363,12 +441,16 @@ mod tests {
             schema.is_valid(&spec)
         };
         assert!(with("wire", json!(["R5"])));
+        assert!(with("mutate", json!(true)));
         for (key, wrong) in [
             ("schematic", json!({})),
             ("schematic", json!(["U1=ls245"])),
             ("benches", json!({})),
             ("benches", json!({ "bus": "bus.vhd" })),
             ("benches", json!({ "a bus": { "file": "bus.vhd" } })),
+            // The line about mistakes has this name.
+            ("benches", json!({ "mutate": { "file": "bus.vhd" } })),
+            ("mutate", json!("yes")),
             (
                 "benches",
                 json!({ "bus": { "file": "bus.vhd", "stop": "1us" } }),
@@ -376,5 +458,83 @@ mod tests {
         ] {
             assert!(!with(key, wrong.clone()), "{key}: {wrong}");
         }
+    }
+
+    #[test]
+    fn mistakes_that_nobody_notices_are_warnings() {
+        let told = |kind, text: &str, pins: &[&str], nets: &[&str]| Told {
+            kind,
+            text: text.into(),
+            parts: vec![pins
+                .first()
+                .map_or("R3", |pin| &pin[..pin.len() - 2])
+                .into()],
+            pins: pins.iter().map(|own| own.to_string()).collect(),
+            nets: nets.iter().map(|own| own.to_string()).collect(),
+        };
+        let swapped = told("swapped", "2 and 3 swapped", &["U2.2", "U2.3"], &["A", "B"]);
+        let found = Mutation {
+            of: 1234,
+            tried: 1000,
+            unnoticed: vec![
+                swapped.clone(),
+                told("missing", "R3 missing", &[], &["CS", "VCC"]),
+            ],
+            unsure: vec![told("open", "U2.7 open", &["U2.7"], &["C"])],
+            same: vec![swapped],
+            unused: vec!["U1.5".into()],
+        };
+        let line = mutation(&found);
+        assert_eq!(line.status, TestStatus::Warning);
+        assert_eq!(line.name, MUTATE);
+        assert_eq!(
+            line.texts(),
+            [
+                "no test notices: 2 and 3 swapped",
+                "no test notices: R3 missing"
+            ]
+        );
+        let first = &line.details[0];
+        let named = [
+            &first.reference,
+            &first.pad,
+            &first.net,
+            &first.other_net,
+            &line.details[1].reference,
+            &line.details[1].pad,
+        ];
+        let named = named.map(|own| own.as_deref().unwrap_or("-"));
+        assert_eq!(named, ["U2", "2", "A", "B", "R3", "-"]);
+        assert_eq!(
+            line.notes,
+            [
+                "996 of 999 mistakes noticed",
+                "only 1000 of 1234 mistakes were tried",
+                "not noticed, and may change nothing: U2.7 open",
+                "no model looks at: U1.5",
+            ]
+        );
+        let none = Mutation {
+            unnoticed: Vec::new(),
+            ..found
+        };
+        assert_eq!(mutation(&none).status, TestStatus::Passed);
+    }
+
+    #[test]
+    fn no_mistake_is_tried_on_a_test_that_fails() {
+        let files = Files::new("mutate");
+        let spec = files.spec(json!({ "mutate": true }));
+        assert!(spec.mutate);
+        let ready = spec.ready(&sheets()).unwrap();
+        let says = Says(
+            files.0.clone(),
+            "simulation finished @5us\n",
+            "start.vhd:9:2:@60ns:(assertion error): no\n",
+        );
+        let line = ready.mutated(&says).unwrap();
+        assert_eq!((&*line.name, line.status), (MUTATE, TestStatus::Warning));
+        assert!(line.texts()[0].contains("a test fails without one"));
+        assert!(ready.mutated(&NoSimulator).is_err());
     }
 }

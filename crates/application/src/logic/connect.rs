@@ -49,6 +49,10 @@ impl Pin {
     fn is_input(&self) -> bool {
         matches!(self.kind.as_str(), "input" | "power_in")
     }
+
+    fn is_supply(&self) -> bool {
+        self.kind == "power_in"
+    }
 }
 
 /// `50ns` as VHDL writes it: `50 ns`.
@@ -112,7 +116,7 @@ impl Nets {
             self.known.push(Net {
                 level: is_ground(&name).then_some(Level::Low),
                 name,
-                pulls: Vec::new(),
+                ..Net::default()
             });
             self.known.len() - 1
         })
@@ -201,7 +205,7 @@ fn split(own: &str) -> Result<(&str, &str)> {
         "'{name}' cannot be an entity: take letters, digits, and single underscores"
     );
     ensure!(
-        !name.eq_ignore_ascii_case(BOARD) && !name.eq_ignore_ascii_case("pcbcraft_watch"),
+        !name.eq_ignore_ascii_case(BOARD) && !name.to_ascii_lowercase().starts_with("pcbcraft_"),
         "the entity '{name}' is made by pcbcraft; name the model something else"
     );
     Ok((reference, name))
@@ -217,6 +221,7 @@ fn model_of(models: &mut Vec<Model>, reference: &str, name: &str, pins: &[Pin]) 
             number: pin.pin.clone(),
             name: pin.name.clone(),
             is_input: pin.is_input(),
+            is_supply: pin.is_supply(),
         });
         models.push(Model {
             name: name.to_string(),
@@ -232,6 +237,7 @@ fn model_of(models: &mut Vec<Model>, reference: &str, name: &str, pins: &[Pin]) 
             );
         };
         own.is_input &= pin.is_input();
+        own.is_supply &= pin.is_supply();
     }
     let count = models[index].pins.len();
     ensure!(
@@ -251,12 +257,13 @@ fn pull(
 ) -> Result<Vec<String>> {
     let mut others: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (net, on) in sheets.parts_on_nets() {
-        if nets.get(&net).is_none() {
+        let Some(index) = nets.get(&net) else {
             continue;
-        }
+        };
         for reference in on {
             let has_model = parts.iter().any(|part| part.reference == reference);
             if !has_model && !args.wire.contains(&reference) {
+                nets.known[index].goes_on = true;
                 let own = nets.own_name(&net).to_string();
                 others.entry(reference).or_default().push(own);
             }
@@ -320,6 +327,7 @@ fn pull(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schematic::tests::supply_sheet;
 
     #[test]
     fn times_are_written_as_vhdl_has_them() {
@@ -348,5 +356,25 @@ mod tests {
         assert_eq!(nets.add("A"), nets.add("+3V3"));
         assert_eq!(nets.own_name("C"), "+3V3");
         assert_eq!(nets.known.len(), 1);
+    }
+
+    #[test]
+    fn a_net_goes_on_when_something_without_a_model_is_on_it() {
+        let schematic = supply_sheet().as_basis().schematic.clone();
+        let sheets = Sheets::new((*schematic).clone());
+        let args = WiringArgs {
+            part: vec!["U1=ldo".into()],
+            ..WiringArgs::default()
+        };
+        let own = connect(&sheets, &args).unwrap().wiring;
+        let goes_on = |name: &str| {
+            own.nets
+                .iter()
+                .find(|net| net.name == name)
+                .unwrap()
+                .goes_on
+        };
+        // R1 is on the first, and only the regulator on the second.
+        assert!(goes_on("+5V") && !goes_on("VDD_3V3"));
     }
 }

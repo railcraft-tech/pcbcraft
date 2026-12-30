@@ -219,7 +219,7 @@ Returns data: `analyses`, each with `analysis`, `over`, and `signals` by name, b
 
 ## ghdl_run
 
-Returns data: `ok`, `ended`, `failures`, and `nets`, the nets that float or are unknown. A test that fails is returned with `ok` set to `false`; VHDL that GHDL refuses throws. With `part` and no source it returns `vhdl`, the text that a test is written against, and runs nothing. See [ghdl.md](../ghdl.md).
+Returns data: `ok`, `ended`, `failures`, and `nets`, the nets that float or are unknown. A test that fails is returned with `ok` set to `false`; VHDL that GHDL refuses throws. With `part` and no source it returns `vhdl`, the text that a test is written against, and runs nothing. With `mutate: true` the key `mutate` says which mistakes in the connections the test did not notice. See [ghdl.md](../ghdl.md).
 
 ## elmer_run
 

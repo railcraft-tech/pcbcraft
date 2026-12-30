@@ -20,7 +20,7 @@ const MOST_FAILURES: usize = 20;
 const MOST_REPORTS: usize = 50;
 /// When to stop a test that does not end.
 const TIME: &str = "1ms";
-const WIRING_FILE: &str = "pcbcraft-wiring.vhd";
+pub(super) const WIRING_FILE: &str = "pcbcraft-wiring.vhd";
 
 pub struct LogicAnswer {
     said: Said,
@@ -100,6 +100,14 @@ impl LogicAnswer {
     /// Whether every assertion held, and the test came to its end.
     pub fn passed(&self) -> bool {
         self.why().is_empty() && self.failures().next().is_none()
+    }
+
+    /// When the test ended by itself.
+    pub(super) fn finished_at(&self) -> Option<&str> {
+        match &self.said.ending {
+            Ending::Finished { at } => Some(at),
+            _ => None,
+        }
     }
 
     fn failures(&self) -> impl Iterator<Item = &Message> {
@@ -449,6 +457,7 @@ mod tests {
                         number: "5".into(),
                         name: "A".into(),
                         is_input: true,
+                        is_supply: false,
                     }],
                 }],
                 parts: vec![Placed {

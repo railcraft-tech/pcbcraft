@@ -122,6 +122,48 @@ Written down as they are made, each worker under a heading of their own.
 - A test needs parts of the schematic. VHDL that knows nothing of the board would pass whatever happens to it, and `pcbcraft ghdl run` has an exit code already.
 - Tried on KiCad's demo interf_u, an ISA card with a '245, a '688, and a '541: addresses, both directions of the bus, and the strobes, in 0.1 s with the models of the skill.
 
+**Is a test of logic any good? `mutate`**
+
+Mistakes that are made, because people make them and ERC is silent:
+
+| Mistake | Where |
+|---|---|
+| Two lines swapped on one part | Pins whose nets, or whose own names, differ only in their numbers or in an inversion: D0 and D5, 1A and 2A, Q and ~Q. All pairs, not only neighbours: a test with 55 and AA finds each swap of neighbours and none of D0 and D2 |
+| Two controls swapped on one part | Inputs that are no line of a bus: enable and direction, read and write |
+| The same input of two equal parts exchanged | Two chip selects |
+| A pin open | Every pin with a net but the supplies |
+| A pull-up or pull-down missing | Every one that `connect` found |
+| An input tied to the wrong supply | Active low taken for active high |
+
+Not made, because one of these finds them too: a bus in reverse order or shifted by one (pairs), one label twice (the open pin and the pair), a short between two nets (a matter of the board, and DRC finds it), a pull-up that pulls down (the missing one).
+
+Mistakes that change nothing are told apart in two ways:
+
+- By the connections alone: when the parts with their nets, and the pulls, are the same as before, nothing is tried. This finds equal pull-ups in parallel, two pins on one net, and an address pin exchanged between two equal chips on one bus. A net that no other pin of the board is on, and that the test does not name, counts as no net. Without this the unused outputs of a '138 were most of what nobody noticed.
+- By the model: pcbcraft does not know what a chip does, but GHDL does. For a mistake that the test did not notice, the part runs once as it is and once with the mistake, beside each other, with 20,000 random steps on its nets. A difference means that the test has a gap. No difference means that the pins are equal, but only for a swap, and only when each pin alone had an effect often enough: an input that is inverted changes something, an output was seen high and low. This finds the inputs of a gate. In all other cases nobody knows, and the answer says so (`unsure`).
+
+Checked with the 17 models of the skill, with every pair of pins swapped on each: the pins that are called equal are those that are equal by the datasheet, the inputs of a '08, the two low enables of a '138 and of a '541, each pair of a '688, and clock and inhibit of a '165. One more is equal only for a model: input and enable of a regulator.
+
+What was decided:
+
+- An unnoticed mistake is a warning, and there is no key to make it a failure. It says that a test is weak, not that the board is wrong, and a mistake that no test can notice, such as a pull-up that only matters while a controller starts, would keep the test red for ever. `--baseline` shows those that are new.
+- `unsure` is a note, not a warning, because an equal pin would warn for ever as well. It has to be read, though: see the flash below.
+- It is off by default, also in the test type. A good test needs it once, and again when the board changes.
+- When a test has more than one bench, one of them is enough to notice a mistake.
+- At most 1000 mistakes, eight at once, and no new one after 30 s. The kinds take turns, so a limit leaves out some of each. How many of all were tried is always in the answer.
+
+| Tried on | Mistakes | Noticed | Time | What the rest says |
+|---|---|---|---|---|
+| The example of the skill, '138 and '245 | 99 | 96, and 3 change nothing | 2 s | With 55 and AA in place of one bit at a time 72 are noticed. The 24 others are the swaps of two lines with the same level |
+| interf_u: '245, '688, '541 | 224 | 191 | 3.5 s | 32 swaps of address lines or jumpers at the comparator. The test tried one setting of the jumpers. With four it notices 223, and the last one is a spare input whose output is not connected |
+| Copy of the DCC decoder: flash and two amplifiers | 38 | 35 | 0.7 s | `unsure`: the lines IO2 and IO3 of the flash, swapped or open. The test only asks for the ID, which uses neither. Random levels never send the command for four lines, so the comparison cannot know |
+| vme-wren: 32 data lines through two 16-bit transceivers | 561 | 560 | 7 s | The pull-up R99 at the enable, which only matters before the FPGA is ready |
+| The same with a test that asserts nothing | 561 | 68 | 15 s | The longest case. The 68 are nets that float or have two drivers |
+
+The times are those of a build for debugging, on 16 cores. Most of the time is GHDL.
+
+Found on the way: on vme-wren the transceiver IC17 connects `VMEF.D8` to `VMEPX.D7`, `D9` to `D6`, and so on, while IC25 goes straight. KiCad's netlist and the board say the same. The lines end at an FPGA, which can put them back in order, so it may be on purpose.
+
 ### Drafts and the router (me)
 
 - There is no `d.why_no_via`. The question is asked where a place is looked for, so `geometry find-free` answers it itself: `almost`, on the command line, over MCP, and in scripts, for the board and for a draft (`d.as_board()`). Without being asked it is there only when nothing is free, so that a good answer stays short.

@@ -16,6 +16,7 @@ Built after [plan 019](context/plans/019-what-was-left-open.md).
 - `EMCValidator`, `pair-impedance`: the impedance of USB, HDMI, SuperSpeed, and Ethernet pairs, calculated with Elmer and compared with what they need.
 - `EMCValidator`, `converter-loop`: the hot loop of each switching converter, its nanohenries when it is routed, and whether a small ceramic capacitor or the place for a snubber is missing.
 - `b.inductance("U1.6", "GND")` in scripts: the inductance between a pad and the plane of a net, through the capacitors between them, through the parts that `through` names, or back to the pad in `to`. With a part, a table of all its pads. No program is needed, and a draft can be asked as well.
+- The test `BoardStack` compares two boards that are plugged together: the nets on both sides of the connectors, a connector that is mirrored, turned, or beside its place, the holes for screws, and a ground that is far from a fast pair or a socket on the other board. With `standoffMm` it also checks the room between the parts. A module without a project is a list of its pins ([guide](docs/user-guide/tests/BoardStack.md)).
 - The test `MetalClearance`: copper of another net under a nut, a washer, or the head of a screw. The field `Metal-Diameter` of a part says how wide the metal is.
 - `geometry find-free` for a via says in `almost` why there is no place: where one nearly fits, what is in the way, and how much is missing.
 - `d.apply()` changes texts and lines on a board that is open in KiCad too, with version 0.2 or later of `pcbcraft-kicad-bridge`.
@@ -43,6 +44,7 @@ Built after [plan 019](context/plans/019-what-was-left-open.md).
 
 ### Changed
 
+- A net called `P3V3` or `N12V` is a supply for `EMCValidator` and every other check.
 - `PartAvailability` no longer asks for parts that are not fitted or not in the bill of materials.
 - `b.impedance`, `b.current`, and `b.heat` are much faster on boards with large pours.
 - `EMCValidator.return-path` looks for places of vias side by side: 20 s in place of 53 s on a large board.

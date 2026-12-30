@@ -1,6 +1,6 @@
 # What was left open
 
-Status: in work since 2026-12-30. See [Phases](#phases) for what is done.
+Status: done on 2026-12-30, see [Phases](#phases).
 
 The plans before this one ended with lists of things for later. The user asked for all of them, except for two that are refused now. pcbcraft still does not depend on Python, and nothing under the GPL becomes a part of it.
 
@@ -73,9 +73,9 @@ Work is divided between three agents and me. Each has a branch from `open-points
 |---|---|---|
 | 1 | Panels | 2026-12-30, installed |
 | 2 | Single functions | 2026-12-30, installed |
-| 3 | Large functions | |
+| 3 | Large functions | 2026-12-30, installed |
 | 4 | What waited for use | 2026-12-30, installed. The order of a panel is left to the user, and texts on an open board wait for version 0.2.0 of the bridge |
-| 5 | All suites, trials on copies of real boards, review | |
+| 5 | All suites, trials on copies of real boards, review | 2026-12-30 |
 
 ## Decisions on the way
 

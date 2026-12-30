@@ -46,6 +46,8 @@ pub(super) struct Antennas {
 
 struct Antenna {
     part: String,
+    /// Where the areas are from, for a person.
+    from: &'static str,
     areas: Vec<NamedArea>,
 }
 
@@ -71,18 +73,22 @@ impl Antennas {
             }
             let place = parts.iter().find(|part| part.reference == name);
             let place = place.map(|part| part.place).unwrap_or_default();
-            let areas = match given.get(name) {
+            let (from, areas) = match given.get(name) {
                 Some(own) => {
                     let layers = board.copper_layers.clone();
                     let outline = own.on_board(place);
-                    vec![NamedArea::new(name.into(), layers, outline)]
+                    (
+                        "keepOut",
+                        vec![NamedArea::new(name.into(), layers, outline)],
+                    )
                 }
-                None => drawn(name, place, board),
+                None => ("its footprint", drawn(name, place, board)),
             };
             match areas.is_empty() {
                 true => found.open.push(name.into()),
                 false => found.known.push(Antenna {
                     part: name.into(),
+                    from,
                     areas,
                 }),
             }
@@ -108,8 +114,9 @@ impl Antennas {
         }
         for antenna in &self.known {
             notes.push(format!(
-                "{}: no copper of other parts on {}",
+                "{}: the area of {}, on {}",
                 antenna.part,
+                antenna.from,
                 antenna.layers(board).join(", ")
             ));
             findings.extend(antenna.copper(board));
@@ -389,7 +396,7 @@ mod tests {
         assert_eq!(found.layer.as_deref(), Some("In1.Cu"));
         assert_eq!(
             line.notes,
-            ["U1: no copper of other parts on F.Cu, In1.Cu, In2.Cu, B.Cu"]
+            ["U1: the area of its footprint, on F.Cu, In1.Cu, In2.Cu, B.Cu"]
         );
         let clear = checked(vec![via_on("SIG", Point::new(90.0, 40.0), "In1.Cu")]);
         assert_eq!(clear.status, TestStatus::Passed);
@@ -464,7 +471,7 @@ mod tests {
         assert_eq!(line.details[0].net.as_deref(), Some("SIG"));
         assert_eq!(
             line.notes,
-            ["U1: no copper of other parts on In1.Cu, In2.Cu, B.Cu"]
+            ["U1: the area of its footprint, on In1.Cu, In2.Cu, B.Cu"]
         );
     }
 

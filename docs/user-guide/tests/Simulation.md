@@ -33,7 +33,7 @@ A piece of the circuit over time, calculated by [ngspice](https://ngspice.source
 | Key | Meaning |
 |---|---|
 | `schematic` | Resistors, capacitors, and inductors of the schematic, by reference. They have its nets and values. The map says what they are in use, with the keys of [the script methods](../scripting-api/Circuit.md#parts), and `keeps` for the share of the value that is left. `{}` takes a part as it is |
-| `parts` | What the rest of the world does: the source, the cable, the load. `kind` is `resistor`, `capacitor`, `inductor`, `diode`, `mosfet`, `voltage`, `current`, or `load`. `nets` and the other keys are those of the script method with this name |
+| `parts` | What the rest of the world does: the source, the cable, the load. `kind` is `resistor`, `capacitor`, `inductor`, `diode`, `mosfet`, `voltage`, `current`, or `load`. `nets` and the other keys are those of the script method with this name. An inductor can have `layout` in place of `value`: a pad such as `"D1.2"`, and then it is the copper from there to the plane of its second net, [as the board has it](PortImmunity.md#the-way-to-the-ground) |
 | `time`, `step` | How long, and the longest step of the calculation |
 | `ground` | The net that voltages are counted from, `GND` by default |
 | `expect` | The limits, each with a name without spaces |

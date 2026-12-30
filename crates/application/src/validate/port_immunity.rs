@@ -1,0 +1,469 @@
+//! What a disturbance at a connector does to the circuit behind it.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use pcbcraft_domain::chart::labelled;
+use pcbcraft_domain::circuit::{Disturbance, SurgePath, Transient};
+use pcbcraft_domain::names::unknown;
+use pcbcraft_domain::net::NetGraph;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::over_time::{expect_schema, named_nets, Expected};
+use super::scheduler::TestContext;
+use super::validator::{spec_schema, Job, Line, ValidatorInterface};
+use crate::circuit::disturb::{EventArgs, SupplyArgs};
+use crate::circuit::spec::{with_circuit, CircuitSpec};
+use crate::circuit::Circuit;
+use crate::ports::{CircuitSimulator, Finding};
+
+pub struct PortImmunity;
+
+/// The simulator stops itself long before.
+const LIMIT: Duration = Duration::from_secs(120);
+
+/// A value that moves by less than this share between the first and the last
+/// pulse of a burst does not grow with the burst.
+const DRIFT: f64 = 0.01;
+
+#[derive(Debug, Deserialize)]
+struct Spec {
+    #[serde(flatten)]
+    circuit: CircuitSpec,
+    port: PortArgs,
+    events: BTreeMap<String, EventArgs>,
+    expect: BTreeMap<String, Limit>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PortArgs {
+    /// `J1.1`.
+    pin: String,
+    /// The pin on which the current goes back. Without it the ground.
+    #[serde(rename = "return")]
+    back: Option<String>,
+    #[serde(flatten)]
+    supply: SupplyArgs,
+}
+
+#[derive(Debug, Deserialize)]
+struct Limit {
+    /// The events that it is for. Without them all.
+    events: Option<Vec<String>>,
+    #[serde(flatten)]
+    expected: Expected,
+}
+
+/// One event, with all that has to be known to calculate it.
+struct Event {
+    name: String,
+    what: Disturbance,
+    nets: [String; 2],
+    pin: String,
+    supply: SupplyArgs,
+    limits: Vec<(String, Expected)>,
+    circuit: Arc<Circuit>,
+    /// What the circuit does not know, on the first line only.
+    notes: Vec<String>,
+}
+
+impl ValidatorInterface for PortImmunity {
+    fn type_name(&self) -> &'static str {
+        "PortImmunity"
+    }
+
+    fn scaffold(&self, project: &str) -> Value {
+        json!({
+            "project": project,
+            "port": { "pin": "J1.1", "return": "J1.2", "supply": "12V" },
+            "schematic": { "C1": { "keeps": 0.5, "esr": "5mΩ" } },
+            "parts": {
+                "clamp": {
+                    "kind": "diode", "nets": ["GND", "VIN"], "forward": "0.9V", "at": "1A",
+                    "breakdown": "14.4V", "clamp": "21.5V", "clamp_at": "18.6A"
+                },
+                "load": { "kind": "current", "nets": ["VIN", "GND"], "value": "100mA" }
+            },
+            "events": {
+                "dip": { "kind": "dip", "to": "0V", "for": "1ms" },
+                "esd": { "kind": "esd", "level": "4kV" },
+                "surge": { "kind": "surge", "level": "500V" },
+                "burst": { "kind": "burst", "level": "1kV" }
+            },
+            "expect": {
+                "input": { "signal": "VIN", "max": "28V", "min": "-1V" },
+                "reset": { "signal": "VIN", "below": "9V", "longest": "100us", "events": ["dip"] }
+            }
+        })
+    }
+
+    fn schema(&self) -> Value {
+        let amount = json!({ "type": ["string", "number"] });
+        let name = json!({ "type": "string", "minLength": 1 });
+        let event = |kind: &str, required: &[&str], own: Value| {
+            let mut properties = json!({ "kind": { "const": kind } });
+            if let (Some(all), Value::Object(own)) = (properties.as_object_mut(), own) {
+                all.extend(own);
+            }
+            json!({
+                "if": { "properties": { "kind": { "const": kind } } },
+                "then": {
+                    "additionalProperties": false,
+                    "required": required,
+                    "properties": properties
+                }
+            })
+        };
+        spec_schema(
+            with_circuit(json!({
+                "port": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["pin"],
+                    "dependentRequired": { "supply_ohms": ["supply"] },
+                    "properties": {
+                        "pin": { "type": "string", "pattern": "^[^.]+\\.[^.]+$" },
+                        "return": { "type": "string", "pattern": "^[^.]+\\.[^.]+$" },
+                        "supply": amount,
+                        "supply_ohms": amount
+                    }
+                },
+                "events": {
+                    "type": "object",
+                    "minProperties": 1,
+                    // A line is skipped by its first word.
+                    "propertyNames": { "pattern": "^\\S+$" },
+                    "additionalProperties": {
+                        "type": "object",
+                        "required": ["kind"],
+                        "properties": { "kind": { "enum": ["dip", "esd", "surge", "burst"] } },
+                        "allOf": [
+                            event("dip", &["for"], json!({ "to": amount, "for": amount })),
+                            event("esd", &["level"], json!({ "level": amount })),
+                            event("surge", &["level"], json!({ "level": amount, "ohms": amount })),
+                            event("burst", &["level"], json!({
+                                "level": amount,
+                                "every": amount,
+                                "pulses": { "type": "integer", "minimum": 1, "maximum": 100 }
+                            }))
+                        ]
+                    }
+                },
+                "expect": expect_schema(&json!({
+                    "events": { "type": "array", "items": name, "minItems": 1 }
+                }))
+            })),
+            &["project", "port", "events", "expect"],
+        )
+    }
+
+    fn knows_variants(&self) -> bool {
+        true
+    }
+
+    fn program(&self) -> Option<&'static str> {
+        Some("ngspice")
+    }
+
+    fn unknown_names(&self, spec: &Value, ctx: &TestContext<'_>) -> Vec<String> {
+        let Ok(spec) = serde_json::from_value::<Spec>(spec.clone()) else {
+            return Vec::new();
+        };
+        let mut wrong = spec.unknown_events();
+        if let Ok(graph) = ctx.graph.load(Path::new(&spec.circuit.project)) {
+            wrong.extend(spec.unknown_pins(&graph));
+            wrong.extend(spec.unknown_nets(&graph));
+        }
+        wrong
+    }
+
+    fn run(&self, _: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
+        let mut spec: Spec = serde_json::from_value(spec.clone()).context("spec PortImmunity")?;
+        spec.circuit.measure(ctx.boards)?;
+        let graph = ctx.graph.load(Path::new(&spec.circuit.project))?;
+        let jobs = spec.events(&graph)?.into_iter().map(|event| Job {
+            label: event.name.clone(),
+            subtest: true,
+            run: Box::new(move |ctx| event.line(ctx.simulator)),
+        });
+        Ok(jobs.collect())
+    }
+}
+
+/// The net of a pin such as `J1.1`, or what is wrong with it.
+fn net_of(graph: &NetGraph, pin: &str) -> Result<String, String> {
+    let (reference, number) = pin.split_once('.').unwrap_or((pin, ""));
+    let pins = || {
+        let nets = graph.nets.iter();
+        nets.flat_map(|net| net.pins.iter().map(move |own| (own, net)))
+    };
+    let own = pins().filter(|(own, _)| own.reference == reference);
+    let own: Vec<_> = own.collect();
+    if let Some((_, net)) = own.iter().find(|(own, _)| own.number == number) {
+        return Ok(net.name.clone());
+    }
+    let mut known: Vec<&str> = match own.is_empty() {
+        true => pins().map(|(own, _)| own.reference.as_str()).collect(),
+        false => own.iter().map(|(own, _)| own.number.as_str()).collect(),
+    };
+    known.sort_unstable();
+    known.dedup();
+    Err(match own.is_empty() {
+        true => unknown("part", reference, &known),
+        false => format!("{reference}: {}", unknown("pin", number, &known)),
+    })
+}
+
+impl Spec {
+    fn unknown_events(&self) -> Vec<String> {
+        let known: Vec<&str> = self.events.keys().map(String::as_str).collect();
+        let wrong = self.expect.iter().flat_map(|(name, limit)| {
+            let named = limit.events.iter().flatten();
+            let named = named.filter(|own| !self.events.contains_key(*own));
+            let known = &known;
+            named.map(move |own| format!("expect {name}: {}", unknown("event", own, known)))
+        });
+        wrong.collect()
+    }
+
+    fn unknown_pins(&self, graph: &NetGraph) -> Vec<String> {
+        let pins = [Some(&self.port.pin), self.port.back.as_ref()];
+        let wrong = pins
+            .into_iter()
+            .flatten()
+            .filter_map(|pin| net_of(graph, pin).err());
+        wrong.map(|err| format!("port: {err}")).collect()
+    }
+
+    fn unknown_nets(&self, graph: &NetGraph) -> Vec<String> {
+        let limits = self.expect.iter();
+        let limits = limits.map(|(name, limit)| (name, &limit.expected));
+        let mut named = named_nets(limits);
+        // A port that no part of the circuit is on.
+        if let Ok(net) = net_of(graph, &self.port.pin) {
+            named.push((format!("port: {} is on {net}", self.port.pin), net));
+        }
+        self.circuit.unknown_nets(graph, &named)
+    }
+
+    fn events(self, graph: &NetGraph) -> Result<Vec<Event>> {
+        let circuit = Arc::new(self.circuit.circuit(graph)?);
+        let net = |pin: &str| net_of(graph, pin).map_err(|err| anyhow::anyhow!("port: {err}"));
+        let back = match &self.port.back {
+            Some(pin) => net(pin)?,
+            None => circuit.ground().to_string(),
+        };
+        let nets = [net(&self.port.pin)?, back];
+        let mut notes = self.circuit.notes(&circuit);
+        let events = self.events.into_iter().map(|(name, args)| {
+            let limits = self.expect.iter().filter(|(_, limit)| {
+                let events = limit.events.as_ref();
+                events.is_none_or(|events| events.contains(&name))
+            });
+            let limits = limits.map(|(name, limit)| (name.clone(), limit.expected.clone()));
+            Ok(Event {
+                what: args.read().with_context(|| name.clone())?,
+                nets: nets.clone(),
+                pin: self.port.pin.clone(),
+                supply: self.port.supply.clone(),
+                limits: limits.collect(),
+                circuit: Arc::clone(&circuit),
+                notes: std::mem::take(&mut notes),
+                name,
+            })
+        });
+        events.collect()
+    }
+}
+
+impl Event {
+    fn line(self, simulator: &dyn CircuitSimulator) -> Result<Line> {
+        let mut notes = vec![format!(
+            "the waveform is that of {}, and a line that passes is no proof that the product does",
+            self.what.standard()
+        )];
+        let mut findings: Vec<Finding> = Vec::new();
+        for what in std::iter::once(self.what).chain(self.what.turned()) {
+            let result = self.result(simulator, &what)?;
+            // With both signs each text says for which it is.
+            let sign = match self.what.turned() {
+                Some(_) => format!("{}: ", told(&what)),
+                None => String::new(),
+            };
+            for (name, expected) in &self.limits {
+                let line = expected.line(name, &result);
+                let line = line.with_context(|| name.clone())?;
+                notes.push(format!("{sign}{}", line.name));
+                findings.extend(line.details.into_iter().map(|own| Finding {
+                    text: format!("{sign}{}", own.text),
+                    ..own
+                }));
+                if let Some(drift) = drift(&what, expected, &result)? {
+                    notes.push(format!("{sign}{drift}"));
+                }
+            }
+        }
+        if self.limits.is_empty() {
+            notes.push("no limit is for this event, so it cannot fail".into());
+        }
+        notes.extend(self.notes);
+        let name = format!("{} {} at {}", self.name, told(&self.what), self.pin);
+        let count = findings.len();
+        Ok(Line {
+            notes,
+            ..Line::from_findings(&name, findings, count)
+        })
+    }
+
+    fn result(&self, simulator: &dyn CircuitSimulator, what: &Disturbance) -> Result<Transient> {
+        let mut circuit = Circuit::clone(&self.circuit);
+        let [net, back] = &self.nets;
+        let args = circuit.disturb([net, back], what, &self.supply)?;
+        circuit.transient(simulator, &args, LIMIT)
+    }
+}
+
+/// The disturbance in a few words, such as `surge -500 V`.
+fn told(what: &Disturbance) -> String {
+    let volts = |own: f64| labelled(own, "V");
+    match what {
+        Disturbance::Dip { to, time } => format!("to {} for {}", volts(*to), labelled(*time, "s")),
+        Disturbance::Discharge { volts: own } => volts(*own),
+        Disturbance::Surge { volts: own, path } => {
+            let way = match path {
+                SurgePath::Lines => "between the lines",
+                SurgePath::Earth => "to the earth",
+                SurgePath::Signal => "on a signal",
+            };
+            format!("{} {way}", volts(*own))
+        }
+        Disturbance::Burst {
+            volts: own, pulses, ..
+        } => format!("{} {pulses} pulses", volts(*own)),
+    }
+}
+
+/// Whether a signal still moves on from pulse to pulse. Only the first pulses of
+/// a burst are calculated, so a value that drifts goes further in a whole one.
+fn drift(what: &Disturbance, expected: &Expected, result: &Transient) -> Result<Option<String>> {
+    let Disturbance::Burst { pulses, period, .. } = what else {
+        return Ok(None);
+    };
+    let Some((signal, unit)) = expected.measured()? else {
+        return Ok(None);
+    };
+    let last = f64::from(*pulses - 1) * period;
+    if last <= 0.0 {
+        return Ok(None);
+    }
+    // Before the second pulse and at the end, when the pulse itself is over.
+    let one = result.at(&signal, *period * 0.999)?;
+    let end = result.at(&signal, result.end())?;
+    let span = result.summary(&signal, 0.0, result.end())?;
+    if (end - one).abs() <= DRIFT * (span.max - span.min) {
+        return Ok(None);
+    }
+    let [one, end] = [one, end].map(|own| labelled(own, unit.symbol()));
+    Ok(Some(format!(
+        "between the pulses {signal} moves from {one} to {end}, and further in a whole burst"
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use pcbcraft_domain::net::{copper_net, Pin};
+
+    use super::*;
+
+    #[test]
+    fn the_schema_knows_the_keys_of_each_event() {
+        let schema = jsonschema::validator_for(&PortImmunity.schema()).unwrap();
+        let with = |event: Value| {
+            let mut spec = PortImmunity.scaffold("board.kicad_pro");
+            spec["events"] = json!({ "a": event });
+            spec["expect"] = json!({ "a": { "signal": "VIN", "max": "3V" } });
+            schema.is_valid(&spec)
+        };
+        for right in [
+            json!({ "kind": "dip", "for": "10ms" }),
+            json!({ "kind": "surge", "level": "1kV", "ohms": "12Ω" }),
+            json!({ "kind": "burst", "level": "1kV", "every": "200us", "pulses": 5 }),
+        ] {
+            assert!(with(right.clone()), "{right}");
+        }
+        for wrong in [
+            json!({ "kind": "dip" }),
+            json!({ "kind": "flash", "level": "1kV" }),
+            json!({ "level": "1kV" }),
+            json!({ "kind": "esd", "level": "4kV", "for": "1ms" }),
+            json!({ "kind": "dip", "for": "1ms", "level": "4kV" }),
+        ] {
+            assert!(!with(wrong.clone()), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn what_an_event_cannot_be_is_said() {
+        let read = |event: Value| {
+            let args: EventArgs = serde_json::from_value(event).unwrap();
+            args.read()
+        };
+        for (event, wanted) in [
+            (json!({ "kind": "esd", "level": "0V" }), "above 0"),
+            (
+                json!({ "kind": "surge", "level": "1kV", "ohms": 5 }),
+                "2 between",
+            ),
+            (json!({ "kind": "dip", "for": "1us" }), "10 us or longer"),
+            (
+                json!({ "kind": "burst", "level": "1kV", "pulses": 0 }),
+                "1 to 100",
+            ),
+        ] {
+            let err = format!("{:#}", read(event).unwrap_err());
+            assert!(err.contains(wanted), "{err}");
+        }
+        let surge = read(json!({ "kind": "surge", "level": "1kV" })).unwrap();
+        assert_eq!(told(&surge), "1 kV between the lines");
+        assert_eq!(told(&surge.turned().unwrap()), "-1 kV between the lines");
+        let dip = read(json!({ "kind": "dip", "for": "2ms" })).unwrap();
+        assert_eq!(told(&dip), "to 0 V for 2 ms");
+    }
+
+    #[test]
+    fn a_name_that_nobody_has_is_known_before_the_simulation() {
+        let mut spec = PortImmunity.scaffold("board.kicad_pro");
+        spec["schematic"] = json!({});
+        spec["expect"]["reset"]["events"] = json!(["dipp"]);
+        let spec: Spec = serde_json::from_value(spec).unwrap();
+        assert_eq!(
+            spec.unknown_events(),
+            ["expect reset: no event 'dipp'; did you mean 'dip'?"]
+        );
+        let pin = |own: &str| {
+            let (reference, number) = own.split_once('.').unwrap();
+            Pin {
+                reference: reference.into(),
+                number: number.into(),
+                name: String::new(),
+            }
+        };
+        let graph = NetGraph {
+            nets: vec![copper_net("VBUS", vec![pin("J1.1"), pin("J1.3")], vec![])],
+            ..NetGraph::default()
+        };
+        let wrong = spec.unknown_pins(&graph);
+        assert_eq!(wrong.len(), 1, "{wrong:?}");
+        assert!(wrong[0].starts_with("port: J1: no pin '2'"), "{wrong:?}");
+        let wrong = spec.unknown_nets(&graph);
+        assert_eq!(wrong.len(), 1, "{wrong:?}");
+        assert!(
+            wrong[0].starts_with("port: J1.1 is on VBUS: no net 'VBUS'"),
+            "{wrong:?}"
+        );
+    }
+}

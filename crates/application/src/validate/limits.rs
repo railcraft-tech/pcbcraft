@@ -85,6 +85,19 @@ impl Limits {
             value.transpose().context(which)
         };
         let (min, max) = (limit(&self.min, "min")?, limit(&self.max, "max")?);
+        // What is left of a calculation around 0 is 0.
+        let size = own
+            .map(|own| own.value.abs())
+            .into_iter()
+            .fold(0.0, f64::max);
+        let own = own.map(|own| Reading {
+            value: if own.value.abs() < size * 1e-9 {
+                0.0
+            } else {
+                own.value
+            },
+            ..own
+        });
         let [lowest, highest] = own;
         let finding = |own: Reading, limit: f64, side: &str| {
             let [shown, allowed] = told(own.value, limit, unit);

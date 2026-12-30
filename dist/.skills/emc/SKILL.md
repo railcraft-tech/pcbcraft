@@ -134,6 +134,8 @@ The board file does not carry switching current, capacitor bias curves, filter L
 
 The check of the layout says nothing about whether a filter works. `emi-filter` of the pcbcraft skill calculates what the input filter does at the frequencies of the converter and finds a resonance that makes them louder, `filter-damping` whether the converter stays stable behind it, and `pdn` whether a supply is quiet. The test `FrequencyResponse` keeps the answer. All need ngspice.
 
+`port-protection` says that a pin has a clamp, and not whether it is enough. `port-events` of the pcbcraft skill puts a discharge, a surge, a burst, or a dip on the pin and says how high the voltage goes behind the clamp, with the inductance of its way to ground from the board. The test `PortImmunity` keeps the answer. Neither proves that the product passes a standard: say so.
+
 A check that combines many values or positions, such as divider ratios and RC constants from the BOM or the distance from each decoupling capacitor to its IC, can run in one `script_run` call. See the pcbcraft-scripting skill.
 
 In a script, `tests_run` and `tests_single_run` return every finding as data, also when a test fails. Use it to put findings in order, to mark their places on a picture, or to plan the repair:

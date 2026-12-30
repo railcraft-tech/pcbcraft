@@ -14,6 +14,9 @@ Built after [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
 - `EMCValidator`, `port-protection`: each pin of a port that reaches a chip without a clamp or a filter, and a shield that leads nowhere.
 - The test [`FrequencyResponse`](docs/user-guide/tests/FrequencyResponse.md): an impedance or a gain of a few parts stays inside its limits from one frequency to another. With `without` it compares a filter with a piece of wire and finds a resonance that makes noise worse. `harmonics_of` looks only at the frequencies of a converter.
 - `Simulation`: `longest` with `above` or `below` limits how long a signal may be beyond a level, and `energy` limits what a part takes in.
+- The test [`PortImmunity`](docs/user-guide/tests/PortImmunity.md): a dip of the supply, a discharge, a surge, or a burst at a pin of a connector, and what comes through the clamp and the filter behind it.
+- `"layout": "D1.2"` for an inductor in the file of a simulated test: the way from this pad to the plane, as the board has it.
+- `c.disturb(nets, args)` in scripts, and the ready script `port-events`, for the same disturbances.
 - The ready scripts `emi-filter`, for what an input filter does to the noise on the cable, and `pdn`, for the impedance of a supply and its dip after a jump of the current.
 - `c.without(names)` in scripts: the same circuit without a filter.
 

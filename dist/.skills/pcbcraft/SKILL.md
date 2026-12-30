@@ -47,7 +47,7 @@ The datasheet of the exact part comes before these files, and so do the limits o
 
 ### Ready scripts
 
-They measure what no test covers. The last five simulate a few parts of the schematic and need the program ngspice; their answer depends on what you know about the parts, so give `real` values from the datasheets and pass on what `assumed`, `guessed`, and the notes say. With `picture=1` they also draw their curves. Run one with `script_run`, `file` set to its path in the folder of this skill, and `arg` as a list such as `["net=USB_D_P"]`; on the CLI `pcbcraft script run FILE --arg net=USB_D_P`. The comment at the top of each lists its arguments. Fill the zones in KiCad and save first. The answer is data: judge it with the knowledge file, and say what it does not cover.
+They measure what no test covers. The last six simulate a few parts of the schematic and need the program ngspice; their answer depends on what you know about the parts, so give `real` values from the datasheets and pass on what `assumed`, `guessed`, and the notes say. With `picture=1` they also draw their curves. Run one with `script_run`, `file` set to its path in the folder of this skill, and `arg` as a list such as `["net=USB_D_P"]`; on the CLI `pcbcraft script run FILE --arg net=USB_D_P`. The comment at the top of each lists its arguments. Fill the zones in KiCad and save first. The answer is data: judge it with the knowledge file, and say what it does not cover.
 
 | Question | Script | Needs |
 |---|---|---|
@@ -61,6 +61,7 @@ They measure what no test covers. The last five simulate a few parts of the sche
 | Can the input filter make the converter oscillate? | [scripts/filter-damping.rhai](scripts/filter-damping.rhai) | `coil`, `net`, `volts`, `watts` |
 | How much of the converter's noise does the input filter keep from the cable, and does its resonance make some of it worse? | [scripts/emi-filter.rhai](scripts/emi-filter.rhai) | `coil`, `net`, `hz` |
 | Is the impedance of a supply low enough for a jump of the current, and how far does the voltage dip? | [scripts/pdn.rhai](scripts/pdn.rhai) | `net`, `step`, `ripple` |
+| What do a dip of the supply, a discharge, a surge, or a burst at a connector do behind its clamp? | [scripts/port-events.rhai](scripts/port-events.rhai) | `pin`, `clamps` |
 
 ## Board setup
 
@@ -152,6 +153,7 @@ These types are not created by `tests init defaults`. `tests init type` writes o
 - `SeriesPassives` reports the equivalent of two resistors or two capacitors whose middle net has only those two pins.
 - `Simulation` calculates a few parts over time with ngspice and fails when a signal leaves its limits, stays beyond a level for too long, or a part takes too much energy. Find the answer with a script first, and make a test of it when a later change must not break it. For a ceramic capacitor write `keeps`, the share that voltage leaves of it, and no `value`: a value hides later changes of the schematic.
 - `FrequencyResponse` calculates an impedance or a gain over frequency with ngspice. With `without` it compares a filter with a piece of wire, and `max: "0dB"` then finds a resonance that makes noise worse. `harmonics_of` looks only at the frequencies of a converter. Run `emi-filter` or `pdn` first, and keep the answer with this test.
+- `PortImmunity` puts a dip, a discharge, a surge, or a burst on a pin of a connector and calculates what comes through the clamp and the filter. `"layout": "D1.2"` for an inductor takes the way of the clamp to ground from the copper of the board. Run `port-events` first. Never say that a passing line means that the product passes the standard.
 - `Logic` runs tests in VHDL on the connections of the schematic and fails when chips do not work together. Find out with `ghdl_run` first, as the `pcbcraft-ghdl` skill says, and keep the test when it passes. It needs GHDL, and fails without it.
 - `EMCValidator` is the EMC risk screen. See the `emc` skill.
 

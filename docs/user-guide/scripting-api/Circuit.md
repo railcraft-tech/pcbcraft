@@ -20,7 +20,7 @@ t.signal("+3V3").max                                // 8.5: far above the 5 V
 
 It needs the program ngspice (`apt install ngspice`, `brew install ngspice`, `pacman -S ngspice`). The variable `NGSPICE` names another one than the one that is installed. A circuit can be made and changed without it.
 
-A `Circuit` is a value: `let other = c;` is a variant that goes its own way. Five circuits that are needed often are in the pcbcraft skill as ready scripts: `hot-plug`, `inrush`, `filter-damping`, `emi-filter`, and `pdn`. Two [test types](../tests.md#types) hold a circuit against limits: `Simulation` over time, and `FrequencyResponse` over frequency.
+A `Circuit` is a value: `let other = c;` is a variant that goes its own way. Six circuits that are needed often are in the pcbcraft skill as ready scripts: `hot-plug`, `inrush`, `filter-damping`, `emi-filter`, `pdn`, and `port-events`. Three [test types](../tests.md#types) hold a circuit against limits: `Simulation` over time, `FrequencyResponse` over frequency, and `PortImmunity` when a port is disturbed.
 
 A failing method throws the same map as a tool, a [`ToolError`](ToolError.md), with `tool` set to the member, for example `Circuit.transient`.
 
@@ -130,6 +130,19 @@ Takes a part out.
 ### .without(names)
 
 Another circuit, as if the filter made of these parts had never been put in: a coil or a resistor in the line is a piece of wire of 1 mΩ, and a capacitor, or a resistor to the ground, is gone. Compare the two to see what the filter does: `c.without(["L1", "C1"]).gain("noise", "OUT", args)`. A source, a diode, a MOSFET, or a load cannot be left out like this.
+
+### .disturb(nets, args)
+
+Puts the generator of a disturbance between two nets, the port and the one where the current goes back: `let look = c.disturb(["VIN", "GND"], #{ kind: "surge", level: "500V", supply: "24V" })`. The answer says how long to look: `c.transient(#{ time: look.time, step: look.step })`. It begins at the time 0.
+
+| `kind` | Keys |
+|---|---|
+| `dip` | `for`, and `to`, 0 V by default. It needs `supply` |
+| `esd` | `level` |
+| `surge` | `level`, and `ohms`: 2 between the lines of a supply, 12 to the earth, 42 on a line of signals |
+| `burst` | `level`, `pulses`, 3 by default, and `every`, `10us` by default |
+
+`supply` and `supply_ohms` feed the port, and `turned: true` gives a pulse the other sign. The waveforms are those of the standards, and no result proves that a product passes. The current out of the supply is `I(event feed)`.
 
 ## What is in it
 

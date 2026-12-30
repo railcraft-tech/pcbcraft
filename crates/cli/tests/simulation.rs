@@ -149,6 +149,132 @@ fn ngspice_holds_a_circuit_against_its_limits() {
     }
 }
 
+/// Run with `make test-spice`. The first two circuits are those of a review.
+#[test]
+#[ignore = "needs ngspice and kicad-cli"]
+fn ngspice_disturbs_a_port() {
+    let project = Project::new("port");
+    let run = |spec: &Value| project.run_as("PortImmunity", spec.clone());
+    let values = |report: &Value| -> Vec<(String, f64)> {
+        let findings = report["findings"].as_array().unwrap();
+        let row = |own: &Value| {
+            let text = own["message"].as_str().unwrap().to_string();
+            (text, own["value"].as_f64().unwrap())
+        };
+        findings.iter().map(row).collect()
+    };
+
+    // 5 V less 0.2 A · (50 mΩ + 2 ms / 470 uF).
+    let mut spec = json!({
+        "project": "board.kicad_pro",
+        "port": { "pin": "R2.2", "supply": "5.35V", "supply_ohms": "0.25Ω" },
+        "parts": {
+            "block": { "kind": "diode", "nets": ["GPIO1", "5V_OUT"], "forward": 0.3, "at": 0.2 },
+            "hold": { "kind": "capacitor", "nets": ["5V_OUT", "GND"], "value": "470uF", "esr": "50mΩ" },
+            "load": { "kind": "current", "nets": ["5V_OUT", "GND"], "value": 0.2 }
+        },
+        "events": { "interruption": { "kind": "dip", "for": "2ms" } },
+        "expect": {
+            "rail": { "signal": "5V_OUT", "min": "4.5V" },
+            "reset": { "signal": "5V_OUT", "below": "4.5V", "longest": "0.5ms" }
+        }
+    });
+    let (code, report) = run(&spec);
+    assert_eq!(code, Some(1), "{report}");
+    let found = values(&report);
+    assert!((found[0].1 - 4.138).abs() < 0.002, "{report}");
+    assert!((found[1].1 - 908e-6).abs() < 3e-6, "{report}");
+    spec["parts"]["hold"]["value"] = "1000uF".into();
+    assert_eq!(run(&spec).0, Some(0));
+
+    // More inductance behind the clamp is more voltage at the pin.
+    let mut spec = json!({
+        "project": "board.kicad_pro",
+        "port": { "pin": "R2.2" },
+        "parts": {
+            "tvs": { "kind": "diode", "nets": ["clamp", "GPIO1"], "forward": 0.9, "at": 1, "breakdown": 6, "clamp": 8, "clamp_at": 2, "capacitance": "20pF" },
+            "loop": { "kind": "inductor", "nets": ["clamp", "GND"], "value": "0.5nH", "resistance": "50mΩ" },
+            "series": { "kind": "resistor", "nets": ["GPIO1", "pin"], "value": 33 },
+            "bias": { "kind": "resistor", "nets": ["pin", "GND"], "value": "100kΩ" },
+            "input": { "kind": "capacitor", "nets": ["pin", "GND"], "value": "5pF", "esr": "1Ω" }
+        },
+        "events": { "touch": { "kind": "esd", "level": "4kV" } },
+        "expect": { "pin": { "signal": "pin", "max": "1V" } }
+    });
+    let mut peaks = Vec::new();
+    for henries in ["0.5nH", "2nH", "5nH"] {
+        spec["parts"]["loop"]["value"] = henries.into();
+        let (_, report) = run(&spec);
+        let found = values(&report);
+        assert!(found[0].0.starts_with("4 kV: pin is "), "{report}");
+        peaks.push(found[0].1);
+    }
+    assert!(
+        peaks[1] > 1.5 * peaks[0] && peaks[2] > 1.5 * peaks[1],
+        "{peaks:?}"
+    );
+
+    // The generators alone: open, shorted, and with both signs.
+    let alone = |ohms: Value, event: Value, limit: Value| {
+        let (_, report) = run(&json!({
+            "project": "board.kicad_pro",
+            "port": { "pin": "R2.2" },
+            "parts": { "load": { "kind": "resistor", "nets": ["GPIO1", "GND"], "value": ohms } },
+            "events": { "event": event },
+            "expect": { "a": limit }
+        }));
+        values(&report)
+    };
+    let surge = |ohms: u32| json!({ "kind": "surge", "level": "1kV", "ohms": ohms });
+    let (volts, amperes) = (
+        json!({ "signal": "GPIO1", "max": "1V" }),
+        json!({ "signal": "I(load)", "max": "1A" }),
+    );
+    for (what, open, shorted) in [
+        (surge(2), 1000.0, 500.0),
+        (surge(12), 1000.0, 83.3),
+        (surge(42), 1000.0, 23.8),
+    ] {
+        let own = alone(json!("1MΩ"), what.clone(), volts.clone())[0].1;
+        assert!((own / open - 1.0).abs() < 0.1, "{what} open: {own}");
+        let own = alone(json!("1mΩ"), what.clone(), amperes.clone())[0].1;
+        assert!((own / shorted - 1.0).abs() < 0.1, "{what} shorted: {own}");
+    }
+    let esd = json!({ "kind": "esd", "level": "4kV" });
+    let own = alone(json!("1mΩ"), esd.clone(), amperes)[0].1;
+    assert!((own / 15.0 - 1.0).abs() < 0.15, "{own}");
+    let own = alone(json!("1MΩ"), esd, volts.clone())[0].1;
+    assert!((4e3..6e3).contains(&own), "{own}");
+    let energy = alone(
+        json!(8),
+        surge(2),
+        json!({ "energy": "load", "max": "1mJ" }),
+    );
+    assert_eq!(energy.len(), 2, "{energy:?}");
+    assert!((energy[0].1 / energy[1].1 - 1.0).abs() < 1e-3, "{energy:?}");
+
+    // Each pulse leaves something in 10 nF behind 1 kΩ.
+    let train = |pulses: u32| {
+        let (code, report) = run(&json!({
+            "project": "board.kicad_pro",
+            "port": { "pin": "R2.2", "supply": "0V" },
+            "parts": {
+                "feed": { "kind": "resistor", "nets": ["GPIO1", "in"], "value": "1kΩ" },
+                "input": { "kind": "capacitor", "nets": ["in", "GND"], "value": "10nF", "esr": 0 },
+                "leak": { "kind": "resistor", "nets": ["in", "GND"], "value": "100kΩ" }
+            },
+            "events": { "train": { "kind": "burst", "level": "1kV", "every": "2us", "pulses": pulses } },
+            "expect": { "in": { "signal": "in", "max": "9V" } }
+        }));
+        (code, report["tests"][0]["notes"].to_string())
+    };
+    let (one, five) = (train(1), train(5));
+    assert_eq!(one.0, Some(0), "{one:?}");
+    assert!(!one.1.contains("moves from"), "{one:?}");
+    assert_eq!(five.0, Some(1), "{five:?}");
+    assert!(five.1.contains("in moves from"), "{five:?}");
+}
+
 /// Run with `make test-spice`. The filter is that of a review, which calculated
 /// its numbers by hand too: 2.2 uH and 100 nF, with 50 ohms behind them.
 #[test]

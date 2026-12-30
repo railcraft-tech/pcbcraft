@@ -1,0 +1,180 @@
+//! A disturbance at a port, as a script or the file of a test describes it.
+
+use anyhow::{bail, ensure, Context, Result};
+use pcbcraft_domain::circuit::{Disturbance, Port, Supply, SurgePath, Unit};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+use super::arguments::{amount, described};
+use super::{Circuit, Given, TransientArgs};
+
+/// How many pulses of a burst are calculated when nobody says so.
+const PULSES: u32 = 3;
+/// More of them take long and say nothing new.
+const MOST_PULSES: u32 = 100;
+/// 100 kHz.
+const PERIOD: f64 = 10e-6;
+/// Of a supply with its cable, when nobody says so.
+const SUPPLY_OHMS: f64 = 0.1;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EventArgs {
+    /// The supply goes to another voltage for a while.
+    Dip {
+        to: Option<Value>,
+        #[serde(rename = "for")]
+        lasts: Value,
+    },
+    Esd {
+        level: Value,
+    },
+    Surge {
+        level: Value,
+        /// 2, 12, or 42 Ω: between the lines, to the earth, or on a signal.
+        ohms: Option<Value>,
+    },
+    Burst {
+        level: Value,
+        every: Option<Value>,
+        pulses: Option<u32>,
+    },
+}
+
+/// What feeds the port.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SupplyArgs {
+    pub supply: Option<Value>,
+    pub supply_ohms: Option<Value>,
+}
+
+impl EventArgs {
+    pub(crate) fn read(&self) -> Result<Disturbance> {
+        let above_zero = |value: &Value, unit: Unit, key: &'static str| {
+            let own = amount(value, unit).context(key)?;
+            ensure!(own > 0.0, "{key} has to be above 0");
+            Ok(own)
+        };
+        let level = |value| above_zero(value, Unit::Volt, "level");
+        Ok(match self {
+            Self::Dip { to, lasts } => {
+                let to = to.as_ref().map(|to| amount(to, Unit::Volt));
+                let time = above_zero(lasts, Unit::Second, "for")?;
+                ensure!(time >= 1e-5, "a dip lasts 10 us or longer");
+                Disturbance::Dip {
+                    to: to.transpose().context("to")?.unwrap_or(0.0),
+                    time,
+                }
+            }
+            Self::Esd { level: volts } => Disturbance::Discharge {
+                volts: level(volts)?,
+            },
+            Self::Surge { level: volts, ohms } => {
+                let ohms = ohms.as_ref().map(|ohms| amount(ohms, Unit::Ohm));
+                let ohms = ohms.transpose().context("ohms")?;
+                let paths = [SurgePath::Lines, SurgePath::Earth, SurgePath::Signal];
+                let mut paths = paths.into_iter();
+                let path = paths.find(|path| ohms.is_none_or(|own| own == path.ohms()));
+                let Some(path) = path else {
+                    bail!("ohms of a surge are 2 between the lines of a supply, 12 to the earth, or 42 on a line for signals");
+                };
+                Disturbance::Surge {
+                    volts: level(volts)?,
+                    path,
+                }
+            }
+            Self::Burst {
+                level: volts,
+                every,
+                pulses,
+            } => {
+                let every = every.as_ref();
+                let every = every.map(|every| above_zero(every, Unit::Second, "every"));
+                let period = every.transpose()?.unwrap_or(PERIOD);
+                let pulses = pulses.unwrap_or(PULSES);
+                ensure!(
+                    (1..=MOST_PULSES).contains(&pulses),
+                    "pulses is 1 to {MOST_PULSES}"
+                );
+                ensure!(period >= 1e-6, "every is 1 us or longer");
+                Disturbance::Burst {
+                    volts: level(volts)?,
+                    pulses,
+                    period,
+                }
+            }
+        })
+    }
+}
+
+impl SupplyArgs {
+    fn read(&self) -> Result<Option<Supply>> {
+        let Some(volts) = &self.supply else {
+            ensure!(self.supply_ohms.is_none(), "supply_ohms needs supply");
+            return Ok(None);
+        };
+        let ohms = self.supply_ohms.as_ref();
+        let ohms = ohms.map(|ohms| amount(ohms, Unit::Ohm)).transpose();
+        let ohms = ohms.context("supply_ohms")?.unwrap_or(SUPPLY_OHMS);
+        ensure!(ohms >= 0.0, "supply_ohms is below 0");
+        Ok(Some(Supply {
+            volts: amount(volts, Unit::Volt).context("supply")?,
+            ohms,
+        }))
+    }
+}
+
+impl Circuit {
+    /// Puts the generator of a disturbance on a port, and says how long to look.
+    pub(crate) fn disturb(
+        &mut self,
+        [net, back]: [&str; 2],
+        what: &Disturbance,
+        supply: &SupplyArgs,
+    ) -> Result<TransientArgs> {
+        let port = Port {
+            net: self.model.known_net(net)?,
+            back: self.model.known_net(back)?,
+            supply: supply.read()?,
+        };
+        ensure!(port.net != port.back, "a port is between two nets");
+        ensure!(
+            port.supply.is_some() || !matches!(what, Disturbance::Dip { .. }),
+            "a dip needs supply: the voltage that goes away"
+        );
+        for part in what.parts(&port) {
+            let (kind, args) = described(&part.element);
+            self.model.add(part)?;
+            self.given.push(Given { kind, args });
+        }
+        let time = |own: f64| Value::from(own);
+        Ok(TransientArgs::new(
+            time(what.duration()),
+            Some(time(what.step())),
+        ))
+    }
+
+    /// The same for a script, in which one map says all of it.
+    pub fn disturb_with(&mut self, nets: [&str; 2], mut args: Map<String, Value>) -> Result<Value> {
+        let mut take = |key| args.remove(key);
+        let supply = SupplyArgs {
+            supply: take("supply"),
+            supply_ohms: take("supply_ohms"),
+        };
+        let is_turned = match take("turned") {
+            None => false,
+            Some(value) => value.as_bool().context("turned is true or false")?,
+        };
+        let event: EventArgs = serde_json::from_value(args.into())?;
+        let mut what = event.read()?;
+        if is_turned {
+            what = what.turned().context("a dip has no other sign")?;
+        }
+        self.disturb(nets, &what, &supply)?;
+        Ok(serde_json::json!({
+            "time": what.duration(),
+            "step": what.step(),
+            "standard": what.standard(),
+        }))
+    }
+}

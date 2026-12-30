@@ -14,6 +14,8 @@ pub use current::{current, CurrentArgs};
 pub use heat::{heat, HeatArgs};
 pub use impedance::{impedance, Depth, ImpedanceArgs, NoAnswer, PairFields, Routed};
 pub(crate) use inductance::loop_nh;
+#[cfg(test)]
+pub(crate) use inductance::tests::board as inductance_board;
 pub use inductance::{inductance, InductanceArgs};
 pub use raw::{elmer_answer, openems_answer};
 pub use waves::{fields, FieldsArgs, FieldsWork};

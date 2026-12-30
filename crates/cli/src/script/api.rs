@@ -302,6 +302,7 @@ pub static EXPOSED: &[Exposed] = &[
             "set",
             "remove",
             "without",
+            "disturb",
             "parts",
             "nets",
             "gaps",

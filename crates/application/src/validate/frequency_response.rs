@@ -159,18 +159,24 @@ impl ValidatorInterface for FrequencyResponse {
     }
 
     fn run(&self, _: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
-        let spec: Spec = serde_json::from_value(spec.clone()).context("spec FrequencyResponse")?;
+        let mut spec: Spec =
+            serde_json::from_value(spec.clone()).context("spec FrequencyResponse")?;
+        spec.circuit.measure(ctx.boards)?;
         let graph = ctx.graph.load(Path::new(&spec.circuit.project))?;
         let circuit = Arc::new(spec.circuit.circuit(&graph)?);
         let points = spec.points.unwrap_or(POINTS);
+        let notes = spec.circuit.notes(&circuit);
         let jobs = spec.expect.into_iter().map(|(name, expected)| {
             let circuit = Arc::clone(&circuit);
+            let notes = notes.clone();
             Job {
                 label: name.clone(),
                 subtest: true,
                 run: Box::new(move |ctx| {
                     let line = expected.line(&name, &circuit, points, ctx.product, ctx.simulator);
-                    line.with_context(|| name)
+                    let mut line = line.with_context(|| name)?;
+                    line.notes = notes;
+                    Ok(line)
                 }),
             }
         });
@@ -233,13 +239,8 @@ impl Expected {
             at: Some((own.hertz, Unit::Hertz)),
         });
         let (short, sentence) = self.what();
-        let mut line = self
-            .limits
-            .line(&format!("{name} {short}"), &sentence, unit, extremes)?;
-        // A number never comes without what it does not know.
-        let gaps = circuit.gaps().into_iter();
-        line.notes = gaps.map(|gap| format!("not simulated: {gap}")).collect();
-        Ok(line)
+        let name = format!("{name} {short}");
+        self.limits.line(&name, &sentence, unit, extremes)
     }
 
     fn question(&self) -> Result<Question<'_>> {

@@ -614,7 +614,7 @@ fn both(a: Window, b: Window) -> Window {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     use pcbcraft_domain::geometry::{
@@ -689,7 +689,7 @@ mod tests {
     /// U1 with a pad on ground, one on VCC, one that no capacitor joins to ground,
     /// and one that is open. C1 is close to it, C2 is far, and C3, the closest one,
     /// is not there. R1 and C4 in a row lead from SW to ground.
-    fn board(layers: &[&str], planes: &[&str]) -> BoardGeometry {
+    pub(crate) fn board(layers: &[&str], planes: &[&str]) -> BoardGeometry {
         let mut shapes = vec![
             pad("U1.1", "GND", 0.0, 0.0),
             pad("U1.2", "VCC", 0.0, 1.0),

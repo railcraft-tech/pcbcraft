@@ -253,6 +253,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
     use super::models::Models3D;
     use super::net_names::NetNames;
     use super::pad_mask::PadMask;
+    use super::port_immunity::PortImmunity;
     use super::routing_angles::RoutingAngles;
     use super::simulation::Simulation;
     use super::thermal_vias::ThermalVias;
@@ -281,6 +282,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
         &SeriesPassives,
         &Simulation,
         &FrequencyResponse,
+        &PortImmunity,
         &Logic,
         &EMCValidator,
     ];

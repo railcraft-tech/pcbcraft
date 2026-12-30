@@ -20,7 +20,7 @@ description: >
 | | Way | Takes values from the schematic | Says what it leaves out |
 |---|---|---|---|
 | 1 | A formula, or a test such as `Divider`, `TimeConstant`, or `ResistorPower` | yes | yes |
-| 2 | A ready script of the [pcbcraft](../pcbcraft/SKILL.md) skill: `hot-plug`, `inrush`, `filter-damping`, `emi-filter`, `pdn` | yes | yes |
+| 2 | A ready script of the [pcbcraft](../pcbcraft/SKILL.md) skill: `hot-plug`, `inrush`, `filter-damping`, `emi-filter`, `pdn`, `port-events` | yes | yes |
 | 3 | `schematic().circuit([...])` or `circuit()` in `script_run` | yes | yes |
 | 4 | `spice_run` with a netlist that you write | **no** | **no** |
 
@@ -34,6 +34,7 @@ All but the first need the program ngspice. [recipes.md](recipes.md) has nine ci
 | Peak when a supply is plugged in, inrush, I²t of a fuse, heat pulse in a switch | Simulate: several parts store energy and act on each other |
 | Does it ring, does it oscillate, how much damping | Simulate |
 | Impedance of a supply seen from the chip, load step | Simulate, with the inductance of tracks and capacitors |
+| ESD, surge, burst, or a dip at a connector | Simulate with `port-events` or `c.disturb`, with the clamp from its datasheet and its way to ground from the board |
 | Series resistor for a fast line, several receivers | Simulate, with impedance and delay from the board |
 | Bias point, gain, and edges of a transistor or op-amp stage | Simulate, with a model of the real part |
 | Impedance of a track, a gap in the plane, drop in the copper, temperature | A field: [pcbcraft-fields](../pcbcraft-fields/SKILL.md). Take its answer here as R, L, C, or a line |
@@ -50,7 +51,7 @@ Stay with it when you only miss something small:
 
 - A sweep, a tolerance, or a worst case is a loop with `c.set(...)`. A peak, a crossing, or an energy is `t.signal`, `t.crossings`, or `t.energy`.
 - An ESR, a cable, a clamp, or a converter is a resistor, an inductor, a diode, or a load.
-- A limit that has to hold after later changes is a test of the type `Simulation`, or `FrequencyResponse` for an impedance or a filter. A netlist cannot become one.
+- A limit that has to hold after later changes is a test of the type `Simulation`, `FrequencyResponse` for an impedance or a filter, or `PortImmunity` for a pulse at a connector. A netlist cannot become one.
 
 ## What the schematic does not say
 

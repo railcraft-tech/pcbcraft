@@ -5,17 +5,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use pcbcraft_domain::chart::labelled;
-use pcbcraft_domain::circuit::{Signal, Transient, Unit};
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::limits::{beyond, is_above, limit_schema, Limits, Reading};
+use super::over_time::{expect_schema, named_nets, Expected};
 use super::scheduler::TestContext;
 use super::validator::{ready_jobs, spec_schema, Job, Line, ValidatorInterface};
-use crate::circuit::arguments::amount;
-use crate::circuit::measure::{signal_of, unit_of, Window};
 use crate::circuit::spec::{with_circuit, CircuitSpec};
 use crate::circuit::TransientArgs;
 use crate::ports::CircuitSimulator;
@@ -32,21 +28,6 @@ struct Spec {
     time: Value,
     step: Option<Value>,
     expect: BTreeMap<String, Expected>,
-}
-
-/// The schema lets one of three through: a signal with limits, a signal with a
-/// level and the longest time beyond it, and the energy of a part with limits.
-#[derive(Debug, Deserialize)]
-struct Expected {
-    signal: Option<Value>,
-    energy: Option<String>,
-    #[serde(flatten)]
-    limits: Limits,
-    above: Option<Value>,
-    below: Option<Value>,
-    longest: Option<Value>,
-    from: Option<Value>,
-    to: Option<Value>,
 }
 
 impl ValidatorInterface for Simulation {
@@ -70,48 +51,11 @@ impl ValidatorInterface for Simulation {
 
     fn schema(&self) -> Value {
         let amount = json!({ "type": ["string", "number"] });
-        let level = limit_schema(&[Unit::Volt, Unit::Ampere]);
-        let has = |key: &str| json!({ "required": [key] });
         spec_schema(
             with_circuit(json!({
                 "time": amount,
                 "step": amount,
-                "expect": {
-                    "type": "object",
-                    "minProperties": 1,
-                    // A line is skipped by its first word.
-                    "propertyNames": { "pattern": "^\\S+$" },
-                    "additionalProperties": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "oneOf": [has("signal"), has("energy")],
-                        "anyOf": [has("min"), has("max"), has("longest")],
-                        "dependentSchemas": {
-                            "energy": {
-                                "properties": { "min": limit_schema(&[Unit::Joule]), "max": limit_schema(&[Unit::Joule]) },
-                                "not": has("longest")
-                            },
-                            "signal": { "properties": { "min": level, "max": level } },
-                            "above": has("longest"),
-                            "below": has("longest"),
-                            "longest": {
-                                "oneOf": [has("above"), has("below")],
-                                "not": { "anyOf": [has("min"), has("max")] }
-                            }
-                        },
-                        "properties": {
-                            "signal": {},
-                            "energy": { "type": "string", "minLength": 1 },
-                            "min": {},
-                            "max": {},
-                            "above": level,
-                            "below": level,
-                            "longest": limit_schema(&[Unit::Second]),
-                            "from": amount,
-                            "to": amount
-                        }
-                    }
-                }
+                "expect": expect_schema(&json!({}))
             })),
             &["project", "time", "expect"],
         )
@@ -134,7 +78,8 @@ impl ValidatorInterface for Simulation {
     }
 
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
-        let spec: Spec = serde_json::from_value(spec.clone()).context("spec Simulation")?;
+        let mut spec: Spec = serde_json::from_value(spec.clone()).context("spec Simulation")?;
+        spec.circuit.measure(ctx.boards)?;
         let graph = ctx.graph.load(Path::new(&spec.circuit.project))?;
         Ok(ready_jobs(file_name, spec.lines(&graph, ctx.simulator)?))
     }
@@ -150,90 +95,15 @@ impl Spec {
             line.with_context(|| name.clone())
         });
         let mut lines: Vec<Line> = lines.collect::<Result<_>>()?;
-        // A number never comes without what it does not know.
-        let gaps = circuit.gaps();
-        if let (Some(first), false) = (lines.first_mut(), gaps.is_empty()) {
-            let gaps = gaps.iter().map(|gap| format!("not simulated: {gap}"));
-            first.notes = gaps.collect();
+        if let Some(first) = lines.first_mut() {
+            first.notes = self.circuit.notes(&circuit);
         }
         Ok(lines)
     }
 
     fn unknown_nets(&self, graph: &NetGraph) -> Vec<String> {
-        let named = self.expect.iter().flat_map(|(name, expected)| {
-            let signal = expected.signal.as_ref().map(signal_of);
-            let nets = match signal {
-                Some(Ok(Signal::Net(net))) => vec![net],
-                Some(Ok(Signal::Between(one, other))) => vec![one, other],
-                Some(Ok(Signal::Current(_)) | Err(_)) | None => Vec::new(),
-            };
-            nets.into_iter()
-                .map(move |net| (format!("expect {name}"), net))
-        });
-        self.circuit.unknown_nets(graph, &named.collect::<Vec<_>>())
-    }
-}
-
-impl Expected {
-    fn line(&self, name: &str, result: &Transient) -> Result<Line> {
-        let (from, to) = Window::new(self.from.clone(), self.to.clone()).times(result)?;
-        if let Some(part) = &self.energy {
-            let own = Reading {
-                value: result.energy(part, from, to)?,
-                at: None,
-            };
-            let (name, what) = (format!("{name} {part}"), format!("the energy in {part}"));
-            return self.limits.line(&name, &what, Unit::Joule, [own; 2]);
-        }
-        let signal = signal_of(self.signal.as_ref().context("a limit needs its signal")?)?;
-        if let Some(longest) = &self.longest {
-            return self.time_beyond(name, &signal, longest, result, (from, to));
-        }
-        let own = result.summary(&signal, from, to)?;
-        let extremes = [(own.min, own.min_at), (own.max, own.max_at)].map(|(value, at)| Reading {
-            value,
-            at: Some((at, Unit::Second)),
-        });
-        let name = format!("{name} {signal}");
-        self.limits
-            .line(&name, &signal.to_string(), unit_of(&signal), extremes)
-    }
-
-    /// How long a signal stays beyond a level at a stretch.
-    fn time_beyond(
-        &self,
-        name: &str,
-        signal: &Signal,
-        longest: &Value,
-        result: &Transient,
-        window: (f64, f64),
-    ) -> Result<Line> {
-        let longest = amount(longest, Unit::Second).context("longest")?;
-        let (level, side) = match (&self.above, &self.below) {
-            (Some(level), None) => (level, "above"),
-            (None, Some(level)) => (level, "below"),
-            _ => anyhow::bail!("longest needs a level, above or below"),
-        };
-        let unit = unit_of(signal);
-        let level = amount(level, unit).context(side)?;
-        let found = result.longest_beyond(signal, level, side == "above", window)?;
-        let beyond_what = format!("{side} {}", labelled(level, unit.symbol()));
-        let time = |own: f64| labelled(own, Unit::Second.symbol());
-        let length = found.map_or(0.0, |own| own.length());
-        let finding = found.filter(|_| is_above(length, longest)).map(|own| {
-            let text = format!(
-                "{signal} is {beyond_what} for {} from {} on, longer than {}",
-                time(length),
-                time(own.from),
-                time(longest)
-            );
-            beyond(text, length, longest, Unit::Second)
-        });
-        let name = match found {
-            Some(_) => format!("{name} {signal} {beyond_what} for {}", time(length)),
-            None => format!("{name} {signal} never {beyond_what}"),
-        };
-        Ok(Line::from_findings(&name, finding.into_iter().collect(), 1))
+        self.circuit
+            .unknown_nets(graph, &named_nets(self.expect.iter()))
     }
 }
 

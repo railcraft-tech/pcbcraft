@@ -2,6 +2,7 @@
 //! as well, and the nets between them. It is written as a netlist for a simulator, and its result file is read
 //! and measured here.
 
+mod disturbance;
 mod gaps;
 mod netlist;
 mod rawfile;
@@ -9,6 +10,7 @@ mod response;
 mod transient;
 mod value;
 
+pub use disturbance::{Disturbance, Port, Supply, SurgePath};
 pub use netlist::{Analysis, Netlist, Sweep};
 pub use rawfile::{RawError, RawPlot};
 pub use response::{Response, Sample};

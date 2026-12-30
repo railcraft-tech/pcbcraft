@@ -1,0 +1,116 @@
+// What a disturbance at a connector does to the circuit behind it: a supply that
+// goes away, a discharge of static electricity, a surge, or a burst. Simulates
+// the clamp, the filter, and the capacitors at one pin with ngspice.
+//
+//   pin      the pin of the connector, for example "J1.1". Required
+//   events   what happens, by a name of your own, for example
+//            {"surge":{"kind":"surge","level":"500V","ohms":2},
+//             "dip":{"kind":"dip","to":"0V","for":"1ms"}}. Without it an "esd" of
+//            4 kV
+//   supply   the voltage that the port is fed with, for example "24V". A dip
+//            needs it
+//   clamps   the clamps of the circuit, by reference: the voltage where it begins
+//            to conduct, and what it has at which current, from the datasheet:
+//            {"D1":{"breakdown":26.7,"clamp":38.9,"clamp_at":15.4}}
+//   load     what the circuit takes at the port, in amperes (0)
+//   real     what the other parts are in use, by reference, for example
+//            {"C1":{"value":"5uF","esr":"3mΩ"}}
+//   watch    nets to look at, for example ["VIN","+5V"]. Without it the port
+//   ground   the net that everything returns to (GND)
+//   picture  1 also gives a picture of each event
+//
+// The parts are the resistors, capacitors, and coils that are on the net of the
+// pin, and those one step behind a resistor or a coil. The way from a clamp to
+// the ground plane is measured on the board and stands in `returns`: it adds some
+// 4 V for each nanohenry when 15 A come in one nanosecond. Fill the zones and
+// save first. `volts` has the lowest and the highest voltage of each net with
+// both signs of the pulse. Compare them with what the parts stand, and for a
+// clamp the energy with its datasheet. The generators have the waveforms of IEC
+// 61000-4-29, -4-2, -4-5, and -4-4, and are no proof that a product passes. What
+// an unprotected chip does with the pulse is not in it, and neither is what
+// jumps to other nets.
+
+import "real-parts" as parts;
+
+if ARGS.pin == () { throw "pass the pin, for example --arg pin=J1.1"; }
+let ground = ARGS.ground ?? "GND";
+let s = schematic();
+let zero = s.net(ground).net;
+let place = ARGS.pin.split(".");
+let own = s.pins(place[0]).filter(|pin| `${pin.pin}` == place[1]);
+if own.len() == 0 { throw `${place[0]} has no pin ${place[1]}`; }
+let port = own[0].net;
+if port == () || port == zero { throw `${ARGS.pin} is on ${port ?? "no net"}`; }
+
+// The parts at the pin, and one step behind those in the line.
+let nets = [port];
+let refs = [];
+for round in 0..2 {
+    let next = nets;
+    for part in s.parts {
+        let kind = part.ref.sub_string(0, 1);
+        if part.dnp || part.ref in refs || !(kind in ["R", "C", "L"]) || part.ref.len() < 2 { continue; }
+        if !(part.ref.sub_string(1, 1) in "0123456789") { continue; }
+        let ends = s.pins(part.ref).map(|pin| pin.net);
+        if ends.len() != 2 || !(ends[0] in nets || ends[1] in nets) { continue; }
+        // A part to a supply or another line leads away from the port.
+        refs.push(part.ref);
+        if kind != "C" { for end in ends { if end != zero && !(end in next) { next.push(end); } } }
+    }
+    nets = next;
+}
+let taken = parts::in_use(s, s.circuit(refs, #{ ground: ground }), ARGS.real ?? #{}, 1e-9);
+let c = taken.circuit;
+
+let b = board();
+let returns = #{};
+for name in (ARGS.clamps ?? #{}).keys() {
+    let pins = s.pins(name);
+    let foot = pins.filter(|pin| pin.net == zero);
+    let line = pins.filter(|pin| pin.net in nets);
+    if foot.len() == 0 || line.len() == 0 { throw `${name} is not between ${nets} and ${zero}`; }
+    let nh = b.inductance(`${name}.${foot[0].pin}`, zero).nh;
+    returns[name] = nh;
+    let args = ARGS.clamps[name];
+    if args.forward == () { args.forward = 0.9; args.at = 1; }
+    c.diode(name, [`below ${name}`, line[0].net], args);
+    c.inductor(`return ${name}`, [`below ${name}`, zero], #{ value: nh * 1e-9, resistance: "1mΩ" });
+}
+if (ARGS.load ?? 0) != 0 { c.current("load", [port, zero], ARGS.load); }
+// A port that nothing draws from would float.
+c.resistor("leak", [port, zero], "1M");
+
+let watch = (ARGS.watch ?? [port]).map(|net| s.net(net).net);
+let results = #{};
+let events = ARGS.events ?? #{ esd: #{ kind: "esd", level: "4kV" } };
+for name in events.keys() {
+    let signs = if events[name].kind == "dip" { [false] } else { [false, true] };
+    let volts = #{};
+    let joules = #{};
+    let lines = [];
+    for turned in signs {
+        let args = events[name];
+        if ARGS.supply != () { args.supply = ARGS.supply; }
+        if turned { args.turned = true; }
+        let d = c;
+        let look = d.disturb([port, zero], args);
+        let t = d.transient(#{ time: look.time, step: look.step });
+        for net in watch {
+            let own = t.signal(net);
+            let old = volts[net] ?? #{ min: own.min, max: own.max };
+            volts[net] = #{ min: min(old.min, own.min), max: max(old.max, own.max) };
+            lines.push(#{ name: if turned { `${net}, turned` } else { net }, points: t.points(net, 2000) });
+        }
+        for clamp in returns.keys() { joules[clamp] = max(joules[clamp] ?? 0.0, t.energy(clamp)); }
+    }
+    results[name] = #{ volts: volts, clampJoules: joules };
+    if ARGS.picture != () { emit(chart(lines, #{ x: "Time, s", y: "Voltage, V", title: `${name} at ${ARGS.pin}` })); }
+}
+#{
+    port: port,
+    parts: refs,
+    returns: returns,
+    events: results,
+    assumed: taken.assumed,
+    guessed: taken.guessed,
+}

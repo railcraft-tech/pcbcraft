@@ -93,6 +93,19 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
             })
         },
     );
+    registrar.method(
+        TYPE,
+        "disturb",
+        |own: &mut Circuit, nets: Array, args: Map| -> Fallible<Dynamic> {
+            let disturb = || {
+                let [net, back] = arguments::<[String; 2]>(nets.into())?;
+                own.model
+                    .disturb_with([&net, &back], arguments(args.into())?)
+            };
+            let answer = disturb().map_err(|err| wrong("disturb", format!("{err:#}")))?;
+            dynamic("Circuit.disturb", answer)
+        },
+    );
     registrar.getter(TYPE, "parts", |own: &mut Circuit| {
         dynamic("Circuit.parts", own.model.parts())
     });

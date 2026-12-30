@@ -5,7 +5,7 @@ use pcbcraft_domain::circuit::{
     read, read_written, Breakdown, Channel, Diode, Drive, Element, GateCharge, Mosfet, Unit,
 };
 use pcbcraft_domain::names::unknown;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PartKind {
@@ -146,6 +146,41 @@ pub(super) fn element(kind: PartKind, args: &Map<String, Value>) -> Result<Eleme
             )?,
         },
     })
+}
+
+/// An element that a disturbance is made of, as somebody would describe it.
+pub(super) fn described(element: &Element) -> (PartKind, Map<String, Value>) {
+    let source = |drive: &Drive| match drive {
+        Drive::Constant(value) => json!({ "value": value }),
+        Drive::Points(points) => json!({ "points": points }),
+        Drive::Pulses { low, high, .. } => json!({ "pulse": [low, high] }),
+    };
+    let (kind, args) = match element {
+        Element::Resistor { ohms } => (PartKind::Resistor, json!({ "value": ohms })),
+        Element::Capacitor {
+            farads, esr, esl, ..
+        } => {
+            let args = json!({ "value": farads, "esr": esr, "esl": esl });
+            (PartKind::Capacitor, args)
+        }
+        Element::Inductor {
+            henries,
+            resistance,
+            ..
+        } => {
+            let args = json!({ "value": henries, "resistance": resistance });
+            (PartKind::Inductor, args)
+        }
+        Element::Voltage(drive) => (PartKind::Voltage, source(drive)),
+        Element::Current(drive) => (PartKind::Current, source(drive)),
+        Element::Diode(_) => (PartKind::Diode, json!({})),
+        Element::Mosfet(_) => (PartKind::Mosfet, json!({})),
+        Element::Load { watts, above } => {
+            (PartKind::Load, json!({ "power": watts, "above": above }))
+        }
+    };
+    let args = args.as_object().cloned().unwrap_or_default();
+    (kind, args)
 }
 
 const NO_VALUE: &str = "it needs a value";

@@ -2,6 +2,7 @@
 //! schematic or described by hand, and the questions about it.
 
 pub(crate) mod arguments;
+pub(crate) mod disturb;
 pub mod measure;
 mod raw;
 mod run;
@@ -329,6 +330,11 @@ impl Circuit {
 
     pub fn nets(&self) -> Vec<&str> {
         self.model.nets()
+    }
+
+    /// The net that voltages are counted from.
+    pub(crate) fn ground(&self) -> &str {
+        &self.model.ground
     }
 
     /// The full name of a net that a part of it is on.

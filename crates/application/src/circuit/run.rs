@@ -23,8 +23,8 @@ const POINTS_PER_DECADE: u32 = 30;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransientArgs {
-    time: Value,
-    step: Option<Value>,
+    pub(super) time: Value,
+    pub(super) step: Option<Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -202,7 +202,7 @@ mod tests {
     fn each_limit_is_a_line_and_the_first_says_what_is_missing() {
         let own = spec(json!({
             "peak": { "signal": "VIN", "max": "25V" },
-            "settled": { "signal": "VIN", "min": "11V", "max": "13V", "from": "95us" },
+            "settled": { "signal": "VIN", "max": "13V", "from": "95us" },
             "surge": { "signal": "I(wire)", "max": "50A", "min": "-1A" }
         }));
         let lines = own.lines(&graph(), &Ringing).unwrap();
@@ -232,6 +232,34 @@ mod tests {
             ]
         );
         assert!(lines[1].notes.is_empty());
+    }
+
+    #[test]
+    fn a_calculation_that_ends_too_early_is_no_answer() {
+        // It goes from 30 V at 10 µs to 12 V at 100 µs, and the time ends there.
+        let own = spec(json!({
+            "low": { "signal": "VIN", "below": "14V", "longest": "50us", "from": "50us" },
+            "min": { "signal": "VIN", "min": "11V" },
+            "on": { "signal": "VIN", "min": "11V", "from": "15us" },
+            "settled": { "signal": "VIN", "min": "11V", "from": "15us", "to": "95us" }
+        }));
+        let lines = own.lines(&graph(), &Ringing).unwrap();
+        let of = |name: &str| {
+            let line = lines.iter().find(|own| own.name.starts_with(name));
+            line.unwrap()
+        };
+        assert_eq!(of("low").status, TestStatus::Warning);
+        assert_eq!(
+            of("low").texts(),
+            ["VIN is still below 14 V when the calculation ends at 100 µs, so nobody knows whether it is for longer than 50 µs: take a longer time"]
+        );
+        assert_eq!(of("min").status, TestStatus::Failed);
+        assert_eq!(of("on").status, TestStatus::Warning);
+        assert_eq!(
+            of("on").texts(),
+            ["VIN still falls when the calculation ends, 12 V at 100 µs, and gets below 11 V if it goes on like this: take a longer time"]
+        );
+        assert_eq!(of("settled").status, TestStatus::Passed);
     }
 
     #[test]

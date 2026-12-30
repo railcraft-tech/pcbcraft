@@ -277,10 +277,12 @@ fn discharge(factor: f64) -> Vec<(f64, f64)> {
             .sum()
     };
     let times = times(&[(5e-9, 0.1e-9), (20e-9, 0.5e-9), (200e-9, 3e-9)]);
-    times
-        .into_iter()
-        .map(|time| (time, factor * current(time)))
-        .collect()
+    let points = times.into_iter();
+    let mut points: Vec<_> = points.map(|time| (time, factor * current(time))).collect();
+    // The generator is empty now. A rest of the current would charge what has no
+    // way to the ground for as long as somebody looks.
+    points.push((203e-9, 0.0));
+    points
 }
 
 fn burst(volts: f64, pulses: u32, period: f64) -> Vec<(f64, f64)> {
@@ -337,6 +339,12 @@ mod tests {
         let turned = Disturbance::Discharge { volts: 2e3 }.turned().unwrap();
         assert_eq!(turned, Disturbance::Discharge { volts: -2e3 });
         assert_eq!(turned.turned().unwrap().turned(), Some(turned));
+        // What 150 pF have at 4 kV, and nothing after that.
+        let steps = points.windows(2);
+        let areas = steps.map(|own| (own[1].0 - own[0].0) * (own[0].1 + own[1].1) / 2.0);
+        let charge: f64 = areas.sum();
+        assert!((0.4e-6..0.8e-6).contains(&charge), "{charge:e}");
+        assert_eq!(points[points.len() - 1].1, 0.0);
     }
 
     #[test]

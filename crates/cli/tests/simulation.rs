@@ -245,6 +245,10 @@ fn ngspice_disturbs_a_port() {
     assert!((own / 15.0 - 1.0).abs() < 0.15, "{own}");
     let own = alone(json!("1MΩ"), esd, volts.clone())[0].1;
     assert!((4e3..6e3).contains(&own), "{own}");
+    // Nothing more comes when somebody looks for longer.
+    let late = json!({ "kind": "esd", "level": "4kV", "time": "100us" });
+    let own = alone(json!("1MΩ"), late, volts.clone())[0].1;
+    assert!((4e3..6e3).contains(&own), "{own}");
     let energy = alone(
         json!(8),
         surge(2),

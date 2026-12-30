@@ -50,6 +50,8 @@ What a disturbance at a connector does to the circuit behind it: a supply that g
 | `surge` | `level`, and `ohms`: 2 between the lines of a supply, 12 from a line to the earth, 42 on a line of signals | 1.2/50 µs into an open port, and 8/20 µs into a short (IEC 61000-4-5) |
 | `burst` | `level`, `pulses`, 3 by default, and `every`, `10us` by default | Pulses that rise in 5 ns and take 50 ns, through 33 nF into a supply or 100 pF into a line of signals (IEC 61000-4-4). A whole burst has 75 of them. When something still moves from pulse to pulse, a note says so |
 
+Each event can have `time`: how long to look, counted from its beginning. By default that is 200 ns for `esd`, 120 µs for `surge`, three times `for` for a `dip`, and until the last period is over for a `burst`. A capacitor behind a resistor is charged for longer than a discharge lasts. When a signal is still on its way to its limit at the end, the line is a warning that asks for more time.
+
 All but `dip` are calculated with both signs, and each text begins with the one that it is about.
 
 ## The way to the ground

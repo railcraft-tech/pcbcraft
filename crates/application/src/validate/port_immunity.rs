@@ -62,6 +62,8 @@ struct Limit {
 struct Event {
     name: String,
     what: Disturbance,
+    /// How long to look at it.
+    time: f64,
     nets: [String; 2],
     pin: String,
     supply: SupplyArgs,
@@ -105,7 +107,7 @@ impl ValidatorInterface for PortImmunity {
         let amount = json!({ "type": ["string", "number"] });
         let name = json!({ "type": "string", "minLength": 1 });
         let event = |kind: &str, required: &[&str], own: Value| {
-            let mut properties = json!({ "kind": { "const": kind } });
+            let mut properties = json!({ "kind": { "const": kind }, "time": amount });
             if let (Some(all), Value::Object(own)) = (properties.as_object_mut(), own) {
                 all.extend(own);
             }
@@ -269,8 +271,10 @@ impl Spec {
                 events.is_none_or(|events| events.contains(&name))
             });
             let limits = limits.map(|(name, limit)| (name.clone(), limit.expected.clone()));
+            let (what, time) = args.read().with_context(|| name.clone())?;
             Ok(Event {
-                what: args.read().with_context(|| name.clone())?,
+                what,
+                time,
                 nets: nets.clone(),
                 pin: self.port.pin.clone(),
                 supply: self.port.supply.clone(),
@@ -326,7 +330,7 @@ impl Event {
     fn result(&self, simulator: &dyn CircuitSimulator, what: &Disturbance) -> Result<Transient> {
         let mut circuit = Circuit::clone(&self.circuit);
         let [net, back] = &self.nets;
-        let args = circuit.disturb([net, back], what, &self.supply)?;
+        let args = circuit.disturb([net, back], what, self.time, &self.supply)?;
         circuit.transient(simulator, &args, LIMIT)
     }
 }
@@ -396,6 +400,7 @@ mod tests {
             json!({ "kind": "dip", "for": "10ms" }),
             json!({ "kind": "surge", "level": "1kV", "ohms": "12Ω" }),
             json!({ "kind": "burst", "level": "1kV", "every": "200us", "pulses": 5 }),
+            json!({ "kind": "esd", "level": "4kV", "time": "5us" }),
         ] {
             assert!(with(right.clone()), "{right}");
         }
@@ -414,7 +419,7 @@ mod tests {
     fn what_an_event_cannot_be_is_said() {
         let read = |event: Value| {
             let args: EventArgs = serde_json::from_value(event).unwrap();
-            args.read()
+            args.read().map(|(what, _)| what)
         };
         for (event, wanted) in [
             (json!({ "kind": "esd", "level": "0V" }), "above 0"),
@@ -424,6 +429,10 @@ mod tests {
             ),
             (json!({ "kind": "dip", "for": "1us" }), "10 us or longer"),
             (
+                json!({ "kind": "esd", "level": "4kV", "time": "50ns" }),
+                "time is 200 ns or longer",
+            ),
+            (
                 json!({ "kind": "burst", "level": "1kV", "pulses": 0 }),
                 "1 to 100",
             ),
@@ -431,6 +440,9 @@ mod tests {
             let err = format!("{:#}", read(event).unwrap_err());
             assert!(err.contains(wanted), "{err}");
         }
+        let esd = json!({ "kind": "esd", "level": "4kV", "time": "5us", "for": "1ms" });
+        let err = serde_json::from_value::<EventArgs>(esd).unwrap_err();
+        assert!(err.to_string().contains("unknown field `for`"), "{err}");
         let surge = read(json!({ "kind": "surge", "level": "1kV" })).unwrap();
         assert_eq!(told(&surge), "1 kV between the lines");
         assert_eq!(told(&surge.turned().unwrap()), "-1 kV between the lines");

@@ -2,7 +2,7 @@
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::chart::labelled;
-use pcbcraft_domain::circuit::{Signal, Transient, Unit};
+use pcbcraft_domain::circuit::{Signal, Summary, Transient, Unit};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -11,6 +11,11 @@ use super::validator::Line;
 use crate::circuit::arguments::amount;
 use crate::circuit::measure::{signal_of, unit_of, Window};
 use crate::circuit::spec::Named;
+use crate::ports::{Finding, TestStatus};
+
+/// How many tenths of the time a signal gets to reach its limit, when it goes on
+/// as it was at the end. What is slower than that has settled.
+const TENTHS: f64 = 100.0;
 
 /// The schema lets one of three through: a signal with limits, a signal with a
 /// level and the longest time beyond it, and the energy of a part with limits.
@@ -125,9 +130,61 @@ impl Expected {
             value,
             at: Some((at, Unit::Second)),
         });
-        let name = format!("{name} {signal}");
-        self.limits
-            .line(&name, &signal.to_string(), unit_of(&signal), extremes)
+        let unit = unit_of(&signal);
+        let line = self.limits.line(
+            &format!("{name} {signal}"),
+            &signal.to_string(),
+            unit,
+            extremes,
+        )?;
+        let mut findings = line.details;
+        findings.extend(self.unfinished(&signal, &own, result, (from, to))?);
+        let count = findings.len();
+        Ok(Line::from_findings(&line.name, findings, count))
+    }
+
+    /// A warning when the calculation ends while a signal is on its way to its
+    /// limit. In each tenth of the time it is taken to go on by the same share of
+    /// the tenth before, as a capacitor does that is charged through a resistor.
+    fn unfinished(
+        &self,
+        signal: &Signal,
+        own: &Summary,
+        result: &Transient,
+        (from, to): (f64, f64),
+    ) -> Result<Option<Finding>> {
+        let tenth = (to - from) / 10.0;
+        let before = result.at(signal, to - tenth)?;
+        let earlier = result.at(signal, to - 2.0 * tenth)?;
+        let moved = own.last - before;
+        let (limit, extreme_at, way, side) = match moved > 0.0 {
+            true => (&self.limits.max, own.max_at, "rises", "above"),
+            false => (&self.limits.min, own.min_at, "falls", "below"),
+        };
+        let Some(limit) = limit else {
+            return Ok(None);
+        };
+        let unit = unit_of(signal);
+        let limit = amount(limit, unit)?;
+        let share = moved / (before - earlier);
+        let left = match share > 0.0 && share < 1.0 {
+            true => moved.abs() * share / (1.0 - share),
+            false => f64::INFINITY,
+        };
+        let room = (limit - own.last) * moved.signum();
+        let is_last = to >= result.end() && extreme_at >= to - tenth / 10.0;
+        if !is_last || room <= 0.0 || room > left.min(moved.abs() * TENTHS) {
+            return Ok(None);
+        }
+        let [last, limit_told] = [own.last, limit].map(|own| labelled(own, unit.symbol()));
+        let end = labelled(to, Unit::Second.symbol());
+        let text = format!(
+            "{signal} still {way} when the calculation ends, {last} at {end}, and gets {side} {limit_told} if it goes on like this: take a longer time"
+        );
+        Ok(Some(Finding {
+            status: Some(TestStatus::Warning),
+            ..beyond(text, own.last, limit, unit)
+        }))
     }
 
     /// How long a signal stays beyond a level at a stretch.
@@ -151,6 +208,22 @@ impl Expected {
         let beyond_what = format!("{side} {}", labelled(level, unit.symbol()));
         let time = |own: f64| labelled(own, Unit::Second.symbol());
         let length = found.map_or(0.0, |own| own.length());
+        let end = result.end();
+        let is_open = window.1 >= end && {
+            let by = result.at(signal, end)? - level;
+            by != 0.0 && (by > 0.0) == (side == "above")
+        };
+        let open = (is_open && !is_above(length, longest)).then(|| {
+            let text = format!(
+                "{signal} is still {beyond_what} when the calculation ends at {}, so nobody knows whether it is for longer than {}: take a longer time",
+                time(end),
+                time(longest)
+            );
+            Finding {
+                status: Some(TestStatus::Warning),
+                ..beyond(text, length, longest, Unit::Second)
+            }
+        });
         let finding = found.filter(|_| is_above(length, longest)).map(|own| {
             let text = format!(
                 "{signal} is {beyond_what} for {} from {} on, longer than {}",
@@ -164,6 +237,10 @@ impl Expected {
             Some(_) => format!("{name} {signal} {beyond_what} for {}", time(length)),
             None => format!("{name} {signal} never {beyond_what}"),
         };
-        Ok(Line::from_findings(&name, finding.into_iter().collect(), 1))
+        Ok(Line::from_findings(
+            &name,
+            finding.or(open).into_iter().collect(),
+            1,
+        ))
     }
 }

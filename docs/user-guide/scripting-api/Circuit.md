@@ -142,7 +142,7 @@ Puts the generator of a disturbance between two nets, the port and the one where
 | `surge` | `level`, and `ohms`: 2 between the lines of a supply, 12 to the earth, 42 on a line of signals |
 | `burst` | `level`, `pulses`, 3 by default, and `every`, `10us` by default |
 
-`supply` and `supply_ohms` feed the port, and `turned: true` gives a pulse the other sign. The waveforms are those of the standards, and no result proves that a product passes. The current out of the supply is `I(event feed)`.
+`supply` and `supply_ohms` feed the port, and `turned: true` gives a pulse the other sign. With `time` you look for longer than the event itself takes, for example when a capacitor behind a resistor is still being charged. The waveforms are those of the standards, and no result proves that a product passes. The current out of the supply is `I(event feed)`.
 
 ## What is in it
 

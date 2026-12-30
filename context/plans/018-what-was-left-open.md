@@ -72,7 +72,7 @@ Work is divided between three agents and me. Each has a branch from `open-points
 | Phase | What | Done |
 |---|---|---|
 | 1 | Panels | |
-| 2 | Single functions | |
+| 2 | Single functions | 2026-12-30, installed |
 | 3 | Large functions | |
 | 4 | What waited for use | |
 | 5 | All suites, trials on copies of real boards, review | |

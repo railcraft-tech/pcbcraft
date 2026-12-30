@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pcbcraft_domain::fab;
 use pcbcraft_domain::geometry::{
-    polygon, rectangle, BoardGeometry, ClearanceClass, Outline, Shape, Source,
+    polygon, rectangle, BoardGeometry, ClearanceClass, FootprintName, Outline, Shape, Source,
 };
 use pcbcraft_domain::panel::Side;
 use pcbcraft_domain::validate::ViolationItem;
@@ -52,7 +52,19 @@ fn copper(x: f64, y: f64, size: f64) -> Shape {
 fn board(width: f64, height: f64, mut shapes: Vec<Shape>) -> BoardGeometry {
     let outline = rectangle(Point::new(width / 2.0, height / 2.0), width, height);
     shapes.push(shape(Source::Edge, "Edge.Cuts", None, outline));
-    BoardGeometry { shapes, ..empty() }
+    let parts = shapes.iter().filter_map(|own| own.reference.as_deref());
+    let footprints = parts.map(|part| {
+        let name = match part.starts_with('C') {
+            true => "Capacitor_SMD:C_1206_3216Metric",
+            false => "Package_DFN_QFN:QFN-80",
+        };
+        FootprintName::named(part, name)
+    });
+    BoardGeometry {
+        footprints: footprints.collect(),
+        shapes,
+        ..empty()
+    }
 }
 
 fn empty() -> BoardGeometry {
@@ -195,6 +207,51 @@ fn tabs_keep_away_from_parts_and_most_of_all_from_capacitors() {
     assert_eq!(at(&below, "top"), at(&below, "bottom"));
     assert_eq!(below["fabricator"]["overEdge"][0]["part"], "J1");
     assert_eq!(below["fabricator"]["overEdge"][0]["mm"], 2.0);
+}
+
+#[test]
+fn every_part_that_a_tab_bends_is_named_and_ceramic_ones_first() {
+    // C3 has a plus and a minus, so it is no ceramic one.
+    let shapes = vec![
+        part("J1", 1.5, 3.5, 1.0),
+        part("U1", 3.0, 10.0, 4.0),
+        part("C1", 4.0, 14.0, 2.0),
+        part("C2", 4.0, 7.0, 2.0),
+        part("C3", 2.0, 14.5, 2.0),
+        part("R9", 18.0, 10.0, 1.0),
+    ];
+    let mut board = board(20.0, 20.0, shapes);
+    for own in &mut board.footprints {
+        if own.reference == "C3" {
+            own.name = "Capacitor_SMD:CP_Elec_4x5.3".into();
+        }
+    }
+    let files = fake(board);
+    let column = wishes(2, 1, Cut::Tabs, Rails::Frame);
+    let mut places = Places::default();
+    places.add(Side::Left, 10.0);
+    let (answer, _) = asked(&files, column, TabSides::At(places)).unwrap();
+    let own = &answer["tabs"]["onEachBoard"]["left"][0];
+    assert_eq!(own["nearest"]["part"], "U1", "{answer}");
+    let named = own["tooNear"].as_array().unwrap().iter();
+    let named: Vec<&str> = named.map(|own| own["part"].as_str().unwrap()).collect();
+    assert_eq!(named, ["C2", "C1", "U1", "C3"], "{own}");
+    let note = &answer["notes"][0].as_str().unwrap();
+    assert!(note.contains("the board bends where a tab"), "{note}");
+    let at = |part: &str| note.find(part).unwrap_or_else(|| panic!("{part}: {note}"));
+    assert!(at("C1 (") < at("U1 (") && at("U1 (") < at("C3 ("), "{note}");
+    assert!(!note.contains("R9"), "{note}");
+}
+
+#[test]
+fn a_plug_along_the_whole_side_does_not_hide_the_capacitor_behind_it() {
+    let plug = rectangle(Point::new(2.0, 15.0), 3.0, 30.0);
+    let mut shapes = vec![part("C1", 6.0, 15.0, 3.0)];
+    shapes.push(shape(Source::Graphic, "F.Fab", Some("J1"), plug));
+    let files = fake(board(20.0, 30.0, shapes));
+    let column = wishes(2, 1, Cut::Tabs, Rails::Frame);
+    let (answer, _) = asked(&files, column, on(&[Side::Left])).unwrap();
+    assert!((at(&answer, "left")[0] - 15.0).abs() > 4.0, "{answer}");
 }
 
 #[test]

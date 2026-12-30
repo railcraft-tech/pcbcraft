@@ -103,6 +103,10 @@ Written down as they are made, each worker under a heading of their own.
 - `tab_at` replaces the search, so it does not go together with `tab_sides`. Its numbers are places on the board, as the answer gives them.
 - `auto` never chooses one side by itself.
 
+**R-27, parts near a tab.** The note names every part that is too near, once, with the tab that is nearest to it, and `tabs.onEachBoard` lists them for each tab as `tooNear`. Too near is what the search already goes by: 3 mm, and 5 mm for a ceramic capacitor. A capacitor counts as ceramic when its footprint does not begin with `CP`, KiCad's sign for one with a plus and a minus. Before, every reference with a `C` counted.
+
+The list showed that the search was blind behind a connector. It compared places by the worst part alone, and on the decoder J1 is 0.3 mm from every place of its side, so all places were equal and the middle won, 0.59 mm from C603, a 1206. Now the lacks of all parts are added up, as squares, so that one part that nearly touches weighs more than several at half the distance. The same side now gets its tab at 103, with no ceramic capacitor closer than 5 mm.
+
 ### Converters, pairs, and stacks of boards (B)
 
 ### Solids and logic (C)

@@ -52,7 +52,7 @@ Make a panel of your own when:
 
 ## Where the tabs go
 
-pcbcraft looks for places by itself, the same ones on every copy. A tab is at least 3 mm away from parts and 5 mm from capacitors, because breaking bends the board. When a side has no such place, the tab goes where the parts are farthest, and `notes` names those that are near. Where a tab would touch copper, a hole, or a part there is none, and `notes` says what is in the way.
+pcbcraft looks for places by itself, the same ones on every copy. A tab is at least 3 mm away from parts, and 5 mm from ceramic capacitors, which crack first: breaking a tab bends the board. When a side has no such place, the tab goes where the parts are farthest, and `notes` names **all** that are too near, the ceramic capacitors before the others. Pay attention to large ones, 1206 and up, that lie across the tab. Where a tab would touch copper, a hole, or a part there is none, and `notes` says what is in the way.
 
 A board that cannot be held is refused with the reasons. Then try other `--tab-sides`, a narrower `--tab-width`, or move what is in the way.
 
@@ -79,7 +79,7 @@ Nothing is searched then. A tab near a part is made and named in `notes`, and on
 | `ok` | `false` when KiCad finds an error that the board does not have. Then nothing is written, and the exit code is 1 |
 | `written` | Whether the files are there |
 | `sizeMm`, `copies` | The size of the panel, and how far each copy is from the board (`by`, in millimetres) |
-| `tabs` | How many tabs and holes, how far the holes reach into the board, and the tabs of one board (`onEachBoard`) with the nearest part |
+| `tabs` | How many tabs and holes, how far the holes reach into the board, and the tabs of one board (`onEachBoard`) with the `nearest` part and all that are `tooNear` |
 | `vCuts` | The number of V-cuts |
 | `marks` | The number of fiducials and tooling holes |
 | `fabricator.breaks` | Limits of the fabricator that the panel does not keep. The panel is written all the same |

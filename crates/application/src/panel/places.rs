@@ -1,7 +1,8 @@
 //! Where the tabs go: away from parts, copper, and holes, and at the same places
 //! on every copy. Or where somebody wants them, when nothing is in the way there.
 
-use std::collections::BTreeSet;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use pcbcraft_domain::fab::FabProfile;
 use pcbcraft_domain::geometry::{
@@ -10,6 +11,7 @@ use pcbcraft_domain::geometry::{
 };
 use pcbcraft_domain::panel::{Edges, Foot, Layout, Panel, PanelError, Places, Side, BITE_MM};
 
+use super::hundredths;
 use super::limits::listed;
 use crate::validate::body_shapes;
 
@@ -18,9 +20,9 @@ const EVERY_MM: f64 = 55.0;
 const STEP_MM: f64 = 0.5;
 /// From the end of a tab to a corner of the board, and to the next tab.
 const APART_MM: f64 = 1.0;
-/// Breaking a tab bends the board. Capacitors crack first.
+/// Breaking a tab bends the board. Ceramic capacitors crack first.
 const TO_PART_MM: f64 = 3.0;
-const TO_CAPACITOR_MM: f64 = 5.0;
+const TO_CERAMIC_MM: f64 = 5.0;
 /// A board up to this size is held well enough by two sides.
 const SMALL_MM: f64 = 30.0;
 /// So far an edge may be behind the side of the board without a longer tab.
@@ -59,32 +61,58 @@ enum Kind {
     Copper,
     Hole,
     /// What the part looks like from above.
-    Body(String),
+    Body {
+        part: String,
+        is_ceramic: bool,
+    },
 }
 
-/// The part nearest to a tab.
+/// A part near a tab.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Near {
     pub part: String,
     pub mm: f64,
+    is_ceramic: bool,
+}
+
+impl Near {
+    fn wanted_mm(&self) -> f64 {
+        match self.is_ceramic {
+            true => TO_CERAMIC_MM,
+            false => TO_PART_MM,
+        }
+    }
+
+    pub fn is_too_near(&self) -> bool {
+        self.mm < self.wanted_mm()
+    }
+
+    /// What cracks first comes first, and then what is nearest.
+    fn order(&self, other: &Self) -> Ordering {
+        let ceramic = other.is_ceramic.cmp(&self.is_ceramic);
+        ceramic.then(self.mm.total_cmp(&other.mm))
+    }
 }
 
 #[derive(Debug, Clone)]
 struct Spot {
     along: f64,
-    /// 1 when every part is as far away as it should be.
-    score: f64,
+    /// 0 when every part is as far away as it should be. All that are not count,
+    /// and near ones far more: a connector along the whole side is equally near
+    /// everywhere, and then the capacitors behind it decide.
+    strain: f64,
     /// How far the holes may go into the board.
     into: f64,
-    near: Vec<(Side, Option<Near>)>,
+    /// The parts around it at each side.
+    near: Vec<(Side, Vec<Near>)>,
 }
 
 pub(super) struct Placed {
     pub panel: Panel,
     pub places: Places,
     pub into_mm: f64,
-    /// The part nearest to each tab.
-    pub near: Vec<(Side, f64, Option<Near>)>,
+    /// The parts around each tab.
+    pub near: Vec<(Side, f64, Vec<Near>)>,
     pub notes: Vec<String>,
 }
 
@@ -151,11 +179,11 @@ impl<'a> Finder<'a> {
         let level = self.search(&[Side::Top, Side::Bottom]);
         let upright = self.search(&[Side::Left, Side::Right]);
         let is_small = self.layout.board.longer_side() <= SMALL_MM;
-        let score = |own: &Found| own.spots.iter().map(|spot| spot.score).fold(1.0, f64::min);
+        let strain = |own: &Found| own.spots.iter().map(|spot| spot.strain).sum::<f64>();
         let is_level_better = match (level.is_full(), upright.is_full()) {
             (true, false) => true,
             (false, true) => false,
-            _ => score(&level) >= score(&upright),
+            _ => strain(&level) <= strain(&upright),
         };
         let [better, other] = match is_level_better {
             true => [&level, &upright],
@@ -229,19 +257,14 @@ impl<'a> Finder<'a> {
         let mut places = Places::default();
         let (mut near, mut notes) = (Vec::new(), Vec::new());
         let mut into = BITE_MM / 2.0;
-        let mut close = BTreeSet::new();
         for own in used {
             for spot in &own.spots {
                 own.sides
                     .iter()
                     .for_each(|side| places.add(*side, spot.along));
                 into = into.min(spot.into);
-                for (side, part) in &spot.near {
-                    if let Some(Near { part, mm }) = part.as_ref().filter(|_| spot.score < 1.0) {
-                        close.insert(format!("{part} ({mm:.1} mm)"));
-                    }
-                    near.push((*side, spot.along, part.clone()));
-                }
+                let own = spot.near.iter();
+                near.extend(own.map(|(side, parts)| (*side, spot.along, parts.clone())));
             }
             if own.spots.len() < own.wanted {
                 notes.push(format!(
@@ -253,16 +276,12 @@ impl<'a> Finder<'a> {
                 ));
             }
         }
-        if !close.is_empty() {
-            let close: Vec<String> = close.into_iter().collect();
-            notes.push(format!(
-                "parts near a tab, which bend with the board when it is broken off: {}. {TO_PART_MM} mm are better, and {TO_CAPACITOR_MM} mm for a capacitor",
-                close.join(", ")
-            ));
-        }
         // To a hundredth, so that rounding brings no hole nearer.
         let into = (into * 100.0 + 1e-6).floor() / 100.0;
         let panel = Panel::build(self.layout, self.edges, &places, into)?;
+        let held = panel.sides();
+        near.retain(|(side, ..)| held.contains(side));
+        notes.extend(too_near(&near));
         notes.extend(one_sided(&panel));
         Ok(Placed {
             panel,
@@ -293,7 +312,7 @@ impl<'a> Finder<'a> {
                     Ok(spot) => {
                         let is_better = best
                             .as_ref()
-                            .is_none_or(|best| spot.score > best.score + 1e-9);
+                            .is_none_or(|best| spot.strain < best.strain - 1e-9);
                         if is_better {
                             best = Some(spot);
                         }
@@ -302,7 +321,7 @@ impl<'a> Finder<'a> {
                         blockers.insert(blocker);
                     }
                 }
-                if best.as_ref().is_some_and(|best| best.score >= 1.0) {
+                if best.as_ref().is_some_and(|best| best.strain <= 0.0) {
                     break;
                 }
             }
@@ -320,7 +339,7 @@ impl<'a> Finder<'a> {
     fn spot(&self, sides: &[Side], along: f64) -> Result<Spot, String> {
         let mut spot = Spot {
             along,
-            score: 1.0,
+            strain: 0.0,
             into: BITE_MM / 2.0,
             near: Vec::new(),
         };
@@ -367,9 +386,9 @@ impl<'a> Finder<'a> {
             return Err("an edge far behind the side of the board".into());
         }
         if depth > UNEVEN_MM {
-            spot.score = spot.score.min(gap / (gap + depth));
+            spot.strain += (depth / (gap + depth)).powi(2);
         }
-        let mut near: Option<Near> = None;
+        let mut near: BTreeMap<&str, Near> = BTreeMap::new();
         for own in &self.obstacles {
             if window_gap(own.window, tab) > NEAR_MM {
                 continue;
@@ -387,28 +406,64 @@ impl<'a> Finder<'a> {
                     return Err("a hole at the edge".into());
                 }
                 Kind::Hole => {}
-                Kind::Body(part) => {
+                Kind::Body { part, is_ceramic } => {
                     if overlap_depth(&tab_outline, &own.outline) > OVER_MM {
                         return Err(part.clone());
                     }
-                    let wanted = if is_capacitor(part) {
-                        TO_CAPACITOR_MM
-                    } else {
-                        TO_PART_MM
-                    };
-                    spot.score = spot.score.min(gap / wanted);
-                    if near.as_ref().is_none_or(|near| gap < near.mm) {
-                        near = Some(Near {
-                            part: part.clone(),
-                            mm: gap,
-                        });
-                    }
+                    let of_part = near.entry(part).or_insert_with(|| Near {
+                        part: part.clone(),
+                        mm: gap,
+                        is_ceramic: *is_ceramic,
+                    });
+                    of_part.mm = of_part.mm.min(gap);
                 }
             }
         }
+        let mut near: Vec<Near> = near.into_values().collect();
+        near.sort_by(Near::order);
+        let too_near = near.iter().filter(|own| own.is_too_near());
+        let strains = too_near.map(|own| (1.0 - own.mm / own.wanted_mm()).powi(2));
+        spot.strain += strains.sum::<f64>();
         spot.near.push((side, near));
         Ok(())
     }
+}
+
+/// All parts that a tab bends too much, each at the tab nearest to it.
+fn too_near(near: &[(Side, f64, Vec<Near>)]) -> Option<String> {
+    let all = near.iter().flat_map(|(side, _, parts)| {
+        let parts = parts.iter().filter(|own| own.is_too_near());
+        parts.map(|own| (own, *side))
+    });
+    let mut all: Vec<(&Near, Side)> = all.collect();
+    all.sort_by(|(one, _), (other, _)| one.order(other));
+    let mut known = HashSet::new();
+    all.retain(|(own, _)| known.insert(own.part.as_str()));
+    let mut told = "the board bends where a tab is broken off".to_string();
+    let kinds = [
+        (true, "Ceramic capacitors, which crack first,"),
+        (false, "Other parts"),
+    ];
+    for (is_ceramic, kind) in kinds {
+        let own = all.iter().filter(|(own, _)| own.is_ceramic == is_ceramic);
+        let named = own.map(|(own, side)| {
+            let (part, mm, side) = (&own.part, hundredths(own.mm), side.as_str());
+            format!("{part} ({mm} mm at the {side})")
+        });
+        let named: Vec<String> = named.collect();
+        if !named.is_empty() {
+            let wanted = if is_ceramic {
+                TO_CERAMIC_MM
+            } else {
+                TO_PART_MM
+            };
+            told += &format!(
+                ". {kind} closer to a tab than {wanted} mm: {}",
+                listed(&named)
+            );
+        }
+    }
+    (!all.is_empty()).then_some(told)
 }
 
 /// Sides that should have tabs, where no board of the panel has one.
@@ -486,11 +541,6 @@ fn depth(board: Window, side: Side, hole: &Outline) -> f64 {
     }
 }
 
-fn is_capacitor(part: &str) -> bool {
-    let rest = part.strip_prefix('C');
-    rest.is_some_and(|rest| rest.starts_with(|own: char| own.is_ascii_digit()))
-}
-
 fn obstacles(board: &BoardGeometry) -> Vec<Obstacle> {
     let shapes = board.shapes.iter().filter_map(|shape| {
         let kind = match shape.source {
@@ -504,10 +554,17 @@ fn obstacles(board: &BoardGeometry) -> Vec<Obstacle> {
         };
         Some((kind, shape.occupied.clone()))
     });
+    let ceramic = board.footprints.iter();
+    let ceramic = ceramic.filter(|own| own.is_ceramic_capacitor());
+    let ceramic: HashSet<&str> = ceramic.map(|own| own.reference.as_str()).collect();
     let bodies = body_shapes(board).into_iter();
     let bodies = bodies.flat_map(|(part, shapes)| {
+        let is_ceramic = ceramic.contains(part.as_str());
         let own = shapes.into_iter();
-        own.map(move |shape| (Kind::Body(part.clone()), shape.occupied.clone()))
+        own.map(move |shape| {
+            let part = part.clone();
+            (Kind::Body { part, is_ceramic }, shape.occupied.clone())
+        })
     });
     shapes
         .chain(bodies)

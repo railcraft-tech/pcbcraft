@@ -144,8 +144,15 @@ fn tabs(placed: &Placed) -> Value {
             let mut json = json!({"at": hundredths(*along)});
             let mut near = placed.near.iter();
             let near = near.find(|(own, at, _)| *own == side && at == along);
-            if let Some((_, _, Some(Near { part, mm }))) = near {
-                json["nearest"] = json!({"part": part, "mm": hundredths(*mm)});
+            let near = near.map_or(&[][..], |(_, _, near)| near);
+            let named = |own: &Near| json!({"part": own.part, "mm": hundredths(own.mm)});
+            if let Some(own) = near.iter().min_by(|one, other| one.mm.total_cmp(&other.mm)) {
+                json["nearest"] = named(own);
+            }
+            let too_near = near.iter().filter(|own| own.is_too_near()).map(named);
+            let too_near: Vec<Value> = too_near.collect();
+            if !too_near.is_empty() {
+                json["tooNear"] = json!(too_near);
             }
             json
         });

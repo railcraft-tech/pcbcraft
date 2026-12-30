@@ -309,6 +309,16 @@ impl FootprintName {
         }
     }
 
+    /// By its reference and by KiCad's names of footprints, where a capacitor
+    /// with a plus and a minus begins with `CP`: those are electrolytic ones or
+    /// tantalum.
+    pub fn is_ceramic_capacitor(&self) -> bool {
+        let number = self.reference.strip_prefix('C');
+        let name = self.name.rsplit(':').next().unwrap_or_default();
+        number.is_some_and(|own| own.starts_with(|own: char| own.is_ascii_digit()))
+            && !name.starts_with("CP")
+    }
+
     pub fn placement(&self) -> Placement {
         Placement {
             at: self.at,
@@ -1617,6 +1627,17 @@ fn norm(point: Point) -> Point {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_capacitor_with_a_plus_and_a_minus_is_not_ceramic() {
+        let is_ceramic =
+            |reference, name| FootprintName::named(reference, name).is_ceramic_capacitor();
+        assert!(is_ceramic("C12", "Capacitor_SMD:C_1206_3216Metric"));
+        assert!(is_ceramic("C12", "my-parts:0402"));
+        assert!(!is_ceramic("C12", "Capacitor_SMD:CP_Elec_4x5.3"));
+        assert!(!is_ceramic("CN1", "Connector_USB:USB_C"));
+        assert!(!is_ceramic("R1", "Resistor_SMD:R_0402_1005Metric"));
+    }
 
     fn rules() -> ClearanceRules {
         ClearanceRules {

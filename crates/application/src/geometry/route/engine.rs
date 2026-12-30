@@ -525,9 +525,9 @@ impl Engine {
             }
             let groups = self.now.copper.groups(net);
             let cuts = parts(&groups, &pads_of(&before.groups(net))).is_some();
-            let necks = !self.now.copper.necks_of(&joined).is_empty();
+            let bad = !self.now.copper.joined_badly(&joined).is_empty();
             // It may be what a pad has beside too few bridges.
-            if cuts || necks || !self.now.copper.hungry(net).is_subset(&before.hungry(net)) {
+            if cuts || bad || !self.now.copper.hungry(net).is_subset(&before.hungry(net)) {
                 self.now.copper = before;
                 stays.insert(piece);
             }
@@ -742,8 +742,8 @@ impl Engine {
             self.now.copper.draft.put(change.clone());
             counted.push((self.now.copper.board().shapes[first..].to_vec(), true));
         }
-        fits = fits && self.now.copper.neck_since(mark).is_none();
-        fits = fits && self.now.copper.necks_of(&joined).is_empty();
+        fits = fits && self.now.copper.bad_joint_since(mark).is_none();
+        fits = fits && self.now.copper.joined_badly(&joined).is_empty();
         let mut held = Vec::new();
         for own in nets {
             let groups = self.now.copper.groups(&own);

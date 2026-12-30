@@ -44,6 +44,7 @@ pub(super) struct RouteArgs {
     #[serde(default)]
     bundles: Vec<Vec<String>>,
     pitch: Option<PitchArg>,
+    return_vias: Option<f64>,
     time: Option<f64>,
 }
 
@@ -109,6 +110,7 @@ impl RouteArgs {
             costs: self.cost.costs()?,
             bundles: self.bundles,
             pitch: pitch(self.pitch),
+            return_vias: self.return_vias,
         })
     }
 }

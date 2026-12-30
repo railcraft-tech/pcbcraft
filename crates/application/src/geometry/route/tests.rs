@@ -61,7 +61,9 @@ impl Table {
     ) -> Self {
         let ends = [at(from.0, from.1), at(to.0, to.1)];
         let line = stadium(ends[0], ends[1], 0.25);
-        self.copper(vec![shape(Source::Track, layer, Some(net), line)], ends);
+        let mut line = shape(Source::Track, layer, Some(net), line);
+        line.width = Some(0.25);
+        self.copper(vec![line], ends);
         self
     }
 
@@ -130,6 +132,11 @@ impl Table {
             islands: IslandRule::Remove,
             ..pour(net, rectangle(at(0.0, 0.0), 19.0, 9.0))
         });
+        self
+    }
+
+    pub(super) fn with_shapes(mut self, shapes: impl IntoIterator<Item = Shape>) -> Self {
+        self.0.shapes.extend(shapes);
         self
     }
 
@@ -1115,9 +1122,34 @@ fn a_track_that_makes_a_joint_wide_enough_is_missed_when_it_goes() {
     let mut copper = draft.copper(&job, grid);
     let joined = copper.joined_beside(track);
     assert_eq!(joined, [via].into());
-    assert!(copper.necks_of(&joined).is_empty());
+    assert!(copper.joined_badly(&joined).is_empty());
     copper.take(track, &mut []);
-    assert_eq!(copper.necks_of(&joined), [via].into());
+    assert_eq!(copper.joined_badly(&joined), [via].into());
+}
+
+#[test]
+fn a_via_leaves_no_gap_to_its_own_pads_that_nobody_can_etch() {
+    let shapes = |x: f64| {
+        let mut back = shape(
+            Source::Pad,
+            "B.Cu",
+            Some("SDA"),
+            rectangle(at(x, 0.3), 0.6, 0.6),
+        );
+        (back.reference, back.pad) = (Some("R2".into()), Some("1".into()));
+        [back]
+    };
+    for step in 0..12 {
+        let mut draft = Table::new(&["F.Cu", "B.Cu"])
+            .pad("R1", "SDA", 0.0, 0.0)
+            .with_shapes(shapes(0.8 + 0.07 * f64::from(step)))
+            .draft();
+        let answer = draft.autoroute(&[], &push(), NO_HURRY).unwrap();
+        assert_eq!(answer["ok"], true, "{answer:#}");
+        let summary = draft.summary(None).unwrap();
+        assert_eq!(summary["vias"], 1);
+        assert_eq!(summary["narrowGaps"], json!([]), "step {step}");
+    }
 }
 
 #[test]

@@ -48,6 +48,7 @@ A function gets a copy too, so return the draft from a function that changes it:
 | `added`, `id` | Whether the change is in the draft now, and its number, or `()` |
 | `violations` | What is in the way: `rule`, `gapMm`, `requiredMm`, `at`, and the object with its `net`, `ref`, and `pad`. `draft` is the number of a change of this draft that is in the way |
 | `cutsPours` | Pours of other nets it goes through. KiCad refills them around it |
+| `narrowGaps` | Gaps to a track, via, or pad of the same net that are too narrow to be etched: `gapMm`, `requiredMm`, `at`, and the object. No rule of KiCad is about them, so `ok` does not count them. Make the two meet, or keep them apart. The width asked for is the least clearance of the board, or 0.1 mm without one |
 | `customRules` | The project has [custom rules](../geometry.md#custom-rules) in a `.kicad_dru` file. The check follows them, and a violation of one has its name in `customRule` |
 | `unreadRules` | Those about this change that pcbcraft cannot follow, such as a `length`, and `why`. Only `verify` and `apply` see them. Missing when there are none |
 
@@ -67,13 +68,15 @@ Between the points the track runs as KiCad routes it. `angle` is the mode:
 
 So give the pads and the points to pass, not every bend. The first and the last point always stay, and so does a corner on a pad, via, or track of the net. Of the possible bends the smoothest legal one is taken. When none is legal, `violations` is about the smoothest. `candidate.points` in the answer and `points` in `items()` are the track as it really runs. `b.check` does not add bends: it checks the points it gets.
 
-`snap: true` leads the first and the last point to the middle of the pad of the net that they are in. The pieces there move aside with them, so a line from a grid of your own keeps its angles.
+`snap: true` leads the first and the last point to the middle of the pad or via of the net that they are in. The pieces there move aside with them, so a line from a grid of your own keeps its angles.
 
 A new piece that meets copper of its own net only at the rim breaks the rule `connection-width`, when the board sets a least connection width (Board Setup > Constraints) and does not ignore that check: KiCad's DRC reports such a neck too. End the track in the middle of the pad or via, or put a track from middle to middle. Pours are not looked at here: [`refill()`](#refill) finds the narrow places in them.
 
 ### .via(args)
 
 Add a via through the whole board: `#{ net, at, diameter, drill, force }`. Without `diameter` and `drill` it takes those of the net class.
+
+A via and the end of a track of the same net that are less than 0.001 mm apart become one point. Otherwise KiCad reports `track_not_centered_on_via`.
 
 ### .stitch(args)
 
@@ -101,6 +104,17 @@ let via = d.stitch(#{ from: "R1.2", diameter: 0.6, drill: 0.3, width: 0.25 });
 
 The via then goes into copper that the pad is connected with, the pours as they would be filled now, or gets a track to that copper. When the pad is not connected with the largest part of its net, a place where the via reaches that part comes first, also when it is farther away. `joins` is how many pads the via connects with the pad, 0 when it reaches nothing new. `near` moves the search to another point, for example to one side of the pad. Without it the search begins in the middle of the pad.
 
+With `beside` the call looks for the vias itself: every via of a signal that goes to a layer with another plane beside it and has no via of ground near by gets one, as far as there is room. That is the rule of the test `EMCValidator.return-path`.
+
+```rhai
+let d = board().draft();
+let done = d.stitch(#{ beside: true, net: "GND", radius: 1.0 });
+for via in done.missing { print(`${via.net} at ${via.at}: the nearest is ${via.nearestMm} mm away`); }
+#{ ok: done.ok, added: done.ids.len() }
+```
+
+`beside: true` is about all signals, `beside: ["SCL", "SDA"]` about some. `net` is the ground, without it the one with the most copper in pours. `radius` is how near the via has to be, 1 mm without it. `ok` says that none is `missing`, and `undo()` takes back all of them. After the routing there is often no room left, so rather ask the router for them: `return_vias` of [`route`](#routenet).
+
 ### .route(net)
 
 Connect what is still open of a net, and find the way yourself: tracks around what is there, and vias where another layer is better. It works on what the draft and the board have of the net already, and it ends in a pour of the net as well as in a pad. Every piece keeps the same rules as `track` and `via`.
@@ -127,6 +141,7 @@ let answer = d.route("SIG");
 | `avoid_pours` | `true`: never through a filled area of another net. Or the names of the nets whose pours stay whole. `false`: a cut costs nothing. Without it, see [below](#pours-of-other-nets) |
 | `cost` | What a bend, a via, a layer, or a place costs: see [below](#what-a-way-costs) |
 | `bundles`, `pitch` | Nets that run side by side: see [below](#nets-side-by-side) |
+| `return_vias` | `1.0`: a via of ground within 1 mm of each via of a signal that needs one: see [below](#vias-of-ground-beside-signals) |
 | `time` | Seconds at most, 60 without it |
 
 The answer has `ok`, how many pieces it `connected`, `lengthMm`, `vias`, `widthsMm`, the `ids` of the changes, and `outOfTime`. All of it is one step for `undo`. What it could connect stays also when the rest finds no way, but in an attempt it is all or nothing.
@@ -203,9 +218,23 @@ Locked tracks, groups, tuned tracks, vias that no track goes to, such as those b
 
 A router knows distances, not circuits. Route by hand, or in a set order with `layers` and `width`, what needs a certain way: switching nodes, sense lines, pairs, clocks, and high currents.
 
+#### Vias of ground beside signals
+
+The current of a signal returns in the plane beside its track. When the signal goes to a layer with other planes beside it, that current needs a via of ground close to the via of the signal. With `return_vias: 1.0` the router puts such a via only where one of ground is within 1 mm already, or fits, and lays both together:
+
+```rhai
+let d = board().draft();
+let done = d.autoroute(#{ nets: ["SIG"], return_vias: 1.0, time: 20 });
+#{ ok: done.ok, ground: done.returnVias.vias, missing: done.returnVias.missing }
+```
+
+Between two layers beside the same plane no via of ground is needed, and none is laid. Vias of supplies and of ground itself get none either. The ground is the net with the most copper in pours, and its vias are as large as its net class says. While the router works, `push` moves none of them.
+
+`returnVias` in the answer has the `net`, how many `vias` came, and `missing`: vias of these nets that have none and get none, for example those that were there before, with `net`, `at`, and `nearestMm`. A net can stay open that would find a way without this wish. The rule is that of the test `EMCValidator.return-path`.
+
 ### .autoroute(args)
 
-Connect many nets: `#{ nets, keep, layers, vias, via_in_pad, push, spacing, avoid_pours, cost, bundles, pitch, time }`. Without `nets` it takes all that are open. It moves tracks of other nets unless `push` is `false`. The sizes are those of the net classes. [`spacing`](#distances-of-one-run), [`avoid_pours`](#pours-of-other-nets), [`cost`](#what-a-way-costs), and [`bundles`](#nets-side-by-side) are those of `route`.
+Connect many nets: `#{ nets, keep, layers, vias, via_in_pad, push, spacing, avoid_pours, cost, bundles, pitch, return_vias, time }`. Without `nets` it takes all that are open. It moves tracks of other nets unless `push` is `false`. The sizes are those of the net classes. [`spacing`](#distances-of-one-run), [`avoid_pours`](#pours-of-other-nets), [`cost`](#what-a-way-costs), [`bundles`](#nets-side-by-side), and [`return_vias`](#vias-of-ground-beside-signals) are those of `route`.
 
 First each net has its turn. When much is missing after that, the router plans all nets together: each takes its best way, also through others, and places that several want get dearer until they agree. Then it lays that plan and connects what is left. The better of both results stays.
 
@@ -537,13 +566,17 @@ Every change with its exact place, in millimetres, for whoever edits the board:
 
 ### .summary(net)
 
-What the draft adds up to for one net. `d.summary()` is about the whole draft: `ok`, `violations`, `looseEnds`, and `freeVias` of everything in it, `lengthMm`, `vias`, the names of the nets it `opens`, this table for every net under `nets`, and the moved parts under `parts`. It also says what happens to the pours, from [`refill()`](#refill): `pours` lists those that the draft divides into more islands, and `cutOff` the nets with the `pads` that lose their connection by that. Both are empty when the pours stay whole. `starved` lists, net by net, the pads that keep fewer thermal bridges to their pour than the board rules ask for (two, unless the board says otherwise). KiCad's DRC reports those as an error (`starved_thermal`). A short track from the pad into its pour counts as a bridge. `zones` has an entry for each new zone: `change`, `net`, `priority`, and `filled`, with `layer`, `islands`, and `areaMm2` for each layer. No islands means that nothing of it is left, for example because another zone goes first. `prints` has an entry for each change of a text or a line, with what it `covers` as everything is now.
+What the draft adds up to for one net. `d.summary()` is about the whole draft: `ok`, `violations`, `looseEnds`, and `freeVias` of everything in it, `lengthMm`, `vias`, the names of the nets it `opens`, this table for every net under `nets`, and the moved parts under `parts`. It also says what happens to the pours, from [`refill()`](#refill): `pours` lists those that the draft divides into more islands, and `cutOff` the nets with the `pads` that lose their connection by that. Both are empty when the pours stay whole. `starved` lists, net by net, the pads that keep fewer thermal bridges to their pour than the board rules ask for (two, unless the board says otherwise). KiCad's DRC reports those as an error (`starved_thermal`). A short track from the pad into its pour counts as a bridge. `zones` has an entry for each new zone: `change`, `net`, `priority`, and `filled`, with `layer`, `islands`, and `areaMm2` for each layer. No islands means that nothing of it is left, for example because another zone goes first. `prints` has an entry for each change of a text or a line, with what it `covers` as everything is now. `narrowGaps` and `narrower` list those of all nets.
+
+`viasWithoutGround` lists the new vias of signals that go to a layer with another plane beside it and have no via of ground within 1 mm: `change`, `net`, `at`, and `nearestMm`. For a slow signal that does no harm, so `ok` does not count them. For a fast one see [`stitch`](#stitchargs) with `beside`, or `return_vias` of [`route`](#routenet).
 
 | Key | Meaning |
 |---|---|
 | `ok`, `violations` | Whether the draft keeps the rules as it is now, and what it breaks. `change` is the number of the change |
 | `lengthMm`, `tracksMm`, `vias` | What was proposed: the length of the tracks, the same per layer, and the number of vias |
 | `removed` | What was taken away: `tracks`, `vias`, and `lengthMm` |
+| `narrower` | The new tracks are narrower than those that were taken away: `was` and `now`, each with `usualMm`, the width of most of the length, and `leastMm`. `()` when they are not. Somebody may have made them wide on purpose, for a current or an impedance |
+| `narrowGaps` | Gaps between new copper and other copper of the net that are too narrow to be etched, as in the answer of `track`, with `change` |
 | `smallestMargin` | The tightest place, with `marginMm`, the room beyond what the rule needs. `()` when nothing is within 1 mm of it |
 | `cutsPours` | Pours of other nets that the draft goes through |
 | `looseEnds` | Ends of proposed tracks that touch no copper of the net and no pour of it |

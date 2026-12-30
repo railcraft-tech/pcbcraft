@@ -11,6 +11,7 @@ use super::super::pours::{Fills, Group};
 use super::copper::{Copper, Scene, Tools};
 use super::engine::InTime;
 use super::field::Pen;
+use super::returns::Return;
 use super::router::{axis, nearest};
 use super::site::Site;
 use super::traffic::Place;
@@ -98,6 +99,8 @@ pub(super) struct Seen<'a> {
     /// The usual pen for each layer for tracks.
     usual: Vec<Option<usize>>,
     via: u32,
+    /// None when its vias need no ground beside them.
+    grounds: Option<Return<'a>>,
     /// The place of its bundle among those of the [`Kit`](super::field::Kit).
     bundle: Option<usize>,
     mode: Mode,
@@ -241,6 +244,14 @@ impl Ground for Seen<'_> {
 
     fn least_via(&self) -> u32 {
         self.via
+    }
+
+    fn joins(&self, cell: usize, from: usize, to: usize) -> bool {
+        self.mode == Mode::Through
+            || self
+                .grounds
+                .as_ref()
+                .is_none_or(|own| own.allows(cell, from, to))
     }
 }
 
@@ -416,6 +427,7 @@ fn look<'a>(
         usual: usual.collect(),
         only,
         via: via * site.toll.map_or(100, |toll| toll.vias) / 100,
+        grounds: Return::of(site, net),
         bundle,
         mode,
     }

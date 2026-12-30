@@ -1948,6 +1948,32 @@ fn a_draft_prints_moves_hides_and_erases_texts() {
 }
 
 #[test]
+fn signals_get_vias_of_ground_beside_theirs() {
+    let dir = board();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        let size = #{ diameter: 0.6, drill: 0.3, width: 0.25 };
+        d.via(#{ net: "SIG", at: [21, 22], diameter: 0.6, drill: 0.3 });
+        let done = d.stitch(#{ beside: "SIG", radius: 1.5 } + size);
+        emit([[done.ok, done.added, done.net, done.missing], [true, true, "GND", []]]);
+        emit([d.stitch(#{ beside: true, radius: 1.5 } + size).added, false]);
+        d.undo();
+        emit([d.items().len(), 1]);
+        let near = d.stitch(#{ beside: true, radius: 0.5 } + size);
+        emit([[near.ok, near.missing[0].net, near.missing[0].at], [false, "SIG", [21.0, 22.0]]]);
+        let t = b.draft();
+        t.unroute("SIG");
+        let way = #{ net: "SIG", return_vias: 1.0, layers: ["F.Cu"] } + size;
+        emit([t.route(way).returnVias.missing, []]);
+        "#,
+        5,
+    );
+}
+
+#[test]
 fn a_run_of_the_router_has_wishes_of_its_own() {
     let dir = board();
     assert_pairs(
@@ -2157,7 +2183,14 @@ fn a_draft_member_fails_like_a_tool() {
             "unknown field `track`",
         ),
         (r#"d.via(#{ net: "SIG", at: [1] })"#, "a point is [x, y]"),
-        (r#"d.stitch(#{ net: "GND" })"#, "or a pad with `from`"),
+        (
+            r#"d.stitch(#{ net: "GND" })"#,
+            "a pad with `from`, or signals",
+        ),
+        (
+            r#"d.stitch(#{ beside: true, near: [20, 20] })"#,
+            "leave out `near`",
+        ),
         (
             r#"d.stitch(#{ net: "GND", from: "R1.2" })"#,
             "the net is that of the pad",

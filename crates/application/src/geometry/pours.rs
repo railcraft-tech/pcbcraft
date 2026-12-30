@@ -21,6 +21,8 @@ use super::draft::{pads_of, Draft, PadId};
 mod drawn;
 mod necks;
 mod poured;
+
+pub use drawn::Refilled;
 use necks::PourNeck;
 
 /// The least and the most between two points of the grid.
@@ -33,7 +35,7 @@ const ASIDE: [f64; 5] = [0.0, 0.5, -0.5, 1.0, -1.0];
 const POINTS: f64 = 2e6;
 
 /// One pour on one of its layers.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct Fill {
     /// An index into the pours of the board.
     pub pour: usize,

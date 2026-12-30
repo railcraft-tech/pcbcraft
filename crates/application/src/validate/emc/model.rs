@@ -6,11 +6,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
-    boundary_segments, contains, distance, outline_area, outline_window, BoardFacts, BoardGeometry,
+    boundary_segments, distance, outline_area, outline_window, BoardFacts, BoardGeometry,
     ClearanceRules, Curve, FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
 };
 
 use super::nets::{is_ground, is_power};
+use crate::geometry::{board_area, covered};
 use crate::validate::spatial::{PointGrid, Segments};
 
 pub(super) struct Model<'a> {
@@ -235,75 +236,24 @@ impl<'a> Model<'a> {
     /// Whether a ground or power pour covers at least `fill` of the board, for
     /// each copper layer. All false without a board outline.
     pub fn planes(&self, fill: f64) -> Vec<bool> {
-        self.poured(fill, |net| is_ground(net) || is_power(net))
+        covered(self.board, fill, |net| is_ground(net) || is_power(net))
     }
 
     /// [`Self::planes`] for ground pours alone.
     pub fn ground_planes(&self, fill: f64) -> Vec<bool> {
-        self.poured(fill, is_ground)
-    }
-
-    fn poured(&self, fill: f64, counts: impl Fn(&str) -> bool) -> Vec<bool> {
-        let area = self.board_area().filter(|area| *area > 1e-6);
-        self.board
-            .copper_layers
-            .iter()
-            .map(|layer| {
-                let filled: f64 = self
-                    .zones
-                    .iter()
-                    .filter(|zone| zone.layer == *layer)
-                    .filter(|zone| counts(&zone.net))
-                    .map(|zone| zone.area)
-                    .sum();
-                area.is_some_and(|area| filled / area + 1e-9 >= fill)
-            })
-            .collect()
+        covered(self.board, fill, is_ground)
     }
 
     /// Area inside the closed board outline without its cutouts; the bounding
     /// box when the Edge.Cuts shapes never close.
     pub fn board_area(&self) -> Option<f64> {
-        if !self.boards.is_empty() {
-            let outer: f64 = self
-                .boards
-                .iter()
-                .map(|outline| outline_area(outline))
-                .sum();
-            return Some(outer - self.cutout_area());
-        }
-        self.outline
-            .map(|window| window.width().max(0.0) * window.height().max(0.0))
-    }
-
-    /// Closed Edge.Cuts loops inside the board. Loose strokes are not closed
-    /// loops, but their outline is; they reach the edge or enclose nothing.
-    fn cutout_area(&self) -> f64 {
-        self.board
-            .shapes
-            .iter()
-            .filter(|shape| shape.source == Source::Edge && !shape.inset)
-            .filter(|shape| {
-                let probe = boundary_segments(&shape.occupied)
-                    .first()
-                    .map(|(from, _)| *from);
-                probe.is_some_and(|at| self.boards.iter().any(|board| contains(board, at)))
-            })
-            .map(|shape| outline_area(&shape.occupied))
-            .sum()
+        board_area(self.board)
     }
 
     /// The smaller of the two outer dielectrics, for rules about both sides.
     pub fn thinnest_outer_mm(&self) -> f64 {
         self.dielectric_mm("F.Cu", None)
             .min(self.dielectric_mm("B.Cu", None))
-    }
-
-    pub fn layer_index(&self, layer: &str) -> Option<usize> {
-        self.board
-            .copper_layers
-            .iter()
-            .position(|name| name == layer)
     }
 }
 

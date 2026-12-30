@@ -691,7 +691,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "geometry_check",
-            description: "May I put this here? Checks a via or a track that is not on the board yet, for its net, against copper, holes, keepouts, the board edge, and the board minimums. ok is the answer; violations names each rule broken, the other object, gapMm, requiredMm, and at. connects lists same-net copper it would touch. Pours of other nets are refilled around new copper, so they are listed under cutsPours and do not count against it. Sizes left out come from the net class. The .kicad_dru rules of the project count too: customRule names the one that is broken, and unreadRules those about this copper that only a DRC checks. Millimetres in board coordinates, Y downward.",
+            description: "May I put this here? Checks a via or a track that is not on the board yet, for its net, against copper, holes, keepouts, the board edge, and the board minimums. ok is the answer; violations names each rule broken, the other object, gapMm, requiredMm, and at. connects lists same-net copper it would touch. Pours of other nets are refilled around new copper, so they are listed under cutsPours and do not count against it. narrowGaps lists gaps to copper of the same net that are too narrow to be etched; they do not count either. Sizes left out come from the net class. The .kicad_dru rules of the project count too: customRule names the one that is broken, and unreadRules those about this copper that only a DRC checks. Millimetres in board coordinates, Y downward.",
             input_schema: schema(
                 json!({
                     "net": {"type": "string", "description": "Net the new copper belongs to, for example GND."},

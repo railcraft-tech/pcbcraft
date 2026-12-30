@@ -40,6 +40,10 @@ pub trait Ground {
     fn via(&self, cell: usize) -> Option<u32>;
     /// What the cheapest via costs.
     fn least_via(&self) -> u32;
+    /// Whether a via there may lead from one layer to another.
+    fn joins(&self, _cell: usize, _from: usize, _to: usize) -> bool {
+        true
+    }
 }
 
 /// Ends that are too many to name each of them, such as a plane: somewhere in a
@@ -202,6 +206,9 @@ impl Search {
                 // The via itself is there on every layer. Where it ends, the
                 // cell need not be open for a track.
                 let there = other * cells + cell;
+                if !ground.joins(cell, layer, other) {
+                    continue;
+                }
                 if self.reach(there, cost + price, BY_VIA, layer as u8) {
                     let least = cost + price + goal.away(&self.grid, cell);
                     self.open.push(least, there as u32);

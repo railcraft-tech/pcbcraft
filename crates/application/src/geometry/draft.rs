@@ -157,6 +157,25 @@ pub(super) enum Open {
     Yes,
 }
 
+/// New copper as a change, with the sizes that an answer about it has.
+pub(super) fn change_of(net: &str, candidate: &Candidate, sizes: &Value) -> Change {
+    let size = |key: &str| sizes[key].as_f64().unwrap_or_default();
+    match candidate {
+        Candidate::Via { at, .. } => Change::Via {
+            net: net.into(),
+            at: *at,
+            diameter: size("diameter"),
+            drill: size("drill"),
+        },
+        Candidate::Track { points, layer, .. } => Change::Track {
+            net: net.into(),
+            layer: layer.clone(),
+            width: size("width"),
+            points: points.clone(),
+        },
+    }
+}
+
 impl Draft {
     pub fn new(base: Arc<BoardGeometry>, rules: Arc<ClearanceRules>) -> Self {
         if !base.shapes.is_empty() {
@@ -302,21 +321,7 @@ impl Draft {
         mut answer: Value,
         force: bool,
     ) -> Value {
-        let size = |key: &str| answer["candidate"][key].as_f64().unwrap_or_default();
-        let change = match candidate {
-            Candidate::Via { at, .. } => Change::Via {
-                net: net.into(),
-                at: *at,
-                diameter: size("diameter"),
-                drill: size("drill"),
-            },
-            Candidate::Track { points, layer, .. } => Change::Track {
-                net: net.into(),
-                layer: layer.clone(),
-                width: size("width"),
-                points: points.clone(),
-            },
-        };
+        let change = change_of(net, candidate, &answer["candidate"]);
         let id = if force || answer["ok"] == true {
             Some(self.put(change))
         } else {
@@ -326,7 +331,7 @@ impl Draft {
                     batch: 0,
                     change,
                 };
-                let measures = self.measures(&item).0;
+                let measures = self.check_item(&item).measures;
                 self.refuse(&item.change, &measures);
             }
             None
@@ -338,6 +343,7 @@ impl Draft {
 
     /// Apply a change without asking whether it fits.
     pub(super) fn put(&mut self, change: Change) -> u32 {
+        let change = self.as_one_point(change);
         match &change {
             Change::Move { reference, to } => self.place_part(reference, *to),
             Change::Unroute { ids } => self.show_copper(ids, false),
@@ -436,6 +442,7 @@ impl Draft {
                 "at": point_json(one.to.at),
                 "rotation": round_mm(one.to.rotation),
                 "side": side(one.to.back),
+                "narrowGaps": checked.slits,
                 "cutsPours": checked.pours,
                 "looseTracks": self.loose(&one.reference, &one.attached),
                 "stuck": self.stuck(&one.reference, one.to),
@@ -683,11 +690,11 @@ impl Draft {
         part.expect("the part is on the board").placement()
     }
 
-    pub(super) fn check_part(&self, reference: &str) -> PartCheck {
+    pub(super) fn check_part(&self, reference: &str) -> Checked {
         let board = &*self.board;
         let owners = self.owners(None);
         let shapes: Vec<&Shape> = self.part_shapes(reference).collect();
-        let mut check = PartCheck::default();
+        let mut check = Checked::default();
         let Some(window) = occupied_window(&shapes) else {
             return check;
         };
@@ -695,6 +702,7 @@ impl Draft {
         let among = near(board, window, reach);
         // A pad has a shape on each of its layers, and one for its hole.
         let mut by_pad: BTreeMap<&str, Vec<Measure>> = BTreeMap::new();
+        let mut slits: BTreeMap<&str, Vec<Measure>> = BTreeMap::new();
         for shape in &shapes {
             let Some(placed) = Placed::of_shape(shape) else {
                 continue;
@@ -705,10 +713,11 @@ impl Draft {
                 .copied()
                 .filter(|&index| close(board, index, window, reach))
                 .collect();
-            by_pad
-                .entry(shape.pad.as_deref().unwrap_or_default())
-                .or_default()
-                .extend(placed.measures(board, &among, &self.rules, owners));
+            let pad = shape.pad.as_deref().unwrap_or_default();
+            let measures = placed.measures(board, &among, &self.rules, owners);
+            by_pad.entry(pad).or_default().extend(measures);
+            let open = placed.slits(board, &among, &self.rules, owners);
+            slits.entry(pad).or_default().extend(open);
             for pour in placed.touched(board, &among, owners).1 {
                 if !check.pours.contains(&pour) {
                     check.pours.push(pour);
@@ -722,15 +731,19 @@ impl Draft {
         let areas = shapes.iter().filter(|own| own.source == Source::Keepout);
         let caught = areas.flat_map(|area| caught(board, area, &among));
         by_pad.entry("").or_default().extend(caught);
-        for (pad, measures) in by_pad {
-            for mut violation in violations_json(board, measures.clone(), owners) {
-                if !pad.is_empty() {
-                    violation["ownPad"] = json!(pad);
-                }
-                check.violations.push(violation);
+        let told = |pad: &str, measures: Vec<Measure>| {
+            let mut places = violations_json(board, measures, owners);
+            for place in places.iter_mut().filter(|_| !pad.is_empty()) {
+                place["ownPad"] = json!(pad);
             }
+            places
+        };
+        for (pad, measures) in by_pad {
+            check.violations.extend(told(pad, measures.clone()));
             check.measures.extend(measures);
         }
+        let slits = slits.into_iter();
+        check.slits = slits.flat_map(|(pad, slits)| told(pad, slits)).collect();
         check
     }
 
@@ -763,14 +776,11 @@ impl Draft {
     }
 
     /// Every rule between one change and the rest of the board and the draft.
-    pub(super) fn measures(&self, item: &DraftItem) -> (Vec<Measure>, Vec<Value>, Vec<Value>) {
+    pub(super) fn check_item(&self, item: &DraftItem) -> Checked {
         let board = &*self.board;
         let owners = self.owners(Some(item.id));
         let (net, candidate) = match &item.change {
-            Change::Move { reference, .. } => {
-                let check = self.check_part(reference);
-                return (check.measures, check.violations, check.pours);
-            }
+            Change::Move { reference, .. } => return self.check_part(reference),
             // Nothing comes too close to copper that is gone. What is in a
             // keepout breaks the rule, not the keepout, and a zone is filled
             // around everything.
@@ -790,9 +800,13 @@ impl Draft {
         );
         measures.extend(placed.measures(board, &among, &self.rules, owners));
         measures.extend(placed.necks(board, &among, &self.rules, owners));
-        let violations = violations_json(board, measures.clone(), owners);
-        let pours = placed.touched(board, &among, owners).1;
-        (measures, violations, pours)
+        let slits = placed.slits(board, &among, &self.rules, owners);
+        Checked {
+            violations: violations_json(board, measures.clone(), owners),
+            measures,
+            pours: placed.touched(board, &among, owners).1,
+            slits: violations_json(board, slits, owners),
+        }
     }
 
     /// What the draft adds up to, for one net or for all it touches: lengths,
@@ -822,15 +836,14 @@ impl Draft {
                     }
                 }
                 Change::Move { reference, to } => {
-                    let (measures, mut violations, pours) = self.measures(item);
-                    for violation in &mut violations {
-                        violation["change"] = json!(item.id);
-                    }
+                    let mut found = self.check_item(item);
+                    found.name(item.id);
                     let mut value = self.item_json(item);
-                    value["ok"] = json!(violations.is_empty());
-                    value["smallestMargin"] = self.smallest([(item.id, measures)]);
-                    value["violations"] = json!(violations);
-                    value["cutsPours"] = json!(pours);
+                    value["ok"] = json!(found.violations.is_empty());
+                    value["smallestMargin"] = self.smallest([(item.id, found.measures)]);
+                    value["violations"] = json!(found.violations);
+                    value["narrowGaps"] = json!(found.slits);
+                    value["cutsPours"] = json!(found.pours);
                     value["stuck"] = json!(self.stuck(reference, *to));
                     value["coversPrint"] = json!(self.prints_below(reference));
                     parts.push(value);
@@ -871,6 +884,8 @@ impl Draft {
             lists.filter_map(Value::as_array).flatten().collect()
         };
         let violations = every("violations");
+        let narrower = nets.iter().map(|net| &net["narrower"]);
+        let narrower: Vec<&Value> = narrower.filter(|own| !own.is_null()).collect();
         let mut answer = json!({
             "unit": "mm",
             "ok": violations.is_empty(),
@@ -878,6 +893,7 @@ impl Draft {
             "lengthMm": round_mm(total("lengthMm")),
             "vias": total("vias") as usize,
             "violations": violations,
+            "narrowGaps": every("narrowGaps"),
             "looseEnds": every("looseEnds"),
             "freeVias": every("freeVias"),
             "opens": opens,
@@ -887,6 +903,8 @@ impl Draft {
             "starved": self.starved_json(),
             "zones": self.zones_json(),
             "prints": self.prints_json(),
+            "narrower": narrower,
+            "viasWithoutGround": self.without_ground(),
             "nets": nets,
             "parts": parts,
         });
@@ -899,6 +917,7 @@ impl Draft {
         let mut lengths: BTreeMap<&str, f64> = BTreeMap::new();
         let mut vias = 0;
         let mut violations = Vec::new();
+        let mut slits = Vec::new();
         let mut pours: Vec<Value> = Vec::new();
         let mut measured = Vec::new();
         let mut loose = Vec::new();
@@ -932,17 +951,16 @@ impl Draft {
                 Change::Zone(pour) if pour.net.as_deref() == Some(net) => {}
                 _ => continue,
             }
-            let (measures, broken, cut) = self.measures(item);
-            for mut violation in broken {
-                violation["change"] = json!(item.id);
-                violations.push(violation);
-            }
-            for pour in cut {
+            let mut found = self.check_item(item);
+            found.name(item.id);
+            violations.extend(found.violations);
+            slits.extend(found.slits);
+            for pour in found.pours {
                 if !pours.contains(&pour) {
                     pours.push(pour);
                 }
             }
-            measured.push((item.id, measures));
+            measured.push((item.id, found.measures));
         }
         let total: f64 = lengths.values().sum();
         let lengths: BTreeMap<&str, f64> = lengths
@@ -964,8 +982,10 @@ impl Draft {
             "tracksMm": lengths,
             "vias": vias,
             "removed": removed,
+            "narrower": self.narrower(net),
             "smallestMargin": self.smallest(measured),
             "violations": violations,
+            "narrowGaps": slits,
             "cutsPours": pours,
             "looseEnds": loose,
             "freeVias": free,
@@ -1320,7 +1340,7 @@ impl Draft {
         self.items()
             .into_iter()
             .map(|item| {
-                let mut measures = self.measures(item).0;
+                let mut measures = self.check_item(item).measures;
                 measures.retain(|measure| measure.broken() && measure.at.is_some());
                 measures.sort_by(|left, right| left.margin().total_cmp(&right.margin()));
                 (item, measures)
@@ -1401,11 +1421,23 @@ pub(super) fn pads_of(board: &BoardGeometry, shapes: &[usize]) -> BTreeSet<PadId
     pads.map(PadId::of).collect()
 }
 
+/// What was found about a change.
 #[derive(Default)]
-pub(super) struct PartCheck {
-    measures: Vec<Measure>,
+pub(super) struct Checked {
+    pub measures: Vec<Measure>,
     pub violations: Vec<Value>,
     pours: Vec<Value>,
+    /// Gaps to copper of the own net that break no rule.
+    slits: Vec<Value>,
+}
+
+impl Checked {
+    /// The places it is about, with the change they come from.
+    fn name(&mut self, change: u32) {
+        for place in self.violations.iter_mut().chain(&mut self.slits) {
+            place["change"] = json!(change);
+        }
+    }
 }
 
 pub(super) fn side(back: bool) -> &'static str {

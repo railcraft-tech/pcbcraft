@@ -18,6 +18,9 @@ use super::dump::round_mm;
 const SLACK_DEGREES: f64 = 0.5;
 /// Ends this close to each other meet.
 const MEETS_MM: f64 = 1e-4;
+/// The end of a track and the middle of a via that are so near are one point.
+/// KiCad gives the middle of some pads a nanometre beside where it is.
+const ONE_POINT_MM: f64 = 1e-3;
 
 /// A track that may be changed.
 struct Run {
@@ -45,23 +48,83 @@ struct Corner {
 }
 
 impl Draft {
-    /// Points of a track with ends that are in a pad of the net led to the
-    /// middle of it. The pieces at the ends move aside with them, so the
+    /// A new via or track at the very place of what it meets. KiCad reports a
+    /// track that ends a nanometre beside the middle of a via.
+    pub(super) fn as_one_point(&self, mut change: Change) -> Change {
+        let (net, is_via, mut ends) = match &mut change {
+            Change::Via { net, at, .. } => (net, true, vec![at]),
+            Change::Track { net, points, .. } => match &mut points[..] {
+                [from, .., to] => (net, false, vec![from, to]),
+                _ => return change,
+            },
+            _ => return change,
+        };
+        let known = match is_via {
+            true => self.track_ends(net),
+            false => self.vias_of(net),
+        };
+        for there in known {
+            for end in ends
+                .iter_mut()
+                .filter(|end| distance(***end, there) < ONE_POINT_MM)
+            {
+                **end = there;
+            }
+        }
+        change
+    }
+
+    /// Where the tracks of a net end, those of the board and of the draft.
+    pub(super) fn track_ends(&self, net: &str) -> Vec<Point> {
+        let new = self.items.iter().flat_map(|item| match &item.change {
+            Change::Track {
+                net: own, points, ..
+            } if own == net => vec![points[0], points[points.len() - 1]],
+            _ => Vec::new(),
+        });
+        self.kept_places(net, false).chain(new).collect()
+    }
+
+    /// Where the vias of a net are, those of the board and of the draft.
+    fn vias_of(&self, net: &str) -> Vec<Point> {
+        let new = self.items.iter().filter_map(|item| match &item.change {
+            Change::Via { net: own, at, .. } if own == net => Some(*at),
+            _ => None,
+        });
+        self.kept_places(net, true).chain(new).collect()
+    }
+
+    /// The places of the vias of the board that the draft leaves there, or the
+    /// ends of the tracks.
+    fn kept_places<'a>(&'a self, net: &'a str, vias: bool) -> impl Iterator<Item = Point> + 'a {
+        let base = self.base();
+        let kept = base.copper.iter().enumerate().filter(move |(index, item)| {
+            let is_there = !self.board().shapes[item.shapes.start].is_blank();
+            is_there && base.is_via(*index) == vias && base.copper_net(*index) == Some(net)
+        });
+        kept.flat_map(|(_, item)| item.ends)
+    }
+
+    /// The middle of the pad or via of a net that a point is in, or the point.
+    pub(super) fn middle_there(&self, net: &str, layer: &str, at: Point) -> Point {
+        let shapes = self.copper_at(at, layer, net);
+        let shapes = shapes.map(|index| &self.board().shapes[index]);
+        let mut round = shapes.filter(|own| matches!(own.source, Source::Pad | Source::Via));
+        let middle = round.find_map(|own| {
+            let middle = outline_window(&own.occupied).center();
+            contains(&own.occupied, middle).then_some(middle)
+        });
+        middle.unwrap_or(at)
+    }
+
+    /// Points of a track with ends that are in a pad or via of the net led to
+    /// the middle of it. The pieces at the ends move aside with them, so the
     /// angles stay.
-    pub fn led_to_pads(&self, net: &str, layer: &str, points: &[Point]) -> Vec<Point> {
+    pub fn led_to_middles(&self, net: &str, layer: &str, points: &[Point]) -> Vec<Point> {
         let [from, .., to] = points else {
             return points.to_vec();
         };
-        let middle = |at: Point| {
-            let own = self.copper_at(at, layer, net);
-            let shapes = own.map(|index| &self.board().shapes[index]);
-            let mut pads = shapes.filter(|shape| shape.source == Source::Pad);
-            let middles = pads.find_map(|pad| {
-                let middle = outline_window(&pad.occupied).center();
-                contains(&pad.occupied, middle).then_some(middle)
-            });
-            middles.unwrap_or(at)
-        };
+        let middle = |at: Point| self.middle_there(net, layer, at);
         let (from, to) = (middle(*from), middle(*to));
         through(points, from, to).unwrap_or_else(|| {
             let between = &points[1..points.len() - 1];
@@ -294,7 +357,7 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use super::super::check::tests::rules;
-    use super::super::draft::tests::at;
+    use super::super::draft::tests::{at, draft};
     use super::super::route::tests::Table;
     use super::*;
 
@@ -367,10 +430,42 @@ mod tests {
     }
 
     #[test]
+    fn a_via_a_nanometre_beside_the_end_of_a_track_goes_to_the_end() {
+        let track = |points: &[(f64, f64)]| Candidate::Track {
+            points: points.iter().map(|&(x, y)| at(x, y)).collect(),
+            layer: "F.Cu".into(),
+            width: None,
+        };
+        let via = |x: f64| Candidate::Via {
+            at: at(x, -7.0),
+            diameter: None,
+            drill: None,
+        };
+        let mut draft = draft();
+        draft
+            .add("SDA", &track(&[(-3.0, -7.0), (3.000001, -7.0)]), true)
+            .unwrap();
+        draft.add("SDA", &via(3.0), true).unwrap();
+        // Farther away is another place, and so is a via of another net.
+        draft.add("SDA", &via(-3.01), true).unwrap();
+        draft
+            .add("GND", &track(&[(3.0, -7.0), (3.0, -5.0)]), true)
+            .unwrap();
+        draft
+            .add("SDA", &track(&[(3.0, -8.0), (3.0, -7.0)]), true)
+            .unwrap();
+        let items = draft.items_json();
+        assert_eq!(items[1]["at"], json!([3.000001, -7.0]));
+        assert_eq!(items[2]["at"], json!([-3.01, -7.0]));
+        assert_eq!(items[3]["points"][0], json!([3.0, -7.0]));
+        assert_eq!(items[4]["points"][1], json!([3.000001, -7.0]));
+    }
+
+    #[test]
     fn the_ends_of_a_line_from_a_grid_are_led_to_the_middle_of_the_pads() {
         let draft = table().with(rules());
         let line = [at(-4.9, 0.05), at(-3.95, 0.05), at(0.0, 4.0)];
-        let led = draft.led_to_pads("SDA", "F.Cu", &line);
+        let led = draft.led_to_middles("SDA", "F.Cu", &line);
         assert_eq!(led[0], at(-5.0, 0.0));
         assert_eq!(led[2], at(0.0, 4.0));
         assert!(
@@ -379,6 +474,6 @@ mod tests {
         );
         // Outside of pads the points stay.
         let free = [at(-3.0, 1.0), at(3.0, 1.0)];
-        assert_eq!(draft.led_to_pads("SDA", "F.Cu", &free), free);
+        assert_eq!(draft.led_to_middles("SDA", "F.Cu", &free), free);
     }
 }

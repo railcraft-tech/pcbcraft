@@ -122,13 +122,7 @@ impl Draft {
         let seam = self.seam(to, options)?;
         let net = seam.net.as_str();
         let via = |at: Point| via_at(at, options);
-        let mut search = Search::default();
-        for wish in seam.wishes() {
-            search = self.search(&seam, options, wish)?;
-            if search.found.is_some() {
-                break;
-            }
-        }
+        let search = self.best(&seam, options)?;
         let Some((at, track)) = search.found else {
             let (at, why) = match (search.legal, &seam.pad) {
                 (Some(at), None) => (at, "nothing of the net to connect it to".into()),
@@ -162,6 +156,27 @@ impl Draft {
             self.items.last_mut().expect("it was added").batch = batch;
         }
         Ok(answer)
+    }
+
+    /// Where [`Self::stitch`] puts the via, and the track that it needs there.
+    pub(super) fn stitch_place(
+        &self,
+        to: &StitchTo,
+        options: &StitchOptions,
+    ) -> Result<Option<(Candidate, Option<Candidate>)>, GeometryError> {
+        let found = self.best(&self.seam(to, options)?, options)?.found;
+        Ok(found.map(|(at, track)| (via_at(at, options), track)))
+    }
+
+    fn best(&self, seam: &Seam, options: &StitchOptions) -> Result<Search, GeometryError> {
+        let mut search = Search::default();
+        for wish in seam.wishes() {
+            search = self.search(seam, options, wish)?;
+            if search.found.is_some() {
+                break;
+            }
+        }
+        Ok(search)
     }
 
     fn seam(&self, to: &StitchTo, options: &StitchOptions) -> Result<Seam, GeometryError> {
@@ -231,7 +246,14 @@ impl Draft {
         // A size below the minimum of the board fits nowhere.
         let points = if small.is_empty() { points } else { Vec::new() };
         let reach = reach(self.board(), self.rules());
-        let among = near(self.board(), placed.window().grown(options.radius), reach);
+        let board = self.board();
+        let among = near(board, placed.window().grown(options.radius), reach);
+        let mut fits = |at: Point| {
+            placed.move_via(at);
+            placed.fits_well(board, &among, self.rules(), reach)
+        };
+        let is_in_pad =
+            |at: Point| !options.via_in_pad && is_hole_in_pad(board, &among, net, at, seam.drill);
         let mut legal: Vec<Point> = Vec::new();
         let mut search = Search::default();
         for at in points {
@@ -239,21 +261,23 @@ impl Draft {
             if reached.is_some_and(|reached| !reached.iter().any(is_on)) {
                 continue;
             }
-            placed.move_via(at);
-            let board = self.board();
-            if !placed.fits_well(board, &among, self.rules(), reach) {
+            if !fits(at) {
                 continue;
             }
-            if !options.via_in_pad && is_hole_in_pad(board, &among, net, at, seam.drill) {
+            if is_in_pad(at) {
                 search.is_only_in_pad = true;
                 continue;
             }
             if self.is_joined(at, seam) {
-                search.found = Some((at, None));
+                // KiCad reports a track that ends in a via beside its middle.
+                let ends = self.track_ends(net).into_iter();
+                let mut ends = ends.filter(|end| distance(*end, at) < seam.diameter / 2.0);
+                let end = ends.find(|end| fits(*end) && !is_in_pad(*end));
+                search.found = Some((end.unwrap_or(at), None));
                 break;
             }
             // From places side by side a track finds the same.
-            let apart = placed.window().width() / 2.0;
+            let apart = seam.diameter / 2.0;
             let is_new = legal.iter().all(|have| distance(*have, at) >= apart);
             if is_new && legal.len() < PLACES {
                 legal.push(at);
@@ -321,7 +345,9 @@ impl Draft {
         let near = near.filter(|near| own.as_ref().is_none_or(|own| own.contains(&near.index)));
         for target in near.take(TARGETS) {
             let layer = &self.board().shapes[target.index].layer;
-            let track = (&[from, target.at][..], layer.as_str(), options.width);
+            // A pour can end in a via.
+            let to = self.middle_there(&seam.net, layer, target.at);
+            let track = (&[from, to][..], layer.as_str(), options.width);
             let (track, answer) = self.run_track(&seam.net, track, TrackAngle::default())?;
             if answer["ok"] == true {
                 return Ok(Some(track));
@@ -397,6 +423,39 @@ mod tests {
         // Both go together.
         assert_eq!(draft.undo(), Some(1));
         assert!(draft.is_empty());
+    }
+
+    #[test]
+    fn a_track_to_a_pour_that_ends_in_a_via_goes_to_the_middle_of_it() {
+        let mut draft = draft();
+        let middle = at(-7.0, -7.0);
+        let copper = |source, outline| shape(source, "F.Cu", Some("GND"), outline);
+        let ring = Outline::Circle {
+            center: middle,
+            radius: 0.3,
+        };
+        let pour = rectangle(at(-8.0, -7.0), 2.3, 1.0);
+        for shape in [copper(Source::Zone, pour), copper(Source::Via, ring)] {
+            draft.board_mut().push_shape(shape);
+        }
+        let answer = stitch(&mut draft, at(-5.5, -7.0), &StitchOptions::default());
+        assert_eq!(answer["ok"], true, "{answer:#}");
+        let points = &answer["track"]["candidate"]["points"];
+        assert_eq!(points[1], json!([-7.0, -7.0]), "{answer:#}");
+    }
+
+    #[test]
+    fn a_via_that_covers_the_end_of_a_track_is_put_on_that_end() {
+        let mut draft = draft();
+        let track = Candidate::Track {
+            points: vec![at(-7.0, -7.0), at(-7.0, -5.5)],
+            layer: "F.Cu".into(),
+            width: None,
+        };
+        draft.add("GND", &track, false).unwrap();
+        let answer = stitch(&mut draft, at(-6.95, -7.05), &StitchOptions::default());
+        assert_eq!(answer["candidate"]["at"], json!([-7.0, -7.0]), "{answer:#}");
+        assert_eq!(answer["track"], Value::Null);
     }
 
     #[test]

@@ -10,11 +10,12 @@ use pcbcraft_domain::geometry::{
     BoardGeometry, Change, CopperItem, Grid, Outline, Point, Shape, Source, Window,
 };
 
-use super::super::check::{close, near, place, reach, Candidate, Measure, Placed};
+use super::super::check::{close, least_gap, near, place, reach, Candidate, Measure, Placed};
 use super::super::draft::{length, Draft, DraftItem, PadId};
 use super::super::pours::{connected, starved, Fill, Fills, Group, Pads};
 use super::cuts::Poured;
 use super::field::{Drill, Field, Kit, Nets, Pen};
+use super::returns::Grounds;
 use super::router::nearest;
 use super::wishes::Priced;
 
@@ -48,8 +49,27 @@ pub(super) struct Tools {
 pub(super) enum Movable {
     #[default]
     Nothing,
-    /// All that is not held, but for these nets and pieces.
-    AllBut(BTreeSet<String>, BTreeSet<Piece>),
+    /// All that is not held, but for some.
+    AllBut(Stay),
+}
+
+/// What stays where it is.
+#[derive(Debug, Clone)]
+pub(super) struct Stay {
+    nets: BTreeSet<String>,
+    /// The vias of this net, because signals need them where they are.
+    vias_of: Option<String>,
+    pieces: BTreeSet<Piece>,
+}
+
+impl Stay {
+    pub fn of(nets: BTreeSet<String>, vias_of: Option<String>) -> Self {
+        Self {
+            nets,
+            vias_of,
+            pieces: BTreeSet::new(),
+        }
+    }
 }
 
 /// A track or via that can be moved.
@@ -94,6 +114,8 @@ pub(super) struct Scene {
     /// Pours that are not to be cut.
     pub poured: Poured,
     pub priced: Priced,
+    /// None when vias of signals need none of ground beside them.
+    pub grounds: Option<Grounds>,
     /// The largest distance any rule asks for.
     pub reach: f64,
     /// Layers past those for tracks, where only pours are.
@@ -116,11 +138,13 @@ pub(super) struct Copper {
 
 impl Movable {
     fn piece(&self, draft: &Draft, index: usize) -> Option<Piece> {
-        let Self::AllBut(nets, pieces) = self else {
+        let Self::AllBut(stay) = self else {
             return None;
         };
         let shape = &draft.board().shapes[index];
-        if shape.net.as_ref().is_none_or(|net| nets.contains(net)) {
+        let net = shape.net.as_ref()?;
+        let is_track = shape.source == Source::Track;
+        if stay.nets.contains(net) || (!is_track && stay.vias_of.as_ref() == Some(net)) {
             return None;
         }
         let base = draft.base();
@@ -132,14 +156,14 @@ impl Movable {
         } else {
             draft.owners(None).of(index).map(Piece::Item)
         };
-        piece.filter(|piece| !pieces.contains(piece))
+        piece.filter(|piece| !stay.pieces.contains(piece))
     }
 
-    /// All but these nets, and but copper that nothing would say how to make
+    /// All but these, and but copper that nothing would say how to make
     /// again: what no pad is connected to, and vias that no track goes to, such
     /// as those that stitch two pours.
-    pub fn all_but(nets: BTreeSet<String>, draft: &Draft) -> Self {
-        let all = Self::AllBut(nets, BTreeSet::new());
+    pub fn all_but(stay: Stay, draft: &Draft) -> Self {
+        let all = Self::AllBut(stay.clone());
         let mut loose: BTreeMap<&str, BTreeSet<Piece>> = BTreeMap::new();
         for (index, shape) in draft.board().shapes.iter().enumerate() {
             if let Some((piece, net)) = all.piece(draft, index).zip(shape.net.as_deref()) {
@@ -155,12 +179,9 @@ impl Movable {
                 }
             }
         }
-        let mut stay: BTreeSet<Piece> = loose.into_values().flatten().collect();
-        stay.extend(all.lone_vias(draft));
-        match all {
-            Self::AllBut(nets, _) => Self::AllBut(nets, stay),
-            Self::Nothing => Self::Nothing,
-        }
+        let mut pieces: BTreeSet<Piece> = loose.into_values().flatten().collect();
+        pieces.extend(all.lone_vias(draft));
+        Self::AllBut(Stay { pieces, ..stay })
     }
 
     fn lone_vias(&self, draft: &Draft) -> BTreeSet<Piece> {
@@ -221,6 +242,7 @@ impl Scene {
         Self {
             poured: Poured::of(draft, &nets, &grid, layers, &kit.cuts),
             priced: Priced::of(&kit.costs, &grid, layers),
+            grounds: Grounds::of(draft, &kit, &grid, layers),
             field: Field::of(board, (&draft.rules, &nets), grid, layers, &kit, &skip),
             reach: reach(board, &draft.rules).max(kit.spacing.most()),
             kit,
@@ -856,15 +878,15 @@ impl Copper {
         measures
     }
 
-    /// The first track or via since `mark` that is joined to copper of its net
-    /// by a neck. It can only be told when all of a connection is there.
-    pub fn neck_since(&self, mark: u32) -> Option<(&Change, Measure)> {
+    /// The first track or via since `mark` that is joined badly to copper of
+    /// its net. It can only be told when all of a connection is there.
+    pub fn bad_joint_since(&self, mark: u32) -> Option<(&Change, Measure)> {
         let mut new = self.draft.items.iter().filter(|item| item.id >= mark);
-        new.find_map(|item| Some((&item.change, self.neck_of(item)?)))
+        new.find_map(|item| Some((&item.change, self.bad_joint_of(item)?)))
     }
 
-    /// The tracks and vias of the draft that touch a piece and have no neck. It
-    /// may be this piece that makes the place wide enough.
+    /// The tracks and vias of the draft that touch a piece and are joined well.
+    /// It may be this piece that makes the place wide enough.
     pub fn joined_beside(&self, piece: Piece) -> BTreeSet<Piece> {
         let shapes = self.shapes_of(piece);
         let beside = shapes.iter().flat_map(|shape| {
@@ -873,33 +895,28 @@ impl Copper {
             self.things(touched, piece)
         });
         let mut beside: BTreeSet<Piece> = beside.flatten().collect();
-        let necks = self.necks_of(&beside);
-        beside.retain(|own| matches!(own, Piece::Item(_)) && !necks.contains(own));
+        let bad = self.joined_badly(&beside);
+        beside.retain(|own| matches!(own, Piece::Item(_)) && !bad.contains(own));
         beside
     }
 
-    /// Those of some pieces that are joined by a neck. Of the board's own that
-    /// is not asked.
-    pub fn necks_of(&self, pieces: &BTreeSet<Piece>) -> BTreeSet<Piece> {
+    /// Those of some pieces that are joined badly. Of the board's own that is
+    /// not asked.
+    pub fn joined_badly(&self, pieces: &BTreeSet<Piece>) -> BTreeSet<Piece> {
         let items = self.draft.items.iter();
         let items = items.filter(|item| pieces.contains(&Piece::Item(item.id)));
-        let necks = items.filter(|item| self.neck_of(item).is_some());
-        necks.map(|item| Piece::Item(item.id)).collect()
+        let bad = items.filter(|item| self.bad_joint_of(item).is_some());
+        bad.map(|item| Piece::Item(item.id)).collect()
     }
 
-    fn neck_of(&self, item: &DraftItem) -> Option<Measure> {
+    fn bad_joint_of(&self, item: &DraftItem) -> Option<Measure> {
         let (board, rules) = (self.board(), &self.draft.rules);
-        if !rules.has_least_connection() {
-            return None;
-        }
         let (net, piece) = Candidate::of(&item.change)?;
         let (placed, ..) = place(board, rules, net, &piece).ok()?;
-        let around = near(board, placed.window(), TOUCH);
+        let around = near(board, placed.window(), least_gap(rules));
         let owners = self.draft.owners(Some(item.id));
-        placed
-            .necks(board, &around, rules, owners)
-            .into_iter()
-            .next()
+        let bad = placed.bad_joints(board, &around, rules, owners);
+        bad.into_iter().next()
     }
 }
 

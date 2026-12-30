@@ -21,6 +21,15 @@ struct Used {
     vias: BTreeMap<(u64, u64), usize>,
 }
 
+impl Used {
+    /// The diameter and the drill of most of its vias.
+    fn usual_via(&self) -> Option<(f64, f64)> {
+        let vias = self.vias.iter().filter(|own| own.0 .1 < own.0 .0);
+        let most = vias.max_by_key(|own| own.1)?;
+        Some((millimetres(most.0 .0), millimetres(most.0 .1)))
+    }
+}
+
 fn nanometres(mm: f64) -> u64 {
     (mm * 1e6).round() as u64
 }
@@ -179,10 +188,8 @@ impl Draft {
             let least = used.tracks.keys().next().map(|own| millimetres(*own));
             widths.extend(least.filter(|least| *least < width));
             let pens = kit.pens_of(net, &widths, (rule.clearance, asker));
-            let vias = used.vias.iter().filter(|own| own.0 .1 < own.0 .0);
-            let most = vias.max_by_key(|own| own.1);
-            let via = most
-                .map(|own| (millimetres(own.0 .0), millimetres(own.0 .1)))
+            let via = used
+                .usual_via()
                 .or(rule.via_diameter.zip(rule.via_drill))
                 .or(options.diameter.zip(options.drill));
             let banned = self.rules.demands(&Item::via(net)).ban(&Nowhere).is_some();
@@ -200,6 +207,31 @@ impl Draft {
             nets.push((net.to_string(), Tools { pens, drills, only }));
         }
         nets
+    }
+
+    /// The via that a net gets beside others: that of its net class, or else the
+    /// one that it has most of.
+    pub(super) fn usual_via(
+        &self,
+        net: &str,
+        options: &RouteOptions,
+        kit: &mut Kit,
+    ) -> Result<usize, GeometryError> {
+        let rule = self.rules.net_rule(Some(net));
+        let used = || self.used().remove(net).and_then(|used| used.usual_via());
+        let size = rule.via_diameter.zip(rule.via_drill).or_else(used);
+        let (diameter, drill) = size.ok_or_else(|| {
+            GeometryError::BadLength(format!("nothing says how large a via of {net} is"))
+        })?;
+        let asker = kit.asker(&self.rules, &self.base.copper_layers, net);
+        Ok(kit.drill(Drill {
+            diameter,
+            drill,
+            clearance: rule.clearance,
+            in_pad: options.via_in_pad,
+            asker,
+            apart: None,
+        }))
     }
 
     /// The tracks and vias of each net that has some.

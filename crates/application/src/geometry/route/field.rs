@@ -17,6 +17,7 @@ use pcbcraft_domain::geometry::{
 use super::super::custom::{beside_hole, Custom};
 use super::super::pours::bridge_ends;
 use super::cuts::Cuts;
+use super::returns::Returns;
 use super::spacing::Spacing;
 use super::wishes::{Bundles, Costs};
 
@@ -63,6 +64,7 @@ pub(super) struct Kit {
     pub cuts: Cuts,
     pub costs: Costs,
     pub bundles: Bundles,
+    pub returns: Option<Returns>,
 }
 
 impl Kit {

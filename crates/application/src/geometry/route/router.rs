@@ -171,8 +171,8 @@ impl Router {
             self.site.copper.take(piece, groups);
             self.gone.push(piece);
             self.counts(shapes, false);
-            // What it was connected to may hang on a neck now, or lead nowhere.
-            open.extend(self.site.copper.necks_of(&joined));
+            // What it was connected to may be joined badly now, or lead nowhere.
+            open.extend(self.site.copper.joined_badly(&joined));
             for (at, layer) in ends {
                 let beside = self.site.copper.touching(at, layer.as_deref(), &net);
                 let pieces = beside
@@ -189,7 +189,8 @@ impl Router {
     /// Keep away from a place while this connection is made.
     fn shut(&mut self, spot: Spot) {
         let grid = self.site.copper.scene.grid();
-        grid.around_line(spot.at, spot.at, grid.step * 1.01, &mut |span| {
+        let around = spot.around.max(grid.step * 1.01);
+        grid.around_line(spot.at, spot.at, around, &mut |span| {
             self.finder.shut.extend(span.map(|cell| (spot.layer, cell)));
         });
     }

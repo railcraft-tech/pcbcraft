@@ -16,6 +16,8 @@ use super::dump::{described, round_mm};
 
 /// Smaller overlaps and shortfalls are rounding.
 const SLACK: f64 = 1e-6;
+/// What most fabricators can etch, for a board without a minimum of its own.
+const LEAST_GAP: f64 = 0.1;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Candidate {
@@ -711,7 +713,21 @@ impl<'a> Placed<'a> {
         })
     }
 
-    /// [`Self::fits`], and is not joined to copper of its net by a neck.
+    /// Where this is joined badly to copper of its own net: by a neck, or with
+    /// a gap beside it that nobody can etch.
+    pub(super) fn bad_joints(
+        &self,
+        board: &BoardGeometry,
+        among: &[usize],
+        rules: &ClearanceRules,
+        owners: Owners,
+    ) -> Vec<Measure> {
+        let mut found = self.necks(board, among, rules, owners);
+        found.extend(self.slits(board, among, rules, owners));
+        found
+    }
+
+    /// [`Self::fits`], and is joined well to copper of its net.
     pub(super) fn fits_well(
         &self,
         board: &BoardGeometry,
@@ -719,8 +735,8 @@ impl<'a> Placed<'a> {
         rules: &ClearanceRules,
         reach: f64,
     ) -> bool {
-        let necks = || self.necks(board, among, rules, Owners::default());
-        self.fits(board, among, rules, reach) && necks().is_empty()
+        let bad = || self.bad_joints(board, among, rules, Owners::default());
+        self.fits(board, among, rules, reach) && bad().is_empty()
     }
 
     /// Every rule between this and the objects `among`, broken or not, and a
@@ -804,6 +820,53 @@ impl<'a> Placed<'a> {
         found
     }
 
+    /// Gaps between this and copper of its own net that are too narrow to be
+    /// etched. No rule of KiCad is about them. A gap that other copper of the
+    /// net covers is none, and pours are filled later.
+    pub(super) fn slits(
+        &self,
+        board: &BoardGeometry,
+        among: &[usize],
+        rules: &ClearanceRules,
+        owners: Owners,
+    ) -> Vec<Measure> {
+        let least = least_gap(rules);
+        let own = among.iter().copied().filter(|&index| {
+            let shape = &board.shapes[index];
+            !owners.skips(index) && self.same_net(shape) && self.on_layer(shape)
+        });
+        let own: Vec<usize> = own.collect();
+        let mut found = Vec::new();
+        for &index in &own {
+            let shape = &board.shapes[index];
+            let same_part = self.part.is_some() && shape.reference.as_deref() == self.part;
+            let is_solid = matches!(shape.source, Source::Track | Source::Via | Source::Pad);
+            if same_part || !is_solid {
+                continue;
+            }
+            let covered = |at: Point| {
+                let beside = own.iter().map(|&other| &board.shapes[other]);
+                let beside = beside.filter(|other| other.layer == shape.layer);
+                let mut copper = beside.map(|other| &other.occupied).chain(&self.copper);
+                copper.any(|own| contains(own, at))
+            };
+            let pieces = self.copper.iter();
+            let gaps = pieces.map(|piece| filled_separation(piece, &shape.occupied));
+            let gaps = gaps.filter(|gap| gap.distance > SLACK && gap.distance + SLACK < least);
+            let gaps = gaps.filter(|gap| !covered(gap.at));
+            let narrowest = gaps.min_by(|one, other| one.distance.total_cmp(&other.distance));
+            found.extend(narrowest.map(|gap| Measure {
+                rule: "narrow-gap",
+                gap: gap.distance,
+                required: least,
+                at: Some(gap.at),
+                other: Some(index),
+                custom: None,
+            }));
+        }
+        found
+    }
+
     /// Copper of the same net it touches, and pours of other nets it cuts.
     pub(super) fn touched(
         &self,
@@ -831,6 +894,15 @@ impl<'a> Placed<'a> {
             }
         }
         (connects, pours)
+    }
+}
+
+/// The narrowest gap that the board can have between any two pieces of copper.
+pub(super) fn least_gap(rules: &ClearanceRules) -> f64 {
+    if rules.min_clearance > 0.0 {
+        rules.min_clearance
+    } else {
+        LEAST_GAP
     }
 }
 
@@ -915,6 +987,7 @@ pub(super) fn check_among(
     let among = near(board, placed.window(), reach(board, rules));
     measures.extend(placed.measures(board, &among, rules, owners));
     measures.extend(placed.necks(board, &among, rules, owners));
+    let slits = placed.slits(board, &among, rules, owners);
     let violations = violations_json(board, measures, owners);
     let (connects, pours) = placed.touched(board, &among, owners);
     let mut answer = json!({
@@ -925,6 +998,7 @@ pub(super) fn check_among(
         "netClasses": placed.classes,
         "clearanceMm": round_mm(placed.clearance),
         "violations": violations,
+        "narrowGaps": violations_json(board, slits, owners),
         "connects": connects,
         "cutsPours": pours,
     });
@@ -1180,6 +1254,31 @@ pub(super) mod tests {
         assert_eq!(close["violations"][0]["gapMm"], 0.075);
         assert_eq!(close["violations"][0]["requiredMm"], 0.2);
         assert_eq!(close["violations"][0]["net"], "SDA");
+    }
+
+    #[test]
+    fn a_gap_to_the_own_net_that_nobody_can_etch_is_named_and_breaks_no_rule() {
+        let (mut board, rules) = (board(), rules());
+        let gaps = |board: &BoardGeometry, net: &str, x: f64| {
+            let answer = check_json(board, &rules, net, &via(x, 5.0)).unwrap();
+            let gaps = answer["narrowGaps"].as_array().unwrap().clone();
+            let rules = broken(&answer);
+            assert!(!rules.contains(&"narrow-gap"), "{answer}");
+            gaps
+        };
+        // The pad of GND ends at 5.5, and the via is 0.6 wide.
+        let found = gaps(&board, "GND", 5.85);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0]["gapMm"], 0.05);
+        assert_eq!(found[0]["requiredMm"], 0.1);
+        assert_eq!(found[0]["layers"], json!(["B.Cu"]));
+        assert!(gaps(&board, "GND", 5.75).is_empty(), "it touches");
+        assert!(gaps(&board, "GND", 5.95).is_empty(), "it is wide enough");
+        assert!(gaps(&board, "VCC", 5.85).is_empty(), "that is a clearance");
+        // A track over the gap closes it.
+        let over = stadium(Point::new(5.0, 5.0), Point::new(5.85, 5.0), 0.3);
+        board.push_shape(shape(Source::Track, "B.Cu", Some("GND"), over));
+        assert!(gaps(&board, "GND", 5.85).is_empty());
     }
 
     #[test]

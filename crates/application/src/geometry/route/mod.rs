@@ -10,6 +10,7 @@ mod field;
 mod find;
 mod lay;
 mod plan;
+mod returns;
 mod router;
 mod site;
 mod sizes;
@@ -29,7 +30,7 @@ use serde_json::{json, Value};
 pub use self::cuts::Cuts;
 pub use self::wishes::{Avoid, Costs, Pitch};
 
-use self::copper::{Copper, Movable, Scene, Tools};
+use self::copper::{Copper, Movable, Scene, Stay, Tools};
 use self::engine::{Engine, Left, Wanted};
 use self::field::{grids, Kit};
 use self::lay::Broken;
@@ -81,6 +82,9 @@ pub struct RouteOptions {
     /// Nets that run side by side, bundle by bundle, as names or patterns.
     pub bundles: Vec<Vec<String>>,
     pub pitch: Pitch,
+    /// How near a via of ground has to be to each via of a signal that changes
+    /// its plane. None when that does not matter.
+    pub return_vias: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -124,6 +128,7 @@ impl Draft {
         let first = self.next;
         let but_for_why = || ((left() - WHY) / (1.0 - WHY)).max(0.0);
         let (in_time, _) = self.connect_all(vec![wanted.clone()], options, &but_for_why)?;
+        let returns = self.finish_returns(&[net.to_string()], options, first)?;
         let now = pieces(self);
         let mut answer = self.finished(before.0, first, now > 1);
         let mut told = false;
@@ -136,6 +141,9 @@ impl Draft {
         answer["connected"] = json!(before.1.saturating_sub(now));
         answer["missing"] = json!(missing.0);
         answer["outOfTime"] = json!(!in_time);
+        if let Some(returns) = returns {
+            answer["returnVias"] = returns;
+        }
         self.refuse_first(missing.1);
         Ok(answer)
     }
@@ -167,6 +175,8 @@ impl Draft {
             .map(|net| Wanted::all_of(net, &self.groups(net)))
             .collect();
         let (in_time, crowded) = self.connect_all(wanted.clone(), options, left)?;
+        let named: Vec<String> = nets.iter().cloned().collect();
+        let returns = self.finish_returns(&named, options, first)?;
         let now = pieces(self);
         let open = |net: &str| now[net] > 1;
         let mut answer = self.finished(before.0, first, nets.iter().any(|net| open(net)));
@@ -195,6 +205,9 @@ impl Draft {
         answer["connected"] = done.map(String::as_str).collect();
         answer["open"] = json!(missing);
         answer["outOfTime"] = json!(!in_time);
+        if let Some(returns) = returns {
+            answer["returnVias"] = returns;
+        }
         self.refuse_first(refused);
         Ok(answer)
     }
@@ -293,6 +306,8 @@ impl Draft {
         for own in &wanted {
             tools.insert(own.net.clone(), self.tools(&own.net, options, &mut kit)?);
         }
+        kit.returns = self.returns(options, &mut kit)?;
+        let vias_of = kit.returns.as_ref().map(|own| own.net.clone());
         let mut movable = Movable::Nothing;
         if options.push {
             for (net, used) in self.used_tools(options, &mut kit) {
@@ -303,7 +318,7 @@ impl Draft {
             let nets = self.board().shapes.iter();
             let nets = nets.filter_map(|shape| shape.net.as_ref());
             stay.extend(nets.filter(|net| !tools.contains_key(*net)).cloned());
-            movable = Movable::all_but(stay, self);
+            movable = Movable::all_but(Stay::of(stay, vias_of), self);
         }
         let least = |net: &str| {
             let pen = tools.get(net).and_then(|own| own.pens.first());
@@ -478,7 +493,8 @@ impl Draft {
                 ..options.clone()
             },
         )?;
-        job.movable = Movable::all_but(options.keep.iter().cloned().collect(), self);
+        let stay = Stay::of(options.keep.iter().cloned().collect(), None);
+        job.movable = Movable::all_but(stay, self);
         let grid = grids(self.board(), &job.kit.pens).into_iter().next();
         let Some(grid) = grid else {
             return Ok((answers, None));
@@ -564,6 +580,8 @@ impl Draft {
     }
 }
 
+#[cfg(test)]
+mod return_tests;
 #[cfg(test)]
 mod rule_tests;
 #[cfg(test)]

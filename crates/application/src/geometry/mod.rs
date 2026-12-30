@@ -20,8 +20,10 @@ mod net_colors;
 mod occupied;
 mod own_rules;
 mod place;
+mod planes;
 mod pours;
 mod prints;
+mod returns;
 mod route;
 mod shapes;
 mod sheet;
@@ -32,6 +34,7 @@ mod unroute;
 mod unrouted;
 mod verify;
 mod via_places;
+mod widths;
 
 pub use areas::{pad_link, ZoneOptions};
 pub use arrange::{ArrangeOptions, Movable, NearWish, Sides};
@@ -58,7 +61,11 @@ pub use occupied::{occupied_json, OccupiedOptions};
 pub(crate) use own_rules::read_own_rules;
 pub use own_rules::KIND as OWN_RULES;
 pub use place::PlaceOptions;
+pub(crate) use planes::{board_area, covered};
+pub use pours::Refilled;
 pub use prints::{texts, TextFilter, TextLook, TextOptions};
+pub use returns::BesideOptions;
+pub(crate) use returns::{ground_net, ground_points, is_signal, lonely, Lonely, Planes, NEAR_MM};
 pub use route::{Avoid, Costs, Cuts, Pitch, RouteEnd, RouteOptions};
 pub use shapes::{
     centre_json, find_pad, net_pads, outline_map, select_shapes, shape_map, window_json,

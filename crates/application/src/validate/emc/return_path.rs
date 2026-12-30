@@ -1,24 +1,20 @@
 //! A ground via next to every signal via that moves the signal to a layer
 //! with a different reference plane.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use pcbcraft_domain::geometry::{
-    apply_clearance, distance, segment_distance, BoardGeometry, ClearanceRules, Point,
-};
+use pcbcraft_domain::geometry::{apply_clearance, BoardGeometry, ClearanceRules, Point};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::clock_routing::clock_tokens;
-use super::model::{Model, Via, Zone};
-use super::nets::{is_ground, is_power, net_has_token};
+use super::model::{Model, Zone};
+use super::nets::net_has_token;
 use super::{finish, object_schema, pass};
-use crate::geometry::{free_json, round_mm, Fit, FreeOptions};
+use crate::geometry::{
+    free_json, ground_net, ground_points, is_signal, lonely, round_mm, Fit, FreeOptions, Lonely,
+    Planes, NEAR_MM,
+};
 use crate::ports::{Finding, Repair, TestStatus};
 use crate::validate::validator::Line;
-
-/// A copper layer at least this full of ground or power pour is a plane.
-const PLANE_FILL: f64 = 0.25;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -35,42 +31,21 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     const NAME: &str = "return-path";
     let radius = settings
         .stitch_radius_mm
-        .unwrap_or_else(|| (2.0 * model.thinnest_outer_mm()).max(1.0));
-    let signals: Vec<&Via> = model
-        .vias
-        .iter()
-        .filter(|via| !is_ground(&via.net) && !is_power(&via.net))
-        .collect();
-    if signals.is_empty() {
+        .unwrap_or_else(|| (2.0 * model.thinnest_outer_mm()).max(NEAR_MM));
+    if !model.vias.iter().any(|via| is_signal(&via.net)) {
         return pass(NAME, "no signal vias");
     }
-    let planes: BTreeSet<usize> = model
-        .planes(PLANE_FILL)
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, plane)| plane.then_some(index))
-        .collect();
-    let changing: Vec<&Via> = signals
-        .iter()
-        .copied()
-        .filter(|via| changes_reference(model, via, &planes))
-        .collect();
+    let changing = Planes::of(model.board).changes(model.board);
     if changing.is_empty() {
         return pass(NAME, "no signal via changes its reference plane");
     }
-    let ground = model.ground_points(2.0);
+    let count = changing.len();
+    let lonely = lonely(changing, &ground_points(model.board), radius);
     let clock = clock_tokens();
-    let mut lonely: Vec<(Option<f64>, &Via)> = changing
-        .iter()
-        .map(|via| (ground.nearest(via.at), *via))
-        .filter(|(nearest, _)| nearest.is_none_or(|gap| gap + 1e-6 >= radius))
-        .collect();
-    let gap = |nearest: Option<f64>| nearest.unwrap_or(f64::INFINITY);
-    lonely.sort_by(|left, right| gap(right.0).total_cmp(&gap(left.0)));
     let places = Places::of(model);
     let findings: Vec<Finding> = lonely
         .into_iter()
-        .map(|(nearest, via)| {
+        .map(|Lonely { via, away: nearest }| {
             let status = if net_has_token(&via.net, &clock) {
                 TestStatus::Failed
             } else {
@@ -87,7 +62,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             Finding::new(status, text)
                 .net(&via.net)
                 .at(via.at)
-                .measured(gap(nearest), radius, "mm")
+                .measured(nearest.unwrap_or(f64::INFINITY), radius, "mm")
                 .repair(
                     places
                         .as_ref()
@@ -95,12 +70,11 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
                 )
         })
         .collect();
-    let all = findings.len() == changing.len();
+    let all = findings.len() == count;
     let mut line = finish(NAME, findings);
-    if all && changing.len() > 1 {
+    if all && count > 1 {
         line.notes.push(format!(
-            "all {} signal vias lack a ground via within {radius:.1} mm",
-            changing.len()
+            "all {count} signal vias lack a ground via within {radius:.1} mm"
         ));
     }
     line
@@ -127,11 +101,7 @@ impl<'a> Places<'a> {
     /// None without rules, or without a pour that a via could go to.
     fn of(model: &'a Model<'a>) -> Option<Self> {
         let rules = model.design.rules.as_deref()?;
-        let mut areas: BTreeMap<&str, f64> = BTreeMap::new();
-        for zone in model.zones.iter().filter(|zone| is_ground(&zone.net)) {
-            *areas.entry(&zone.net).or_default() += zone.area;
-        }
-        let (net, _) = areas.into_iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let net = ground_net(model.board)?;
         let mut board = model.board.clone();
         apply_clearance(&mut board, rules);
         Some(Self {
@@ -186,52 +156,6 @@ impl<'a> Places<'a> {
         let at = Some([round_mm(at.x), round_mm(at.y)]);
         Some(Repair { text, at })
     }
-}
-
-/// The layers the via joins are the ones where tracks of its net end on it;
-/// without such tracks, the ends of its span. The return current needs a
-/// ground via unless both layers sit next to the same plane. A via whose span
-/// is unknown (one layer) always needs one.
-fn changes_reference(model: &Model<'_>, via: &Via, planes: &BTreeSet<usize>) -> bool {
-    let span: Vec<usize> = via
-        .layers
-        .iter()
-        .filter_map(|layer| model.layer_index(layer))
-        .collect();
-    if span.len() < 2 {
-        return true;
-    }
-    let mut joined: BTreeSet<usize> = model
-        .tracks
-        .iter()
-        .filter(|track| track.net == via.net)
-        .filter(|track| {
-            let reach = via.radius + track.width / 2.0 + 0.01;
-            distance(track.a, via.at) <= reach
-                || distance(track.b, via.at) <= reach
-                || segment_distance(via.at, via.at, track.a, track.b).0 <= reach
-        })
-        .filter_map(|track| model.layer_index(&track.layer))
-        .filter(|index| span.contains(index))
-        .collect();
-    if joined.len() < 2 {
-        joined = [span[0], span[span.len() - 1]].into_iter().collect();
-    }
-    let references: Vec<BTreeSet<usize>> = joined
-        .iter()
-        .map(|index| {
-            [index.wrapping_sub(1), index + 1]
-                .into_iter()
-                .filter(|neighbour| planes.contains(neighbour))
-                .collect()
-        })
-        .collect();
-    let first = &references[0];
-    let shared = references
-        .iter()
-        .skip(1)
-        .all(|other| !first.is_disjoint(other) && !other.is_empty());
-    !shared || first.is_empty()
 }
 
 #[cfg(test)]

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use anyhow::Context;
 pub use pcbcraft_application::geometry::Draft as Model;
 use pcbcraft_application::geometry::{
-    point_from_json, AttemptOptions, Candidate, DraftPicture, Face, Interrupted, MoveTo, Selection,
-    StitchOptions, StitchTo, Stop, OWN_RULES,
+    point_from_json, AttemptOptions, BesideOptions, Candidate, DraftPicture, Face, Interrupted,
+    MoveTo, Selection, StitchOptions, StitchTo, Stop, OWN_RULES,
 };
 use pcbcraft_application::live::draft_of;
 use pcbcraft_domain::geometry::{GeometryError, Locks, TrackAngle};
@@ -95,6 +95,8 @@ struct StitchArgs {
     near: Option<Value>,
     /// The pad to connect, in place of the net.
     from: Option<String>,
+    /// Vias of signals that need one of ground beside them.
+    beside: Option<Beside>,
     radius: Option<f64>,
     diameter: Option<f64>,
     drill: Option<f64>,
@@ -103,7 +105,50 @@ struct StitchArgs {
     via_in_pad: bool,
 }
 
+/// `true` for the vias of all signals, or the nets whose vias count.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Beside {
+    All(bool),
+    Of(Names),
+}
+
 impl StitchArgs {
+    fn stitch(mut self, draft: &mut Model) -> anyhow::Result<Value> {
+        if let Some(beside) = self.beside.take() {
+            return self.stitch_beside(beside, draft);
+        }
+        let options = StitchOptions {
+            radius: self.radius.unwrap_or(StitchOptions::default().radius),
+            diameter: self.diameter,
+            drill: self.drill,
+            width: self.width,
+            via_in_pad: self.via_in_pad,
+        };
+        Ok(draft.stitch(&self.to()?, &options)?)
+    }
+
+    fn stitch_beside(self, beside: Beside, draft: &mut Model) -> anyhow::Result<Value> {
+        anyhow::ensure!(
+            self.near.is_none() && self.from.is_none(),
+            "`beside` finds the places itself; leave out `near` and `from`"
+        );
+        let nets = match beside {
+            Beside::All(true) => None,
+            Beside::All(false) => anyhow::bail!("`beside` is true, or names nets"),
+            Beside::Of(nets) => Some(nets.all()),
+        };
+        let options = BesideOptions {
+            ground: self.net,
+            radius: self.radius,
+            diameter: self.diameter,
+            drill: self.drill,
+            width: self.width,
+            via_in_pad: self.via_in_pad,
+        };
+        Ok(draft.stitch_beside(nets.as_deref(), &options)?)
+    }
+
     fn to(&self) -> anyhow::Result<StitchTo> {
         let near = self.near.as_ref().map(point_from_json).transpose()?;
         match (&self.from, &self.net, near) {
@@ -116,7 +161,9 @@ impl StitchArgs {
                 near,
             }),
             (Some(_), Some(_), _) => anyhow::bail!("the net is that of the pad in `from`"),
-            _ => anyhow::bail!("name a `net` and a point `near`, or a pad with `from`"),
+            _ => anyhow::bail!(
+                "name a `net` and a point `near`, a pad with `from`, or signals with `beside`"
+            ),
         }
     }
 }
@@ -202,7 +249,7 @@ pub fn register(registrar: &mut Registrar) {
             let points = args.points.iter().map(point_from_json);
             let mut points = points.collect::<Result<Vec<_>, _>>()?;
             if args.snap {
-                points = draft.model.led_to_pads(&args.net, &args.layer, &points);
+                points = draft.model.led_to_middles(&args.net, &args.layer, &points);
             }
             let angle = track_angle(args.angle.as_ref())?;
             let track = (&points[..], args.layer.as_str(), args.width);
@@ -235,14 +282,7 @@ pub fn register(registrar: &mut Registrar) {
     registrar.method("Draft", "stitch", |draft: &mut Draft, args: Map| {
         draft.change("stitch", |draft| {
             let args: StitchArgs = draft.board.read(args.into())?;
-            let options = StitchOptions {
-                radius: args.radius.unwrap_or(StitchOptions::default().radius),
-                diameter: args.diameter,
-                drill: args.drill,
-                width: args.width,
-                via_in_pad: args.via_in_pad,
-            };
-            Ok(draft.model.stitch(&args.to()?, &options)?)
+            args.stitch(&mut draft.model)
         })
     });
     registrar.method(

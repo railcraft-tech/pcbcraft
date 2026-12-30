@@ -294,7 +294,7 @@ impl Draft {
                     | Change::Print(_) => {}
                     Change::Unroute { ids } => opens.extend(self.nets_of(ids)),
                 }
-                let measures = self.measures(item).0;
+                let measures = self.check_item(item).measures;
                 broken += measures.iter().filter(|measure| measure.broken()).count();
                 measured.push((item.id, measures));
             }

@@ -21,6 +21,8 @@ pub(super) type Broken = Vec<(Change, Vec<Measure>)>;
 pub(super) struct Spot {
     pub layer: usize,
     pub at: Point,
+    /// So far around it, it is no better.
+    pub around: f64,
 }
 
 impl Router {
@@ -36,10 +38,11 @@ impl Router {
         let mark = self.site.copper.draft.next;
         let first = self.site.copper.board().shapes.len();
         let laid = self.lay_pieces(net, way, legs, ends);
-        let laid = laid.and_then(|()| match self.site.copper.neck_since(mark) {
-            Some((piece, neck)) => Err(self.spot(piece, &neck)),
+        let laid = laid.and_then(|()| match self.site.copper.bad_joint_since(mark) {
+            Some((piece, joint)) => Err(self.spot(piece, &joint)),
             None => Ok(()),
         });
+        let laid = laid.and_then(|()| self.lay_grounds(net, mark));
         if laid.is_err() {
             self.site.copper.draft.take_back(mark);
         } else {
@@ -225,11 +228,13 @@ impl Router {
                         .position(|own| own == layer)
                         .unwrap_or_default(),
                     at: nearest.unwrap_or(points[0]),
+                    around: 0.0,
                 }
             }
             Change::Via { at, .. } => Spot {
                 layer: layers.len(),
                 at: *at,
+                around: 0.0,
             },
             _ => {
                 unreachable!("only tracks and vias are laid")

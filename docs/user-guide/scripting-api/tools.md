@@ -189,7 +189,7 @@ Returns data: where one footprint sits (`at`, `rotation`, `side`, `courtyard`, `
 
 ## geometry_check
 
-Returns data: `ok`, `violations`, `connects`, `cutsPours`, the sizes used under `candidate`, and maybe `unreadRules`. See [geometry.md](../geometry.md#may-i-put-this-here).
+Returns data: `ok`, `violations`, `connects`, `cutsPours`, `narrowGaps`, the sizes used under `candidate`, and maybe `unreadRules`. See [geometry.md](../geometry.md#may-i-put-this-here).
 
 ## geometry_find_free
 

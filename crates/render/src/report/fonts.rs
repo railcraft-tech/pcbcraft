@@ -39,7 +39,7 @@ impl Face {
 
     pub fn file(self) -> &'static [u8] {
         match self {
-            Self::Regular => include_bytes!("../../assets/DejaVuSans-Report.ttf"),
+            Self::Regular => crate::text::SANS,
             Self::Bold => include_bytes!("../../assets/DejaVuSans-Bold-Report.ttf"),
             Self::Code => include_bytes!("../../assets/DejaVuSansMono-Report.ttf"),
         }

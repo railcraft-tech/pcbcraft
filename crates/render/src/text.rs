@@ -1,19 +1,18 @@
 //! Text as tiny-skia paths, from one embedded font.
 //!
-//! The font is DejaVu Sans, cut down to Latin, Latin Extended-A, punctuation,
-//! and arrows (see `assets/DejaVuSans-LICENSE.txt`). A character it does not
-//! have is drawn as the font's empty-box glyph.
+//! The font is DejaVu Sans, cut down to what `assets/README.md` says. A character
+//! it does not have is drawn as the font's empty-box glyph.
 
 use std::sync::OnceLock;
 
 use tiny_skia::{Path, PathBuilder};
 use ttf_parser::{Face, OutlineBuilder};
 
-const FONT: &[u8] = include_bytes!("../assets/DejaVuSans-Latin.ttf");
+pub(crate) static SANS: &[u8] = include_bytes!("../assets/DejaVuSans-Report.ttf");
 
 fn face() -> &'static Face<'static> {
     static FACE: OnceLock<Face<'static>> = OnceLock::new();
-    FACE.get_or_init(|| Face::parse(FONT, 0).expect("the embedded font parses"))
+    FACE.get_or_init(|| Face::parse(SANS, 0).expect("the embedded font parses"))
 }
 
 /// The size of a line of text at `size` pixels per em.
@@ -124,5 +123,14 @@ mod tests {
         let path = text_path("Ł", 32.0, 0.0, 32.0).expect("a glyph outline");
         let bounds = path.bounds();
         assert!(bounds.top() < 32.0 && bounds.bottom() <= 33.0, "{bounds:?}");
+    }
+
+    #[test]
+    fn no_letter_vanishes() {
+        // The last one is in no font of a program like this.
+        for letter in ["\u{2212}", "Ω", "µ", "≤", "°", "\u{E000}"] {
+            let drawn = text_path(letter, 32.0, 0.0, 32.0);
+            assert!(drawn.is_some(), "{letter}");
+        }
     }
 }

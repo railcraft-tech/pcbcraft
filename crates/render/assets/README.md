@@ -4,12 +4,12 @@ All of them are cut out of DejaVu 2.37, which may be passed on and changed (`Dej
 
 | File | For |
 | --- | --- |
-| `DejaVuSans-Latin.ttf` | Text in pictures and charts |
-| `DejaVuSans-Report.ttf`, `DejaVuSans-Bold-Report.ttf`, `DejaVuSansMono-Report.ttf` | The PDF of `export report` |
+| `DejaVuSans-Report.ttf` | Text in pictures and charts, and the PDF of `export report` |
+| `DejaVuSans-Bold-Report.ttf`, `DejaVuSansMono-Report.ttf` | The PDF of `export report` |
 
 There is no oblique face for reports: the oblique faces of DejaVu are the upright ones, slanted by 11 degrees, and `export report` does the same.
 
-The three for reports have Latin, Greek, Cyrillic, punctuation, currencies, arrows, the signs of mathematics and technology, lines and boxes, and check marks. They were cut by hand with `pyftsubset` of fonttools, which nobody needs for a build:
+All three have Latin, Greek, Cyrillic, punctuation, currencies, arrows, the signs of mathematics and technology, lines and boxes, and check marks. They were cut by hand with `pyftsubset` of fonttools, which nobody needs for a build:
 
 ```sh
 for font in DejaVuSans DejaVuSans-Bold DejaVuSansMono; do

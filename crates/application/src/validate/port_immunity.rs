@@ -75,7 +75,7 @@ struct Event {
     supply: SupplyArgs,
     limits: Vec<(String, Expected)>,
     circuit: Arc<Circuit>,
-    /// What the circuit does not know, on the first line only.
+    /// What the circuit does not know.
     notes: Vec<String>,
 }
 
@@ -286,7 +286,7 @@ impl Spec {
             self.port.pin,
             nets[0]
         );
-        let mut notes = self.circuit.notes(&circuit);
+        let notes = self.circuit.notes(&circuit);
         let events = self.events.into_iter().map(|(name, args)| {
             let limits = self.expect.iter().filter(|(_, limit)| limit.is_for(&name));
             let limits = limits.map(|(name, limit)| (name.clone(), limit.expected.clone()));
@@ -299,7 +299,8 @@ impl Spec {
                 supply: self.port.supply.clone(),
                 limits: limits.collect(),
                 circuit: Arc::clone(&circuit),
-                notes: std::mem::take(&mut notes),
+                // Any of the events may be skipped, so each says it.
+                notes: notes.clone(),
                 name,
             })
         });
@@ -518,6 +519,32 @@ mod tests {
             wrong[1].starts_with("events esd: level is the voltage"),
             "{wrong:?}"
         );
+    }
+
+    #[test]
+    fn every_event_says_what_the_circuit_does_not_know() {
+        let mut spec = PortImmunity.scaffold("board.kicad_pro");
+        spec["schematic"] = json!({});
+        spec["parts"]["buffer"] =
+            json!({ "kind": "capacitor", "nets": ["VIN", "GND"], "value": "1uF" });
+        let spec: Spec = serde_json::from_value(spec).unwrap();
+        let pin = |number: &str| Pin {
+            reference: "J1".into(),
+            number: number.into(),
+            name: String::new(),
+        };
+        let graph = NetGraph {
+            nets: vec![
+                copper_net("VIN", vec![pin("1")], vec![]),
+                copper_net("GND", vec![pin("2")], vec![]),
+            ],
+            ..NetGraph::default()
+        };
+        let events = spec.events(&graph).unwrap();
+        assert_eq!(events.len(), 4);
+        for event in &events {
+            assert_eq!(event.notes, ["not simulated: no ESR: buffer"]);
+        }
     }
 
     #[test]

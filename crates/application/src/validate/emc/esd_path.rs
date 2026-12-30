@@ -61,7 +61,7 @@ pub(super) fn schema() -> Value {
 }
 
 pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
-    let connectors: Vec<&Part> = model.connectors().collect();
+    let connectors: Vec<&Part> = model.ports().collect();
     let clamps: Vec<&Part> = model.parts.iter().filter(|part| is_tvs(part)).collect();
     let mut findings = Vec::new();
     for device in &clamps {
@@ -245,7 +245,7 @@ fn branches(
 
 /// A capacitor may stand before the clamp, and a test point has nothing behind it.
 fn needs_a_clamp(model: &Model<'_>, part: &Part) -> bool {
-    !model.is_connector(part) && !is_tvs(part) && !prefix_is(&part.reference, &["C", "TP"])
+    !model.is_port(part) && !is_tvs(part) && !prefix_is(&part.reference, &["C", "TP"])
 }
 
 /// A net with the name of a supply, or with the capacitors of one.

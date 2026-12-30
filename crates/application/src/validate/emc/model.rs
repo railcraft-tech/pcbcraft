@@ -234,19 +234,31 @@ impl<'a> Model<'a> {
 
     /// What a cable goes into, and besides that everything that the product names
     /// as a port, such as a button.
-    pub fn is_connector(&self, part: &Part) -> bool {
+    pub fn is_port(&self, part: &Part) -> bool {
         classify::is_connector(part) || self.named_port(part) == Some(true)
     }
 
-    pub fn connectors(&self) -> impl Iterator<Item = &Part> {
-        self.parts.iter().filter(|part| self.is_connector(part))
+    pub fn ports(&self) -> impl Iterator<Item = &Part> {
+        self.parts.iter().filter(|part| self.is_port(part))
     }
 
-    /// Whether it leads out of the product. Without the ports of the product the
-    /// name of its footprint has to say it.
+    /// Everything that a cable goes into: it is what radiates.
+    pub fn connectors(&self) -> impl Iterator<Item = &Part> {
+        let own = |part: &&Part| classify::is_connector(part) || self.has_cable(part);
+        self.parts.iter().filter(own)
+    }
+
+    /// Whether a cable leads out of the product here. When the product does not
+    /// say it, the name of the footprint has to.
     pub fn is_external(&self, part: &Part) -> bool {
-        self.named_port(part)
-            .unwrap_or_else(|| classify::is_external(part))
+        self.named_port(part) != Some(false)
+            && (self.has_cable(part) || classify::is_external(part))
+    }
+
+    fn has_cable(&self, part: &Part) -> bool {
+        let ports = self.design.product.ports.as_ref();
+        let own = ports.and_then(|ports| ports.get(&part.reference));
+        own.is_some_and(|port| port.cable.is_some())
     }
 
     /// A net that is called like a clock, or whose frequency the product names.

@@ -160,8 +160,10 @@ fn is_signal(net: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::model::Design;
     use super::super::test_support::*;
     use crate::ports::TestStatus;
+    use crate::product::Port;
     use pcbcraft_domain::geometry::{BoardGeometry, FootprintName, Point};
 
     fn usb(board: &mut BoardGeometry, nets: &[&str]) {
@@ -194,6 +196,33 @@ mod tests {
         let found = line(&lines, "io-filtering");
         assert_eq!(found.status, TestStatus::Failed, "{:?}", found.details);
         assert_eq!(found.texts(), vec!["J1 has no EMC filter on its nets"]);
+    }
+
+    #[test]
+    fn a_port_without_a_cable_only_warns() {
+        let mut board = quiet();
+        board
+            .footprints
+            .push(FootprintName::named("J1", "Connector_JST:JST_PH_2P"));
+        for (number, net, x) in [("1", "VBAT", 10.0), ("2", "GND", 12.0)] {
+            let pad = numbered_pad("J1", number, net, Point::new(x, 10.0), &["F.Cu"]);
+            board.shapes.extend(pad);
+        }
+        let found = |port: Option<Port>| {
+            let mut design = Design::default();
+            let port = port.map(|port| ("J1".to_string(), port));
+            design.product.ports = Some(port.into_iter().collect());
+            let lines = run_with_design(&board, &design, &spec_only());
+            line(&lines, "io-filtering").status
+        };
+        let cable = Port {
+            cable: Some(1.0),
+            ..Port::default()
+        };
+        assert_eq!(found(Some(cable)), TestStatus::Failed);
+        // The battery that the user changes.
+        assert_eq!(found(Some(Port::default())), TestStatus::Warning);
+        assert_eq!(found(None), TestStatus::Passed);
     }
 
     #[test]

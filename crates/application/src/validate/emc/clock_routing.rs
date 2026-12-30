@@ -351,8 +351,27 @@ mod tests {
     use super::super::model::Design;
     use super::super::test_support::*;
     use crate::ports::TestStatus;
+    use crate::product::Port;
     use pcbcraft_domain::geometry::{rectangle, BoardGeometry, Point, Shape};
     use serde_json::json;
+
+    #[test]
+    fn a_clock_may_pass_a_button_and_not_a_cable() {
+        let mut board = clock(30.0);
+        board.shapes.push(pad("SW1", "KEY", Point::new(10.0, 21.0)));
+        let found = |cable: Option<f64>| {
+            let mut design = Design::default();
+            let port = Port {
+                cable,
+                ..Port::default()
+            };
+            design.product.ports = Some([("SW1".to_string(), port)].into());
+            let lines = run_with_design(&board, &design, &spec_only());
+            line(&lines, "clock-routing").texts().join("; ")
+        };
+        assert_eq!(found(None), "");
+        assert!(found(Some(2.0)).contains("SW1"), "{}", found(Some(2.0)));
+    }
 
     #[test]
     fn a_net_whose_frequency_the_product_names_is_a_clock_with_its_own_limit() {

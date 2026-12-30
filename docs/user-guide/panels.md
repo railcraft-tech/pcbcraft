@@ -118,7 +118,7 @@ The first column is turned, and its right side hangs on the left rail. The secon
 
 The panel is a KiCad project of its own. Open it, look at it, measure in it, but do not edit it: the next `panel make` writes it anew. **After a change of the board make the panel again.** The exports say so when the panel is older than the board. The board file is only read.
 
-- **Nets** are called `B2/GND` and **parts** `R1_B2` in the second copy. The silkscreen still says `R1`.
+- **Nets** are called `B2/GND` and **parts** `R1_B2` in the second copy. The silkscreen still says `R1`, and a text with a variable, such as `${REVISION}` or `${PROJECTNAME}`, says what it says on the board.
 - **Pours are frozen**: their copper is a plain shape with the net of the pour, so KiCad does not fill them again across the gap.
 - **V-cuts** are on a layer named `V-Cut`. `pcbcraft export gerbers` puts them into the file of the outline with the word `V-CUT` beside each line, as JLCPCB asks for it. An export from KiCad's own window leaves them out of that file. A line that you draw yourself on a layer with this name gets there as well, on any board.
 - **BOM and CPL** list the parts of all copies. `corrections.yaml` stays as it is: [name it](exporting.md#correctionsyaml) in `pcbcraft.yaml` as for the board, and `R1` holds for every copy. When the two lists [do not match](exporting.md#when-the-two-lists-do-not-match), a part that is wrong on every copy is named once, as `R1`. The BOM comes from the schematic of the board, so the panel has none.

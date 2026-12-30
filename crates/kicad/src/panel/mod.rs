@@ -6,6 +6,7 @@ mod own;
 mod project;
 mod rules;
 mod template;
+mod texts;
 mod turn;
 mod v_cut;
 
@@ -103,12 +104,14 @@ impl PanelFiles for KiCad {
 
     fn make(&self, source: &PanelSource, panel: &Panel, output: &Path) -> Result<MadePanel> {
         let folder = relative_path(folder_of(output), folder_of(&source.board));
-        let made = board::panel_text(&source.text, panel, &folder)?;
         let read_beside = |extension: &str| {
             let file = source.board.with_extension(extension);
             file.is_file().then(|| read(&file)).transpose()
         };
         let (project, rules) = (read_beside(PROJECT)?, read_beside(RULES)?);
+        let variables = texts::variables(&source.text, &source.board, project.as_deref());
+        let text = texts::resolved(&source.text, &variables);
+        let made = board::panel_text(&text, panel, &folder)?;
         let sha256 = digest(&source.file);
         let of = project::Source {
             board: &relative_path(folder_of(output), &source.board),

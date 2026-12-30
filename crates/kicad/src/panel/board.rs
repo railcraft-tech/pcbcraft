@@ -10,6 +10,7 @@ use pcbcraft_domain::panel::Panel;
 
 use super::own;
 use super::template::{nanometres, Bit, Gaps, Place, Template};
+use super::texts::Shown;
 use super::turn::turned;
 use crate::board_text::TRANSFORMS;
 use crate::form::{Edits, Form};
@@ -248,7 +249,9 @@ impl Board<'_> {
             })
         });
         let templates: Vec<Vec<Template>> = templates.collect::<Result<_>>()?;
-        Ok(templates.into_iter().flatten().collect())
+        let templates = templates.into_iter().flatten();
+        let shown = Shown::on(text);
+        Ok(templates.map(|own| own.with_parts(&shown)).collect())
     }
 
     /// What becomes of an item in each copy. A zone is as many polygons as it has

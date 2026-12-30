@@ -36,7 +36,7 @@
     (dimension (type orthogonal) (layer "F.SilkS") (uuid "10000000-0000-4000-8000-00000000001e") (pts (xy 146 112) (xy 148 103)) (height 9) (orientation 1) (format (prefix "") (suffix "") (units 3) (units_format 1) (precision 2)) (style (thickness 0.12) (arrow_length 1.27) (text_position_mode 0) (arrow_direction outward) (extension_height 0.58642) (extension_offset 0.5) (keep_text_aligned yes))
       (gr_text "9" (at 153.9 107.5 90) (layer "F.SilkS") (uuid "10000000-0000-4000-8000-00000000001e") (effects (font (size 1 1) (thickness 0.15)))))
   )
-  (gr_text "Text 0" (at 104 120) (layer "F.SilkS") (uuid "10000000-0000-4000-8000-00000000001f") (effects (font (size 1 1) (thickness 0.15)) (justify left bottom)))
+  (gr_text "${PROJECTNAME} ${R2:VALUE}" (at 104 120) (layer "F.SilkS") (uuid "10000000-0000-4000-8000-00000000001f") (effects (font (size 1 1) (thickness 0.15)) (justify left bottom)))
   (gr_text "Text 90" (at 113 120 90) (layer "B.SilkS") (uuid "10000000-0000-4000-8000-000000000020") (effects (font (size 1 1) (thickness 0.15)) (justify left bottom mirror)))
   (gr_text "Text 215" (at 122 120 215) (layer "F.SilkS") (uuid "10000000-0000-4000-8000-000000000021") (effects (font (size 1 1) (thickness 0.15)) (justify left bottom)))
   (gr_text_box "Some text" (start 102 122) (end 110 127) (margins 0.2 0.4 0.6 0.8) (layer "F.SilkS") (uuid "10000000-0000-4000-8000-000000000022") (effects (font (size 1 1) (thickness 0.15)) (justify left top)) (border yes) (stroke (width 0.12) (type solid)))

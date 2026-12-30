@@ -144,6 +144,8 @@ Compared were the lines, flashes, and areas of 12 layers of a copy that is turne
 
 The case of the report works: the decoder, 2 x 2, `--outside right --tab-sides right`, has four tabs of 5 mm at 103.5, all at the frame. KiCad's DRC finds nothing new. All 179 parts are in the CPL of each copy at their place, on the same face, and with 180° more in the turned ones. `JLCPCBDFM` finds four times what it finds on the board. And `interf_u`, whose courtyards overlap when its copies stand beside each other, has nothing new with `--outside right`.
 
+**Texts with variables.** Found on the way to different boards in one panel, where `${REVISION}` can only be that of one of them. It was wrong with one board as well: `${PROJECTNAME}` and `${FILENAME}` printed the name of the panel on the silkscreen, and `${R1:VALUE}` printed `<Unknown reference: R1>`. Now the copies get the values of their board. Tried with 13 variables, plotted from the board and from its panel. On the demos of KiCad and on our own boards only one text has such a variable, the `${REVISION}` of the Jetson board.
+
 ### Converters, pairs, and stacks of boards (B)
 
 **`pair-impedance` (L-Z5).**

@@ -2,14 +2,15 @@
 //! the first chip behind it. `io-filtering` asks whether a connector has any
 //! filter at all, and `esd-path` how good the way of a clamp is.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pcbcraft_domain::geometry::BoardGeometry;
 use pcbcraft_domain::names::{is_unconnected, natural, unknown};
+use pcbcraft_domain::parts::schematic_ohms;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::classify::{is_connector, is_filter, prefix_is};
+use super::classify::{is_connector, is_filter, is_tvs, prefix_is};
 use super::esd_path::HOLDS_A_PULSE_FARADS;
 use super::model::{Model, Pad, Part};
 use super::nets::{is_ground, is_power};
@@ -27,7 +28,11 @@ const NO_CHIP: &[&str] = &[
     "M", "ANT", "AE", "J", "P", "CN", "SW", "S", "JP", "TP", "H", "MH", "FID",
 ];
 /// What a pulse goes through to the next net.
-const IN_THE_WAY: &[&str] = &["R", "L", "F", "D", "JP"];
+const IN_THE_WAY: &[&str] = &["R", "RN", "L", "F", "D", "JP", "SW", "S"];
+
+/// A resistor below that is a jumper or measures a current. With a capacitor
+/// behind it, it is no filter.
+const FILTER_OHMS: f64 = 10.0;
 
 /// So many parts in a row are followed. A chip behind more of them is far away.
 const DEPTH: usize = 3;
@@ -132,21 +137,32 @@ fn long_cable(name: &str, port: &Port) -> Option<String> {
     ))
 }
 
-/// A chip that a pin of a port reaches.
+/// What a pin of a port reaches.
 struct Open<'a> {
-    chip: &'a Part,
+    last: &'a Part,
+    /// It is no chip, but a part with several nets, and nobody knows to which of
+    /// them the pulse goes on.
+    is_unknown: bool,
     /// What stands between them without holding a pulse off.
     through: Vec<&'a Part>,
 }
 
 impl Open<'_> {
     fn finding(&self, port: &Part, pad: &Pad) -> Finding {
-        let (pin, chip) = (port.pin(pad), &self.chip.reference);
+        let (pin, last) = (port.pin(pad), &self.last.reference);
         let own = |part: &&Part| match part.value.trim() {
             "" => part.reference.clone(),
             value => format!("{} ({value})", part.reference),
         };
         let through: Vec<String> = self.through.iter().map(own).collect();
+        if self.is_unknown {
+            let text = format!(
+                "{pin}, {}, goes on in {}, and this check does not know to which net: look whether a clamp or a filter is there",
+                pad.net,
+                own(&self.last)
+            );
+            return self.about(TestStatus::Warning, text, port, pad);
+        }
         let (status, before) = match through.is_empty() {
             true => (TestStatus::Failed, "nothing".to_string()),
             false => (
@@ -155,23 +171,29 @@ impl Open<'_> {
             ),
         };
         let text = format!(
-            "{pin}, {}, has {before} before {chip}: no clamp and no filter",
+            "{pin}, {}, has {before} before {last}: no clamp and no filter",
             pad.net
         );
+        self.about(status, text, port, pad)
+    }
+
+    fn about(&self, status: TestStatus, text: String, port: &Part, pad: &Pad) -> Finding {
         Finding::new(status, text)
             .part(&port.reference)
             .pad(pad.number.as_deref())
-            .other_part(chip)
+            .other_part(&self.last.reference)
             .net(&pad.net)
             .at(pad.at)
     }
 }
 
 /// The first chip that a pulse on `net` comes to without meeting a clamp, a
-/// filter, or a large capacitor.
+/// filter, or a large capacitor. Without one, the first part that cannot be
+/// followed.
 fn first_chip<'a>(model: &'a Model<'_>, port: &Part, net: &str) -> Option<Open<'a>> {
     let mut seen = BTreeSet::from([net.to_string()]);
     let mut next = vec![(net.to_string(), Vec::new())];
+    let mut lost = None;
     for _ in 0..=DEPTH {
         for (net, through) in std::mem::take(&mut next) {
             let on_net = || {
@@ -179,24 +201,36 @@ fn first_chip<'a>(model: &'a Model<'_>, port: &Part, net: &str) -> Option<Open<'
                 let others = fitted.filter(|part| part.reference != port.reference);
                 others.filter(|part| part.pads.iter().any(|pad| pad.net == net))
             };
-            if on_net().any(is_filter) || is_held(model, &net, on_net(), &through) {
+            if on_net().any(is_tvs) || is_held(model, &net, on_net(), &through) {
                 continue;
             }
             if let Some(chip) = on_net().find(|part| is_chip(part)) {
-                return Some(Open { chip, through });
+                return Some(Open {
+                    last: chip,
+                    is_unknown: false,
+                    through,
+                });
             }
-            for part in on_net() {
-                let Some(other) = other_side(part, &net) else {
+            // A ferrite protects what is behind it, and not what is beside it.
+            for part in on_net().filter(|part| !is_filter(part)) {
+                let Some(others) = other_sides(part, &net) else {
+                    lost.get_or_insert_with(|| Open {
+                        last: part,
+                        is_unknown: true,
+                        through: through.clone(),
+                    });
                     continue;
                 };
-                if !is_ground(other) && seen.insert(other.to_string()) {
-                    let through = through.iter().copied().chain([part]).collect();
-                    next.push((other.to_string(), through));
+                for other in others {
+                    if seen.insert(other.to_string()) {
+                        let through = through.iter().copied().chain([part]).collect();
+                        next.push((other.to_string(), through));
+                    }
                 }
             }
         }
     }
-    None
+    lost
 }
 
 /// The capacitors of a net take the pulse up. Behind a resistor a small one is
@@ -211,9 +245,10 @@ fn is_held<'a>(
         prefix_is(&part.reference, &["C"]) && part.pads.iter().any(|pad| is_ground(&pad.net))
     };
     let mut capacitors = parts.filter(to_ground).peekable();
-    let has_resistor = through
-        .iter()
-        .any(|part| prefix_is(&part.reference, &["R"]));
+    let has_resistor = through.iter().any(|part| {
+        let ohms = schematic_ohms(&part.value);
+        prefix_is(&part.reference, &["R", "RN"]) && ohms.is_none_or(|own| own >= FILTER_OHMS)
+    });
     if has_resistor && (is_power(net) || capacitors.peek().is_some()) {
         return true;
     }
@@ -221,16 +256,43 @@ fn is_held<'a>(
     farads + 1e-12 >= HOLDS_A_PULSE_FARADS
 }
 
-/// The net behind a part that lets a pulse through.
-fn other_side<'a>(part: &'a Part, net: &str) -> Option<&'a str> {
+/// The nets behind a part that lets a pulse through, but the ground. `None` when
+/// it has several, and nobody knows which one belongs to `net`.
+fn other_sides<'a>(part: &'a Part, net: &str) -> Option<Vec<&'a str>> {
     if !prefix_is(&part.reference, IN_THE_WAY) {
-        return None;
+        return Some(Vec::new());
     }
     let nets: BTreeSet<&str> = part.pins().map(|pad| pad.net.as_str()).collect();
-    match nets.len() {
-        2 => nets.into_iter().find(|own| *own != net),
-        _ => None,
+    let others = nets.iter().copied().filter(|own| *own != net);
+    let others: Vec<&str> = others.filter(|own| !is_ground(own)).collect();
+    // The coils of a choke lie side by side, and two diodes to the ground hold
+    // what is between them.
+    let ends_here = prefix_is(&part.reference, &["L"])
+        || prefix_is(&part.reference, &["D"]) && nets.iter().any(|own| is_ground(own));
+    match (nets.len(), ends_here) {
+        (0..=2, _) => Some(others),
+        (_, true) => Some(Vec::new()),
+        _ if others.is_empty() => Some(others),
+        _ => opposite(part, net),
     }
+}
+
+/// The nets on the other side of a row of resistors in one body, whose last pin
+/// is beside the first.
+fn opposite<'a>(part: &'a Part, net: &str) -> Option<Vec<&'a str>> {
+    let number = |pad: &Pad| pad.number.as_deref()?.parse::<usize>().ok();
+    let pins = part.pads.iter();
+    let pins = pins.filter_map(|pad| Some((number(pad)?, pad.net.as_str())));
+    let pins: BTreeMap<usize, &str> = pins.collect();
+    let count = pins.len();
+    let is_row = prefix_is(&part.reference, &["R", "RN"])
+        && [4, 8, 16].contains(&count)
+        && pins.keys().copied().eq(1..=count)
+        && !part.footprint.to_uppercase().contains("SIP");
+    let own = pins.iter().filter(|(_, own)| **own == net);
+    let others = own.map(|(pin, _)| pins[&(count + 1 - pin)]);
+    let others = others.filter(|own| !own.is_empty() && !is_ground(own));
+    is_row.then(|| others.collect())
 }
 
 fn is_chip(part: &Part) -> bool {
@@ -372,6 +434,57 @@ mod tests {
         ]);
         let found = check(&pulled, &design, json!({}));
         assert_eq!(found.status, TestStatus::Passed, "{found:?}");
+    }
+
+    #[test]
+    fn a_ferrite_protects_only_what_is_behind_it() {
+        let design = design(&[J1], &[]);
+        let ferrite: (&str, &[&str]) = ("FB1", &["OUT", "BEHIND"]);
+        let port: (&str, &[&str]) = ("J1", &["OUT", "GND"]);
+        let on = |net| {
+            let nets: &[&str] = &[net, "GND"];
+            let found = check(&board(&[port, ferrite, ("U1", nets)]), &design, json!({}));
+            found.status
+        };
+        assert_eq!(on("BEHIND"), TestStatus::Passed);
+        assert_eq!(on("OUT"), TestStatus::Failed);
+    }
+
+    #[test]
+    fn a_pulse_goes_through_one_resistor_of_a_row_and_through_a_switch() {
+        let design = design(
+            &[("SW1", Port::default())],
+            &[("RN1", "4x1k"), ("R1", "0R")],
+        );
+        let row: (&str, &[&str]) = ("RN1", &["A", "BTN", "", "", "", "", "BTN_IN", "A_IN"]);
+        let button: (&str, &[&str]) = ("SW1", &["BTN", "GND"]);
+        let chip: (&str, &[&str]) = ("U1", &["A_IN", "BTN_IN", "GND"]);
+        let found = check(&board(&[button, row, chip]), &design, json!({}));
+        assert_eq!(
+            found.texts(),
+            ["SW1.1, BTN, has only RN1 before U1: no clamp and no filter"]
+        );
+        let held: (&str, &[&str]) = ("C1", &["BTN_IN", "GND"]);
+        let found = check(&board(&[button, row, chip, held]), &design, json!({}));
+        assert_eq!(found.status, TestStatus::Passed, "{found:?}");
+
+        let slide: (&str, &[&str]) = ("SW2", &["BTN", "A_IN", "BTN_IN"]);
+        let found = check(&board(&[button, slide, chip]), &design, json!({}));
+        assert_eq!(found.status, TestStatus::Warning, "{found:?}");
+        assert!(
+            found.texts()[0]
+                .starts_with("SW1.1, BTN, goes on in SW2, and this check does not know"),
+            "{found:?}"
+        );
+
+        // A jumper is no part of a filter.
+        let jumper: (&str, &[&str]) = ("R1", &["BTN", "BTN_IN"]);
+        let mut own = board(&[button, jumper, chip, held]);
+        let mut named = pcbcraft_domain::geometry::FootprintName::named("R1", "Resistor:R_0402");
+        named.value = "0R".into();
+        own.footprints.push(named);
+        let found = check(&own, &design, json!({}));
+        assert_eq!(found.status, TestStatus::Warning, "{found:?}");
     }
 
     #[test]

@@ -22,7 +22,7 @@ pub(super) fn add_to_list(text: &str, path: &[&str], entries: &[String]) -> Opti
             let indent = block.indent(&lines);
             let new = new_block(&path[depth..], entries, indent)?;
             lines.splice(block.end(&lines)..block.end(&lines), new);
-            return Some(joined(&lines));
+            return Some(joined(text, &lines));
         };
         let (head, value, comment) = parts(&lines[at])?;
         let below = block.below(&lines, at);
@@ -30,7 +30,7 @@ pub(super) fn add_to_list(text: &str, path: &[&str], entries: &[String]) -> Opti
             "" => block = below,
             "{}" | "[]" | "~" | "null" => {
                 if is_last && entries.is_empty() {
-                    return Some(joined(&lines));
+                    return Some(joined(text, &lines));
                 }
                 lines[at] = format!("{head}{comment}");
                 block = below;
@@ -43,7 +43,7 @@ pub(super) fn add_to_list(text: &str, path: &[&str], entries: &[String]) -> Opti
                 let all: Vec<String> = old.into_iter().chain(new?).collect();
                 let all = all.join(", ");
                 lines[at] = format!("{head} [{all}]{comment}");
-                return Some(joined(&lines));
+                return Some(joined(text, &lines));
             }
             _ => return None,
         }
@@ -51,7 +51,7 @@ pub(super) fn add_to_list(text: &str, path: &[&str], entries: &[String]) -> Opti
     let indent = block.indent(&lines);
     let new: Option<Vec<String>> = entries.iter().map(|own| item(own, indent)).collect();
     lines.splice(block.end(&lines)..block.end(&lines), new?);
-    Some(joined(&lines))
+    Some(joined(text, &lines))
 }
 
 /// The lines that belong to one key.
@@ -160,8 +160,10 @@ fn scalar(text: &str) -> Option<String> {
     (!yaml.contains('\n')).then(|| yaml.to_string())
 }
 
-fn joined(lines: &[String]) -> String {
-    lines.join("\n") + "\n"
+/// With the line ends of the old text.
+fn joined(old: &str, lines: &[String]) -> String {
+    let end = if old.contains("\r\n") { "\r\n" } else { "\n" };
+    lines.join(end) + end
 }
 
 #[cfg(test)]
@@ -193,6 +195,8 @@ tests:
 panels: {}
 ";
         let new = added(text, "quick", &["hold up", "eft"]).unwrap();
+        let on_windows = added(&text.replace("\n", "\r\n"), "quick", &["hold up", "eft"]);
+        assert_eq!(on_windows.unwrap(), new.replace("\n", "\r\n"));
         let own = "      - angles\n      - hold up\n      - eft\n    # Needs the net.\n";
         assert_eq!(
             new,

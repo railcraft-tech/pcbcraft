@@ -74,9 +74,9 @@ pub enum Element {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Diode {
-    /// The forward voltage at the current `at`.
-    pub forward: f64,
-    pub at: f64,
+    /// The forward voltage, and at which current. A clamp for both directions has
+    /// none: it breaks down forwards too.
+    pub forward: Option<(f64, f64)>,
     pub breakdown: Option<Breakdown>,
     pub capacitance: Option<f64>,
 }
@@ -113,6 +113,8 @@ pub struct GateCharge {
 pub struct Breakdown {
     pub volts: f64,
     pub ohms: Option<f64>,
+    /// The largest current that somebody knows its voltage for.
+    pub known_to: Option<f64>,
 }
 
 /// What a source gives over time.
@@ -222,6 +224,10 @@ impl Circuit {
     /// Leaves out a part that nobody puts on the board.
     pub fn skip(&mut self, name: &str) {
         self.not_fitted.push(name.to_string());
+    }
+
+    pub fn is_not_fitted(&self, name: &str) -> bool {
+        self.not_fitted.iter().any(|own| own == name)
     }
 
     pub fn index(&self, name: &str) -> Fallible<usize> {
@@ -368,11 +374,11 @@ impl Circuit {
     /// The nets that no direct current can reach.
     fn floating<'a>(&self, nets: &[&'a str]) -> Vec<&'a str> {
         let mut reached = vec![&*self.ground];
-        let conducts = |part: &&Part| {
-            !matches!(
-                part.element,
-                Element::Capacitor { .. } | Element::Current(_)
-            )
+        // A clamp for both directions conducts in none of them at rest.
+        let conducts = |part: &&Part| match &part.element {
+            Element::Capacitor { .. } | Element::Current(_) => false,
+            Element::Diode(own) => own.forward.is_some(),
+            _ => true,
         };
         loop {
             let before = reached.len();

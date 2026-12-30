@@ -23,7 +23,9 @@
 // `b.inductance` calculates for a real place on the board. The regulator is a
 // coil and a resistor, chosen so that its impedance meets that of the capacitors
 // at `bandwidth`: good enough to compare capacitors, and no proof that its loop
-// is stable. `assumed` and `guessed` say what the capacitors were taken for.
+// is stable. `assumed` says what the capacitors were taken for, and `guessed` what
+// nobody said: when the net is too high near the bandwidth of the regulator, the
+// answer is only as good as that number, so look for it in the datasheet.
 
 import "real-parts" as parts;
 
@@ -66,6 +68,11 @@ if ARGS.picture != () {
     emit(chart([line], #{ x: "Frequency, Hz", y: "Impedance, ohm", log: "xy", levels: #{ "target": target } }));
 }
 
+let guessed = taken.guessed;
+if ARGS.bandwidth == () && above.some(|own| own.from < 3.0 * bandwidth && own.to > bandwidth / 3.0) {
+    guessed.push("bandwidth: the regulator follows up to 30 kHz, and the net is too high near there");
+}
+
 let rise = number(ARGS.rise ?? "100ns");
 c.current("load", [net, zero], #{ step: [0, step], at: rise, rise: rise });
 let t = c.transient(#{ time: 5.0 / bandwidth, step: 5.0 / bandwidth / 5000.0 });
@@ -81,5 +88,5 @@ let volts = t.signal(net);
     settledVolts: volts.last,
     ok: above.len() == 0 && -volts.min <= ripple,
     assumed: taken.assumed,
-    guessed: taken.guessed,
+    guessed: guessed,
 }

@@ -2,24 +2,20 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::over_time::{expect_schema, named_nets, Expected};
+use super::over_time::{clamp_notes, expect_schema, named, Expected};
 use super::scheduler::TestContext;
 use super::validator::{ready_jobs, spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::spec::{with_circuit, CircuitSpec};
-use crate::circuit::TransientArgs;
+use crate::circuit::{TransientArgs, TEST_LIMIT};
 use crate::ports::CircuitSimulator;
 
 pub struct Simulation;
-
-/// The simulator stops itself long before.
-const LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Deserialize)]
 struct Spec {
@@ -74,7 +70,7 @@ impl ValidatorInterface for Simulation {
             return Vec::new();
         };
         let graph = ctx.graph.load(Path::new(&spec.circuit.project));
-        graph.map_or(Vec::new(), |graph| spec.unknown_nets(&graph))
+        graph.map_or(Vec::new(), |graph| spec.unknown_names(&graph))
     }
 
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
@@ -89,26 +85,29 @@ impl Spec {
     fn lines(&self, graph: &NetGraph, simulator: &dyn CircuitSimulator) -> Result<Vec<Line>> {
         let circuit = self.circuit.circuit(graph)?;
         let args = TransientArgs::new(self.time.clone(), self.step.clone());
-        let result = circuit.transient(simulator, &args, LIMIT)?;
+        let result = circuit.transient(simulator, &args, TEST_LIMIT)?;
         let lines = self.expect.iter().map(|(name, expected)| {
             let line = expected.line(name, &result);
             line.with_context(|| name.clone())
         });
         let mut lines: Vec<Line> = lines.collect::<Result<_>>()?;
         if let Some(first) = lines.first_mut() {
-            first.notes = self.circuit.notes(&circuit);
+            first.notes = clamp_notes(&result);
+            first.notes.extend(self.circuit.notes(&circuit));
         }
         Ok(lines)
     }
 
-    fn unknown_nets(&self, graph: &NetGraph) -> Vec<String> {
+    fn unknown_names(&self, graph: &NetGraph) -> Vec<String> {
         self.circuit
-            .unknown_nets(graph, &named_nets(self.expect.iter()))
+            .unknown_names(graph, &named(self.expect.iter()))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use pcbcraft_domain::circuit::RawPlot;
     use pcbcraft_domain::net::{copper_net, Component, Pin};
 
@@ -203,7 +202,7 @@ mod tests {
     fn each_limit_is_a_line_and_the_first_says_what_is_missing() {
         let own = spec(json!({
             "peak": { "signal": "VIN", "max": "25V" },
-            "settled": { "signal": "VIN", "min": "11V", "max": "13V", "from": "95us" },
+            "settled": { "signal": "VIN", "max": "13V", "from": "95us" },
             "surge": { "signal": "I(wire)", "max": "50A", "min": "-1A" }
         }));
         let lines = own.lines(&graph(), &Ringing).unwrap();
@@ -233,6 +232,36 @@ mod tests {
             ]
         );
         assert!(lines[1].notes.is_empty());
+    }
+
+    #[test]
+    fn a_calculation_that_ends_too_early_is_no_answer() {
+        // It goes from 30 V at 10 µs to 12 V at 100 µs, and the time ends there.
+        let own = spec(json!({
+            "low": { "signal": "VIN", "below": "14V", "longest": "50us", "from": "50us" },
+            "min": { "signal": "VIN", "min": "11V" },
+            "on": { "signal": "VIN", "min": "11V", "from": "15us" },
+            "settled": { "signal": "VIN", "min": "11V", "from": "15us", "to": "95us" }
+        }));
+        let lines = own.lines(&graph(), &Ringing).unwrap();
+        let of = |name: &str| {
+            let line = lines.iter().find(|own| own.name.starts_with(name));
+            line.unwrap()
+        };
+        assert_eq!(of("low").status, TestStatus::Warning);
+        assert_eq!(
+            of("low").texts(),
+            ["VIN is still below 14 V when the calculation ends at 100 µs, so nobody knows whether it is for longer than 50 µs: take a longer time"]
+        );
+        assert_eq!(of("min").status, TestStatus::Failed);
+        assert_eq!(of("on").status, TestStatus::Warning);
+        assert_eq!((of("on").held.len(), of("low").held.len()), (0, 0));
+        assert_eq!(of("settled").held.len(), 1);
+        assert_eq!(
+            of("on").texts(),
+            ["VIN still falls when the calculation ends, 12 V at 100 µs, and gets below 11 V if it goes on like this: take a longer time"]
+        );
+        assert_eq!(of("settled").status, TestStatus::Passed);
     }
 
     #[test]
@@ -303,18 +332,48 @@ mod tests {
             "b": { "signal": ["VOUT", "GND"], "max": "3V" },
             "c": { "signal": "I(wire)", "max": "3A" }
         }));
-        let unknown = own.unknown_nets(&graph());
+        let unknown = own.unknown_names(&graph());
         assert_eq!(unknown.len(), 1, "{unknown:?}");
         assert!(
             unknown[0].starts_with("expect b: no net 'VOUT'"),
             "{unknown:?}"
         );
         own.circuit.set_ground("GNDD");
-        let unknown = own.unknown_nets(&graph());
+        let unknown = own.unknown_names(&graph());
         assert!(
             unknown[0].starts_with("ground: no net 'GNDD'"),
             "{unknown:?}"
         );
+    }
+
+    #[test]
+    fn a_part_that_nobody_has_is_known_before_the_simulation() {
+        let own = spec(json!({
+            "a": { "energy": "wier", "max": "3J" },
+            "b": { "signal": "I(C7)", "max": "3A" },
+            // Named in the file, and not fitted.
+            "c": { "energy": "C2", "max": "3J" }
+        }));
+        let unknown = own.unknown_names(&graph());
+        assert_eq!(unknown.len(), 2, "{unknown:?}");
+        assert!(
+            unknown[0].starts_with("expect a: no part 'wier'; known: 'C1'"),
+            "{unknown:?}"
+        );
+        assert!(
+            unknown[1].starts_with("expect b: no part 'C7'"),
+            "{unknown:?}"
+        );
+    }
+
+    #[test]
+    fn a_filter_that_is_not_fitted_is_out_already() {
+        let own = spec(json!({ "a": { "signal": "VIN", "max": "3V" } }));
+        let circuit = own.circuit.circuit(&graph()).unwrap();
+        let without = |name: &str| circuit.without(&[name.into()]);
+        assert_eq!(without("C2").unwrap().parts(), circuit.parts());
+        assert!(without("C1").unwrap().parts() != circuit.parts());
+        assert!(without("C9").is_err());
     }
 
     #[test]

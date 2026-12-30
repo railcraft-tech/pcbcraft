@@ -40,7 +40,7 @@ A piece of the circuit over frequency, calculated by [ngspice](https://ngspice.s
 |---|---|
 | `impedance` | Of a net to the ground, or between two nets: `["VIN", "OUT"]`. The limits are in ohms |
 | `gain`, `source` | How large the voltage of the net `gain` is for a voltage source of `parts`. The limits are in decibels: −20 dB is a tenth |
-| `without` | Compares the circuit with the same one without these parts: a coil or a resistor in the line becomes a piece of wire, and what leads to the ground is gone. The limits are in decibels then, and 0 dB means that the parts change nothing |
+| `without` | Compares the circuit with the same one without these parts: a coil or a resistor in the line becomes a piece of wire, and a capacitor, or a resistor to the ground, is gone. The limits are in decibels then, and 0 dB means that the parts change nothing. A capacitor in the line cannot be compared like this, because nothing arrives without it |
 | `harmonics_of` | Looks only at this frequency and its multiples: a name under [`product.frequencies`](../product.md), or a frequency such as `"500kHz"` |
 | `from`, `to` | Between which frequencies. Both are needed |
 | `min`, `max` | One or both, with their unit |

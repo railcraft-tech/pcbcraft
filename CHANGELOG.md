@@ -19,6 +19,7 @@ Built after [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
 - `c.disturb(nets, args)` in scripts, and the ready script `port-events`, for the same disturbances.
 - The ready scripts `emi-filter`, for what an input filter does to the noise on the cable, and `pdn`, for the impedance of a supply and its dip after a jump of the current.
 - `c.without(names)` in scripts: the same circuit without a filter.
+- `both_ways` for a diode in a simulation: a clamp for both directions.
 - The test [`SpectrumLimits`](docs/user-guide/tests/SpectrumLimits.md): the CSV file of an analyser, an EMI receiver, or a simulation against a limit line that you give with its source. It adds the factors of probe, cable, and limiter, says where the margin is smallest and which converter a peak fits, and has no result where the detector, the bandwidth, or a gap between the points could hide something.
 - [`export evidence`](docs/user-guide/evidence.md) runs the tests and writes a page and JSON for the documentation of a product: what failed, what has no result, what was skipped or left out, and what is in order, with values and limits, the SHA-256 of the files, and the versions of the programs. The skill `pcbcraft-evidence` says how to get there and what the record must not claim.
 - `product.documents` in `pcbcraft.yaml` names what only a laboratory or a document can show, for that record.
@@ -29,6 +30,8 @@ Built after [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
 - A test that could not find anything out is never saved in a baseline, and a baseline never makes it pass. Before, a run without ngspice turned green when its baseline was made without ngspice too.
 - With `product.ports`, `EMCValidator.io-filtering` asks only the ports for a filter, and a connector inside the product is left alone.
 - `tests init` keeps the comments, blank lines, and order of `pcbcraft.yaml`.
+- `Simulation` warns when the time ends while a signal is still on its way to its limit, or still beyond the level of `longest`. Before, such a line passed.
+- A diode and a coil that carry tens of amperes no longer end a simulation with "Timestep too small". A diode in a simulation has up to 5 mΩ in series for that, inside the voltage that it was given.
 
 ## 2026-12-30
 

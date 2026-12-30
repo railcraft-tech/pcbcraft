@@ -49,6 +49,14 @@ struct Added {
     args: Map<String, Value>,
 }
 
+/// What the limits of a test name, each with its place in the file.
+#[derive(Debug, Default)]
+pub(crate) struct Named {
+    pub nets: Vec<(String, String)>,
+    /// Parts of the circuit, by the name that they have in it.
+    pub parts: Vec<(String, String)>,
+}
+
 /// Stands for an inductance that is not looked up yet.
 const UNKNOWN_HENRIES: f64 = 1e-9;
 
@@ -167,21 +175,25 @@ impl CircuitSpec {
     }
 
     /// Nets that neither the design nor a part of the test has: the ground, and
-    /// those that `named` asks about, each with the place in the file. A circuit
-    /// that cannot be put together for another reason is left to the run.
-    pub fn unknown_nets(&self, graph: &NetGraph, named: &[(String, String)]) -> Vec<String> {
+    /// those of `named`. And parts that the circuit does not have. A circuit that
+    /// cannot be put together for another reason is left to the run.
+    pub fn unknown_names(&self, graph: &NetGraph, named: &Named) -> Vec<String> {
         let Ok(circuit) = self.circuit(graph) else {
             return Vec::new();
         };
         let is_in_the_design = |name: &str| graph.nets.iter().any(|net| net.name == name);
-        let wrong = |place: &str, net: &str| {
-            let error = circuit.known_net(net).err()?;
-            Some(format!("{place}: {error:#}"))
-        };
+        let said = |place: &str, error: anyhow::Error| format!("{place}: {error:#}");
+        let wrong_net = |place: &str, net: &str| Some(said(place, circuit.known_net(net).err()?));
         let ground = self.ground.iter().filter(|name| !is_in_the_design(name));
-        let ground = ground.filter_map(|name| wrong("ground", name));
-        let named = named.iter().filter_map(|(place, net)| wrong(place, net));
-        ground.chain(named).collect()
+        let ground = ground.filter_map(|name| wrong_net("ground", name));
+        let nets = named.nets.iter();
+        let nets = nets.filter_map(|(place, net)| wrong_net(place, net));
+        // One that the file takes and nobody fits is not in the circuit either.
+        let parts = named.parts.iter();
+        let parts = parts.filter(|(_, part)| !self.schematic.contains_key(part));
+        let parts =
+            parts.filter_map(|(place, part)| Some(said(place, circuit.known_part(part).err()?)));
+        ground.chain(nets).chain(parts).collect()
     }
 
     #[cfg(test)]

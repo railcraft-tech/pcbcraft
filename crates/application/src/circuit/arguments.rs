@@ -59,6 +59,7 @@ impl PartKind {
                 "breakdown",
                 "clamp",
                 "clamp_at",
+                "both_ways",
                 "capacitance",
             ],
             Self::Mosfet => &[
@@ -201,10 +202,24 @@ fn diode(args: &Args) -> Result<Diode> {
              and the voltage it has at the current clamp_at"
         ),
     };
+    let forward = args.above_zero("forward", Unit::Volt)?;
+    let at = args.above_zero("at", Unit::Ampere)?;
+    let is_two_way = match args.0.get("both_ways") {
+        None => false,
+        Some(value) => value.as_bool().context("both_ways is true or false")?,
+    };
+    let forward = match (forward.zip(at), is_two_way) {
+        (None, true) if volts.is_some() && forward.is_none() && at.is_none() => None,
+        (_, true) => bail!("a clamp for both_ways has breakdown, and neither forward nor at"),
+        (own, false) => Some(own.context(FORWARD)?),
+    };
     Ok(Diode {
-        forward: args.above_zero("forward", Unit::Volt)?.context(FORWARD)?,
-        at: args.above_zero("at", Unit::Ampere)?.context(FORWARD)?,
-        breakdown: volts.map(|volts| Breakdown { volts, ohms }),
+        forward,
+        breakdown: volts.map(|volts| Breakdown {
+            volts,
+            ohms,
+            known_to: clamp_at,
+        }),
         capacitance: args.above_zero("capacitance", Unit::Farad)?,
     })
 }

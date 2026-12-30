@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::circuit::{Response, Unit};
@@ -15,15 +14,12 @@ use serde_json::{json, Value};
 use super::limits::{limit_schema, Limits, Reading};
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
-use crate::circuit::spec::{with_circuit, CircuitSpec};
-use crate::circuit::{decibels, Circuit, Question, SweepArgs};
+use crate::circuit::spec::{with_circuit, CircuitSpec, Named};
+use crate::circuit::{decibels, Circuit, Question, SweepArgs, TEST_LIMIT};
 use crate::ports::CircuitSimulator;
 use crate::product::Product;
 
 pub struct FrequencyResponse;
-
-/// The simulator stops itself long before.
-const LIMIT: Duration = Duration::from_secs(120);
 
 /// In each decade. The peak of a filter that nothing damps is narrow.
 const POINTS: u32 = 200;
@@ -151,7 +147,7 @@ impl ValidatorInterface for FrequencyResponse {
         };
         let mut wrong = spec.unknown_frequencies(ctx.product);
         if let Ok(graph) = ctx.graph.load(Path::new(&spec.circuit.project)) {
-            wrong.extend(spec.unknown_nets(&graph));
+            wrong.extend(spec.unknown_names(&graph));
         }
         wrong
     }
@@ -183,17 +179,21 @@ impl ValidatorInterface for FrequencyResponse {
 }
 
 impl Spec {
-    fn unknown_nets(&self, graph: &NetGraph) -> Vec<String> {
-        let named = self.expect.iter().flat_map(|(name, expected)| {
-            let place = format!("expect {name}");
-            let nets = match (&expected.impedance, &expected.gain) {
-                (Some(Nets::Two(nets)), _) => nets.to_vec(),
-                (Some(Nets::One(net)), _) | (None, Some(net)) => vec![net.clone()],
-                (None, None) => Vec::new(),
-            };
-            nets.into_iter().map(move |net| (place.clone(), net))
-        });
-        self.circuit.unknown_nets(graph, &named.collect::<Vec<_>>())
+    fn unknown_names(&self, graph: &NetGraph) -> Vec<String> {
+        let mut named = Named::default();
+        for (name, expected) in &self.expect {
+            let place = |own: &String| (format!("expect {name}"), own.clone());
+            named
+                .nets
+                .extend(match (&expected.impedance, &expected.gain) {
+                    (Some(Nets::Two(nets)), _) => nets.iter().map(place).collect(),
+                    (Some(Nets::One(net)), _) | (None, Some(net)) => vec![place(net)],
+                    (None, None) => Vec::new(),
+                });
+            let parts = expected.source.iter().chain(&expected.without);
+            named.parts.extend(parts.map(place));
+        }
+        self.circuit.unknown_names(graph, &named)
     }
 
     fn unknown_frequencies(&self, product: &Product) -> Vec<String> {
@@ -215,7 +215,8 @@ impl Expected {
         simulator: &dyn CircuitSimulator,
     ) -> Result<Line> {
         let sweep = SweepArgs::new(self.from.clone(), self.to.clone(), points);
-        let ask = |circuit: &Circuit| circuit.response(simulator, self.question()?, &sweep, LIMIT);
+        let ask =
+            |circuit: &Circuit| circuit.response(simulator, self.question()?, &sweep, TEST_LIMIT);
         let mut response = ask(circuit)?;
         if !self.without.is_empty() {
             let other = circuit.without(&self.without).context("without")?;
@@ -296,6 +297,8 @@ impl Expected {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use pcbcraft_domain::circuit::RawPlot;
 
     use super::super::validator::compiled;
@@ -430,6 +433,21 @@ mod tests {
         ] {
             assert!(!with(wrong.clone()), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_part_that_nobody_has_is_known_before_the_simulation() {
+        let mut spec = FrequencyResponse.scaffold("board.kicad_pro");
+        spec["schematic"] = json!({});
+        spec["expect"] = json!({ "filter": {
+            "gain": "VBUS", "source": "nose", "without": ["outside", "L1"],
+            "from": 1, "to": 10, "max": "0dB"
+        } });
+        let spec: Spec = serde_json::from_value(spec).unwrap();
+        let wrong = spec.unknown_names(&NetGraph::default());
+        assert_eq!(wrong.len(), 2, "{wrong:?}");
+        assert!(wrong[0].starts_with("expect filter: no part 'nose'"));
+        assert!(wrong[1].starts_with("expect filter: no part 'L1'"));
     }
 
     #[test]

@@ -31,7 +31,6 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::geometry::{BoardFacts, BoardGeometry};
-use pcbcraft_domain::names::{letters, unknown};
 use pcbcraft_domain::net::roles as nets;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -43,7 +42,7 @@ pub(super) use clock_routing::clock_tokens;
 use super::scheduler::TestContext;
 use super::validator::{checks_schema, ready_jobs, spec_schema, Job, Line, ValidatorInterface};
 use crate::ports::{FieldSolver, Finding, ProgramMissing, TestStatus};
-use crate::product::Product;
+use crate::product::{parts_of, unknown_name, unknown_parts, Product};
 use model::{Design, Model};
 
 const DETAIL_CAP: usize = 12;
@@ -227,38 +226,16 @@ impl Spec {
 
 /// What `product` in `pcbcraft.yaml` names and the board does not have.
 fn unknown_in_product(product: &Product, board: &BoardGeometry) -> Vec<String> {
-    let pads = board
-        .shapes
-        .iter()
-        .filter_map(|shape| shape.reference.as_deref());
-    let parts: Vec<&str> = pads.collect::<BTreeSet<_>>().into_iter().collect();
-    let wrong = |key: &str, kind: &str, name: &String, known: &[&str]| {
-        let is_known = known.contains(&name.as_str());
-        (!is_known).then(|| {
-            format!(
-                "product.{key} in pcbcraft.yaml: {}",
-                unknown(kind, name, known)
-            )
-        })
-    };
     let ports = product.ports.iter().flat_map(BTreeMap::keys);
-    let ports = ports.filter_map(|name| {
-        // Of all parts, those of the same kind say more than the first ones.
-        let is_like = |own: &&str| letters(own) == letters(name);
-        let like: Vec<&str> = parts.iter().copied().filter(is_like).collect();
-        wrong(
-            "ports",
-            "part",
-            name,
-            if like.is_empty() { &parts } else { &like },
-        )
-    });
+    let mut wrong = unknown_parts("ports", ports, board);
     let nets = board.shapes.iter().filter_map(|shape| shape.net.as_deref());
-    let either: BTreeSet<&str> = nets.chain(parts.iter().copied()).collect();
+    let either: BTreeSet<&str> = nets.chain(parts_of(board)).collect();
     let either: Vec<&str> = either.into_iter().collect();
     let sources = product.frequencies.keys();
-    let sources = sources.filter_map(|name| wrong("frequencies", "part or net", name, &either));
-    ports.chain(sources).collect()
+    let sources =
+        sources.filter_map(|name| unknown_name("frequencies", "part or net", name, &either));
+    wrong.extend(sources);
+    wrong
 }
 
 pub fn scaffold_checks() -> Value {

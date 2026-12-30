@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::attributes::is_mounting_hole;
+use super::copper::{self, is_copper};
 use super::scheduler::TestContext;
 use super::validator::{ready_jobs, some, spec_schema, Job, Line, ValidatorInterface};
 use crate::ports::{Finding, TestStatus};
@@ -25,8 +26,6 @@ pub struct MetalClearance;
 
 /// Findings printed for one part. There is one for each net and side.
 const CAP: usize = 20;
-/// Pads named in one finding.
-const NAMED: usize = 4;
 /// The line that names the holes without the field.
 const OTHER_HOLES: &str = "other-holes";
 
@@ -106,12 +105,8 @@ fn lines(board: &BoardGeometry, parts: &[Footprint], warn_mm: f64) -> Vec<Line> 
         .iter()
         .filter(outer)
         .filter_map(|shape| {
-            let is_copper = matches!(
-                shape.source,
-                Source::Track | Source::Pad | Source::Via | Source::Zone | Source::Graphic
-            );
             let net = shape.net.as_deref().filter(|net| !net.is_empty())?;
-            is_copper.then(|| Copper {
+            is_copper(shape).then(|| Copper {
                 shape,
                 net,
                 window: outline_window(&shape.occupied),
@@ -304,37 +299,9 @@ fn finding(group: &[&Near], net: &str, warn_mm: f64) -> Option<Finding> {
     Some(finding.measured(*distance, limit, "mm"))
 }
 
-/// `2 tracks, 1 via, pad R3.1`.
 fn things(group: &[&Near]) -> String {
-    let of = |source: Source| {
-        let shapes = group.iter().map(|near| near.copper.shape);
-        shapes.filter(move |shape| shape.source == source)
-    };
-    let mut found = Vec::new();
-    for (source, one) in [
-        (Source::Track, "track"),
-        (Source::Via, "via"),
-        (Source::Zone, "pour"),
-        (Source::Graphic, "drawing"),
-    ] {
-        match of(source).count() {
-            0 => {}
-            1 => found.push(format!("1 {one}")),
-            count => found.push(format!("{count} {one}s")),
-        }
-    }
-    let pads: BTreeSet<String> = of(Source::Pad)
-        .map(|pad| {
-            let name = |text: &Option<String>| text.clone().unwrap_or_default();
-            format!("{}.{}", name(&pad.reference), name(&pad.pad))
-        })
-        .collect();
-    let pads: Vec<String> = pads.into_iter().collect();
-    if !pads.is_empty() {
-        let word = if pads.len() == 1 { "pad" } else { "pads" };
-        found.push(format!("{word} {}", some(&pads, NAMED)));
-    }
-    found.join(", ")
+    let shapes: Vec<&Shape> = group.iter().map(|near| near.copper.shape).collect();
+    copper::things(&shapes)
 }
 
 /// The size of the thread, such as 3 for M3, is the usual mistake.

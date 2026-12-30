@@ -48,12 +48,15 @@ fn pattern(unit: Unit) -> String {
         // The two ways to write the sign.
         endings.extend(['\u{3a9}', '\u{2126}'].map(String::from));
     }
+    if unit == Unit::WattPerSquareMetre {
+        endings.push("[Ww]/[Mm]²".into());
+    }
     endings.join("|")
 }
 
 /// The value as a person reads it, and one with more digits when that is needed
 /// to tell it from its limit.
-fn told(value: f64, limit: f64, unit: Unit) -> [String; 2] {
+pub(super) fn told(value: f64, limit: f64, unit: Unit) -> [String; 2] {
     let texts = [value, limit].map(|own| labelled(own, unit.symbol()));
     match texts[0] == texts[1] {
         true => [value, limit].map(|own| format!("{} {}", short(own), unit.symbol())),
@@ -151,6 +154,11 @@ mod tests {
             (&[Unit::Ohm], "4k7", false),
             (&[Unit::Decibel], "-20dB", true),
             (&[Unit::Decibel], "-20V", false),
+            (&[Unit::DecibelMilliwatt], "20dBm", true),
+            (&[Unit::DecibelMilliwatt], "20dB", false),
+            (&[Unit::WattPerSquareMetre], "10 W/m²", true),
+            (&[Unit::WattPerSquareMetre], "10W/m2", true),
+            (&[Unit::WattPerSquareMetre], "10W", false),
         ] {
             assert_eq!(is_right(units, text), wanted, "{text}");
         }

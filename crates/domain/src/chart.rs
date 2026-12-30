@@ -298,7 +298,10 @@ fn prefix(value: f64, unit: &str) -> (f64, &'static str) {
         (1e-12, "p"),
         (1e-15, "f"),
     ];
-    let takes_one = matches!(unit, "V" | "A" | "W" | "s" | "Hz" | "Ω" | "F" | "H" | "J");
+    let takes_one = matches!(
+        unit,
+        "V" | "A" | "W" | "s" | "Hz" | "Ω" | "F" | "H" | "J" | "W/m²" | "V/m"
+    );
     if !takes_one || value == 0.0 {
         return (1.0, "");
     }
@@ -382,6 +385,7 @@ mod tests {
         assert_eq!(labelled(0.00125, "A"), "1.25 mA");
         assert_eq!(labelled(-3.0, "dB"), "-3 dB");
         assert_eq!(labelled(0.012, "dB"), "0.012 dB");
+        assert_eq!(labelled(0.0125, "W/m²"), "12.5 mW/m²");
         assert_eq!(labelled(0.0, "V"), "0 V");
         assert_eq!(labelled(1500.0, "Hz"), "1.5 kHz");
     }

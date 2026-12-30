@@ -16,6 +16,12 @@ pub enum Unit {
     Metre,
     Joule,
     Decibel,
+    /// A power, in decibels over a milliwatt.
+    DecibelMilliwatt,
+    /// The gain of an antenna over one that sends the same in every direction.
+    DecibelIsotropic,
+    WattPerSquareMetre,
+    VoltPerMetre,
 }
 
 impl Unit {
@@ -33,6 +39,10 @@ impl Unit {
             Self::Metre => &["m"],
             Self::Joule => &["j"],
             Self::Decibel => &["db"],
+            Self::DecibelMilliwatt => &["dbm"],
+            Self::DecibelIsotropic => &["dbi"],
+            Self::WattPerSquareMetre => &["w/m2"],
+            Self::VoltPerMetre => &["v/m"],
         }
     }
 
@@ -49,6 +59,10 @@ impl Unit {
             Self::Metre => "1.5m",
             Self::Joule => "40mJ",
             Self::Decibel => "-20dB",
+            Self::DecibelMilliwatt => "17dBm",
+            Self::DecibelIsotropic => "2dBi",
+            Self::WattPerSquareMetre => "10W/m2",
+            Self::VoltPerMetre => "61V/m",
         }
     }
 
@@ -66,6 +80,10 @@ impl Unit {
             Self::Metre => "m",
             Self::Joule => "J",
             Self::Decibel => "dB",
+            Self::DecibelMilliwatt => "dBm",
+            Self::DecibelIsotropic => "dBi",
+            Self::WattPerSquareMetre => "W/m²",
+            Self::VoltPerMetre => "V/m",
         }
     }
 }
@@ -83,7 +101,8 @@ pub fn read(text: &str, unit: Unit) -> Fallible<f64> {
     }
     let compact = compact
         .replace(['\u{3a9}', '\u{2126}', 'ω'], "ohm")
-        .replace(['µ', 'μ'], "u");
+        .replace(['µ', 'μ'], "u")
+        .replace('²', "2");
     match number(&compact, unit) {
         Some(value) if is_one => Ok(value),
         _ => refuse!("'{text}' is not a value such as {}", unit.example()),
@@ -100,6 +119,10 @@ fn number(compact: &str, unit: Unit) -> Option<f64> {
     }
     let plain = |text: &str| text.parse::<f64>().ok().filter(|value| value.is_finite());
     let lower = compact.to_ascii_lowercase();
+    // The only unit that people write with this prefix.
+    if let Some(body) = lower.strip_suffix("cm").filter(|_| unit == Unit::Metre) {
+        return plain(body).map(|own| sign * own / 100.0);
+    }
     let ending = unit.endings().iter().find(|end| lower.ends_with(**end));
     // The endings are ASCII, so the cut is between characters.
     let body = &compact[..compact.len() - ending.map_or(0, |end| end.len())];
@@ -113,7 +136,7 @@ fn number(compact: &str, unit: Unit) -> Option<f64> {
     // has no prefix but its own.
     let is_mistake = match unit {
         Unit::Farad | Unit::Henry => value >= 1e3,
-        Unit::Decibel => plain(body).is_none(),
+        Unit::Decibel | Unit::DecibelMilliwatt | Unit::DecibelIsotropic => plain(body).is_none(),
         _ => false,
     };
     (!is_mistake).then_some(sign * value)
@@ -218,6 +241,13 @@ mod tests {
             ("1kHz", Unit::Hertz, 1e3),
             ("40mJ", Unit::Joule, 0.04),
             ("-17.6 dB", Unit::Decibel, -17.6),
+            ("17 dBm", Unit::DecibelMilliwatt, 17.0),
+            ("-2.5dBi", Unit::DecibelIsotropic, -2.5),
+            ("10 W/m²", Unit::WattPerSquareMetre, 10.0),
+            ("200mW/m2", Unit::WattPerSquareMetre, 0.2),
+            ("61V/m", Unit::VoltPerMetre, 61.0),
+            ("20 cm", Unit::Metre, 0.2),
+            ("5mm", Unit::Metre, 0.005),
             ("1e-6", Unit::Farad, 1e-6),
         ] {
             let value = read(text, unit).unwrap_or_else(|err| panic!("{text}: {err}"));
@@ -233,6 +263,12 @@ mod tests {
             ("12V", Unit::Second),
             ("1us", Unit::Hertz),
             ("3kdB", Unit::Decibel),
+            ("17dB", Unit::DecibelMilliwatt),
+            ("17dBm", Unit::Decibel),
+            ("50mW", Unit::DecibelMilliwatt),
+            ("2dBd", Unit::DecibelIsotropic),
+            ("10W", Unit::WattPerSquareMetre),
+            ("1kcm", Unit::Metre),
             ("", Unit::Volt),
             ("inf", Unit::Volt),
             ("nan", Unit::Ohm),

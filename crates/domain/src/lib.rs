@@ -21,6 +21,7 @@ pub mod overlay;
 pub mod panel;
 pub mod parts;
 pub mod project;
+pub mod radio;
 pub mod schematic;
 pub mod search;
 pub mod solid;

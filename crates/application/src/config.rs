@@ -330,6 +330,7 @@ fn ensure_sequence(parent: &mut Mapping, key: &str) -> Result<(), ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::product::Radio;
 
     #[test]
     fn reads_named_scripts() {
@@ -390,6 +391,36 @@ mod tests {
             "pcbcraft.yaml: product.frequencies.U3: has to be above 0"
         );
         assert!(error("product:\n  ports:\n    J1: { cabel: 1m }\n").contains("cabel"));
+    }
+
+    #[test]
+    fn a_radio_says_what_it_sends_and_what_nobody_knows_stays_open() {
+        let text = "product:\n  radio:\n    - { part: U1, band: 2.4GHz, power: 17dBm, gain: -2.5dBi, loss: 1dB }\n    - { part: U1, name: stub, band: 868MHz, external: true }\n";
+        let radio = parse_config(text).unwrap().product.radio;
+        let numbers = |own: &Radio| (own.band, own.power, own.gain, own.loss);
+        assert_eq!(
+            numbers(&radio[0]),
+            (2.4e9, Some(17.0), Some(-2.5), Some(1.0))
+        );
+        assert_eq!(numbers(&radio[1]), (868e6, None, None, None));
+        assert!(radio[1].is_external && !radio[0].is_external);
+        assert_eq!(radio[1].name.as_deref(), Some("stub"));
+
+        let error = |own: &str| {
+            let text = format!("product:\n  radio:\n    - {{ part: U1, {own} }}\n");
+            parse_config(&text).unwrap_err().to_string()
+        };
+        for (own, wanted) in [
+            ("band: 2.4GHz, power: 50mW", "radio, entry 1 (U1): power: "),
+            ("band: 2.4GHz, gain: 2dB", "gain: "),
+            ("band: 2.4GHz, loss: -1dB", "loss: has to be 0dB or more"),
+            ("band: 0Hz", "band: has to be above 0"),
+            ("power: 17dBm", "band"),
+            ("band: 2.4GHz, limit: 20dBm", "limit"),
+        ] {
+            let said = error(own);
+            assert!(said.contains(wanted), "{said}");
+        }
     }
 
     #[test]

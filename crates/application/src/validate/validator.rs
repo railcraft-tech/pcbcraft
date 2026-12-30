@@ -254,6 +254,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
     use super::net_names::NetNames;
     use super::pad_mask::PadMask;
     use super::port_immunity::PortImmunity;
+    use super::radio_integration::RadioIntegration;
     use super::routing_angles::RoutingAngles;
     use super::simulation::Simulation;
     use super::thermal_vias::ThermalVias;
@@ -285,6 +286,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
         &PortImmunity,
         &Logic,
         &EMCValidator,
+        &RadioIntegration,
     ];
     ALL
 }

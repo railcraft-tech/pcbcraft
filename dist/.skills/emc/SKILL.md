@@ -15,7 +15,7 @@ description: >
 
 # EMC
 
-A product that failed a test, or a design before layout: read [emc-design](../pcbcraft/knowledge/emc-design.md) first, then use the check below. CE, RED, and RoHS: [compliance-eu](../pcbcraft/knowledge/compliance-eu.md). Measuring and limits: [testing](../pcbcraft/knowledge/testing.md).
+A product that failed a test, or a design before layout: read [emc-design](../pcbcraft/knowledge/emc-design.md) first, then use the check below. CE, RED, and RoHS: [compliance-eu](../pcbcraft/knowledge/compliance-eu.md). Measuring and limits: [testing](../pcbcraft/knowledge/testing.md). A record of the results for the documentation of the product: [pcbcraft-evidence](../pcbcraft-evidence/SKILL.md).
 
 This is a layout risk screen. It does not decide FCC, CISPR, CE, or MIL-STD compliance. A failed subtest is a layout problem to fix or accept. A warning stays in the report and does not fail the run.
 

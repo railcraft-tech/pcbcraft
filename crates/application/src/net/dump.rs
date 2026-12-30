@@ -203,6 +203,7 @@ mod tests {
                     },
                 ],
             }],
+            ..NetGraph::default()
         };
         let text = render_dump(&graph, "GND", &Routed::default()).unwrap();
         assert!(text.starts_with("GND  tracks: 0.25 mm, 0.5 mm"));
@@ -227,6 +228,7 @@ mod tests {
                 Vec::new(),
                 Vec::new(),
             )],
+            ..NetGraph::default()
         };
         let err = render_dump(&graph, "gnd", &Routed::default()).unwrap_err();
         assert_eq!(err.to_string(), "no net 'gnd'; did you mean 'GND'?");
@@ -272,6 +274,7 @@ mod tests {
                 vec![pin("R1", "1", ""), pin("R2", "1", ""), pin("U1", "42", "")],
                 vec![0.2],
             )],
+            ..NetGraph::default()
         };
         use_direct_links(&mut graph, "ADC", &layout);
         let routed = layout.routed("ADC");

@@ -1,6 +1,6 @@
 use pcbcraft_domain::parts::{PartRecord, Supplier};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Usage {
     pub reference: String,
     pub supplier: Supplier,

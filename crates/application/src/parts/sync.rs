@@ -16,9 +16,11 @@ pub struct SyncStats {
     pub failed: Vec<(Supplier, String, String)>,
 }
 
+/// The numbers of all parts, also those that only a variant has.
 pub fn usages_from_graph(graph: &NetGraph) -> Vec<Usage> {
     let mut rows = Vec::new();
-    for component in &graph.components {
+    let varied = graph.variants.values().flatten();
+    for component in graph.components.iter().chain(varied) {
         if let Some(id) = component.lcsc.as_deref().filter(|id| !id.is_empty()) {
             rows.push(Usage {
                 reference: component.reference.clone(),
@@ -42,6 +44,8 @@ pub fn usages_from_graph(graph: &NetGraph) -> Vec<Usage> {
             });
         }
     }
+    let mut known = HashSet::new();
+    rows.retain(|row| known.insert(row.clone()));
     rows
 }
 
@@ -220,27 +224,21 @@ mod tests {
     }
 
     #[test]
-    fn the_cards_of_the_spare_parts_are_fetched_too() {
-        let component = pcbcraft_domain::net::Component {
+    fn the_cards_of_spare_parts_and_of_variants_are_fetched_too() {
+        let component = |number: &str| pcbcraft_domain::net::Component {
             reference: "R1".into(),
-            symbol: "Device:R".into(),
-            value: "10k".into(),
-            footprint: String::new(),
-            description: String::new(),
-            lcsc: Some("C1".into()),
+            lcsc: Some(number.into()),
             lcsc_fallback: Some("C2, C3".into()),
-            pcbway: None,
-            dnp: false,
-            in_bom: true,
-            in_pos_files: true,
+            ..Default::default()
         };
         let graph = NetGraph {
-            components: vec![component],
-            nets: Vec::new(),
+            components: vec![component("C1")],
+            variants: [("Lite".into(), vec![component("C4")])].into(),
+            ..NetGraph::default()
         };
         let usage = usages_from_graph(&graph);
         let numbers: Vec<&str> = usage.iter().map(|row| row.part_id.as_str()).collect();
-        assert_eq!(numbers, ["C1", "C2", "C3"]);
+        assert_eq!(numbers, ["C1", "C2", "C3", "C4"]);
         assert!(usage.iter().all(|row| row.reference == "R1"));
     }
 

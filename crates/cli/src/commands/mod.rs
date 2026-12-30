@@ -92,12 +92,15 @@ pub fn tools() -> &'static [Tool] {
 }
 
 fn registry() -> Vec<Tool> {
+    let variant = json!({"type": "string", "description": "A variant of KiCad 10, by its name. Omit it for the usual way to fit the board."});
     let files = json!({
         "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
         "output": {"type": "string", "description": "Output file, relative to cwd. Omit it for the default name next to the project. - prints a text file, and inline returns the file in the response."},
         "schematic": {"type": "string", "description": "The .kicad_sch file, when it is not next to the project file."},
         "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
     });
+    let mut in_variant = files.clone();
+    in_variant["variant"] = variant.clone();
     let use_fallback = json!({
         "type": "array",
         "items": {"type": "string"},
@@ -379,7 +382,7 @@ fn registry() -> Vec<Tool> {
             name: "export_bom",
             description: "Write a JLCPCB-shaped bill of materials.",
             input_schema: {
-                let mut properties = files.clone();
+                let mut properties = in_variant.clone();
                 properties["use_fallback"] = use_fallback.clone();
                 schema(properties, &[])
             },
@@ -388,7 +391,7 @@ fn registry() -> Vec<Tool> {
         tool! {
             name: "export_pos",
             description: "Write the raw KiCad position file.",
-            input_schema: schema(files.clone(), &[]),
+            input_schema: schema(in_variant.clone(), &[]),
             run: |cwd, args: args::FileArgs| export::pos(cwd, &args),
         },
         tool! {
@@ -399,6 +402,7 @@ fn registry() -> Vec<Tool> {
                     "input": {"type": "string", "description": "A project, a board, or an existing KiCad position CSV. Defaults to the project in cwd."},
                     "output": {"type": "string", "description": "Output CSV, relative to cwd. Defaults to <project>-cpl.csv. - prints it, and inline returns it in the response."},
                     "bom": {"type": "string", "description": "A JLCPCB BOM CSV to read footprints from, when input is a position CSV. With a project the BOM is exported."},
+                    "variant": variant,
                     "use_fallback": use_fallback,
                     "local": {"type": "string", "description": "The project's corrections.yaml: transformations by lcsc, ref, or footprint, with x and y in millimetres and rotation in degrees. They are applied last and win. Defaults to the file that pcbcraft.yaml names under export as corrections. Its format is in the user guide, exporting.md."},
                     "db": {"type": "string", "description": "A rotation database CSV to use instead of the downloaded JLCPCB one."},
@@ -418,7 +422,7 @@ fn registry() -> Vec<Tool> {
         tool! {
             name: "export_gerbers",
             description: "Write Gerbers and drill files into a zip.",
-            input_schema: schema(files.clone(), &[]),
+            input_schema: schema(in_variant.clone(), &[]),
             run: |cwd, args: args::FileArgs| export::gerbers(cwd, &args),
         },
         tool! {
@@ -447,6 +451,7 @@ fn registry() -> Vec<Tool> {
                     "side": {"type": "string", "enum": ["front", "back"], "description": "front or back. Defaults to the side of the footprint with symbol, and to front without it."},
                     "around_space": {"type": "string", "description": "Extra space around the symbol. Defaults to 5mm. Requires symbol."},
                     "width": {"type": "integer", "description": "Square image side in pixels. Defaults to 1024."},
+                    "variant": {"type": "string", "description": "A variant of KiCad 10, by its name. Parts that it leaves out are not in the picture."},
                     "mark": marks_property(),
                     "labels": {"type": "boolean", "description": "Name every part on the picture."},
                     "grid": {"type": "number", "description": "Draw a grid with this many millimetres between lines, numbered along the top and left edge. Use it to read positions off the picture."},

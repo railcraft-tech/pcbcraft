@@ -31,6 +31,7 @@ use crate::geometry::{library_footprint, parse_board};
 use crate::layout::quoted;
 use crate::libraries::{Libraries, Table};
 use crate::net::parse_sexp;
+use crate::netlist::Netlist;
 use crate::schematic::read;
 use crate::schematic_edit::trial::Copy;
 use crate::schematic_edit::write;
@@ -50,12 +51,7 @@ fn files_by_page(schematic: &Path) -> Result<BTreeMap<String, String>> {
 
 impl BoardUpdater for KiCad {
     fn wanted(&self, schematic: &Path) -> Result<Vec<WantedPart>> {
-        let folder = ScratchDir::new("netlist");
-        let output = folder.join("board.net");
-        let words = ["sch", "export", "netlist", "--output"].map(String::from);
-        let files = [&output, schematic].map(|path| path.display().to_string());
-        self.cli.run(&[&words[..], &files[..]].concat())?;
-        let mut parts = netlist::wanted_parts(&std::fs::read_to_string(&output)?)?;
+        let mut parts = netlist::wanted_parts(&Netlist::of(&self.cli, schematic)?);
         let folder = schematic.parent().unwrap_or(Path::new("."));
         let files = files_by_page(schematic)?;
         let mut sheets: BTreeMap<PathBuf, bool> = BTreeMap::new();

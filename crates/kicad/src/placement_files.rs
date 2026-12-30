@@ -15,6 +15,7 @@ impl PlacementSource for KiCad {
     fn placement_files(
         &self,
         project: &Path,
+        variant: Option<&str>,
         own_corrections: Option<&Path>,
     ) -> Result<PlacementFiles> {
         let folder = project.parent().unwrap_or(Path::new("."));
@@ -31,8 +32,8 @@ impl PlacementSource for KiCad {
         let board = files.board.context("no board")?;
         let scratch = ScratchDir::new("placement");
         let (bom, positions) = (scratch.join("bom.csv"), scratch.join("pos.csv"));
-        self.export_bom(&schematic, &bom)?;
-        self.export_pos(&board, &positions)?;
+        self.export_bom(&schematic, variant, &bom)?;
+        self.export_pos(&board, variant, &positions)?;
         let corrections = CachedRotationDb {
             cache_dir: None,
             explicit: None,

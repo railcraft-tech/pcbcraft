@@ -94,7 +94,9 @@ impl Project {
         let board = self.path(board);
         let folder = self.path(&format!("gerbers-{}", board.file_stem().unwrap().display()));
         std::fs::create_dir_all(&folder).unwrap();
-        KiCad::from_env().export_gerbers(&board, &folder).unwrap();
+        KiCad::from_env()
+            .export_gerbers(&board, None, &folder)
+            .unwrap();
         let files = std::fs::read_dir(&folder).unwrap();
         let files = files.filter_map(|file| {
             let path = file.unwrap().path();

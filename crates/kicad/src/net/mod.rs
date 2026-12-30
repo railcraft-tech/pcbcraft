@@ -5,7 +5,7 @@ mod load;
 mod schematic;
 mod sexp;
 
-pub(crate) use load::collect_sheets;
+pub(crate) use load::{collect_sheets, parts_in_variant};
 pub use load::{load_graph, project_name};
 
 pub use board::track_widths;

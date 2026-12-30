@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use pcbcraft_domain::net::Component;
 use pcbcraft_domain::parts::{LCSC_FALLBACK_FIELD, LCSC_FIELDS};
+use pcbcraft_domain::variant::Variation;
 
 use super::sexp::{atom_at, children, head, parse, SExpr};
 
@@ -11,23 +12,76 @@ pub struct SheetRef {
     pub file: String,
 }
 
+/// A symbol with all of its fields, as they are when nobody asks for a variant.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SheetPart {
+    pub reference: String,
+    symbol: String,
+    fields: Vec<(String, String)>,
+    pub dnp: bool,
+    pub in_bom: bool,
+    pub in_pos_files: bool,
+}
+
+impl SheetPart {
+    pub fn component(&self) -> Component {
+        let field = |names: &[&str]| prop(&self.fields, names);
+        Component {
+            reference: self.reference.clone(),
+            symbol: self.symbol.clone(),
+            value: field(&["Value"]).unwrap_or_default(),
+            footprint: field(&["Footprint"]).unwrap_or_default(),
+            description: field(&["Description", "Datasheet"]).unwrap_or_default(),
+            lcsc: field(&LCSC_FIELDS),
+            lcsc_fallback: field(&[LCSC_FALLBACK_FIELD]),
+            pcbway: field(&["PCBWay", "PCBWay Part #", "PCBWay Part Number"]),
+            dnp: self.dnp,
+            in_bom: self.in_bom,
+            in_pos_files: self.in_pos_files,
+        }
+    }
+
+    /// The part in a variant. Like KiCad this takes no value for a field that the
+    /// part does not have.
+    pub fn varied(&self, own: &Variation) -> Self {
+        let fields = self.fields.iter();
+        let fields = fields.map(|(name, usual)| (name.clone(), own.value(name, usual).into()));
+        Self {
+            fields: fields.collect(),
+            dnp: own.dnp.unwrap_or(self.dnp),
+            in_bom: own.in_bom.unwrap_or(self.in_bom),
+            in_pos_files: own.in_pos.unwrap_or(self.in_pos_files),
+            ..self.clone()
+        }
+    }
+}
+
 /// Components and sub-sheets of one schematic file. A symbol on a sheet that
 /// is used several times yields one component per instance. `project` is the
 /// project name: instances recorded for another project that shares the file
 /// are left out.
 pub fn components_and_sheets(text: &str, project: &str) -> Result<(Vec<Component>, Vec<SheetRef>)> {
+    let (parts, sheets) = parts_and_sheets(text, project)?;
+    Ok((parts.iter().map(SheetPart::component).collect(), sheets))
+}
+
+/// The same with the parts as they stand on the sheet.
+pub(crate) fn parts_and_sheets(
+    text: &str,
+    project: &str,
+) -> Result<(Vec<SheetPart>, Vec<SheetRef>)> {
     let expr = parse(text)?;
-    let mut components = Vec::new();
+    let mut parts = Vec::new();
     let mut sheets = Vec::new();
-    walk(&expr, false, project, &mut components, &mut sheets);
-    Ok((components, sheets))
+    walk(&expr, false, project, &mut parts, &mut sheets);
+    Ok((parts, sheets))
 }
 
 fn walk(
     expr: &SExpr,
     in_library: bool,
     project: &str,
-    components: &mut Vec<Component>,
+    parts: &mut Vec<SheetPart>,
     sheets: &mut Vec<SheetRef>,
 ) {
     let Some(name) = head(expr) else {
@@ -37,7 +91,7 @@ fn walk(
         return;
     }
     if !in_library && name == "symbol" {
-        components.extend(component_from(expr, project));
+        parts.extend(parts_from(expr, project));
     }
     if name == "property" {
         if let (Some(key), Some(value)) = (atom_at(expr, 1), atom_at(expr, 2)) {
@@ -49,11 +103,11 @@ fn walk(
         }
     }
     for child in children(expr).iter().skip(1) {
-        walk(child, in_library, project, components, sheets);
+        walk(child, in_library, project, parts, sheets);
     }
 }
 
-fn component_from(expr: &SExpr, project: &str) -> Vec<Component> {
+fn parts_from(expr: &SExpr, project: &str) -> Vec<SheetPart> {
     let mut symbol = String::new();
     let mut props = Vec::new();
     let mut instances = Vec::new();
@@ -96,15 +150,10 @@ fn component_from(expr: &SExpr, project: &str) -> Vec<Component> {
     references
         .into_iter()
         .filter(|reference| !reference.starts_with('#'))
-        .map(|reference| Component {
+        .map(|reference| SheetPart {
             reference,
             symbol: symbol.clone(),
-            value: prop(&props, &["Value"]).unwrap_or_default(),
-            footprint: prop(&props, &["Footprint"]).unwrap_or_default(),
-            description: prop(&props, &["Description", "Datasheet"]).unwrap_or_default(),
-            lcsc: prop(&props, &LCSC_FIELDS),
-            lcsc_fallback: prop(&props, &[LCSC_FALLBACK_FIELD]),
-            pcbway: prop(&props, &["PCBWay", "PCBWay Part #", "PCBWay Part Number"]),
+            fields: props.clone(),
             dnp,
             in_bom,
             in_pos_files,

@@ -1,162 +1,117 @@
-use anyhow::Result;
-use pcbcraft_domain::net::{Pin, Pin as NetPin};
-use pcbcraft_domain::validate::{Design, Net, PinRef, Symbol};
-use quick_xml::events::Event;
-use quick_xml::Reader;
+//! The netlist that KiCad makes of a schematic. It has each part as it is in the
+//! end, with what its sheets say about it, and what every variant changes.
 
-use crate::net::PinGroup;
+use std::path::Path;
 
-pub fn parse_design(text: &str) -> Result<(Design, Vec<PinGroup>)> {
-    let mut reader = Reader::from_str(text);
-    reader.config_mut().trim_text(true);
-    let mut symbols = Vec::new();
-    let mut groups = Vec::new();
-    let mut buf = Vec::new();
-    let mut current_ref = String::new();
-    let mut value = String::new();
-    let mut footprint = String::new();
-    let mut library = String::new();
-    let mut part = String::new();
-    let mut properties = std::collections::BTreeMap::new();
-    let mut in_comp = false;
-    let mut text_for = String::new();
-    let mut net_name = String::new();
-    let mut net_pins = Vec::new();
-    let mut in_net = false;
-    loop {
-        match reader.read_event_into(&mut buf)? {
-            Event::Start(event) => {
-                let tag = String::from_utf8_lossy(event.name().as_ref()).into_owned();
-                match tag.as_str() {
-                    "comp" => {
-                        in_comp = true;
-                        current_ref = attr(&event, b"ref").unwrap_or_default();
-                        value.clear();
-                        footprint.clear();
-                        library.clear();
-                        part.clear();
-                        properties.clear();
-                    }
-                    "value" | "footprint" if in_comp => text_for = tag,
-                    "libsource" if in_comp => {
-                        library = attr(&event, b"lib").unwrap_or_default();
-                        part = attr(&event, b"part").unwrap_or_default();
-                    }
-                    "property" if in_comp => {
-                        if let (Some(name), Some(value)) =
-                            (attr(&event, b"name"), attr(&event, b"value"))
-                        {
-                            properties.insert(name, value);
-                        }
-                    }
-                    "net" => {
-                        in_net = true;
-                        net_name = attr(&event, b"name").unwrap_or_default();
-                        net_pins.clear();
-                    }
-                    "node" if in_net => {
-                        let reference = attr(&event, b"ref").unwrap_or_default();
-                        let pin = attr(&event, b"pin").unwrap_or_default();
-                        let name = attr(&event, b"pinfunction").unwrap_or_default();
-                        net_pins.push(Pin {
-                            reference: reference.clone(),
-                            number: pin.clone(),
-                            name,
-                        });
-                    }
-                    _ => {}
-                }
-            }
-            Event::Empty(event) => {
-                let tag = String::from_utf8_lossy(event.name().as_ref()).into_owned();
-                if tag == "libsource" && in_comp {
-                    library = attr(&event, b"lib").unwrap_or_default();
-                    part = attr(&event, b"part").unwrap_or_default();
-                }
-                if tag == "property" && in_comp {
-                    if let (Some(name), Some(value)) =
-                        (attr(&event, b"name"), attr(&event, b"value"))
-                    {
-                        properties.insert(name, value);
-                    }
-                }
-                if tag == "node" && in_net {
-                    net_pins.push(NetPin {
-                        reference: attr(&event, b"ref").unwrap_or_default(),
-                        number: attr(&event, b"pin").unwrap_or_default(),
-                        name: attr(&event, b"pinfunction").unwrap_or_default(),
-                    });
-                }
-            }
-            Event::Text(text) => {
-                let text = text.unescape()?.into_owned();
-                match text_for.as_str() {
-                    "value" => value = text,
-                    "footprint" => footprint = text,
-                    _ => {}
-                }
-                text_for.clear();
-            }
-            Event::End(event) => {
-                let tag = String::from_utf8_lossy(event.name().as_ref()).into_owned();
-                if tag == "comp" {
-                    let lib = if library.is_empty() {
-                        part.clone()
-                    } else if part.is_empty() {
-                        library.clone()
-                    } else {
-                        format!("{library}:{part}")
-                    };
-                    symbols.push(Symbol {
-                        reference: current_ref.clone(),
-                        value: value.clone(),
-                        footprint: footprint.clone(),
-                        library: lib,
-                        properties: properties.clone(),
-                    });
-                    in_comp = false;
-                }
-                if tag == "net" {
-                    groups.push(PinGroup {
-                        name: net_name.clone(),
-                        pins: net_pins.clone(),
-                    });
-                    in_net = false;
-                }
-            }
-            Event::Eof => break,
-            _ => {}
-        }
-        buf.clear();
+use anyhow::{Context, Result};
+use pcbcraft_domain::net::Pin;
+use pcbcraft_domain::variant::Variation;
+
+use crate::command::KiCadCli;
+use crate::net::{atom_at, children, head, parse_sexp, PinGroup, SExpr};
+use crate::scratch::ScratchDir;
+use crate::sexp_util::{child, child_atom};
+
+pub struct Netlist(SExpr);
+
+impl Netlist {
+    /// Lets KiCad make it.
+    pub fn of(cli: &KiCadCli, schematic: &Path) -> Result<Self> {
+        let folder = ScratchDir::new("netlist");
+        let output = folder.join("board.net");
+        let words = ["sch", "export", "netlist", "--output"].map(String::from);
+        let files = [&output, schematic].map(|path| path.display().to_string());
+        cli.run(&[&words[..], &files[..]].concat())?;
+        Self::read_file(&output)
     }
-    let nets = groups
-        .iter()
-        .map(|group| Net {
-            name: group.name.clone(),
-            pins: group
-                .pins
-                .iter()
-                .map(|pin| PinRef {
-                    reference: pin.reference.clone(),
-                    pin: pin.number.clone(),
-                })
-                .collect(),
-        })
-        .collect();
-    Ok((Design { symbols, nets }, groups))
+
+    pub fn read_file(file: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(file);
+        Self::read(&text.with_context(|| format!("cannot read {}", file.display()))?)
+    }
+
+    pub fn read(text: &str) -> Result<Self> {
+        let export = parse_sexp(text).context("read the netlist")?;
+        child(&export, "components").context("the netlist has no components")?;
+        Ok(Self(export))
+    }
+
+    /// The `(comp …)` forms.
+    pub(crate) fn parts(&self) -> impl Iterator<Item = &SExpr> {
+        self.all("components", "comp")
+    }
+
+    /// The `(net …)` forms.
+    pub(crate) fn nets(&self) -> impl Iterator<Item = &SExpr> {
+        self.all("nets", "net")
+    }
+
+    fn all<'a>(&'a self, list: &str, kind: &'a str) -> impl Iterator<Item = &'a SExpr> {
+        let list = child(&self.0, list).into_iter();
+        list.flat_map(move |list| of_kind(list, kind))
+    }
+
+    /// The pins of each net.
+    pub fn groups(&self) -> Vec<PinGroup> {
+        let groups = self.nets().map(|net| {
+            let pins = of_kind(net, "node").map(|node| {
+                let word = |name| child_atom(node, name).unwrap_or_default().to_string();
+                Pin {
+                    reference: word("ref"),
+                    number: word("pin"),
+                    name: word("pinfunction"),
+                }
+            });
+            PinGroup {
+                name: child_atom(net, "name").unwrap_or_default().to_string(),
+                pins: pins.collect(),
+            }
+        });
+        groups.collect()
+    }
 }
 
-fn attr(event: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<String> {
-    event
-        .attributes()
-        .filter_map(|attr| attr.ok())
-        .find_map(|attr| {
-            if attr.key.as_ref() == key {
-                Some(String::from_utf8_lossy(&attr.value).into_owned())
-            } else {
-                None
-            }
+pub(crate) fn of_kind<'a>(item: &'a SExpr, kind: &'a str) -> impl Iterator<Item = &'a SExpr> {
+    let items = children(item).iter();
+    items.filter(move |own| head(own) == Some(kind))
+}
+
+/// A mark such as `(property (name "dnp"))`. In a variant it can also say
+/// `(value "0")`, that it is not so there.
+pub(crate) fn mark(item: &SExpr, name: &str) -> Option<bool> {
+    let mut marks = of_kind(item, "property");
+    let own = marks.find(|own| child_atom(own, "name") == Some(name))?;
+    Some(child_atom(own, "value") != Some("0"))
+}
+
+/// Name and value of the fields of a part or a variant.
+pub(crate) fn fields(item: &SExpr) -> impl Iterator<Item = (&str, &str)> {
+    let fields = child(item, "fields").into_iter();
+    let fields = fields.flat_map(|fields| of_kind(fields, "field"));
+    fields.filter_map(|own| {
+        let value = atom_at(own, 2).unwrap_or_default();
+        Some((child_atom(own, "name")?, value))
+    })
+}
+
+/// What each variant changes about a part.
+pub(crate) fn variations(part: &SExpr) -> Vec<Variation> {
+    let variants = child(part, "variants").into_iter();
+    let variants = variants.flat_map(|variants| of_kind(variants, "variant"));
+    let variants = variants.filter_map(|own| {
+        let without = |name| mark(own, name).map(|is_out| !is_out);
+        let fields = fields(own).map(|(name, value)| (name.to_string(), value.to_string()));
+        Some(Variation {
+            variant: child_atom(own, "name")?.to_string(),
+            dnp: mark(own, "dnp"),
+            in_bom: without("exclude_from_bom"),
+            on_board: without("exclude_from_board"),
+            in_pos: without("exclude_from_pos_files"),
+            in_simulation: without("exclude_from_sim"),
+            fields: fields.collect(),
         })
+    });
+    variants.collect()
 }
 
 #[cfg(test)]
@@ -164,28 +119,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_a_symbol_and_a_net() {
-        let xml = r#"
-<export>
-  <components>
-    <comp ref="R1">
-      <value>10k</value>
-      <footprint>Resistor_SMD:R_0805</footprint>
-      <libsource lib="Device" part="R"/>
-      <property name="LCSC Part #" value="C1"/>
-    </comp>
-  </components>
-  <nets>
-    <net code="1" name="GND">
-      <node ref="R1" pin="2" pinfunction="~"/>
-      <node ref="C1" pin="2"/>
-    </net>
-  </nets>
-</export>
-"#;
-        let (design, groups) = parse_design(xml).unwrap();
-        assert_eq!(design.symbols[0].library, "Device:R");
-        assert_eq!(design.symbols[0].properties["LCSC Part #"], "C1");
-        assert_eq!(groups[0].pins.len(), 2);
+    fn reads_what_is_connected_and_what_a_variant_changes() {
+        let text = r#"(export (version "E")
+            (components
+              (comp (ref "R1") (value "10k") (property (name "dnp"))
+                (variants
+                  (variant (name "Full") (property (name "dnp") (value "0")))
+                  (variant (name "Lite") (property (name "exclude_from_bom") (value "1"))
+                    (fields (field (name "Value") "22k"))))))
+            (nets
+              (net (code "1") (name "GND")
+                (node (ref "R1") (pin "2") (pinfunction "~"))
+                (node (ref "C1") (pin "2")))))"#;
+        let list = Netlist::read(text).unwrap();
+        let groups = list.groups();
+        assert_eq!(groups[0].name, "GND");
+        assert_eq!(groups[0].pins[1].reference, "C1");
+        let part = list.parts().next().unwrap();
+        assert_eq!(mark(part, "dnp"), Some(true));
+        assert_eq!(mark(part, "exclude_from_bom"), None);
+        let own = variations(part);
+        let full = Variation {
+            dnp: Some(false),
+            ..Variation::new("Full")
+        };
+        let lite = Variation {
+            in_bom: Some(false),
+            fields: [("Value".to_string(), "22k".to_string())].into(),
+            ..Variation::new("Lite")
+        };
+        assert_eq!(own, [full, lite]);
+    }
+
+    #[test]
+    fn a_text_that_is_no_netlist_is_refused() {
+        assert!(Netlist::read("(kicad_sch)").is_err());
     }
 }

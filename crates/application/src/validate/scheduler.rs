@@ -7,7 +7,8 @@ use anyhow::Result;
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::{Draft, ValidationError, Validator as JsonValidator};
 use pcbcraft_domain::names::unknown;
-use serde_json::Value;
+use pcbcraft_domain::net::NetGraph;
+use serde_json::{json, Value};
 
 use crate::ports::{
     BoardSource, BrokenFile, CircuitSimulator, EasyedaCad, Fabrication, FieldSolver,
@@ -19,7 +20,9 @@ pub struct TestContext<'a> {
     pub fabrication: &'a dyn Fabrication,
     pub used_parts: &'a dyn UsedParts,
     pub stock: &'a dyn PartStock,
+    /// With the parts of `variant` in a test that names one.
     pub graph: &'a dyn NetGraphSource,
+    pub variant: Option<&'a str>,
     pub cards: &'a dyn PartCards,
     pub boards: &'a dyn BoardSource,
     pub footprints: &'a dyn FootprintLibrary,
@@ -33,6 +36,37 @@ pub struct TestContext<'a> {
     pub corrections: Option<&'a Path>,
     pub drawings: &'a dyn EasyedaCad,
     pub solids: &'a dyn SolidSource,
+}
+
+struct InVariant<'a> {
+    graph: &'a dyn NetGraphSource,
+    name: &'a str,
+}
+
+impl NetGraphSource for InVariant<'_> {
+    fn load(&self, project: &Path) -> Result<NetGraph> {
+        self.graph.load(project)?.in_variant(Some(self.name))
+    }
+}
+
+impl TestContext<'_> {
+    /// Does something with the context that a test wants: with the parts of the
+    /// variant that it names.
+    fn for_test<T>(&self, test: &LoadedTest, act: impl FnOnce(&TestContext) -> T) -> T {
+        let Some(name) = test.spec["variant"].as_str() else {
+            return act(self);
+        };
+        let graph = InVariant {
+            graph: self.graph,
+            name,
+        };
+        act(&TestContext {
+            graph: &graph,
+            variant: Some(name),
+            field_solver: self.field_solver.clone(),
+            ..*self
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -95,7 +129,8 @@ fn checked(tests: Vec<LoadedTest>, ctx: &TestContext<'_>) -> (Vec<LoadedTest>, V
         if let (true, Some(validator)) =
             (problems.is_empty(), super::validator::find(&test.type_name))
         {
-            problems = validator.unknown_names(&test.spec, ctx);
+            problems = unknown_variant(&test, ctx).into_iter().collect();
+            problems.extend(ctx.for_test(&test, |ctx| validator.unknown_names(&test.spec, ctx)));
         }
         if problems.is_empty() {
             usable.push(test);
@@ -107,6 +142,14 @@ fn checked(tests: Vec<LoadedTest>, ctx: &TestContext<'_>) -> (Vec<LoadedTest>, V
         }
     }
     (usable, broken)
+}
+
+/// A project that cannot be read is left to the test, which says why.
+fn unknown_variant(test: &LoadedTest, ctx: &TestContext<'_>) -> Option<String> {
+    let name = test.spec["variant"].as_str()?;
+    let graph = ctx.graph.load(Path::new(test.spec["project"].as_str()?));
+    let wrong = graph.ok()?.in_variant(Some(name)).err()?;
+    Some(format!("variant: {wrong}"))
 }
 
 pub fn order(mut tests: Vec<LoadedTest>) -> Vec<LoadedTest> {
@@ -139,7 +182,12 @@ fn type_rank(type_name: &str) -> u8 {
 }
 
 fn schema_for(type_name: &str) -> Option<Value> {
-    super::validator::find(type_name).map(|validator| validator.schema())
+    let validator = super::validator::find(type_name)?;
+    let mut schema = validator.schema();
+    if validator.knows_variants() {
+        schema["properties"]["variant"] = json!({ "type": "string", "minLength": 1 });
+    }
+    Some(schema)
 }
 
 pub fn run_tests(
@@ -183,7 +231,8 @@ pub fn run_tests_skipping(
         let mut jobs: Vec<(super::validator::Job, &str, Duration)> = Vec::new();
         for test in &tests[index..end] {
             let prepared = Instant::now();
-            let batch = match validator.run(&test.name, &test.spec, ctx) {
+            let batch = ctx.for_test(test, |ctx| validator.run(&test.name, &test.spec, ctx));
+            let batch = match batch {
                 Ok(batch) => batch,
                 Err(err) => vec![failed_job(&test.name, format!("{err:#}"))],
             };
@@ -415,7 +464,7 @@ pub(crate) mod tests {
 
     struct NoParts;
     impl UsedParts for NoParts {
-        fn list(&self, _: &Path) -> Result<Vec<crate::ports::UsedPart>> {
+        fn list(&self, _: &Path, _: Option<&str>) -> Result<Vec<crate::ports::UsedPart>> {
             Ok(Vec::new())
         }
     }
@@ -481,6 +530,7 @@ pub(crate) mod tests {
         fn placement_files(
             &self,
             _: &Path,
+            _: Option<&str>,
             _: Option<&Path>,
         ) -> Result<crate::ports::PlacementFiles> {
             anyhow::bail!("no CPL here")
@@ -510,6 +560,7 @@ pub(crate) mod tests {
             used_parts: &PARTS,
             stock: &STOCK,
             graph,
+            variant: None,
             cards,
             boards: &NO_BOARD,
             footprints: &NO_FOOTPRINTS,
@@ -549,13 +600,13 @@ pub(crate) mod tests {
     }
 
     impl Fabrication for FakeFab {
-        fn export_bom(&self, _: &Path, _: &Path) -> Result<()> {
+        fn export_bom(&self, _: &Path, _: Option<&str>, _: &Path) -> Result<()> {
             Ok(())
         }
-        fn export_pos(&self, _: &Path, _: &Path) -> Result<()> {
+        fn export_pos(&self, _: &Path, _: Option<&str>, _: &Path) -> Result<()> {
             Ok(())
         }
-        fn export_gerbers(&self, _: &Path, _: &Path) -> Result<()> {
+        fn export_gerbers(&self, _: &Path, _: Option<&str>, _: &Path) -> Result<()> {
             Ok(())
         }
         fn export_drill_split(&self, _: &Path, _: &Path) -> Result<()> {
@@ -699,6 +750,64 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_test_gets_the_parts_of_the_variant_that_it_names() {
+        struct Varied;
+        impl NetGraphSource for Varied {
+            fn load(&self, _: &Path) -> Result<NetGraph> {
+                let part = |value: &str| pcbcraft_domain::net::Component {
+                    reference: "R1".into(),
+                    value: value.into(),
+                    ..Default::default()
+                };
+                Ok(NetGraph {
+                    components: vec![part("10k")],
+                    variants: [("Lite".into(), vec![part("22k")])].into(),
+                    ..NetGraph::default()
+                })
+            }
+        }
+        let fab = FakeFab::quiet();
+        let ctx = TestContext {
+            graph: &Varied,
+            ..context(&fab, &EmptyGraph, &EmptyCards)
+        };
+        let test = |type_name: &str, variant: Option<&str>| {
+            let mut spec = json!({ "project": "board.kicad_pro" });
+            if let Some(name) = variant {
+                spec["variant"] = json!(name);
+            }
+            LoadedTest {
+                name: "own".into(),
+                type_name: type_name.into(),
+                spec,
+            }
+        };
+        let value = |variant| {
+            ctx.for_test(&test("CatalogValue", variant), |ctx| {
+                assert_eq!(ctx.variant, variant);
+                ctx.graph.load(Path::new("")).unwrap().components[0]
+                    .value
+                    .clone()
+            })
+        };
+        assert_eq!(value(None), "10k");
+        assert_eq!(value(Some("Lite")), "22k");
+
+        let tests = vec![
+            test("CatalogValue", Some("Lite")),
+            test("CatalogValue", Some("lite")),
+            test("DRCValidator", Some("Lite")),
+        ];
+        let (usable, broken) = checked(tests, &ctx);
+        assert_eq!(usable.len(), 1);
+        assert_eq!(
+            broken[0].problems,
+            ["variant: no variant 'lite'; did you mean 'Lite'?"]
+        );
+        assert!(broken[1].problems[0].contains("no key 'variant'"));
+    }
+
+    #[test]
     fn an_unknown_key_comes_with_the_known_ones_of_its_place() {
         let problems = |spec| schema_problems(&test("angles", "RoutingAngles", spec));
         let close = problems(serde_json::json!({ "project": "a", "minErr": "30deg" }));
@@ -773,7 +882,7 @@ pub(crate) mod tests {
     }
 
     impl UsedParts for Listing {
-        fn list(&self, _: &Path) -> Result<Vec<crate::ports::UsedPart>> {
+        fn list(&self, _: &Path, _: Option<&str>) -> Result<Vec<crate::ports::UsedPart>> {
             self.log.borrow_mut().push("list".into());
             Ok(vec![used_part("C2"), used_part("C1")])
         }
@@ -801,6 +910,7 @@ pub(crate) mod tests {
             used_parts: &parts,
             stock: &stock,
             graph: &EmptyGraph,
+            variant: None,
             cards: &EmptyCards,
             boards: &NO_BOARD,
             footprints: &NO_FOOTPRINTS,
@@ -852,7 +962,7 @@ pub(crate) mod tests {
 
     struct OnePart;
     impl UsedParts for OnePart {
-        fn list(&self, _: &Path) -> Result<Vec<crate::ports::UsedPart>> {
+        fn list(&self, _: &Path, _: Option<&str>) -> Result<Vec<crate::ports::UsedPart>> {
             Ok(vec![used_part("C21")])
         }
     }
@@ -890,6 +1000,7 @@ pub(crate) mod tests {
             used_parts: &parts,
             stock: &stock,
             graph: &EmptyGraph,
+            variant: None,
             cards: &EmptyCards,
             boards: &NO_BOARD,
             footprints: &NO_FOOTPRINTS,

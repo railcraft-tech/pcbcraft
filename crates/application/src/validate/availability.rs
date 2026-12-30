@@ -85,9 +85,9 @@ struct Offer {
 ///
 /// The scheduler prints the suite header from this list, then finishes one at
 /// a time so each line can appear immediately.
-fn checks(spec: &Value, parts: &dyn UsedParts) -> Result<Vec<Check>> {
+fn checks(spec: &Value, variant: Option<&str>, parts: &dyn UsedParts) -> Result<Vec<Check>> {
     let spec: Spec = serde_json::from_value(spec.clone()).context("spec PartAvailability")?;
-    let used = parts.list(Path::new(&spec.project))?;
+    let used = parts.list(Path::new(&spec.project), variant)?;
     if used.is_empty() {
         let line = Line::from_findings("", vec![no_parts()], CAP);
         return Ok(vec![Check::Done(Line {
@@ -318,6 +318,10 @@ impl ValidatorInterface for PartAvailability {
         &["supplier"]
     }
 
+    fn knows_variants(&self) -> bool {
+        true
+    }
+
     fn schema(&self) -> Value {
         let quantities = serde_json::json!({
             "type": "object",
@@ -337,7 +341,7 @@ impl ValidatorInterface for PartAvailability {
     }
 
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
-        let checks = checks(spec, ctx.used_parts)?;
+        let checks = checks(spec, ctx.variant, ctx.used_parts)?;
         let jobs = checks.into_iter().map(|check| {
             let subtest = !matches!(&check, Check::Done(line) if !line.subtest);
             let label = match check.label() {
@@ -367,7 +371,7 @@ mod tests {
     struct Listed(Vec<UsedPart>);
 
     impl UsedParts for Listed {
-        fn list(&self, _: &Path) -> Result<Vec<UsedPart>> {
+        fn list(&self, _: &Path, _: Option<&str>) -> Result<Vec<UsedPart>> {
             Ok(self.0.clone())
         }
     }
@@ -400,7 +404,7 @@ mod tests {
                 fallback: words.next().unwrap_or_default(),
             }
         });
-        let checks = checks(&full, &Listed(used.collect())).unwrap();
+        let checks = checks(&full, None, &Listed(used.collect())).unwrap();
         checks
             .into_iter()
             .map(|check| check.finish(&Stocks))

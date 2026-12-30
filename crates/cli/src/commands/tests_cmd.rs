@@ -281,6 +281,7 @@ fn execute(
         used_parts: &kicad,
         stock: &stock,
         graph: &kicad,
+        variant: None,
         cards: &cards,
         boards: &kicad,
         footprints: &kicad,

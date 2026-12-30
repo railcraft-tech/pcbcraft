@@ -160,6 +160,11 @@ pub trait ValidatorInterface: Sync {
     fn groups(&self) -> &'static [&'static str] {
         &["quick"]
     }
+    /// Whether a variant can make a difference. The spec can name one then under
+    /// `variant`, and the test gets the parts as they are in it.
+    fn knows_variants(&self) -> bool {
+        false
+    }
     /// What the spec names and the design does not have, one text each. It is a
     /// mistake in the file, like one against the schema, and not of the design:
     /// the run stops before any test. A design that cannot be read is left to

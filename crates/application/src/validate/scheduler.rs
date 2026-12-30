@@ -12,8 +12,9 @@ use serde_json::{json, Value};
 
 use crate::ports::{
     BoardSource, BrokenFile, CircuitSimulator, EasyedaCad, Fabrication, FieldSolver,
-    FootprintLibrary, NetGraphSource, PartCards, PartStock, PlacementSource, SchematicSymbols,
-    SolidSource, SuiteHeader, TestLine, TestPrinter, TestStatus, UsedParts,
+    FootprintLibrary, LogicSimulator, NetGraphSource, PartCards, PartStock, PlacementSource,
+    SchematicFiles, SchematicSymbols, SolidSource, SuiteHeader, TestLine, TestPrinter, TestStatus,
+    UsedParts,
 };
 
 pub struct TestContext<'a> {
@@ -27,10 +28,12 @@ pub struct TestContext<'a> {
     pub boards: &'a dyn BoardSource,
     pub footprints: &'a dyn FootprintLibrary,
     pub symbols: &'a dyn SchematicSymbols,
+    pub schematics: &'a dyn SchematicFiles,
     pub simulator: &'a dyn CircuitSimulator,
     /// What calculates fields, or why nothing does. A test that wants it warns
     /// then, so that a computer without it does not fail a good board.
     pub field_solver: Result<&'a dyn FieldSolver, String>,
+    pub logic: &'a dyn LogicSimulator,
     pub placements: &'a dyn PlacementSource,
     /// The corrections of the CPL for a test that names none.
     pub corrections: Option<&'a Path>,
@@ -505,6 +508,35 @@ pub(crate) mod tests {
         }
     }
 
+    impl LogicSimulator for NoSimulator {
+        fn run(
+            &self,
+            _: &crate::ports::LogicJob,
+            _: &Path,
+            _: Duration,
+        ) -> Result<crate::ports::LogicLog> {
+            anyhow::bail!("no simulator here")
+        }
+    }
+
+    pub(crate) struct NoSchematic;
+    impl SchematicFiles for NoSchematic {
+        fn read(&self, _: &Path) -> Result<pcbcraft_domain::schematic::Schematic> {
+            anyhow::bail!("no schematic here")
+        }
+        fn can_change(&self, _: &Path, _: &pcbcraft_domain::schematic::Schematic) -> Result<()> {
+            anyhow::bail!("no schematic here")
+        }
+        fn trial(
+            &self,
+            _: &Path,
+            _: &pcbcraft_domain::schematic::Schematic,
+            _: &pcbcraft_domain::schematic::Schematic,
+        ) -> Result<Box<dyn crate::ports::SchematicTrial>> {
+            anyhow::bail!("no schematic here")
+        }
+    }
+
     pub(crate) struct NoSolids;
     impl SolidSource for NoSolids {
         fn models(
@@ -565,8 +597,10 @@ pub(crate) mod tests {
             boards: &NO_BOARD,
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
+            schematics: &NoSchematic,
             simulator: &NoSimulator,
             field_solver: Err("no solver".into()),
+            logic: &NoSimulator,
             placements: &NoAssembly,
             corrections: None,
             drawings: &NoAssembly,
@@ -915,8 +949,10 @@ pub(crate) mod tests {
             boards: &NO_BOARD,
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
+            schematics: &NoSchematic,
             simulator: &NoSimulator,
             field_solver: Err("no solver".into()),
+            logic: &NoSimulator,
             placements: &NoAssembly,
             corrections: None,
             drawings: &NoAssembly,
@@ -1005,8 +1041,10 @@ pub(crate) mod tests {
             boards: &NO_BOARD,
             footprints: &NO_FOOTPRINTS,
             symbols: &NO_SYMBOLS,
+            schematics: &NoSchematic,
             simulator: &NoSimulator,
             field_solver: Err("no solver".into()),
+            logic: &NoSimulator,
             placements: &NoAssembly,
             corrections: None,
             drawings: &NoAssembly,

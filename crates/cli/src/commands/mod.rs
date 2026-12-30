@@ -862,6 +862,7 @@ fn registry() -> Vec<Tool> {
                     "high": {"type": "array", "items": {"type": "string"}, "description": "Supply nets that are on from the start, for example [\"VCC\"]. Ground is low by its name. A supply that is not named here is driven by the test or by the model of a regulator."},
                     "wire": {"type": "array", "items": {"type": "string"}, "description": "Parts with two pins that are a wire here, such as a series resistor, for example [\"R5\"]."},
                     "settle": {"type": "string", "description": "How long a net may float or be unknown before it is reported. Defaults to 50ns."},
+                    "mutate": {"type": "boolean", "description": "Is the test any good? When it passes, make mistakes in the connections, one after the other: lines and enables swapped, pins open, pull-ups missing. mutate.unnoticed lists those that the test did not notice. Takes some seconds."},
                     "input": {"type": "string", "description": "A .kicad_pro or .kicad_sch file. Defaults to the project in cwd."}
                 }),
                 &[],

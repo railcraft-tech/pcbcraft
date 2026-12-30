@@ -3,10 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use pcbcraft_domain::panel::{Side, BITE_PITCH_MM};
+use pcbcraft_domain::panel::{Layout, Side, Wishes, BITE_PITCH_MM};
 
 use super::hundredths;
-use super::places::{together, Finder, Found, Placed, TabSides};
+use super::places::{Finder, Found, Placed, TabSides};
 
 const STEP_MM: f64 = 0.5;
 /// Two holes, and less is no row.
@@ -23,6 +23,7 @@ impl Finder<'_> {
             _ => "",
         };
         let mut ways: Vec<String> = Vec::new();
+        ways.extend(self.on_turned(sides));
         ways.extend(self.on_others(&others, instead));
         for width in &widths {
             self.layout.wishes.tab_mm = *width;
@@ -44,12 +45,41 @@ impl Finder<'_> {
         format!("This holds all boards: {}", ways.join("; or "))
     }
 
+    /// The same sides, with one of them outside at every board.
+    fn on_turned(&mut self, sides: &TabSides) -> Option<String> {
+        let own = self.layout.clone();
+        if own.wishes.outside.is_some() {
+            return None;
+        }
+        let way = Side::ALL.into_iter().find_map(|side| {
+            // Nobody wished for a side, and a rail holds the one that is outside.
+            let (alone, flag) = match sides {
+                TabSides::Auto => (
+                    TabSides::On([side].into()),
+                    format!("--tab-sides {} ", side.as_str()),
+                ),
+                own if own.has(side) => (own.clone(), String::new()),
+                _ => return None,
+            };
+            let outside = Some(side);
+            let wishes = Wishes {
+                outside,
+                ..own.wishes
+            };
+            self.layout = Layout::new(self.outline(), wishes).ok()?;
+            let placed = self.place(&alone).ok()?;
+            Some(self.told(&format!("{flag}--outside {}", side.as_str()), &placed))
+        });
+        self.layout = own;
+        way
+    }
+
     /// The first of these choices of sides that holds all boards.
     fn on_others(&self, others: &[BTreeSet<Side>], instead: &str) -> Option<String> {
         // Many choices, but only two pairs and four single sides to look at.
         let mut known: Vec<Found> = Vec::new();
         others.iter().find_map(|on| {
-            let sides = together(on);
+            let sides = self.together(on);
             for own in &sides {
                 if !known.iter().any(|found| found.sides == *own) {
                     known.push(self.search(own));

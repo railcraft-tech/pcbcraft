@@ -66,10 +66,14 @@ pub struct Wishes {
     pub tab_mm: f64,
     /// Fiducials and tooling holes in the rails.
     pub marks: bool,
+    /// This side of the boards is at both ends of the panel: those in the half
+    /// where it would look inward are turned by 180°.
+    pub outside: Option<Side>,
 }
 
-/// Closer places along a side are the same one.
-const SAME_PLACE_MM: f64 = 1e-4;
+/// Closer places along a side are the same one. People write hundredths, and that
+/// is a little off for the place across from it on a turned board.
+const SAME_PLACE_MM: f64 = 0.02;
 
 /// A side of a board as pcbnew shows it, where Y grows downward.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -152,15 +156,45 @@ pub struct Copy {
     pub number: usize,
     pub row: usize,
     pub column: usize,
-    /// How far it is from the place that the board has in its own file.
+    /// By 180°.
+    pub is_turned: bool,
+    /// What is added to a point of the board to get its place in the panel. In a
+    /// turned copy the point is taken away from it.
     pub by: Point,
+}
+
+impl Copy {
+    /// Where a point of the board is in the panel.
+    pub fn place(&self, at: Point) -> Point {
+        match self.is_turned {
+            true => Point::new(self.by.x - at.x, self.by.y - at.y),
+            false => Point::new(self.by.x + at.x, self.by.y + at.y),
+        }
+    }
+
+    /// The point of the board that is at this place of the panel.
+    pub fn on_board(&self, at: Point) -> Point {
+        match self.is_turned {
+            true => self.place(at),
+            false => Point::new(at.x - self.by.x, at.y - self.by.y),
+        }
+    }
+
+    /// On which side of the copy a side of the board is, and the other way around.
+    pub fn side(&self, side: Side) -> Side {
+        match self.is_turned {
+            true => side.opposite(),
+            false => side,
+        }
+    }
 }
 
 /// Where the tabs of every copy are, in the places of the board itself: X at the
 /// top and at the bottom, Y at the left and at the right.
 ///
 /// A tab between two boards stands on both. So there is one only where both have
-/// a place for it, and with places at the left alone no board holds another one.
+/// a place for it. With places at the left alone no board holds another one, unless
+/// that one is turned and has its left side there as well.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Places([Vec<f64>; 4]);
 
@@ -176,9 +210,13 @@ impl Places {
         }
     }
 
-    pub fn has(&self, side: Side, along: f64) -> bool {
-        let mut own = self.on(side).iter();
-        own.any(|own| (own - along).abs() < SAME_PLACE_MM)
+    fn has(&self, side: Side, along: f64) -> bool {
+        self.find(side, along).is_some()
+    }
+
+    fn find(&self, side: Side, along: f64) -> Option<f64> {
+        let mut own = self.on(side).iter().copied();
+        own.find(|own| (own - along).abs() < SAME_PLACE_MM)
     }
 }
 
@@ -226,6 +264,11 @@ pub enum PanelError {
     TooFew,
     #[error("a panel of {0} boards is more than the 400 that pcbcraft makes")]
     TooMany(usize),
+    #[error("the {side} side of every board is at the outside of the panel already, because it has one {line}. Boards are turned where there are two or more")]
+    NothingTurned {
+        side: &'static str,
+        line: &'static str,
+    },
     #[error("{0} must be a positive number of millimetres")]
     BadLength(&'static str),
     #[error("a tab {tab_mm} mm wide has no room for two holes of {BITE_MM} mm")]
@@ -240,8 +283,8 @@ pub enum PanelError {
     },
     #[error("two tabs lie on each other")]
     TabsMeet,
-    #[error("the panel would fall apart into {0}. Each board has to hang on a rail, or on a board that does, and two boards hold each other only where both have a tab at the same place: the left side of one is at the right side of the other")]
-    Loose(String),
+    #[error("the panel would fall apart into {pieces}. Each board has to hang on a rail, or on a board that does, and two boards hold each other only where both have a tab at the same place: {meeting}")]
+    Loose { pieces: String, meeting: String },
 }
 
 impl Panel {
@@ -258,7 +301,8 @@ impl Panel {
         for cutout in &edges.cutouts {
             let cutout = Rim::of(cutout);
             for copy in &layout.copies {
-                lines.extend(cutout.moved(copy.by).pieces());
+                let pieces = cutout.pieces().iter();
+                lines.extend(pieces.map(|piece| piece.placed(|at| copy.place(at))));
             }
         }
         let mut tabs = Vec::new();

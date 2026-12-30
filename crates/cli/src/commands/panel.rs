@@ -69,6 +69,26 @@ impl SideKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OneSide {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl OneSide {
+    fn side(self) -> Side {
+        match self {
+            Self::Top => Side::Top,
+            Self::Bottom => Side::Bottom,
+            Self::Left => Side::Left,
+            Self::Right => Side::Right,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum OnErrors {
@@ -98,6 +118,12 @@ pub struct PanelMakeArgs {
     /// Boards from left to right.
     #[arg(long)]
     columns: usize,
+    /// The side of the boards that is at both ends of the panel, for example the
+    /// one with the connector. For that, the boards in the other half are turned by
+    /// 180°. With the side across from it, the connectors face each other.
+    #[arg(long, value_enum, value_name = "SIDE")]
+    #[serde(default)]
+    outside: Option<OneSide>,
     /// How the boards come apart.
     #[arg(long, value_enum, default_value_t)]
     #[serde(default)]
@@ -271,6 +297,7 @@ impl PanelMakeArgs {
             rail_mm: self.rail_width.unwrap_or(RAIL_MM),
             tab_mm: self.tab_width.unwrap_or(TAB_MM),
             marks: self.marks,
+            outside: self.outside.map(OneSide::side),
         })
     }
 }

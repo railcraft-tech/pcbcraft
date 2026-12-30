@@ -60,7 +60,7 @@ pub(super) fn compared(source: &PanelSource, panel: &Panel, made: &MadePanel) ->
             // places.
             let key = match own.0.contains_key(&ids) {
                 true => Some(ids.clone()),
-                false => place_key(violation, copy.by),
+                false => place_key(violation, |at| copy.on_board(at)),
             };
             let count = key.as_ref().and_then(|key| own.0.get(key));
             if let (Some(key), Some(count)) = (key, count) {
@@ -125,7 +125,7 @@ impl Known {
                 }
             };
             let ids = violation.items.iter().map(id_of).collect();
-            let place = place_key(violation, Point::new(0.0, 0.0));
+            let place = place_key(violation, |at| at);
             let ids = id_key(violation, ids, &source.nets);
             for key in [Some(ids), place].into_iter().flatten() {
                 // An edge of the board is several ones in the panel.
@@ -182,14 +182,14 @@ fn kind(violation: &Violation) -> &str {
     }
 }
 
-/// The places on the board of what a finding in a copy that is `by` away from it
-/// is about.
-fn place_key(violation: &Violation, by: Point) -> Option<String> {
+/// The places of what a finding is about. `on_board` leads from a copy back to
+/// the board.
+fn place_key(violation: &Violation, on_board: impl Fn(Point) -> Point) -> Option<String> {
     let places = violation.items.iter().map(|item| {
         // Without -0.000.
         let round = |mm: f64| (mm * 1e3).round() / 1e3 + 0.0;
-        let (x, y) = (item.x_mm? - by.x, item.y_mm? - by.y);
-        Some(format!("{:.3},{:.3}", round(x), round(y)))
+        let at = on_board(Point::new(item.x_mm?, item.y_mm?));
+        Some(format!("{:.3},{:.3}", round(at.x), round(at.y)))
     });
     let mut places = places.collect::<Option<Vec<_>>>()?;
     places.sort_unstable();

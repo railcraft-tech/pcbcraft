@@ -41,11 +41,12 @@ impl Piece {
         }
     }
 
-    pub fn moved(&self, by: Point) -> Self {
+    /// The piece somewhere else. `place` moves and turns, and never bends.
+    pub fn placed(&self, place: impl Fn(Point) -> Point) -> Self {
         Self {
-            from: add(self.from, by),
-            to: add(self.to, by),
-            mid: self.mid.map(|mid| add(mid, by)),
+            from: place(self.from),
+            to: place(self.to),
+            mid: self.mid.map(place),
         }
     }
 
@@ -156,10 +157,6 @@ impl Rim {
 
     pub fn pieces(&self) -> &[Piece] {
         &self.0
-    }
-
-    pub fn moved(&self, by: Point) -> Self {
-        Self(self.0.iter().map(|piece| piece.moved(by)).collect())
     }
 
     /// Where a line from `origin` meets it first.

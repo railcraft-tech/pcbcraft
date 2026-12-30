@@ -130,6 +130,20 @@ To look at more places, the search had to become faster. The edges of a pour are
 
 The hints of a refusal took 0.1 to 1.7 s on these boards. `stickhub` stays refused and says that nothing down to 2 mm helps. `royalblue54L_feather` is told that 2 mm would fit, and that JLCPCB asks for 5.
 
+**Turned copies.** The flag is `--outside right`: the side that looks out of the panel at both ends. Decided:
+
+- It names the wish and not the way. Which half is turned follows from it: for the right side the first column, for the left one the last. `turn: 180` with rows or columns would have needed a second word for which one starts, and the usual wish would have been a guess. The side across from it is "face each other".
+- **Half of the boards are turned, and not every second one**, as the plan had it. With two columns this is the same. With more, every second one shows the same side at both ends only when their number is even, and connectors that reach over the edge meet each other in the gaps between. A side that alone can have tabs holds two columns either way, and never more.
+- Sides and places stay those of the board. In the middle left meets left, so one tab there needs two places on the board, as far from the middle of the side on both ends. The search looks for such pairs. With two columns left and right no longer meet, and each side looks for its own place.
+- A refusal tries `--outside` as well, and names it first, because it keeps the sides that somebody asked for. `auto` turns nothing by itself.
+- Only 180°. A turn by 90° would need rows and columns of different sizes, and nobody asked for it.
+
+The text of the board is turned once, and the copies are made of it like all others. What KiCad does with angles was measured: a board with one of each kind of item was plotted alone and in a panel, and the plots compared line by line. Found that way: KiCad draws a text of a part so that it can be read, so in a turned copy each gets `unlocked` and the angle that it is drawn with. The same holds for dimensions, whose text KiCad also moves. A text box in a part counts its angle from the part, and all others from the board. A dimension in a part has places of the board, which **a copy that is not turned had wrong as well**: all copies had them at the first board.
+
+Compared were the lines, flashes, and areas of 12 layers of a copy that is turned and one that is not, for seven demos of KiCad: `ecc83` (1,900 for each copy), `interf_u` (5,800), `pic_programmer` (9,800), `CM5_MINIMA_3` (25,200), `One-Air-Max` (32,900), `video` (37,500), and `tinytapeout-demo` (38,800). Everything is there but some pours. KiCad fills those again before a panel is made, so they are others than in the files of these demos, and they are the same in both copies. Letters differ by up to 3 nm and the ends of arcs by up to 70.
+
+The case of the report works: the decoder, 2 x 2, `--outside right --tab-sides right`, has four tabs of 5 mm at 103.5, all at the frame. KiCad's DRC finds nothing new. All 179 parts are in the CPL of each copy at their place, on the same face, and with 180° more in the turned ones. `JLCPCBDFM` finds four times what it finds on the board. And `interf_u`, whose courtyards overlap when its copies stand beside each other, has nothing new with `--outside right`.
+
 ### Converters, pairs, and stacks of boards (B)
 
 **`pair-impedance` (L-Z5).**

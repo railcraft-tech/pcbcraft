@@ -75,16 +75,32 @@ impl Layout {
             board.width() + wishes.gap_mm,
             board.height() + wishes.gap_mm,
         );
+        if let Some(side) = wishes.outside {
+            let (count, line) = lines(&wishes, side);
+            if count < 2 {
+                let side = side.as_str();
+                return Err(PanelError::NothingTurned { side, line });
+            }
+        }
         let places =
             (0..wishes.rows).flat_map(|row| (0..wishes.columns).map(move |own| (row, own)));
-        let copies = places.enumerate().map(|(index, (row, column))| Copy {
-            number: index + 1,
-            row,
-            column,
-            by: Point::new(
-                whole_nm(step.x * column as f64),
-                whole_nm(step.y * row as f64),
-            ),
+        let copies = places.enumerate().map(|(index, (row, column))| {
+            let is_turned = is_turned(&wishes, row, column);
+            // About the middle of the board, so that it covers the same place.
+            let (x, y) = match is_turned {
+                true => (board.x_min + board.x_max, board.y_min + board.y_max),
+                false => (0.0, 0.0),
+            };
+            Copy {
+                number: index + 1,
+                row,
+                column,
+                is_turned,
+                by: Point::new(
+                    whole_nm(x + step.x * column as f64),
+                    whole_nm(y + step.y * row as f64),
+                ),
+            }
         });
         let grid = Window {
             x_max: board.x_max + step.x * (wishes.columns - 1) as f64,
@@ -127,8 +143,10 @@ impl Layout {
         row * self.wishes.columns + column
     }
 
-    /// What is beside a copy on a side: the index of another copy, or a rail.
+    /// What is beside a copy at a side of the board: the index of another copy,
+    /// or a rail.
     pub(super) fn beside(&self, copy: &Copy, side: Side) -> Option<Beside> {
+        let side = copy.side(side);
         let Wishes { rows, columns, .. } = self.wishes;
         let (row, column) = (copy.row, copy.column);
         let next = match side {
@@ -148,6 +166,25 @@ impl Layout {
     pub fn is_held(&self, side: Side) -> bool {
         let mut copies = self.copies.iter();
         copies.any(|copy| self.beside(copy, side).is_some())
+    }
+
+    /// The side at which a turned board meets one that is not turned.
+    pub fn seam(&self) -> Option<Side> {
+        self.wishes.outside.map(Side::opposite)
+    }
+
+    /// The place on a side of the board that lies at `along` of a turned one
+    /// across from it.
+    pub fn across(&self, side: Side, along: f64) -> f64 {
+        let (from, to) = side.span(self.board);
+        from + to - along
+    }
+
+    /// Whether a side can meet the one across from it. With two columns, of which
+    /// one is turned, left meets left, and right meets the frame.
+    pub fn meets_opposite(&self, side: Side) -> bool {
+        let is_across = |seam: Side| seam.is_level() == side.is_level();
+        !self.seam().is_some_and(is_across) || lines(&self.wishes, side).0 > 2
     }
 
     fn rail_at(&self, side: Side) -> usize {
@@ -287,6 +324,31 @@ impl Layout {
             self.in_rail(side, self.wishes.rail_mm / 2.0, TOOLING_IN_MM, is_start)
         })
         .collect()
+    }
+}
+
+/// How many boards are beside each other across a side, and what a person calls
+/// one line of the others.
+fn lines(wishes: &Wishes, side: Side) -> (usize, &'static str) {
+    match side.is_level() {
+        true => (wishes.rows, "row"),
+        false => (wishes.columns, "column"),
+    }
+}
+
+/// The half in which `outside` would look inward. Of an odd number the one in the
+/// middle stays as it is. When every second one was turned, both ends would
+/// show the same side only with an even number, and parts that reach over that
+/// side would meet each other in between.
+fn is_turned(wishes: &Wishes, row: usize, column: usize) -> bool {
+    let Some(side) = wishes.outside else {
+        return false;
+    };
+    let count = lines(wishes, side).0;
+    let own = if side.is_level() { row } else { column };
+    match side {
+        Side::Right | Side::Bottom => own < count / 2,
+        Side::Left | Side::Top => own >= count - count / 2,
     }
 }
 

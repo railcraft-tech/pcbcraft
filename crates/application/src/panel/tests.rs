@@ -149,6 +149,7 @@ fn wishes(rows: usize, columns: usize, cut: Cut, rails: Rails) -> Wishes {
         rail_mm: 5.0,
         tab_mm: 5.0,
         marks: true,
+        outside: None,
     }
 }
 
@@ -340,6 +341,78 @@ fn boards_may_hang_at_one_side_when_that_is_a_rail() {
     let (answer, _) = asked(&files, square, on(&[Side::Left, Side::Top, Side::Bottom])).unwrap();
     assert_eq!(answer["tabs"]["count"], 2 + 6, "{answer}");
     assert!(answer["tabs"]["onEachBoard"].get("right").is_none());
+}
+
+#[test]
+fn boards_that_can_hang_at_one_side_only_are_turned_to_the_frame() {
+    // A module along the left side, and tracks along the top and the bottom.
+    let tracks = [0.4, 19.6].map(|y| rectangle(Point::new(15.0, y), 30.0, 1.0));
+    let mut shapes: Vec<Shape> = tracks
+        .into_iter()
+        .map(|own| shape(Source::Track, "F.Cu", None, own))
+        .collect();
+    shapes.extend([4.0, 10.0, 16.0].map(|y| part("U1", 2.0, y, 6.0)));
+    shapes.push(copper(29.0, 9.0, 1.9));
+    let files = fake(board(30.0, 20.0, shapes));
+    let square = wishes(2, 2, Cut::Tabs, Rails::Frame);
+    for (sides, hint) in [
+        (
+            on(&[Side::Right]),
+            "This holds all boards: --outside right (tabs at right=1",
+        ),
+        (
+            TabSides::Auto,
+            "This holds all boards: --tab-sides right --outside right (tabs",
+        ),
+    ] {
+        let error = asked(&files, square, sides).unwrap_err().to_string();
+        assert!(error.contains(hint), "{error}");
+    }
+    let turned = Wishes {
+        outside: Some(Side::Right),
+        ..square
+    };
+    let (answer, _) = asked(&files, turned, on(&[Side::Right])).unwrap();
+    assert_eq!(answer["tabs"]["count"], 4, "{answer}");
+    let copies = answer["copies"].as_array().unwrap();
+    assert_eq!(copies[0]["by"], json!({"x": 30.0, "y": 20.0}));
+    assert_eq!(copies[0]["turn"], 180);
+    assert!(copies[1].get("turn").is_none());
+    assert_eq!(answer["notes"].as_array().unwrap().len(), 1, "{answer}");
+    // Nobody has to say that the tabs go there.
+    let (same, _) = asked(&files, turned, TabSides::Auto).unwrap();
+    assert_eq!(same["tabs"], answer["tabs"]);
+}
+
+#[test]
+fn a_side_that_meets_itself_has_its_tabs_in_pairs() {
+    // In the middle of the left side is no room.
+    let files = fake(board(30.0, 30.0, vec![copper(1.0, 15.0, 1.9)]));
+    let turned = Wishes {
+        outside: Some(Side::Right),
+        ..wishes(1, 2, Cut::Tabs, Rails::LeftRight)
+    };
+    let upright = on(&[Side::Left, Side::Right]);
+    let (answer, _) = asked(&files, turned, upright.clone()).unwrap();
+    let left = at(&answer, "left");
+    assert_eq!((left.len(), left[0] + left[1]), (2, 30.0), "{answer}");
+    assert_eq!(at(&answer, "right"), [15.0]);
+    assert_eq!(answer["tabs"]["count"], 2 + 2);
+    // With three columns left meets right as well, and then they agree.
+    let more = Wishes {
+        columns: 3,
+        ..turned
+    };
+    let (answer, _) = asked(&files, more, upright).unwrap();
+    assert_eq!(at(&answer, "left"), at(&answer, "right"));
+    assert_eq!(answer["tabs"]["count"], 2 * 2 + 2 * 2);
+    // A single place there finds no other half.
+    let mut places = Places::default();
+    places.add(Side::Left, 8.0);
+    places.add(Side::Right, 15.0);
+    let error = asked(&files, turned, TabSides::At(places)).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("add up to 30.00"), "{error}");
 }
 
 #[test]
@@ -536,7 +609,7 @@ fn a_hint_for_places_adds_a_side_when_the_boards_need_one() {
     let error = error.to_string();
     assert!(error.contains("fall apart"), "{error}");
     assert!(
-        error.contains("This holds all boards: --tab-sides left,right in place of --tab-at (tabs at left=15, right=15)"),
+        error.contains("This holds all boards: --outside left (tabs at left=15); or --tab-sides left,right in place of --tab-at (tabs at left=15, right=15)"),
         "{error}"
     );
 }
@@ -596,6 +669,30 @@ fn violation(kind: &str, severity: Severity, ids: &[&str], x: f64) -> Violation 
         kind: kind.into(),
         description: format!("{kind} is broken"),
         items: items.collect(),
+    }
+}
+
+#[test]
+fn what_has_no_id_is_found_on_a_turned_copy_by_its_place() {
+    let mut files = fake(board(20.0, 20.0, Vec::new()));
+    let error = Severity::Error;
+    let id = "a".to_string();
+    files.origins = HashMap::from([("a2".into(), Origin::Copy { number: 2, id })]);
+    files.on_board = vec![violation("clearance", error, &["teardrop", "a"], 5.0)];
+    // The second board covers 22 to 42 mm, and 1 mm from the top is now 19.
+    let mut there = violation("clearance", error, &["new", "a2"], 42.0 - 5.0);
+    for own in &mut there.items {
+        own.y_mm = Some(20.0 - 1.0);
+    }
+    files.on_panel = vec![there];
+    let row = wishes(1, 2, Cut::Tabs, Rails::Frame);
+    let turned = Wishes {
+        outside: Some(Side::Left),
+        ..row
+    };
+    for (wishes, errors) in [(turned, 0), (row, 1)] {
+        let (answer, _) = asked(&files, wishes, TabSides::Auto).unwrap();
+        assert_eq!(answer["drc"]["errors"], errors, "{answer}");
     }
 }
 

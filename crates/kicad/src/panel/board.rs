@@ -10,6 +10,7 @@ use pcbcraft_domain::panel::Panel;
 
 use super::own;
 use super::template::{nanometres, Bit, Gaps, Place, Template};
+use super::turn::turned;
 use crate::board_text::TRANSFORMS;
 use crate::form::{Edits, Form};
 use crate::layout::quoted;
@@ -88,23 +89,30 @@ pub(super) fn panel_text(text: &str, panel: &Panel, folder: &str) -> Result<Pane
         false => Some(own::v_cut_layer(text, root)?),
     };
     let outline = own::layer_number(text, root, EDGE);
-    let (mut before, mut copied) = (String::new(), Vec::new());
+    let mut before = String::new();
     for item in root.children(text) {
         let head = item.head(text);
         if ONCE.contains(&head) {
             before.push_str("\n\t");
             before.push_str(&once(text, item, panel, v_cut.as_ref(), outline));
-        } else if COPIED.contains(&head) || head.starts_with("gr_") || head == "dimension" {
-            copied.extend(board.templates(item).with_context(|| {
-                let id = item.child(text, "uuid").and_then(|id| id.string(text, 0));
-                format!("the {head} {}", id.unwrap_or_default())
-            })?);
         } else if head == "net" {
             bail!("the board is in the format of KiCad 9 or older, which kicad-cli 10 turns into the new one");
-        } else if !LEFT_OUT.contains(&head) {
+        } else if !is_copied(head) && !LEFT_OUT.contains(&head) {
             bail!("the board has an item '{head}', and pcbcraft does not know how to copy it into a panel");
         }
     }
+    let copied = board.all()?;
+    let turned = match panel.copies.iter().any(|copy| copy.is_turned) {
+        true => {
+            let text = turned(text)?;
+            let board = Board {
+                text: &text,
+                ..board
+            };
+            board.all()?
+        }
+        false => Vec::new(),
+    };
     let nets = copied.iter().flat_map(Template::nets);
     let nets = nets.map(str::to_string).collect();
     let mut origins = HashMap::new();
@@ -122,7 +130,7 @@ pub(super) fn panel_text(text: &str, panel: &Panel, folder: &str) -> Result<Pane
                 origins.insert(id, Origin::Copy { number, id: of });
             }
         };
-        for item in &copied {
+        for item in if copy.is_turned { &turned } else { &copied } {
             out.push_str("\n\t");
             item.write(&place, &mut out, &mut known);
         }
@@ -143,6 +151,10 @@ pub(super) fn panel_text(text: &str, panel: &Panel, folder: &str) -> Result<Pane
         areas: rule_areas(text, root),
         origins,
     })
+}
+
+fn is_copied(head: &str) -> bool {
+    COPIED.contains(&head) || head.starts_with("gr_") || head == "dimension"
 }
 
 fn rule_areas(text: &str, root: Form) -> BTreeSet<String> {
@@ -223,6 +235,22 @@ struct Board<'a> {
 }
 
 impl Board<'_> {
+    /// All that is in each copy.
+    fn all(&self) -> Result<Vec<Template>> {
+        let text = self.text;
+        let root = Form::first(text).context("expected a kicad_pcb file")?;
+        let items = root.children(text).into_iter();
+        let items = items.filter(|item| is_copied(item.head(text)));
+        let templates = items.map(|item| {
+            self.templates(item).with_context(|| {
+                let id = item.child(text, "uuid").and_then(|id| id.string(text, 0));
+                format!("the {} {}", item.head(text), id.unwrap_or_default())
+            })
+        });
+        let templates: Vec<Vec<Template>> = templates.collect::<Result<_>>()?;
+        Ok(templates.into_iter().flatten().collect())
+    }
+
     /// What becomes of an item in each copy. A zone is as many polygons as it has
     /// areas, and an edge is nothing.
     fn templates(&self, item: Form) -> Result<Vec<Template>> {
@@ -300,7 +328,7 @@ impl Board<'_> {
                     let place = child.child(text, "translate");
                     self.shift_numbers(place.context("it has no place")?, gaps);
                 }
-                "zone" | "point" => {
+                "zone" | "point" | "dimension" => {
                     if !self.is_relative {
                         self.shift(*child, gaps);
                     }

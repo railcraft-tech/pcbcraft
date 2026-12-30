@@ -356,6 +356,7 @@ fn registry() -> Vec<Tool> {
                 json!({
                     "rows": {"type": "integer", "minimum": 1, "description": "Boards from top to bottom."},
                     "columns": {"type": "integer", "minimum": 1, "description": "Boards from left to right."},
+                    "outside": {"type": "string", "enum": ["top", "bottom", "left", "right"], "description": "The side of the boards that is at both ends of the panel, for example the one with the connector: boards in the other half are turned by 180°. Use it when only one side can have tabs, with that side here and in tab_sides, or when a part reaches over a side. With the side across from it the connectors face each other. Without it all boards lie the same way."},
                     "cut": {"type": "string", "enum": ["tabs", "v-cut"], "description": "How the boards come apart. tabs (default): milled around, held by tabs with rows of holes. v-cut: scored in straight lines, only for rectangular boards with sharp corners."},
                     "gap": {"type": "number", "description": "Between two boards and to the rails, in millimetres. Defaults to 2. With V-cuts there is none."},
                     "rails": {"type": "string", "enum": ["frame", "top-bottom", "left-right", "none"], "description": "Where the rails are. Defaults to frame with tabs, and to top-bottom with V-cuts."},

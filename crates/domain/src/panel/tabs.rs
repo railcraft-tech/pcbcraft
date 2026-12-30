@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::layout::Beside;
-use super::{Layout, Names, PanelError, Places, Side, BITE_MM, BITE_PITCH_MM};
+use super::{Copy, Layout, Names, PanelError, Places, Side, BITE_MM, BITE_PITCH_MM};
 use crate::geometry::{distance, outline_window, polygon, window_gap, Piece, Point, Rim, Window};
 
 /// So much an edge may slope or bend below a tab. More is a corner or a notch.
@@ -26,12 +26,12 @@ pub struct Foot {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tab {
-    /// Index of the copy that it was made for.
+    /// Index of the copy that it was made for, and the side of the board there.
     pub copy: usize,
     pub side: Side,
-    /// The copy that it goes to, and the side of it. A rail is `None`.
+    /// The copy that it goes to, and the side of the board there. A rail is `None`.
     pub other: Option<(usize, Side)>,
-    /// The middle of the tab.
+    /// The middle of the tab in the panel.
     pub at: Point,
     /// The rows of holes, one at each board.
     pub bites: Vec<Vec<Point>>,
@@ -133,9 +133,18 @@ impl Foot {
         })
     }
 
+    /// The ends as they are in the panel, by the smaller place first.
+    fn ends_in(&self, copy: &Copy) -> [Point; 2] {
+        let [one, other] = self.ends.map(|end| copy.place(end));
+        match copy.is_turned {
+            true => [other, one],
+            false => [one, other],
+        }
+    }
+
     /// The middles of the holes along the edge, moved out so that they reach
     /// only `into` the board.
-    pub fn bites(&self, side: Side, into: f64, by: Point) -> Vec<Point> {
+    pub fn bites(&self, side: Side, into: f64) -> Vec<Point> {
         let length: f64 = self.edge.iter().map(Piece::length).sum();
         let count = ((length / BITE_PITCH_MM + 1e-6).floor() as usize).max(2);
         let out = side.out();
@@ -153,7 +162,7 @@ impl Foot {
         };
         (0..count)
             .map(place)
-            .map(|at| Point::new(at.x + out.x * away + by.x, at.y + out.y * away + by.y))
+            .map(|at| Point::new(at.x + out.x * away, at.y + out.y * away))
             .collect()
     }
 }
@@ -187,32 +196,42 @@ pub(super) fn opened(
                 let Some(beside) = layout.beside(copy, side) else {
                     continue;
                 };
-                let back = side.opposite();
-                if matches!(beside, Beside::Copy(_)) && !places.has(back, along) {
-                    continue;
+                let start = side.place(layout.board, along, layout.wishes.gap_mm / 2.0);
+                let start = copy.place(start);
+                // The side as it is in the panel.
+                let shown = copy.side(side);
+                let mut other = None;
+                if let Beside::Copy(own) = beside {
+                    let of = &layout.copies[own];
+                    let back = of.side(shown.opposite());
+                    let Some(along) = places.find(back, back.along(of.on_board(start))) else {
+                        continue;
+                    };
+                    other = Some((own, back, along));
                 }
                 stretches[index].push(foot.stretch);
                 held.join(index, index_of(beside));
-                // The board below or on the right has made this tab already.
-                let is_known =
-                    matches!(beside, Beside::Copy(_)) && matches!(side, Side::Bottom | Side::Right);
-                if is_known {
+                // The board below or on the right makes this tab.
+                if other.is_some() && matches!(shown, Side::Bottom | Side::Right) {
                     continue;
                 }
-                let by = copy.by;
-                let start = side.place(layout.board, along, layout.wishes.gap_mm / 2.0);
-                let start = Point::new(start.x + by.x, start.y + by.y);
-                let mut bites = vec![foot.bites(side, into, by)];
+                let on_panel = |holes: Vec<Point>, copy: &Copy| -> Vec<Point> {
+                    holes.into_iter().map(|hole| copy.place(hole)).collect()
+                };
+                let mut bites = vec![on_panel(foot.bites(side, into), copy)];
                 let far = match beside {
-                    Beside::Copy(other) => {
+                    Beside::Copy(_) => {
+                        let Some((own, back, along)) = other else {
+                            continue;
+                        };
                         let far = Foot::on_board(layout, rim, back, along)?;
-                        let by = layout.copies[other].by;
-                        bites.push(far.bites(back, into, by));
-                        far.ends.map(|end| Point::new(end.x + by.x, end.y + by.y))
+                        let own = &layout.copies[own];
+                        bites.push(on_panel(far.bites(back, into), own));
+                        far.ends_in(own)
                     }
                     Beside::Rail(rail) => {
                         let width = layout.wishes.tab_mm;
-                        let far = Foot::find(&facing[rail], side, start, side.out(), width);
+                        let far = Foot::find(&facing[rail], shown, start, shown.out(), width);
                         let far = far.map_err(|why| PanelError::NoFoot {
                             side: side.as_str(),
                             at: along,
@@ -222,7 +241,7 @@ pub(super) fn opened(
                         far.ends
                     }
                 };
-                let near = foot.ends.map(|end| Point::new(end.x + by.x, end.y + by.y));
+                let near = foot.ends_in(copy);
                 let own = outline_window(&polygon(&[near[0], near[1], far[1], far[0]]));
                 if taken.iter().any(|other| window_gap(*other, own) <= 0.0) {
                     return Err(PanelError::TabsMeet);
@@ -232,10 +251,7 @@ pub(super) fn opened(
                 tabs.push(Tab {
                     copy: index,
                     side,
-                    other: match beside {
-                        Beside::Copy(other) => Some((other, back)),
-                        Beside::Rail(_) => None,
-                    },
+                    other: other.map(|(own, back, _)| (own, back)),
                     at: start,
                     bites,
                 });
@@ -244,14 +260,18 @@ pub(super) fn opened(
     }
     let pieces = held.groups();
     if pieces.len() > 1 {
-        return Err(PanelError::Loose(told(layout, &pieces)));
+        return Err(PanelError::Loose {
+            pieces: told(layout, &pieces),
+            meeting: meeting(layout),
+        });
     }
     for (index, stretches) in stretches.iter().enumerate() {
         let left = match index.checked_sub(boards) {
             None => {
-                let by = layout.copies[index].by;
+                let copy = &layout.copies[index];
+                let place = |own: &Piece| own.placed(|at| copy.place(at));
                 let left = rim.without(stretches);
-                left.map(|left| left.iter().map(|own| own.moved(by)).collect())
+                left.map(|left| left.iter().map(place).collect())
             }
             Some(rail) => facing[rail].without(stretches),
         };
@@ -260,6 +280,22 @@ pub(super) fn opened(
     let outside = rails.iter().filter_map(|rail| rail.outside.as_ref());
     lines.extend(outside.flat_map(|own| Rim::of(own).pieces().to_vec()));
     Ok((lines, tabs))
+}
+
+/// Which places of two boards lie at each other.
+fn meeting(layout: &Layout) -> String {
+    let mut told = Vec::new();
+    if layout.meets_opposite(Side::Left) {
+        told.push("the left side of one is at the right side of the other".to_string());
+    }
+    if let Some(seam) = layout.seam() {
+        let (side, (from, to)) = (seam.as_str(), seam.span(layout.board));
+        told.push(format!(
+            "the {side} side of a turned one is at the {side} side of the other, upside down, so a place there and its place across add up to {:.2}",
+            from + to
+        ));
+    }
+    told.join(", and ")
 }
 
 /// The pieces that a panel falls into, those with a rail first: `3 pieces: the

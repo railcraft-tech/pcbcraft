@@ -147,7 +147,7 @@ Moisture-sensitive parts (modules, QFN, LEDs) have a time limit after the bag is
 - `PadMask`: a soldered pad without an opening in the solder mask, an SMD pad without paste. KiCad's DRC and the fabricator say nothing about them.
 - `MetalClearance`: tracks, vias, and pours of another net under a nut or the head of a screw. The field Metal-Diameter of the hole says how wide the metal is; without it nothing is checked.
 - `Attributes` (holes and fiducials not in the BOM), `Enumeration`, `PartAvailability`.
-- `panel_make`: tabs away from parts and copper, and the DRC of the panel against that of the board. A side with parts that must not bend can be left without tabs, and a tab can be put where you want it. The exports take the project of the panel.
+- `panel_make`: tabs away from parts and copper, and the DRC of the panel against that of the board. A side with parts that must not bend can be left without tabs, and a tab can be put where you want it. Half of the boards can be turned, so that the side with the connector is at the frame on all of them. The exports take the project of the panel.
 - `export_bom`, `export_cpl`, `export_gerbers`, `export_drawing`. `export_2d` for a look at both sides.
 - `footprint_compare`: a footprint that was copied and changed, against its original.
 - Not measured: footprint against the datasheet, tombstoning, reach of a test probe, orientation in the preview of the service.

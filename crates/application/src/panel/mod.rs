@@ -15,7 +15,7 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Result};
 use pcbcraft_domain::fab::FabProfile;
 use pcbcraft_domain::geometry::Point;
-use pcbcraft_domain::panel::{Cut, Edges, Layout, Panel, Places, Rails, Wishes};
+use pcbcraft_domain::panel::{Copy, Cut, Edges, Layout, Panel, Places, Rails, Wishes};
 use pcbcraft_domain::validate::{Severity, Violation};
 use serde_json::{json, Map, Value};
 
@@ -73,12 +73,7 @@ pub fn make(files: &dyn PanelFiles, request: &Request) -> Result<(Value, bool)> 
         "panel": request.output.display().to_string(),
         "written": writes,
         "sizeMm": size(panel),
-        "copies": panel.copies.iter().map(|copy| json!({
-            "name": copy.name(panel.names),
-            "row": copy.row + 1,
-            "column": copy.column + 1,
-            "by": point(copy.by),
-        })).collect::<Vec<_>>(),
+        "copies": panel.copies.iter().map(|own| copy(panel, own)).collect::<Vec<_>>(),
         "marks": {
             "fiducials": panel.fiducials.len(),
             "toolingHoles": panel.tooling.len(),
@@ -133,6 +128,19 @@ fn size(panel: &Panel) -> Value {
         "width": hundredths(panel.window.width()),
         "height": hundredths(panel.window.height()),
     })
+}
+
+fn copy(panel: &Panel, own: &Copy) -> Value {
+    let mut json = json!({
+        "name": own.name(panel.names),
+        "row": own.row + 1,
+        "column": own.column + 1,
+        "by": point(own.by),
+    });
+    if own.is_turned {
+        json["turn"] = json!(180);
+    }
+    json
 }
 
 /// The tabs of one copy. They are at the same places on every copy that has

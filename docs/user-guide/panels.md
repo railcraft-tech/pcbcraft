@@ -37,6 +37,7 @@ Make a panel of your own when:
 | Flag | Meaning |
 |---|---|
 | `--rows`, `--columns` | How many boards from top to bottom, and from left to right |
+| `--outside` | `top`, `bottom`, `left`, or `right`: this side of the boards is at both ends of the panel, and for that some boards are [turned](#turned-boards) by 180° |
 | `--cut` | `tabs` or `v-cut` |
 | `--gap` | Between two boards and to the rails, in millimetres. 2 by default |
 | `--rails` | Strips along the edge by which a machine holds the panel: `frame`, `top-bottom`, `left-right`, or `none`. `frame` by default, with V-cuts `top-bottom` |
@@ -69,7 +70,7 @@ It tries narrower tabs in steps of 0.5 mm down to 2 mm, and every choice of side
 When parts that must not bend are along one side, leave this side out: `--tab-sides left`. Each board has to hang on something all the same:
 
 - A tab goes to a rail, or to the next board. Between two boards there is one only where **both** have a tab at the same place, because it is one bridge with a row of holes at each end.
-- So with `--tab-sides left` the first column hangs on the left rail, and a second column would hang on nothing. Such a panel is refused, and the message names the pieces it would fall into. Make it one column, or let the top and the bottom hold the boards as well: `--tab-sides left,top-bottom`.
+- So with `--tab-sides left` the first column hangs on the left rail, and a second column would hang on nothing. Such a panel is refused, and the message names the pieces it would fall into. Make it one column, [turn the second one](#turned-boards), or let the top and the bottom hold the boards as well: `--tab-sides left,top-bottom`.
 - `notes` names the boards that are held at one side only. They bend at the free side when parts are placed there.
 
 `--tab-at` puts tabs where you want them. The number is a place on your board as KiCad shows it, in millimetres: X for a tab at the top or the bottom, Y for one at the left or the right. `tabs.onEachBoard` in the answer has the places in the same way, so you can take them over and move one:
@@ -80,13 +81,29 @@ pcbcraft panel make board.kicad_pro --rows 2 --columns 2 --tab-at left-right=104
 
 Nothing is searched then. A tab near a part is made and named in `notes`, and one on copper, a hole, or a part is refused.
 
+## Turned boards
+
+Often only one side of a board can have tabs, because the connector is there, and everything else is dense. Or a connector reaches over the edge, and would lie on the next board. Both are solved by turning half of the boards by 180°, so that this side looks out of the panel at both ends:
+
+```sh
+pcbcraft panel make board.kicad_pro --rows 2 --columns 2 --outside right --tab-sides right
+```
+
+The first column is turned, and its right side hangs on the left rail. The second one hangs on the right rail.
+
+- `--outside right` says which side of the board, as KiCad shows it, is outside. `left` and `right` turn columns, `top` and `bottom` turn rows. The side across from it is the way to have the connectors face each other.
+- With more than two columns all in the one half are turned. Of an odd number the one in the middle stays.
+- In the middle of the panel a board meets a turned one, so left meets left. One tab there needs two places on each board, as far from the middle of the side on both ends, and pcbcraft looks for such pairs. For `--tab-at` the two numbers are `top + bottom - Y`, or `left + right - X`.
+- Parts, texts, and everything else are turned with the board, and the silkscreen too. In the CPL the parts of these copies have 180° more.
+- `turn` is 180 in `copies` for such a board. To find a place of the board there, take it away from `by`: X in the panel is `by.x - x`.
+
 ## The answer
 
 | Key | Meaning |
 |---|---|
 | `ok` | `false` when KiCad finds an error that the board does not have. Then nothing is written, and the exit code is 1 |
 | `written` | Whether the files are there |
-| `sizeMm`, `copies` | The size of the panel, and how far each copy is from the board (`by`, in millimetres) |
+| `sizeMm`, `copies` | The size of the panel, and how far each copy is from the board (`by`, in millimetres). A [turned](#turned-boards) one has `turn` |
 | `tabs` | How many tabs and holes, how far the holes reach into the board, and the tabs of one board (`onEachBoard`) with the `nearest` part and all that are `tooNear` |
 | `vCuts` | The number of V-cuts |
 | `marks` | The number of fiducials and tooling holes |
@@ -114,4 +131,4 @@ The panel is a KiCad project of its own. Open it, look at it, measure in it, but
 3. Look at the preview: all copies, the gaps, and the V-cuts.
 4. With assembly look at the parts of **every** copy. JLCPCB does not write whether it wants the CPL of the whole panel or of one board. pcbcraft exports the whole panel. Files for one board come from the project of the board.
 
-A panel holds copies of one board, all the same way up. Several designs in one panel, and copies that are turned, are not possible.
+A panel holds copies of one board. Several designs in one panel are not possible, and neither is a turn by 90°.

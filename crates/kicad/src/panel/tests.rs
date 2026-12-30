@@ -50,6 +50,7 @@ fn wishes(cut: Cut) -> Wishes {
         rail_mm: 5.0,
         tab_mm: 5.0,
         marks: true,
+        outside: None,
     }
 }
 
@@ -115,6 +116,69 @@ fn each_copy_has_its_own_places_names_and_ids() {
     let read = parse_board(text).unwrap();
     assert_eq!(Edges::of(&read).unwrap().cutouts.len(), 3);
     assert_eq!(read.copper.len(), 4);
+}
+
+#[test]
+fn a_turned_copy_is_upside_down_with_all_its_texts() {
+    let geometry = parse_board(TEXT).unwrap();
+    let turned = Wishes {
+        outside: Some(Side::Left),
+        ..wishes(Cut::Tabs)
+    };
+    let panel = panel_of_board(&geometry, turned);
+    let made = board::panel_text(TEXT, &panel, "../board").unwrap();
+    let text = &made.text;
+    // The second board is 12 mm to the right, and turned about its middle.
+    for own in [
+        "(segment (start 1 2) (end 3 4.000001)",
+        "(segment (start 21 8) (end 19 5.999999) (width 0.2) (layer \"F.Cu\") (net \"B2//D+\")",
+        "(at 5 5 90)",
+        "(at 17 5 270)",
+        "(at 0.8 0 90)",
+        "(at 0.8 0 270)",
+        "(xy 20.5 8.5)",
+        "(xy 21 9) (xy 20 9) (xy 20 8)",
+    ] {
+        assert!(text.contains(own), "{own} is not in {text}");
+    }
+    // KiCad would turn a text of a part back to where it can be read.
+    let shown = text.split("(fp_text user \"R1\"").skip(1);
+    let shown = shown.map(|own| own.split("(layer").next().unwrap().trim());
+    let shown: Vec<String> = shown
+        .map(|own| own.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    let turned = [
+        "(at 0 -1.4 270) (unlocked yes)",
+        "(at 0 0 270) (unlocked yes)",
+    ];
+    assert_eq!(shown[..2], ["(at 0 -1.4 90)", "(at 0 0 90)"]);
+    assert_eq!(shown[2..], turned);
+
+    // In a text box, a table, and a dimension the angles are elsewhere.
+    let more = r#"(gr_text_box "A" (start 1 1) (end 4 3) (layer "F.SilkS"))
+	(gr_text_box "B" (start 1 1) (end 4 3) (angle 270) (layer "F.SilkS"))
+	(gr_text "C" (at 2 2) (layer "F.SilkS"))
+	(target plus (at 6 7) (size 2) (width 0.1) (layer "F.SilkS"))
+	(dimension (type orthogonal) (layer "Dwgs.User") (pts (xy 1 1) (xy 2 3)) (height 4)
+		(style (text_position_mode 0) (keep_text_aligned yes)) (gr_text "2" (at 1 5 0)))
+	(embedded_fonts no)"#;
+    let text = TEXT.replace("(embedded_fonts no)", more);
+    let made = board::panel_text(&text, &panel, ".").unwrap();
+    for own in [
+        "(gr_text_box \"A\" (start 21 9) (end 18 7) (angle 180)",
+        "(gr_text_box \"B\" (start 21 9) (end 18 7) (angle 90)",
+        "(gr_text \"C\" (at 20 8 180)",
+        "(target plus (at 16 3) (size 2)",
+        "(pts (xy 21 9) (xy 20 7)) (height -4)",
+        "(text_position_mode 2) (keep_text_aligned no)) (gr_text \"2\" (at 21 5 180))",
+    ] {
+        let words: Vec<&str> = made.text.split_whitespace().collect();
+        assert!(
+            words.join(" ").contains(own),
+            "{own} is not in {}",
+            made.text
+        );
+    }
 }
 
 #[test]

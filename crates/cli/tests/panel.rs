@@ -12,6 +12,8 @@ use pcbcraft_kicad::KiCad;
 use serde_json::Value;
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/crosscheck");
+/// A board with one of each kind of item that has an angle.
+const EVERY_ITEM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/every-item");
 const DEMOS: &str = "/usr/share/kicad/demos";
 const DATABASE: &str = "\"Footprint pattern\",\"Correction\"\n\"^R_0603\",\"90\"\n";
 
@@ -89,6 +91,27 @@ impl Project {
             .collect()
     }
 
+    /// The CPL of the panel has each part of the board once for each copy, at its
+    /// place there, on the same face, and turned with it.
+    fn each_part_is_placed(&self, board: &str, panel: &str, spots: &[Spot]) {
+        let cpl = |of: &str| self.pcbcraft(&["export", "cpl", of, "--db", "db.csv", "-o", "-"]);
+        let [own, of_panel] = [board, panel].map(|of| rows(&cpl(of).0));
+        assert_eq!(of_panel.len(), spots.len() * own.len());
+        let mm = |cell: &str| (cell.parse::<f64>().unwrap() * 1e6).round() as i64;
+        for row in &own {
+            for (index, spot) in spots.iter().enumerate() {
+                let name = format!("{}_B{}", row[0], index + 1);
+                let there = of_panel.iter().find(|own| own[0] == name).unwrap();
+                let [at, from] = [there, row].map(|own| [mm(&own[1]), mm(&own[2])]);
+                assert_eq!(at, spot.place(from), "{name}");
+                assert_eq!(there[3], row[3], "{name}");
+                let [to, from] = [there, row].map(|own| own[4].parse::<f64>().unwrap());
+                let turn = if spot.is_turned { 180.0 } else { 0.0 };
+                assert_eq!((from + turn).rem_euclid(360.0), to, "{name}");
+            }
+        }
+    }
+
     /// The Gerbers of a board by what KiCad calls their layers.
     fn gerbers(&self, board: &str) -> HashMap<String, Gerber> {
         let board = self.path(board);
@@ -152,36 +175,87 @@ impl Gerber {
     }
 
     /// How many of these are not in `whole`, each at its place in every copy.
-    fn missing_in(&self, whole: &Gerber, shifts: &[[i64; 2]]) -> usize {
+    fn missing_in(&self, whole: &Gerber, spots: &[Spot]) -> usize {
         let mut there: HashMap<_, usize> = HashMap::new();
         for own in &whole.0 {
             *there.entry(own.clone()).or_default() += 1;
         }
-        let copies = shifts.iter().flat_map(|[dx, dy]| {
-            let moved = move |[x, y]: &[i64; 2]| [x + dx, y + dy];
-            let of_copy = self.0.iter();
-            of_copy.map(move |(form, at)| (form.clone(), at.iter().map(moved).collect::<Vec<_>>()))
-        });
-        let is_missing = |own: &(String, Vec<[i64; 2]>)| match there.get_mut(own) {
-            Some(left) if *left > 0 => {
-                *left -= 1;
-                false
+        let mut missing = 0;
+        for spot in spots {
+            for (form, at) in &self.0 {
+                let mut at: Vec<[i64; 2]> = at.iter().map(|at| spot.place(*at)).collect();
+                at.sort_unstable();
+                let own = (form.clone(), at);
+                match there.get_mut(&own) {
+                    Some(left) if *left > 0 => *left -= 1,
+                    _ if spot.is_turned => {
+                        let left = there
+                            .iter_mut()
+                            .find(|(it, left)| **left > 0 && alike(it, &own));
+                        match left {
+                            Some((_, left)) => *left -= 1,
+                            None => missing += 1,
+                        }
+                    }
+                    _ => missing += 1,
+                }
             }
-            _ => true,
-        };
-        copies.filter(is_missing).count()
+        }
+        missing
     }
 }
 
-/// How far each copy is from the board in the Gerbers, whose Y goes up. `origin`
-/// is what the panel counts from less what the board counts from.
-fn shifts(answer: &Value, origin: [f64; 2]) -> Vec<[i64; 2]> {
+/// KiCad rounds the letters and the ends of arcs in another way on a turned board,
+/// and says the form of a pad by its corners.
+fn alike(one: &(String, Vec<[i64; 2]>), other: &(String, Vec<[i64; 2]>)) -> bool {
+    const NM: i64 = 200;
+    let kind = |form: &str| match form.split_once(',') {
+        Some((kind @ ("C" | "R" | "O"), sizes)) => format!("{kind},{sizes}"),
+        Some((kind, _)) => kind.to_string(),
+        // The name of a form that only one pad has ends with a number.
+        None => form
+            .trim_end_matches(|c: char| c.is_ascii_digit() || c == '*' || c == '%')
+            .into(),
+    };
+    let near = |(one, other): (&[i64; 2], &[i64; 2])| {
+        (one[0] - other[0]).abs() <= NM && (one[1] - other[1]).abs() <= NM
+    };
+    let is_near = |other: &mut dyn Iterator<Item = &[i64; 2]>| one.1.iter().zip(other).all(near);
+    one.1.len() == other.1.len()
+        && (is_near(&mut other.1.iter()) || is_near(&mut other.1.iter().rev()))
+        && kind(&one.0) == kind(&other.0)
+}
+
+/// Where a copy is in the Gerbers, whose Y goes up.
+struct Spot {
+    is_turned: bool,
+    by: [i64; 2],
+}
+
+impl Spot {
+    fn place(&self, [x, y]: [i64; 2]) -> [i64; 2] {
+        match self.is_turned {
+            true => [self.by[0] - x, self.by[1] - y],
+            false => [self.by[0] + x, self.by[1] + y],
+        }
+    }
+}
+
+/// `board` and `panel` are what the Gerbers of each count from.
+fn spots(answer: &Value, board: [f64; 2], panel: [f64; 2]) -> Vec<Spot> {
     let copies = answer["copies"].as_array().unwrap().iter();
-    let shift = copies.map(|copy| {
+    let spots = copies.map(|copy| {
+        let is_turned = copy["turn"] == 180;
         let [x, y] = ["x", "y"].map(|axis| copy["by"][axis].as_f64().unwrap());
-        [x - origin[0], origin[1] - y].map(|mm| (mm * 1e6).round() as i64)
+        let [from_x, from_y] = match is_turned {
+            true => board.map(|own| -own),
+            false => board,
+        };
+        let by = [x + from_x - panel[0], panel[1] - y - from_y];
+        let by = by.map(|mm| (mm * 1e6).round() as i64);
+        Spot { is_turned, by }
     });
-    shift.collect()
+    spots.collect()
 }
 
 fn rows(csv: &str) -> Vec<Vec<String>> {
@@ -203,14 +277,14 @@ fn a_panel_with_tabs_is_the_board_once_for_each_copy() {
     // The board counts from (100, 80). The panel is 96 mm by 68 mm, and counts
     // from its lower left corner: 7 mm to the left of the first copy.
     assert_eq!(answer["sizeMm"]["height"], 68.0, "{answer}");
-    let shifts = shifts(&answer, [-7.0, 61.0]);
+    let spots = spots(&answer, [100.0, 80.0], [93.0, 141.0]);
     let own = project.gerbers("board.kicad_pcb");
     let panel = project.gerbers("panel/board-panel.kicad_pcb");
     for (layer, own) in own
         .iter()
         .filter(|(layer, _)| !layer.starts_with("Profile"))
     {
-        assert_eq!(own.missing_in(&panel[layer], &shifts), 0, "{layer}");
+        assert_eq!(own.missing_in(&panel[layer], &spots), 0, "{layer}");
     }
     assert!(own["Copper,L1,Top"].0.len() > 10);
 
@@ -237,20 +311,7 @@ fn a_panel_with_tabs_is_the_board_once_for_each_copy() {
 
     // A correction counts for every copy.
     std::fs::write(project.path("db.csv"), DATABASE).unwrap();
-    let cpl = |of: &str| project.pcbcraft(&["export", "cpl", of, "--db", "db.csv", "-o", "-"]);
-    let own = rows(&cpl("board.kicad_pro").0);
-    let of_panel = rows(&cpl(made).0);
-    assert_eq!(of_panel.len(), 4 * own.len());
-    let mm = |cell: &str| (cell.parse::<f64>().unwrap() * 1e6).round() as i64;
-    for row in &own {
-        for (copy, [dx, dy]) in copies.iter().zip(&shifts) {
-            let name = format!("{}_{copy}", row[0]);
-            let there = of_panel.iter().find(|own| own[0] == name).unwrap();
-            assert_eq!(there[3..], row[3..], "{name}");
-            let [at, from] = [there, row].map(|own| [mm(&own[1]), mm(&own[2])]);
-            assert_eq!(at, [from[0] + dx, from[1] + dy], "{name}");
-        }
-    }
+    project.each_part_is_placed("board.kicad_pro", made, &spots);
 
     // Files of an old panel would be of an old board.
     let export = ["export", "gerbers", made, "-o", "p.zip"];
@@ -262,6 +323,37 @@ fn a_panel_with_tabs_is_the_board_once_for_each_copy() {
         note.contains("older") && note.contains("panel make"),
         "{note}"
     );
+}
+
+#[test]
+#[ignore = "needs kicad-cli"]
+fn a_turned_copy_is_the_board_upside_down() {
+    let turned = ["--rows", "1", "--columns", "2", "--outside", "left"];
+    let boards = [
+        (FIXTURE, [100.0, 80.0], [93.0, 113.0]),
+        (EVERY_ITEM, [0.0, 0.0], [0.0, 0.0]),
+    ];
+    for (folder, board, panel) in boards {
+        let project = Project::of("turned", Path::new(folder));
+        let answer = project.panel(&[&["board.kicad_pro"][..], &turned].concat());
+        assert_eq!(answer["drc"]["new"], serde_json::json!([]), "{answer}");
+        let spots = spots(&answer, board, panel);
+        assert_eq!([spots[0].is_turned, spots[1].is_turned], [false, true]);
+        let own = project.gerbers("board.kicad_pcb");
+        let panel = project.gerbers("panel/board-panel.kicad_pcb");
+        for (layer, own) in &own {
+            if !layer.starts_with("Profile") {
+                assert_eq!(own.missing_in(&panel[layer], &spots), 0, "{layer}");
+            }
+        }
+        if folder == EVERY_ITEM {
+            assert!(own["Legend,Top"].0.len() > 500);
+            continue;
+        }
+        std::fs::write(project.path("db.csv"), DATABASE).unwrap();
+        let made = "panel/board-panel.kicad_pro";
+        project.each_part_is_placed("board.kicad_pro", made, &spots);
+    }
 }
 
 #[test]
@@ -319,9 +411,9 @@ fn v_cuts_are_in_the_file_of_the_outline() {
     });
     // Two ends of the panel, and three V-cuts from left to right.
     assert_eq!(across.count(), 5);
-    let shifts = shifts(&answer, [0.0, 0.0]);
+    let spots = spots(&answer, [0.0, 0.0], [0.0, 0.0]);
     for (layer, own) in &own {
-        assert_eq!(own.missing_in(&panel[layer], &shifts), 0, "{layer}");
+        assert_eq!(own.missing_in(&panel[layer], &spots), 0, "{layer}");
     }
 }
 

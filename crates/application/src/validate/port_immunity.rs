@@ -30,6 +30,9 @@ const LIMIT: Duration = Duration::from_secs(120);
 /// pulse of a burst does not grow with the burst.
 const DRIFT: f64 = 0.01;
 
+/// 15 ms at 5 kHz, or 0.75 ms at 100 kHz.
+const WHOLE_BURST: u32 = 75;
+
 #[derive(Debug, Deserialize)]
 struct Spec {
     #[serde(flatten)]
@@ -372,18 +375,24 @@ fn told(what: &Disturbance) -> String {
     }
 }
 
-/// Whether a signal still moves on from pulse to pulse. Only the first pulses of
-/// a burst are calculated, so a value that drifts goes further in a whole one.
+/// What the first pulses of a burst do not show of a whole one: a signal that moves
+/// on from pulse to pulse goes further, and a part takes the energy of each.
 fn drift(what: &Disturbance, expected: &Expected, result: &Transient) -> Result<Option<String>> {
     let Disturbance::Burst { pulses, period, .. } = what else {
         return Ok(None);
     };
+    let count = |own: u32| format!("{own} pulse{}", if own == 1 { "" } else { "s" });
     let Some((signal, unit)) = expected.measured()? else {
-        return Ok(None);
+        let is_whole = *pulses >= WHOLE_BURST;
+        return Ok((!is_whole).then(|| {
+            let calculated = count(*pulses);
+            format!("this is the energy of {calculated}, and a whole burst has {WHOLE_BURST}")
+        }));
     };
-    let last = f64::from(*pulses - 1) * period;
-    if last <= 0.0 {
-        return Ok(None);
+    if *pulses == 1 {
+        return Ok(Some(format!(
+            "one pulse does not show whether {signal} goes further in a whole burst"
+        )));
     }
     // Before the second pulse and at the end, when the pulse itself is over.
     let one = result.at(&signal, *period * 0.999)?;

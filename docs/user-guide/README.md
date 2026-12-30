@@ -1,7 +1,7 @@
 # User guide
 
 - [Exporting](exporting.md) — Preparing for production
-- [Panels](panels.md) — several copies of a board in one piece, with tabs or V-cuts, and when you do not need that
+- [Panels](panels.md) — several copies of a board, or different boards, in one piece, with tabs or V-cuts, and when you do not need that
 - [Geometry](geometry.md) — whether a point is free, where a footprint sits, and how far two of them are apart
 - [KiCad](kicad.md) — bring a finished change into the board that is open in KiCad, or into the schematic
 - [Tests](tests.md) — automated testing

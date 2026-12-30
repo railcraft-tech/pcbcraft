@@ -12,6 +12,7 @@ use super::cache::NetCache;
 use super::schematic::{parts_and_sheets, SheetPart};
 use crate::command::KiCadCli;
 use crate::netlist::Netlist;
+use crate::panel::ensure_schematic;
 use crate::schematic::read;
 
 /// The project name KiCad records in `(instances (project …))`: the stem of
@@ -109,6 +110,7 @@ fn parts_of(schematic: &Path, sheets: &[PathBuf]) -> Result<(Vec<Component>, Var
 }
 
 pub(crate) fn collect_sheets(root: &Path) -> Result<Vec<PathBuf>> {
+    ensure_schematic(root)?;
     let mut pending = vec![root.to_path_buf()];
     let mut seen = Vec::new();
     while let Some(path) = pending.pop() {

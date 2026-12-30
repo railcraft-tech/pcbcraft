@@ -354,29 +354,30 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "panel_make",
-            description: "Make a panel: rows x columns copies of the board in one piece, with rails, fiducials, tooling holes, and tabs with rows of holes (cut: tabs) or V-cuts, as a KiCad board of its own beside the board, which is only read. First ask whether one is needed: JLCPCB makes panels of rectangular boards itself from the files of one board. A panel of your own is for other outlines, for tabs, which its economic assembly asks for, and for other fabricators. The tabs go where no part, copper, or hole is near, at the same places on every copy. Nets are called B2/GND and parts R1_B2 in the panel, the silkscreen stays, and pours are frozen as they are on the board. drc.new is what KiCad's DRC finds on the panel and not on the board, with the copies it is on; with a new error nothing is written unless on_errors is keep. fabricator.breaks names limits that the panel does not keep, overEdge the parts that reach over an edge with something beside it. Then run the commands in next: the exports work on the project of the panel. After a change of the board make the panel anew with the same arguments, and never edit it.",
+            description: "Make a panel: rows x columns copies of a board in one piece, with rails, fiducials, tooling holes, and tabs with rows of holes (cut: tabs) or V-cuts, as a KiCad board of its own beside the board, which is only read. First ask whether one is needed: JLCPCB makes panels of rectangular boards itself from the files of one board. A panel of your own is for other outlines, for tabs, which its economic assembly asks for, for other fabricators, and for different boards in one order. The tabs go where no part, copper, or hole is near, at the same places on every copy. Nets are called B2/GND and parts R1_B2 in the panel, the silkscreen stays, and pours are frozen as they are on the board. drc.new is what KiCad's DRC finds on the panel and not on the board, with the copies it is on; with a new error nothing is written unless on_errors is keep. fabricator.breaks names limits that the panel does not keep, overEdge the parts that reach over an edge with something beside it. Then run the commands in next: the exports work on the project of the panel. After a change of the board make the panel anew with the same arguments, and never edit it. Several boards in input make a panel of different boards: they need the same layers, thickness, and stackup, or the panel is refused with what differs. The copies are numbered through all boards, copies in the answer says which is of which, and the fabricator may take more for it (fabricator.cost).",
             input_schema: schema(
                 json!({
-                    "rows": {"type": "integer", "minimum": 1, "description": "Boards from top to bottom."},
-                    "columns": {"type": "integer", "minimum": 1, "description": "Boards from left to right."},
+                    "rows": for_each_board(json!({"type": "integer", "minimum": 1}), "Copies of a board from top to bottom. A panel of one board needs it. Different boards are there once each without it.", "[2, \"relay:1\"]"),
+                    "columns": for_each_board(json!({"type": "integer", "minimum": 1}), "Copies of a board from left to right, as rows.", "[2, \"relay:1\"]"),
+                    "outside": for_each_board(json!({"type": "string", "enum": ["top", "bottom", "left", "right"]}), "The side of the boards that is at both ends of the panel, for example the one with the connector: boards in the other half are turned by 180°. Use it when only one side can have tabs, with that side here and in tab_sides, or when a part reaches over a side. With the side across from it the connectors face each other. Without it all boards lie the same way.", "[\"relay:right\"]"),
                     "cut": {"type": "string", "enum": ["tabs", "v-cut"], "description": "How the boards come apart. tabs (default): milled around, held by tabs with rows of holes. v-cut: scored in straight lines, only for rectangular boards with sharp corners."},
                     "gap": {"type": "number", "description": "Between two boards and to the rails, in millimetres. Defaults to 2. With V-cuts there is none."},
                     "rails": {"type": "string", "enum": ["frame", "top-bottom", "left-right", "none"], "description": "Where the rails are. Defaults to frame with tabs, and to top-bottom with V-cuts."},
                     "rail_width": {"type": "number", "description": "Width of the rails in millimetres. Defaults to 5."},
                     "tab_width": {"type": "number", "description": "Width of a tab in millimetres. Defaults to 5, which is five holes and the least that JLCPCB takes."},
-                    "tab_sides": {"type": "array", "items": {"type": "string", "enum": ["auto", "all", "top-bottom", "left-right", "top", "bottom", "left", "right"]}, "description": "The sides of a board that have tabs, for example [\"left\"], when parts that must not bend are at the others. auto (default) takes two sides for a board up to 30 mm when they hold everything, and all four for a larger one. Every board has to hang on a rail, or on a board that does, and between two boards there is a tab only where both have one: with left alone that is a panel of one column. Otherwise the panel is refused, with the pieces it would fall into."},
-                    "tab_at": {"type": "array", "items": {"type": "string"}, "description": "Instead of tab_sides: where the tabs are, for example [\"left=104.5\", \"top-bottom=120\"]. X on the board for the top and the bottom, Y for the left and the right, as in tabs.onEachBoard of the answer. A place on something is refused."},
+                    "tab_sides": {"type": "array", "items": {"type": "string"}, "description": "The sides of a board that have tabs, for example [\"left\"], when parts that must not bend are at the others: auto, all, top-bottom, left-right, top, bottom, left, or right. auto (default) takes two sides for a board up to 30 mm when they hold everything, and all four for a larger one. Every board has to hang on a rail, or on a board that does, and between two boards there is a tab only where both have one: with left alone that is a panel of one column. Otherwise the panel is refused, with the pieces it would fall into. With different boards, one of them has its own with its name in front: \"relay:left\"."},
+                    "tab_at": {"type": "array", "items": {"type": "string"}, "description": "Instead of tab_sides: where the tabs are, for example [\"left=104.5\", \"top-bottom=120\"]. X on the board for the top and the bottom, Y for the left and the right, as in tabs.onEachBoard of the answer. A place on something is refused. With different boards: \"relay:left=104.5\"."},
                     "marks": {"type": "boolean", "description": "Put three fiducials and four tooling holes into the rails. Defaults to true."},
                     "fab": {"type": "string", "enum": ["jlcpcb", "pcbway"], "description": "Whose limits the answer compares the panel with. Defaults to jlcpcb."},
-                    "output": {"type": "string", "description": "The .kicad_pcb file of the panel. Defaults to panel/<board>-panel.kicad_pcb beside the board. A file that is no panel of pcbcraft is never written over."},
+                    "output": {"type": "string", "description": "The .kicad_pcb file of the panel. Defaults to panel/<board>-panel.kicad_pcb beside the board, with the names of all boards. A file that is no panel of pcbcraft is never written over."},
                     "on_errors": {"type": "string", "enum": ["refuse", "keep"], "description": "What to do when the DRC finds errors that the board does not have. refuse (default) writes nothing."},
                     "dry_run": {"type": "boolean", "description": "Check everything and write nothing."},
-                    "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
-                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                    "input": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}], "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd. A list of them makes a panel of different boards, which are called by the names of their files. Or the name of a panel under panels in pcbcraft.yaml, which has the same keys as this tool; other arguments then replace what it says."},
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file. Only for a panel of one board."}
                 }),
-                &["rows", "columns"],
+                &[],
             ),
-            run: |cwd, args: panel::PanelMakeArgs| panel::make(cwd, &args),
+            run: |cwd, args: panel::PanelMakeArgs| panel::make(cwd, args),
         },
         tool! {
             name: "export_bom",
@@ -993,6 +994,15 @@ fn length(description: &str) -> Value {
     json!({"type": "string", "description": format!("{description} Millimetres, for example 0.2 or 0.2mm.")})
 }
 
+/// An argument of a panel: one value for all boards, or a list in which a board has
+/// its own with its name in front.
+fn for_each_board(one: Value, description: &str, example: &str) -> Value {
+    json!({
+        "anyOf": [one, {"type": "array", "items": {"type": ["string", "integer"]}}],
+        "description": format!("{description} With different boards, one of them has its own with its name in front: {example}.")
+    })
+}
+
 fn profile_names() -> Vec<String> {
     BoardProfile::value_variants()
         .iter()
@@ -1067,6 +1077,9 @@ mod tests {
             .and_then(|values| values.first())
         {
             return first.clone();
+        }
+        if let Some(first) = property["anyOf"].get(0) {
+            return sample(first);
         }
         match property["type"].as_str() {
             Some("string") => json!("x"),

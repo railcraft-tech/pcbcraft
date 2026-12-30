@@ -21,7 +21,7 @@ Connecting with GitHub Actions you can monitor components availability more freq
 - Fetching BOM from external APIs (e.g. JLCPCB/LCSC) for quick parameters inspection
 - NETs analysis
 - Finding components on the board, describing, taking pictures of single components
-- Panels: `pcbcraft panel make` puts several copies of a board into one piece, with rails, fiducials, and tabs or V-cuts. It finds places for the tabs away from parts and copper, KiCad's DRC compares the panel with the board, and the exports write the files for the whole panel
+- Panels: `pcbcraft panel make` puts several copies of a board, or different boards, into one piece, with rails, fiducials, and tabs or V-cuts. It finds places for the tabs away from parts and copper, turns boards so that their connectors are outside, KiCad's DRC compares the panel with the board, and the exports write the files for the whole panel
 - PCB geometry support, a complete PCB map rendered by `pcbcraft`, with collisions detection - `pcbcraft geometry is-occupied --x X --y Y` with showing also nearby space
 - Distance between two parts with their surroundings - `pcbcraft geometry get-distance-between R1 R2` reports the edge-to-edge gap, the centre-to-centre distance, and every object within a radius of either part, grouped by board side
 - Exporting to JLCPCB with correcting positions and rotations in CPL file (KiCad by default exports positions that are wrongly interpreted by JLCPCB and needs to be corrected). Partially the positions are corrected automatically, the rest you can adjust with a YAML file

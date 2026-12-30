@@ -8,11 +8,12 @@ use anyhow::{Context, Result};
 use pcbcraft_domain::variant::{ensure_known, Variant, Variation};
 use serde_json::Value;
 
-use crate::fabrication::read_board;
+use crate::fabrication::{read_board, KiCad};
 use crate::form::Form;
 use crate::layout::quoted;
 use crate::net::{atom_at, parse_sexp, SExpr};
 use crate::netlist::of_kind;
+use crate::panel;
 use crate::sexp_util::{child, child_atom};
 
 /// Those in the project file beside a schematic. KiCad also knows a variant that
@@ -35,6 +36,14 @@ pub(crate) fn in_project_file(schematic: &Path) -> Result<Vec<Variant>> {
         })
     });
     Ok(variants.collect())
+}
+
+impl KiCad {
+    /// The names of the variants of a schematic.
+    pub fn variants(&self, schematic: &Path) -> Result<Vec<String>> {
+        let all = crate::schematic::read(schematic)?.variants;
+        Ok(all.into_iter().map(|own| own.name).collect())
+    }
 }
 
 pub(crate) fn ensure_in_schematic(schematic: &Path, name: &str) -> Result<()> {
@@ -155,9 +164,13 @@ pub(crate) fn ensure_on_board(board: &Path, name: &str) -> Result<()> {
     let known = on_board(&read_board(board)?)?;
     let known = known.iter().map(|own| own.name.as_str());
     ensure_known(name, known).with_context(|| {
+        let then = match panel::origin(board) {
+            Some(_) => ", and then `pcbcraft panel make` to the panel",
+            None => "",
+        };
         format!(
             "{} does not have this variant. `pcbcraft kicad update-pcb --apply` or Update PCB \
-             from Schematic in KiCad brings the variants of the schematic to the board",
+             from Schematic in KiCad brings the variants of the schematic to the board{then}",
             board.display()
         )
     })

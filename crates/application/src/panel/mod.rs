@@ -1,6 +1,6 @@
-//! Makes a panel of a board: decides where the tabs go, lets the adapter write
-//! the files into a scratch folder, compares what the DRC says about them with
-//! what it says about the board, and only then puts them in their place.
+//! Makes a panel of one or several boards: decides where the tabs go, lets the
+//! adapter write the files into a scratch folder, compares what the DRC says about
+//! them with what it says about each board, and only then puts them in their place.
 
 mod blockers;
 mod findings;
@@ -12,22 +12,29 @@ pub use places::TabSides;
 
 use std::path::Path;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use pcbcraft_domain::fab::FabProfile;
 use pcbcraft_domain::geometry::Point;
-use pcbcraft_domain::panel::{Cut, Edges, Layout, Panel, Places, Rails, Wishes};
+use pcbcraft_domain::panel::{Block, Copy, Cut, Edges, Layout, Panel, Rails, Tab, Wishes};
 use pcbcraft_domain::validate::{Severity, Violation};
 use serde_json::{json, Map, Value};
 
 use crate::geometry::round_mm;
-use crate::ports::PanelFiles;
+use crate::ports::{PanelFiles, PanelSource};
 use places::{Finder, Near, Placed};
 
-pub struct Request<'a> {
+/// A board of the panel, and how its copies stand.
+pub struct BoardRequest<'a> {
+    /// What it is called when there are several.
+    pub name: &'a str,
     pub board: &'a Path,
-    pub output: &'a Path,
     pub wishes: Wishes,
     pub sides: TabSides,
+}
+
+pub struct Request<'a> {
+    pub boards: Vec<BoardRequest<'a>>,
+    pub output: &'a Path,
     pub fab: &'a FabProfile,
     /// Write the panel also when the DRC says something new about it.
     pub keeps_errors: bool,
@@ -35,63 +42,95 @@ pub struct Request<'a> {
     pub is_trial: bool,
 }
 
-/// The answer, and whether the panel is as good as the board.
+/// A board that was read, before its tabs have places.
+struct Read<'a> {
+    /// None when it is the only one.
+    name: Option<&'a str>,
+    asked: &'a BoardRequest<'a>,
+    source: &'a PanelSource,
+    edges: Edges,
+    layout: Layout,
+}
+
+/// The answer, and whether the panel is as good as its boards.
 pub fn make(files: &dyn PanelFiles, request: &Request) -> Result<(Value, bool)> {
     files.may_write(request.output)?;
-    let source = files.source(request.board)?;
-    if let Some(open) = source.violations.iter().find(is_open_outline) {
-        bail!(
-            "the outline of the board is not closed: {}. A panel needs a closed one",
-            open.description
-        );
-    }
-    let edges = Edges::of(&source.geometry)?;
-    let layout = Layout::new(&edges.outline, request.wishes)?;
-    let rules = source.rules.as_deref();
-    let placed = match request.wishes.cut {
-        Cut::Tabs => {
-            let finder = Finder::new(layout.clone(), &edges, &source.geometry, rules, request.fab);
-            let placed = finder.place(&request.sides);
-            placed.map_err(|why| anyhow!("{why}. {}", finder.help(&request.sides)))?
-        }
-        Cut::VCut => Placed {
-            panel: Panel::build(&layout, &edges, &Places::default(), 0.0)?,
-            places: Places::default(),
-            into_mm: 0.0,
-            near: Vec::new(),
-            notes: Vec::new(),
-        },
+    let is_one = request.boards.len() == 1;
+    let named = |own: &BoardRequest| match is_one {
+        true => "the board".to_string(),
+        false => own.name.to_string(),
     };
-    let panel = &placed.panel;
-    let made = files.make(&source, panel, request.output)?;
-    let found = findings::compared(&source, panel, &made);
+    let sources = request.boards.iter().map(|own| {
+        let source = files.source(own.board)?;
+        if let Some(open) = source.violations.iter().find(is_open_outline) {
+            bail!(
+                "the outline of {} is not closed: {}. A panel needs a closed one",
+                named(own),
+                open.description
+            );
+        }
+        Ok(source)
+    });
+    let sources = sources.collect::<Result<Vec<PanelSource>>>()?;
+    let mut notes = in_one_piece(&request.boards, &sources)?;
+    let boards = read(&request.boards, &sources)?;
+    let placed = boards.iter().map(|own| own.placed(request.fab));
+    let placed = placed.collect::<Result<Vec<Placed>>>()?;
+    let blocks = boards.iter().zip(&placed).map(|(own, placed)| Block {
+        layout: &own.layout,
+        edges: &own.edges,
+        places: &placed.places,
+        into_mm: placed.into_mm,
+    });
+    let panel = &Panel::build(&blocks.collect::<Vec<_>>())?;
+    let made = files.make(&sources, panel, request.output)?;
+    let found = findings::compared(&sources, panel, &made);
     let is_good = found.errors == 0;
     let writes = !request.is_trial && (is_good || request.keeps_errors);
+    let copies = panel.copies.iter().map(|own| {
+        let mut json = copy(panel, own);
+        if let Some(name) = boards[own.board].name {
+            json["board"] = json!(name);
+        }
+        json
+    });
     let mut answer = json!({
         "ok": is_good,
-        "board": request.board.display().to_string(),
         "panel": request.output.display().to_string(),
         "written": writes,
         "sizeMm": size(panel),
-        "copies": panel.copies.iter().map(|copy| json!({
-            "name": copy.name(panel.names),
-            "row": copy.row + 1,
-            "column": copy.column + 1,
-            "by": point(copy.by),
-        })).collect::<Vec<_>>(),
+        "copies": copies.collect::<Vec<_>>(),
         "marks": {
             "fiducials": panel.fiducials.len(),
             "toolingHoles": panel.tooling.len(),
         },
-        "fabricator": limits::broken(request.fab, &layout, &source),
+        "fabricator": limits::broken(request.fab, &boards),
         "drc": found.json,
     });
-    match request.wishes.cut {
-        Cut::Tabs => answer["tabs"] = tabs(&placed),
-        Cut::VCut => answer["vCuts"] = json!(panel.v_cuts.len()),
+    match (&boards[..], &placed[..]) {
+        ([own], [placed]) => {
+            answer["board"] = json!(own.asked.board.display().to_string());
+            match own.layout.wishes.cut {
+                Cut::Tabs => answer["tabs"] = tabs(placed),
+                Cut::VCut => answer["vCuts"] = json!(panel.v_cuts.len()),
+            }
+        }
+        _ => {
+            let all = boards.iter().zip(&placed).map(|(own, placed)| {
+                json!({
+                    "name": own.asked.name,
+                    "board": own.asked.board.display().to_string(),
+                    "tabs": tabs(placed),
+                })
+            });
+            answer["boards"] = all.collect();
+        }
     }
-    let mut notes = placed.notes.clone();
-    if request.wishes.marks && request.wishes.rails != Rails::None && panel.fiducials.is_empty() {
+    for (own, placed) in boards.iter().zip(&placed) {
+        notes.extend(placed.notes.iter().map(|note| own.about(note)));
+    }
+    let has_rails = |own: &Read| own.layout.wishes.marks && own.layout.wishes.rails != Rails::None;
+    if boards.iter().any(has_rails) && panel.fiducials.is_empty() {
         notes.push("no fiducials: the rails are too narrow or too short for them".into());
     }
     if !notes.is_empty() {
@@ -115,6 +154,84 @@ pub fn make(files: &dyn PanelFiles, request: &Request) -> Result<(Value, bool)> 
     Ok((answer, is_good || request.keeps_errors))
 }
 
+/// Refuses boards that cannot be made in one piece. The notes are about what the
+/// panel has only once, and one of the boards wants otherwise.
+fn in_one_piece(boards: &[BoardRequest], sources: &[PanelSource]) -> Result<Vec<String>> {
+    let (Some((first, others)), Some((source, more))) =
+        (boards.split_first(), sources.split_first())
+    else {
+        bail!("a panel needs a board");
+    };
+    let mut notes = Vec::new();
+    for (own, other) in others.iter().zip(more) {
+        let apart = source.make.apart(&other.make);
+        if !apart.is_empty() {
+            bail!(
+                "{} and {} cannot be made in one piece, because a panel has one of each: {}",
+                first.name,
+                own.name,
+                apart.join("; ")
+            );
+        }
+        let choices = source.make.choices_apart(&other.make);
+        notes.extend(choices.into_iter().map(|(what, one, other)| {
+            let (first, own) = (first.name, own.name);
+            format!("{what}: {first} says {one}, and {own} {other}. A panel has only one, and its file says that of {first}")
+        }));
+    }
+    Ok(notes)
+}
+
+/// Each board with its place in the panel.
+fn read<'a>(boards: &'a [BoardRequest], sources: &'a [PanelSource]) -> Result<Vec<Read<'a>>> {
+    let is_one = boards.len() == 1;
+    let (mut edges, mut layouts) = (Vec::new(), Vec::new());
+    for (own, source) in boards.iter().zip(sources) {
+        let found = Edges::of(&source.geometry)
+            .and_then(|edges| Ok((Layout::new(&edges.outline, own.wishes)?, edges)));
+        let (layout, own_edges) = match is_one {
+            true => found?,
+            false => found.with_context(|| own.name.to_string())?,
+        };
+        edges.push(own_edges);
+        layouts.push(layout);
+    }
+    let layouts = Layout::together(layouts)?;
+    let all = boards.iter().zip(sources).zip(edges).zip(layouts);
+    let all = all.map(|(((asked, source), edges), layout)| Read {
+        name: (!is_one).then_some(asked.name),
+        asked,
+        source,
+        edges,
+        layout,
+    });
+    Ok(all.collect())
+}
+
+impl Read<'_> {
+    /// A sentence with the name of the board, when there are several.
+    fn about(&self, text: &str) -> String {
+        match self.name {
+            Some(name) => format!("{name}: {text}"),
+            None => text.to_string(),
+        }
+    }
+
+    fn placed(&self, fab: &FabProfile) -> Result<Placed> {
+        let (source, sides) = (self.source, &self.asked.sides);
+        match self.layout.wishes.cut {
+            Cut::Tabs => {
+                let rules = source.rules.as_deref();
+                let layout = self.layout.clone();
+                let finder = Finder::new(layout, &self.edges, &source.geometry, rules, fab);
+                let placed = finder.place(sides);
+                placed.map_err(|why| anyhow!(self.about(&format!("{why}. {}", finder.help(sides)))))
+            }
+            Cut::VCut => Ok(Placed::default()),
+        }
+    }
+}
+
 fn is_open_outline(own: &&Violation) -> bool {
     own.kind == "invalid_outline" && own.severity == Severity::Error
 }
@@ -135,11 +252,24 @@ fn size(panel: &Panel) -> Value {
     })
 }
 
-/// The tabs of one copy. They are at the same places on every copy that has
-/// something beside it there.
+fn copy(panel: &Panel, own: &Copy) -> Value {
+    let mut json = json!({
+        "name": own.name(panel.names),
+        "row": own.row + 1,
+        "column": own.column + 1,
+        "by": point(own.by),
+    });
+    if own.is_turned {
+        json["turn"] = json!(180);
+    }
+    json
+}
+
+/// The tabs of the copies of one board, and where they are on it. They are at the
+/// same places on every copy that has something beside it there.
 fn tabs(placed: &Placed) -> Value {
     let mut sides = Map::new();
-    for side in placed.panel.sides() {
+    for side in placed.sides() {
         let own = placed.places.on(side).iter().map(|along| {
             let mut json = json!({"at": hundredths(*along)});
             let mut near = placed.near.iter();
@@ -159,8 +289,8 @@ fn tabs(placed: &Placed) -> Value {
         sides.insert(side.as_str().into(), own.collect());
     }
     json!({
-        "count": placed.panel.tabs.len(),
-        "holes": placed.panel.holes().count(),
+        "count": placed.tabs.len(),
+        "holes": placed.tabs.iter().flat_map(Tab::holes).count(),
         "holesIntoBoardMm": placed.into_mm,
         "onEachBoard": sides,
     })

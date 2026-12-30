@@ -74,7 +74,7 @@ Work is divided between three agents and me. Each has a branch from `open-points
 | 1 | Panels | 2026-12-30, installed |
 | 2 | Single functions | 2026-12-30, installed |
 | 3 | Large functions | |
-| 4 | What waited for use | |
+| 4 | What waited for use | 2026-12-30, installed. The order of a panel is left to the user, and texts on an open board wait for version 0.2.0 of the bridge |
 | 5 | All suites, trials on copies of real boards, review | |
 
 ## Decisions on the way
@@ -129,6 +129,59 @@ To look at more places, the search had to become faster. The edges of a pour are
 | `tiny_tapeout` | 2.9 s | 0.1 s |
 
 The hints of a refusal took 0.1 to 1.7 s on these boards. `stickhub` stays refused and says that nothing down to 2 mm helps. `royalblue54L_feather` is told that 2 mm would fit, and that JLCPCB asks for 5.
+
+**Turned copies.** The flag is `--outside right`: the side that looks out of the panel at both ends. Decided:
+
+- It names the wish and not the way. Which half is turned follows from it: for the right side the first column, for the left one the last. `turn: 180` with rows or columns would have needed a second word for which one starts, and the usual wish would have been a guess. The side across from it is "face each other".
+- **Half of the boards are turned, and not every second one**, as the plan had it. With two columns this is the same. With more, every second one shows the same side at both ends only when their number is even, and connectors that reach over the edge meet each other in the gaps between. A side that alone can have tabs holds two columns either way, and never more.
+- Sides and places stay those of the board. In the middle left meets left, so one tab there needs two places on the board, as far from the middle of the side on both ends. The search looks for such pairs. With two columns left and right no longer meet, and each side looks for its own place.
+- A refusal tries `--outside` as well, and names it first, because it keeps the sides that somebody asked for. `auto` turns nothing by itself.
+- Only 180°. A turn by 90° would need rows and columns of different sizes, and nobody asked for it.
+
+The text of the board is turned once, and the copies are made of it like all others. What KiCad does with angles was measured: a board with one of each kind of item was plotted alone and in a panel, and the plots compared line by line. Found that way: KiCad draws a text of a part so that it can be read, so in a turned copy each gets `unlocked` and the angle that it is drawn with. The same holds for dimensions, whose text KiCad also moves. A text box in a part counts its angle from the part, and all others from the board. A dimension in a part has places of the board, which **a copy that is not turned had wrong as well**: all copies had them at the first board.
+
+Compared were the lines, flashes, and areas of 12 layers of a copy that is turned and one that is not, for seven demos of KiCad: `ecc83` (1,900 for each copy), `interf_u` (5,800), `pic_programmer` (9,800), `CM5_MINIMA_3` (25,200), `One-Air-Max` (32,900), `video` (37,500), and `tinytapeout-demo` (38,800). Everything is there but some pours. KiCad fills those again before a panel is made, so they are others than in the files of these demos, and they are the same in both copies. Letters differ by up to 3 nm and the ends of arcs by up to 70.
+
+The case of the report works: the decoder, 2 x 2, `--outside right --tab-sides right`, has four tabs of 5 mm at 103.5, all at the frame. KiCad's DRC finds nothing new. All 179 parts are in the CPL of each copy at their place, on the same face, and with 180° more in the turned ones. `JLCPCBDFM` finds four times what it finds on the board. And `interf_u`, whose courtyards overlap when its copies stand beside each other, has nothing new with `--outside right`.
+
+**Texts with variables.** Found on the way to different boards in one panel, where `${REVISION}` can only be that of one of them. It was wrong with one board as well: `${PROJECTNAME}` and `${FILENAME}` printed the name of the panel on the silkscreen, and `${R1:VALUE}` printed `<Unknown reference: R1>`. Now the copies get the values of their board. Tried with 13 variables, plotted from the board and from its panel. On the demos of KiCad and on our own boards only one text has such a variable, the `${REVISION}` of the Jetson board.
+
+**Different boards in one panel.** `panel make main.kicad_pro relay.kicad_pro --rows relay:3`. Decided:
+
+- The copies of one board stay together, as a block in a window of its own, and all blocks are in one frame with a strip between them. A tab needs something to stand on, and beside a board of another size there is not always one. PCBWay asks for the same: "we suggest add tab routes between boards instead of V-scoring". So there are only tabs, and only a frame. Of all ways to break the blocks into rows the one with the smallest area is taken.
+- **The copies are numbered through the whole panel**, so what a copy is called says its board as well. `B3/GND` and `R1_B3` never meet another one, and nothing has to be refused because of names. A second mark for the board, such as `relay.R1_B3`, would only have made the designators longer. `copies` in the answer has the table.
+- One way to say for which board something is: `relay:3`, `relay:left`, `relay:left=104.5`. Without a name it is for all.
+- Refused are other numbers of layers, a thickness of the board, the copper, or the insulation that differs by more than 5 %, a permittivity by more than 15 %, and other values in Board Setup that hold for the whole file, such as `pad_to_mask_clearance`. In a panel they would change one of the boards in silence. A colour or a finish that differs is a note. Embedded files of one name with different contents are refused too.
+- **Each board is measured by its own rules.** The project of a panel can only have one set, that of the first board. So `panel make` lets `kicad-cli` check the panel once for each board, with its project and custom rules, and takes from each run what is about this board. KiCad's own window measures all of them by the rules of the first, and the documentation says so.
+- The BOM is made from the schematic of each board, and rows with the same part become one. The corrections are those of each project.
+
+What the fabricators say, read on 2026-12-30:
+
+| Fabricator | Designs | Cost |
+|---|---|---|
+| JLCPCB | [Up to 10](https://jlcpcb.com/help/article/instructions-for-ordering): "the number of designs in the panelized Gerber file should be no more than 10" | [Extra](https://jlcpcb.com/help/article/in-what-cases-will-there-be-charged-extra): "If there is more than 1 design in your file, an extra cost will be applied." How many are free differs from page to page |
+| PCBWay | No number found | [Extra](https://www.pcbway.com/blog/Engineering_Technical/Why_is_there_additional_cost_for_panel_PCBs_.html), and "if something wrong with just one kind board, the entire board has to be scrapped" |
+
+So `PanelLimits.boards` is 10 for JLCPCB and unknown for PCBWay, and `fabricator.cost` is said for both. A turned copy is no design of its own.
+
+Tried with KiCad 10.0.9:
+
+| Panel | Result |
+|---|---|
+| The decoder and its programming board | Refused: 6 and 4 copper layers |
+| `ecc83-pp` and `microwave` | Refused: `pad_to_mask_clearance` is 0 and 0.2 |
+| `ecc83-pp` twice and `interf_u` twice, one turned | Every line and flash of the Gerbers of each board is there, each part in the CPL at its place, each value in the BOM, and the DRC finds nothing new |
+| `complex_hierarchy`, `interf_u` twice, and `pic_programmer` | 174 x 429 mm, nothing new in the DRC, 179 parts in the CPL. One DRC of the panel takes 10 s. The three run at the same time, which took 26 s in all instead of 34 |
+
+**`panels:` in `pcbcraft.yaml`.** `panel make order` makes the panel `order`. Decided:
+
+- The name goes where a project goes, so CLI, MCP, and scripts need no new flag. An input that ends with `.kicad_…` is a file, and everything else is a name. A name that is a path is refused when the file is read.
+- `application/src/config.rs` knows the keys and refuses a wrong one with the one that was meant. The values are read by the struct of the command, the same one that reads the flags and the arguments of MCP, so there is no second list of what `cut` or `rails` can be. A test holds the keys against the fields of this struct. A wrong value is therefore found when its panel is made, and not by every other command that reads `pcbcraft.yaml`.
+- A flag replaces the key. So nothing in the flags has a default any more that clap fills in: it would replace the file with a value that nobody gave.
+- `dry_run` is no key. It is about one call.
+- The file of the panel is called by its name, `panel/order-panel.kicad_pcb`. Two panels of one board would otherwise write over each other.
+
+**`CplRotation` on a panel.** The plan asked that it is right for a turned copy. It never ran on a panel, turned or not: a panel has no schematic, and the message was that of `kicad-cli`. It is not built, because it could only repeat what it says about the board. It holds the footprint against the drawing of EasyEDA at the angle of the CPL, and in a turned copy both have 180° more. That they do is tested on the panel itself: on `crosscheck`, `interf_u`, and the decoder with its 179 parts for each copy. Instead, every test that needs the schematic of a panel now names the project of the board.
 
 ### Converters, pairs, and stacks of boards (B)
 

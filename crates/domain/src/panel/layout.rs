@@ -1,7 +1,8 @@
 //! Where the copies and the rails are.
 
-use super::{Copy, Cut, PanelError, Rails, Side, Wishes, BITE_PITCH_MM, FIDUCIAL_MASK_MM};
-use crate::geometry::{outline_window, rectangle, round_rect, Outline, Point, Rim, Window};
+use super::{Copy, Cut, Names, PanelError, Rails, Side, Wishes};
+use super::{BITE_PITCH_MM, FIDUCIAL_MASK_MM, MOST_KINDS};
+use crate::geometry::{outline_window, rectangle, round_rect, Outline, Piece, Point, Rim, Window};
 
 /// Inner corners of a frame, as a cutter of 2 mm leaves them.
 const CORNER_MM: f64 = 1.0;
@@ -14,24 +15,18 @@ const FIDUCIAL_EDGE_MM: f64 = 3.85;
 const MOST: usize = 400;
 const SAME_MM: f64 = 1e-4;
 
-/// A rail, or the frame, by its outlines.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Rail {
-    /// What the tabs of the boards beside it end at.
-    pub facing: Outline,
-    /// The other side of a frame.
-    pub outside: Option<Outline>,
-}
-
-/// The copies and the rails, before anything is cut.
+/// The copies of one board and the rails, before anything is cut.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     pub wishes: Wishes,
     /// Of the board in its own file.
     pub board: Window,
     pub copies: Vec<Copy>,
+    /// Of the copies in the whole panel.
+    pub names: Names,
     /// Around the copies, without the gap and the rails.
     pub grid: Window,
+    /// Of the whole panel, also when other boards are beside these copies.
     pub window: Window,
 }
 
@@ -75,16 +70,33 @@ impl Layout {
             board.width() + wishes.gap_mm,
             board.height() + wishes.gap_mm,
         );
+        if let Some(side) = wishes.outside {
+            let (count, line) = lines(&wishes, side);
+            if count < 2 {
+                let side = side.as_str();
+                return Err(PanelError::NothingTurned { side, line });
+            }
+        }
         let places =
             (0..wishes.rows).flat_map(|row| (0..wishes.columns).map(move |own| (row, own)));
-        let copies = places.enumerate().map(|(index, (row, column))| Copy {
-            number: index + 1,
-            row,
-            column,
-            by: Point::new(
-                whole_nm(step.x * column as f64),
-                whole_nm(step.y * row as f64),
-            ),
+        let copies = places.enumerate().map(|(index, (row, column))| {
+            let is_turned = is_turned(&wishes, row, column);
+            // About the middle of the board, so that it covers the same place.
+            let (x, y) = match is_turned {
+                true => (board.x_min + board.x_max, board.y_min + board.y_max),
+                false => (0.0, 0.0),
+            };
+            Copy {
+                number: index + 1,
+                board: 0,
+                row,
+                column,
+                is_turned,
+                by: Point::new(
+                    whole_nm(x + step.x * column as f64),
+                    whole_nm(y + step.y * row as f64),
+                ),
+            }
         });
         let grid = Window {
             x_max: board.x_max + step.x * (wishes.columns - 1) as f64,
@@ -110,25 +122,94 @@ impl Layout {
             wishes,
             board,
             copies: copies.collect(),
+            names: Names::of(count),
             grid,
             window,
         })
     }
 
-    pub fn outer(&self) -> Outline {
-        rectangle(
-            self.window.center(),
-            self.window.width(),
-            self.window.height(),
-        )
+    /// The copies of several boards in one panel. Those of each board stay
+    /// together in a window of the frame, and between two windows is one rail. The
+    /// first board stays where it is.
+    pub fn together(layouts: Vec<Self>) -> Result<Vec<Self>, PanelError> {
+        let [first, _, ..] = &layouts[..] else {
+            return Ok(layouts);
+        };
+        if layouts.len() > MOST_KINDS {
+            return Err(PanelError::TooManyKinds(layouts.len()));
+        }
+        let is_framed =
+            |own: &Self| (own.wishes.cut, own.wishes.rails) == (Cut::Tabs, Rails::Frame);
+        if !layouts.iter().all(is_framed) {
+            return Err(PanelError::NoFrame);
+        }
+        let count = layouts.iter().map(|own| own.copies.len()).sum();
+        if count > MOST {
+            return Err(PanelError::TooMany(count));
+        }
+        let start = Point::new(first.window.x_min, first.window.y_min);
+        let sizes: Vec<(f64, f64)> = layouts
+            .iter()
+            .map(|own| (own.window.width(), own.window.height()))
+            .collect();
+        let (size, corners) = in_rows(&sizes, first.wishes.rail_mm);
+        let window = Window {
+            x_min: start.x,
+            x_max: whole_nm(start.x + size.0),
+            y_min: start.y,
+            y_max: whole_nm(start.y + size.1),
+        };
+        let names = Names::of(count);
+        let mut before = 0;
+        let moved = layouts.into_iter().zip(corners).enumerate();
+        let moved = moved.map(|(board, (own, corner))| {
+            let by = Point::new(
+                whole_nm(start.x + corner.x - own.window.x_min),
+                whole_nm(start.y + corner.y - own.window.y_min),
+            );
+            let copies = own.copies.iter().map(|copy| Copy {
+                number: before + copy.number,
+                board,
+                by: Point::new(whole_nm(copy.by.x + by.x), whole_nm(copy.by.y + by.y)),
+                ..*copy
+            });
+            let copies: Vec<Copy> = copies.collect();
+            before += copies.len();
+            Self {
+                copies,
+                names,
+                window,
+                grid: Window {
+                    x_min: own.grid.x_min + by.x,
+                    x_max: own.grid.x_max + by.x,
+                    y_min: own.grid.y_min + by.y,
+                    y_max: own.grid.y_max + by.y,
+                },
+                ..own
+            }
+        });
+        Ok(moved.collect())
+    }
+
+    /// Where the panel ends, unless its boards are at the edge themselves.
+    pub(super) fn outside(&self) -> Vec<Piece> {
+        let Wishes { cut, rails, .. } = self.wishes;
+        if cut == Cut::Tabs && rails != Rails::Frame {
+            return Vec::new();
+        }
+        let window = self.window;
+        let outer = rectangle(window.center(), window.width(), window.height());
+        Rim::of(&outer).pieces().to_vec()
     }
 
     pub(super) fn copy_at(&self, row: usize, column: usize) -> usize {
         row * self.wishes.columns + column
     }
 
-    /// What is beside a copy on a side: the index of another copy, or a rail.
+    /// What is beside a copy at a side of the board: the index of another copy,
+    /// or a rail.
     pub(super) fn beside(&self, copy: &Copy, side: Side) -> Option<Beside> {
+        let side = copy.side(side);
         let Wishes { rows, columns, .. } = self.wishes;
         let (row, column) = (copy.row, copy.column);
         let next = match side {
@@ -150,6 +231,25 @@ impl Layout {
         copies.any(|copy| self.beside(copy, side).is_some())
     }
 
+    /// The side at which a turned board meets one that is not turned.
+    pub fn seam(&self) -> Option<Side> {
+        self.wishes.outside.map(Side::opposite)
+    }
+
+    /// The place on a side of the board that lies at `along` of a turned one
+    /// across from it.
+    pub fn across(&self, side: Side, along: f64) -> f64 {
+        let (from, to) = side.span(self.board);
+        from + to - along
+    }
+
+    /// Whether a side can meet the one across from it. With two columns, of which
+    /// one is turned, left meets left, and right meets the frame.
+    pub fn meets_opposite(&self, side: Side) -> bool {
+        let is_across = |seam: Side| seam.is_level() == side.is_level();
+        !self.seam().is_some_and(is_across) || lines(&self.wishes, side).0 > 2
+    }
+
     fn rail_at(&self, side: Side) -> usize {
         let is_second = matches!(side, Side::Bottom | Side::Right);
         usize::from(self.wishes.rails != Rails::Frame && is_second)
@@ -166,26 +266,21 @@ impl Layout {
         }
     }
 
-    /// Those of a panel with tabs. With V-cuts they are one with the boards.
-    pub fn rails(&self) -> Vec<Rail> {
+    /// What the tabs of the boards end at, for each rail. With V-cuts the rails are
+    /// one with the boards.
+    pub(super) fn rails(&self) -> Vec<Outline> {
         let inner = self.grid.grown(self.wishes.gap_mm);
-        let strip = |window: Window| Rail {
-            facing: rectangle(window.center(), window.width(), window.height()),
-            outside: None,
-        };
+        let strip = |window: Window| rectangle(window.center(), window.width(), window.height());
         let outer = self.window;
         match self.wishes.rails {
             Rails::None => Vec::new(),
-            Rails::Frame => vec![Rail {
-                facing: round_rect(
-                    inner.center(),
-                    inner.width(),
-                    inner.height(),
-                    CORNER_MM.min(self.wishes.gap_mm),
-                    0.0,
-                ),
-                outside: Some(self.outer()),
-            }],
+            Rails::Frame => vec![round_rect(
+                inner.center(),
+                inner.width(),
+                inner.height(),
+                CORNER_MM.min(self.wishes.gap_mm),
+                0.0,
+            )],
             Rails::TopBottom => vec![
                 strip(Window {
                     y_max: inner.y_min,
@@ -288,6 +383,59 @@ impl Layout {
         })
         .collect()
     }
+}
+
+/// How many boards are beside each other across a side, and what a person calls
+/// one line of the others.
+fn lines(wishes: &Wishes, side: Side) -> (usize, &'static str) {
+    match side.is_level() {
+        true => (wishes.rows, "row"),
+        false => (wishes.columns, "column"),
+    }
+}
+
+/// The half in which `outside` would look inward. Of an odd number the one in the
+/// middle stays as it is. When every second one was turned, both ends would
+/// show the same side only with an even number, and parts that reach over that
+/// side would meet each other in between.
+fn is_turned(wishes: &Wishes, row: usize, column: usize) -> bool {
+    let Some(side) = wishes.outside else {
+        return false;
+    };
+    let count = lines(wishes, side).0;
+    let own = if side.is_level() { row } else { column };
+    match side {
+        Side::Right | Side::Bottom => own < count / 2,
+        Side::Left | Side::Top => own >= count - count / 2,
+    }
+}
+
+/// Windows of these sizes in rows, one after the other, with one rail between two:
+/// the size of it all, and the upper left corner of each. Of all ways to break
+/// them into rows it is the smallest one, and of equal ones that with the fewest
+/// rows.
+fn in_rows(sizes: &[(f64, f64)], rail: f64) -> ((f64, f64), Vec<Point>) {
+    let placed = |breaks: usize| {
+        let mut corners = Vec::with_capacity(sizes.len());
+        let (mut width, mut height) = (0.0_f64, 0.0_f64);
+        let (mut x, mut y) = (0.0, 0.0);
+        for (index, size) in sizes.iter().enumerate() {
+            if index > 0 && breaks & (1 << (index - 1)) != 0 {
+                (x, y) = (0.0, height - rail);
+            }
+            corners.push(Point::new(x, y));
+            width = width.max(x + size.0);
+            height = height.max(y + size.1);
+            x += size.0 - rail;
+        }
+        ((width, height), corners)
+    };
+    let area = |((width, height), _): &((f64, f64), Vec<Point>)| (width * height * 100.0).round();
+    let mut ways: Vec<usize> = (0..1 << (sizes.len() - 1)).collect();
+    ways.sort_by_key(|breaks| breaks.count_ones());
+    let ways = ways.into_iter().map(placed);
+    let best = ways.min_by(|one, other| area(one).total_cmp(&area(other)));
+    best.unwrap_or_default()
 }
 
 /// KiCad counts in nanometres. When a copy is moved by whole ones, everything in

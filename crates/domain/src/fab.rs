@@ -73,6 +73,9 @@ pub struct PanelLimits {
     /// From a V-cut to a part.
     #[serde(default)]
     pub v_cut_to_part_mm: Option<f64>,
+    /// Most different boards in one panel.
+    #[serde(default)]
+    pub boards: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -633,6 +636,7 @@ const JLCPCB: BuiltIn = BuiltIn {
         v_cut_thickness_mm: Some(0.6),
         v_cut_spacing_mm: Some(2.0),
         v_cut_to_part_mm: Some(1.0),
+        boards: Some(10),
     },
 };
 
@@ -718,6 +722,8 @@ const PCBWAY: BuiltIn = BuiltIn {
         v_cut_thickness_mm: Some(0.6),
         v_cut_spacing_mm: None,
         v_cut_to_part_mm: None,
+        // Its pages name none.
+        boards: None,
     },
 };
 

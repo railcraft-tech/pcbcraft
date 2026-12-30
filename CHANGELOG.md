@@ -19,7 +19,9 @@ Built after [plan 018](context/plans/018-what-was-left-open.md).
 - `d.apply()` changes texts and lines on a board that is open in KiCad too, with version 0.2 or later of `pcbcraft-kicad-bridge`.
 - `panel make --tab-sides` takes single sides and several of them, and `--tab-at` puts tabs where you want them. A panel in which a board hangs on nothing is refused, with the pieces it would fall into.
 - `panel make` says when a tab is narrower than the fabricator asks for: 5 mm at JLCPCB, 2 mm at PCBWay.
-
+- `panel make --outside right` turns half of the boards by 180°, so that this side of the boards is at both ends of the panel. A refused panel suggests it when it helps.
+- `panel make` takes several projects and puts [different boards](docs/user-guide/panels.md#different-boards) into one panel. `--rows relay:3` is for one of them. The BOM and the CPL come from the schematic and the corrections of each board.
+- `panels:` in `pcbcraft.yaml` names panels, and `pcbcraft panel make order` makes one. Flags replace what the file says.
 - Variants of KiCad 10: `--variant` for `export bom`, `pos`, `cpl`, `gerbers`, and `2d`, and the key `variant` for all tests that look at parts ([guide](docs/user-guide/exporting.md#variants)).
 - `schematic().variants`, `d.variant()`, and `d.set(ref, #{ variant, … })` read, make, and change variants in a script. `kicad update-pcb` brings them to the board.
 - The test `Logic`: tests in VHDL that stay with the project run on the connections of the schematic with the other tests, by GHDL. Each finding has the message, the time, and the line.
@@ -43,6 +45,9 @@ Built after [plan 018](context/plans/018-what-was-left-open.md).
 - `verified` of `d.summary()` is no longer about a `d.verify()` from before `d.fix_corners`.
 - A line or a shape drawn on a copper layer with a net is copper of that net everywhere. A ground via in the pour of a panel is no longer an error.
 - Copper that is drawn on two layers, without solder mask, is read.
+- Texts with variables print on a panel as on the board. `${PROJECTNAME}` was the name of the panel there, and `${R1:VALUE}` an error.
+- Dimensions inside a part are at each copy in a panel, and no longer all at the first one.
+- A test or a command that needs a schematic names the board when it is given a panel.
 
 ## 2026-12-30
 

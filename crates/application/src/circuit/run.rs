@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::arguments::amount;
 use super::Circuit;
-use crate::ports::CircuitSimulator;
+use crate::ports::{CircuitSimulator, ProgramMissing};
 
 /// The time is divided into at least so many steps.
 const STEPS: f64 = 1000.0;
@@ -161,7 +161,10 @@ impl Circuit {
     ) -> Result<RawPlot> {
         let netlist = Netlist::new(&self.model, analysis)?;
         let result = simulator.run(&netlist.text, limit);
-        result.map_err(|err| anyhow!("{}", netlist.readable(&format!("{err:#}"))))
+        result.map_err(|err| match err.is::<ProgramMissing>() {
+            true => err,
+            false => anyhow!("{}", netlist.readable(&format!("{err:#}"))),
+        })
     }
 }
 

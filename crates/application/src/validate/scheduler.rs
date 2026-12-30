@@ -11,10 +11,10 @@ use pcbcraft_domain::net::NetGraph;
 use serde_json::{json, Value};
 
 use crate::ports::{
-    BoardSource, BrokenFile, CircuitSimulator, EasyedaCad, Fabrication, FieldSolver,
-    FootprintLibrary, LogicSimulator, NetGraphSource, PartCards, PartStock, PlacementSource,
-    SchematicFiles, SchematicSymbols, SolidSource, SuiteHeader, TestLine, TestPrinter, TestStatus,
-    UsedParts,
+    BoardSource, BrokenFile, CircuitSimulator, EasyedaCad, Fabrication, FieldSolver, Finding,
+    FootprintLibrary, LogicSimulator, NetGraphSource, NoResult, PartCards, PartStock,
+    PlacementSource, ProgramMissing, SchematicFiles, SchematicSymbols, SolidSource, SuiteHeader,
+    TestLine, TestPrinter, TestStatus, Unanswered, UsedParts,
 };
 
 pub struct TestContext<'a> {
@@ -32,7 +32,7 @@ pub struct TestContext<'a> {
     pub simulator: &'a dyn CircuitSimulator,
     /// What calculates fields, or why nothing does. A test that wants it warns
     /// then, so that a computer without it does not fail a good board.
-    pub field_solver: Result<&'a dyn FieldSolver, String>,
+    pub field_solver: Result<&'a dyn FieldSolver, ProgramMissing>,
     pub logic: &'a dyn LogicSimulator,
     pub placements: &'a dyn PlacementSource,
     /// The corrections of the CPL for a test that names none.
@@ -237,7 +237,7 @@ pub fn run_tests_skipping(
             let batch = ctx.for_test(test, |ctx| validator.run(&test.name, &test.spec, ctx));
             let batch = match batch {
                 Ok(batch) => batch,
-                Err(err) => vec![failed_job(&test.name, format!("{err:#}"))],
+                Err(err) => vec![failed_job(&test.name, &err)],
             };
             let mut spent = prepared.elapsed();
             for job in batch {
@@ -262,8 +262,8 @@ pub fn run_tests_skipping(
                 continue;
             }
             let started = Instant::now();
-            let mut line = (job.run)(ctx)
-                .unwrap_or_else(|err| failed_line(&label, subtest, format!("{err:#}")));
+            let mut line =
+                (job.run)(ctx).unwrap_or_else(|err| failed_line(&label, subtest, failure(&err)));
             // A skipped finding is neither new nor known.
             if !skips.would_match(&group, &line.name, line.subtest) {
                 if let Some(comparison) = comparison.as_deref_mut() {
@@ -307,6 +307,7 @@ fn record(
         item.assertions = 0;
     }
     totals.tests += 1;
+    totals.count_result(&item.line);
     if item.line.status == TestStatus::Skipped {
         totals.skipped += 1;
     } else {
@@ -328,21 +329,26 @@ pub(super) fn stable_label(name: &str, subtest: bool) -> String {
     }
 }
 
-fn failed_job(name: &str, detail: String) -> super::validator::Job {
-    let name = name.to_string();
+/// What went wrong in a test. It says nothing about the design.
+fn failure(err: &anyhow::Error) -> Finding {
+    Finding::from(format!("{err:#}")).no_result(err)
+}
+
+fn failed_job(name: &str, err: &anyhow::Error) -> super::validator::Job {
+    let (name, failure) = (name.to_string(), failure(err));
     super::validator::Job {
         label: name.clone(),
         subtest: false,
-        run: Box::new(move |_| Ok(failed_line(&name, false, detail.clone()))),
+        run: Box::new(move |_| Ok(failed_line(&name, false, failure))),
     }
 }
 
-fn failed_line(name: &str, subtest: bool, detail: String) -> super::validator::Line {
+fn failed_line(name: &str, subtest: bool, failure: Finding) -> super::validator::Line {
     super::validator::Line {
         name: name.to_string(),
         subtest,
         status: TestStatus::Failed,
-        details: vec![detail.into()],
+        details: vec![failure],
         ..super::validator::Line::default()
     }
 }
@@ -392,6 +398,9 @@ pub struct RunTotals {
     pub warnings: usize,
     pub assertions: usize,
     pub skipped: usize,
+    /// Tests that could not find out what they are asked, for any reason.
+    pub without_result: usize,
+    pub unanswered: Vec<Unanswered>,
     pub unmatched_skips: Vec<String>,
     pub elapsed: Duration,
 }
@@ -405,6 +414,24 @@ impl RunTotals {
     pub fn is_ok(&self) -> bool {
         self.failed == 0 && self.broken.is_empty()
     }
+
+    fn count_result(&mut self, line: &TestLine) {
+        let Some(why) = line.no_result() else {
+            return;
+        };
+        self.without_result += 1;
+        let NoResult::Missing(program) = why else {
+            return;
+        };
+        let mut all = self.unanswered.iter_mut();
+        match all.find(|own| own.program == *program) {
+            Some(own) => own.tests.push(line.title()),
+            None => self.unanswered.push(Unanswered {
+                program: program.clone(),
+                tests: vec![line.title()],
+            }),
+        }
+    }
 }
 
 impl Default for RunTotals {
@@ -416,6 +443,8 @@ impl Default for RunTotals {
             warnings: 0,
             assertions: 0,
             skipped: 0,
+            without_result: 0,
+            unanswered: Vec::new(),
             unmatched_skips: Vec::new(),
             elapsed: Duration::ZERO,
         }
@@ -500,6 +529,14 @@ pub(crate) mod tests {
         }
     }
     pub(crate) const NO_FOOTPRINTS: NoFootprints = NoFootprints;
+
+    pub(crate) fn no_elmer() -> ProgramMissing {
+        ProgramMissing {
+            name: "Elmer",
+            what: "there is no program ElmerSolver".into(),
+            hint: "install Elmer".into(),
+        }
+    }
 
     pub(crate) struct NoSimulator;
     impl CircuitSimulator for NoSimulator {
@@ -599,7 +636,7 @@ pub(crate) mod tests {
             symbols: &NO_SYMBOLS,
             schematics: &NoSchematic,
             simulator: &NoSimulator,
-            field_solver: Err("no solver".into()),
+            field_solver: Err(no_elmer()),
             logic: &NoSimulator,
             placements: &NoAssembly,
             corrections: None,
@@ -951,7 +988,7 @@ pub(crate) mod tests {
             symbols: &NO_SYMBOLS,
             schematics: &NoSchematic,
             simulator: &NoSimulator,
-            field_solver: Err("no solver".into()),
+            field_solver: Err(no_elmer()),
             logic: &NoSimulator,
             placements: &NoAssembly,
             corrections: None,
@@ -1043,7 +1080,7 @@ pub(crate) mod tests {
             symbols: &NO_SYMBOLS,
             schematics: &NoSchematic,
             simulator: &NoSimulator,
-            field_solver: Err("no solver".into()),
+            field_solver: Err(no_elmer()),
             logic: &NoSimulator,
             placements: &NoAssembly,
             corrections: None,

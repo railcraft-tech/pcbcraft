@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::Finding;
+use super::{Finding, NoResult, ProgramMissing};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -37,6 +37,33 @@ pub struct TestLine {
     pub findings: Vec<Finding>,
 }
 
+impl TestLine {
+    /// The name as it is printed.
+    pub fn title(&self) -> String {
+        let between = if self.subtest { "." } else { ": " };
+        format!("{}{between}{}", self.group, self.name)
+    }
+
+    /// Why it has no result, or none for a part of what it looks at.
+    pub fn no_result(&self) -> Option<&NoResult> {
+        self.findings
+            .iter()
+            .find_map(|finding| finding.no_result.as_ref())
+    }
+
+    /// It failed because something went wrong, and not because of the design.
+    pub fn is_error(&self) -> bool {
+        self.status == TestStatus::Failed && self.no_result().is_some()
+    }
+}
+
+/// Tests without a result, because a program is missing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unanswered {
+    pub program: ProgramMissing,
+    pub tests: Vec<String>,
+}
+
 /// A test file that cannot run as it is written, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BrokenFile {
@@ -64,4 +91,7 @@ pub struct RunSummary {
     pub warnings: usize,
     /// Test files that could not run.
     pub broken: usize,
+    /// Tests that could not find out what they are asked, for any reason.
+    pub without_result: usize,
+    pub unanswered: Vec<Unanswered>,
 }

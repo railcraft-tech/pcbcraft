@@ -1,7 +1,7 @@
 use pcbcraft_domain::geometry::{Point, Window};
 use serde::Serialize;
 
-use super::TestStatus;
+use super::{NoResult, TestStatus};
 use crate::geometry::round_mm;
 
 /// One thing a test has to say about a board: the text for a person, and the
@@ -12,6 +12,10 @@ pub struct Finding {
     /// `None` is the status of the line the finding is on.
     #[serde(skip)]
     pub status: Option<TestStatus>,
+    /// Set when nothing was measured. Such a finding is never a known one,
+    /// because nobody knows what the test would have found.
+    #[serde(skip)]
+    pub no_result: Option<NoResult>,
     #[serde(rename = "message")]
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +130,11 @@ impl Finding {
             y_min: round_mm(window.y_min),
             y_max: round_mm(window.y_max),
         });
+        self
+    }
+
+    pub fn no_result(mut self, why: impl Into<NoResult>) -> Self {
+        self.no_result = Some(why.into());
         self
     }
 

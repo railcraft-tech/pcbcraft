@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
+use pcbcraft_application::ports::ProgramMissing;
 
 /// The longest a single `kicad-cli` run may take. A DRC with zone refill on a
 /// large board takes minutes; anything far beyond that is a hung process,
@@ -91,15 +92,20 @@ fn output_within(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|err| {
-            let hint = if err.kind() == std::io::ErrorKind::NotFound {
-                "; install KiCad 10, or set KICAD_CLI to the kicad-cli binary"
-            } else {
-                ""
-            };
-            anyhow::anyhow!("cannot run {}: {err}{hint}", bin.display())
+        .map_err(|err| match err.kind() {
+            std::io::ErrorKind::NotFound => missing(&bin).into(),
+            _ => anyhow!("cannot run {}: {err}", bin.display()),
         })?;
+
     wait(child, deadline).with_context(|| format!("{} {}", bin.display(), args.join(" ")))
+}
+
+fn missing(bin: &Path) -> ProgramMissing {
+    ProgramMissing {
+        name: "KiCad",
+        what: format!("there is no program {}", bin.display()),
+        hint: "install KiCad 10, or set KICAD_CLI to the kicad-cli binary".into(),
+    }
 }
 
 /// Wait for `child`, reading its output as it comes so a full pipe cannot

@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_application::ports::{RawCase, RawFiles, RawProgram, WaveRun, WaveSolver};
+use pcbcraft_application::ports::{
+    ProgramMissing, RawCase, RawFiles, RawProgram, WaveRun, WaveSolver,
+};
 use pcbcraft_domain::field::openems::{Signal, Waves, CASE};
 
 use crate::left::{self, begins_with};
@@ -29,8 +31,8 @@ impl OpenEms {
         }
     }
 
-    pub fn is_installed(&self) -> bool {
-        self.program.is_installed()
+    pub fn ensure_installed(&self) -> Result<(), ProgramMissing> {
+        self.program.ensure_installed()
     }
 
     fn start(

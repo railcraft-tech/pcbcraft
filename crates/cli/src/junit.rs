@@ -29,6 +29,8 @@ pub struct Case {
     pub status: TestStatus,
     pub time: Duration,
     pub details: Vec<String>,
+    /// Something went wrong, and nobody knows whether it would pass.
+    pub is_error: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,23 +60,23 @@ impl Report {
     pub fn to_xml(&self) -> String {
         let broken = error_cases(&self.errors);
         let suites = self.suites.iter();
-        let mut suites: Vec<(&str, &[Case], bool)> = suites
-            .map(|suite| (suite.name.as_str(), suite.cases.as_slice(), false))
+        let mut suites: Vec<(&str, &[Case])> = suites
+            .map(|suite| (suite.name.as_str(), suite.cases.as_slice()))
             .collect();
         if !broken.is_empty() {
-            suites.push(("pcbcraft", &broken, true));
+            suites.push(("pcbcraft", &broken));
         }
         let mut body = String::new();
         let mut total = (0, 0, 0, 0);
-        for (name, cases, errors) in suites {
-            let own = counts(cases, errors);
+        for (name, cases) in suites {
+            let own = counts(cases);
             total = (
                 total.0 + own.0,
                 total.1 + own.1,
                 total.2 + own.2,
                 total.3 + own.3,
             );
-            body.push_str(&suite_xml(name, cases, errors));
+            body.push_str(&suite_xml(name, cases));
         }
         let (tests, failures, errors, skipped) = total;
         wrap(tests, failures, errors, skipped, self.elapsed, &body)
@@ -90,25 +92,19 @@ fn error_cases(errors: &[ErrorCase]) -> Vec<Case> {
             status: TestStatus::Failed,
             time: Duration::ZERO,
             details: vec![error.message.clone()],
+            is_error: true,
         })
         .collect()
 }
 
-fn counts(cases: &[Case], errors: bool) -> (usize, usize, usize, usize) {
-    let failures = if errors {
-        0
-    } else {
-        cases
-            .iter()
-            .filter(|case| case.status == TestStatus::Failed)
-            .count()
-    };
-    let error_count = if errors { cases.len() } else { 0 };
-    let skipped = cases
-        .iter()
-        .filter(|case| case.status == TestStatus::Skipped)
-        .count();
-    (cases.len(), failures, error_count, skipped)
+fn counts(cases: &[Case]) -> (usize, usize, usize, usize) {
+    let count = |is: fn(&Case) -> bool| cases.iter().filter(|case| is(case)).count();
+    (
+        cases.len(),
+        count(|case| case.status == TestStatus::Failed && !case.is_error),
+        count(|case| case.is_error),
+        count(|case| case.status == TestStatus::Skipped),
+    )
 }
 
 fn wrap(
@@ -125,8 +121,8 @@ fn wrap(
     )
 }
 
-fn suite_xml(name: &str, cases: &[Case], errors: bool) -> String {
-    let (tests, failures, error_count, skipped) = counts(cases, errors);
+fn suite_xml(name: &str, cases: &[Case]) -> String {
+    let (tests, failures, error_count, skipped) = counts(cases);
     let time = cases
         .iter()
         .fold(Duration::ZERO, |sum, case| sum + case.time);
@@ -136,13 +132,13 @@ fn suite_xml(name: &str, cases: &[Case], errors: bool) -> String {
         seconds(time)
     );
     for case in cases {
-        xml.push_str(&case_xml(case, errors));
+        xml.push_str(&case_xml(case));
     }
     xml.push_str("  </testsuite>\n");
     xml
 }
 
-fn case_xml(case: &Case, as_error: bool) -> String {
+fn case_xml(case: &Case) -> String {
     let head = format!(
         "    <testcase name=\"{}\" classname=\"{}\" time=\"{}\"",
         escape(&case.name),
@@ -151,7 +147,7 @@ fn case_xml(case: &Case, as_error: bool) -> String {
     );
     let body = case.details.join("\n");
     match case.status {
-        TestStatus::Failed if as_error => format!(
+        TestStatus::Failed if case.is_error => format!(
             "{head}>\n      <error type=\"error\" message=\"{}\">{text}</error>\n    </testcase>\n",
             escape(&one_line(&body)),
             text = escape(&body)
@@ -264,6 +260,7 @@ impl<P: TestPrinter> TestPrinter for Capture<P> {
                 status: line.status,
                 time: line.duration,
                 details: line.details.clone(),
+                is_error: line.is_error(),
             });
         }
         self.lines.push(line.clone());
@@ -298,6 +295,7 @@ mod tests {
                         status: TestStatus::Passed,
                         time: Duration::from_millis(12),
                         details: Vec::new(),
+                        is_error: false,
                     },
                     Case {
                         name: "Net-(D2-K)".into(),
@@ -305,6 +303,7 @@ mod tests {
                         status: TestStatus::Failed,
                         time: Duration::ZERO,
                         details: vec!["D2.1 R8.1".into(), "also <left> & right".into()],
+                        is_error: false,
                     },
                     Case {
                         name: "GND".into(),
@@ -312,6 +311,7 @@ mod tests {
                         status: TestStatus::Skipped,
                         time: Duration::ZERO,
                         details: Vec::new(),
+                        is_error: false,
                     },
                     Case {
                         name: "spacing".into(),
@@ -319,6 +319,7 @@ mod tests {
                         status: TestStatus::Warning,
                         time: Duration::from_millis(4),
                         details: vec!["close pads".into()],
+                        is_error: false,
                     },
                 ],
             }],
@@ -379,6 +380,7 @@ mod tests {
                     status: TestStatus::Failed,
                     time: Duration::ZERO,
                     details: Vec::new(),
+                    is_error: false,
                 }],
             }],
             errors: Vec::new(),

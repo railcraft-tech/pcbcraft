@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use anyhow::{bail, ensure, Result};
+use anyhow::{ensure, Result};
 use clap::Args;
-use pcbcraft_application::ports::{CircuitSimulator, LogicJob, LogicLog, LogicSimulator, RawCase};
+use pcbcraft_application::ports::{
+    CircuitSimulator, LogicJob, LogicLog, LogicSimulator, ProgramMissing, RawCase,
+};
 use pcbcraft_domain::circuit::RawPlot;
 use pcbcraft_simulators::{Elmer, Ghdl, Ngspice, OpenEms};
 
@@ -50,6 +52,12 @@ pub fn turn_off(switches: Switches) {
 }
 
 impl Simulator {
+    const ALL: [Self; 4] = [Self::Ngspice, Self::Ghdl, Self::Elmer, Self::OpenEms];
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|own| own.name() == name)
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Ngspice => "ngspice",
@@ -68,25 +76,34 @@ impl Simulator {
         }
     }
 
-    fn check(self, switches: Switches) -> Result<()> {
-        if self.is_off(switches) {
-            let name = self.name();
-            let switch = name.to_ascii_lowercase();
-            bail!("{name} is turned off: this server was started with --no-{switch}");
+    fn check(self, switches: Switches) -> Result<(), ProgramMissing> {
+        if !self.is_off(switches) {
+            return Ok(());
         }
-        Ok(())
+        let name = self.name();
+        let switch = name.to_ascii_lowercase();
+        Err(ProgramMissing {
+            name,
+            what: format!("{name} is turned off for this server"),
+            hint: format!("start it without --no-{switch}"),
+        })
+    }
+
+    /// Why nothing that needs it can work here.
+    pub fn missing(self) -> Option<ProgramMissing> {
+        let nowhere = || Path::new("").to_path_buf();
+        let found = || match self {
+            Self::Ngspice => Ngspice::from_env(nowhere(), None).ensure_installed(),
+            Self::Ghdl => Ghdl::from_env(nowhere(), None).ensure_installed(),
+            Self::Elmer => Elmer::from_env(nowhere(), None).ensure_installed(),
+            Self::OpenEms => OpenEms::from_env(nowhere(), None).ensure_installed(),
+        };
+        self.check(switches()).and_then(|()| found()).err()
     }
 
     /// Whether a tool that needs it can do anything here.
     pub fn is_usable(self) -> bool {
-        let nowhere = || Path::new("").to_path_buf();
-        !self.is_off(switches())
-            && match self {
-                Self::Ngspice => Ngspice::from_env(nowhere(), None).is_installed(),
-                Self::Ghdl => Ghdl::from_env(nowhere(), None).is_installed(),
-                Self::Elmer => Elmer::from_env(nowhere(), None).is_installed(),
-                Self::OpenEms => OpenEms::from_env(nowhere(), None).is_installed(),
-            }
+        self.missing().is_none()
     }
 }
 
@@ -96,7 +113,7 @@ fn switches() -> Switches {
 
 macro_rules! program {
     ($name:ident, $type:ident) => {
-        pub fn $name(scratch: &ScratchDir) -> Result<$type> {
+        pub fn $name(scratch: &ScratchDir) -> Result<$type, ProgramMissing> {
             Simulator::$type.check(switches())?;
             let cancel = crate::script::cancel_flag();
             Ok($type::from_env(scratch.to_path_buf(), cancel))
@@ -110,12 +127,9 @@ program!(elmer, Elmer);
 program!(openems, OpenEms);
 
 /// Elmer, or why it cannot be asked: turned off, or not installed.
-pub fn installed_elmer(scratch: &ScratchDir) -> Result<Elmer> {
+pub fn installed_elmer(scratch: &ScratchDir) -> Result<Elmer, ProgramMissing> {
     let elmer = elmer(scratch)?;
-    ensure!(
-        elmer.is_installed(),
-        "Elmer is not installed: install it, or set the variable ELMERSOLVER to the program ElmerSolver"
-    );
+    elmer.ensure_installed()?;
     Ok(elmer)
 }
 
@@ -146,17 +160,17 @@ pub fn work_folder(cwd: &Path, output: Option<&Path>, scratch: &ScratchDir) -> P
 
 /// What the tests of a project get for a program that is turned off. It says so
 /// when they need it, and not before.
-struct Off(String);
+struct Off(ProgramMissing);
 
 impl CircuitSimulator for Off {
     fn run(&self, _: &str, _: Duration) -> Result<RawPlot> {
-        bail!("{}", self.0)
+        Err(self.0.clone().into())
     }
 }
 
 impl LogicSimulator for Off {
     fn run(&self, _: &LogicJob, _: &Path, _: Duration) -> Result<LogicLog> {
-        bail!("{}", self.0)
+        Err(self.0.clone().into())
     }
 }
 
@@ -164,7 +178,7 @@ impl LogicSimulator for Off {
 pub fn circuit_simulator(scratch: &ScratchDir) -> Box<dyn CircuitSimulator> {
     match ngspice(scratch) {
         Ok(ngspice) => Box::new(ngspice),
-        Err(err) => Box::new(Off(err.to_string())),
+        Err(missing) => Box::new(Off(missing)),
     }
 }
 
@@ -172,7 +186,7 @@ pub fn circuit_simulator(scratch: &ScratchDir) -> Box<dyn CircuitSimulator> {
 pub fn logic_simulator(scratch: &ScratchDir) -> Box<dyn LogicSimulator> {
     match ghdl(scratch) {
         Ok(ghdl) => Box::new(ghdl),
-        Err(err) => Box::new(Off(err.to_string())),
+        Err(missing) => Box::new(Off(missing)),
     }
 }
 
@@ -188,6 +202,6 @@ mod tests {
         };
         assert!(Simulator::Ngspice.check(switches).is_ok());
         let err = Simulator::OpenEms.check(switches).unwrap_err().to_string();
-        assert!(err.contains("started with --no-openems"), "{err}");
+        assert!(err.contains("start it without --no-openems"), "{err}");
     }
 }

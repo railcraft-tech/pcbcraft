@@ -2,6 +2,20 @@
 
 What changes for whoever uses pcbcraft, newest first. There are no numbered releases yet, so a section is the day on which something came to `main`. Why something is as it is stands in [context/plans](context/plans).
 
+## Unreleased
+
+Built after [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
+
+### Added
+
+- The end of a test run names the tests that have no result because a program such as ngspice, GHDL, Elmer, or `kicad-cli` is missing, and how to get it ([guide](docs/user-guide/tests.md#a-test-without-a-result)). In the data that is `missing`, `noResult`, and `needs`, and in JUnit XML an `error`.
+- `tests list` and `tests init type` say when the program of a test is missing.
+
+### Changed
+
+- A test that could not find anything out is never saved in a baseline, and a baseline never makes it pass. Before, a run without ngspice turned green when its baseline was made without ngspice too.
+- `tests init` keeps the comments, blank lines, and order of `pcbcraft.yaml`.
+
 ## 2026-12-30
 
 Built after [plan 019](context/plans/019-what-was-left-open.md).

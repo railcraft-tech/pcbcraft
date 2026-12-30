@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::scheduler::TestContext;
 use super::validator::{Job, Line, ValidatorInterface};
-use crate::ports::{Finding, PartStock, TestStatus, UsedPart, UsedParts};
+use crate::ports::{Finding, NoResult, PartStock, TestStatus, UsedPart, UsedParts};
 
 const DEFAULT_MINIMUM: u64 = 100;
 /// Findings printed for one number: a group of symbols has one.
@@ -237,7 +237,12 @@ impl Position {
 
     /// There is too little of the number. A spare part that has enough makes
     /// it a warning, because the board can be ordered, but not as it is.
-    fn spared(&self, group: &Group, short: &str, stock: &dyn PartStock) -> Finding {
+    fn spared(&self, group: &Group, short: &Short, stock: &dyn PartStock) -> Finding {
+        let Short { why, no_result } = short;
+        let finding = |status, text: String| Finding {
+            no_result: no_result.clone(),
+            ..Finding::new(status, text)
+        };
         let whom = match self.groups.len() {
             1 => String::new(),
             _ => format!("{}: ", group.references.join(", ")),
@@ -249,7 +254,7 @@ impl Position {
                 Supply::Own(own) => format!("{own} of your own stock"),
                 Supply::Public(quantity) => quantity.to_string(),
                 Supply::Short(short) => {
-                    tried.push(format!("{}: {short}", spare.number));
+                    tried.push(format!("{}: {}", spare.number, short.why));
                     continue;
                 }
             };
@@ -263,27 +268,32 @@ impl Position {
                 })
                 .collect();
             let text = format!(
-                "{whom}{short}; the spare part {number} has {quantity}. Export the BOM and the CPL with --use-fallback {}",
+                "{whom}{why}; the spare part {number} has {quantity}. Export the BOM and the CPL with --use-fallback {}",
                 choices.join(",")
             );
-            return Finding::new(TestStatus::Warning, text).part(first);
+            return finding(TestStatus::Warning, text).part(first);
         }
         let text = match tried.is_empty() {
-            true => format!("{whom}{short}"),
+            true => format!("{whom}{why}"),
             false => format!(
-                "{whom}{short}, and no spare part has enough ({})",
+                "{whom}{why}, and no spare part has enough ({})",
                 tried.join("; ")
             ),
         };
-        Finding::new(TestStatus::Failed, text).part(first)
+        finding(TestStatus::Failed, text).part(first)
     }
 }
 
 enum Supply {
     Own(u64),
     Public(u64),
-    /// Too little, or nobody can tell.
-    Short(String),
+    Short(Short),
+}
+
+/// Too little, or nobody can tell.
+struct Short {
+    why: String,
+    no_result: Option<NoResult>,
 }
 
 impl Offer {
@@ -292,16 +302,21 @@ impl Offer {
         if let Some(own) = self.own.filter(|own| *own >= minimum) {
             return Supply::Own(own);
         }
+        let mut no_result = None;
         let short = match stock.lookup(supplier, &self.number) {
             Ok(Some(quantity)) if quantity >= minimum => return Supply::Public(quantity),
             Ok(Some(quantity)) => format!("stock {quantity} is below {minimum}"),
             Ok(None) => format!("no stock reported; minimum is {minimum}"),
-            Err(err) => format!("{err:#}"),
+            Err(err) => {
+                no_result = Some(NoResult::from(&err));
+                format!("{err:#}")
+            }
         };
-        Supply::Short(match self.own {
+        let why = match self.own {
             Some(own) => format!("{short}, and your own stock has only {own}"),
             None => short,
-        })
+        };
+        Supply::Short(Short { why, no_result })
     }
 }
 

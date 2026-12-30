@@ -20,7 +20,7 @@ Each stage can be used by itself. It ends with its tests, the user guide, the sk
 
 | Stage | What | Done when | State |
 |---|---|---|---|
-| 1. Honest results | A missing program is an error of its own (`ports::ProgramMissing`). It never gets into a baseline and is never known. The end of a run says once which tests have no result and how to install the program. `<error>` in JUnit. Comments in `pcbcraft.yaml` stay. A line that is skipped is not simulated | With `NGSPICE=/nope` a mixed run fails only the simulated tests and never turns green with a baseline | open |
+| 1. Honest results | A missing program is an error of its own (`ports::ProgramMissing`). It never gets into a baseline and is never known. The end of a run says once which tests have no result and how to install the program. `<error>` in JUnit. Comments in `pcbcraft.yaml` stay | With `NGSPICE=/nope` a mixed run fails only the simulated tests and never turns green with a baseline | 2026-12-30, installed |
 | 2. The product and its ports | `product.ports` and `product.frequencies` in `pcbcraft.yaml`, read by `EMCValidator`. The check `port-protection`: each pin that leaves the product has a clamp or a filter, or is named as bare | A project without `product` gives the same output but for a note. A bare pin beside a protected one is found | open |
 | 3. Filters and supplies | The test `FrequencyResponse`: an impedance or a transfer stays below a limit from one frequency to another. `Simulation` gets the longest time beyond a level, and energy. The scripts `emi-filter` and `pdn` | The experiments 1 and 4 of the review give the same numbers as tests. Without the damping branch the filter test fails near 340 kHz | open |
 | 4. Disturbances at a port | The test `PortImmunity` with `dip`, `esd`, `surge`, and `burst`, and a script for each. The inductance of the return comes from the layout, by `b.inductance` | The experiments 2, 3, 5, and 6 are repeated. Each generator is tested open and shorted before it meets a circuit | open |
@@ -42,3 +42,12 @@ Stage 5 comes before RED, because the power density, the bandwidth, and the unwa
 | `scenarios`, `environment`, `enclosure`, and a list of standards in `product` | A key comes with the first code that reads it |
 
 ## Decisions on the way
+
+### Honest results
+
+- Every error of a test means "no result", not only a missing program: a part that does not exist or a supplier that does not answer says as little about the board. So `Finding::no_result` is set in one place of the scheduler, and by the three checks that turn an error into a finding themselves: `pair-impedance`, `PartAvailability`, and `CplRotation`.
+- The exit code stays 1. A code of its own would be a third meaning for whoever reads it today, and `missing` in the data says more.
+- When one line of a test has no result, only what a baseline holds about this line stays. When a whole file has none, everything of its type stays, because nobody knows the names of the lines that it would have had.
+- `tests init` adds its lines to the text of `pcbcraft.yaml` (`config/edit.rs`), reads the result again, and compares it with what it should say. A way to write that it does not know is written anew when there is no comment to lose, and is an error that names the lines to add when there is one. A YAML library that keeps comments would be a new dependency for a single command.
+- `Simulation` still calculates before the scheduler knows which of its lines are skipped. All limits of a file share one run, and an error is one line then and not one for each limit. The new tests with a run for each event make one `Job` for each, so a skipped event costs nothing.
+

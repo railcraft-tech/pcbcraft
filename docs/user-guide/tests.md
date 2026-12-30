@@ -19,6 +19,20 @@ FAILURES! (162 tests, 162 assertions, 2 files could not run)
 
 The exit code is 2 then, also when a check of another file failed, because nobody knows what the broken files would find. No baseline is saved. `pcbcraft tests list` finds everything but the nets without running a test.
 
+## A test without a result
+
+A test can need a program besides KiCad: `Simulation` needs ngspice, and `Logic` needs GHDL. When it is not there, or something else goes wrong, such as a part that does not exist or a supplier that does not answer, the test fails, but it says nothing about the board. The end of the run names these tests and what to do:
+
+```text
+No result, because there is no program ngspice: Simulation: hold-up, Simulation: hot-plug
+  install ngspice, or set the variable NGSPICE to the program
+FAILURES! (19 tests, 31 assertions, 2 without a result)
+```
+
+A [baseline](#what-did-my-edit-break) never has such a test, and never makes it pass. What it holds about that test from an earlier run stays. In JUnit XML it is an `error` and not a `failure`. `EMCValidator.pair-impedance` only warns without Elmer, so that a computer without it does not fail a good board, and is named here too.
+
+`pcbcraft tests list` and `tests init type` say at once when the program of a test is missing.
+
 ## One run
 
 `pcbcraft tests single-run ResistorPower` reads the spec JSON from stdin and does not write a file. `project` is relative to the current directory. A check without subtests is named after the type. Exit codes match `tests run`.
@@ -63,7 +77,7 @@ EOF
 }
 ```
 
-`ok` is false when a test failed or a file could not run; warnings do not change it. `broken` lists those files, each with its `problems`, and is missing when there are none. `tests` has one entry per printed line. Its `status` is `passed`, `failed`, `warning`, or `skipped`, and `notes` holds what the test says besides its findings, such as what it could not check. The terminal shows the notes under the line, also when it passes. `subtest` is the name `tests.skipped` takes; a line about the whole file has none. `file` is the test file, or the type for a single run.
+`ok` is false when a test failed or a file could not run; warnings do not change it. A test [without a result](#a-test-without-a-result) has `noResult: true`, `summary.withoutResult` counts them, and `missing` lists each missing `program` with a `hint` how to get it and its `tests`. `broken` lists those files, each with its `problems`, and is missing when there are none. `tests` has one entry per printed line. Its `status` is `passed`, `failed`, `warning`, or `skipped`, and `notes` holds what the test says besides its findings, such as what it could not check. The terminal shows the notes under the line, also when it passes. `subtest` is the name `tests.skipped` takes; a line about the whole file has none. `file` is the test file, or the type for a single run.
 
 Every finding has `test`, `file`, `severity` (`error` or `warning`), and `message`. The rest is there when the test knows it:
 
@@ -76,6 +90,7 @@ Every finding has `test`, `file`, `severity` (`error` or `warning`), and `messag
 | `at` | the place, `[x, y]` in millimetres; on the sheet for ERC |
 | `body` | the rectangle of the part that was measured: `xMin`, `xMax`, `yMin`, `yMax` |
 | `value`, `limit`, `unit` | what was measured, what it is measured against, and the unit of both. A distance to something that does not exist has no `value` |
+| `needs` | the program that is missing, so that nothing was measured |
 | `repair` | how to repair it, as the board is now: a `message`, and the place `at` where something fits. A baseline does not compare it |
 
 `EMCValidator` fills most of them. `JLCPCBDFM` has the values, and the place for `body-to-edge` and the gaps between copper; the other places are in `message`. `RoutingAngles`, `ERCValidator`, and `DRCValidator` give the place. With `--baseline`, `findings` has only the new ones, and `baseline` counts `new`, `known`, and `gone`.
@@ -86,7 +101,7 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 
 `pcbcraft tests init defaults` writes `erc-test.json`, `drc-test.json`, and `availability-test.json` when they are missing. The availability file sets `defaultMinimum` to 10. Omitting that field later means 100. One `.kicad_pro` in the current directory is written into `spec.project` as a path relative to the JSON file. Zero or several projects leave `project.kicad_pro` for you to set. It also writes `tests.groups` in `pcbcraft.yaml`, creating the file when it is missing and keeping `skipped` when it is already there. `supplier` lists `availability-test`. `quick` is created empty.
 
-`pcbcraft tests init type ResistorPower power` writes one skeleton. The type and a file name, without an extension, are both required. `tests init defaults` creates only the three files above. Any other type starts from `tests init type`. The new file is added to a group: `PartAvailability` and `CplRotation` go to `supplier`, `Enumeration` and `NetNames` go to `schematics` and `quick`, `RoutingAngles`, `FootprintSync`, `PadMask`, `ThermalVias`, and `MetalClearance` go to `quick` and `pcb`, `Models3D` goes to `pcb`, and every other type except `ERCValidator` and `DRCValidator` goes to `quick`. ERC and DRC are not added to a group.
+`pcbcraft tests init type ResistorPower power` writes one skeleton. The type and a file name, without an extension, are both required. `tests init defaults` creates only the three files above. Any other type starts from `tests init type`. The new file is added to a group in `pcbcraft.yaml`, where your comments and blank lines stay as they are: `PartAvailability` and `CplRotation` go to `supplier`, `Enumeration` and `NetNames` go to `schematics` and `quick`, `RoutingAngles`, `FootprintSync`, `PadMask`, `ThermalVias`, and `MetalClearance` go to `quick` and `pcb`, `Models3D` goes to `pcb`, and every other type except `ERCValidator` and `DRCValidator` goes to `quick`. ERC and DRC are not added to a group.
 
 ## Types
 
@@ -168,4 +183,4 @@ pcbcraft tests run --baseline baseline.json
 
 The second run prints only findings that are not in the file, and ends with `Baseline: 2 new, 345 known, 1 gone`. Known failures do not fail the run: its exit code is 1 only when something new fails. All findings are compared, also those the text leaves out. A finding is known by its text, so one whose position or measured value changed counts as new.
 
-Both options work together: compare with the old file, then replace it. A baseline keeps the entries of test types that did not run. `tests single-run` takes both options too, and so do the MCP tools, as `baseline` and `save_baseline`.
+Both options work together: compare with the old file, then replace it. A baseline keeps the entries of test types that did not run, and of tests [without a result](#a-test-without-a-result), which are never saved or known themselves. `tests single-run` takes both options too, and so do the MCP tools, as `baseline` and `save_baseline`.

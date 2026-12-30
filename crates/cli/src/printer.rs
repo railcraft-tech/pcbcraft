@@ -3,7 +3,7 @@
 use std::io::Write;
 
 use pcbcraft_application::ports::{
-    BrokenFile, RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus,
+    BrokenFile, RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus, Unanswered,
 };
 
 pub struct ConsolePrinter<W> {
@@ -101,8 +101,16 @@ impl<W: Write> TestPrinter for ConsolePrinter<W> {
             skipped,
             warnings,
             broken,
+            without_result,
+            unanswered,
         } = summary;
         let (passed, skipped, warnings) = (*passed, *skipped, *warnings);
+        for Unanswered { program, tests } in unanswered {
+            let line = format!("No result, because {}: {}", program.what, tests.join(", "));
+            let line = self.paint("33", &line);
+            self.emit(&line);
+            self.emit(&format!("  {}", program.hint));
+        }
         self.emit(&format!(
             "Time: {} ms, Memory: {memory}",
             elapsed.as_millis()
@@ -113,6 +121,9 @@ impl<W: Write> TestPrinter for ConsolePrinter<W> {
         }
         if skipped > 0 {
             extras.push(format!("{skipped} skipped"));
+        }
+        if *without_result > 0 {
+            extras.push(format!("{without_result} without a result"));
         }
         if *broken > 0 {
             extras.push(format!("{broken} files could not run"));
@@ -186,6 +197,8 @@ mod tests {
             skipped: 0,
             warnings: 0,
             broken: 0,
+            without_result: 0,
+            unanswered: Vec::new(),
         });
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains("ERCValidator (1)"));
@@ -218,6 +231,8 @@ mod tests {
             skipped: 0,
             warnings: 0,
             broken: 0,
+            without_result: 0,
+            unanswered: Vec::new(),
         });
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains("✗ DRCValidator: drc-test"));
@@ -270,6 +285,8 @@ mod tests {
             skipped: 1,
             warnings: 0,
             broken: 0,
+            without_result: 0,
+            unanswered: Vec::new(),
         });
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains("s VoltageRating.C21 (skipped)"));
@@ -300,6 +317,8 @@ mod tests {
             skipped: 0,
             warnings: 1,
             broken: 0,
+            without_result: 0,
+            unanswered: Vec::new(),
         });
         let text = String::from_utf8(buffer).unwrap();
         assert!(text.contains("! JLCPCBDFM.annular-ring"));

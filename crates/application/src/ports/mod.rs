@@ -17,6 +17,7 @@ mod net_graph;
 mod panel_files;
 mod part_cards;
 mod placement_files;
+mod program;
 mod raw_simulator;
 mod rotation_db;
 mod saved_board;
@@ -53,6 +54,7 @@ pub use net_graph::NetGraphSource;
 pub use panel_files::{MadePanel, Origin, PanelFiles, PanelSource};
 pub use part_cards::PartCards;
 pub use placement_files::{PlacementFiles, PlacementSource};
+pub use program::{NoResult, ProgramMissing};
 pub use raw_simulator::{RawRun, RawSimulator};
 pub use rotation_db::RotationDb;
 pub use saved_board::{SavedBoard, SavedState};
@@ -64,5 +66,7 @@ pub use solids::{ModelProblem, PartModel, PartModels, SolidSource};
 pub use stackup::{FoundWidth, ImpedanceCalculator, LineQuestion, Offers, StackupCatalog};
 pub use supply::{PartStock, UsedPart, UsedParts};
 pub use symbol_library::{SymbolEntry, SymbolLibrary};
-pub use test_printer::{BrokenFile, RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus};
+pub use test_printer::{
+    BrokenFile, RunSummary, SuiteHeader, TestLine, TestPrinter, TestStatus, Unanswered,
+};
 pub use waiting_changes::{Added, Moved, WaitingChange, WaitingChanges};

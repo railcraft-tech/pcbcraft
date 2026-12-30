@@ -47,6 +47,10 @@ pcbcraft tests run --group quick --baseline /tmp/before.json
 
 The second run lists only new findings, and exit code 1 then means the edit added one. A finding whose position or value changed counts as new. Do not commit the file unless the user asks.
 
+## A test without a result
+
+`No result, because there is no program ngspice` at the end of a run (`missing` in the data) means that these tests said nothing about the board. Tell the user which ones, and the hint that stands under it. Do not install a program unasked, do not put the test into `tests.skipped`, and do not call the board good. A baseline does not hide them either.
+
 ## Scripts
 
 A check that combines many values or positions, such as divider ratios and RC constants from the BOM or the distance from each decoupling capacitor to its IC, can run in one `script_run` call. In a script `tests_run(#{ group: "quick" })` returns data: `ok` is `false` when a test failed, and `findings` lists all of them. Only a setup error throws. See the pcbcraft-scripting skill.

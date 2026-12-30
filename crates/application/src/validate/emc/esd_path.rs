@@ -419,7 +419,7 @@ mod tests {
                 ..Design::default()
             };
             let facts = stackup(&[0.2, 1.2, 0.2]);
-            let lines = run_with(&board, &facts, &design, &spec_only(), NO_SOLVER);
+            let lines = run_with(&board, &facts, &design, &spec_only(), no_solver());
             line(&lines, "esd-path").status
         };
         assert_eq!(lines("DATA", "10nF 50V"), TestStatus::Warning);

@@ -69,6 +69,10 @@ impl ValidatorInterface for Logic {
         "Logic"
     }
 
+    fn program(&self) -> Option<&'static str> {
+        Some("GHDL")
+    }
+
     fn scaffold(&self, project: &str) -> Value {
         json!({
             "project": project,

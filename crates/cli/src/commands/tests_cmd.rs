@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_application::config::Config;
-use pcbcraft_application::ports::{BrokenFile, RunSummary, TestPrinter};
+use pcbcraft_application::ports::{BrokenFile, ProgramMissing, RunSummary, TestPrinter};
 use pcbcraft_application::validate::{
     known_types, order, relative_path, run_tests_skipping, schema_problems, write_one,
     write_scaffold, Baseline, Comparison, LoadedTest, RunReport, TestContext,
@@ -18,7 +18,8 @@ use pcbcraft_suppliers::LiveStock;
 
 use super::args::{InitTypeArgs, OutputFormat, RunArgs, SingleRunArgs, TestsDir};
 use super::output::{place, wrote, Outcome, ScratchDir};
-use super::{programs, providers};
+use super::programs::{self, Simulator};
+use super::providers;
 use crate::junit::{self, Capture, Report};
 use crate::printer::{memory_label, ConsolePrinter};
 
@@ -291,7 +292,7 @@ fn execute(
         simulator: &*simulator,
         field_solver: match &elmer {
             Ok(elmer) => Ok(elmer),
-            Err(err) => Err(err.to_string()),
+            Err(missing) => Err(missing.clone()),
         },
         logic: &*logic,
         placements: &kicad,
@@ -317,6 +318,8 @@ fn execute(
             skipped: totals.skipped,
             warnings: totals.warnings,
             broken: totals.broken.len(),
+            without_result: totals.without_result,
+            unanswered: totals.unanswered.clone(),
         });
     }
     let (report, lines) = printer.finish();
@@ -352,6 +355,12 @@ fn execute(
             }
             fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?;
             stderr.push_str(&wrote(&path));
+            if totals.without_result > 0 {
+                stderr.push_str(&format!(
+                    "not in it, because they have no result: {} of the tests\n",
+                    totals.without_result
+                ));
+            }
         }
         // Correcting a file comes first: until then nobody knows what it finds.
         let code = match (totals.broken.is_empty(), totals.failed) {
@@ -460,10 +469,12 @@ fn list_result(cwd: &Path, args: &TestsDir) -> Result<Outcome> {
         }
     }
     broken.sort_by(|left, right| left.file.cmp(&right.file));
+    let absent = |type_name: &str| Some(missing_program(type_name)?.name);
     Ok(Outcome::text(format_test_list(
         &order(loaded),
         &broken,
         known_types(),
+        absent,
     )))
 }
 
@@ -536,6 +547,11 @@ fn init_type_result(cwd: &Path, args: &InitTypeArgs) -> Result<Outcome> {
             ));
         }
     }
+    if let Some(ProgramMissing { what, hint, .. }) = missing_program(type_name) {
+        stderr.push_str(&format!(
+            "It cannot give a result here, because {what}; {hint}\n"
+        ));
+    }
     let test_name = name.strip_suffix(".json").unwrap_or(name);
     let names = [test_name];
     let additions: Vec<(&str, &[&str])> = groups_for_type(type_name)
@@ -549,6 +565,12 @@ fn init_type_result(cwd: &Path, args: &InitTypeArgs) -> Result<Outcome> {
         }
     }
     Ok(Outcome::note(stderr))
+}
+
+/// The program that tests of this type need and do not find here.
+fn missing_program(type_name: &str) -> Option<ProgramMissing> {
+    let name = pcbcraft_application::validate::find_validator(type_name)?.program()?;
+    Simulator::named(name)?.missing()
 }
 
 fn groups_for_type(type_name: &str) -> &'static [&'static str] {
@@ -689,13 +711,22 @@ fn utf8(bytes: Vec<u8>) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-pub fn format_test_list(tests: &[LoadedTest], broken: &[BrokenFile], types: &[&str]) -> String {
+/// `absent` is the name of the program that a type needs and that is not here.
+pub fn format_test_list(
+    tests: &[LoadedTest],
+    broken: &[BrokenFile],
+    types: &[&str],
+    absent: impl Fn(&str) -> Option<&'static str>,
+) -> String {
     let mut out = String::new();
     if tests.is_empty() && broken.is_empty() {
         out.push_str("(no tests)\n");
     }
     for test in tests {
-        out.push_str(&format!("{}  {}\n", test.name, test.type_name));
+        let absent = absent(&test.type_name);
+        let absent = absent.map(|name| format!("  no result here without {name}"));
+        let absent = absent.unwrap_or_default();
+        out.push_str(&format!("{}  {}{absent}\n", test.name, test.type_name));
     }
     for BrokenFile { file, problems } in broken {
         out.push_str(&format!("{file}  cannot run: {}\n", problems.join("; ")));
@@ -732,13 +763,21 @@ mod tests {
                 type_name: "ERCValidator".into(),
                 spec: serde_json::json!({}),
             },
+            LoadedTest {
+                name: "hold-up".into(),
+                type_name: "Simulation".into(),
+                spec: serde_json::json!({}),
+            },
         ]);
-        let text = format_test_list(&tests, &[], &["ERCValidator", "DRCValidator"]);
+        let absent = |own: &str| (own == "Simulation").then_some("ngspice");
+        let types = ["ERCValidator", "DRCValidator"];
+        let text = format_test_list(&tests, &[], &types, absent);
         assert_eq!(
             text,
             "\
 erc-test  ERCValidator
 drc-test  DRCValidator
+hold-up  Simulation  no result here without ngspice
 
 Types
 ERCValidator

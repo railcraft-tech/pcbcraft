@@ -172,6 +172,11 @@ pub trait ValidatorInterface: Sync {
     fn unknown_names(&self, _spec: &Value, _ctx: &TestContext<'_>) -> Vec<String> {
         Vec::new()
     }
+    /// The program besides KiCad that it cannot do without, by the name in
+    /// [`crate::ports::ProgramMissing`].
+    fn program(&self) -> Option<&'static str> {
+        None
+    }
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>>;
 }
 

@@ -273,9 +273,10 @@ fn judge(
     }
     match solver {
         _ if !has_heights && board.copper_layers.len() > 2 => {}
-        Err(reason) => findings.push(warning(format!(
-            "the impedance of {names} was not calculated: {reason}"
-        ))),
+        Err(missing) => {
+            let text = format!("the impedance of {names} was not calculated: {missing}");
+            findings.push(warning(text).no_result(missing));
+        }
         Ok(solver) => {
             let started = Instant::now();
             let left = || LIMIT.saturating_sub(started.elapsed());
@@ -298,9 +299,10 @@ fn judge(
                         }
                     }
                 }
-                Err(err) => findings.push(warning(format!(
-                    "the impedance of {names} was not calculated: {err:#}"
-                ))),
+                Err(err) => {
+                    let text = format!("the impedance of {names} was not calculated: {err:#}");
+                    findings.push(warning(text).no_result(&err));
+                }
             }
         }
     }
@@ -509,14 +511,15 @@ mod tests {
     #[test]
     fn without_a_solver_nothing_passes_in_silence_and_nothing_fails() {
         for settings in [json!({}), named(120.0)] {
-            let own = ask(&usb(30.0), NO_SOLVER, settings);
+            let own = ask(&usb(30.0), no_solver(), settings);
             assert_eq!(own.status, TestStatus::Warning, "{own:?}");
             assert_eq!(
                 own.texts(),
-                ["the impedance of /USB_DP and /USB_DM was not calculated: Elmer is not installed"]
+                ["the impedance of /USB_DP and /USB_DM was not calculated: there is no program ElmerSolver; install Elmer"]
             );
+            assert!(own.details[0].no_result.is_some());
         }
-        let own = ask(&bare(), NO_SOLVER, json!({}));
+        let own = ask(&bare(), no_solver(), json!({}));
         assert_eq!(own.status, TestStatus::Passed, "{own:?}");
     }
 

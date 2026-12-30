@@ -247,7 +247,7 @@ fn drawing(number: &str, drawings: &dyn EasyedaCad) -> Result<LibraryFootprint, 
         Ok(CadDocument::Missing) => Err(unchecked("EasyEDA has no drawing of it")),
         Err(err) => {
             let refused = Finding::new(TestStatus::Failed, format!("{err:#}"));
-            Err(Box::new(refused))
+            Err(Box::new(refused.no_result(&err)))
         }
     }
 }

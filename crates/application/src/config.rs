@@ -1,5 +1,7 @@
 //! `pcbcraft.yaml` next to the project.
 
+mod edit;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -93,6 +95,8 @@ pub enum ConfigError {
     PanelName(String),
     #[error("pcbcraft.yaml: panel '{panel}': {what}")]
     PanelKey { panel: String, what: String },
+    #[error("pcbcraft.yaml is written in a way that nothing can be added to it without losing its comments. Add it yourself, under tests.groups.{group}: {names}")]
+    OwnStyle { group: String, names: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -170,7 +174,8 @@ fn ensure_panel(name: &str, panel: &NamedPanel) -> Result<(), ConfigError> {
 }
 
 /// Add test names under `tests.groups`. An empty name list still creates the group.
-/// Names already present are left in place. A broken document is returned as an error.
+/// Names already present are left in place, and so is the rest of the text with
+/// its comments. A broken document is returned as an error.
 pub fn ensure_groups(text: &str, additions: &[(&str, &[&str])]) -> Result<String, ConfigError> {
     for (group, names) in additions {
         if group.trim().is_empty() {
@@ -203,6 +208,7 @@ pub fn ensure_groups(text: &str, additions: &[(&str, &[&str])]) -> Result<String
         .and_then(Value::as_mapping_mut)
         .expect("groups mapping");
 
+    let mut missing = Vec::new();
     for (group, names) in additions {
         ensure_sequence(groups, group)?;
         let seq = groups
@@ -225,27 +231,33 @@ pub fn ensure_groups(text: &str, additions: &[(&str, &[&str])]) -> Result<String
             }
             normalized.push(name);
         }
+        let mut new = Vec::new();
         for name in *names {
             let name = normalize_test_name(name)?;
-            if !normalized.iter().any(|existing| existing == &name) {
-                normalized.push(name);
+            if !normalized.contains(&name) && !new.contains(&name) {
+                new.push(name);
             }
         }
-        *seq = normalized.into_iter().map(Value::String).collect();
+        seq.extend(new.iter().cloned().map(Value::String));
+        missing.push((*group, new));
     }
 
-    let mut text =
-        serde_yaml::to_string(&root).map_err(|err| ConfigError::Yaml(err.to_string()))?;
-    if let Some(rest) = text.strip_prefix("---\n") {
-        text = rest.to_string();
+    let mut edited = Some(text.to_string());
+    for (group, names) in &missing {
+        let path = ["tests", "groups", group];
+        edited = edited.and_then(|text| edit::add_to_list(&text, &path, names));
     }
-    if let Some(rest) = text.strip_suffix("...\n") {
-        text = format!("{rest}\n");
+    let says_it = |text: &String| serde_yaml::from_str::<Value>(text).is_ok_and(|own| own == root);
+    if let Some(edited) = edited.filter(says_it) {
+        return Ok(edited);
     }
-    if !text.ends_with('\n') {
-        text.push('\n');
+    if let (true, Some((group, names))) = (text.contains('#'), missing.first()) {
+        return Err(ConfigError::OwnStyle {
+            group: group.to_string(),
+            names: names.join(", "),
+        });
     }
-    Ok(text)
+    serde_yaml::to_string(&root).map_err(|err| ConfigError::Yaml(err.to_string()))
 }
 
 fn normalize_groups(
@@ -488,6 +500,16 @@ mod tests {
             config.groups.get("supplier").map(Vec::as_slice),
             Some(["availability-test".to_string()].as_slice())
         );
+    }
+
+    #[test]
+    fn a_way_to_write_that_nobody_can_add_to_never_loses_a_comment() {
+        let text = "tests: { groups: { quick: [a] } }\n";
+        let additions: [(&str, &[&str]); 1] = [("quick", &["b"])];
+        let config = parse_config(&ensure_groups(text, &additions).unwrap()).unwrap();
+        assert_eq!(config.groups["quick"], ["a", "b"]);
+        let err = ensure_groups(&format!("{text}# mine\n"), &additions).unwrap_err();
+        assert!(err.to_string().ends_with("tests.groups.quick: b"), "{err}");
     }
 
     #[test]

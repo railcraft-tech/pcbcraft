@@ -37,13 +37,13 @@ use serde_json::{json, Map, Value};
 
 use super::scheduler::TestContext;
 use super::validator::{checks_schema, ready_jobs, spec_schema, Job, Line, ValidatorInterface};
-use crate::ports::{FieldSolver, Finding, TestStatus};
+use crate::ports::{FieldSolver, Finding, ProgramMissing, TestStatus};
 use model::{Design, Model};
 
 const DETAIL_CAP: usize = 12;
 
 /// What calculates fields, or why nothing does.
-pub type Solver<'a> = Result<&'a dyn FieldSolver, &'a str>;
+pub type Solver<'a> = Result<&'a dyn FieldSolver, &'a ProgramMissing>;
 
 /// What a check has to say, or the work that is left when a program has to
 /// calculate first. That starts when its line is asked for, so a line that is
@@ -342,7 +342,7 @@ impl ValidatorInterface for EMCValidator {
                     let project = Path::new(&project);
                     let solver = ctx.field_solver.as_ref().copied();
                     let (board, facts) = (ctx.boards.load(project)?, ctx.boards.facts(project)?);
-                    Ok(work(&board, &facts, solver.map_err(String::as_str)))
+                    Ok(work(&board, &facts, solver))
                 };
                 vec![Job {
                     label: name.into(),

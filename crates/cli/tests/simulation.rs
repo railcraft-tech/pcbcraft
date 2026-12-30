@@ -59,6 +59,53 @@ impl Drop for Project {
     }
 }
 
+/// Run with `make test-spice`, although only the nets have to be real.
+#[test]
+#[ignore = "needs kicad-cli"]
+fn without_ngspice_a_run_never_turns_green() {
+    let project = Project::new();
+    let tests = project.0.join("tests/pcbcraft");
+    std::fs::create_dir_all(&tests).unwrap();
+    let write = |name: &str, kind: &str, spec: Value| {
+        let file = json!({ "type": kind, "spec": spec });
+        std::fs::write(tests.join(name), file.to_string()).unwrap();
+    };
+    write(
+        "angles.json",
+        "RoutingAngles",
+        json!({ "project": "../../board.kicad_pro" }),
+    );
+    let mut spec = Project::spec(json!({ "level": { "signal": "SIG", "max": "9V" } }));
+    spec["project"] = "../../board.kicad_pro".into();
+    write("hold.json", "Simulation", spec);
+    let run = |more: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pcbcraft"));
+        command.args(["tests", "run"]).args(more);
+        command
+            .env("NGSPICE", "/there/is/no/ngspice")
+            .current_dir(&project.0);
+        let output = command.output().unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        (output.status.code(), text)
+    };
+    let (code, text) = run(&["--save-baseline", "known.json", "--junit-xml", "junit.xml"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(
+        text.contains("because there is no program /there/is/no/ngspice: Simulation: hold\n  install ngspice, or set the variable NGSPICE"),
+        "{text}"
+    );
+    let junit = std::fs::read_to_string(project.0.join("junit.xml")).unwrap();
+    assert!(junit.contains("failures=\"0\" errors=\"1\""), "{junit}");
+
+    let (code, text) = run(&["--baseline", "known.json", "--format", "json"]);
+    let report: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((code, &report["ok"]), (Some(1), &json!(false)), "{report}");
+    assert_eq!(report["missing"][0]["program"], "ngspice", "{report}");
+    assert_eq!(report["missing"][0]["tests"], json!(["Simulation: hold"]));
+    assert_eq!(report["findings"][0]["needs"], "ngspice", "{report}");
+    assert_eq!(report["summary"]["withoutResult"], 1, "{report}");
+}
+
 /// Run with `make test-spice`.
 #[test]
 #[ignore = "needs ngspice and kicad-cli"]

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use pcbcraft_application::ports::{LogicJob, LogicLog, LogicSimulator};
+use pcbcraft_application::ports::{LogicJob, LogicLog, LogicSimulator, ProgramMissing};
 
 use crate::program::{folder, Cancel, Program, Start};
 
@@ -35,8 +35,8 @@ impl Ghdl {
         }
     }
 
-    pub fn is_installed(&self) -> bool {
-        self.program.is_installed()
+    pub fn ensure_installed(&self) -> Result<(), ProgramMissing> {
+        self.program.ensure_installed()
     }
 }
 

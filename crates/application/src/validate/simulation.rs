@@ -139,6 +139,10 @@ impl ValidatorInterface for Simulation {
         true
     }
 
+    fn program(&self) -> Option<&'static str> {
+        Some("ngspice")
+    }
+
     fn unknown_names(&self, spec: &Value, ctx: &TestContext<'_>) -> Vec<String> {
         let Ok(spec) = serde_json::from_value::<Spec>(spec.clone()) else {
             return Vec::new();

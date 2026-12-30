@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_application::ports::{FieldSolver, RawCase, RawFiles, RawProgram};
+use pcbcraft_application::ports::{FieldSolver, ProgramMissing, RawCase, RawFiles, RawProgram};
 use pcbcraft_domain::field::elmer::{input, values, CASE, RESULT};
 use pcbcraft_domain::field::Diffusion;
 
@@ -38,8 +38,8 @@ impl Elmer {
         }
     }
 
-    pub fn is_installed(&self) -> bool {
-        self.solver.is_installed()
+    pub fn ensure_installed(&self) -> Result<(), ProgramMissing> {
+        self.solver.ensure_installed()
     }
 
     fn start(

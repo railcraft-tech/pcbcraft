@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_application::ports::{CircuitSimulator, RawRun, RawSimulator};
+use pcbcraft_application::ports::{CircuitSimulator, ProgramMissing, RawRun, RawSimulator};
 use pcbcraft_domain::circuit::RawPlot;
 
 use crate::program::{args, Cancel, Program, Start};
@@ -42,8 +42,8 @@ impl Ngspice {
         }
     }
 
-    pub fn is_installed(&self) -> bool {
-        self.program.is_installed()
+    pub fn ensure_installed(&self) -> Result<(), ProgramMissing> {
+        self.program.ensure_installed()
     }
 
     fn output(

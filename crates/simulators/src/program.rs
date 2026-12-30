@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use pcbcraft_application::ports::RunStopped;
+use pcbcraft_application::ports::{ProgramMissing, RunStopped};
 
 /// Set by whoever no longer waits for the answer.
 pub type Cancel = Option<Arc<AtomicBool>>;
@@ -64,8 +64,20 @@ impl Program {
         }
     }
 
+    /// Without it: that it is not there, and how to get it.
+    pub fn ensure_installed(&self) -> Result<(), ProgramMissing> {
+        if self.is_installed() {
+            return Ok(());
+        }
+        Err(ProgramMissing {
+            name: self.name,
+            what: format!("there is no program {}", self.bin.display()),
+            hint: self.hint.clone(),
+        })
+    }
+
     /// Whether there is such a file, on the path when it has no folder.
-    pub fn is_installed(&self) -> bool {
+    fn is_installed(&self) -> bool {
         let is_file =
             |path: &Path| path.is_file() || cfg!(windows) && path.with_extension("exe").is_file();
         if self.bin.components().count() > 1 {
@@ -95,12 +107,15 @@ impl Program {
         command.stdin(Stdio::null());
         command.stdout(log.try_clone()?).stderr(log);
         let child = command.spawn().map_err(|err| {
-            let hint = match err.kind() {
-                ErrorKind::NotFound => format!("; {}", self.hint),
-                _ => String::new(),
+            // A folder to run in that is not there is not found either.
+            let missing = match err.kind() {
+                ErrorKind::NotFound => self.ensure_installed().err(),
+                _ => None,
             };
-            anyhow!("cannot run {}: {err}{hint}", self.bin.display())
+            let other = || anyhow!("cannot run {}: {err}", self.bin.display());
+            missing.map_or_else(other, Into::into)
         })?;
+
         let status = self.wait(child, start, look)?;
         let log = fs::read(start.log).unwrap_or_default();
         let log = String::from_utf8_lossy(&log).into_owned();
@@ -374,7 +389,9 @@ pub mod tests {
         let program = Program::from_env("Thing", "no-such-thing-here", variable, None);
         assert!(!program.is_installed());
         let err = program.run(&start(&dir, &log, Duration::from_secs(1)));
-        let err = err.unwrap_err().to_string();
+        let err = err.unwrap_err();
+        assert_eq!(err.downcast_ref::<ProgramMissing>().unwrap().name, "Thing");
+        let err = err.to_string();
         assert!(err.contains("install Thing, or set the variable"), "{err}");
         assert!(Program::from_env("sh", "sh", variable, None).is_installed());
     }

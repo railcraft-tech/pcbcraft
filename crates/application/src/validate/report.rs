@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::baseline::{BaselineCounts, BARE};
 use super::scheduler::{stable_label, RunTotals};
-use crate::ports::{BrokenFile, Finding, TestLine, TestStatus};
+use crate::ports::{BrokenFile, Finding, TestLine, TestStatus, Unanswered};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RunReport {
@@ -17,16 +17,31 @@ pub struct RunReport {
     /// Test files that could not run.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub broken: Vec<BrokenFile>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<Missing>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline: Option<BaselineCounts>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub tests: usize,
     pub failed: usize,
     pub warnings: usize,
     pub skipped: usize,
+    /// Tests that could not find out what they are asked. They are also among
+    /// the failed ones or the warnings.
+    pub without_result: usize,
+}
+
+/// Tests without a result, because a program is missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Missing {
+    pub program: &'static str,
+    /// What to do about it.
+    pub hint: String,
+    pub tests: Vec<String>,
 }
 
 /// The test a result or a finding belongs to.
@@ -47,6 +62,9 @@ pub struct TestResult {
     #[serde(flatten)]
     pub name: TestName,
     pub status: TestStatus,
+    /// It could not find out all that it is asked.
+    #[serde(rename = "noResult", skip_serializing_if = "std::ops::Not::not")]
+    pub no_result: bool,
     /// What the test says besides its findings.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
@@ -57,6 +75,9 @@ pub struct FoundIn {
     #[serde(flatten)]
     pub name: TestName,
     pub severity: FindingSeverity,
+    /// The program that is missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs: Option<&'static str>,
     #[serde(flatten)]
     pub finding: Finding,
 }
@@ -87,10 +108,12 @@ impl RunReport {
                 failed: totals.failed,
                 warnings: totals.warnings,
                 skipped: totals.skipped,
+                without_result: totals.without_result,
             },
             tests: Vec::new(),
             findings: Vec::new(),
             broken: totals.broken.clone(),
+            missing: totals.unanswered.iter().map(Missing::from).collect(),
             baseline,
         };
         for line in lines {
@@ -100,6 +123,7 @@ impl RunReport {
     }
 
     fn add(&mut self, line: TestLine) {
+        let no_result = line.no_result().is_some();
         let name = TestName {
             subtest: line.subtest.then(|| stable_label(&line.name, true)),
             test: line.group,
@@ -112,6 +136,7 @@ impl RunReport {
                 Some(severity) => self.findings.push(FoundIn {
                     name: name.clone(),
                     severity,
+                    needs: needs(&finding),
                     finding,
                 }),
                 None => notes.push(finding.text),
@@ -125,15 +150,31 @@ impl RunReport {
             self.findings.push(FoundIn {
                 name: name.clone(),
                 severity,
+                needs: None,
                 finding: BARE.into(),
             });
         }
         self.tests.push(TestResult {
             name,
             status: line.status,
+            no_result,
             notes,
         });
     }
+}
+
+impl From<&Unanswered> for Missing {
+    fn from(own: &Unanswered) -> Self {
+        Self {
+            program: own.program.name,
+            hint: own.program.hint.clone(),
+            tests: own.tests.clone(),
+        }
+    }
+}
+
+fn needs(finding: &Finding) -> Option<&'static str> {
+    Some(finding.no_result.as_ref()?.missing()?.name)
 }
 
 #[cfg(test)]
@@ -175,7 +216,7 @@ mod tests {
             report,
             json!({
                 "ok": false,
-                "summary": {"tests": 1, "failed": 1, "warnings": 0, "skipped": 0},
+                "summary": {"tests": 1, "failed": 1, "warnings": 0, "skipped": 0, "withoutResult": 0},
                 "tests": [
                     {"test": "EMCValidator", "subtest": "return-path", "file": "emc", "status": "failed"}
                 ],

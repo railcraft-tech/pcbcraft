@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::{ensure, Result};
+use anyhow::{Context, Result};
 use clap::builder::PossibleValuesParser;
 use pcbcraft_application::field::FieldCalculator;
 use pcbcraft_application::ports::{ImpedanceCalculator, StackupCatalog};
@@ -66,12 +66,9 @@ pub fn with_calculator<T>(
         JLCPCB => ask(&jlcpcb(refresh), &others),
         ELMER => {
             let scratch = ScratchDir::new("width");
-            let elmer = programs::elmer(&scratch)?;
-            ensure!(
-                elmer.is_installed(),
-                "Elmer is not installed: install it, or set the variable ELMERSOLVER to the program ElmerSolver. Other providers that calculate: {}",
-                others.join(", ")
-            );
+            let elmer = programs::installed_elmer(&scratch).with_context(|| {
+                format!("other providers that calculate: {}", others.join(", "))
+            })?;
             let start = Instant::now();
             let own = FieldCalculator {
                 solver: &elmer,

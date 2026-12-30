@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::scheduler::stable_label;
 use super::skip::former;
 use super::validator::{worse, Line, WARNING_MARK};
-use crate::ports::TestStatus;
+use crate::ports::{Finding, TestStatus};
 
 const VERSION: u32 = 1;
 
@@ -74,6 +74,9 @@ pub struct Comparison {
     left: Option<BTreeMap<String, Vec<String>>>,
     found: BTreeMap<String, Vec<String>>,
     types: Vec<String>,
+    /// Tests and whole types of which something had no result. Nobody knows
+    /// whether what was saved of them is gone.
+    unsure: Vec<String>,
     counts: BaselineCounts,
 }
 
@@ -105,9 +108,19 @@ impl Comparison {
             line.details.push(BARE.into());
         }
         let key = format!("{group}.{}", stable_label(&line.name, line.subtest));
-        let found = self.found.entry(key.clone()).or_default();
-        let details = line.details.iter();
-        found.extend(details.map(|finding| remembered(&finding.text).to_string()));
+        let has_result = |finding: &&Finding| finding.no_result.is_none();
+        if !line.details.iter().all(|finding| has_result(&finding)) {
+            // A whole file stands for all the lines that it would have.
+            let whole = if line.subtest { &key } else { group };
+            self.unsure.push(whole.to_string());
+        }
+        let details = line.details.iter().filter(has_result);
+        let details: Vec<String> = details
+            .map(|finding| remembered(&finding.text).to_string())
+            .collect();
+        if !details.is_empty() {
+            self.found.entry(key.clone()).or_default().extend(details);
+        }
         let Some(left) = &mut self.left else {
             return;
         };
@@ -117,6 +130,9 @@ impl Comparison {
         let before = line.details.len();
         let own = line.status;
         line.details.retain(|finding| {
+            if finding.no_result.is_some() {
+                return true;
+            }
             let text = remembered(&finding.text);
             let is_known = keys.iter().flatten().any(|key| {
                 let Some(known) = left.get_mut(key) else {
@@ -128,7 +144,7 @@ impl Comparison {
             !is_known
         });
         self.counts.known += before - line.details.len();
-        self.counts.new += line.details.len();
+        self.counts.new += line.details.iter().filter(has_result).count();
         line.status = line
             .details
             .iter()
@@ -139,20 +155,24 @@ impl Comparison {
         }
     }
 
-    fn ran(&self, key: &str) -> bool {
-        self.types.iter().any(|name| {
-            key.strip_prefix(name.as_str())
-                .is_some_and(|rest| rest.starts_with('.'))
-        })
+    /// Whether this run says all about the findings of a test.
+    fn is_settled(&self, key: &str) -> bool {
+        let is_in = |names: &[String]| {
+            names.iter().any(|name| {
+                let rest = key.strip_prefix(name.as_str());
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            })
+        };
+        is_in(&self.types) && !is_in(&self.unsure)
     }
 
-    /// `None` when there was no baseline to compare with. Only test types that
-    /// ran can have findings that are gone.
+    /// `None` when there was no baseline to compare with. Only tests that ran
+    /// and had a result can have findings that are gone.
     pub fn counts(&self) -> Option<BaselineCounts> {
         let left = self.left.as_ref()?;
         let gone = left
             .iter()
-            .filter(|(key, _)| self.ran(key))
+            .filter(|(key, _)| self.is_settled(key))
             .map(|(_, details)| details.len())
             .sum();
         Some(BaselineCounts {
@@ -162,11 +182,14 @@ impl Comparison {
     }
 
     /// The baseline to save: everything this run found, and what `previous`
-    /// holds for test types that did not run.
+    /// holds for tests that did not run or had no result.
     pub fn into_baseline(self, previous: Option<Baseline>) -> Baseline {
         let mut findings = previous.unwrap_or_default().findings;
-        findings.retain(|key, _| !self.ran(key));
+        findings.retain(|key, _| !self.is_settled(key));
         for (key, mut details) in self.found {
+            let before = findings.remove(&key).into_iter().flatten();
+            let kept: Vec<String> = before.filter(|text| !details.contains(text)).collect();
+            details.extend(kept);
             details.sort();
             findings.insert(key, details);
         }
@@ -180,7 +203,8 @@ impl Comparison {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ports::Finding;
+    use crate::ports::ProgramMissing;
+    use serde_json::json;
 
     fn line(name: &str, findings: &[(TestStatus, &str)]) -> Line {
         Line::from_findings(
@@ -278,6 +302,54 @@ mod tests {
         other.apply("EMC", &mut line("x", &[(Failed, "z")]));
         assert_eq!(other.counts().unwrap().gone, 0);
         assert_eq!(other.into_baseline(Some(known)).findings.len(), 3);
+    }
+
+    fn without_a_program(name: &str, subtest: bool, status: TestStatus) -> Line {
+        let missing = ProgramMissing {
+            name: "ngspice",
+            what: "there is no program ngspice".into(),
+            hint: "install it".into(),
+        };
+        let own = Finding::new(status, missing.to_string()).no_result(&missing);
+        Line {
+            subtest,
+            ..Line::from_findings(name, vec![own], 1)
+        }
+    }
+
+    #[test]
+    fn a_test_without_a_result_is_neither_saved_nor_known() {
+        let empty = saved(&mut [without_a_program("hold", false, Failed)]);
+        assert_eq!(empty, Baseline::default());
+        // An older version saved the reason as if it were a finding.
+        let text = "there is no program ngspice; install it";
+        let older = json!({"version": 1, "findings": {"DFM.hold": [text], "DFM.peak": ["a"]}});
+        let older = Baseline::parse(&older.to_string()).unwrap();
+        let mut run = Comparison::new(Some(&older));
+        let mut own = without_a_program("hold", false, Failed);
+        run.apply("DFM", &mut own);
+        assert_eq!((own.status, own.details.len()), (Failed, 1));
+        assert_eq!(run.counts(), Some(BaselineCounts::default()));
+        // What the file would have found stays saved.
+        assert_eq!(run.into_baseline(Some(older.clone())), older);
+    }
+
+    #[test]
+    fn one_line_without_a_result_leaves_the_others_as_they_are() {
+        let known = saved(&mut [
+            line("pair", &[(Warning, "160 ohms")]),
+            line("gap", &[(Failed, "a")]),
+        ]);
+        let mut run = Comparison::new(Some(&known));
+        let mut own = without_a_program("pair", true, Warning);
+        own.details.push(Finding::new(Warning, "no stackup"));
+        run.apply("DFM", &mut own);
+        assert_eq!(own.status, Warning);
+        assert_eq!((own.details.len(), run.counts().unwrap().gone), (2, 1));
+        assert_eq!(run.counts().unwrap().new, 1);
+        let next = run.into_baseline(Some(known));
+        assert_eq!(next.findings.len(), 1, "{next:?}");
+        assert_eq!(next.findings["DFM.pair"], ["160 ohms", "no stackup"]);
     }
 
     #[test]

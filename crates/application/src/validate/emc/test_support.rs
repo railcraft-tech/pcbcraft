@@ -1,5 +1,7 @@
 //! Board builders shared by the EMC check tests.
 
+use std::sync::LazyLock;
+
 use pcbcraft_domain::geometry::{
     rectangle, BoardFacts, BoardGeometry, ClearanceClass, Dielectric, Outline, PadForm, Point,
     Shape, Source,
@@ -8,6 +10,8 @@ use serde_json::{json, Value};
 
 use super::model::Design;
 use super::{evaluate, Answer, Solver};
+use crate::ports::ProgramMissing;
+use crate::validate::scheduler::tests::no_elmer;
 use crate::validate::validator::Line;
 
 pub fn spec_only() -> Value {
@@ -27,10 +31,13 @@ pub fn run(board: &BoardGeometry, spec: &Value) -> Vec<Line> {
 }
 
 pub fn run_with_facts(board: &BoardGeometry, facts: &BoardFacts, spec: &Value) -> Vec<Line> {
-    run_with(board, facts, &Design::default(), spec, NO_SOLVER)
+    run_with(board, facts, &Design::default(), spec, no_solver())
 }
 
-pub const NO_SOLVER: Solver<'static> = Err("Elmer is not installed");
+pub fn no_solver() -> Solver<'static> {
+    static MISSING: LazyLock<ProgramMissing> = LazyLock::new(no_elmer);
+    Err(&MISSING)
+}
 
 pub fn run_with(
     board: &BoardGeometry,
@@ -74,7 +81,7 @@ pub fn run_with_values(board: &BoardGeometry, values: &[(&str, &str)], spec: &Va
 }
 
 pub fn run_with_design(board: &BoardGeometry, design: &Design, spec: &Value) -> Vec<Line> {
-    run_with(board, &BoardFacts::default(), design, spec, NO_SOLVER)
+    run_with(board, &BoardFacts::default(), design, spec, no_solver())
 }
 
 pub fn line<'a>(lines: &'a [Line], name: &str) -> &'a Line {

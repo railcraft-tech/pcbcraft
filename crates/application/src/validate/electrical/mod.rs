@@ -1049,7 +1049,7 @@ fn bound_schema() -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::super::scheduler::tests::NO_FOOTPRINTS;
+    use super::super::scheduler::tests::{no_elmer, NO_FOOTPRINTS};
     use super::super::scheduler::TestContext;
     use super::super::validator::find;
     use super::*;
@@ -1107,7 +1107,7 @@ mod tests {
             symbols: &NO_SYMBOLS,
             schematics: &super::super::scheduler::tests::NoSchematic,
             simulator: &super::super::scheduler::tests::NoSimulator,
-            field_solver: Err("no solver".into()),
+            field_solver: Err(no_elmer()),
             logic: &super::super::scheduler::tests::NoSimulator,
             placements: &super::super::scheduler::tests::NoAssembly,
             corrections: None,

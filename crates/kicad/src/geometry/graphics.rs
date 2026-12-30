@@ -4,8 +4,8 @@ use std::ops::Range;
 
 use anyhow::Result;
 use pcbcraft_domain::geometry::{
-    is_print_layer, offset_outline, polygon, rotate_point, stadium, ClearanceClass, Curve, Outline,
-    Point, Print, Shape, Source, Text,
+    is_print_layer, offset_outline, polygon, rotate_point, round_rect, stadium, ClearanceClass,
+    Curve, Outline, Point, Print, Shape, Source, Text,
 };
 use pcbcraft_domain::schematic::Align;
 
@@ -71,14 +71,24 @@ pub(super) fn graphic(
                 return Ok(());
             };
             // Corners are mapped one by one: a footprint at 45° turns the rectangle.
-            let corners = [
-                start,
-                Point::new(end.x, start.y),
-                end,
-                Point::new(start.x, end.y),
-            ]
-            .map(|corner| place.map_point(corner));
-            let outline = polygon(&corners);
+            let outline = match child_number(expr, "radius").filter(|radius| *radius > 0.0) {
+                Some(radius) => place.map_outline(round_rect(
+                    Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0),
+                    (end.x - start.x).abs(),
+                    (end.y - start.y).abs(),
+                    radius,
+                    0.0,
+                )),
+                None => polygon(
+                    &[
+                        start,
+                        Point::new(end.x, start.y),
+                        end,
+                        Point::new(start.x, end.y),
+                    ]
+                    .map(|corner| place.map_point(corner)),
+                ),
+            };
             if edge {
                 shapes.push(edge_outline(layer, width, outline));
                 return Ok(());

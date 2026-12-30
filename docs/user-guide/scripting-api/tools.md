@@ -90,6 +90,16 @@ let ask = #{ provider: "elmer", ohms: 90, pair: true };
 })
 ```
 
+## panel_make
+
+Returns data: `ok`, `written`, `sizeMm`, `copies`, `tabs` or `vCuts`, `marks`, `fabricator`, `drc`, `files`, `next`, and where there is something to say `notes`, `leftOut`, and `why`. New errors of the DRC do not throw: `ok` is `false`. A board that cannot be cut or held that way throws a `ToolError`. See [panels.md](../panels.md).
+
+```rhai
+// needs: kicad-cli
+let made = panel_make(#{ rows: 2, columns: 2, dry_run: true });
+print(`${made.sizeMm.width} x ${made.sizeMm.height} mm, ${made.drc.errors} new errors`);
+```
+
 ## export_bom
 
 Returns an `Artifact` (CSV): the JLCPCB bill of materials. `use_fallback: ["SW1", "SW2=C318884"]` orders spare parts. See [exporting.md](../exporting.md).

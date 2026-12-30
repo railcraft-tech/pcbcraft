@@ -139,6 +139,35 @@ struct Body {
 }
 
 fn bodies(board: &BoardGeometry) -> Vec<Body> {
+    let names = footprint_names(&board.footprints);
+    body_shapes(board)
+        .into_iter()
+        .map(|(reference, chosen)| {
+            let outlines: Vec<Outline> =
+                chosen.iter().map(|shape| shape.occupied.clone()).collect();
+            let mut bounds = outline_window(&outlines[0]);
+            for outline in outlines.iter().skip(1) {
+                let next = outline_window(outline);
+                bounds.x_min = bounds.x_min.min(next.x_min);
+                bounds.y_min = bounds.y_min.min(next.y_min);
+                bounds.x_max = bounds.x_max.max(next.x_max);
+                bounds.y_max = bounds.y_max.max(next.y_max);
+            }
+            Body {
+                back: chosen.iter().all(|shape| shape.layer.starts_with("B.")),
+                layer: chosen[0].layer.clone(),
+                package: names.get(&reference).and_then(|name| package(name)),
+                reference,
+                outlines,
+                bounds,
+            }
+        })
+        .collect()
+}
+
+/// What shows the body of each part: the drawings on its fabrication layer, or
+/// else its courtyard. Every part here has at least one.
+pub(crate) fn body_shapes(board: &BoardGeometry) -> BTreeMap<String, Vec<&Shape>> {
     // Sorted by reference, so the report lists pairs in the same order every run.
     let mut groups: BTreeMap<String, Vec<&Shape>> = BTreeMap::new();
     for shape in &board.shapes {
@@ -153,39 +182,12 @@ fn bodies(board: &BoardGeometry) -> Vec<Body> {
             groups.entry(reference).or_default().push(shape);
         }
     }
-    let names = footprint_names(&board.footprints);
+    for shapes in groups.values_mut() {
+        if shapes.iter().any(|shape| shape.layer.ends_with(".Fab")) {
+            shapes.retain(|shape| shape.layer.ends_with(".Fab"));
+        }
+    }
     groups
-        .into_iter()
-        .filter_map(|(reference, shapes)| {
-            let fab: Vec<&Shape> = shapes
-                .iter()
-                .copied()
-                .filter(|shape| shape.layer.ends_with(".Fab"))
-                .collect();
-            let chosen = if fab.is_empty() { shapes } else { fab };
-            if chosen.is_empty() {
-                return None;
-            }
-            let outlines: Vec<Outline> =
-                chosen.iter().map(|shape| shape.occupied.clone()).collect();
-            let mut bounds = outline_window(&outlines[0]);
-            for outline in outlines.iter().skip(1) {
-                let next = outline_window(outline);
-                bounds.x_min = bounds.x_min.min(next.x_min);
-                bounds.y_min = bounds.y_min.min(next.y_min);
-                bounds.x_max = bounds.x_max.max(next.x_max);
-                bounds.y_max = bounds.y_max.max(next.y_max);
-            }
-            Some(Body {
-                back: chosen.iter().all(|shape| shape.layer.starts_with("B.")),
-                layer: chosen[0].layer.clone(),
-                package: names.get(&reference).and_then(|name| package(name)),
-                reference,
-                outlines,
-                bounds,
-            })
-        })
-        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

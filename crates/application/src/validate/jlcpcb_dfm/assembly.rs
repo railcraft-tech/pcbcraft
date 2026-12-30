@@ -22,7 +22,7 @@ pub(super) fn assembly_size_check(board: &BoardGeometry, parts: &[Footprint]) ->
             format!(
                 "{width:.2} x {height:.2} mm with {reason}: Economic assembly does not take that, \
                  and Standard assembly starts at {STANDARD_SIDE_MM:.0} x {STANDARD_SIDE_MM:.0} mm, \
-                 so order it in a panel or with rails"
+                 so order it in a panel (`pcbcraft panel make`) or with rails"
             )
         })
     });

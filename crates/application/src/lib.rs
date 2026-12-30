@@ -15,6 +15,7 @@ pub mod live;
 pub mod logic;
 pub mod net;
 pub mod overlay;
+pub mod panel;
 pub mod parts;
 pub mod ports;
 pub mod schematic;

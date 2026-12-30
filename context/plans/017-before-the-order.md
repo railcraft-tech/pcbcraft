@@ -234,6 +234,12 @@ Written down as they are made.
 - `parts search` reads the standard input only for the file `-`. `--query` is always needed, so there was no safe way to guess.
 - A rail with 4.7 µF and nothing smaller gets a warning now, because `4.7uF 10V` was not read as a value before. For `VREG_AVDD` of an RP2350 that may be what its maker wants: `hfMaxUf` in the test says so.
 
+**Together with the panels ([plan 016](016-panels.md))**
+
+- The exports of a panel compare its BOM and CPL as those of a board do. A part that is wrong on every copy is named once, by its name on the board.
+- A `corrections.yaml` that nobody named is looked for beside the board of the panel, not in the folder `panel`.
+- Tried on a copy of longfred, 1 x 2: 198 parts of each board, 396 rows, and the same report once.
+
 **Ringing in `b.fields` (D-13, D-18)**
 
 - The number is by how much S11 or S21 can still change, and not a share of the energy, because that is what one compares with the difference between two variants.

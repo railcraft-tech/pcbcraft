@@ -93,6 +93,20 @@ impl KiCad {
         read_report(&output, "drc")
     }
 
+    /// The Gerbers of the layers that the board is plotted with in KiCad.
+    pub(crate) fn plot(&self, board: &Path, output_dir: &Path) -> Result<()> {
+        self.cli.run_to_file(&[
+            "pcb".into(),
+            "export".into(),
+            "gerbers".into(),
+            "--board-plot-params".into(),
+            "--check-zones".into(),
+            "--output".into(),
+            output_dir.display().to_string(),
+            board.display().to_string(),
+        ])
+    }
+
     /// Orthographic top view of the 3D board, with the camera aimed by `frame`.
     pub fn render_top(
         &self,
@@ -293,16 +307,8 @@ impl Fabrication for KiCad {
     }
 
     fn export_gerbers(&self, board: &Path, output_dir: &Path) -> Result<()> {
-        self.cli.run_to_file(&[
-            "pcb".into(),
-            "export".into(),
-            "gerbers".into(),
-            "--board-plot-params".into(),
-            "--check-zones".into(),
-            "--output".into(),
-            output_dir.display().to_string(),
-            board.display().to_string(),
-        ])
+        self.plot(board, output_dir)?;
+        self.add_v_cuts(board, output_dir)
     }
 
     fn export_drill_split(&self, board: &Path, output_dir: &Path) -> Result<()> {

@@ -2,11 +2,12 @@
 //! first and places from the second, so a part in only one of them is bought
 //! and left off, or has nothing to place.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::cpl::parse_bom;
 use pcbcraft_domain::names::natural;
+use pcbcraft_domain::panel::part_of;
 use pcbcraft_domain::parts::LCSC_FIELDS;
 
 use super::bom::designators;
@@ -55,6 +56,33 @@ impl ListComparison {
             }
         }
         Ok(Some(found))
+    }
+
+    /// For a panel with these copies: a part that is named for every copy is
+    /// named once, as on the board.
+    pub fn of_each_board(self, copies: &[String]) -> Self {
+        let once = |parts: Vec<String>| {
+            let all: BTreeSet<&str> = parts.iter().map(String::as_str).collect();
+            let is_on_each = |part: &str| {
+                let mut names = copies.iter().map(|copy| format!("{part}_{copy}"));
+                names.all(|name| all.contains(name.as_str()))
+            };
+            let mut found: Vec<String> = Vec::new();
+            for name in &parts {
+                let part = part_of(name).map(|(part, _)| part);
+                let name = part.filter(|part| is_on_each(part)).unwrap_or(name);
+                if !found.iter().any(|own| own == name) {
+                    found.push(name.to_string());
+                }
+            }
+            found
+        };
+        Self {
+            without_number: once(self.without_number),
+            not_in_bom: once(self.not_in_bom),
+            not_placed: once(self.not_placed),
+            by_hand: once(self.by_hand),
+        }
     }
 
     pub fn is_match(&self) -> bool {
@@ -119,6 +147,19 @@ fn names(csv_text: &str, column: &str) -> Result<Option<BTreeMap<Key, String>>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_of_every_copy_of_a_panel_is_named_once() {
+        let copies = ["B1", "B2"].map(str::to_string);
+        let bom = "Designator,LCSC Part #\n\"J1_B1,J1_B2,J2_B1,J2_B2\",\n\"R1_B1,R1_B2\",C1\n";
+        let cpl = "Designator,Mid X\nJ1_B1,1\nJ1_B2,1\nR1_B1,1\nLED_B9,1\n";
+        let found = ListComparison::of(bom, cpl).unwrap().unwrap();
+        let found = found.of_each_board(&copies);
+        assert_eq!(found.without_number, ["J1"]);
+        assert_eq!(found.by_hand, ["J2"]);
+        assert_eq!(found.not_placed, ["R1_B2"]);
+        assert_eq!(found.not_in_bom, ["LED_B9"]);
+    }
 
     const BOM: &str = "Designator,Comment,LCSC Part #\n\"R10,R2,R1\",1k,C1\nJ1,USB,C2\nJ2,Pad,\nJ3,Pad,\nFID1,x,\n";
 

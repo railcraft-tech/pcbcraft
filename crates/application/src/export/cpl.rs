@@ -11,6 +11,16 @@ pub struct CplOutput {
     pub report: Report,
 }
 
+impl CplOutput {
+    /// What was changed: every part, or only what a rule did.
+    pub fn told(&self, is_verbose: bool) -> String {
+        match is_verbose {
+            true => self.report.to_string(),
+            false => self.report.summary(),
+        }
+    }
+}
+
 pub fn correct_position(
     pos_csv: &str,
     bom_csv: Option<&str>,

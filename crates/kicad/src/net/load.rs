@@ -41,14 +41,14 @@ pub fn load_graph(cli: &KiCadCli, project: &Project) -> Result<NetGraph> {
     for path in &files {
         hashes.insert(path.display().to_string(), hash_file(path)?);
     }
-    let mut cache = NetCache::open(&project.net_cache())?;
-    if let Some(graph) = cache.load_if_fresh(&hashes)? {
+    let cache = NetCache::at(project.net_cache());
+    if let Some(graph) = cache.load(&hashes) {
         return Ok(graph);
     }
     let board_text = std::fs::read_to_string(board)
         .with_context(|| format!("cannot read {}", board.display()))?;
     let graph = graph_of(cli, schematic, &sheets, &track_widths(&board_text)?)?;
-    cache.store(&hashes, &graph)?;
+    cache.store(&hashes, &graph);
     Ok(graph)
 }
 

@@ -173,7 +173,7 @@ pub(super) fn empty() -> Rc<Basis> {
             sheet: 0,
             parent: None,
         }],
-        aliases: Vec::new(),
+        ..Schematic::default()
     })
 }
 
@@ -625,6 +625,58 @@ fn one_more_unit_is_like_the_first() {
         json!({"kind": "place", "ref": "U7", "at": [40, 40]}),
     );
     assert!(other.contains("say which symbol U7 has"), "{other}");
+}
+
+#[test]
+fn a_variant_is_made_first_and_then_parts_differ_in_it() {
+    let mut draft = supply_sheet();
+    let set = json!({"kind": "set", "ref": "R1", "variant": "Lite", "dnp": true, "value": "1M"});
+    let error = refused(&mut draft, set.clone());
+    assert!(
+        error.contains("Make a new one with variant first"),
+        "{error}"
+    );
+    let new = step(&mut draft, json!({"kind": "variant", "name": "Lite"}));
+    assert_eq!(
+        (&new["variant"], &new["isNew"]),
+        (&json!("Lite"), &json!(true))
+    );
+    let summary = draft.summary();
+    assert_eq!(summary["unusedVariants"], json!(["Lite"]));
+    assert_eq!(summary["ok"], false);
+    assert!(draft.report().contains("1 variant without a part"));
+
+    let answer = step(&mut draft, set);
+    assert_eq!(answer["differs"], json!({"dnp": true, "value": "1M"}));
+    assert_eq!(draft.summary()["unusedVariants"], json!([]));
+    let basis = draft.as_basis();
+    assert_eq!(
+        basis.variants(),
+        json!([{"name": "Lite", "description": ""}])
+    );
+    let part = basis.part("R1").unwrap();
+    assert_eq!(part["dnp"], false);
+    assert_eq!(
+        part["variants"],
+        json!({"Lite": {"dnp": true, "value": "1M"}})
+    );
+    assert_eq!(basis.part("U1").unwrap()["variants"], json!({}));
+
+    for (wrong, why) in [
+        (
+            json!({"symbol": "Device:C"}),
+            "the same symbol in every variant",
+        ),
+        (json!({"footprint": "a:b"}), "the same board"),
+        (json!({}), "needs value, fields, dnp"),
+    ] {
+        let mut set = json!({"kind": "set", "ref": "R1", "variant": "Lite"});
+        for (key, value) in wrong.as_object().unwrap() {
+            set[key] = value.clone();
+        }
+        let error = refused(&mut draft, set);
+        assert!(error.contains(why), "{error}");
+    }
 }
 
 #[test]

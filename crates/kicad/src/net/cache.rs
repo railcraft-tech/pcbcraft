@@ -7,7 +7,10 @@ use anyhow::{Context, Result};
 use pcbcraft_domain::net::{copper_net, Component, NetGraph, Pin};
 use rusqlite::{params, Connection as Sql, OptionalExtension};
 
-const PARSER_VERSION: &str = "6";
+const PARSER_VERSION: &str = "7";
+
+const COLUMNS: &str = "reference, symbol, value, footprint, description, lcsc, lcsc_fallback, \
+    pcbway, dnp, in_bom, in_pos_files";
 
 pub struct NetCache {
     sql: Sql,
@@ -21,38 +24,16 @@ impl NetCache {
         }
         let sql = Sql::open(path).with_context(|| format!("database {}", path.display()))?;
         sql.execute_batch(
-            "
-            CREATE TABLE IF NOT EXISTS source_files (path TEXT PRIMARY KEY, hash TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS components (
-                reference TEXT PRIMARY KEY,
-                symbol TEXT NOT NULL,
-                value TEXT NOT NULL,
-                footprint TEXT NOT NULL,
-                description TEXT NOT NULL,
-                lcsc TEXT,
-                pcbway TEXT,
-                dnp INTEGER NOT NULL DEFAULT 0
-            );
-            CREATE TABLE IF NOT EXISTS copper_nets (
-                id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL,
-                widths TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS net_pins (
-                net_id INTEGER NOT NULL,
-                reference TEXT NOT NULL,
-                number TEXT NOT NULL,
-                name TEXT NOT NULL
-            );
-            DROP TABLE IF EXISTS connections;
-            ",
+            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
-        migrate(&sql)?;
+        if version_of(&sql)?.as_deref() != Some(PARSER_VERSION) {
+            make_anew(&sql)?;
+        }
         Ok(Self { sql })
     }
 
     pub fn load_if_fresh(&self, hashes: &BTreeMap<String, String>) -> Result<Option<NetGraph>> {
-        if self.parser_version()? != PARSER_VERSION {
+        if version_of(&self.sql)?.as_deref() != Some(PARSER_VERSION) {
             return Ok(None);
         }
         let mut stmt = self.sql.prepare("SELECT path, hash FROM source_files")?;
@@ -69,6 +50,7 @@ impl NetCache {
         let tx = self.sql.transaction()?;
         tx.execute("DELETE FROM source_files", [])?;
         tx.execute("DELETE FROM components", [])?;
+        tx.execute("DELETE FROM variants", [])?;
         tx.execute("DELETE FROM copper_nets", [])?;
         tx.execute("DELETE FROM net_pins", [])?;
         for (path, hash) in hashes {
@@ -77,25 +59,10 @@ impl NetCache {
                 params![path, hash],
             )?;
         }
-        for component in &graph.components {
-            tx.execute(
-                "INSERT INTO components
-                 (reference, symbol, value, footprint, description, lcsc, pcbway, dnp, in_bom, in_pos_files, lcsc_fallback)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![
-                    component.reference,
-                    component.symbol,
-                    component.value,
-                    component.footprint,
-                    component.description,
-                    component.lcsc,
-                    component.pcbway,
-                    component.dnp,
-                    component.in_bom,
-                    component.in_pos_files,
-                    component.lcsc_fallback
-                ],
-            )?;
+        insert_components(&tx, None, &graph.components)?;
+        for (name, components) in &graph.variants {
+            tx.execute("INSERT INTO variants (name) VALUES (?1)", params![name])?;
+            insert_components(&tx, Some(name), components)?;
         }
         {
             let mut insert_net =
@@ -116,28 +83,14 @@ impl NetCache {
     }
 
     fn read_graph(&self) -> Result<NetGraph> {
-        let mut components = Vec::new();
-        let mut stmt = self.sql.prepare(
-            "SELECT reference, symbol, value, footprint, description, lcsc, pcbway, dnp, in_bom, in_pos_files, lcsc_fallback
-             FROM components ORDER BY reference",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(Component {
-                reference: row.get(0)?,
-                symbol: row.get(1)?,
-                value: row.get(2)?,
-                footprint: row.get(3)?,
-                description: row.get(4)?,
-                lcsc: row.get(5)?,
-                pcbway: row.get(6)?,
-                dnp: row.get::<_, i64>(7)? != 0,
-                in_bom: row.get::<_, i64>(8)? != 0,
-                in_pos_files: row.get::<_, i64>(9)? != 0,
-                lcsc_fallback: row.get(10)?,
-            })
-        })?;
-        for row in rows {
-            components.push(row?);
+        let components = components_of(&self.sql, None)?;
+        let mut names = self.sql.prepare("SELECT name FROM variants")?;
+        let names = names.query_map([], |row| row.get(0))?;
+        let mut variants: BTreeMap<String, Vec<Component>> = BTreeMap::new();
+        for name in names {
+            let name: String = name?;
+            let own = components_of(&self.sql, Some(&name))?;
+            variants.insert(name, own);
         }
         let mut nets = Vec::new();
         let mut pin_stmt = self
@@ -166,74 +119,110 @@ impl NetCache {
                 .collect::<Result<Vec<_>, _>>()?;
             nets.push(copper_net(&name, pins, decode_widths(&widths)));
         }
-        Ok(NetGraph { components, nets })
+        Ok(NetGraph {
+            components,
+            nets,
+            variants,
+        })
     }
 }
 
-fn migrate(sql: &Sql) -> Result<()> {
+fn version_of(sql: &Sql) -> Result<Option<String>> {
+    let query = "SELECT value FROM meta WHERE key = 'parser_version'";
+    Ok(sql.query_row(query, [], |row| row.get(0)).optional()?)
+}
+
+/// Nothing in the file is worth to be carried over to another version.
+fn make_anew(sql: &Sql) -> Result<()> {
     sql.execute_batch(
-        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        "
+        DROP TABLE IF EXISTS source_files;
+        DROP TABLE IF EXISTS components;
+        DROP TABLE IF EXISTS variants;
+        DROP TABLE IF EXISTS copper_nets;
+        DROP TABLE IF EXISTS net_pins;
+        DROP TABLE IF EXISTS connections;
+        CREATE TABLE source_files (path TEXT PRIMARY KEY, hash TEXT NOT NULL);
+        CREATE TABLE variants (name TEXT PRIMARY KEY);
+        CREATE TABLE components (
+            variant TEXT,
+            reference TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            value TEXT NOT NULL,
+            footprint TEXT NOT NULL,
+            description TEXT NOT NULL,
+            lcsc TEXT,
+            lcsc_fallback TEXT,
+            pcbway TEXT,
+            dnp INTEGER NOT NULL,
+            in_bom INTEGER NOT NULL,
+            in_pos_files INTEGER NOT NULL
+        );
+        CREATE TABLE copper_nets (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            widths TEXT NOT NULL
+        );
+        CREATE TABLE net_pins (
+            net_id INTEGER NOT NULL,
+            reference TEXT NOT NULL,
+            number TEXT NOT NULL,
+            name TEXT NOT NULL
+        );
+        ",
     )?;
-    let mut stmt = sql.prepare("PRAGMA table_info(components)")?;
-    let names: Vec<String> = stmt
-        .query_map([], |row| row.get(1))?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut changed = false;
-    if !names.iter().any(|name| name == "dnp") {
-        sql.execute(
-            "ALTER TABLE components ADD COLUMN dnp INTEGER NOT NULL DEFAULT 0",
-            [],
-        )?;
-        changed = true;
-    }
-    if !names.iter().any(|name| name == "in_bom") {
-        sql.execute(
-            "ALTER TABLE components ADD COLUMN in_bom INTEGER NOT NULL DEFAULT 1",
-            [],
-        )?;
-        changed = true;
-    }
-    if !names.iter().any(|name| name == "in_pos_files") {
-        sql.execute(
-            "ALTER TABLE components ADD COLUMN in_pos_files INTEGER NOT NULL DEFAULT 1",
-            [],
-        )?;
-        changed = true;
-    }
-    if !names.iter().any(|name| name == "lcsc_fallback") {
-        sql.execute("ALTER TABLE components ADD COLUMN lcsc_fallback TEXT", [])?;
-        changed = true;
-    }
-    let version: Option<String> = sql
-        .query_row(
-            "SELECT value FROM meta WHERE key = 'parser_version'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if changed || version.as_deref() != Some(PARSER_VERSION) {
-        sql.execute("DELETE FROM source_files", [])?;
-        sql.execute(
-            "INSERT INTO meta (key, value) VALUES ('parser_version', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![PARSER_VERSION],
-        )?;
+    sql.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('parser_version', ?1)",
+        params![PARSER_VERSION],
+    )?;
+    Ok(())
+}
+
+/// Without a variant they are the usual parts.
+fn insert_components(sql: &Sql, variant: Option<&str>, components: &[Component]) -> Result<()> {
+    let mut insert = sql.prepare(&format!(
+        "INSERT INTO components ({COLUMNS}, variant)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+    ))?;
+    for own in components {
+        insert.execute(params![
+            own.reference,
+            own.symbol,
+            own.value,
+            own.footprint,
+            own.description,
+            own.lcsc,
+            own.lcsc_fallback,
+            own.pcbway,
+            own.dnp,
+            own.in_bom,
+            own.in_pos_files,
+            variant,
+        ])?;
     }
     Ok(())
 }
 
-impl NetCache {
-    fn parser_version(&self) -> Result<String> {
-        Ok(self
-            .sql
-            .query_row(
-                "SELECT value FROM meta WHERE key = 'parser_version'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?
-            .unwrap_or_default())
-    }
+fn components_of(sql: &Sql, variant: Option<&str>) -> Result<Vec<Component>> {
+    let mut query = sql.prepare(&format!(
+        "SELECT {COLUMNS} FROM components WHERE variant IS ?1 ORDER BY reference"
+    ))?;
+    let rows = query.query_map([variant], |row| {
+        Ok(Component {
+            reference: row.get(0)?,
+            symbol: row.get(1)?,
+            value: row.get(2)?,
+            footprint: row.get(3)?,
+            description: row.get(4)?,
+            lcsc: row.get(5)?,
+            lcsc_fallback: row.get(6)?,
+            pcbway: row.get(7)?,
+            dnp: row.get(8)?,
+            in_bom: row.get(9)?,
+            in_pos_files: row.get(10)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 fn encode_widths(widths: &[f64]) -> String {
@@ -295,16 +284,24 @@ mod tests {
                 ],
                 vec![0.25],
             )],
+            variants: BTreeMap::from([
+                ("Full".into(), Vec::new()),
+                (
+                    "Lite".into(),
+                    vec![Component {
+                        reference: "R1".into(),
+                        value: "22k".into(),
+                        dnp: true,
+                        ..Component::default()
+                    }],
+                ),
+            ]),
         };
         let mut cache = NetCache::open(&path).unwrap();
         assert!(cache.load_if_fresh(&hashes).unwrap().is_none());
         cache.store(&hashes, &graph).unwrap();
         let loaded = cache.load_if_fresh(&hashes).unwrap().unwrap();
-        assert_eq!(loaded.components[0].lcsc.as_deref(), Some("C1"));
-        assert_eq!(loaded.components[0].lcsc_fallback.as_deref(), Some("C2"));
-        assert!(!loaded.components[0].in_bom);
-        assert!(loaded.components[0].in_pos_files);
-        assert_eq!(loaded.nets[0].track_widths_mm, vec![0.25]);
+        assert_eq!(loaded, graph);
         cache
             .sql
             .execute(
@@ -313,6 +310,10 @@ mod tests {
             )
             .unwrap();
         assert!(cache.load_if_fresh(&hashes).unwrap().is_none());
+        // Opened again, the file of another version is made anew.
+        let mut cache = NetCache::open(&path).unwrap();
+        cache.store(&hashes, &graph).unwrap();
+        assert_eq!(cache.load_if_fresh(&hashes).unwrap(), Some(graph));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -336,6 +337,7 @@ mod tests {
                 copper_net("NC", Vec::new(), Vec::new()),
                 copper_net("unconnected-(U1-Pad5)", vec![pin("U1", "5")], Vec::new()),
             ],
+            ..NetGraph::default()
         };
         let mut cache = NetCache::open(&path).unwrap();
         cache.store(&hashes, &graph).unwrap();

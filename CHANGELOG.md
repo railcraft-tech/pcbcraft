@@ -20,8 +20,14 @@ Built after [plan 018](context/plans/018-what-was-left-open.md).
 - `panel make --tab-sides` takes single sides and several of them, and `--tab-at` puts tabs where you want them. A panel in which a board hangs on nothing is refused, with the pieces it would fall into.
 - `panel make` says when a tab is narrower than the fabricator asks for: 5 mm at JLCPCB, 2 mm at PCBWay.
 
+- Variants of KiCad 10: `--variant` for `export bom`, `pos`, `cpl`, `gerbers`, and `2d`, and the key `variant` for all tests that look at parts ([guide](docs/user-guide/exporting.md#variants)).
+- `schematic().variants`, `d.variant()`, and `d.set(ref, #{ variant, … })` read, make, and change variants in a script. `kicad update-pcb` brings them to the board.
+- The test `Logic`: tests in VHDL that stay with the project run on the connections of the schematic with the other tests, by GHDL. Each finding has the message, the time, and the line.
+- `mutate: true` for `Logic` and `ghdl_run` (`--mutate`): makes mistakes in the connections, one after the other, and lists those that the test did not notice.
+
 ### Changed
 
+- `PartAvailability` no longer asks for parts that are not fitted or not in the bill of materials.
 - `b.impedance` is much faster on boards with large pours.
 - The names of pins come from the schematic when the board file has none.
 - `panel make` names all parts too near a tab, ceramic capacitors first, and keeps tabs away from capacitors behind a connector.
@@ -29,6 +35,8 @@ Built after [plan 018](context/plans/018-what-was-left-open.md).
 
 ### Fixed
 
+- The parts of a sheet that is left out as a whole count as not fitted everywhere.
+- A part with variants that `d.move` puts on another sheet keeps them.
 - All footprints of the libraries of KiCad can be read, also those with trapezoid pads, and with arcs, rectangles, and curves in a pad.
 - `verified` of `d.summary()` is no longer about a `d.verify()` from before `d.fix_corners`.
 - A line or a shape drawn on a copper layer with a net is copper of that net everywhere. A ground via in the pour of a panel is no longer an error.

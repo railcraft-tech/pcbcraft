@@ -60,9 +60,13 @@ A group is a rectangle with a title inside its upper edge. Anything drawn like t
 
 An area is `#{ xMin, yMin, xMax, yMax }` in steps.
 
+### .variants
+
+The variants of KiCad 10, other ways to fit the same board: `[#{ name, description }]`. Empty when there is only the usual way.
+
 ### .parts
 
-Every part, sorted by its reference, and once for each of its units: `ref`, `value`, `symbol` as `Library:Name`, `footprint`, `sheet`, `group` when it is in one, `at`, `rotation`, `mirror` when it is mirrored, `unit` when it has several, `dnp`, true for a part that is not fitted, `in_bom` and `in_pos`, whether it is in the bill of materials and in the position files, and `fields`, its other fields as a map, such as `MPN`. Supply symbols and flags are not in the list.
+Every part, sorted by its reference, and once for each of its units: `ref`, `value`, `symbol` as `Library:Name`, `footprint`, `sheet`, `group` when it is in one, `at`, `rotation`, `mirror` when it is mirrored, `unit` when it has several, `dnp`, true for a part that is not fitted, `in_bom` and `in_pos`, whether it is in the bill of materials and in the position files, and `fields`, its other fields as a map, such as `MPN`. In a project with variants, `variants` has what is different for the part in each of them, by the keys that [`set`](SchematicDraft.md#setreference-args) takes: `#{ "Lite": #{ dnp: true, value: "22k" } }`. All else is as usual there. A variant can also leave out a whole sheet. That is said at the box of the sheet and is not in this list; the exports and the tests take notice of it. Supply symbols and flags are not in the list.
 
 ### .nets
 

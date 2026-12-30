@@ -12,6 +12,10 @@ impl ValidatorInterface for TimeConstant {
         "TimeConstant"
     }
 
+    fn knows_variants(&self) -> bool {
+        true
+    }
+
     fn schema(&self) -> Value {
         spec_schema(
             json!({

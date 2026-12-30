@@ -1,28 +1,4 @@
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Symbol {
-    pub reference: String,
-    pub value: String,
-    pub footprint: String,
-    /// `Device:R`
-    pub library: String,
-    pub properties: BTreeMap<String, String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PinRef {
-    pub reference: String,
-    pub pin: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Net {
-    pub name: String,
-    pub pins: Vec<PinRef>,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -58,12 +34,6 @@ pub struct Violation {
     pub kind: String,
     pub description: String,
     pub items: Vec<ViolationItem>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct Design {
-    pub symbols: Vec<Symbol>,
-    pub nets: Vec<Net>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

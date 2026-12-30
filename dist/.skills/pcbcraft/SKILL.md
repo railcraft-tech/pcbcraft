@@ -75,6 +75,7 @@ The command checks the written files with `kicad-cli`. If the board or the rules
 ## Export
 
 - `pcbcraft export bom <project.kicad_pro>` writes a JLCPCB BOM. A symbol names its spare parts in the field `LCSC-Fallback` (numbers separated by commas, the best one first). `--use-fallback SW1,SW2` orders them, `SW1=C318884` a certain one. Give `export cpl` the same option. The `lcsc` skill says how to choose spare parts.
+- `--variant NAME` on `export bom|pos|cpl|gerbers|2d` takes a variant of KiCad 10: one board, fitted in another way. Give the BOM and the CPL the same one. When the board does not know it yet, run `kicad update-pcb --apply`. Tests of parts take `"variant": "NAME"` in their spec. To make a variant, see the `pcbcraft-schematic` skill.
 - `export bom` and `export cpl` compare the two lists and exit with 1 when they do not match: a placed part without an LCSC number or outside the BOM, or an ordered part that is not placed. The files are written. Do not pass them on before that is repaired in the schematic: a number in `LCSC`, or *Exclude from position files* or *from bill of materials*.
 - `pcbcraft export pos <project.kicad_pro>` writes the raw KiCad position CSV.
 - `pcbcraft export cpl <project.kicad_pro>` writes the five-column JLCPCB CPL. A second run on an already corrected file mirrors the bottom again. Pass a fresh KiCad position file, not the previous CPL.
@@ -147,6 +148,7 @@ These types are not created by `tests init defaults`. `tests init type` writes o
 - `ParallelPassives` reports the equivalent of resistors that share both nets.
 - `SeriesPassives` reports the equivalent of two resistors or two capacitors whose middle net has only those two pins.
 - `Simulation` calculates a few parts over time with ngspice and fails when a signal leaves its limits. Find the answer with a script first, and make a test of it when a later change must not break it. For a ceramic capacitor write `keeps`, the share that voltage leaves of it, and no `value`: a value hides later changes of the schematic.
+- `Logic` runs tests in VHDL on the connections of the schematic and fails when chips do not work together. Find out with `ghdl_run` first, as the `pcbcraft-ghdl` skill says, and keep the test when it passes. It needs GHDL, and fails without it.
 - `EMCValidator` is the EMC risk screen. See the `emc` skill.
 
 Rails are objects with string `min` and `max`, both required, for example `"3.3V"`. A bare number is a schema error. Run `pcbcraft components sync` before these tests.

@@ -112,6 +112,7 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 - [`ParallelPassives`](tests/ParallelPassives.md) — the equivalent of resistors that share both nets.
 - [`SeriesPassives`](tests/SeriesPassives.md) — the equivalent of two resistors or two capacitors whose middle net has only those two pins.
 - [`Simulation`](tests/Simulation.md) — a few parts over time, calculated by ngspice. `expect` maps a name to a signal and its limits. Needs the program ngspice.
+- [`Logic`](tests/Logic.md) — whether chips work together: tests in VHDL on the connections of the schematic, run by GHDL. `benches` has one or more of them, each a line. Needs the program GHDL.
 - [`EMCValidator`](tests/EMCValidator.md) — geometric EMC risk screen. `checks` turns each subtest on or off and overrides its defaults.
 
 Run [`pcbcraft components sync`](parts.md#parts-of-the-project) before the catalog and electrical checks, and again when a part number changed. It fetches only the cards that are not there yet. A rail is an object with string `min` and `max`, both required (`"3.3V"`). A bare number is a schema error.
@@ -132,6 +133,14 @@ Each file is one check. Change `spec`. Paths inside it are relative to the JSON 
   }
 }
 ```
+
+### One variant
+
+A test that looks at parts takes the key `variant` in its `spec`, the name of a variant of KiCad 10: `"variant": "Lite"`. It then sees the parts and values of that variant. Without the key it sees the usual way to fit the board. To check several, write a file for each. A name that the schematic does not have is a [file that cannot run](#a-file-that-cannot-run).
+
+These types take it: `PartAvailability`, `CplRotation`, `CatalogValue`, `ResistorPower`, `VoltageRating`, `Divider`, `TimeConstant`, `ParallelPassives`, `SeriesPassives`, and `Simulation`. The copper is the same in every variant, so the tests of the board do not.
+
+### Skipped lines and groups
 
 `pcbcraft.yaml` in the current directory names lines that stay in the report and do not fail the run. The id is the type, a dot, and the line, for example `VoltageRating.C21`. A run without `--name` and `--group` names each entry that fits no line.
 

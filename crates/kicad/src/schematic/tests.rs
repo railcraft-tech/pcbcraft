@@ -6,7 +6,7 @@ use pcbcraft_domain::schematic::{drawn, shown, Look, Nets, Schematic};
 
 use super::read;
 use crate::command::KiCadCli;
-use crate::netlist::parse_design;
+use crate::netlist::Netlist;
 use crate::scratch::ScratchDir;
 
 /// The pins of parts by net, `U1.3`.
@@ -35,16 +35,8 @@ pub(crate) fn nets_of(schematic: &Schematic) -> Pins {
 
 /// What KiCad itself connects, from its netlist.
 fn nets_of_kicad(file: &Path) -> Pins {
-    let scratch = ScratchDir::new("demo-nets");
-    let output = scratch.join("nets.xml");
-    let words = [
-        "sch", "export", "netlist", "--format", "kicadxml", "--output",
-    ];
-    let mut args: Vec<String> = words.map(str::to_string).to_vec();
-    args.extend([output.display().to_string(), file.display().to_string()]);
-    KiCadCli::from_env().run(&args).unwrap();
-    let (_, groups) = parse_design(&std::fs::read_to_string(&output).unwrap()).unwrap();
-    let nets = groups.into_iter().map(|group| {
+    let list = Netlist::of(&KiCadCli::from_env(), file).unwrap();
+    let nets = list.groups().into_iter().map(|group| {
         let pins = group.pins.into_iter();
         let pins = pins.map(|pin| format!("{}.{}", pin.reference, pin.number));
         (shown(&group.name), pins.collect())

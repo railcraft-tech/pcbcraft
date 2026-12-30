@@ -128,6 +128,7 @@ A rectangle with a title in it is a group, also when a person drew it. It grows,
 
 For a new revision:
 
+- **A variant** (KiCad 10: one board, fitted in several ways): `s.variants` lists them. `d.variant("Lite")` makes one, then `d.set("R1", #{ variant: "Lite", value: "22k" })` or `#{ variant: "Lite", dnp: true }` says what is different in it. Without `variant` a step changes the usual way, for all variants that say nothing else. Do not copy a project or draw a part twice for this.
 - **Another symbol for a part**: `d.set("U1", #{ symbol: "Library:Name", value: ... })`, and `d.refresh_symbol("U1")` when its symbol was corrected in the library. Never delete the part and place it again: it would lose its id, its fields, and its footprint on the board. Read `gonePins` and `newPins` in the answer.
 - **Leftovers**: `s.problems()` lists lines, labels, and supply symbols that no part is connected to as `orphan`. `d.sweep()` takes them away, and `d.clear("MCU")` takes loose texts and drawings. Say what goes before you apply it, because a label can wait for a part that comes later.
 - **Texts that are not true any more**, such as an I2C address or the name of a chip: `d.set_text(id, #{ text: "..." })`, with the ids of `s.sheets` under `notes`. After a change of a part look through these texts, because nothing else finds them.

@@ -3,6 +3,8 @@
 //! Places are whole numbers of KiCad's unit, 0.1 µm, because things on a sheet
 //! connect where their points are exactly the same. y grows downward.
 
+use crate::variant::Variant;
+
 mod boxes;
 mod bus;
 mod cut;
@@ -58,6 +60,8 @@ pub struct Schematic {
     pub pages: Vec<Page>,
     /// Buses that have a name of their own, with their members.
     pub aliases: Vec<(String, Vec<String>)>,
+    /// The ways to fit the board besides the usual one.
+    pub variants: Vec<Variant>,
 }
 
 /// One use of a sheet in the project.

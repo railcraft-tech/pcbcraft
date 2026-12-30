@@ -50,6 +50,21 @@ pcbcraft export cpl board.kicad_pro --use-fallback SW1,SW2
 
 `SW1` takes the first number of the field, and `SW1=C318884` a certain one. Parts that shared a row of the bill get rows of their own when only some of them change. A part without the field, or a number that is not in it, is an error. Give both commands the same list: the turn of a part belongs to its number, so a CPL made without the option can turn the spare part the wrong way.
 
+### Variants
+
+KiCad 10 knows variants of a design: one board that is fitted in several ways. `--variant` takes the name of one, for `export bom`, `pos`, `cpl`, `gerbers`, and `2d`:
+
+```text
+pcbcraft export bom board.kicad_pro --variant Lite
+pcbcraft export cpl board.kicad_pro --variant Lite
+```
+
+The lists have the parts, values, and numbers of that variant, and the picture leaves out the 3D models of parts that are not fitted. The name of the variant comes into the name of the file: `board-Lite-bom.csv`. Without `--variant` you get the usual way to fit the board, also when KiCad shows another one.
+
+The name has to be written as in KiCad, with the same capital letters. A wrong one is an error here, because `kicad-cli` would take it for the usual board and say nothing. The CPL, the Gerbers, and the picture come from the board, so the board has to know the variant too: [`kicad update-pcb`](kicad.md#update-the-board-from-the-schematic) brings it there from the schematic. A position file that you pass yourself is of one variant already, so `--variant` does not go with it.
+
+A script can [make variants](scripting-api/SchematicDraft.md#variantname), and a test can [look at one](tests.md#one-variant).
+
 ### corrections.yaml
 
 This file has the turns and offsets that only your project needs. Name it in `pcbcraft.yaml`, and `export cpl` and the test [`CplRotation`](tests/CplRotation.md) both read it:

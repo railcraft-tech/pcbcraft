@@ -175,6 +175,23 @@ Other `value`, `footprint`, `fields`, `dnp`, `in_bom`, or `in_pos`, for all unit
 
 The answer adds `symbol`, `area`, `pins`, `gonePins`, an array of `pin` and the `net` that it was on, `newPins`, the numbers of pins that the old symbol did not have, and `renamedPins`, `renumberedPins`, and `retypedPins` with `was` and `is`, the first and the last also with `pin`. A pin that has the type `no_connect` now can be on no net, so give its net away with `disconnect`. `isChanged` is `false` when nothing was new. New pins are open until something connects them. Lines at pins that are where they were stay, and the others are drawn anew.
 
+With `variant`, the step is about one [variant](#variantname) only, and the usual way stays as it is: `d.set("R1", #{ variant: "Lite", value: "22k" })`. It then takes `value`, `fields`, `dnp`, `in_bom`, and `in_pos`. Symbol and footprint are the same in every variant, because the board is. A field has to be there already, also when it is empty: KiCad takes no notice of others. On a sheet that is shown several times, only the part with this reference is different. The answer has `differs`: all that is not as usual for the part in this variant. To undo a difference, set what is usual.
+
+### .variant(name)
+
+A new variant of the design, or one that is there already: another way to fit the same board. The answer has `isNew`. `set` then says what is different in it. A name that no `variant` made and the project does not have is an error in `set`, so that a slip of the pen does not become a variant.
+
+```rhai
+// needs: schematic
+let d = schematic().draft();
+d.variant("Lite");
+d.set("C2", #{ variant: "Lite", dnp: true });
+d.set("R1", #{ variant: "Lite", value: "22k" });
+d.as_schematic().part("R1").variants                // #{ "Lite": #{ value: "22k" } }
+```
+
+A variant is written only where a part is different in it. So a new one in which every part is as usual cannot be saved: `unusedVariants` in the [summary](#summary) names it. Make such a one in KiCad. The [exports](../exporting.md#variants) and the [tests](../tests.md#one-variant) take the name of a variant.
+
 ### .refresh_symbol(reference, args)
 
 Take over what is new in the library for the symbol that the part has, for example after its pins were corrected in KiCad's symbol editor. It is `set` with the same symbol: it takes `pins_by` and `force`, and has the same answer. The other parts with this symbol stay as they are.
@@ -312,7 +329,7 @@ What the draft adds up to:
 
 | Key | Meaning |
 |---|---|
-| `ok` | The next seven lists are empty |
+| `ok` | The next eight lists are empty |
 | `refused` | Parts that were not placed or moved, or did not get another symbol, and have no other place yet: `ref`, `step`, and `near`, what they would be too near to |
 | `violations` | What the draft makes hard to read, as [`problems`](Schematic.md#problems) has it, with `group` and with `at` counted from its zero. A flaw that was there before counts only when one of the two things came there or moved |
 | `noRoom` | What was asked for and has no place on the paper: a group, or a line or a label at a pin, also at one on the box of a sheet. `near` names up to three things that are in the way at a pin. `U4 itself` means that the pin points into its own symbol |
@@ -320,6 +337,7 @@ What the draft adds up to:
 | `withoutSource` | Supply nets on which KiCad finds no source |
 | `wrong` | Connections that are drawn differently than asked. It should never happen, and `apply` does not save them |
 | `badFootprints` | Footprints of new or changed parts that no library has, or that have no pad for a pin: `footprint`, `parts`, and `what`. KiCad says so only when it updates the board. `apply` saves them |
+| `unusedVariants` | New variants in which no part is different. `apply` does not save the draft then, because KiCad would not know them |
 | `sheets` | Each sheet that changes: `sheet`, `file`, `isNew`, `size`, `lines`, `signs`, the number of labels and supply symbols, the `boxes` of other sheets on it that are new or changed, with `sheet` and `area`, and the `groups` that change, with `area`, `zero`, where the zero of the group is on the sheet, `parts`, and `isNew` |
 | `labels` | Nets with labels instead of a line: `net`, `sheet`, and `why`. `far`: the line would be longer than 48 steps or bend more than twice. `blocked`: something is in its way |
 | `madeUpNames` | Nets that are named after a pin |

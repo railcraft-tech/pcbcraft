@@ -53,6 +53,10 @@ impl ValidatorInterface for CplRotation {
         &["supplier"]
     }
 
+    fn knows_variants(&self) -> bool {
+        true
+    }
+
     fn schema(&self) -> Value {
         spec_schema(
             json!({
@@ -67,7 +71,9 @@ impl ValidatorInterface for CplRotation {
         let spec: Spec = serde_json::from_value(spec.clone()).context("spec CplRotation")?;
         let project = Path::new(&spec.project);
         let corrections = spec.local.as_deref().or(ctx.corrections);
-        let files = ctx.placements.placement_files(project, corrections)?;
+        let files = ctx
+            .placements
+            .placement_files(project, ctx.variant, corrections)?;
         let unused = files.unused_corrections.as_deref().map(unused_line);
         let board = ctx.boards.footprints(project)?;
         let graph = ctx.graph.load(project)?;

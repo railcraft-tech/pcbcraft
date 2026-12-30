@@ -1070,6 +1070,7 @@ impl Work<'_> {
             sheets,
             pages: self.schematic.pages.clone(),
             aliases: self.schematic.aliases.clone(),
+            ..Schematic::default()
         };
         let net_of = found.add(0, &drawn);
         for frame in there() {
@@ -1097,7 +1098,7 @@ impl Work<'_> {
                     parent: None,
                     ..own
                 }],
-                aliases: Vec::new(),
+                ..Schematic::default()
             };
             for (end, net) in found.add(index + 1, &alone) {
                 let end = End {
@@ -1280,11 +1281,8 @@ impl Work<'_> {
                 for path in &paths {
                     let number = last.entry(prefix.clone()).or_default();
                     *number += 1;
-                    symbol.uses.push(Use {
-                        path: path.to_string(),
-                        reference: format!("{prefix}{number:02}"),
-                        unit: symbol.unit,
-                    });
+                    let own = format!("{prefix}{number:02}");
+                    symbol.uses.push(Use::new(path, &own, symbol.unit));
                 }
                 if let Some(first) = symbol.uses.first().map(|used| used.reference.clone()) {
                     symbol.set("Reference", &first);

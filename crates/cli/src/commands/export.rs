@@ -18,6 +18,7 @@ use pcbcraft_domain::geometry::{
 use pcbcraft_domain::net_class::format_mm;
 use pcbcraft_domain::parts::{FallbackChoice, LCSC_FIELDS};
 use pcbcraft_domain::project::Project;
+use pcbcraft_domain::variant::ensure_known;
 use pcbcraft_kicad::board_setup::{loose_rules, LooseRules};
 use pcbcraft_kicad::dxf::parse_outline;
 use pcbcraft_kicad::excellon;
@@ -59,12 +60,49 @@ pub fn two_d(cwd: &Path, args: &TwoDArgs) -> Outcome {
     Outcome::from_result(two_d_result(cwd, args))
 }
 
+/// What the names of its files begin with, `radio-Lite` for a variant.
+fn stem_of(project: &Project, variant: Option<&str>) -> String {
+    let stem = project.stem();
+    let Some(name) = variant else {
+        return stem;
+    };
+    let is_kept = |own: char| own.is_alphanumeric() || "._-".contains(own);
+    let name = name.replace(|own| !is_kept(own), "-");
+    format!("{stem}-{name}")
+}
+
 /// The boards of a panel. Its own project has no schematic, and theirs have one.
 #[derive(Default)]
 struct OfPanel {
     boards: Vec<PathBuf>,
     /// Of each board, in the same order.
     parts: Vec<PanelPart>,
+    /// Which boards do not have the variant.
+    note: String,
+}
+
+impl OfPanel {
+    /// The variant that each board is fitted in. Two projects need not have the same
+    /// ones, and a board without this one is fitted the usual way.
+    fn variants<'a>(
+        &mut self,
+        schematics: &[PathBuf],
+        name: &'a str,
+    ) -> Result<Vec<Option<&'a str>>> {
+        let kicad = KiCad::from_env();
+        let known = schematics.iter().map(|own| kicad.variants(own));
+        let known = known.collect::<Result<Vec<_>>>()?;
+        ensure_known(name, known.iter().flatten().map(String::as_str))?;
+        let variants = known.iter().zip(&self.parts).map(|(known, part)| {
+            let is_there = known.iter().any(|own| own == name);
+            if let Some(board) = part.name.as_ref().filter(|_| !is_there) {
+                self.note +=
+                    &format!("{board} has no variant {name}, so its parts are the usual ones\n");
+            }
+            is_there.then_some(name)
+        });
+        Ok(variants.collect())
+    }
 }
 
 fn of_panel(project: &Project) -> Result<Option<OfPanel>> {
@@ -92,6 +130,7 @@ fn of_panel(project: &Project) -> Result<Option<OfPanel>> {
     Ok(Some(OfPanel {
         parts: parts.collect(),
         boards,
+        note: String::new(),
     }))
 }
 
@@ -115,8 +154,9 @@ fn panel_note(board: &Path) -> String {
 /// is from. The boards of a panel keep theirs.
 fn bills(
     project: &Project,
-    of: Option<&mut OfPanel>,
+    mut of: Option<&mut OfPanel>,
     named: Option<&Path>,
+    variant: Option<&str>,
     choices: &[FallbackChoice],
 ) -> Result<Vec<(PathBuf, JlcpcbBom)>> {
     let schematics = match &of {
@@ -136,18 +176,22 @@ fn bills(
         Some(of) => choices_of(choices, &of.parts)?,
         None => vec![choices.to_vec()],
     };
+    for schematic in &schematics {
+        require_file(schematic, "schematic")?;
+    }
+    let variants = match (&mut of, variant) {
+        (Some(of), Some(name)) if schematics.len() > 1 => of.variants(&schematics, name)?,
+        _ => vec![variant; schematics.len()],
+    };
     let dir = ScratchDir::new("bom");
     let temp = dir.join("bom.csv");
     let kicad = KiCad::from_env();
-    let bills = schematics
-        .into_iter()
-        .zip(choices)
-        .map(|(schematic, choices)| {
-            require_file(&schematic, "schematic")?;
-            kicad.export_bom(&schematic, &temp)?;
-            let bom = jlcpcb_bom(&fs::read_to_string(&temp)?, &choices)?;
-            Ok((schematic, bom))
-        });
+    let each = schematics.into_iter().zip(variants).zip(choices);
+    let bills = each.map(|((schematic, variant), choices)| {
+        kicad.export_bom(&schematic, variant, &temp)?;
+        let bom = jlcpcb_bom(&fs::read_to_string(&temp)?, &choices)?;
+        Ok((schematic, bom))
+    });
     let bills = bills.collect::<Result<Vec<_>>>()?;
     for (part, (_, bom)) in of.into_iter().flat_map(|of| &mut of.parts).zip(&bills) {
         part.bom = bom.csv.clone();
@@ -164,8 +208,8 @@ fn bom_result(cwd: &Path, args: &BomArgs) -> Result<Outcome> {
     )?;
     let choices = FallbackChoice::parse_all(&args.use_fallback)?;
     let mut of_panel = of_panel(&project)?;
-    let named = args.schematic.as_deref();
-    let bills = bills(&project, of_panel.as_mut(), named, &choices)?;
+    let (named, variant) = (args.schematic.as_deref(), args.variant.as_deref());
+    let bills = bills(&project, of_panel.as_mut(), named, variant, &choices)?;
     let mut files: Vec<SavedFile> = bills.iter().map(|(own, _)| SavedFile::of(own)).collect();
     let of_panel = of_panel.as_ref();
     let csv = match of_panel {
@@ -177,7 +221,7 @@ fn bom_result(cwd: &Path, args: &BomArgs) -> Result<Outcome> {
         files.push(SavedFile::of(board));
         let dir = ScratchDir::new("bom");
         let temp = dir.join("pos.csv");
-        KiCad::from_env().export_pos(board, &temp)?;
+        KiCad::from_env().export_pos(board, variant, &temp)?;
         let positions = fs::read_to_string(&temp)?;
         if !is_header_only(&positions) {
             compared = match of_panel {
@@ -205,10 +249,11 @@ fn bom_result(cwd: &Path, args: &BomArgs) -> Result<Outcome> {
     let file = csv_file(
         cwd,
         args.output.as_deref(),
-        format!("{}-bom.csv", project.stem()),
+        format!("{}-bom.csv", stem_of(&project, variant)),
         csv,
     );
     let file = file.after(&project.board.as_deref().map_or(String::new(), panel_note));
+    let file = file.after(of_panel.map_or("", |of| &of.note));
     let file = match compared {
         Some(compared) => with_comparison(file, &compared),
         // Nothing is placed yet, so there is no CPL that could differ.
@@ -245,12 +290,13 @@ fn pos_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let saved = SavedFile::of(board);
     let dir = ScratchDir::new("pos");
     let temp = dir.join("pos.csv");
-    KiCad::from_env().export_pos(board, &temp)?;
+    let variant = args.variant.as_deref();
+    KiCad::from_env().export_pos(board, variant, &temp)?;
     let text = fs::read_to_string(&temp)?;
     Ok(csv_file(
         cwd,
         args.output.as_deref(),
-        format!("{}-pos.csv", project.stem()),
+        format!("{}-pos.csv", stem_of(&project, variant)),
         text,
     )
     .after(&panel_note(board))
@@ -272,6 +318,7 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
     let mut report = panel_note(&lists.origin);
     let (csv, changes, compared) = match &mut lists.of_panel {
         Some(of) => {
+            report += &of.note;
             let is_one = of.boards.len() == 1;
             for (board, part) in of.boards.iter().zip(&mut of.parts) {
                 // Boards from two projects have corrections of their own.
@@ -347,6 +394,7 @@ fn assembly_lists(cwd: &Path, args: &CplArgs) -> Result<AssemblyLists> {
     let input = args.input.as_ref().map(|path| place(cwd, path));
     let table = input.filter(|path| path.extension().is_some_and(|own| own == "csv"));
     match table {
+        Some(_) if args.variant.is_some() => bail!("--variant needs the project. A position file has the parts of one variant already"),
         Some(_) if !choices.is_empty() => bail!("--use-fallback needs the project, whose symbols name the spare parts. With a position file, the file of --bom says what is ordered"),
         Some(path) => lists_of_table(path, args.bom.as_ref().map(|bom| place(cwd, bom))),
         None => lists_of_project(cwd, args, &choices),
@@ -379,20 +427,20 @@ fn lists_of_project(
     let mut of_panel = of_panel(&project)?;
     let board = project.board.as_ref().context("no board")?;
     require_file(board, "board")?;
-    let named = args.schematic.as_deref();
-    let bills = bills(&project, of_panel.as_mut(), named, choices)?;
+    let (named, variant) = (args.schematic.as_deref(), args.variant.as_deref());
+    let bills = bills(&project, of_panel.as_mut(), named, variant, choices)?;
     let files = bills.iter().map(|(schematic, _)| schematic).chain([board]);
     let saved = files.map(|file| SavedFile::of(file)).collect();
     let dir = ScratchDir::new("cpl");
     let pos_path = dir.join("pos.csv");
-    KiCad::from_env().export_pos(board, &pos_path)?;
+    KiCad::from_env().export_pos(board, variant, &pos_path)?;
     let bom = bills.into_iter().next().map(|(_, bom)| bom.csv);
     Ok(AssemblyLists {
         positions: fs::read_to_string(&pos_path)?,
         bom: bom.filter(|_| of_panel.is_none()),
         of_panel,
         origin: board.clone(),
-        stem: project.stem(),
+        stem: stem_of(&project, variant),
         saved,
     })
 }
@@ -423,10 +471,11 @@ fn gerbers_result(cwd: &Path, args: &FileArgs) -> Result<Outcome> {
     let saved = SavedFile::of(board);
     let dir = ScratchDir::new("gerber");
     let kicad = KiCad::from_env();
-    kicad.export_gerbers(board, &dir)?;
+    let variant = args.variant.as_deref();
+    kicad.export_gerbers(board, variant, &dir)?;
     kicad.export_drill_split(board, &dir)?;
     let bytes = zip_bytes(&dir)?;
-    let name = format!("{}-gerbers.zip", project.stem());
+    let name = format!("{}-gerbers.zip", stem_of(&project, variant));
     let target = Target::of(cwd, args.output.as_deref(), &name);
     let file = Outcome::file(name, MediaType::Zip, bytes, target);
     let note = panel_note(board) + rules_note(&kicad, board).as_str();
@@ -580,10 +629,13 @@ fn two_d_result(cwd: &Path, args: &TwoDArgs) -> Result<Outcome> {
     // The camera is always aimed explicitly, so the pixel frame does not
     // depend on how KiCad fits a whole board by itself.
     let camera = render_frame(board_window, square);
-    let name = picture_name(&project.stem(), args.symbol.as_deref(), requested);
+    let variant = args.variant.as_deref();
+    let stem = stem_of(&project, variant);
+    let name = picture_name(&stem, args.symbol.as_deref(), requested);
     let dir = ScratchDir::new("2d");
     let temp = dir.join("render.png");
-    kicad.render_top(board, &temp, args.width, face.render_side(), camera)?;
+    let side = face.render_side();
+    kicad.render_top(board, variant, &temp, args.width, side, camera)?;
     let bytes = fs::read(&temp)?;
     let (width, height) = png_size(&bytes)?;
     let frame = camera.pixels(board_window, args.width, width, height, face == Face::Back);

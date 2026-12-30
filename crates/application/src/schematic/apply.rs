@@ -64,7 +64,8 @@ pub fn apply(desk: &Desk, draft: &mut Draft, proposal: &Proposal) -> Result<Valu
         "violations": summary["violations"],
         "noRoom": summary["noRoom"],
     });
-    if let Some(problem) = hard_to_read(&summary, proposal) {
+    let problem = unused_variants(&summary);
+    if let Some(problem) = problem.or_else(|| hard_to_read(&summary, proposal)) {
         answer["problem"] = json!(problem);
         return Ok(answer);
     }
@@ -110,6 +111,20 @@ pub fn apply(desk: &Desk, draft: &mut Draft, proposal: &Proposal) -> Result<Valu
         answer["note"] = json!(desk.after_saving());
     }
     Ok(answer)
+}
+
+/// A new variant without a part in it would be lost, because it is only written
+/// where a part differs.
+fn unused_variants(summary: &Value) -> Option<String> {
+    let unused = summary["unusedVariants"].as_array().into_iter().flatten();
+    let names: Vec<&str> = unused.filter_map(Value::as_str).collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "No part differs in the new variant {}, so KiCad would not know of it. Change a part \
+             in it with set and variant, or make the variant in KiCad.",
+            names.join(", ")
+        )
+    })
 }
 
 /// Why a draft is too hard to read to be saved, and what to do about it.

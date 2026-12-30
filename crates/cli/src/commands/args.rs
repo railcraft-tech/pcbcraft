@@ -167,6 +167,9 @@ pub struct FileArgs {
     pub input: Option<PathBuf>,
     #[arg(short, long)]
     pub output: Option<PathBuf>,
+    /// A variant of KiCad 10, by its name [default: the usual way to fit the board].
+    #[arg(long, value_name = "NAME")]
+    pub variant: Option<String>,
     #[arg(long)]
     pub schematic: Option<PathBuf>,
     #[arg(long)]
@@ -180,6 +183,9 @@ pub struct BomArgs {
     pub input: Option<PathBuf>,
     #[arg(short, long)]
     pub output: Option<PathBuf>,
+    /// A variant of KiCad 10, by its name [default: the usual way to fit the board].
+    #[arg(long, value_name = "NAME")]
+    pub variant: Option<String>,
     /// Order a spare part from the field LCSC-Fallback: `SW1,SW2` takes the
     /// best one of each, `SW1=C318884` a certain one.
     #[arg(long, value_delimiter = ',', value_name = "REF[=NUMBER]")]
@@ -199,6 +205,9 @@ pub struct CplArgs {
     pub output: Option<PathBuf>,
     #[arg(long)]
     pub bom: Option<PathBuf>,
+    /// A variant of KiCad 10, by its name [default: the usual way to fit the board].
+    #[arg(long, value_name = "NAME")]
+    pub variant: Option<String>,
     /// Order a spare part from the field LCSC-Fallback: `SW1,SW2` takes the
     /// best one of each, `SW1=C318884` a certain one.
     #[arg(long, value_delimiter = ',', value_name = "REF[=NUMBER]")]
@@ -273,6 +282,11 @@ pub struct TwoDArgs {
     #[arg(long, default_value_t = 1024)]
     #[serde(default = "default_width")]
     pub width: u32,
+    /// A variant of KiCad 10, by its name. Parts that it leaves out are not in the
+    /// picture [default: the usual way to fit the board].
+    #[arg(long, value_name = "NAME")]
+    #[serde(default)]
+    pub variant: Option<String>,
     /// A mark drawn on the picture in board millimetres, as JSON, for example
     /// `{"kind":"arrow","from":[10,20],"to":[15,20]}`. Repeatable.
     #[arg(long, value_parser = super::marks::mark_json)]
@@ -305,6 +319,7 @@ impl Default for TwoDArgs {
             side: None,
             around_space: None,
             width: default_width(),
+            variant: None,
             mark: Vec::new(),
             labels: false,
             grid: None,

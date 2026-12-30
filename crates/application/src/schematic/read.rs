@@ -7,12 +7,13 @@ use pcbcraft_domain::schematic::{
     flaws, mm, Area, Flaw, FlawKind, Found, LibSymbol, NoteKind, Page, Place, Plan, Sheet, Spot,
     Symbol, Turn, GRID,
 };
+use pcbcraft_domain::variant::Variation;
 use serde_json::{json, Value};
 
 use super::draft::round;
 use super::steps::{Clearable, MirrorWord};
 use super::take::swept_json;
-use super::Basis;
+use super::{Basis, Sheets};
 
 /// A length in steps of 1.27 mm, whole on the grid.
 pub(super) fn steps(units: i64) -> Value {
@@ -64,6 +65,30 @@ pub(super) fn pins_json(symbol: &Symbol, unit: u32) -> Value {
     pins.collect()
 }
 
+/// What a variant changes about a part, by the names that `set` has.
+pub(super) fn variation_json(own: &Variation) -> Value {
+    let mut value = json!({});
+    let marks = [
+        ("dnp", own.dnp),
+        ("in_bom", own.in_bom),
+        ("on_board", own.on_board),
+        ("in_pos", own.in_pos),
+    ];
+    for (name, mark) in marks {
+        if let Some(mark) = mark {
+            value[name] = json!(mark);
+        }
+    }
+    let mut fields = own.fields.clone();
+    if let Some(own) = fields.remove("Value") {
+        value["value"] = json!(own);
+    }
+    if !fields.is_empty() {
+        value["fields"] = json!(fields);
+    }
+    value
+}
+
 /// A flaw of a sheet.
 pub(super) fn flaw_json(sheet: &Sheet, path: &str, flaw: &Flaw) -> Value {
     let mut value = json!({
@@ -109,9 +134,17 @@ impl PartOnNets {
     }
 }
 
-impl Basis {
+impl Sheets {
     fn page_name(&self, page: usize) -> &str {
         &self.schematic.pages[page].name
+    }
+
+    /// The ways to fit the board besides the usual one.
+    pub fn variants(&self) -> Value {
+        let variants = self.schematic.variants.iter();
+        variants
+            .map(|own| json!({"name": own.name, "description": own.description}))
+            .collect()
     }
 
     /// Every page with its file, its groups, and how many parts it has, by the page
@@ -227,6 +260,12 @@ impl Basis {
         value["fields"] = fields
             .map(|field| (field.name.clone(), json!(field.value)))
             .collect();
+        if !self.schematic.variants.is_empty() {
+            let own = symbol.used_on(path).into_iter();
+            let own = own.flat_map(|used| &used.variants);
+            let own = own.map(|(name, own)| (name.clone(), variation_json(own)));
+            value["variants"] = own.collect();
+        }
         if let Place::Group(group) = found.place {
             value["group"] = json!(self.plan.groups()[group].name);
         }
@@ -351,21 +390,6 @@ impl Basis {
         }))
     }
 
-    /// A symbol of the libraries: its pins as they are when it is not turned.
-    pub fn symbol(&self, id: &str) -> Result<Value> {
-        let lib = self.libraries.symbol(id, &self.schematic)?;
-        Ok(symbol_json(&lib))
-    }
-
-    /// The symbols with all of the words in their name, keywords, or description.
-    pub fn find_symbol(&self, words: &str) -> Result<Value> {
-        let found = self.libraries.find_symbols(words)?.into_iter();
-        let found = found.take(MOST_FOUND);
-        Ok(found
-            .map(|own| json!({"symbol": own.id, "description": own.description}))
-            .collect())
-    }
-
     /// What makes the sheets hard to read, and what no part is connected to.
     pub fn problems(&self) -> Value {
         let mut found = Vec::new();
@@ -386,6 +410,23 @@ impl Basis {
             }));
         }
         json!(found)
+    }
+}
+
+impl Basis {
+    /// A symbol of the libraries: its pins as they are when it is not turned.
+    pub fn symbol(&self, id: &str) -> Result<Value> {
+        let lib = self.libraries.symbol(id, &self.schematic)?;
+        Ok(symbol_json(&lib))
+    }
+
+    /// The symbols with all of the words in their name, keywords, or description.
+    pub fn find_symbol(&self, words: &str) -> Result<Value> {
+        let found = self.libraries.find_symbols(words)?.into_iter();
+        let found = found.take(MOST_FOUND);
+        Ok(found
+            .map(|own| json!({"symbol": own.id, "description": own.description}))
+            .collect())
     }
 }
 

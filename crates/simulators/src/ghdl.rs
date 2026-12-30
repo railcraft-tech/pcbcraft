@@ -40,9 +40,9 @@ impl Ghdl {
     }
 }
 
-impl LogicSimulator for Ghdl {
-    fn run(&self, job: &LogicJob, dir: &Path, limit: Duration) -> Result<LogicLog> {
-        let own = folder(&self.scratch)?;
+impl Ghdl {
+    /// Runs with `own` for the files of the run.
+    fn run_in(&self, own: &Path, job: &LogicJob, dir: &Path, limit: Duration) -> Result<LogicLog> {
         let mut files = Vec::new();
         for (name, text) in &job.files {
             let path = own.join(name);
@@ -96,6 +96,16 @@ impl LogicSimulator for Ghdl {
     }
 }
 
+impl LogicSimulator for Ghdl {
+    fn run(&self, job: &LogicJob, dir: &Path, limit: Duration) -> Result<LogicLog> {
+        let own = folder(&self.scratch)?;
+        let log = self.run_in(&own, job, dir, limit);
+        // One question can take hundreds of runs, each with a library of its own.
+        let _ = fs::remove_dir_all(&own);
+        log
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -146,5 +156,9 @@ mod tests {
             .unwrap();
         assert!(!own.has_run);
         assert_eq!(own.text.lines().count(), 1);
+        let left = fs::read_dir(dir.path()).unwrap().flatten();
+        assert!(!left
+            .map(|own| own.path())
+            .any(|own| own.join("a.vhd").exists()));
     }
 }

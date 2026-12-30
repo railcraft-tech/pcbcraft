@@ -137,7 +137,9 @@ impl Project {
         let board = self.path(board);
         let folder = self.path(&format!("gerbers-{}", board.file_stem().unwrap().display()));
         std::fs::create_dir_all(&folder).unwrap();
-        KiCad::from_env().export_gerbers(&board, &folder).unwrap();
+        KiCad::from_env()
+            .export_gerbers(&board, None, &folder)
+            .unwrap();
         let files = std::fs::read_dir(&folder).unwrap();
         let files = files.filter_map(|file| {
             let path = file.unwrap().path();
@@ -454,6 +456,55 @@ fn different_boards_are_each_what_they_are_alone() {
     let error = String::from_utf8(run.stderr).unwrap();
     let is_refused = !run.status.success() && error.contains("2 and 4 copper layers");
     assert!(is_refused, "{error}");
+}
+
+#[test]
+#[ignore = "needs kicad-cli"]
+fn a_variant_is_that_of_the_boards_that_have_it() {
+    let project = Project::of("variants", Path::new(FIXTURE));
+    for kind in ["sch", "pcb", "pro"] {
+        let other = project.path(&format!("other.kicad_{kind}"));
+        std::fs::copy(project.path(&format!("board.kicad_{kind}")), other).unwrap();
+    }
+    for file in ["board.kicad_sch", "channel.kicad_sch", "board.kicad_pcb"] {
+        let kind = if file.ends_with("sch") { "sch" } else { "pcb" };
+        let upgrade = Command::new(std::env::var("KICAD_CLI").unwrap_or("kicad-cli".into()))
+            .args([kind, "upgrade", "--force"])
+            .arg(project.path(file))
+            .output();
+        assert!(upgrade.unwrap().status.success());
+    }
+    let script = r#"
+        let d = schematic("board.kicad_pro").draft();
+        d.variant("Small");
+        d.set("R1", #{ variant: "Small", value: "22k" });
+        d.set("R2", #{ variant: "Small", dnp: true });
+        d.apply();
+    "#;
+    std::fs::write(project.path("own.rhai"), script).unwrap();
+    project.pcbcraft(&["script", "run", "own.rhai"]);
+    project.pcbcraft(&["kicad", "update-pcb", "board.kicad_pro", "--apply"]);
+    project.panel(&["board.kicad_pro", "other.kicad_pro"]);
+
+    let made = "panel/board-other-panel.kicad_pro";
+    let run = project.run(&["export", "bom", made, "--variant", "Small", "-o", "-"]);
+    let [bom, said] = [run.stdout, run.stderr].map(|text| String::from_utf8(text).unwrap());
+    let value = |part: &str| {
+        let row = rows(&bom).into_iter();
+        let mut row = row.filter(|row| row[0].split(',').any(|own| own == part));
+        row.next().map(|row| row[1].clone())
+    };
+    assert_eq!(value("R1_B1").as_deref(), Some("22k"));
+    assert_eq!(value("R1_B2").as_deref(), Some("10k"));
+    assert_eq!(value("R2_B1"), None);
+    assert!(value("R2_B2").is_some());
+    assert!(said.contains("other has no variant Small"), "{said}");
+    // The two lists agree about what is not fitted.
+    assert!(run.status.success(), "{said}");
+
+    let wrong = project.run(&["export", "bom", made, "--variant", "small"]);
+    let wrong = String::from_utf8(wrong.stderr).unwrap();
+    assert!(wrong.contains("did you mean 'Small'"), "{wrong}");
 }
 
 #[test]

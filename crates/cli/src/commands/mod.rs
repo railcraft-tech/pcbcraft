@@ -92,12 +92,15 @@ pub fn tools() -> &'static [Tool] {
 }
 
 fn registry() -> Vec<Tool> {
+    let variant = json!({"type": "string", "description": "A variant of KiCad 10, by its name. Omit it for the usual way to fit the board."});
     let files = json!({
         "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
         "output": {"type": "string", "description": "Output file, relative to cwd. Omit it for the default name next to the project. - prints a text file, and inline returns the file in the response."},
         "schematic": {"type": "string", "description": "The .kicad_sch file, when it is not next to the project file."},
         "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
     });
+    let mut in_variant = files.clone();
+    in_variant["variant"] = variant.clone();
     let use_fallback = json!({
         "type": "array",
         "items": {"type": "string"},
@@ -179,7 +182,7 @@ fn registry() -> Vec<Tool> {
             description: "Save a finished draft of the schematic, as the last step of a change. Plan first with schematic().draft() in script_run: it draws the lines, labels, and frames, refuses what overlaps, and shows pictures. KiCad checks a copy: its netlist has to be that of the draft, and its ERC no worse than before. Then the sheets are saved, all or none. Otherwise on_errors decides. ok true: confirmed and saved. takenBack true: the project is as before, go back to the draft. kept true: the change waits in a copy; end it with kicad_resolve and document schematic. The schematic editor of KiCad 10 has to be closed, and the user opens it again to see the change. That of KiCad 11 may stay open when everything in it is saved, and shows the change at once. In a script, apply() of a schematic draft does the same.",
             input_schema: schema(
                 json!({
-                    "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All steps of the draft, exactly as its items() returns them, each with its kind: sheet, group, place, move, set, delete, clear, sweep, connect, net, power, source, disconnect, no_connect, text, or set_text, and the arguments that the method of that name takes. Places are in steps of 1.27 mm."},
+                    "changes": {"type": "array", "items": {"type": "object", "additionalProperties": true}, "description": "All steps of the draft, exactly as its items() returns them, each with its kind: sheet, group, place, move, set, variant, delete, clear, sweep, connect, net, power, source, disconnect, no_connect, text, or set_text, and the arguments that the method of that name takes. Places are in steps of 1.27 mm."},
                     "name": {"type": "string", "description": "What the change is called, for example \"USB input\". Made from the steps when left out."},
                     "on_errors": {"type": "string", "enum": kicad::ON_ERRORS, "description": "When KiCad finds new errors or other connections than the draft: take_back drops the change, keep leaves it in a copy that can be opened in KiCad. Defaults to kicad.on_errors in pcbcraft.yaml, otherwise take_back."},
                     "accept": {"type": "array", "items": {"type": "string", "enum": kicad::READING_RULES}, "description": "Rules for reading that the draft may break, as rule in violations names them, for example [\"near\"] on a sheet that is as dense already. All others still hold."},
@@ -380,7 +383,7 @@ fn registry() -> Vec<Tool> {
             name: "export_bom",
             description: "Write a JLCPCB-shaped bill of materials.",
             input_schema: {
-                let mut properties = files.clone();
+                let mut properties = in_variant.clone();
                 properties["use_fallback"] = use_fallback.clone();
                 schema(properties, &[])
             },
@@ -389,7 +392,7 @@ fn registry() -> Vec<Tool> {
         tool! {
             name: "export_pos",
             description: "Write the raw KiCad position file.",
-            input_schema: schema(files.clone(), &[]),
+            input_schema: schema(in_variant.clone(), &[]),
             run: |cwd, args: args::FileArgs| export::pos(cwd, &args),
         },
         tool! {
@@ -400,6 +403,7 @@ fn registry() -> Vec<Tool> {
                     "input": {"type": "string", "description": "A project, a board, or an existing KiCad position CSV. Defaults to the project in cwd."},
                     "output": {"type": "string", "description": "Output CSV, relative to cwd. Defaults to <project>-cpl.csv. - prints it, and inline returns it in the response."},
                     "bom": {"type": "string", "description": "A JLCPCB BOM CSV to read footprints from, when input is a position CSV. With a project the BOM is exported."},
+                    "variant": variant,
                     "use_fallback": use_fallback,
                     "local": {"type": "string", "description": "The project's corrections.yaml: transformations by lcsc, ref, or footprint, with x and y in millimetres and rotation in degrees. They are applied last and win. Defaults to the file that pcbcraft.yaml names under export as corrections. Its format is in the user guide, exporting.md."},
                     "db": {"type": "string", "description": "A rotation database CSV to use instead of the downloaded JLCPCB one."},
@@ -419,7 +423,7 @@ fn registry() -> Vec<Tool> {
         tool! {
             name: "export_gerbers",
             description: "Write Gerbers and drill files into a zip.",
-            input_schema: schema(files.clone(), &[]),
+            input_schema: schema(in_variant.clone(), &[]),
             run: |cwd, args: args::FileArgs| export::gerbers(cwd, &args),
         },
         tool! {
@@ -448,6 +452,7 @@ fn registry() -> Vec<Tool> {
                     "side": {"type": "string", "enum": ["front", "back"], "description": "front or back. Defaults to the side of the footprint with symbol, and to front without it."},
                     "around_space": {"type": "string", "description": "Extra space around the symbol. Defaults to 5mm. Requires symbol."},
                     "width": {"type": "integer", "description": "Square image side in pixels. Defaults to 1024."},
+                    "variant": {"type": "string", "description": "A variant of KiCad 10, by its name. Parts that it leaves out are not in the picture."},
                     "mark": marks_property(),
                     "labels": {"type": "boolean", "description": "Name every part on the picture."},
                     "grid": {"type": "number", "description": "Draw a grid with this many millimetres between lines, numbered along the top and left edge. Use it to read positions off the picture."},
@@ -858,6 +863,7 @@ fn registry() -> Vec<Tool> {
                     "high": {"type": "array", "items": {"type": "string"}, "description": "Supply nets that are on from the start, for example [\"VCC\"]. Ground is low by its name. A supply that is not named here is driven by the test or by the model of a regulator."},
                     "wire": {"type": "array", "items": {"type": "string"}, "description": "Parts with two pins that are a wire here, such as a series resistor, for example [\"R5\"]."},
                     "settle": {"type": "string", "description": "How long a net may float or be unknown before it is reported. Defaults to 50ns."},
+                    "mutate": {"type": "boolean", "description": "Is the test any good? When it passes, make mistakes in the connections, one after the other: lines and enables swapped, pins open, pull-ups missing. mutate.unnoticed lists those that the test did not notice. Takes some seconds."},
                     "input": {"type": "string", "description": "A .kicad_pro or .kicad_sch file. Defaults to the project in cwd."}
                 }),
                 &[],

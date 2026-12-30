@@ -2,42 +2,55 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use pcbcraft_application::ports::{SchematicSymbol, SchematicSymbols, UsedPart, UsedParts};
+use pcbcraft_domain::net::Component;
 use pcbcraft_domain::parts::Supplier;
 
 use crate::fabrication::KiCad;
-use crate::net::{collect_sheets, components_and_sheets, placed_symbols, project_name};
+use crate::net::{
+    collect_sheets, components_and_sheets, parts_in_variant, placed_symbols, project_name,
+};
 
 impl UsedParts for KiCad {
-    fn list(&self, project: &Path) -> Result<Vec<UsedPart>> {
+    fn list(&self, project: &Path, variant: Option<&str>) -> Result<Vec<UsedPart>> {
         let schematic = schematic_of(project);
-        let name = project_name(&schematic);
-        let sheets = collect_sheets(&schematic)?;
+        let components = match variant {
+            Some(name) => parts_in_variant(&self.cli, &schematic, name)?,
+            None => usual_parts(&schematic)?,
+        };
+        let ordered = components.into_iter().filter(|own| own.in_bom && !own.dnp);
         let mut parts = Vec::new();
-        for sheet in sheets {
-            let text = std::fs::read_to_string(&sheet)
-                .with_context(|| format!("cannot read {}", sheet.display()))?;
-            let (components, _) = components_and_sheets(&text, &name)?;
-            for component in components {
-                if let Some(id) = nonempty(component.lcsc) {
-                    parts.push(UsedPart {
-                        reference: component.reference.clone(),
-                        supplier: Supplier::Lcsc,
-                        part_id: id,
-                        fallback: component.lcsc_fallback.unwrap_or_default(),
-                    });
-                }
-                if let Some(id) = nonempty(component.pcbway) {
-                    parts.push(UsedPart {
-                        reference: component.reference,
-                        supplier: Supplier::Pcbway,
-                        part_id: id,
-                        fallback: String::new(),
-                    });
-                }
+        for component in ordered {
+            if let Some(id) = nonempty(component.lcsc) {
+                parts.push(UsedPart {
+                    reference: component.reference.clone(),
+                    supplier: Supplier::Lcsc,
+                    part_id: id,
+                    fallback: component.lcsc_fallback.unwrap_or_default(),
+                });
+            }
+            if let Some(id) = nonempty(component.pcbway) {
+                parts.push(UsedPart {
+                    reference: component.reference,
+                    supplier: Supplier::Pcbway,
+                    part_id: id,
+                    fallback: String::new(),
+                });
             }
         }
         Ok(parts)
     }
+}
+
+/// The parts of all sheets. This needs no KiCad.
+fn usual_parts(schematic: &Path) -> Result<Vec<Component>> {
+    let name = project_name(schematic);
+    let mut parts = Vec::new();
+    for sheet in collect_sheets(schematic)? {
+        let text = std::fs::read_to_string(&sheet)
+            .with_context(|| format!("cannot read {}", sheet.display()))?;
+        parts.extend(components_and_sheets(&text, &name)?.0);
+    }
+    Ok(parts)
 }
 
 impl SchematicSymbols for KiCad {

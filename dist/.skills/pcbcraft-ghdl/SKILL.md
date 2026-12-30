@@ -135,7 +135,15 @@ On this board IO5 and IO6 are swapped at U2. ERC finds nothing. The answer, with
 
 Bit 5 arrives as bit 6 and the other way round, in both directions, and the other six bits are right. So two lines are swapped, and `schematic().pins("U2")` shows IO5 on pin 12, where the datasheet has B6. After the correction `ok` is true and `failures` is empty.
 
-**Keep the test.** Put both files beside the project, and run `pcbcraft ghdl run models.vhd test.vhd --part U1=ls138 --part U2=ls245 --high +3V3` after each change of the schematic. It ends with exit code 1 when something fails.
+**Keep the test.** Offer the user to make it a test of the project, so that a later change of the schematic cannot break it without anybody noticing. `pcbcraft tests init type Logic card` (MCP `tests_init_type`) writes `tests/pcbcraft/card.json`. Put the VHDL beside it, and write the same names into the spec:
+
+```text
+{ "project": "../../board.kicad_pro", "schematic": { "U1": "ls138", "U2": "ls245" },
+  "high": ["+3V3"], "models": ["logic/models.vhd"],
+  "benches": { "bus": { "file": "logic/test.vhd" } }, "mutate": true }
+```
+
+`benches` can have several tests for the same connections. `mutate` warns when a later change of the test or the board leaves a mistake that nobody would notice. `pcbcraft tests run` runs them with the others.
 
 ## What to pass
 
@@ -145,6 +153,7 @@ Bit 5 arrives as bit 6 and the other way round, in both directions, and the othe
 | `wire` | Parts with two pins that are a connection: a series resistor, a 0 Ω, a closed jumper, a ferrite bead |
 | `settle` | How long a net may float or be unknown, 50 ns by default. Longer for slow supplies and for registers that wake up unknown |
 | `time` | For a test without an end of its own, or one that takes more than 1 ms |
+| `mutate` | Once the test passes: see [below](#is-the-test-any-good) |
 | `option` | `--vcd=out.vcd` writes a file for a waveform viewer. `-gNAME=5` sets a generic of the test |
 
 ## The nine levels
@@ -177,7 +186,40 @@ A test that only does what the designer had in mind passes on a wrong board too.
 - **Supplies one after the other.** Leave the supply out of `high`, drive it from the test, and check that no enable or reset is active while it is low.
 - **Each position of a jumper**, open and closed. A signal of the test is `'0'` for closed and `'Z'` for open.
 
-**Then make the test fail once.** Exchange two bits in what it expects, or two pins in a model. A test that has never failed proves nothing.
+## Is the test any good?
+
+**Must: ask this before you say that the connections are right.** A test that passes proves nothing until it has failed on a wrong board. Run the one that passes again with `mutate`:
+
+```text
+{ "part": ["U1=ls138", "U2=ls245"], "high": ["+3V3"], "file": ["models.vhd", "test.vhd"], "mutate": true }
+```
+
+pcbcraft makes mistakes in the connections, one after the other: two lines of a bus swapped, two enables swapped, a pin open, an input on the other supply, a pull-up missing. It runs the test with each of them, and lists those that nobody noticed. The test of the example notices all. When its loop writes only `55` and `AA`, it still passes, and the answer has this among others:
+
+```json
+{
+  "ok": true,
+  "mutate": {
+    "of": 99,
+    "tried": 99,
+    "unnoticed": [
+      { "mistake": "swapped", "text": "U2.2 (A0) and U2.4 (A2) swapped: /D0 and /D2",
+        "pins": ["U2.2", "U2.4"], "nets": ["/D0", "/D2"] }
+    ],
+    "changeNothing": ["U1.4 (~{E1}) and U1.5 (~{E2}) swapped: /nIORQ and GND"]
+  }
+}
+```
+
+| Key | What to do |
+|---|---|
+| `unnoticed` | The part behaves in another way and no assertion saw it. Add the case that shows it, from the list above, and run again. What is left, such as a pull-up that only matters while a controller starts, tell the user |
+| `unsure` | Not noticed either, and the part alone showed no difference on random levels. **Look at each:** for a gate it means nothing, but a memory never sees its command by chance. Two data lines of a flash that is only asked for its ID stand here |
+| `changeNothing` | Nobody can notice these: two inputs of one gate, two enables that are both needed. Nothing to do |
+| `unusedPins` | No model looks at these pins, so no test can. A model that leaves out the reset or the write protection stands here |
+| `tried` below `of` | There are more mistakes than time. Test fewer parts at once |
+
+It takes some seconds. It says nothing about parts without a model, and nothing about a model that is wrong itself.
 
 ## Reading the answer
 

@@ -16,7 +16,7 @@ use super::store::copy_of;
 use super::{same, write};
 use crate::erc::parse_erc;
 use crate::libraries::{settings_folder, Libraries, Table};
-use crate::netlist::parse_design;
+use crate::netlist::Netlist;
 use crate::schematic::read;
 use crate::scratch::{copy_library_tables, ScratchDir};
 use crate::{KiCad, KiCadCli};
@@ -158,13 +158,8 @@ impl Copy {
 
 impl SchematicTrial for Copy {
     fn nets(&self) -> Result<Vec<TrialNet>> {
-        let output = self.folder.join("nets.xml");
-        let words = [
-            "sch", "export", "netlist", "--format", "kicadxml", "--output",
-        ];
-        self.run(&words, &output)?;
-        let (_, groups) = parse_design(&fs::read_to_string(&output)?)?;
-        let nets = groups.into_iter().map(|group| TrialNet {
+        let list = Netlist::of(&self.cli, &self.main)?;
+        let nets = list.groups().into_iter().map(|group| TrialNet {
             pins: group
                 .pins
                 .into_iter()

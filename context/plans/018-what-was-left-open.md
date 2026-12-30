@@ -36,7 +36,7 @@ From the first panel of a real board, the decoder of 30 × 16 mm (R-26 to R-30 o
 | L-X13 | Models that stand a metre away | The test `Models3D`: a file that is missing, a model that is far from the pads of its part, one that is sunk into the board or floats above it | C |
 | L-X16 | Clearance against a case | `b.clearance_3d(#{ step, at, parts })`: the distance of parts, pads, and pins to solids from a file | C |
 | L-Z4 | Two boards that are plugged together | A file that says which connector meets which, and how the boards lie. The test `BoardStack` checks that the pins that meet have nets that belong together, that the connectors lie on each other, and where the ground is far from a signal | B |
-| D-20 | Variants of KiCad 10 | `--variant` for the exports, `CplRotation`, `PartAvailability`, and pictures; `schematic().variants`; `d.set(ref, #{ variant, dnp, … })` in a draft of a schematic | A |
+| D-20 | Variants of KiCad 10 | `--variant` for the exports, `CplRotation`, `PartAvailability`, and pictures; `schematic().variants`; `d.set(ref, #{ variant, dnp, … })` in a draft of a schematic | me, planned for A |
 | D-17 | Inductance from a pad to ground | `b.inductance(from, net)`, and a table for a whole part. Straight pieces of copper with the known formulas for partial inductances, over a plane as a mirror. No program is needed | B |
 | D-6 | Place and route in one loop | `d.improve(#{ … })`: takes a net that stays open, moves small parts beside the place that is too narrow, takes the tracks there away, routes again, and keeps what is better by a number that the answer shows | me |
 
@@ -81,7 +81,7 @@ Work is divided between three agents and me. Each has a branch from `open-points
 
 Written down as they are made, each worker under a heading of their own.
 
-### Panels and variants (A)
+### Panels (A)
 
 **R-28, the net of drawn copper.** A line or a shape of the board on a copper layer can have a net in KiCad. Two demo projects have such shapes, and KiCad counts them as connected: its DRC names one as the end of a missing connection. So this is not about panels. Decided:
 
@@ -252,7 +252,7 @@ Measured while three other builds ran on the same 16 processors. jetson-agx-thor
 - Position: the report proposed 0.2 mm from the middle of the pads. That would report 77 good parts, because a connector or a module has its pins at one end. The middle is compared with that of the pads, the courtyard, and the body on `F.Fab`, and the closest one counts. Then every good model is at most 0.12 of its own size beside its part, and the wrong ones start at 0.31. The limit is 0.25 of the size.
 - Height: the lowest point says nothing about a part with pins. So 16 by 16 places under the part are looked at, just below the surface, and those in a hole, a cutout, or beside the board do not count. Of a part without holes nothing may be there. A toggle switch that goes through the board has 0.125 of its area there, a sunk body all of it; the limit for parts with holes is 0.25.
 - State e2e0f08 of the real board has the 7 models that were a metre away (1143 and 1206 mm), 5 that are 0.5 to 1.4 mm beside their part, and 4 that are half in the board. The test finds these 16 and nothing else. On the boards as they are now it finds one thing: the balls of two WLP-9 chips are 0.26 mm in the board. Of the demo boards only the CM5 board has a finding: a module that is drawn as two footprints, one of which has the models of both.
-- Two demo boards (vme-wren and jetson-agx-thor) cannot be judged, because pcbcraft cannot read the rectangles and arcs in their custom pads.
+- vme-wren and jetson-agx-thor could not be read when the limits were made, because of rectangles and arcs in their custom pads. Now they can, and the limits stay. On vme-wren (1508 footprints, 164 models packed into the board) every model that is there lies on its part, and two files are missing that KiCad 10 no longer has, for four chips. On jetson-agx-thor nothing can be judged but that: all its models are on the disk of its author, behind the variable `ANT3DMDL`.
 
 **`b.clearance_3d`**
 
@@ -263,6 +263,82 @@ Measured while three other builds ran on the same 16 processors. jetson-agx-thor
 - All 231 parts of that board against each other take 1.9 s in a build for debugging, the whole board against a case of three solids 1.3 s, once the models are read.
 - A test with a limit is part of `Models3D` as `cases`, because it was little work and needs the same models. Parts have to keep the distance. The board only has to stay out of the case, since it lies on it.
 - Not done: STL files. KiCad finds no solids in them, and the error says which files it reads. FreeCAD and every CAD program that makes them writes STEP too.
+
+**The test type `Logic`**
+
+- It is the use case behind `ghdl run` with other clothes, not a second one: the same `connect`, the same checks of the nets, the same judgement of what GHDL prints. What works on the command line is copied into the file.
+- `schematic` is a map of the parts, as in `Simulation`, and `benches` are the tests, each a line of its own. `high`, `wire`, `settle`, `top`, `time`, and `option` have the names that they have in `ghdl run`.
+- The schematic is read from its files, not from KiCad's netlist as `Simulation` does. The netlist would need `kicad-cli`, and a second way to find the connections could disagree with the first. For this `Basis` was divided: `Sheets` answers questions about parts and nets, and `Basis` adds the libraries that a draft needs.
+- An assertion with the severity `warning` warns, but only one in a file of the project: the libraries of VHDL warn of every level that is not known at the start.
+- A test needs parts of the schematic. VHDL that knows nothing of the board would pass whatever happens to it, and `pcbcraft ghdl run` has an exit code already.
+- Tried on KiCad's demo interf_u, an ISA card with a '245, a '688, and a '541: addresses, both directions of the bus, and the strobes, in 0.1 s with the models of the skill.
+
+**Is a test of logic any good? `mutate`**
+
+Mistakes that are made, because people make them and ERC is silent:
+
+| Mistake | Where |
+|---|---|
+| Two lines swapped on one part | Pins whose nets, or whose own names, differ only in their numbers or in an inversion: D0 and D5, 1A and 2A, Q and ~Q. All pairs, not only neighbours: a test with 55 and AA finds each swap of neighbours and none of D0 and D2 |
+| Two controls swapped on one part | Inputs that are no line of a bus: enable and direction, read and write |
+| The same input of two equal parts exchanged | Two chip selects |
+| A pin open | Every pin with a net but the supplies |
+| A pull-up or pull-down missing | Every one that `connect` found |
+| An input tied to the wrong supply | Active low taken for active high |
+
+Not made, because one of these finds them too: a bus in reverse order or shifted by one (pairs), one label twice (the open pin and the pair), a short between two nets (a matter of the board, and DRC finds it), a pull-up that pulls down (the missing one).
+
+Mistakes that change nothing are told apart in two ways:
+
+- By the connections alone: when the parts with their nets, and the pulls, are the same as before, nothing is tried. This finds equal pull-ups in parallel, two pins on one net, and an address pin exchanged between two equal chips on one bus. A net that no other pin of the board is on, and that the test does not name, counts as no net. Without this the unused outputs of a '138 were most of what nobody noticed.
+- By the model: pcbcraft does not know what a chip does, but GHDL does. For a mistake that the test did not notice, the part runs once as it is and once with the mistake, beside each other, with 20,000 random steps on its nets. A difference means that the test has a gap. No difference means that the pins are equal, but only for a swap, and only when each pin alone had an effect often enough: an input that is inverted changes something, an output was seen high and low. This finds the inputs of a gate. In all other cases nobody knows, and the answer says so (`unsure`).
+
+Checked with the 17 models of the skill, with every pair of pins swapped on each: the pins that are called equal are those that are equal by the datasheet, the inputs of a '08, the two low enables of a '138 and of a '541, each pair of a '688, and clock and inhibit of a '165. One more is equal only for a model: input and enable of a regulator.
+
+What was decided:
+
+- An unnoticed mistake is a warning, and there is no key to make it a failure. It says that a test is weak, not that the board is wrong, and a mistake that no test can notice, such as a pull-up that only matters while a controller starts, would keep the test red for ever. `--baseline` shows those that are new.
+- `unsure` is a note, not a warning, because an equal pin would warn for ever as well. It has to be read, though: see the flash below.
+- It is off by default, also in the test type. A good test needs it once, and again when the board changes.
+- When a test has more than one bench, one of them is enough to notice a mistake.
+- At most 1000 mistakes, eight at once, and no new one after 30 s. The kinds take turns, so a limit leaves out some of each. How many of all were tried is always in the answer.
+
+| Tried on | Mistakes | Noticed | Time | What the rest says |
+|---|---|---|---|---|
+| The example of the skill, '138 and '245 | 99 | 96, and 3 change nothing | 2 s | With 55 and AA in place of one bit at a time 72 are noticed. The 24 others are the swaps of two lines with the same level |
+| interf_u: '245, '688, '541 | 224 | 191 | 3.5 s | 32 swaps of address lines or jumpers at the comparator. The test tried one setting of the jumpers. With four it notices 223, and the last one is a spare input whose output is not connected |
+| Copy of the DCC decoder: flash and two amplifiers | 38 | 35 | 0.7 s | `unsure`: the lines IO2 and IO3 of the flash, swapped or open. The test only asks for the ID, which uses neither. Random levels never send the command for four lines, so the comparison cannot know |
+| vme-wren: 32 data lines through two 16-bit transceivers | 561 | 560 | 7 s | The pull-up R99 at the enable, which only matters before the FPGA is ready |
+| The same with a test that asserts nothing | 561 | 68 | 15 s | The longest case. The 68 are nets that float or have two drivers |
+
+The times are those of a build for debugging, on 16 cores. Most of the time is GHDL.
+
+Found on the way: on vme-wren the transceiver IC17 connects `VMEF.D8` to `VMEPX.D7`, `D9` to `D6`, and so on, while IC25 goes straight. KiCad's netlist and the board say the same. The lines end at an FPGA, which can put them back in order, so it may be on purpose.
+
+### Variants of KiCad 10 (me)
+
+**How KiCad has them** (10.0.9, tried on the board of `make test-kicad`)
+
+- A sheet has only what is not as usual, for each page: `(variant (name "Lite") (dnp yes) (field …))` in the `(path …)` of a symbol. The box of a sheet can have one too, and it holds for all parts below. The project file has the list with descriptions, but KiCad also knows a variant that only a symbol names.
+- In sheets from before the release (version below 20260306) `in_bom` of a variant means the opposite.
+- `kicad-cli --variant` takes a name that it does not know, also one in other capital letters, for the usual board, and says nothing. So pcbcraft asks first.
+- The netlist has every part with its variants, and whole sheets that are left out are worked out in it. The sheets alone do not say that of a part.
+- A value for a field that the symbol does not have is ignored.
+
+**Decided**
+
+- The netlist has one reader now, `kicad::netlist`. There were two, one for XML and one for s-expressions. The net graph takes the marks of a part from it. That mended a fault: the parts of a sheet that is left out as a whole counted as fitted.
+- KiCad leaves the parts that are kept off the board out of the s-expression format, and only out of that. The one reader took that format for everything at first, so such parts were missing in `net` and in the check of a draft. The comparison with KiCad's demos found it. Now `Netlist::of` reads the XML, which has all parts, and `Netlist::for_board` serves `kicad update-pcb`. Both are the same tree in KiCad, so all that comes after the parser is shared.
+- A test type does not know what a variant is. The scheduler gives it the net graph of the variant. A type that looks at copper refuses the key, because the copper is the same.
+- `PartAvailability` asks only for parts that somebody orders: fitted, and in the bill of materials. Without this rule a variant would make no difference to it.
+- `d.variant(name)` makes a variant, and `set` takes only names that are there, so that a slip of the pen makes none. It is called like `d.sheet(name)` and `d.group(name)`, which also find what is there already.
+- The draft does not write the project file: a KiCad that has the project open writes its own over it when it is closed. So a new variant exists only where a part differs, and `apply` refuses one without a part instead of losing it.
+- Reference and footprint cannot differ. The board has one footprint for all variants, and KiCad brings no other one to it.
+- A change of the usual state takes away differences that are none any more, as KiCad does when it saves.
+- `kicad update-pcb` carries the list and the differences to the board, as KiCad does. A variant that only the board has stays, with a note: it can be somebody's work, or the old name of another one, and only a person knows which.
+- `Logic` and `s.circuit` see the usual way. They read the sheets, and nobody asked for more yet.
+
+`make test-kicad` makes a variant with a script, leaves out a sheet in another one, brings both to the board, and compares the BOM and the CPL of all three ways with those of `kicad-cli`.
 
 ### Drafts and the router (me)
 
@@ -277,3 +353,8 @@ Measured while three other builds ran on the same 16 processors. jetson-agx-thor
 - Tried with KiCad 10.0.9 in a window that nobody sees: all 1610 texts of a copy of longfred-v1b, moved, turned, resized, and hidden or shown at once, were as asked for, and came back as they were. `make test-kicad-window` does the same on the board of the tests.
 - Found on the way: KiCad gives a keepout of a footprint the settings that the *project* has for new zones, not its own defaults, when the part comes back through the API. `kicad::geometry::snags` compares with KiCad's defaults, so with other defaults in the project a move is not refused before. `apply` finds it afterwards and undoes it. To say it before, the snags would have to know the project, which `parse_board` does not get. Left as it is.
 - All 15,472 footprints of KiCad 10.0.9 can be read now. The shapes of trapezoid pads, and of arcs, rectangles, and curves in pads of their own shape, are those of a plot by KiCad. A test with the installed KiCad reads the libraries.
+
+### Trials (me)
+
+- `Logic` and `mutate` on `interf_u`, a demo of KiCad: an ISA card with a comparator for its address, two buffers, and a memory with 17 address lines. The models of the skill and 90 lines of VHDL were enough, and the test passed at once in 0.1 s. Of 424 mistakes it noticed 193. It was right about the others: the test asks for one base address only, so swapped lines with equal levels in that address stay hidden, and swapped address lines of a memory change nothing. All 424 took 24 s, and 36 s in a second run, on a computer that four builds kept busy. A larger board will reach the limit of 30 s, and the answer says then how many were tried.
+- The nets of three real boards are the same with the program before the variants and after them.

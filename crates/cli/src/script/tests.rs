@@ -2818,7 +2818,7 @@ fn a_circuit_member_fails_like_a_tool() {
         (
             r#"schematic().circuit(["U1"])"#,
             "Schematic.circuit",
-            "only R, C, and L",
+            "only R, C, L, and FB",
         ),
         (
             r#"schematic().circuit(["C33"])"#,
@@ -2912,6 +2912,12 @@ fn ngspice_finds_what_is_known() {
         c.load("X", ["v", "GND"], #{ power: "6W", above: 5 });
         let t = c.transient(#{ time: "10ms" });
         emit([t.crossings("v", 8)[0].time, 470e-6 * (144.0 - 64.0) / 12.0]);
+        // A bead has its ohms at 100 MHz, and those of its winding at rest.
+        let c = circuit();
+        c.bead("FB1", ["a", "GND"], #{ value: "600R", resistance: "0.4Ω" });
+        let sweep = #{ from: "99.9MHz", to: "100.1MHz", points: 1000 };
+        emit([c.impedance("a", sweep).max.ohm, 600]);
+        emit([c.impedance("a", #{ from: 1, to: 10 }).min.ohm, 0.4]);
         // Diodes: a clamp, and one that conducts.
         let c = circuit();
         c.current("I1", ["GND", "v"], 10);
@@ -2960,7 +2966,7 @@ fn ngspice_finds_what_is_known() {
     let gap = "- no ESR: C1\n";
     assert_eq!(outcome.notes.matches(gap).count(), 1, "{}", outcome.notes);
     let items = emitted(outcome);
-    assert_eq!(items.len(), 16);
+    assert_eq!(items.len(), 18);
     for (index, item) in items.iter().enumerate() {
         let pair = data(item);
         let (found, wanted) = (pair[0].as_f64().unwrap(), pair[1].as_f64().unwrap());

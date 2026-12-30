@@ -237,18 +237,12 @@ fn write_part(
             resistance,
             start,
         } => {
-            let mut at = m;
-            if let Some(ohms) = resistance {
-                line(
-                    text,
-                    format_args!("rs{k} {at} x{k} {:e}", ohms.max(LEAST_OHMS)),
-                );
-                at = format!("x{k}");
-            }
-            line(
-                text,
-                format_args!("l{k} {at} {b} {henries:e}{}", begin(start)),
-            );
+            write_coil(text, k, [&m, &b], (*henries, *resistance), &begin(start));
+        }
+        Element::Bead { ohms, resistance } => {
+            let (core, henries) = inside_a_bead(*ohms);
+            line(text, format_args!("rp{k} {m} {b} {core:e}"));
+            write_coil(text, k, [&m, &b], (henries, *resistance), "");
         }
         Element::Diode(diode) => {
             if let Some((volts, amperes)) = diode.forward {
@@ -291,6 +285,36 @@ fn write_part(
             );
         }
     }
+}
+
+/// A winding of so many henries and ohms.
+fn write_coil(
+    text: &mut String,
+    k: usize,
+    [from, to]: [&str; 2],
+    (henries, ohms): (f64, Option<f64>),
+    begin: &str,
+) {
+    let mut at = from.to_string();
+    if let Some(ohms) = ohms {
+        let ohms = ohms.max(LEAST_OHMS);
+        line(text, format_args!("rs{k} {at} x{k} {ohms:e}"));
+        at = format!("x{k}");
+    }
+    line(text, format_args!("l{k} {at} {to} {henries:e}{begin}"));
+}
+
+/// By how much the winding of a bead has more ohms at 100 MHz than its core.
+/// By their datasheets, beads for signals have up to twice this inductance, and
+/// beads for large currents down to a third of it.
+const WINDING_TO_CORE: f64 = 2.0;
+
+/// The resistance of the core and the inductance of the winding beside it, which
+/// together have these ohms at 100 MHz.
+fn inside_a_bead(ohms: f64) -> (f64, f64) {
+    let core = ohms * (1.0 + WINDING_TO_CORE.powi(-2)).sqrt();
+    let henries = WINDING_TO_CORE * core / (std::f64::consts::TAU * 100e6);
+    (core, henries)
 }
 
 /// The most that a diode has in series. Without anything ngspice does not get
@@ -461,6 +485,22 @@ mod tests {
             text.contains("iz 0 n1 DC 0 AC 1\n.ac dec 10 1e3 1e6\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_bead_has_its_ohms_at_100_mhz() {
+        let (core, henries) = inside_a_bead(600.0);
+        let winding = std::f64::consts::TAU * 100e6 * henries;
+        let both = core * winding / core.hypot(winding);
+        assert!((both - 600.0).abs() < 1e-6, "{both}");
+        let bead = Element::Bead {
+            ohms: 600.0,
+            resistance: Some(0.4),
+        };
+        let own = circuit(vec![part("FB1", ["A", "GND"], bead)]);
+        let text = Netlist::new(&own, &TRANSIENT).unwrap().text;
+        let wanted = format!("rp1 m1 0 {core:e}\nrs1 m1 x1 4e-1\nl1 x1 0 {henries:e}\n");
+        assert!(text.contains(&wanted), "{wanted}\n{text}");
     }
 
     #[test]

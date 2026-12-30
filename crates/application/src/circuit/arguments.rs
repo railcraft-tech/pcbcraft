@@ -4,7 +4,9 @@ use anyhow::{bail, ensure, Context, Result};
 use pcbcraft_domain::circuit::{
     read, read_written, Breakdown, Channel, Diode, Drive, Element, GateCharge, Mosfet, Unit,
 };
-use pcbcraft_domain::names::unknown;
+use pcbcraft_domain::electrical::{is_bead_value, passive_kind, Kind};
+use pcbcraft_domain::names::{letters, unknown};
+use pcbcraft_domain::parts::schematic_ohms;
 use serde_json::{json, Map, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,6 +14,7 @@ pub enum PartKind {
     Resistor,
     Capacitor,
     Inductor,
+    Bead,
     Diode,
     Mosfet,
     Voltage,
@@ -23,10 +26,11 @@ pub enum PartKind {
 const FORMS: [&str; 4] = ["value", "step", "points", "pulse"];
 
 impl PartKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Resistor,
         Self::Capacitor,
         Self::Inductor,
+        Self::Bead,
         Self::Diode,
         Self::Mosfet,
         Self::Voltage,
@@ -40,6 +44,7 @@ impl PartKind {
             Self::Resistor => "resistor",
             Self::Capacitor => "capacitor",
             Self::Inductor => "inductor",
+            Self::Bead => "bead",
             Self::Diode => "diode",
             Self::Mosfet => "mosfet",
             Self::Voltage => "voltage",
@@ -53,6 +58,7 @@ impl PartKind {
             Self::Resistor => &["value"],
             Self::Capacitor => &["value", "esr", "esl", "start"],
             Self::Inductor => &["value", "resistance", "start"],
+            Self::Bead => &["value", "resistance"],
             Self::Diode => &[
                 "forward",
                 "at",
@@ -101,8 +107,33 @@ impl PartKind {
     }
 }
 
+/// What a part of the schematic is, when its value can say what it does.
+pub(super) fn kind_of(reference: &str, value: &str) -> Option<PartKind> {
+    let is_bead = letters(reference) == "FB" || is_bead_value(value);
+    Some(match passive_kind(reference) {
+        // In the place of a bead that nobody needs.
+        _ if is_bead && schematic_ohms(value) == Some(0.0) => PartKind::Resistor,
+        _ if is_bead => PartKind::Bead,
+        Some(Kind::Resistor) => PartKind::Resistor,
+        Some(Kind::Capacitor) => PartKind::Capacitor,
+        Some(Kind::Inductor) => PartKind::Inductor,
+        None => return None,
+    })
+}
+
 /// The value in the field of a symbol.
 pub(super) fn written(kind: PartKind, text: &str) -> Result<f64> {
+    if kind == PartKind::Bead {
+        // `600R@100MHz` and `FB600R` are ways to write 600R.
+        let own = text.split('@').next().unwrap_or_default().trim();
+        let own = own.strip_prefix("FB").unwrap_or(own);
+        return read_written(own, Unit::Ohm).ok().with_context(|| {
+            format!(
+                "'{text}' does not begin with its impedance at 100 MHz, such as 600R; write it \
+                 into the schematic, or add a bead by hand"
+            )
+        });
+    }
     let unit = match kind {
         PartKind::Capacitor => Unit::Farad,
         PartKind::Inductor => Unit::Henry,
@@ -132,6 +163,10 @@ pub(super) fn element(kind: PartKind, args: &Map<String, Value>) -> Result<Eleme
             henries: args.above_zero("value", Unit::Henry)?.context(NO_VALUE)?,
             resistance: args.at_least_zero("resistance", Unit::Ohm)?,
             start: args.number("start", Unit::Ampere)?,
+        },
+        PartKind::Bead => Element::Bead {
+            ohms: args.above_zero("value", Unit::Ohm)?.context(NO_VALUE)?,
+            resistance: args.at_least_zero("resistance", Unit::Ohm)?,
         },
         PartKind::Diode => Element::Diode(diode(&args)?),
         PartKind::Mosfet => Element::Mosfet(mosfet(&args)?),
@@ -171,6 +206,10 @@ pub(super) fn described(element: &Element) -> (PartKind, Map<String, Value>) {
         } => {
             let args = json!({ "value": henries, "resistance": resistance });
             (PartKind::Inductor, args)
+        }
+        Element::Bead { ohms, resistance } => {
+            let args = json!({ "value": ohms, "resistance": resistance });
+            (PartKind::Bead, args)
         }
         Element::Voltage(drive) => (PartKind::Voltage, source(drive)),
         Element::Current(drive) => (PartKind::Current, source(drive)),

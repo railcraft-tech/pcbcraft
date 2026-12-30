@@ -91,9 +91,11 @@ impl Spec {
             line.with_context(|| name.clone())
         });
         let mut lines: Vec<Line> = lines.collect::<Result<_>>()?;
-        if let Some(first) = lines.first_mut() {
-            first.notes = clamp_notes(&result);
-            first.notes.extend(self.circuit.notes(&circuit));
+        let mut notes = clamp_notes(&result);
+        notes.extend(self.circuit.notes(&circuit));
+        // Any of the lines may be skipped, so each says it.
+        for line in &mut lines {
+            line.notes.clone_from(&notes);
         }
         Ok(lines)
     }
@@ -231,7 +233,7 @@ mod tests {
                 "not simulated: on /Power/VIN but not in the circuit: U1",
             ]
         );
-        assert!(lines[1].notes.is_empty());
+        assert_eq!(lines[1].notes, lines[0].notes);
     }
 
     #[test]

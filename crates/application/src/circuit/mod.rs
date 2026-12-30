@@ -21,7 +21,6 @@ use std::collections::BTreeSet;
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::circuit as domain;
 use pcbcraft_domain::circuit::{NetParts, Part};
-use pcbcraft_domain::electrical::{passive_kind, Kind};
 use pcbcraft_domain::names::natural;
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
@@ -168,15 +167,12 @@ impl Circuit {
     }
 
     fn take(&mut self, part: PartOnNets, reference: &str) -> Result<()> {
-        let kind = match passive_kind(reference) {
-            Some(Kind::Resistor) => PartKind::Resistor,
-            Some(Kind::Capacitor) => PartKind::Capacitor,
-            Some(Kind::Inductor) => PartKind::Inductor,
-            None => bail!(
-                "only R, C, and L have a value that says what they do. Describe on the nets of \
-                 {reference} what it does there: load or current for what a chip takes, diode, \
-                 mosfet, or an inductor and a resistor for a ferrite bead"
-            ),
+        let Some(kind) = arguments::kind_of(reference, &part.value) else {
+            bail!(
+                "only R, C, L, and FB have a value that says what they do. Describe on the nets of \
+                 {reference} what it does there: load or current for what a chip takes, diode, or \
+                 mosfet"
+            );
         };
         let [one, other] = <[String; 2]>::try_from(part.nets).map_err(|nets| {
             anyhow::anyhow!("it has {} pins, and a part here has two ends", nets.len())
@@ -288,7 +284,7 @@ impl Circuit {
                     own.model.leave_out(index);
                     own.given.remove(index);
                 }
-                PartKind::Resistor | PartKind::Inductor => {
+                PartKind::Resistor | PartKind::Inductor | PartKind::Bead => {
                     let wire = Map::from_iter([("value".to_string(), json!(WIRE))]);
                     let element = arguments::element(PartKind::Resistor, &wire)?;
                     own.model.change(index, element, false);
@@ -298,7 +294,7 @@ impl Circuit {
                     };
                 }
                 kind => bail!(
-                    "{name} is a {}, and only resistors, capacitors, and inductors can be left out",
+                    "{name} is a {}, and only resistors, capacitors, inductors, and beads can be left out",
                     kind.name()
                 ),
             }

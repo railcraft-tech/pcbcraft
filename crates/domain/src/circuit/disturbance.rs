@@ -19,8 +19,15 @@ pub enum Disturbance {
         volts: f64,
         pulses: u32,
         period: f64,
+        /// Between the line beside it and the wires of the cable. Without it 33 nF
+        /// of a network in the supply, or [`THIN_CABLE_FARADS`].
+        farads: Option<f64>,
     },
 }
+
+/// What a clamp around a thin cable has to its wires. Around a thick one it is up
+/// to ten times as much.
+pub const THIN_CABLE_FARADS: f64 = 100e-12;
 
 /// Between what a surge comes, which decides how much current it brings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +235,7 @@ impl Disturbance {
                 volts,
                 pulses,
                 period,
+                farads,
             } => {
                 let points = burst(*volts, *pulses, *period);
                 add(
@@ -235,13 +243,11 @@ impl Disturbance {
                     ["*high", back],
                     Element::Voltage(Drive::Points(points)),
                 );
-                // 33 nF of a network in the supply, or what a clamp around the
-                // cable has to its wires.
-                let farads = if port.supply.is_some() {
-                    33e-9
-                } else {
-                    100e-12
+                let usual = match port.supply {
+                    Some(_) => 33e-9,
+                    None => THIN_CABLE_FARADS,
                 };
+                let farads = farads.unwrap_or(usual);
                 add("coupling", ["*high", net], capacitor(farads, 50.0));
             }
         }
@@ -387,6 +393,7 @@ mod tests {
             ..port
         };
         let burst = Disturbance::Burst {
+            farads: None,
             volts: 1e3,
             pulses: 3,
             period: 1e-5,

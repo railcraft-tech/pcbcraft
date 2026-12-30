@@ -1,5 +1,6 @@
 //! Part roles guessed from the reference prefix and the footprint name.
 
+use pcbcraft_domain::electrical::is_bead_value;
 use pcbcraft_domain::names::letters;
 
 use super::model::Part;
@@ -80,12 +81,6 @@ pub(super) fn is_filter(part: &Part) -> bool {
         || is_bead_value(&part.value)
 }
 
-/// `600R@100MHz`: beads are rated by impedance at a frequency.
-fn is_bead_value(value: &str) -> bool {
-    let value = value.to_ascii_uppercase().replace(' ', "");
-    value.contains("@100M")
-}
-
 /// A TVS usually sits in a plain `SOT-23-6` or `D_SMA`, so its value counts too.
 pub(super) fn is_tvs(part: &Part) -> bool {
     const WORDS: &[&str] = &["TVS", "ESD", "USBLC", "RCLAMP", "PRTR", "SRV05", "SP050"];
@@ -98,6 +93,19 @@ pub(super) fn is_tvs(part: &Part) -> bool {
         || contains_word(&value, &["TVS", "USBLC", "RCLAMP", "PRTR"])
         || (prefix_is(&part.reference, &["D", "U", "TVS", "ESD"])
             && FAMILIES.iter().any(|family| value.starts_with(family)))
+}
+
+/// A Zener diode in a package that says nothing, such as `D_SOD-123`.
+pub(super) fn is_zener(part: &Part) -> bool {
+    const FAMILIES: &[&str] = &[
+        "BZX", "BZT", "BZV", "BZG", "MMSZ", "MMBZ", "MM3Z", "MM5Z", "1N47", "1N52", "1N53",
+        "1SMA59", "PZU", "UDZ", "DDZ",
+    ];
+    let value = part.value.to_ascii_uppercase();
+    prefix_is(&part.reference, &["D", "ZD", "DZ"])
+        && (contains_word(&value, &["ZENER"])
+            || named(part, &["ZENER"])
+            || FAMILIES.iter().any(|family| value.starts_with(family)))
 }
 
 pub(super) fn is_power_inductor(part: &Part) -> bool {

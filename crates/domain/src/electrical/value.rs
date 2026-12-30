@@ -42,6 +42,12 @@ pub fn passive_kind(reference: &str) -> Option<Kind> {
     }
 }
 
+/// `600R@100MHz`: beads are rated by impedance at a frequency.
+pub fn is_bead_value(value: &str) -> bool {
+    let value = value.to_ascii_uppercase().replace(' ', "");
+    value.contains("@100M")
+}
+
 /// A capacitor of another kind says so in its footprint: `CP_` in the libraries
 /// of KiCad, `CAP-SMD_BD` and `CASE-` in those of EasyEDA.
 pub fn is_ceramic_capacitor(reference: &str, footprint: &str) -> bool {

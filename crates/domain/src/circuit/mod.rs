@@ -10,7 +10,7 @@ mod response;
 mod transient;
 mod value;
 
-pub use disturbance::{Disturbance, Port, Supply, SurgePath};
+pub use disturbance::{Disturbance, Port, Supply, SurgePath, THIN_CABLE_FARADS};
 pub use netlist::{Analysis, Netlist, Sweep};
 pub use rawfile::{RawError, RawPlot};
 pub use response::{Response, Sample};
@@ -55,6 +55,12 @@ pub enum Element {
         resistance: Option<f64>,
         /// The current in it when the time begins.
         start: Option<f64>,
+    },
+    /// A ferrite bead, as its impedance at 100 MHz tells it.
+    Bead {
+        ohms: f64,
+        /// Of the winding.
+        resistance: Option<f64>,
     },
     /// It conducts from the first end to the second.
     Diode(Diode),
@@ -343,7 +349,7 @@ impl Circuit {
     fn loop_without_resistance(&self, settles: bool) -> Option<(&str, Vec<&str>)> {
         let is_short = |part: &&Part| match part.element {
             Element::Voltage(_) => true,
-            Element::Inductor { resistance, .. } => {
+            Element::Inductor { resistance, .. } | Element::Bead { resistance, .. } => {
                 settles && resistance.is_none_or(|own| own == 0.0)
             }
             _ => false,

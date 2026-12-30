@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::chart::labelled;
-use pcbcraft_domain::circuit::{Disturbance, SurgePath, Transient};
+use pcbcraft_domain::circuit::{Disturbance, SurgePath, Transient, THIN_CABLE_FARADS};
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
@@ -156,6 +156,7 @@ impl ValidatorInterface for PortImmunity {
                             event("burst", &["level"], json!({
                                 "level": amount,
                                 "every": amount,
+                                "coupling": amount,
                                 "pulses": { "type": "integer", "minimum": 1, "maximum": 100 }
                             }))
                         ]
@@ -314,6 +315,7 @@ impl Event {
             "the waveform is that of {}, and a line that passes is no proof that the product does",
             self.what.standard()
         )];
+        notes.extend(coupling_note(&self.what, &self.supply));
         let mut findings: Vec<Finding> = Vec::new();
         let mut held = Vec::new();
         for what in std::iter::once(self.what).chain(self.what.turned()) {
@@ -378,9 +380,29 @@ fn told(what: &Disturbance) -> String {
             format!("{} {way}", volts(*own))
         }
         Disturbance::Burst {
-            volts: own, pulses, ..
-        } => format!("{} {pulses} pulses", volts(*own)),
+            volts: own,
+            pulses,
+            farads,
+            ..
+        } => {
+            let through = farads.map(|own| format!(" through {}", labelled(own, "F")));
+            let through = through.unwrap_or_default();
+            format!("{} {pulses} pulses{through}", volts(*own))
+        }
     }
+}
+
+/// A burst comes into a line of signals as hard as the cable in the clamp lets it,
+/// and nobody said which cable that is.
+fn coupling_note(what: &Disturbance, supply: &SupplyArgs) -> Option<String> {
+    let is_open =
+        matches!(what, Disturbance::Burst { farads: None, .. }) && supply.supply.is_none();
+    is_open.then(|| {
+        let thin = labelled(THIN_CABLE_FARADS, "F");
+        format!(
+            "the pulses come through {thin}, as into a thin cable; into a thick one it is up to 1 nF, which `coupling` of the event says"
+        )
+    })
 }
 
 /// What the first pulses of a burst do not show of a whole one: a signal that moves
@@ -435,6 +457,7 @@ mod tests {
             json!({ "kind": "dip", "for": "10ms" }),
             json!({ "kind": "surge", "level": "1kV", "ohms": "12Ω" }),
             json!({ "kind": "burst", "level": "1kV", "every": "200us", "pulses": 5 }),
+            json!({ "kind": "burst", "level": "1kV", "coupling": "1nF" }),
             json!({ "kind": "esd", "level": "4kV", "time": "5us" }),
         ] {
             assert!(with(right.clone()), "{right}");
@@ -471,6 +494,10 @@ mod tests {
                 json!({ "kind": "burst", "level": "1kV", "pulses": 0 }),
                 "1 to 100",
             ),
+            (
+                json!({ "kind": "burst", "level": "1kV", "coupling": "100uF" }),
+                "100pF to 1nF",
+            ),
         ] {
             let err = format!("{:#}", read(event).unwrap_err());
             assert!(err.contains(wanted), "{err}");
@@ -483,6 +510,12 @@ mod tests {
         assert_eq!(told(&surge.turned().unwrap()), "-1 kV between the lines");
         let dip = read(json!({ "kind": "dip", "for": "2ms" })).unwrap();
         assert_eq!(told(&dip), "to 0 V for 2 ms");
+        let burst = read(json!({ "kind": "burst", "level": "1kV", "coupling": "1nF" })).unwrap();
+        assert_eq!(told(&burst), "1 kV 3 pulses through 1 nF");
+        let on_a_signal = |what| coupling_note(what, &SupplyArgs::default());
+        assert_eq!(on_a_signal(&burst), None);
+        let burst = read(json!({ "kind": "burst", "level": "1kV" })).unwrap();
+        assert!(on_a_signal(&burst).unwrap().contains("through 100 pF"));
     }
 
     #[test]

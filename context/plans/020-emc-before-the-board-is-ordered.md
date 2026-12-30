@@ -94,6 +94,16 @@ Stage 5 comes before RED, because the power density, the bandwidth, and the unwa
 - `both_ways` is one part, not two diodes against each other: ngspice does not find the voltage between those.
 - `port-protection` takes the pin on the other side of a row of resistors, as RN1 to RN4 of longfred-v1b are wired. A row in a single line of pins and a switch with three nets are not followed, and it says so.
 
+Then the points that the review left open:
+
+- **`port-protection` took any capacitor behind a resistor for a filter.** With 1 nF a pulse of 8 kV brings 1.04 kV to the chip. The charge is what counts: 1.2 µC. So 100 nF are wanted, which it charges to 12 V, on either side of the resistor, and the finding names the voltage. It warns and does not fail, as it does for a resistor alone.
+- The search ended after three parts in a row and said nothing about a chip behind them. The nets of a board are few, so now it goes to the end.
+- A Zener diode to ground and a pair of diodes to ground and supply are clamps. Of the pair only a body with exactly three nets counts, or an addressed LED would protect a pin.
+- **A ferrite bead is one part, known by its impedance at 100 MHz.** That is what schematics say (`600R`, `120R 2A`, `FB220R`), and real input filters could not be simulated without. A core with a winding beside it that has twice its ohms at 100 MHz gives 131 Ω at 10 MHz for a bead of 600 Ω, and the curve of a BLM18AG601SN1 shows about 165 Ω. For the bead for power in AN-1368 of Analog Devices, 1.21 µH and 1.08 kΩ, it has three times the inductance. The guide says so, and how to describe one exactly. What a bead loses under current is not in it, and each result notes that.
+- **`coupling` for a burst.** Into a signal it came through 100 pF, the mildest of the 100 pF to 1 nF that a clamp has. That stays the default, because most cables on such boards are thin, but the line says it and names the key.
+- The lines of a `Simulation` after the first did not say what the circuit leaves out. When somebody skipped the first, nobody heard of it.
+- Left as it is: `without` makes a coil to ground a piece of wire. Such a coil is nearly always in the way back, as between two grounds, and not across the line. And `longest: "100 ohms"` is found when the test runs, not before.
+
 ### Measured traces
 
 - **A peak trace is not refused at a limit for quasi-peak, it is answered as far as it goes.** The plan wanted to refuse it. But the usual way in a laboratory is a quick scan with the peak detector first, and quasi-peak only where that is too high, because peak never reads less. To refuse would take away the one good answer that a designer with a cheap analyser can get. So below the limit passes, and above it has no result, with the frequency and what to measure there. The other way round, an average trace above a limit for quasi-peak fails, and below it has no result. Quasi-peak and RMS say nothing about each other.

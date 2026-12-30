@@ -30,12 +30,20 @@ impl Circuit {
                 Element::Inductor {
                     resistance: None,
                     ..
+                } | Element::Bead {
+                    resistance: None,
+                    ..
                 }
             )
         });
         say("inductance that does not fall with the current", &|part| {
             part.as_written && matches!(part.element, Element::Inductor { .. })
         });
+        say(
+            "a ferrite bead known only by its impedance at 100 MHz, and without what it loses \
+             under current, up to 90 % at half of its rated one",
+            &|part| matches!(part.element, Element::Bead { .. }),
+        );
         say(
             "a clamp whose voltage does not rise with the current",
             &|part| {
@@ -103,7 +111,7 @@ fn listed(names: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{capacitor, part, resistor};
-    use super::super::{Circuit, NetParts};
+    use super::super::{Circuit, Element, NetParts};
 
     #[test]
     fn says_what_is_left_out() {
@@ -117,15 +125,22 @@ mod tests {
         c1.as_written = true;
         own.add(c1).unwrap();
         own.add(part("R1", ["VIN", "plug"], resistor(1.0))).unwrap();
+        let bead = Element::Bead {
+            ohms: 600.0,
+            resistance: Some(0.4),
+        };
+        own.add(part("FB1", ["plug", "OUT"], bead)).unwrap();
         own.skip("C3");
         assert_eq!(
             own.gaps(),
             [
                 "capacitance as written, without what is lost under voltage: C1",
                 "no ESR: C1",
+                "a ferrite bead known only by its impedance at 100 MHz, and without what it loses \
+                 under current, up to 90 % at half of its rated one: FB1",
                 "not fitted, so left out: C3",
                 "on VIN but not in the circuit: C2, U1",
-                "nothing but R1 is on plug",
+                "nothing but FB1 is on OUT",
             ]
         );
     }

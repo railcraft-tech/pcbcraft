@@ -8,5 +8,6 @@ pub use network::{
     worst_delta, worst_power, Span,
 };
 pub use value::{
-    band, format_si, is_ceramic_capacitor, passive_kind, value_within, Kind, Tolerance,
+    band, format_si, is_bead_value, is_ceramic_capacitor, passive_kind, value_within, Kind,
+    Tolerance,
 };

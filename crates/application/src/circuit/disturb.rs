@@ -13,6 +13,9 @@ use super::{Circuit, Given, TransientArgs};
 const LEAST_VOLTS: f64 = 10.0;
 /// How many pulses of a burst are calculated when nobody says so.
 const PULSES: u32 = 3;
+/// Through which a burst can come: a clamp around a cable has 100 pF to 1 nF, and
+/// a network in a supply 33 nF.
+const COUPLING: std::ops::RangeInclusive<f64> = 10e-12..=100e-9;
 /// More of them take long and say nothing new.
 const MOST_PULSES: u32 = 100;
 /// 100 kHz.
@@ -52,6 +55,8 @@ enum EventKind {
         level: Value,
         every: Option<Value>,
         pulses: Option<u32>,
+        /// The capacitance through which the pulses come.
+        coupling: Option<Value>,
     },
 }
 
@@ -125,6 +130,7 @@ impl EventKind {
                 level: volts,
                 every,
                 pulses,
+                coupling,
             } => {
                 let every = every.as_ref();
                 let every = every.map(|every| above_zero(every, Unit::Second, "every"));
@@ -135,10 +141,18 @@ impl EventKind {
                     "pulses is 1 to {MOST_PULSES}"
                 );
                 ensure!(period >= 1e-6, "every is 1 us or longer");
+                let farads = coupling.as_ref();
+                let farads = farads.map(|own| amount(own, Unit::Farad)).transpose();
+                let farads = farads.context("coupling")?;
+                ensure!(
+                    farads.is_none_or(|own| COUPLING.contains(&own)),
+                    "coupling is the capacitance to the cable, 100pF to 1nF for a clamp around it"
+                );
                 Disturbance::Burst {
                     volts: level(volts)?,
                     pulses,
                     period,
+                    farads,
                 }
             }
         })

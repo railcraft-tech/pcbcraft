@@ -365,6 +365,16 @@ mod tests {
     }
 
     #[test]
+    fn a_filter_that_is_not_fitted_is_out_already() {
+        let own = spec(json!({ "a": { "signal": "VIN", "max": "3V" } }));
+        let circuit = own.circuit.circuit(&graph()).unwrap();
+        let without = |name: &str| circuit.without(&[name.into()]);
+        assert_eq!(without("C2").unwrap().parts(), circuit.parts());
+        assert!(without("C1").unwrap().parts() != circuit.parts());
+        assert!(without("C9").is_err());
+    }
+
+    #[test]
     fn without_the_simulator_nothing_passes() {
         let own = spec(json!({ "a": { "signal": "VIN", "max": "100V" } }));
         let simulator = super::super::scheduler::tests::NoSimulator;

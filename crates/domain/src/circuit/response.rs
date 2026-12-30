@@ -12,6 +12,9 @@ pub struct Sample {
     pub degrees: f64,
 }
 
+/// No simulator calculates less: 240 dB below 1 V.
+const NOTHING: f64 = 1e-12;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Response(Vec<Sample>);
 
@@ -59,12 +62,21 @@ impl Response {
         if self.0.len() != other.0.len() || !pairs.all(is_same) {
             refuse!("the two answers are for different frequencies");
         }
-        let ratio = |(own, other): (&Sample, &Sample)| Sample {
-            hertz: own.hertz,
-            size: own.size / other.size.max(f64::MIN_POSITIVE),
-            degrees: own.degrees - other.degrees,
+        let ratio = |(own, other): (&Sample, &Sample)| {
+            if other.size <= NOTHING {
+                refuse!(
+                    "at {:.4e} Hz the other answer is 0, so nothing can be compared with it",
+                    other.hertz
+                );
+            }
+            Ok(Sample {
+                hertz: own.hertz,
+                size: own.size / other.size,
+                degrees: own.degrees - other.degrees,
+            })
         };
-        Ok(Self(self.0.iter().zip(&other.0).map(ratio).collect()))
+        let ratios: Fallible<_> = self.0.iter().zip(&other.0).map(ratio).collect();
+        Ok(Self(ratios?))
     }
 
     /// Only the frequencies that are a multiple of this one. Between two samples
@@ -132,6 +144,11 @@ mod tests {
         assert_eq!(ratio.largest().unwrap().degrees, 0.0);
         let other = Response(slope(1.0).0[1..].to_vec());
         assert!(slope(1.0).compared_with(&other).is_err());
+        let error = slope(1.0).compared_with(&slope(0.0)).unwrap_err();
+        assert!(
+            error.to_string().contains("the other answer is 0"),
+            "{error}"
+        );
     }
 
     #[test]

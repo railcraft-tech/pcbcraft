@@ -277,7 +277,8 @@ impl Circuit {
     /// the line is a piece of wire, and what leads to the ground is gone.
     pub fn without(&self, names: &[String]) -> Result<Self> {
         let mut own = self.clone();
-        for name in names {
+        // One that is not fitted is out already.
+        for name in names.iter().filter(|name| !self.model.is_not_fitted(name)) {
             let index = own.model.index(name)?;
             let is_to_ground = own.model.parts()[index].nets.contains(&own.model.ground);
             match own.given[index].kind {

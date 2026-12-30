@@ -224,6 +224,10 @@ impl Circuit {
         self.not_fitted.push(name.to_string());
     }
 
+    pub fn is_not_fitted(&self, name: &str) -> bool {
+        self.not_fitted.iter().any(|own| own == name)
+    }
+
     pub fn index(&self, name: &str) -> Fallible<usize> {
         let found = self.parts.iter().position(|part| part.name == name);
         let names = self.parts.iter().map(|part| &*part.name);

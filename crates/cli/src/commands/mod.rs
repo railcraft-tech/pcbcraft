@@ -378,6 +378,7 @@ fn registry() -> Vec<Tool> {
                     "update": {"type": "boolean", "description": "Download the rotation database again instead of using the cached copy."},
                     "cache_dir": {"type": "string", "description": "Where the downloaded rotation database is kept. Defaults to $XDG_CACHE_HOME/pcbcraft or ~/.cache/pcbcraft."},
                     "dry_run": {"type": "boolean", "description": "Print the corrections it would make and write nothing."},
+                    "verbose": {"type": "boolean", "description": "Name every changed part in the report. Without it, those that a rule has turned, and a count of the others."},
                     "quiet": {"type": "boolean", "description": "Leave out the report of the corrections made."},
                     "schematic": {"type": "string", "description": "The .kicad_sch file, when it is not next to the project file."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}

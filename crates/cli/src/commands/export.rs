@@ -156,14 +156,17 @@ fn cpl_result(cwd: &Path, args: &CplArgs) -> Result<Outcome> {
         None => None,
     };
     let compared = compared.unwrap_or_default();
+    let changes = match args.verbose {
+        true => produced.report.to_string(),
+        false => produced.report.summary(),
+    };
     let report = match (args.quiet, &own) {
         (true, Some(_)) => String::new(),
         (true, None) => unused_warning(&lists.origin),
         (false, Some((file, _))) => {
-            let file = file.display();
-            format!("Corrections of the project: {file}\n{}", produced.report)
+            format!("Corrections of the project: {}\n{changes}", file.display())
         }
-        (false, None) => format!("{}{}", unused_warning(&lists.origin), produced.report),
+        (false, None) => format!("{}{changes}", unused_warning(&lists.origin)),
     };
     if args.dry_run {
         let note = Outcome::note(format!("{report}Not writing (dry-run).\n"));

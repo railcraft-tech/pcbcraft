@@ -138,6 +138,20 @@ impl Report {
         self.placements.iter().filter(|part| part.is_changed())
     }
 
+    /// The parts that a rule has turned or moved, and only the count of the others.
+    pub fn summary(&self) -> String {
+        let mut lines: Vec<String> = self.warnings.iter().map(warning_line).collect();
+        if !self.placements.is_empty() {
+            let ruled = self.changes().filter(|part| part.rule.is_some());
+            lines.extend(ruled.map(Placement::to_string));
+            lines.push(self.counts());
+            lines.push(
+                "`verbose` names every changed part, and the footprints with no rule.".into(),
+            );
+        }
+        lines.iter().map(|line| format!("{line}\n")).collect()
+    }
+
     pub fn counts(&self) -> String {
         let changed = self.changes().count();
         let mirror = self.changes().filter(|part| part.rule.is_none()).count();
@@ -160,10 +174,15 @@ impl Report {
     }
 }
 
+fn warning_line(warning: &String) -> String {
+    format!("warning: {warning}")
+}
+
+/// Every changed part, and the footprints that no rule is for.
 impl std::fmt::Display for Report {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for warning in &self.warnings {
-            writeln!(f, "warning: {warning}")?;
+            writeln!(f, "{}", warning_line(warning))?;
         }
         if self.placements.is_empty() {
             return Ok(());
@@ -385,6 +404,15 @@ D1,X,SOT-23,5,6,270.000000,top
             .changes()
             .any(|change| change.designator == "C1" && change.rule.is_none()));
         assert_eq!(report.unmatched.get("C_0402_1005Metric"), Some(&2));
+
+        let named = |text: &str| {
+            let lines = text.lines().filter(|line| line.contains("angle"));
+            let names = lines.map(|line| line.split(' ').next().unwrap().to_string());
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(named(&report.summary()), ["Q1", "D1"]);
+        assert!(report.summary().contains("Bottom mirror only: 1."));
+        assert_eq!(named(&report.to_string()), ["Q1", "C1", "D1"]);
     }
 
     #[test]

@@ -207,6 +207,10 @@ pub struct CplArgs {
     pub cache_dir: Option<PathBuf>,
     #[arg(long)]
     pub dry_run: bool,
+    /// Name every changed part, also those that only the mirror of the bottom turns,
+    /// and the footprints that no rule is for.
+    #[arg(long, conflicts_with = "quiet")]
+    pub verbose: bool,
     #[arg(short, long)]
     pub quiet: bool,
     #[arg(long)]

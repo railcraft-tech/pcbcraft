@@ -94,7 +94,7 @@ transformations:
     x: 1.24
 ```
 
-`--dry-run` prints the moves without writing. `--db` uses another rotation database CSV, `--corrections` lays more CSVs of that format over it, and `--update` downloads it again.
+`--dry-run` prints the moves without writing. The report has the parts that a rule has turned; `--verbose` has all. `--db` uses another rotation database CSV, `--corrections` lays more CSVs of that format over it, and `--update` downloads it again.
 
 ## Geometry
 

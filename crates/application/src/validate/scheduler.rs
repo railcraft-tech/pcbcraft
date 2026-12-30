@@ -14,7 +14,7 @@ use crate::ports::{
     BoardSource, BrokenFile, CircuitSimulator, EasyedaCad, Fabrication, FieldSolver, Finding,
     FootprintLibrary, LogicSimulator, NetGraphSource, NoResult, PartCards, PartStock,
     PlacementSource, ProgramMissing, SchematicFiles, SchematicSymbols, SolidSource, SuiteHeader,
-    TestLine, TestPrinter, TestStatus, Unanswered, UsedParts,
+    TestLine, TestPrinter, TestStatus, TextFiles, Unanswered, UsedParts,
 };
 use crate::product::Product;
 
@@ -40,6 +40,8 @@ pub struct TestContext<'a> {
     pub corrections: Option<&'a Path>,
     pub drawings: &'a dyn EasyedaCad,
     pub solids: &'a dyn SolidSource,
+    /// Traces and factors that a test names.
+    pub files: &'a dyn TextFiles,
     /// What `pcbcraft.yaml` says of the product.
     pub product: &'a Product,
 }
@@ -603,6 +605,13 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) struct NoFiles;
+    impl TextFiles for NoFiles {
+        fn read(&self, _: &Path) -> Result<String> {
+            anyhow::bail!("no files here")
+        }
+    }
+
     pub(crate) struct NoAssembly;
     impl PlacementSource for NoAssembly {
         fn placement_files(
@@ -651,6 +660,7 @@ pub(crate) mod tests {
             corrections: None,
             drawings: &NoAssembly,
             solids: &NoSolids,
+            files: &NoFiles,
             product: &NO_PRODUCT,
         }
     }
@@ -1004,6 +1014,7 @@ pub(crate) mod tests {
             corrections: None,
             drawings: &NoAssembly,
             solids: &NoSolids,
+            files: &NoFiles,
             product: &NO_PRODUCT,
         };
         let tests = vec![
@@ -1097,6 +1108,7 @@ pub(crate) mod tests {
             corrections: None,
             drawings: &NoAssembly,
             solids: &NoSolids,
+            files: &NoFiles,
             product: &NO_PRODUCT,
         };
         let tests = vec![LoadedTest {

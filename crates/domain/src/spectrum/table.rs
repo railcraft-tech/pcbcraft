@@ -33,7 +33,7 @@ struct Row {
 /// or a comma. Whatever could be read in two ways is an error.
 pub fn read_table(text: &str, columns: &Columns) -> Result<Table> {
     let text = text.trim_start_matches('\u{feff}');
-    let readings = [b';', b'\t', b','].map(|separator| rows(text, separator));
+    let readings = (*b";\t,").map(|separator| rows(text, separator));
     let count = |rows: &Vec<Row>| rows.iter().filter(|row| row.has_numbers()).count();
     // The last one of those that are alike, so the order is turned.
     let best = readings.into_iter().rev().max_by_key(count);

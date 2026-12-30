@@ -26,6 +26,7 @@ mod scheduler;
 mod simulation;
 mod skip;
 mod spatial;
+mod spectrum_limits;
 mod thermal_vias;
 mod validator;
 

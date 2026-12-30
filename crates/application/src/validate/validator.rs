@@ -256,6 +256,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
     use super::port_immunity::PortImmunity;
     use super::routing_angles::RoutingAngles;
     use super::simulation::Simulation;
+    use super::spectrum_limits::SpectrumLimits;
     use super::thermal_vias::ThermalVias;
     static ALL: &[&dyn ValidatorInterface] = &[
         &ErcValidator,
@@ -283,6 +284,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
         &Simulation,
         &FrequencyResponse,
         &PortImmunity,
+        &SpectrumLimits,
         &Logic,
         &EMCValidator,
     ];

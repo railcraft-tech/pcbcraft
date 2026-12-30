@@ -13,7 +13,7 @@ use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::validate::TestFile;
 use pcbcraft_kicad::project::resolve_in;
 use pcbcraft_kicad::saved::SavedFile;
-use pcbcraft_kicad::{KiCad, ProjectCards};
+use pcbcraft_kicad::{KiCad, ProjectCards, ProjectFiles};
 use pcbcraft_suppliers::LiveStock;
 
 use super::args::{InitTypeArgs, OutputFormat, RunArgs, SingleRunArgs, TestsDir};
@@ -299,6 +299,7 @@ fn execute(
         corrections: corrections.as_deref(),
         drawings: &drawings,
         solids: &kicad,
+        files: &ProjectFiles,
         product: &settings.config.product,
     };
     let totals = run_tests_skipping(
@@ -668,6 +669,14 @@ fn absolutize_paths(base: &Path, spec: &mut serde_json::Value) {
     benches
         .filter_map(|own| own.get_mut("file"))
         .for_each(absolute);
+    if let Some(trace) = spec.get_mut("trace") {
+        trace.get_mut("file").into_iter().for_each(absolute);
+        let factors = trace.get_mut("factors").and_then(|own| own.as_object_mut());
+        let factors = factors.into_iter().flat_map(|own| own.values_mut());
+        factors
+            .filter_map(|own| own.get_mut("file"))
+            .for_each(absolute);
+    }
 }
 
 pub fn keep_named(files: &mut Vec<(String, PathBuf)>, name: &str) -> String {
@@ -760,13 +769,18 @@ mod tests {
         let mut spec = serde_json::json!({
             "project": "../own.kicad_pro",
             "cases": [{ "step": "case.step", "at": [0, 0] }],
-            "boards": [{ "project": "/io/io.kicad_pro" }, { "project": "io.kicad_pro" }, { "pins": {} }]
+            "boards": [{ "project": "/io/io.kicad_pro" }, { "project": "io.kicad_pro" }, { "pins": {} }],
+            "trace": { "file": "line.csv", "factors": { "cable": { "file": "cable.csv" }, "pad": "10dB" } }
         });
         absolutize(Path::new("/own/tests/stack.json"), &mut spec);
         assert_eq!(spec["project"], "/own/tests/../own.kicad_pro");
         assert_eq!(spec["cases"][0]["step"], "/own/tests/case.step");
         assert_eq!(spec["boards"][0]["project"], "/io/io.kicad_pro");
         assert_eq!(spec["boards"][1]["project"], "/own/tests/io.kicad_pro");
+        assert_eq!(spec["trace"]["file"], "/own/tests/line.csv");
+        let factors = &spec["trace"]["factors"];
+        assert_eq!(factors["cable"]["file"], "/own/tests/cable.csv");
+        assert_eq!(factors["pad"], "10dB");
     }
 
     #[test]

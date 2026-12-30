@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::circuit::{Response, Unit};
-use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -16,7 +15,6 @@ use serde_json::{json, Value};
 use super::limits::{limit_schema, Limits, Reading};
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
-use crate::circuit::arguments::amount;
 use crate::circuit::spec::{with_circuit, CircuitSpec};
 use crate::circuit::{decibels, Circuit, Question, SweepArgs};
 use crate::ports::CircuitSimulator;
@@ -200,7 +198,7 @@ impl Spec {
 
     fn unknown_frequencies(&self, product: &Product) -> Vec<String> {
         let wrong = self.expect.iter().filter_map(|(name, expected)| {
-            let error = expected.fundamental(product).err()?;
+            let error = product.harmonics_of(expected.harmonics_of.as_ref()).err()?;
             Some(format!("expect {name}: {error:#}"))
         });
         wrong.collect()
@@ -223,7 +221,7 @@ impl Expected {
             let other = circuit.without(&self.without).context("without")?;
             response = response.compared_with(&ask(&other)?)?;
         }
-        if let Some(hertz) = self.fundamental(product)? {
+        if let Some(hertz) = product.harmonics_of(self.harmonics_of.as_ref())? {
             response = self.at_harmonics(&response, hertz)?;
         }
         let is_ratio = self.gain.is_some() || !self.without.is_empty();
@@ -279,28 +277,6 @@ impl Expected {
             short = format!("{short} compared");
         }
         (short, sentence)
-    }
-
-    fn fundamental(&self, product: &Product) -> Result<Option<f64>> {
-        let Some(value) = &self.harmonics_of else {
-            return Ok(None);
-        };
-        let named = value
-            .as_str()
-            .and_then(|name| product.frequencies.get(name));
-        if let Some(hertz) = named {
-            return Ok(Some(*hertz));
-        }
-        let hertz = amount(value, Unit::Hertz).ok().filter(|own| *own > 0.0);
-        hertz.map(Some).with_context(|| {
-            let known: Vec<&str> = product.frequencies.keys().map(String::as_str).collect();
-            let name = value.as_str().unwrap_or_default();
-            format!(
-                "harmonics_of is a frequency or a name under product.frequencies in \
-                 pcbcraft.yaml: {}",
-                unknown("frequency", name, &known)
-            )
-        })
     }
 
     fn at_harmonics(&self, response: &Response, hertz: f64) -> Result<Response> {

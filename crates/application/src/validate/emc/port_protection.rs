@@ -10,7 +10,7 @@ use pcbcraft_domain::parts::schematic_ohms;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::classify::{is_connector, is_filter, prefix_is};
+use super::classify::{is_connector, is_filter, is_tvs, prefix_is};
 use super::esd_path::HOLDS_A_PULSE_FARADS;
 use super::model::{Model, Pad, Part};
 use super::nets::{is_ground, is_power};
@@ -201,7 +201,7 @@ fn first_chip<'a>(model: &'a Model<'_>, port: &Part, net: &str) -> Option<Open<'
                 let others = fitted.filter(|part| part.reference != port.reference);
                 others.filter(|part| part.pads.iter().any(|pad| pad.net == net))
             };
-            if on_net().any(is_filter) || is_held(model, &net, on_net(), &through) {
+            if on_net().any(is_tvs) || is_held(model, &net, on_net(), &through) {
                 continue;
             }
             if let Some(chip) = on_net().find(|part| is_chip(part)) {
@@ -211,7 +211,8 @@ fn first_chip<'a>(model: &'a Model<'_>, port: &Part, net: &str) -> Option<Open<'
                     through,
                 });
             }
-            for part in on_net() {
+            // A ferrite protects what is behind it, and not what is beside it.
+            for part in on_net().filter(|part| !is_filter(part)) {
                 let Some(others) = other_sides(part, &net) else {
                     lost.get_or_insert_with(|| Open {
                         last: part,
@@ -435,6 +436,20 @@ mod tests {
         ]);
         let found = check(&pulled, &design, json!({}));
         assert_eq!(found.status, TestStatus::Passed, "{found:?}");
+    }
+
+    #[test]
+    fn a_ferrite_protects_only_what_is_behind_it() {
+        let design = design(&[J1], &[]);
+        let ferrite: (&str, &[&str]) = ("FB1", &["OUT", "BEHIND"]);
+        let port: (&str, &[&str]) = ("J1", &["OUT", "GND"]);
+        let on = |net| {
+            let nets: &[&str] = &[net, "GND"];
+            let found = check(&board(&[port, ferrite, ("U1", nets)]), &design, json!({}));
+            found.status
+        };
+        assert_eq!(on("BEHIND"), TestStatus::Passed);
+        assert_eq!(on("OUT"), TestStatus::Failed);
     }
 
     #[test]

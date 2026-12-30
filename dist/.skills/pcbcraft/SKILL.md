@@ -135,6 +135,7 @@ These types are not created by `tests init defaults`. `tests init type` writes o
 
 - `FootprintSync` compares the footprints on the board with those of the library. Other pad numbers, places, sizes, or holes fail: the board has an old footprint. `pcbcraft kicad update-pcb --refresh J6 --apply` (MCP `kicad_update_pcb`) takes the one of the library. Other drawings and texts only warn. `ignore` lists parts.
 - `PadMask` checks that every soldered pad is open in the solder mask, and that every SMD pad has paste. `ignore` lists parts and pads, such as `BT1.2`.
+- `Models3D` checks that every 3D model is there, lies on its part, and is neither in the board nor above it. Run it before a picture, a STEP file, or a check against a case.
 - `ThermalVias` counts the vias in the large pad under a chip that reach a pour on another layer. Below `failVias` (1) it fails, below `warnVias` (4) it warns.
 - `CplRotation` places every part as JLCPCB does with the CPL, and fails when its pins miss their pads, with the rule for `corrections.yaml` that repairs it. Run it before every order with assembly. A warning means that nobody could compare: look into the datasheet, tell the user what you found, and then add the number to `tests.skipped`. After HTTP 403 run it again in five minutes.
 - `CatalogValue` compares each `R`, `C`, and `L` value on the schematic with the LCSC card, inside the catalog tolerance, and with the cards of its spare parts.

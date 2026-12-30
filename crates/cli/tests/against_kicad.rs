@@ -38,12 +38,14 @@ impl Project {
         self.0.join(name)
     }
 
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pcbcraft"));
+        command.args(args).current_dir(&self.0);
+        command
+    }
+
     fn output(&self, args: &[&str]) -> std::process::Output {
-        Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
-            .args(args)
-            .current_dir(&self.0)
-            .output()
-            .unwrap()
+        self.command(args).output().unwrap()
     }
 
     fn pcbcraft(&self, args: &[&str]) -> String {
@@ -740,4 +742,58 @@ fn an_updated_board_is_the_one_of_the_schematic() {
 
 fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
+}
+
+/// Connectors at the edge, sockets, and pins through the board: every model of
+/// this board is right, until two of them are changed.
+#[test]
+#[ignore = "needs kicad-cli and the demo boards"]
+fn the_models_of_a_demo_board_are_where_their_parts_are() {
+    let project = Project::new("models");
+    let demo = Path::new("/usr/share/kicad/demos/pic_programmer");
+    let text = std::fs::read_to_string(demo.join("pic_programmer.kicad_pcb")).unwrap();
+    // Two of the models lie beside the board.
+    let shapes = project.path("libs/3d_shapes");
+    std::fs::create_dir_all(&shapes).unwrap();
+    for file in std::fs::read_dir(demo.join("libs/3d_shapes")).unwrap() {
+        let file = file.unwrap();
+        std::fs::copy(file.path(), shapes.join(file.file_name())).unwrap();
+    }
+    let test = r#"{"type": "Models3D", "spec": {"project": "../../own.kicad_pro"}}"#;
+    std::fs::create_dir_all(project.path("tests/pcbcraft")).unwrap();
+    write(&project.path("tests/pcbcraft/models.json"), test);
+    write(&project.path("own.kicad_pro"), "{}");
+    write(&project.path("own.kicad_pcb"), &text);
+    let run = || {
+        let mut command = project.command(&["tests", "run", "--name", "models"]);
+        // What KiCad reads here is of no use to anybody later.
+        let output = command
+            .env("XDG_CACHE_HOME", project.path("cache"))
+            .output();
+        let output = output.unwrap();
+        let said = String::from_utf8(output.stdout).unwrap();
+        (output.status.success(), said)
+    };
+    let (is_ok, said) = run();
+    assert!(is_ok, "{said}");
+
+    let model_of = |name: &str| {
+        let is_it = |line: &&str| line.trim_start().starts_with("(model ") && line.contains(name);
+        text.lines().find(is_it).unwrap()
+    };
+    let (resistor, transistor) = (model_of("R_Axial"), model_of("TO-220"));
+    let changed = text
+        .replacen(resistor, r#"(model "${KIPRJMOD}/none.step""#, 1)
+        .replacen(transistor, r#"(model "${KICAD10_3DMODEL_DIR}/Resistor_THT.3dshapes/R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal.step""#, 1);
+    write(&project.path("own.kicad_pcb"), &changed);
+    let (is_ok, said) = run();
+    assert!(!is_ok, "{said}");
+    let found = |text: &str| said.matches(text).count();
+    assert_eq!(
+        found("there is no 3D model ${KIPRJMOD}/none.step: R"),
+        1,
+        "{said}"
+    );
+    assert_eq!(found("mm beside the part"), 1, "{said}");
+    assert_eq!(found("the board ("), 0, "{said}");
 }

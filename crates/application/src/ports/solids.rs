@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
-use pcbcraft_domain::geometry::Outline;
+use pcbcraft_domain::geometry::BarePlate;
 use pcbcraft_domain::solid::Solid;
 
 /// What parts, boards, and files with solids look like in space. STEP is far too
@@ -35,18 +35,9 @@ pub struct PartModel {
     pub solid: Result<Arc<Solid>, ModelProblem>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ModelProblem {
     NotFound,
     /// The file is there, but KiCad finds no solids in it.
     Unreadable,
-}
-
-/// What the bare board is cut from.
-pub struct BarePlate<'a> {
-    /// The outline, and the cutouts in it.
-    pub edges: Vec<&'a Outline>,
-    /// Circles and stadiums.
-    pub holes: Vec<&'a Outline>,
-    pub thickness_mm: f64,
 }

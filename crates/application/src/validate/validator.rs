@@ -236,6 +236,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
     use super::erc::ErcValidator;
     use super::footprint_sync::FootprintSync;
     use super::jlcpcb_dfm::JLCPCBDFM;
+    use super::models::Models3D;
     use super::net_names::NetNames;
     use super::pad_mask::PadMask;
     use super::routing_angles::RoutingAngles;
@@ -247,6 +248,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
         &JLCPCBDFM,
         &FootprintSync,
         &PadMask,
+        &Models3D,
         &ThermalVias,
         &RoutingAngles,
         &Attributes,

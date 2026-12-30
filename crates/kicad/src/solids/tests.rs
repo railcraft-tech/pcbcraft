@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::Write as _;
 
-use pcbcraft_domain::geometry::{rectangle, stadium, Outline, Point};
+use pcbcraft_domain::geometry::{rectangle, stadium, Edges, Outline, Point};
 use pcbcraft_domain::solid::Extent;
 
 use super::*;
@@ -37,7 +37,10 @@ fn installed_kicad_reads_a_board_and_a_file() {
     };
     let slot = stadium(Point::new(15.0, 25.0), Point::new(20.0, 25.0), 2.0);
     let plate = BarePlate {
-        edges: vec![&outline, &cutout],
+        edges: Edges {
+            boards: vec![&outline],
+            cutouts: vec![&cutout],
+        },
         holes: vec![&slot],
         thickness_mm: 1.2,
     };
@@ -91,7 +94,10 @@ fn installed_kicad_reads_the_models_of_every_part_by_itself() {
     let step = folder.join("block.step");
     let outline = rectangle(Point::new(0.0, 0.0), 2.0, 1.0);
     let block = BarePlate {
-        edges: vec![&outline],
+        edges: Edges {
+            boards: vec![&outline],
+            cutouts: Vec::new(),
+        },
         holes: Vec::new(),
         thickness_mm: 0.67,
     };

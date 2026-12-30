@@ -1108,6 +1108,7 @@ mod tests {
             placements: &super::super::scheduler::tests::NoAssembly,
             corrections: None,
             drawings: &super::super::scheduler::tests::NoAssembly,
+            solids: &super::super::scheduler::tests::NoSolids,
         })
     }
 

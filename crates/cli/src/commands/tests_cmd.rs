@@ -288,6 +288,7 @@ fn execute(
         placements: &kicad,
         corrections: corrections.as_deref(),
         drawings: &drawings,
+        solids: &kicad,
     };
     let totals = run_tests_skipping(
         tests,

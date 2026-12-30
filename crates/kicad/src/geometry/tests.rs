@@ -1,7 +1,7 @@
 use pcbcraft_domain::geometry::{
     apply_clearance, contains, filled_separation, outline_window, parse_window, point_blocked,
-    shape_meets_window, BoardGeometry, ClearanceClass, ClearanceRules, Curve, Hold, IslandRule,
-    Outline, PadForm, PadLink, Point, Relief, Shape, Source,
+    shape_meets_window, BarePlate, BoardGeometry, ClearanceClass, ClearanceRules, Curve, Hold,
+    IslandRule, Outline, PadForm, PadLink, Point, Relief, Shape, Source,
 };
 
 use super::{parse_board, parse_tracks, read_all_rules, read_clearance_rules};
@@ -647,6 +647,34 @@ fn a_drill_offset_moves_the_copper_and_leaves_the_hole_at_the_pad() {
         panic!("circle");
     };
     assert!((center.x - 20.0).abs() < 1e-9 && (center.y - 10.0).abs() < 1e-9);
+}
+
+#[test]
+fn the_bare_board_has_its_cutouts_and_holes_but_no_vias() {
+    let board = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_rect (start 0 0) (end 40 20) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts"))
+          (gr_circle (center 10 10) (end 13 10) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts"))
+          (gr_line (start -5 5) (end -2 5) (stroke (width 0.1)) (layer "Edge.Cuts"))
+          (via (at 30 5) (size 1) (drill 0.6) (layers "F.Cu" "B.Cu") (net 0))
+          (footprint "J" (layer "F.Cu") (at 25 10)
+            (property "Reference" "J1" (at 0 0) (layer "F.Fab"))
+            (pad "" np_thru_hole circle (at 0 0) (size 2 2) (drill 2) (layers "*.Cu"))))"#,
+    )
+    .unwrap();
+    let plate = BarePlate::of(&board, 1.6);
+    assert_eq!(plate.edges.boards.len(), 1);
+    assert_eq!(plate.edges.cutouts.len(), 1);
+    assert_eq!(plate.holes.len(), 1);
+    let area = 800.0 - 9.0 * std::f64::consts::PI;
+    assert!(
+        (plate.edges.area() - area).abs() < 0.1,
+        "{}",
+        plate.edges.area()
+    );
+    let has = |x: f64, y: f64| plate.has(Point::new(x, y));
+    assert!(has(1.0, 1.0) && has(30.0, 5.0) && has(26.2, 10.0));
+    assert!(!has(11.0, 10.0) && !has(25.5, 10.0) && !has(-3.0, 5.0) && !has(41.0, 5.0));
 }
 
 #[test]

@@ -60,7 +60,7 @@ pub use schematic_editor::{ChangedPage, SchematicEditor};
 pub use schematic_files::{ErcFinding, SchematicFiles, SchematicTrial, TrialNet};
 pub use schematic_symbols::{SchematicSymbol, SchematicSymbols};
 pub use sheet_store::{ChangeState, SheetChange, SheetFile, SheetStore};
-pub use solids::{BarePlate, ModelProblem, PartModel, PartModels, SolidSource};
+pub use solids::{ModelProblem, PartModel, PartModels, SolidSource};
 pub use stackup::{FoundWidth, ImpedanceCalculator, LineQuestion, Offers, StackupCatalog};
 pub use supply::{PartStock, UsedPart, UsedParts};
 pub use symbol_library::{SymbolEntry, SymbolLibrary};

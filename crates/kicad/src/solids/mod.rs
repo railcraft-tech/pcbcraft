@@ -11,10 +11,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{bail, ensure, Context, Result};
-use pcbcraft_application::ports::{
-    BarePlate, BoardSource, ModelProblem, PartModel, PartModels, SolidSource,
-};
+use pcbcraft_application::ports::{BoardSource, ModelProblem, PartModel, PartModels, SolidSource};
 use pcbcraft_domain::footprint::Model;
+use pcbcraft_domain::geometry::BarePlate;
 use pcbcraft_domain::solid::{Pose, Solid, Vector};
 
 use crate::fabrication::{board_of, read_board, KiCad};
@@ -82,7 +81,10 @@ impl SolidSource for KiCad {
     }
 
     fn board(&self, plate: &BarePlate) -> Result<Arc<Solid>> {
-        ensure!(!plate.edges.is_empty(), "the board has no closed outline");
+        ensure!(
+            !plate.edges.boards.is_empty(),
+            "the board has no closed outline"
+        );
         let text = export::plate(plate)?;
         let cache = Cache::of_user();
         let key = Cache::key(&text);

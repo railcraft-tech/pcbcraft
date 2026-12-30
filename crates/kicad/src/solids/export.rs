@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{bail, ensure, Context, Result};
-use pcbcraft_application::ports::{BarePlate, ModelProblem};
+use pcbcraft_application::ports::ModelProblem;
 use pcbcraft_domain::footprint::Model;
-use pcbcraft_domain::geometry::{stadium_axis, Outline, Piece, Point, Rim};
+use pcbcraft_domain::geometry::{stadium_axis, BarePlate, Outline, Piece, Point, Rim};
 use pcbcraft_domain::solid::{read_glb, Component};
 
 use super::cache::Cache;
@@ -176,7 +176,7 @@ fn name_of(index: usize) -> String {
 pub(super) fn plate(plate: &BarePlate) -> Result<String> {
     let mut text = format!("{HEAD} (general (thickness {}))\n", mm(plate.thickness_mm));
     let xy = |at: Point| format!("{} {}", mm(at.x), mm(at.y));
-    for edge in &plate.edges {
+    for edge in plate.edges.boards.iter().chain(&plate.edges.cutouts) {
         for Piece { from, to, mid } in Rim::of(edge).pieces() {
             let (kind, mid) = match mid {
                 Some(mid) => ("gr_arc", format!("(mid {})", xy(*mid))),

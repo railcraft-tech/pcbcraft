@@ -8,12 +8,14 @@
 //! turned, with z up from the side of the board that it is on. [`Pose::of_part`]
 //! leads from there to the board.
 
+mod fit;
 mod glb;
 mod stored;
 mod touch;
 mod tree;
 mod vector;
 
+pub use fit::{Fit, Height};
 pub use glb::{read_glb, Component};
 pub use stored::{from_bytes, to_bytes};
 pub use touch::{meet, Meeting, ROUGH_MM};

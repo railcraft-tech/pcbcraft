@@ -20,6 +20,7 @@ mod libraries;
 mod memo;
 mod saved_board;
 mod sexp_util;
+mod solids;
 
 pub mod gerbers;
 pub mod net;

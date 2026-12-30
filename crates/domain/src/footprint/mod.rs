@@ -26,6 +26,8 @@ pub struct Footprint {
     pub pads: Vec<Pad>,
     /// What is drawn apart from the pads and the fields of the part.
     pub drawings: Vec<Drawing>,
+    /// What it looks like in space.
+    pub models: Vec<Model>,
 }
 
 impl Footprint {
@@ -34,6 +36,21 @@ impl Footprint {
     pub fn is_placed(&self) -> bool {
         self.is_in_position_file && !self.is_unfitted
     }
+}
+
+/// A 3D model of a footprint, as KiCad has it: x to the right, y up on the screen,
+/// and z away from the board.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Model {
+    /// As it is written, with its variables: `${KIPRJMOD}/case.step`.
+    pub file: String,
+    /// Millimetres.
+    pub offset: [f64; 3],
+    pub scale: [f64; 3],
+    /// Degrees.
+    pub turn: [f64; 3],
+    /// KiCad shows it neither in the 3D view nor in an export.
+    pub is_hidden: bool,
 }
 
 /// Where a footprint is on the board.

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use pcbcraft_domain::footprint::{Drawing, Footprint, Pad, PadKind, Placed};
+use pcbcraft_domain::footprint::{Drawing, Footprint, Model, Pad, PadKind, Placed};
 use pcbcraft_domain::geometry::{opposite_layer, Point};
 
 use super::graphics::font_size;
@@ -44,6 +44,38 @@ pub(crate) fn library_footprint(text: &str, id: &str) -> Result<Footprint> {
     Ok(Reader::default().footprint(&parse_sexp(text)?, id))
 }
 
+/// `None` for a model without a file.
+fn model(expr: &SExpr) -> Option<Model> {
+    let three = |name: &str, usual: f64| {
+        let numbers = child(expr, name).and_then(|own| child(own, "xyz"));
+        [1, 2, 3].map(|index| {
+            numbers
+                .and_then(|own| number_at(own, index))
+                .unwrap_or(usual)
+        })
+    };
+    // Before KiCad 6 the place was called `at` and was in inches.
+    let offset = match child(expr, "offset") {
+        Some(_) => three("offset", 0.0),
+        None => three("at", 0.0).map(|inches| inches * 25.4),
+    };
+    let words = children(expr).iter();
+    let mut words = words.filter_map(|own| match own {
+        SExpr::Atom(word) => Some(word.as_str()),
+        SExpr::List(_) => None,
+    });
+    Some(Model {
+        file: atom_at(expr, 1)
+            .filter(|file| !file.is_empty())?
+            .to_string(),
+        offset,
+        scale: three("scale", 1.0),
+        turn: three("rotate", 0.0),
+        is_hidden: child_atom(expr, "hide")
+            .map_or_else(|| words.any(|word| word == "hide"), |hide| hide != "no"),
+    })
+}
+
 #[derive(Clone, Default)]
 struct Reader {
     nets: HashMap<String, String>,
@@ -78,6 +110,7 @@ impl Reader {
                 .filter(|item| !is_field(item))
                 .map(|item| self.drawing(item))
                 .collect(),
+            models: of("model").filter_map(model).collect(),
         }
     }
 
@@ -310,5 +343,27 @@ mod tests {
             (at.x - middle.x).hypot(at.y - middle.y) < 1e-3,
             "{at:?} {middle:?}"
         );
+    }
+
+    #[test]
+    fn a_footprint_says_where_its_models_are() {
+        let text = r#"(footprint "Two" (layer "F.Cu")
+          (model "${KIPRJMOD}/a.step" (offset (xyz 1 2 -0.5)) (scale (xyz 1 1 2)) (rotate (xyz -90 0 45)))
+          (model "b.wrl" hide (at (xyz 0 0.1 0)))
+          (model "c.step" (hide yes))
+          (model "" (offset (xyz 0 0 0))))"#;
+        let own = library_footprint(text, "own:Two").unwrap();
+        let [first, second, third] = &own.models[..] else {
+            panic!("{:?}", own.models);
+        };
+        assert_eq!(first.file, "${KIPRJMOD}/a.step");
+        assert_eq!(first.offset, [1.0, 2.0, -0.5]);
+        assert_eq!(first.scale, [1.0, 1.0, 2.0]);
+        assert_eq!(first.turn, [-90.0, 0.0, 45.0]);
+        assert!(!first.is_hidden);
+        // Old boards have the place in inches.
+        assert!((second.offset[1] - 2.54).abs() < 1e-9 && second.is_hidden);
+        assert_eq!(second.scale, [1.0; 3]);
+        assert!(third.is_hidden);
     }
 }

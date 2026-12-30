@@ -146,7 +146,7 @@ Moisture-sensitive parts (modules, QFN, LEDs) have a time limit after the bag is
 - `board_setup`, then `DRCValidator`. `JLCPCBDFM` with `annular-ring`, `mask-bridge`, `copper-to-edge`, `body-to-edge`, `body-spacing`, `silk-width`, and others. `assembly-size` says when a small board with parts on both sides needs a panel or rails. A part whose own footprint breaks a limit goes into `checks: #{ "smd-pad-spacing": #{ allow: ["U4"] } }`, not the whole check into `tests.skipped`.
 - `PadMask`: a soldered pad without an opening in the solder mask, an SMD pad without paste. KiCad's DRC and the fabricator say nothing about them.
 - `Attributes` (holes and fiducials not in the BOM), `Enumeration`, `PartAvailability`.
-- `panel_make`: tabs away from parts and copper, and the DRC of the panel against that of the board. The exports take the project of the panel.
+- `panel_make`: tabs away from parts and copper, and the DRC of the panel against that of the board. A side with parts that must not bend can be left without tabs, and a tab can be put where you want it. The exports take the project of the panel.
 - `export_bom`, `export_cpl`, `export_gerbers`, `export_drawing`. `export_2d` for a look at both sides.
 - `footprint_compare`: a footprint that was copied and changed, against its original.
 - Not measured: footprint against the datasheet, tombstoning, reach of a test probe, orientation in the preview of the service.

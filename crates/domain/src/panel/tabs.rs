@@ -1,7 +1,9 @@
 //! The tabs that hold the copies, and the outlines opened where they are.
 
+use std::collections::BTreeMap;
+
 use super::layout::Beside;
-use super::{Layout, PanelError, Places, Side, BITE_MM, BITE_PITCH_MM};
+use super::{Layout, Names, PanelError, Places, Side, BITE_MM, BITE_PITCH_MM};
 use crate::geometry::{distance, outline_window, polygon, window_gap, Piece, Point, Rim, Window};
 
 /// So much an edge may slope or bend below a tab. More is a corner or a notch.
@@ -27,6 +29,8 @@ pub struct Tab {
     /// Index of the copy that it was made for.
     pub copy: usize,
     pub side: Side,
+    /// The copy that it goes to, and the side of it. A rail is `None`.
+    pub other: Option<(usize, Side)>,
     /// The middle of the tab.
     pub at: Point,
     /// The rows of holes, one at each board.
@@ -34,6 +38,11 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// The copies that it holds, and at which side of each.
+    pub fn ends(&self) -> impl Iterator<Item = (usize, Side)> {
+        std::iter::once((self.copy, self.side)).chain(self.other)
+    }
+
     pub fn holes(&self) -> impl Iterator<Item = Point> + '_ {
         self.bites.iter().flatten().copied()
     }
@@ -178,6 +187,10 @@ pub(super) fn opened(
                 let Some(beside) = layout.beside(copy, side) else {
                     continue;
                 };
+                let back = side.opposite();
+                if matches!(beside, Beside::Copy(_)) && !places.has(back, along) {
+                    continue;
+                }
                 stretches[index].push(foot.stretch);
                 held.join(index, index_of(beside));
                 // The board below or on the right has made this tab already.
@@ -192,7 +205,6 @@ pub(super) fn opened(
                 let mut bites = vec![foot.bites(side, into, by)];
                 let far = match beside {
                     Beside::Copy(other) => {
-                        let back = side.opposite();
                         let far = Foot::on_board(layout, rim, back, along)?;
                         let by = layout.copies[other].by;
                         bites.push(far.bites(back, into, by));
@@ -220,15 +232,19 @@ pub(super) fn opened(
                 tabs.push(Tab {
                     copy: index,
                     side,
+                    other: match beside {
+                        Beside::Copy(other) => Some((other, back)),
+                        Beside::Rail(_) => None,
+                    },
                     at: start,
                     bites,
                 });
             }
         }
     }
-    let pieces = held.count();
-    if pieces > 1 {
-        return Err(PanelError::Loose(pieces));
+    let pieces = held.groups();
+    if pieces.len() > 1 {
+        return Err(PanelError::Loose(told(layout, &pieces)));
     }
     for (index, stretches) in stretches.iter().enumerate() {
         let left = match index.checked_sub(boards) {
@@ -244,6 +260,41 @@ pub(super) fn opened(
     let outside = rails.iter().filter_map(|rail| rail.outside.as_ref());
     lines.extend(outside.flat_map(|own| Rim::of(own).pieces().to_vec()));
     Ok((lines, tabs))
+}
+
+/// The pieces that a panel falls into, those with a rail first: `3 pieces: the
+/// frame with B1; B2; B3`.
+fn told(layout: &Layout, pieces: &[Vec<usize>]) -> String {
+    const LISTED: usize = 6;
+    let names = Names::of(layout.copies.len());
+    let some = |own: Vec<String>, word: &str| match own.len().checked_sub(LISTED) {
+        Some(more @ 1..) => format!("{}, and {more} more", own[..LISTED].join(word)),
+        _ => own.join(word),
+    };
+    let piece = |own: &Vec<usize>| {
+        let (boards, rails): (Vec<usize>, Vec<usize>) =
+            own.iter().partition(|index| **index < layout.copies.len());
+        let boards = boards.iter().map(|index| layout.copies[*index].name(names));
+        let boards = some(boards.collect(), ", ");
+        let rails = rails
+            .iter()
+            .map(|index| layout.rail_name(index - layout.copies.len()));
+        let rails = rails.collect::<Vec<_>>().join(" and ");
+        match (rails.is_empty(), boards.is_empty()) {
+            (true, _) => boards,
+            (false, true) => rails,
+            (false, false) => format!("{rails} with {boards}"),
+        }
+    };
+    let mut pieces: Vec<&Vec<usize>> = pieces.iter().collect();
+    let rail = |own: &[usize]| {
+        own.iter()
+            .copied()
+            .find(|index| *index >= layout.copies.len())
+    };
+    pieces.sort_by_key(|own| (rail(own).is_none(), rail(own), own[0]));
+    let listed = pieces.iter().map(|own| piece(own)).collect();
+    format!("{} pieces: {}", pieces.len(), some(listed, "; "))
 }
 
 /// What hangs together.
@@ -266,8 +317,11 @@ impl Groups {
         self.0[one] = other;
     }
 
-    fn count(&self) -> usize {
-        let own = self.0.iter().enumerate();
-        own.filter(|(index, first)| index == *first).count()
+    fn groups(&self) -> Vec<Vec<usize>> {
+        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for index in 0..self.0.len() {
+            groups.entry(self.first(index)).or_default().push(index);
+        }
+        groups.into_values().collect()
     }
 }

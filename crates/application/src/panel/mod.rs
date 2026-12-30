@@ -13,7 +13,7 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Result};
 use pcbcraft_domain::fab::FabProfile;
 use pcbcraft_domain::geometry::Point;
-use pcbcraft_domain::panel::{Cut, Edges, Layout, Panel, Places, Rails, Side, Wishes};
+use pcbcraft_domain::panel::{Cut, Edges, Layout, Panel, Places, Rails, Wishes};
 use pcbcraft_domain::validate::{Severity, Violation};
 use serde_json::{json, Map, Value};
 
@@ -49,7 +49,7 @@ pub fn make(files: &dyn PanelFiles, request: &Request) -> Result<(Value, bool)> 
     let placed = match request.wishes.cut {
         Cut::Tabs => {
             let finder = Finder::new(&layout, &edges, &source.geometry, rules, request.fab);
-            let placed = finder.place(request.sides);
+            let placed = finder.place(&request.sides);
             placed.map_err(|why| {
                 anyhow!("{why}. Other rails, --tab-sides, or --tab-width may help")
             })?
@@ -87,7 +87,7 @@ pub fn make(files: &dyn PanelFiles, request: &Request) -> Result<(Value, bool)> 
         "drc": found.json,
     });
     match request.wishes.cut {
-        Cut::Tabs => answer["tabs"] = tabs(&layout, &placed),
+        Cut::Tabs => answer["tabs"] = tabs(&placed),
         Cut::VCut => answer["vCuts"] = json!(panel.v_cuts.len()),
     }
     let mut notes = placed.notes.clone();
@@ -135,23 +135,15 @@ fn size(panel: &Panel) -> Value {
     })
 }
 
-/// The tabs of one copy. They are at the same places on every copy.
-fn tabs(layout: &Layout, placed: &Placed) -> Value {
+/// The tabs of one copy. They are at the same places on every copy that has
+/// something beside it there.
+fn tabs(placed: &Placed) -> Value {
     let mut sides = Map::new();
-    for side in Side::ALL {
-        let places = placed.places.on(side);
-        if !layout.is_held(side) || places.is_empty() {
-            continue;
-        }
-        let first = if side.is_level() {
-            Side::Top
-        } else {
-            Side::Left
-        };
-        let own = places.iter().map(|along| {
+    for side in placed.panel.sides() {
+        let own = placed.places.on(side).iter().map(|along| {
             let mut json = json!({"at": hundredths(*along)});
             let mut near = placed.near.iter();
-            let near = near.find(|(side, at, _)| *side == first && at == along);
+            let near = near.find(|(own, at, _)| *own == side && at == along);
             if let Some((_, _, Some(Near { part, mm }))) = near {
                 json["nearest"] = json!({"part": part, "mm": hundredths(*mm)});
             }

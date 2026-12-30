@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, ValueEnum};
 use pcbcraft_application::validate::known_types;
-use serde::de::Error as _;
+use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -106,6 +106,19 @@ pub fn script_api_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat
 
 pub fn spice_format<'de, D: Deserializer<'de>>(d: D) -> Result<OutputFormat, D::Error> {
     OutputFormat::restricted(d, SPICE_FORMATS)
+}
+
+/// A list, or its only value without the brackets.
+pub fn one_or_more<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    match Value::deserialize(deserializer)? {
+        Value::Array(own) => own.into_iter().map(serde_json::from_value).collect(),
+        own => serde_json::from_value(own).map(|own| vec![own]),
+    }
+    .map_err(D::Error::custom)
 }
 
 /// What a picture of the board has a colour for.

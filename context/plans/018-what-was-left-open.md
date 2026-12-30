@@ -95,6 +95,14 @@ Written down as they are made, each worker under a heading of their own.
 | `RoyalBlue54L-NFC-Antenna`, a demo of KiCad | 4 errors of `via-hole-to-copper` | none |
 | `One-Air-Max`, a demo of KiCad | 11 errors of `pth-to-copper` | 7 |
 
+**R-26, sides of a tab.** `tab_sides` is a list now, and one word still does. Decided:
+
+- A tab between two boards is one bridge with a row of holes at each end, so it stands on a place that **both** sides have. `left` alone therefore gives the boards at the left rail a tab, and none between two boards. The other reading, a tab at the left of every board that ends at the right of its neighbour, was not taken: it would put a tab on the side that the person has just excluded.
+- So what hangs on what is asked of the panel as it was built: boards and rails that are joined by tabs are one group, and more than one group is refused. The message names the pieces, `3 pieces: the frame with B1, B3; B2; B4`.
+- A side that was asked for and has no tab is said, and so are boards that are held at one side only.
+- `tab_at` replaces the search, so it does not go together with `tab_sides`. Its numbers are places on the board, as the answer gives them.
+- `auto` never chooses one side by itself.
+
 ### Converters, pairs, and stacks of boards (B)
 
 ### Solids and logic (C)

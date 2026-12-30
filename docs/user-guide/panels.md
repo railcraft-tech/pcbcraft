@@ -42,7 +42,8 @@ Make a panel of your own when:
 | `--rails` | Strips along the edge by which a machine holds the panel: `frame`, `top-bottom`, `left-right`, or `none`. `frame` by default, with V-cuts `top-bottom` |
 | `--rail-width` | 5 mm by default |
 | `--tab-width` | 5 mm by default, which is five holes |
-| `--tab-sides` | `auto`, `all`, `top-bottom`, or `left-right`. `auto` takes two sides of a board up to 30 mm, and all four of a larger one |
+| `--tab-sides` | Which sides of a board have tabs: `top`, `bottom`, `left`, `right`, `top-bottom`, `left-right`, or `all`, and several with commas, like `left,top-bottom`. `auto`, the default, takes two sides of a board up to 30 mm, and all four of a larger one |
+| `--tab-at` | Where the tabs are, instead of a search: `left=104.5`, and several with commas |
 | `--marks false` | No fiducials and no tooling holes in the rails |
 | `--fab` | Whose limits the answer compares the panel with: `jlcpcb` or `pcbway` |
 | `--output` | The board file of the panel. `panel/<board>-panel.kicad_pcb` beside the board by default |
@@ -54,6 +55,22 @@ Make a panel of your own when:
 pcbcraft looks for places by itself, the same ones on every copy. A tab is at least 3 mm away from parts and 5 mm from capacitors, because breaking bends the board. When a side has no such place, the tab goes where the parts are farthest, and `notes` names those that are near. Where a tab would touch copper, a hole, or a part there is none, and `notes` says what is in the way.
 
 A board that cannot be held is refused with the reasons. Then try other `--tab-sides`, a narrower `--tab-width`, or move what is in the way.
+
+### Tabs at some sides only
+
+When parts that must not bend are along one side, leave this side out: `--tab-sides left`. Each board has to hang on something all the same:
+
+- A tab goes to a rail, or to the next board. Between two boards there is one only where **both** have a tab at the same place, because it is one bridge with a row of holes at each end.
+- So with `--tab-sides left` the first column hangs on the left rail, and a second column would hang on nothing. Such a panel is refused, and the message names the pieces it would fall into. Make it one column, or let the top and the bottom hold the boards as well: `--tab-sides left,top-bottom`.
+- `notes` names the boards that are held at one side only. They bend at the free side when parts are placed there.
+
+`--tab-at` puts tabs where you want them. The number is a place on your board as KiCad shows it, in millimetres: X for a tab at the top or the bottom, Y for one at the left or the right. `tabs.onEachBoard` in the answer has the places in the same way, so you can take them over and move one:
+
+```sh
+pcbcraft panel make board.kicad_pro --rows 2 --columns 2 --tab-at left-right=104.5,top-bottom=20
+```
+
+Nothing is searched then. A tab near a part is made and named in `notes`, and one on copper, a hole, or a part is refused.
 
 ## The answer
 
@@ -68,7 +85,7 @@ A board that cannot be held is refused with the reasons. Then try other `--tab-s
 | `fabricator.breaks` | Limits of the fabricator that the panel does not keep. The panel is written all the same |
 | `fabricator.overEdge` | Parts that reach over an edge with something beside it, and how far |
 | `drc` | What KiCad finds in the panel. `new` lists only what your board does not have, and in which copies |
-| `notes` | Parts near a tab, sides with fewer tabs, and missing fiducials |
+| `notes` | Parts near a tab, sides with fewer tabs or none, boards that are held at one side only, and missing fiducials |
 | `leftOut` | Custom rules that could not be taken over |
 | `next` | The commands for the files of the order |
 

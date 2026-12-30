@@ -1,5 +1,5 @@
 //! Where the tabs go: away from parts, copper, and holes, and at the same places
-//! on every copy.
+//! on every copy. Or where somebody wants them, when nothing is in the way there.
 
 use std::collections::BTreeSet;
 
@@ -10,6 +10,7 @@ use pcbcraft_domain::geometry::{
 };
 use pcbcraft_domain::panel::{Edges, Foot, Layout, Panel, PanelError, Places, Side, BITE_MM};
 
+use super::limits::listed;
 use crate::validate::body_shapes;
 
 /// One tab for each side, and one more for every so many millimetres.
@@ -35,12 +36,15 @@ const OVER_MM: f64 = 0.1;
 const TO_COPPER_MM: f64 = 0.2;
 const TO_HOLE_MM: f64 = 0.25;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Which sides of a board have tabs.
+#[derive(Debug, Clone, PartialEq)]
 pub enum TabSides {
+    /// Two that face each other for a small board, and all four for a larger one.
     Auto,
-    All,
-    TopBottom,
-    LeftRight,
+    /// These and no others.
+    On(BTreeSet<Side>),
+    /// No side is searched for a place: the tabs are here.
+    At(Places),
 }
 
 /// Something near an edge of the board.
@@ -72,14 +76,14 @@ struct Spot {
     score: f64,
     /// How far the holes may go into the board.
     into: f64,
-    near: Option<Near>,
+    near: Vec<(Side, Option<Near>)>,
 }
 
 pub(super) struct Placed {
     pub panel: Panel,
     pub places: Places,
     pub into_mm: f64,
-    /// The part nearest to the tabs of each place, by the smaller of both sides.
+    /// The part nearest to each tab.
     pub near: Vec<(Side, f64, Option<Near>)>,
     pub notes: Vec<String>,
 }
@@ -93,9 +97,10 @@ pub(super) struct Finder<'a> {
     hole_to_hole: f64,
 }
 
-/// What was found on two opposite sides.
-struct Pair {
-    side: Side,
+/// What was found on one side, or on two that face each other and have their tabs
+/// at the same places.
+struct Found {
+    sides: Vec<Side>,
     spots: Vec<Spot>,
     /// So many tabs should be on each side.
     wanted: usize,
@@ -126,91 +131,125 @@ impl<'a> Finder<'a> {
         }
     }
 
-    pub fn place(&self, sides: TabSides) -> Result<Placed, String> {
-        let level = self.pair(Side::Top);
-        let upright = self.pair(Side::Left);
+    pub fn place(&self, sides: &TabSides) -> Result<Placed, String> {
+        let on = match sides {
+            TabSides::Auto => return self.place_anywhere(),
+            TabSides::On(sides) => sides,
+            TabSides::At(places) => return self.place_at(places),
+        };
+        let found = [[Side::Top, Side::Bottom], [Side::Left, Side::Right]].map(|pair| {
+            let pair: Vec<Side> = pair.into_iter().filter(|side| on.contains(side)).collect();
+            (!pair.is_empty()).then(|| self.search(&pair))
+        });
+        let mut placed = self.placed(&found.iter().flatten().collect::<Vec<_>>())?;
+        placed.notes.extend(unused(&placed.panel, on));
+        Ok(placed)
+    }
+
+    /// The first way that holds everything.
+    fn place_anywhere(&self) -> Result<Placed, String> {
+        let level = self.search(&[Side::Top, Side::Bottom]);
+        let upright = self.search(&[Side::Left, Side::Right]);
         let is_small = self.layout.board.longer_side() <= SMALL_MM;
-        let score = |pair: &Pair| pair.spots.iter().map(|spot| spot.score).fold(1.0, f64::min);
+        let score = |own: &Found| own.spots.iter().map(|spot| spot.score).fold(1.0, f64::min);
         let is_level_better = match (level.is_full(), upright.is_full()) {
             (true, false) => true,
             (false, true) => false,
             _ => score(&level) >= score(&upright),
         };
-        let one = if is_level_better {
-            [(true, false), (false, true)]
-        } else {
-            [(false, true), (true, false)]
+        let [better, other] = match is_level_better {
+            true => [&level, &upright],
+            false => [&upright, &level],
         };
-        let all = (true, true);
-        let ways = match sides {
-            TabSides::All => vec![all],
-            TabSides::TopBottom => vec![(true, false)],
-            TabSides::LeftRight => vec![(false, true)],
-            TabSides::Auto if is_small => vec![one[0], one[1], all],
-            TabSides::Auto => vec![all, one[0], one[1]],
+        let all = vec![&level, &upright];
+        let ways = match is_small {
+            true => [vec![better], vec![other], all],
+            false => [all, vec![better], vec![other]],
         };
         let mut why: Vec<String> = Vec::new();
-        for (has_level, has_upright) in ways {
-            let used: Vec<&Pair> = [(has_level, &level), (has_upright, &upright)]
-                .into_iter()
-                .filter(|(is_used, pair)| *is_used && self.is_held(pair.side))
-                .map(|(_, pair)| pair)
-                .collect();
-            let empty = used.iter().filter(|pair| pair.spots.is_empty());
-            let mut problems: Vec<String> = empty.map(|pair| pair.no_room()).collect();
-            if problems.is_empty() {
-                match self.built(&used) {
-                    Ok(mut placed) => {
-                        if sides == TabSides::Auto && !is_small && !(has_level && has_upright) {
-                            let left_out = if has_level { &upright } else { &level };
-                            placed.notes.push(left_out.no_room());
-                        }
-                        return Ok(placed);
+        for way in ways {
+            match self.placed(&way) {
+                Ok(mut placed) => {
+                    if !is_small {
+                        let left_out = [&level, &upright].into_iter();
+                        let left_out = left_out.filter(|own| !way.iter().any(|it| it.is(own)));
+                        placed.notes.extend(left_out.map(Found::no_room));
                     }
-                    Err(error) => problems.push(error.to_string()),
+                    return Ok(placed);
                 }
-            }
-            for problem in problems {
-                if !why.contains(&problem) {
-                    why.push(problem);
-                }
+                Err(problem) => why.push(problem),
             }
         }
+        why.dedup();
         Err(why.join("; "))
     }
 
-    fn is_held(&self, side: Side) -> bool {
-        self.layout.is_held(side) || self.layout.is_held(side.opposite())
+    /// The tabs at places that somebody chose. They may be near a part, but not
+    /// on something.
+    fn place_at(&self, places: &Places) -> Result<Placed, String> {
+        let mut found = Vec::new();
+        for side in Side::ALL {
+            let spots = places.on(side).iter().map(|&along| {
+                let spot = self.spot(&[side], along);
+                spot.map_err(|why| {
+                    let side = side.as_str();
+                    format!("no tab fits at the {side} at {along}; in the way: {why}")
+                })
+            });
+            let spots = spots.collect::<Result<Vec<_>, _>>()?;
+            found.push(Found {
+                sides: vec![side],
+                wanted: spots.len(),
+                spots,
+                blockers: BTreeSet::new(),
+            });
+        }
+        let placed = self.built(&found.iter().collect::<Vec<_>>());
+        let mut placed = placed.map_err(|error| error.to_string())?;
+        let wanted = found.iter().filter(|own| !own.spots.is_empty());
+        let wanted = wanted.map(|own| own.sides[0]).collect();
+        placed.notes.extend(unused(&placed.panel, &wanted));
+        Ok(placed)
     }
 
-    fn built(&self, used: &[&Pair]) -> Result<Placed, PanelError> {
+    /// The panel with the tabs that were found, when each of the sides has some.
+    fn placed(&self, found: &[&Found]) -> Result<Placed, String> {
+        // Without a rail and without a board beside it, a side needs none.
+        let is_held = |own: &&&Found| own.sides.iter().any(|side| self.layout.is_held(*side));
+        let used: Vec<&Found> = found.iter().filter(is_held).copied().collect();
+        let empty = used.iter().filter(|own| own.spots.is_empty());
+        let problems: Vec<String> = empty.map(|own| own.no_room()).collect();
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
+        self.built(&used).map_err(|error| error.to_string())
+    }
+
+    fn built(&self, used: &[&Found]) -> Result<Placed, PanelError> {
         let mut places = Places::default();
         let (mut near, mut notes) = (Vec::new(), Vec::new());
         let mut into = BITE_MM / 2.0;
         let mut close = BTreeSet::new();
-        for pair in used {
-            let own = pair.spots.iter().map(|spot| spot.along).collect();
-            if pair.side.is_level() {
-                places.level = own;
-            } else {
-                places.upright = own;
-            }
-            for spot in &pair.spots {
+        for own in used {
+            for spot in &own.spots {
+                own.sides
+                    .iter()
+                    .for_each(|side| places.add(*side, spot.along));
                 into = into.min(spot.into);
-                if let Some(near) = spot.near.as_ref().filter(|_| spot.score < 1.0) {
-                    let Near { part, mm } = near;
-                    close.insert(format!("{part} ({mm:.1} mm)"));
+                for (side, part) in &spot.near {
+                    if let Some(Near { part, mm }) = part.as_ref().filter(|_| spot.score < 1.0) {
+                        close.insert(format!("{part} ({mm:.1} mm)"));
+                    }
+                    near.push((*side, spot.along, part.clone()));
                 }
-                near.push((pair.side, spot.along, spot.near.clone()));
             }
-            if pair.spots.len() < pair.wanted {
+            if own.spots.len() < own.wanted {
                 notes.push(format!(
-                    "{} of {} tabs fit at the {} and {}; in the way: {}",
-                    pair.spots.len(),
-                    pair.wanted,
-                    pair.side.as_str(),
-                    pair.side.opposite().as_str(),
-                    pair.blocked_by()
+                    "{} of {} tabs fit at the {}; in the way: {}",
+                    own.spots.len(),
+                    own.wanted,
+                    own.at(),
+                    own.blocked_by()
                 ));
             }
         }
@@ -223,8 +262,10 @@ impl<'a> Finder<'a> {
         }
         // To a hundredth, so that rounding brings no hole nearer.
         let into = (into * 100.0 + 1e-6).floor() / 100.0;
+        let panel = Panel::build(self.layout, self.edges, &places, into)?;
+        notes.extend(one_sided(&panel));
         Ok(Placed {
-            panel: Panel::build(self.layout, self.edges, &places, into)?,
+            panel,
             places,
             into_mm: into,
             near,
@@ -232,9 +273,9 @@ impl<'a> Finder<'a> {
         })
     }
 
-    /// The best places for tabs on a side and on the one across from it.
-    fn pair(&self, side: Side) -> Pair {
-        let (from, to) = side.span(self.layout.board);
+    /// The best places for tabs on some sides that have them at the same places.
+    fn search(&self, sides: &[Side]) -> Found {
+        let (from, to) = sides[0].span(self.layout.board);
         let wanted = 1 + ((to - from) / EVERY_MM).floor() as usize;
         let span = (to - from) / wanted as f64;
         let free = (span / 2.0 - self.layout.wishes.tab_mm / 2.0 - APART_MM).max(0.0);
@@ -248,7 +289,7 @@ impl<'a> Finder<'a> {
             for offset in offsets {
                 let along = middle + offset as f64 * STEP_MM;
                 let along = (along * 1e4).round() / 1e4;
-                match self.spot(side, along) {
+                match self.spot(sides, along) {
                     Ok(spot) => {
                         let is_better = best
                             .as_ref()
@@ -267,26 +308,24 @@ impl<'a> Finder<'a> {
             }
             spots.extend(best);
         }
-        Pair {
-            side,
+        Found {
+            sides: sides.to_vec(),
             spots,
             wanted,
             blockers,
         }
     }
 
-    /// A place on both sides, or what is in the way.
-    fn spot(&self, side: Side, along: f64) -> Result<Spot, String> {
+    /// A place on each of the sides, or what is in the way.
+    fn spot(&self, sides: &[Side], along: f64) -> Result<Spot, String> {
         let mut spot = Spot {
             along,
             score: 1.0,
             into: BITE_MM / 2.0,
-            near: None,
+            near: Vec::new(),
         };
-        for side in [side, side.opposite()] {
-            if self.layout.is_held(side) {
-                self.look(side, &mut spot)?;
-            }
+        for side in sides.iter().filter(|side| self.layout.is_held(**side)) {
+            self.look(*side, &mut spot)?;
         }
         Ok(spot)
     }
@@ -330,6 +369,7 @@ impl<'a> Finder<'a> {
         if depth > UNEVEN_MM {
             spot.score = spot.score.min(gap / (gap + depth));
         }
+        let mut near: Option<Near> = None;
         for own in &self.obstacles {
             if window_gap(own.window, tab) > NEAR_MM {
                 continue;
@@ -357,8 +397,8 @@ impl<'a> Finder<'a> {
                         TO_PART_MM
                     };
                     spot.score = spot.score.min(gap / wanted);
-                    if spot.near.as_ref().is_none_or(|near| gap < near.mm) {
-                        spot.near = Some(Near {
+                    if near.as_ref().is_none_or(|near| gap < near.mm) {
+                        near = Some(Near {
                             part: part.clone(),
                             mm: gap,
                         });
@@ -366,11 +406,53 @@ impl<'a> Finder<'a> {
                 }
             }
         }
+        spot.near.push((side, near));
         Ok(())
     }
 }
 
-impl Pair {
+/// Sides that should have tabs, where no board of the panel has one.
+fn unused(panel: &Panel, wanted: &BTreeSet<Side>) -> Vec<String> {
+    let held = panel.sides();
+    let unused = wanted.difference(&held).map(|side| {
+        let (side, back) = (side.as_str(), side.opposite().as_str());
+        format!("no board has a tab at the {side}: there is no rail, and a tab between two boards has to be at the {back} of the other one too")
+    });
+    unused.collect()
+}
+
+/// Boards that hang at one side only. That holds them, but like a diving board.
+fn one_sided(panel: &Panel) -> Option<String> {
+    let mut sides = BTreeSet::new();
+    let mut boards = Vec::new();
+    for (index, copy) in panel.copies.iter().enumerate() {
+        let held = panel.held_at(index);
+        if held.len() == 1 {
+            boards.push(copy.name(panel.names));
+            sides.extend(held.into_iter().map(Side::as_str));
+        }
+    }
+    (!boards.is_empty()).then(|| {
+        let sides: Vec<&str> = sides.into_iter().collect();
+        format!(
+            "held at one side only ({}): {}. The other side is free and gives way when parts are placed there and when the board is broken off. Support it, or let a second side have tabs",
+            sides.join(", "),
+            listed(&boards)
+        )
+    })
+}
+
+impl Found {
+    fn is(&self, other: &Self) -> bool {
+        self.sides == other.sides
+    }
+
+    /// `left and right`
+    fn at(&self) -> String {
+        let sides: Vec<&str> = self.sides.iter().map(|side| side.as_str()).collect();
+        sides.join(" and ")
+    }
+
     fn is_full(&self) -> bool {
         self.spots.len() == self.wanted
     }
@@ -386,9 +468,8 @@ impl Pair {
 
     fn no_room(&self) -> String {
         format!(
-            "no tab at the {} and {}; in the way: {}",
-            self.side.as_str(),
-            self.side.opposite().as_str(),
+            "no tab at the {}; in the way: {}",
+            self.at(),
             self.blocked_by()
         )
     }

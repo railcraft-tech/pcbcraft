@@ -155,6 +155,17 @@ impl Layout {
         usize::from(self.wishes.rails != Rails::Frame && is_second)
     }
 
+    /// What a person calls one of [`Self::rails`].
+    pub(super) fn rail_name(&self, index: usize) -> &'static str {
+        match (self.wishes.rails, index) {
+            (Rails::TopBottom, 0) => "the top rail",
+            (Rails::TopBottom, _) => "the bottom rail",
+            (Rails::LeftRight, 0) => "the left rail",
+            (Rails::LeftRight, _) => "the right rail",
+            (Rails::Frame | Rails::None, _) => "the frame",
+        }
+    }
+
     /// Those of a panel with tabs. With V-cuts they are one with the boards.
     pub fn rails(&self) -> Vec<Rail> {
         let inner = self.grid.grown(self.wishes.gap_mm);

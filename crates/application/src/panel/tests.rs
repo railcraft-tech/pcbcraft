@@ -7,6 +7,7 @@ use pcbcraft_domain::fab;
 use pcbcraft_domain::geometry::{
     polygon, rectangle, BoardGeometry, ClearanceClass, Outline, Shape, Source,
 };
+use pcbcraft_domain::panel::Side;
 use pcbcraft_domain::validate::ViolationItem;
 
 use super::*;
@@ -155,6 +156,10 @@ fn asked(files: &Fake, wishes: Wishes, sides: TabSides) -> Result<(Value, bool)>
     )
 }
 
+fn on(sides: &[Side]) -> TabSides {
+    TabSides::On(sides.iter().copied().collect())
+}
+
 fn at(answer: &Value, side: &str) -> Vec<f64> {
     let own = answer["tabs"]["onEachBoard"][side].as_array();
     let own = own.into_iter().flatten();
@@ -201,7 +206,7 @@ fn holes_go_into_the_board_as_far_as_copper_lets_them() {
         asked(
             &files,
             wishes(1, 2, Cut::Tabs, Rails::Frame),
-            TabSides::TopBottom,
+            on(&[Side::Top, Side::Bottom]),
         )
     };
     assert_eq!(of(1.0).unwrap().0["tabs"]["holesIntoBoardMm"], 0.3);
@@ -229,7 +234,7 @@ fn an_edge_that_steps_back_is_looked_at_where_it_is() {
     ];
     let files = fake(BoardGeometry { shapes, ..empty() });
     let row = wishes(1, 2, Cut::Tabs, Rails::Frame);
-    let (answer, _) = asked(&files, row, TabSides::TopBottom).unwrap();
+    let (answer, _) = asked(&files, row, on(&[Side::Top, Side::Bottom])).unwrap();
     assert!(at(&answer, "bottom")[0] > 27.0, "{answer}");
 }
 
@@ -245,11 +250,87 @@ fn sides_without_room_are_left_out_and_said() {
     assert_eq!(at(&answer, "top").len(), 1);
     let notes = answer["notes"].to_string();
     assert!(notes.contains("left") && notes.contains("J1"), "{notes}");
-    let error = asked(&files, all, TabSides::LeftRight).unwrap_err();
+    let error = asked(&files, all, on(&[Side::Left, Side::Right])).unwrap_err();
     assert!(error.to_string().contains("J1"), "{error}");
     // A row without rails is held by the left and right sides alone.
     let row = wishes(1, 2, Cut::Tabs, Rails::None);
     assert!(asked(&files, row, TabSides::Auto).is_err());
+}
+
+#[test]
+fn boards_may_hang_at_one_side_when_that_is_a_rail() {
+    // Parts that must not bend along the right side.
+    let shapes = vec![part("C1", 28.0, 15.0, 4.0), part("C2", 28.0, 5.0, 4.0)];
+    let files = fake(board(30.0, 20.0, shapes));
+    let column = wishes(2, 1, Cut::Tabs, Rails::Frame);
+    let (answer, _) = asked(&files, column, on(&[Side::Left])).unwrap();
+    assert_eq!(at(&answer, "left"), [10.0]);
+    assert_eq!(answer["tabs"]["count"], 2);
+    let notes = answer["notes"].to_string();
+    assert!(
+        notes.contains("held at one side only (left): B1, B2."),
+        "{notes}"
+    );
+    // The second column would hang on nothing: nobody holds it at its left.
+    let square = wishes(2, 2, Cut::Tabs, Rails::Frame);
+    let error = asked(&files, square, on(&[Side::Left])).unwrap_err();
+    let error = error.to_string();
+    assert!(
+        error.contains("3 pieces: the frame with B1, B3; B2; B4"),
+        "{error}"
+    );
+    // The top holds them, and the bottom of one is no tab for the next.
+    let (answer, _) = asked(&files, square, on(&[Side::Left, Side::Top, Side::Bottom])).unwrap();
+    assert_eq!(answer["tabs"]["count"], 2 + 6, "{answer}");
+    assert!(answer["tabs"]["onEachBoard"].get("right").is_none());
+}
+
+#[test]
+fn a_side_that_gets_no_tab_is_said() {
+    let files = fake(board(30.0, 20.0, Vec::new()));
+    let row = wishes(1, 2, Cut::Tabs, Rails::TopBottom);
+    let (answer, _) = asked(&files, row, on(&[Side::Left, Side::Top, Side::Bottom])).unwrap();
+    let notes = answer["notes"].to_string();
+    assert!(notes.contains("no board has a tab at the left"), "{notes}");
+    assert!(answer["tabs"]["onEachBoard"].get("left").is_none());
+}
+
+#[test]
+fn tabs_stand_where_somebody_puts_them() {
+    let of = |places: &[(Side, f64)]| {
+        let shapes = vec![part("R1", 20.0, 3.0, 2.0), copper(3.0, 20.0, 5.9)];
+        let files = fake(board(40.0, 40.0, shapes));
+        let mut own = Places::default();
+        places
+            .iter()
+            .for_each(|(side, along)| own.add(*side, *along));
+        let square = wishes(2, 2, Cut::Tabs, Rails::Frame);
+        asked(&files, square, TabSides::At(own)).map_err(|error| error.to_string())
+    };
+    // Near a part it is said, and still there.
+    let all = [
+        (Side::Top, 20.0),
+        (Side::Bottom, 20.0),
+        (Side::Left, 8.0),
+        (Side::Left, 32.0),
+        (Side::Right, 32.0),
+    ];
+    let (answer, _) = of(&all).unwrap();
+    assert_eq!(at(&answer, "top"), [20.0]);
+    assert_eq!(at(&answer, "left"), [8.0, 32.0]);
+    let notes = answer["notes"].to_string();
+    assert!(notes.contains("R1"), "{notes}");
+    // Six between top and bottom, four at 32, and at 8 only two at the frame.
+    assert_eq!(answer["tabs"]["count"], 6 + 6 + 2, "{answer}");
+    // On copper there is none, and nothing looks for another place.
+    let error = of(&[(Side::Left, 20.0), (Side::Right, 20.0)]).unwrap_err();
+    assert!(
+        error.contains("no tab fits at the left at 20") && error.contains("copper"),
+        "{error}"
+    );
+    let error = of(&[(Side::Top, 99.0)]).unwrap_err();
+    assert!(error.contains("the board ends there"), "{error}");
+    assert!(of(&[(Side::Left, 8.0)]).unwrap_err().contains("fall apart"));
 }
 
 #[test]

@@ -256,7 +256,8 @@ One function per command lives in `crates/cli/src/commands/`. The CLI and MCP bo
 `panel make` writes several copies of a board as a KiCad board of its own, with a project and custom rules. So the exports, the geometry commands, and KiCad itself work on it as on any board. It is made anew each time and never edited, and a file that `panel make` did not write is never written over.
 
 - `domain::panel` knows no file. `Layout` places the copies and the rails from an outline and `Wishes`. `Panel::build` gives the lines of the outline, opened where a tab is (`geometry::Rim`), the holes, the V-cuts, and the marks.
-- `application::panel::make` is the use case. `places` looks for tabs away from parts, copper, and holes, `limits` compares the panel with `PanelLimits` of a `FabProfile`, and `findings` compares the DRC of the panel with that of the board, copy by copy.
+- `application::panel::make` is the use case. `places` looks for tabs away from parts, copper, and holes, `TabSides` says which sides have tabs, or where they are. `limits` compares the panel with `PanelLimits` of a `FabProfile`, and `findings` compares the DRC of the panel with that of the board, copy by copy.
+- **A tab stands on two things**, so `Places` has a place for it on both sides that meet, and `tabs::opened` refuses a panel in which a board hangs on no rail. A new way to arrange copies has to keep both.
 - The port `PanelFiles` (`kicad::panel`) gives the board with its zones filled, makes the text of the panel, lets `kicad-cli` check it, and writes it. The board file is only read.
 - **Pours become polygons** with a net, because a zone would be filled again, across the gap and into the next copy.
 - **An item of a kind that `kicad::panel::board` does not know is an error.** What would be lost in silence would be missing on the boards.

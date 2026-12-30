@@ -155,7 +155,8 @@ fn parts(layout: &Layout, source: &PanelSource, least: f64) -> (Vec<Value>, Vec<
     (over, near)
 }
 
-fn listed(names: &[String]) -> String {
+/// The first names, and how many more there are.
+pub(super) fn listed(names: &[String]) -> String {
     let first = names[..names.len().min(LISTED)].join(", ");
     match names.len().checked_sub(LISTED) {
         Some(more @ 1..) => format!("{first}, and {more} more"),

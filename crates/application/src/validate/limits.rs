@@ -1,0 +1,158 @@
+//! What a calculated value may be at least and at most, and what is said when it
+//! is not.
+
+use anyhow::{Context, Result};
+use pcbcraft_domain::chart::labelled;
+use pcbcraft_domain::circuit::Unit;
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::validator::Line;
+use crate::circuit::arguments::amount;
+use crate::circuit::short;
+use crate::ports::{Finding, TestStatus};
+
+/// `min`, `max`, or both, as the file of a test has them.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub(super) struct Limits {
+    min: Option<Value>,
+    max: Option<Value>,
+}
+
+/// A value, and where on its curve it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Reading {
+    pub value: f64,
+    /// Such as `at 10 µs`, or nothing when the value is one of the whole.
+    pub at: Option<(f64, Unit)>,
+}
+
+/// The schema of a limit in one of these units. Without its unit a limit is
+/// easily one of the wrong kind.
+pub(super) fn limit_schema(units: &[Unit]) -> Value {
+    let endings: Vec<String> = units.iter().map(|unit| pattern(*unit)).collect();
+    serde_json::json!({ "type": "string", "pattern": format!("({})\\s*$", endings.join("|")) })
+}
+
+fn pattern(unit: Unit) -> String {
+    let either_case = |ending: &str| {
+        let letters = ending.chars();
+        let letters = letters.map(|own| match own.is_ascii_alphabetic() {
+            true => format!("[{}{own}]", own.to_ascii_uppercase()),
+            false => own.to_string(),
+        });
+        letters.collect::<String>()
+    };
+    let mut endings: Vec<String> = unit.endings().iter().copied().map(either_case).collect();
+    if unit == Unit::Ohm {
+        // The two ways to write the sign.
+        endings.extend(['\u{3a9}', '\u{2126}'].map(String::from));
+    }
+    endings.join("|")
+}
+
+/// The value as a person reads it, and one with more digits when that is needed
+/// to tell it from its limit.
+fn told(value: f64, limit: f64, unit: Unit) -> [String; 2] {
+    let texts = [value, limit].map(|own| labelled(own, unit.symbol()));
+    match texts[0] == texts[1] {
+        true => [value, limit].map(|own| format!("{} {}", short(own), unit.symbol())),
+        false => texts,
+    }
+}
+
+/// `what` is a value that lies on the wrong side of its limit.
+pub(super) fn beyond(text: String, value: f64, limit: f64, unit: Unit) -> Finding {
+    Finding {
+        value: Some(short(value)),
+        limit: Some(short(limit)),
+        unit: Some(unit.symbol()),
+        ..Finding::new(TestStatus::Failed, text)
+    }
+}
+
+/// Whether a value is above a limit by more than a rounding error.
+pub(super) fn is_above(value: f64, limit: f64) -> bool {
+    value > limit + limit.abs() * 1e-9
+}
+
+impl Limits {
+    /// A line for the lowest and the highest value of something. `name` stands
+    /// before the values, `what` in a sentence about one of them.
+    pub fn line(&self, name: &str, what: &str, unit: Unit, own: [Reading; 2]) -> Result<Line> {
+        let limit = |value: &Option<Value>, which: &'static str| {
+            let value = value.as_ref().map(|value| amount(value, unit));
+            value.transpose().context(which)
+        };
+        let (min, max) = (limit(&self.min, "min")?, limit(&self.max, "max")?);
+        let [lowest, highest] = own;
+        let finding = |own: Reading, limit: f64, side: &str| {
+            let [shown, allowed] = told(own.value, limit, unit);
+            let at = own.at.map(|(at, across)| {
+                let at = labelled(at, across.symbol());
+                format!(" at {at}")
+            });
+            let at = at.unwrap_or_default();
+            let text = format!("{what} is {shown}{at}, {side} {allowed}");
+            beyond(text, own.value, limit, unit)
+        };
+        let too_high = max.filter(|max| is_above(highest.value, *max));
+        let too_low = min.filter(|min| is_above(-lowest.value, -*min));
+        let findings = [
+            too_high.map(|max| finding(highest, max, "above")),
+            too_low.map(|min| finding(lowest, min, "below")),
+        ];
+        let [from, to] = own.map(|own| labelled(own.value, unit.symbol()));
+        let range = match lowest.value == highest.value {
+            true => to,
+            false => format!("{from} to {to}"),
+        };
+        let findings: Vec<Finding> = findings.into_iter().flatten().collect();
+        let count = findings.len();
+        Ok(Line::from_findings(
+            &format!("{name} {range}"),
+            findings,
+            count,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_limit_needs_a_unit_that_fits() {
+        let is_right = |units: &[Unit], text: &str| {
+            let schema = jsonschema::validator_for(&limit_schema(units)).unwrap();
+            schema.is_valid(&json!(text))
+        };
+        for (units, text, wanted) in [
+            (&[Unit::Volt, Unit::Ampere][..], "3.3V", true),
+            (&[Unit::Volt, Unit::Ampere], "-3 a", true),
+            (&[Unit::Volt, Unit::Ampere], "3", false),
+            (&[Unit::Ohm], "100mΩ", true),
+            (&[Unit::Ohm], "100mohm", true),
+            (&[Unit::Ohm], "4k7", false),
+            (&[Unit::Decibel], "-20dB", true),
+            (&[Unit::Decibel], "-20V", false),
+        ] {
+            assert_eq!(is_right(units, text), wanted, "{text}");
+        }
+    }
+
+    #[test]
+    fn one_value_is_no_range() {
+        let limits: Limits = serde_json::from_value(json!({ "max": "10mJ" })).unwrap();
+        let own = Reading {
+            value: 0.02,
+            at: None,
+        };
+        let line = limits.line("clamp D1 takes", "the energy in D1", Unit::Joule, [own; 2]);
+        let line = line.unwrap();
+        assert_eq!(line.name, "clamp D1 takes 20 mJ");
+        assert_eq!(line.texts(), ["the energy in D1 is 20 mJ, above 10 mJ"]);
+    }
+}

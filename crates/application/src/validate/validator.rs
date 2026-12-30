@@ -246,6 +246,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
     use super::enumeration::Enumeration;
     use super::erc::ErcValidator;
     use super::footprint_sync::FootprintSync;
+    use super::frequency_response::FrequencyResponse;
     use super::jlcpcb_dfm::JLCPCBDFM;
     use super::logic::Logic;
     use super::metal_clearance::MetalClearance;
@@ -279,6 +280,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
         &ParallelPassives,
         &SeriesPassives,
         &Simulation,
+        &FrequencyResponse,
         &Logic,
         &EMCValidator,
     ];

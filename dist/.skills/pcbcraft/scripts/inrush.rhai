@@ -15,22 +15,17 @@
 // the ramp. The capacitors count with their full value, which is the worst case
 // here, and what the load takes meanwhile is not in it.
 
+import "real-parts" as parts;
+
 if ARGS.net == () || ARGS.volts == () { throw "pass the net and the voltage, for example --arg net=VBAT_SW --arg volts=12"; }
 let ground = ARGS.ground ?? "GND";
 let volts = ARGS.volts.to_float();
 let ohms = (ARGS.ohms ?? 0.1).to_float();
 let s = schematic();
-let full = [s.net(ARGS.net).net, s.net(ground).net];
-let refs = [];
-for part in s.parts {
-    if !part.ref.starts_with("C") || part.dnp || part.ref in refs { continue; }
-    let nets = s.pins(part.ref).map(|pin| pin.net);
-    if nets.len() == 2 && full[0] in nets && full[1] in nets { refs.push(part.ref); }
-}
+let refs = parts::capacitors(s, [s.net(ARGS.net).net], s.net(ground).net);
 if refs.len() == 0 && ARGS.more == () { throw `no capacitor from ${ARGS.net} to ${ground}`; }
 let c = s.circuit(refs, #{ ground: ground });
-let farads = 0.0;
-for part in c.parts { farads += part.value; }
+let farads = parts::farads(c);
 if ARGS.more != () {
     c.capacitor("more", [ARGS.net, ground], ARGS.more);
     farads += parse_value(`${ARGS.more}`);

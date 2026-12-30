@@ -285,7 +285,7 @@ lowest
 - The notes of a run list what the circuit leaves out. Pass them on, and say which values are guesses. Do not give more than two digits of a result.
 - Try the values that are worst: a ceramic capacitor with half of its value, the longest cable, the highest supply.
 - `t.chart(["VIN", "I(L1)"], #{ levels: #{ "converter": "36V" } })` is a picture for the user, and `chart([#{ name, points }], ...)` lays variants over each other. For a decision take the numbers of `t.signal`: they are exact and cost less.
-- When a limit has to hold after later changes too, write the same circuit as a test of the type `Simulation`.
+- When a limit has to hold after later changes too, write the same circuit as a test of the type `Simulation`, or `FrequencyResponse` for an impedance or a gain.
 - When the first result surprises you, look at `c.parts`, and estimate the size with a formula.
 - `script_api` with `object: "Circuit"` has all parts and their arguments.
 - For a bipolar transistor, an op-amp, or a model of a manufacturer there is `spice_run`, which takes a netlist and knows nothing of the schematic. It comes last: see the [pcbcraft-spice](../pcbcraft-spice/SKILL.md) skill.

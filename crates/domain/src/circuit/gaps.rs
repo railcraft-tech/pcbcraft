@@ -71,7 +71,10 @@ impl Circuit {
             let others: Vec<&str> = others
                 .map(|name| &**name)
                 .filter(|name| !ends.contains(name))
-                .filter(|name| !self.not_fitted.iter().any(|own| own == name))
+                .filter(|name| {
+                    let mut known = self.not_fitted.iter().chain(&self.left_out);
+                    !known.any(|own| own == name)
+                })
                 .collect();
             if let ([only], true) = (&ends[..], others.is_empty()) {
                 gaps.push(format!("nothing but {only} is on {net}"));

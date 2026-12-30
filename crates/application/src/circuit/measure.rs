@@ -107,7 +107,7 @@ pub fn points(result: &Transient, name: &Value, count: usize) -> Result<Value> {
 
 /// What a part takes in, in joules.
 pub fn energy(result: &Transient, part: &str) -> Result<f64> {
-    Ok(short(result.energy(part)?))
+    Ok(short(result.energy(part, 0.0, result.end())?))
 }
 
 /// More than a chart is wide in pixels.

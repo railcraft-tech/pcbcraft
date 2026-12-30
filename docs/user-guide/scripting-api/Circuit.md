@@ -20,7 +20,7 @@ t.signal("+3V3").max                                // 8.5: far above the 5 V
 
 It needs the program ngspice (`apt install ngspice`, `brew install ngspice`, `pacman -S ngspice`). The variable `NGSPICE` names another one than the one that is installed. A circuit can be made and changed without it.
 
-A `Circuit` is a value: `let other = c;` is a variant that goes its own way. Three circuits that are needed often are in the pcbcraft skill as ready scripts: `hot-plug`, `filter-damping`, and `inrush`. The [test type](../tests.md#types) `Simulation` holds a circuit against limits.
+A `Circuit` is a value: `let other = c;` is a variant that goes its own way. Five circuits that are needed often are in the pcbcraft skill as ready scripts: `hot-plug`, `inrush`, `filter-damping`, `emi-filter`, and `pdn`. Two [test types](../tests.md#types) hold a circuit against limits: `Simulation` over time, and `FrequencyResponse` over frequency.
 
 A failing method throws the same map as a tool, a [`ToolError`](ToolError.md), with `tool` set to the member, for example `Circuit.transient`.
 
@@ -126,6 +126,10 @@ Changes some arguments of a part. The others stay, and `()` takes one away: `c.s
 ### .remove(name)
 
 Takes a part out.
+
+### .without(names)
+
+Another circuit, as if the filter made of these parts had never been put in: a coil or a resistor in the line is a piece of wire of 1 mΩ, and a capacitor, or a resistor to the ground, is gone. Compare the two to see what the filter does: `c.without(["L1", "C1"]).gain("noise", "OUT", args)`. A source, a diode, a MOSFET, or a load cannot be left out like this.
 
 ## What is in it
 

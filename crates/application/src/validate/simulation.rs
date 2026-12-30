@@ -9,14 +9,16 @@ use pcbcraft_domain::chart::labelled;
 use pcbcraft_domain::circuit::{Signal, Transient, Unit};
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
+use super::limits::{beyond, is_above, limit_schema, Limits, Reading};
 use super::scheduler::TestContext;
 use super::validator::{ready_jobs, spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::arguments::amount;
 use crate::circuit::measure::{signal_of, unit_of, Window};
-use crate::circuit::{short, Circuit, Ends, PartKind, TransientArgs};
-use crate::ports::{CircuitSimulator, Finding, TestStatus};
+use crate::circuit::spec::{with_circuit, CircuitSpec};
+use crate::circuit::TransientArgs;
+use crate::ports::CircuitSimulator;
 
 pub struct Simulation;
 
@@ -25,41 +27,24 @@ const LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Deserialize)]
 struct Spec {
-    project: String,
-    ground: Option<String>,
-    /// Parts of the schematic, with what they are in use.
-    #[serde(default)]
-    schematic: BTreeMap<String, Taken>,
-    /// What the rest of the world does to them.
-    #[serde(default)]
-    parts: BTreeMap<String, Added>,
+    #[serde(flatten)]
+    circuit: CircuitSpec,
     time: Value,
     step: Option<Value>,
     expect: BTreeMap<String, Expected>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct Taken {
-    /// The share of its value that it has in use. Unlike another `value` it still
-    /// sees a change of the schematic.
-    keeps: Option<f64>,
-    #[serde(flatten)]
-    changes: Map<String, Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Added {
-    kind: String,
-    nets: Value,
-    #[serde(flatten)]
-    args: Map<String, Value>,
-}
-
+/// The schema lets one of three through: a signal with limits, a signal with a
+/// level and the longest time beyond it, and the energy of a part with limits.
 #[derive(Debug, Deserialize)]
 struct Expected {
-    signal: Value,
-    min: Option<Value>,
-    max: Option<Value>,
+    signal: Option<Value>,
+    energy: Option<String>,
+    #[serde(flatten)]
+    limits: Limits,
+    above: Option<Value>,
+    below: Option<Value>,
+    longest: Option<Value>,
     from: Option<Value>,
     to: Option<Value>,
 }
@@ -85,30 +70,10 @@ impl ValidatorInterface for Simulation {
 
     fn schema(&self) -> Value {
         let amount = json!({ "type": ["string", "number"] });
-        // Without its unit a limit is easily one of the wrong kind.
-        let limit = json!({ "type": "string", "pattern": "[VvAa]\\s*$" });
-        let kinds = PartKind::ALL.map(PartKind::name);
+        let level = limit_schema(&[Unit::Volt, Unit::Ampere]);
+        let has = |key: &str| json!({ "required": [key] });
         spec_schema(
-            json!({
-                "project": { "type": "string", "minLength": 1 },
-                "ground": { "type": "string", "minLength": 1 },
-                "schematic": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object",
-                        "properties": { "keeps": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 } },
-                        // A value of its own has nothing to keep.
-                        "not": { "required": ["keeps", "value"] }
-                    }
-                },
-                "parts": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object",
-                        "required": ["kind", "nets"],
-                        "properties": { "kind": { "enum": kinds } }
-                    }
-                },
+            with_circuit(json!({
                 "time": amount,
                 "step": amount,
                 "expect": {
@@ -119,18 +84,35 @@ impl ValidatorInterface for Simulation {
                     "additionalProperties": {
                         "type": "object",
                         "additionalProperties": false,
-                        "required": ["signal"],
-                        "anyOf": [{ "required": ["min"] }, { "required": ["max"] }],
+                        "oneOf": [has("signal"), has("energy")],
+                        "anyOf": [has("min"), has("max"), has("longest")],
+                        "dependentSchemas": {
+                            "energy": {
+                                "properties": { "min": limit_schema(&[Unit::Joule]), "max": limit_schema(&[Unit::Joule]) },
+                                "not": has("longest")
+                            },
+                            "signal": { "properties": { "min": level, "max": level } },
+                            "above": has("longest"),
+                            "below": has("longest"),
+                            "longest": {
+                                "oneOf": [has("above"), has("below")],
+                                "not": { "anyOf": [has("min"), has("max")] }
+                            }
+                        },
                         "properties": {
                             "signal": {},
-                            "min": limit,
-                            "max": limit,
+                            "energy": { "type": "string", "minLength": 1 },
+                            "min": {},
+                            "max": {},
+                            "above": level,
+                            "below": level,
+                            "longest": limit_schema(&[Unit::Second]),
                             "from": amount,
                             "to": amount
                         }
                     }
                 }
-            }),
+            })),
             &["project", "time", "expect"],
         )
     }
@@ -147,20 +129,20 @@ impl ValidatorInterface for Simulation {
         let Ok(spec) = serde_json::from_value::<Spec>(spec.clone()) else {
             return Vec::new();
         };
-        let graph = ctx.graph.load(Path::new(&spec.project));
+        let graph = ctx.graph.load(Path::new(&spec.circuit.project));
         graph.map_or(Vec::new(), |graph| spec.unknown_nets(&graph))
     }
 
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
         let spec: Spec = serde_json::from_value(spec.clone()).context("spec Simulation")?;
-        let graph = ctx.graph.load(Path::new(&spec.project))?;
+        let graph = ctx.graph.load(Path::new(&spec.circuit.project))?;
         Ok(ready_jobs(file_name, spec.lines(&graph, ctx.simulator)?))
     }
 }
 
 impl Spec {
     fn lines(&self, graph: &NetGraph, simulator: &dyn CircuitSimulator) -> Result<Vec<Line>> {
-        let circuit = self.circuit(graph)?;
+        let circuit = self.circuit.circuit(graph)?;
         let args = TransientArgs::new(self.time.clone(), self.step.clone());
         let result = circuit.transient(simulator, &args, LIMIT)?;
         let lines = self.expect.iter().map(|(name, expected)| {
@@ -177,107 +159,81 @@ impl Spec {
         Ok(lines)
     }
 
-    /// Nets that neither the design nor a part of the test has. A circuit that
-    /// cannot be put together for another reason is left to the run.
     fn unknown_nets(&self, graph: &NetGraph) -> Vec<String> {
-        let Ok(circuit) = self.circuit(graph) else {
-            return Vec::new();
-        };
-        let is_in_the_design = |name: &str| graph.nets.iter().any(|net| net.name == name);
-        let wrong = |what: String, net: &str| {
-            let error = circuit.known_net(net).err()?;
-            Some(format!("{what}: {error:#}"))
-        };
-        let ground = self.ground.iter().filter(|name| !is_in_the_design(name));
-        let ground = ground.filter_map(|name| wrong("ground".into(), name));
-        let signals = self.expect.iter().flat_map(|(name, expected)| {
-            let nets = match signal_of(&expected.signal) {
-                Ok(Signal::Net(net)) => vec![net],
-                Ok(Signal::Between(one, other)) => vec![one, other],
-                Ok(Signal::Current(_)) | Err(_) => Vec::new(),
+        let named = self.expect.iter().flat_map(|(name, expected)| {
+            let signal = expected.signal.as_ref().map(signal_of);
+            let nets = match signal {
+                Some(Ok(Signal::Net(net))) => vec![net],
+                Some(Ok(Signal::Between(one, other))) => vec![one, other],
+                Some(Ok(Signal::Current(_)) | Err(_)) | None => Vec::new(),
             };
             nets.into_iter()
-                .filter_map(|net| wrong(format!("expect {name}"), &net))
-                .collect::<Vec<_>>()
+                .map(move |net| (format!("expect {name}"), net))
         });
-        ground.chain(signals).collect()
-    }
-
-    fn circuit(&self, graph: &NetGraph) -> Result<Circuit> {
-        let references: Vec<String> = self.schematic.keys().cloned().collect();
-        let mut circuit = Circuit::from_graph(graph, &references, self.ground.as_deref())?;
-        for (name, Taken { keeps, changes }) in &self.schematic {
-            // One that is not fitted is not there to be changed.
-            if !circuit.has(name) {
-                continue;
-            }
-            if let Some(share) = keeps {
-                circuit.keep(name, *share).with_context(|| name.clone())?;
-            }
-            if !changes.is_empty() {
-                let set = circuit.set(name, changes.clone());
-                set.with_context(|| name.clone())?;
-            }
-        }
-        for (name, part) in &self.parts {
-            let mut kinds = PartKind::ALL.into_iter();
-            let kind = kinds.find(|kind| kind.name() == part.kind);
-            let kind = kind.with_context(|| format!("{name}: no kind {}", part.kind))?;
-            let add = Ends::read(kind, part.nets.clone())
-                .and_then(|ends| circuit.add(kind, name, ends, part.args.clone().into()));
-            add.with_context(|| name.clone())?;
-        }
-        Ok(circuit)
+        self.circuit.unknown_nets(graph, &named.collect::<Vec<_>>())
     }
 }
 
 impl Expected {
     fn line(&self, name: &str, result: &Transient) -> Result<Line> {
-        let signal = signal_of(&self.signal)?;
-        let unit = unit_of(&signal);
-        let symbol = match unit {
-            Unit::Ampere => "A",
-            _ => "V",
-        };
-        let limit = |value: &Option<Value>, which: &'static str| {
-            let value = value.as_ref().map(|value| amount(value, unit));
-            value.transpose().context(which)
-        };
-        let (min, max) = (limit(&self.min, "min")?, limit(&self.max, "max")?);
         let (from, to) = Window::new(self.from.clone(), self.to.clone()).times(result)?;
+        if let Some(part) = &self.energy {
+            let own = Reading {
+                value: result.energy(part, from, to)?,
+                at: None,
+            };
+            let (name, what) = (format!("{name} {part}"), format!("the energy in {part}"));
+            return self.limits.line(&name, &what, Unit::Joule, [own; 2]);
+        }
+        let signal = signal_of(self.signal.as_ref().context("a limit needs its signal")?)?;
+        if let Some(longest) = &self.longest {
+            return self.time_beyond(name, &signal, longest, result, (from, to));
+        }
         let own = result.summary(&signal, from, to)?;
-        let finding = |value: f64, at: f64, limit: f64, is_above: bool| {
-            let [mut shown, mut allowed] = [value, limit].map(|own| labelled(own, symbol));
-            if shown == allowed {
-                [shown, allowed] = [value, limit].map(|own| format!("{} {symbol}", short(own)));
-            }
-            let side = if is_above { "above" } else { "below" };
-            Finding {
-                value: Some(short(value)),
-                limit: Some(short(limit)),
-                unit: Some(symbol),
-                ..Finding::new(
-                    TestStatus::Failed,
-                    format!(
-                        "{signal} is {shown} at {}, {side} {allowed}",
-                        labelled(at, "s")
-                    ),
-                )
-            }
+        let extremes = [(own.min, own.min_at), (own.max, own.max_at)].map(|(value, at)| Reading {
+            value,
+            at: Some((at, Unit::Second)),
+        });
+        let name = format!("{name} {signal}");
+        self.limits
+            .line(&name, &signal.to_string(), unit_of(&signal), extremes)
+    }
+
+    /// How long a signal stays beyond a level at a stretch.
+    fn time_beyond(
+        &self,
+        name: &str,
+        signal: &Signal,
+        longest: &Value,
+        result: &Transient,
+        window: (f64, f64),
+    ) -> Result<Line> {
+        let longest = amount(longest, Unit::Second).context("longest")?;
+        let (level, side) = match (&self.above, &self.below) {
+            (Some(level), None) => (level, "above"),
+            (None, Some(level)) => (level, "below"),
+            _ => anyhow::bail!("longest needs a level, above or below"),
         };
-        // A rounding error is no failure.
-        let slack = |limit: f64| limit.abs() * 1e-9;
-        let too_high = max.filter(|max| own.max > *max + slack(*max));
-        let too_low = min.filter(|min| own.min < *min - slack(*min));
-        let findings = [
-            too_high.map(|max| finding(own.max, own.max_at, max, true)),
-            too_low.map(|min| finding(own.min, own.min_at, min, false)),
-        ];
-        let range = [own.min, own.max].map(|own| labelled(own, symbol));
-        let name = format!("{name} {signal} {} to {}", range[0], range[1]);
-        let findings: Vec<Finding> = findings.into_iter().flatten().collect();
-        let count = findings.len();
-        Ok(Line::from_findings(&name, findings, count))
+        let unit = unit_of(signal);
+        let level = amount(level, unit).context(side)?;
+        let found = result.longest_beyond(signal, level, side == "above", window)?;
+        let beyond_what = format!("{side} {}", labelled(level, unit.symbol()));
+        let time = |own: f64| labelled(own, Unit::Second.symbol());
+        let length = found.map_or(0.0, |own| own.length());
+        let finding = found.filter(|_| is_above(length, longest)).map(|own| {
+            let text = format!(
+                "{signal} is {beyond_what} for {} from {} on, longer than {}",
+                time(length),
+                time(own.from),
+                time(longest)
+            );
+            beyond(text, length, longest, Unit::Second)
+        });
+        let name = match found {
+            Some(_) => format!("{name} {signal} {beyond_what} for {}", time(length)),
+            None => format!("{name} {signal} never {beyond_what}"),
+        };
+        Ok(Line::from_findings(&name, finding.into_iter().collect(), 1))
     }
 }
 
@@ -287,6 +243,7 @@ mod tests {
     use pcbcraft_domain::net::{copper_net, Component, Pin};
 
     use super::*;
+    use crate::ports::TestStatus;
 
     /// 0, 30, and 12 V on VIN at 0, 10, and 100 µs, whatever is asked.
     struct Ringing;
@@ -415,6 +372,38 @@ mod tests {
     }
 
     #[test]
+    fn a_level_may_be_passed_for_a_while_and_a_part_takes_energy() {
+        let own = spec(json!({
+            // It goes up from 0 to 30 V in 10 µs, and down to 12 V in 90 µs.
+            "clamped": { "signal": "VIN", "above": "24V", "longest": "20us" },
+            "low": { "signal": "VIN", "below": "3V", "longest": "2us" },
+            "reverse": { "signal": "VIN", "below": "-1V", "longest": "1ns" },
+            "heat": { "energy": "C1", "max": "1mJ" }
+        }));
+        let lines = own.lines(&graph(), &Ringing).unwrap();
+        let names: Vec<_> = lines.iter().map(|line| &*line.name).collect();
+        assert_eq!(
+            names,
+            [
+                "clamped VIN above 24 V for 32 µs",
+                "heat C1 47.2 mJ",
+                "low VIN below 3 V for 1 µs",
+                "reverse VIN never below -1 V",
+            ]
+        );
+        assert_eq!(
+            lines[0].texts(),
+            ["VIN is above 24 V for 32 µs from 8 µs on, longer than 20 µs"]
+        );
+        assert_eq!(
+            lines[1].texts(),
+            ["the energy in C1 is 47.2 mJ, above 1 mJ"]
+        );
+        assert_eq!(lines[2].status, TestStatus::Passed);
+        assert_eq!(lines[3].status, TestStatus::Passed);
+    }
+
+    #[test]
     fn a_wrong_spec_is_an_error() {
         for (expect, wanted) in [
             (
@@ -431,7 +420,7 @@ mod tests {
             assert!(format!("{err:#}").contains(wanted), "{err:#}");
         }
         let mut own = spec(json!({ "a": { "signal": "VIN", "max": "3V" } }));
-        own.schematic.insert("C9".into(), Taken::default());
+        own.circuit.take("C9");
         let err = own.lines(&graph(), &Ringing).unwrap_err();
         assert!(format!("{err:#}").contains("no part C9"), "{err:#}");
     }
@@ -449,7 +438,7 @@ mod tests {
             unknown[0].starts_with("expect b: no net 'VOUT'"),
             "{unknown:?}"
         );
-        own.ground = Some("GNDD".into());
+        own.circuit.set_ground("GNDD");
         let unknown = own.unknown_nets(&graph());
         assert!(
             unknown[0].starts_with("ground: no net 'GNDD'"),
@@ -476,6 +465,10 @@ mod tests {
         assert!(with(
             json!({ "a": { "signal": ["VIN", "OUT"], "min": "-3 V" } })
         ));
+        assert!(with(json!({ "a": { "energy": "C1", "max": "3mJ" } })));
+        assert!(with(
+            json!({ "a": { "signal": "VIN", "above": "3V", "longest": "3us", "from": "1us" } })
+        ));
         for wrong in [
             json!({}),
             json!({ "a": { "signal": "VIN" } }),
@@ -483,6 +476,14 @@ mod tests {
             json!({ "a": { "signal": "VIN", "max": "3" } }),
             json!({ "a b": { "signal": "VIN", "max": "3V" } }),
             json!({ "a": { "signal": "VIN", "max": "3V", "mx": 1 } }),
+            json!({ "a": { "max": "3V" } }),
+            json!({ "a": { "signal": "VIN", "energy": "C1", "max": "3V" } }),
+            json!({ "a": { "energy": "C1", "max": "3V" } }),
+            json!({ "a": { "signal": "VIN", "max": "3J" } }),
+            json!({ "a": { "signal": "VIN", "above": "3V" } }),
+            json!({ "a": { "signal": "VIN", "longest": "3us" } }),
+            json!({ "a": { "signal": "VIN", "above": "3V", "below": "1V", "longest": "3us" } }),
+            json!({ "a": { "signal": "VIN", "above": "3V", "max": "4V", "longest": "3us" } }),
         ] {
             assert!(!with(wrong.clone()), "{wrong}");
         }

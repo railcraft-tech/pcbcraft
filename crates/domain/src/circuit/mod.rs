@@ -12,7 +12,7 @@ mod value;
 pub use netlist::{Analysis, Netlist, Sweep};
 pub use rawfile::{RawError, RawPlot};
 pub use response::{Response, Sample};
-pub use transient::{with_peaks, Crossing, Signal, Summary, Transient};
+pub use transient::{with_peaks, Crossing, Signal, Stretch, Summary, Transient};
 pub use value::{read, read_written, Unit};
 
 use std::collections::BTreeMap;
@@ -177,6 +177,8 @@ pub struct Circuit {
     schematic: Arc<NetParts>,
     /// Parts that were asked for and are not fitted.
     not_fitted: Vec<String>,
+    /// Parts that somebody took out to see what they do. That is no gap.
+    left_out: Vec<String>,
 }
 
 impl Circuit {
@@ -186,6 +188,7 @@ impl Circuit {
             parts: Vec::new(),
             schematic: Arc::new(schematic),
             not_fitted: Vec::new(),
+            left_out: Vec::new(),
         };
         own.ground = own.net(ground)?;
         Ok(own)
@@ -232,6 +235,11 @@ impl Circuit {
 
     pub fn remove(&mut self, index: usize) {
         self.parts.remove(index);
+    }
+
+    /// The same, on purpose: [`Self::gaps`] does not miss it.
+    pub fn leave_out(&mut self, index: usize) {
+        self.left_out.push(self.parts.remove(index).name);
     }
 
     /// The nets that its parts are on, in the order of the parts.

@@ -12,6 +12,10 @@ Built after [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
 - `tests list` and `tests init type` say when the program of a test is missing.
 - The block [`product`](docs/user-guide/product.md) in `pcbcraft.yaml` says which connectors and buttons lead outside, how long and shielded their cables are, and which parts and nets have which frequency. `EMCValidator` reads it.
 - `EMCValidator`, `port-protection`: each pin of a port that reaches a chip without a clamp or a filter, and a shield that leads nowhere.
+- The test [`FrequencyResponse`](docs/user-guide/tests/FrequencyResponse.md): an impedance or a gain of a few parts stays inside its limits from one frequency to another. With `without` it compares a filter with a piece of wire and finds a resonance that makes noise worse. `harmonics_of` looks only at the frequencies of a converter.
+- `Simulation`: `longest` with `above` or `below` limits how long a signal may be beyond a level, and `energy` limits what a part takes in.
+- The ready scripts `emi-filter`, for what an input filter does to the noise on the cable, and `pdn`, for the impedance of a supply and its dip after a jump of the current.
+- `c.without(names)` in scripts: the same circuit without a filter.
 
 ### Changed
 

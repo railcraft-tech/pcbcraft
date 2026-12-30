@@ -59,6 +59,14 @@ impl TransientArgs {
 }
 
 impl SweepArgs {
+    pub(crate) fn new(from: Value, to: Value, points: u32) -> Self {
+        Self {
+            from,
+            to,
+            points: Some(points),
+        }
+    }
+
     fn sweep(&self) -> Result<Sweep> {
         let from = amount(&self.from, Unit::Hertz).context("from")?;
         let to = amount(&self.to, Unit::Hertz).context("to")?;
@@ -80,6 +88,18 @@ impl SweepArgs {
     }
 }
 
+/// What somebody wants to know of a circuit over frequency.
+#[derive(Debug, Clone, Copy)]
+pub enum Question<'a> {
+    /// The impedance between two nets. The second is the ground when it is missing.
+    Impedance {
+        net: &'a str,
+        against: Option<&'a str>,
+    },
+    /// How large the voltage of a net is for 1 V of a source.
+    Gain { source: &'a str, net: &'a str },
+}
+
 impl Circuit {
     /// What the simulator gets for voltages and currents over time.
     pub fn netlist(&self, args: &TransientArgs) -> Result<String> {
@@ -98,6 +118,45 @@ impl Circuit {
         Ok(Transient::new(self.model.clone(), plot, time)?)
     }
 
+    /// The answer to a question, over frequency.
+    pub fn response(
+        &self,
+        simulator: &dyn CircuitSimulator,
+        question: Question,
+        args: &SweepArgs,
+        limit: Duration,
+    ) -> Result<Response> {
+        let sweep = args.sweep()?;
+        let ground = &self.model.ground;
+        let (analysis, net, against) = match question {
+            Question::Impedance { net, against } => {
+                let into = self.model.known_net(net)?;
+                let from = self.model.known_net(against.unwrap_or(ground))?;
+                ensure!(into != from, "an impedance is between two nets");
+                let analysis = Analysis::Impedance {
+                    into: into.clone(),
+                    from: from.clone(),
+                    sweep,
+                };
+                (analysis, into, from)
+            }
+            Question::Gain { source, net } => {
+                let index = self.model.index(source)?;
+                ensure!(
+                    matches!(self.model.parts()[index].element, Element::Voltage(_)),
+                    "{source} is no voltage source; for the voltage that a current makes ask for the impedance"
+                );
+                let analysis = Analysis::Gain {
+                    source: index,
+                    sweep,
+                };
+                (analysis, self.model.known_net(net)?, ground.clone())
+            }
+        };
+        let plot = self.run(simulator, &analysis, limit)?;
+        Ok(Response::new(&self.model, &plot, &net, &against)?)
+    }
+
     /// The impedance that something sees between two nets.
     pub fn impedance(
         &self,
@@ -107,18 +166,8 @@ impl Circuit {
         args: &SweepArgs,
         limit: Duration,
     ) -> Result<Value> {
-        let into = self.model.known_net(net)?;
-        let from = self
-            .model
-            .known_net(against.unwrap_or(&self.model.ground))?;
-        ensure!(into != from, "an impedance is between two nets");
-        let analysis = Analysis::Impedance {
-            into: into.clone(),
-            from: from.clone(),
-            sweep: args.sweep()?,
-        };
-        let plot = self.run(simulator, &analysis, limit)?;
-        let response = Response::new(&self.model, &plot, &into, &from)?;
+        let question = Question::Impedance { net, against };
+        let response = self.response(simulator, question, args, limit)?;
         let row = |own: Sample| json!({ "hz": short(own.hertz), "ohm": short(own.size), "degrees": short(own.degrees) });
         Ok(answer(&response, row))
     }
@@ -132,24 +181,9 @@ impl Circuit {
         args: &SweepArgs,
         limit: Duration,
     ) -> Result<Value> {
-        let index = self.model.index(source)?;
-        let element = &self.model.parts()[index].element;
-        ensure!(
-            matches!(element, Element::Voltage(_)),
-            "{source} is no voltage source; for the voltage that a current makes ask for the impedance"
-        );
-        let net = self.model.known_net(net)?;
-        let analysis = Analysis::Gain {
-            source: index,
-            sweep: args.sweep()?,
-        };
-        let plot = self.run(simulator, &analysis, limit)?;
-        let response = Response::new(&self.model, &plot, &net, &self.model.ground)?;
-        let row = |own: Sample| {
-            // Nothing at all would be minus infinity, which JSON does not have.
-            let db = 20.0 * own.size.max(1e-20).log10();
-            json!({ "hz": short(own.hertz), "db": short(db), "degrees": short(own.degrees) })
-        };
+        let question = Question::Gain { source, net };
+        let response = self.response(simulator, question, args, limit)?;
+        let row = |own: Sample| json!({ "hz": short(own.hertz), "db": short(decibels(own.size)), "degrees": short(own.degrees) });
         Ok(answer(&response, row))
     }
 
@@ -166,6 +200,11 @@ impl Circuit {
             false => anyhow!("{}", netlist.readable(&format!("{err:#}"))),
         })
     }
+}
+
+/// Nothing at all would be minus infinity, which JSON does not have.
+pub(crate) fn decibels(ratio: f64) -> f64 {
+    20.0 * ratio.max(1e-20).log10()
 }
 
 fn answer(response: &Response, row: impl Fn(Sample) -> Value) -> Value {

@@ -21,7 +21,7 @@ The exit code is 2 then, also when a check of another file failed, because nobod
 
 ## A test without a result
 
-A test can need a program besides KiCad: `Simulation` needs ngspice, and `Logic` needs GHDL. When it is not there, or something else goes wrong, such as a part that does not exist or a supplier that does not answer, the test fails, but it says nothing about the board. The end of the run names these tests and what to do:
+A test can need a program besides KiCad: `Simulation` and `FrequencyResponse` need ngspice, and `Logic` needs GHDL. When it is not there, or something else goes wrong, such as a part that does not exist or a supplier that does not answer, the test fails, but it says nothing about the board. The end of the run names these tests and what to do:
 
 ```text
 No result, because there is no program ngspice: Simulation: hold-up, Simulation: hot-plug
@@ -127,7 +127,8 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 - [`TimeConstant`](tests/TimeConstant.md) — τ of one resistor and one capacitor on the same two nets. `expect` uses times such as `1ms`.
 - [`ParallelPassives`](tests/ParallelPassives.md) — the equivalent of resistors that share both nets.
 - [`SeriesPassives`](tests/SeriesPassives.md) — the equivalent of two resistors or two capacitors whose middle net has only those two pins.
-- [`Simulation`](tests/Simulation.md) — a few parts over time, calculated by ngspice. `expect` maps a name to a signal and its limits. Needs the program ngspice.
+- [`Simulation`](tests/Simulation.md) — a few parts over time, calculated by ngspice. `expect` maps a name to a signal and its limits, the longest time beyond a level, or the energy of a part. Needs the program ngspice.
+- [`FrequencyResponse`](tests/FrequencyResponse.md) — a few parts over frequency, calculated by ngspice: an impedance, a gain, or what a filter changes. Finds a filter that makes the noise worse at its resonance. Needs the program ngspice.
 - [`Logic`](tests/Logic.md) — whether chips work together: tests in VHDL on the connections of the schematic, run by GHDL. `benches` has one or more of them, each a line. Needs the program GHDL.
 - [`EMCValidator`](tests/EMCValidator.md) — geometric EMC risk screen. The [product](product.md) says which connectors lead outside. `checks` turns each subtest on or off and overrides its defaults.
 
@@ -154,7 +155,7 @@ Each file is one check. Change `spec`. Paths inside it are relative to the JSON 
 
 A test that looks at parts takes the key `variant` in its `spec`, the name of a variant of KiCad 10: `"variant": "Lite"`. It then sees the parts and values of that variant. Without the key it sees the usual way to fit the board. To check several, write a file for each. A name that the schematic does not have is a [file that cannot run](#a-file-that-cannot-run).
 
-These types take it: `PartAvailability`, `CplRotation`, `CatalogValue`, `ResistorPower`, `VoltageRating`, `Divider`, `TimeConstant`, `ParallelPassives`, `SeriesPassives`, and `Simulation`. The copper is the same in every variant, so the tests of the board do not.
+These types take it: `PartAvailability`, `CplRotation`, `CatalogValue`, `ResistorPower`, `VoltageRating`, `Divider`, `TimeConstant`, `ParallelPassives`, `SeriesPassives`, `Simulation`, and `FrequencyResponse`. The copper is the same in every variant, so the tests of the board do not.
 
 ### Skipped lines and groups
 

@@ -5,14 +5,15 @@ pub(crate) mod arguments;
 pub mod measure;
 mod raw;
 mod run;
+pub(crate) mod spec;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use run::short;
+pub(crate) use run::{decibels, short};
 
 pub use pcbcraft_domain::circuit::Transient;
 pub use raw::{run_raw, RawAnswer};
-pub use run::{SweepArgs, TransientArgs};
+pub use run::{Question, SweepArgs, TransientArgs};
 
 use std::collections::BTreeSet;
 
@@ -31,6 +32,9 @@ use crate::schematic::{Basis, PartOnNets};
 
 /// The net that voltages are counted from when nobody names one.
 pub const GROUND: &str = "GND";
+
+/// What is left of a coil or a resistor that is bridged, in ohms.
+const WIRE: f64 = 1e-3;
 
 /// A copy goes its own way.
 #[derive(Debug, Clone)]
@@ -266,6 +270,38 @@ impl Circuit {
         self.model.remove(index);
         self.given.remove(index);
         Ok(())
+    }
+
+    /// The same circuit as if somebody had never put this filter in: what lies in
+    /// the line is a piece of wire, and what leads to the ground is gone.
+    pub fn without(&self, names: &[String]) -> Result<Self> {
+        let mut own = self.clone();
+        for name in names {
+            let index = own.model.index(name)?;
+            let is_to_ground = own.model.parts()[index].nets.contains(&own.model.ground);
+            match own.given[index].kind {
+                kind if kind == PartKind::Capacitor
+                    || kind == PartKind::Resistor && is_to_ground =>
+                {
+                    own.model.leave_out(index);
+                    own.given.remove(index);
+                }
+                PartKind::Resistor | PartKind::Inductor => {
+                    let wire = Map::from_iter([("value".to_string(), json!(WIRE))]);
+                    let element = arguments::element(PartKind::Resistor, &wire)?;
+                    own.model.change(index, element, false);
+                    own.given[index] = Given {
+                        kind: PartKind::Resistor,
+                        args: wire,
+                    };
+                }
+                kind => bail!(
+                    "{name} is a {}, and only resistors, capacitors, and inductors can be left out",
+                    kind.name()
+                ),
+            }
+        }
+        Ok(own)
     }
 
     /// Every part as it was described.

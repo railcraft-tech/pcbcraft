@@ -48,6 +48,19 @@ pub struct Transient {
     currents: Vec<Vec<f64>>,
 }
 
+/// A stretch of time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stretch {
+    pub from: f64,
+    pub to: f64,
+}
+
+impl Stretch {
+    pub fn length(self) -> f64 {
+        self.to - self.from
+    }
+}
+
 /// A curve between two times.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Summary {
@@ -231,17 +244,65 @@ impl Transient {
         Ok(crossings)
     }
 
-    /// What a part takes in, in joules. For a source it is below 0.
-    pub fn energy(&self, part: &str) -> Fallible<f64> {
+    /// The longest time without a break that a signal is above a level, or below
+    /// it. `None` when it never is.
+    pub fn longest_beyond(
+        &self,
+        signal: &Signal,
+        level: f64,
+        is_above: bool,
+        (from, to): (f64, f64),
+    ) -> Fallible<Option<Stretch>> {
+        let piece = self.piece(&self.curve(signal)?, from, to)?;
+        // By how much it is beyond.
+        let by = |value: f64| {
+            if is_above {
+                value - level
+            } else {
+                level - value
+            }
+        };
+        let mut longest: Option<Stretch> = None;
+        let mut since = (by(piece[0].1) > 0.0).then_some(from);
+        let mut ends = |from: f64, to: f64| {
+            let own = Stretch { from, to };
+            if to > from && longest.is_none_or(|old| own.length() > old.length()) {
+                longest = Some(own);
+            }
+        };
+        for pair in piece.windows(2) {
+            let ((t0, before), (t1, after)) = (pair[0], pair[1]);
+            let (before, after) = (by(before), by(after));
+            let crossing = || t0 + before / (before - after) * (t1 - t0);
+            match since {
+                None if after > 0.0 => since = Some(crossing()),
+                Some(start) if after <= 0.0 => {
+                    ends(start, crossing());
+                    since = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(start) = since {
+            ends(start, piece[piece.len() - 1].0);
+        }
+        Ok(longest)
+    }
+
+    /// What a part takes in, in joules, from one time to another. For a source
+    /// it is below 0.
+    pub fn energy(&self, part: &str, from: f64, to: f64) -> Fallible<f64> {
         let index = self.circuit.index(part)?;
         let [a, b] = &self.circuit.parts()[index].nets;
         let across = self.curve(&Signal::Between(a.clone(), b.clone()))?;
-        let through = &self.currents[index];
+        let across = self.piece(&across, from, to)?;
+        let through = self.piece(&self.currents[index], from, to)?;
         // Both are straight lines between two points, so their product has this area.
         let steps = across.windows(2).zip(through.windows(2));
-        let areas = steps.zip(self.time.windows(2)).map(|((v, i), t)| {
+        let areas = steps.map(|(v, i)| {
+            let (time, v, i) = (v[1].0 - v[0].0, [v[0].1, v[1].1], [i[0].1, i[1].1]);
             let sum = 2.0 * (v[0] * i[0] + v[1] * i[1]) + v[0] * i[1] + v[1] * i[0];
-            sum / 6.0 * (t[1] - t[0])
+            sum / 6.0 * time
         });
         Ok(areas.sum())
     }
@@ -344,12 +405,30 @@ mod tests {
             .collect();
         assert_eq!(crossings, [(0.5, true), (1.5, false)]);
         // v²/R of a line from 0 to 10 V is 50 W · 1 s / 3, three times.
-        assert!((result.energy("R1").unwrap() - 50.0).abs() < 1e-12);
-        assert!((result.energy("V1").unwrap() + 50.0).abs() < 1e-12);
+        let energy = |part, from, to| result.energy(part, from, to).unwrap();
+        assert!((energy("R1", 0.0, 3.0) - 50.0).abs() < 1e-12);
+        assert!((energy("V1", 0.0, 3.0) + 50.0).abs() < 1e-12);
+        // The first half of the last line: (5 V)²/2 Ω · 0.5 s / 3.
+        assert!((energy("R1", 2.0, 2.5) - 12.5 * 0.5 / 3.0).abs() < 1e-12);
         let turned = Signal::Between("GND".into(), "A".into());
         assert_eq!(result.at(&turned, 0.5).unwrap(), -5.0);
         let err = result.at(&Signal::parse("B"), 0.5).unwrap_err().to_string();
         assert!(err.contains("no net 'B'"), "{err}");
+    }
+
+    #[test]
+    fn the_longest_time_beyond_a_level() {
+        let result = result();
+        let longest = |level, is_above, window| {
+            let own = result.longest_beyond(&Signal::parse("A"), level, is_above, window);
+            own.unwrap().map(|own| (own.from, own.to))
+        };
+        assert_eq!(longest(5.0, true, (0.0, 3.0)), Some((0.5, 1.5)));
+        // Up to the end, although nobody knows how long it goes on.
+        assert_eq!(longest(5.0, false, (0.0, 3.0)), Some((1.5, 3.0)));
+        assert_eq!(longest(5.0, true, (1.0, 1.2)), Some((1.0, 1.2)));
+        assert_eq!(longest(10.0, true, (0.0, 3.0)), None);
+        assert_eq!(longest(0.0, false, (0.0, 3.0)), Some((2.0, 3.0)));
     }
 
     #[test]

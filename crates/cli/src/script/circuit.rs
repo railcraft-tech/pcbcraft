@@ -80,6 +80,19 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
             removed.map_err(|err| wrong("remove", format!("{err:#}")))
         },
     );
+    registrar.method(
+        TYPE,
+        "without",
+        |own: &mut Circuit, names: Array| -> Fallible<Circuit> {
+            let names = arguments::<Vec<String>>(names.into());
+            let model = names.and_then(|names| own.model.without(&names));
+            let model = model.map_err(|err| wrong("without", format!("{err:#}")))?;
+            Ok(Circuit {
+                session: Rc::clone(&own.session),
+                model,
+            })
+        },
+    );
     registrar.getter(TYPE, "parts", |own: &mut Circuit| {
         dynamic("Circuit.parts", own.model.parts())
     });

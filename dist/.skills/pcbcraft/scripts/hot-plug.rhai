@@ -21,50 +21,18 @@
 // the peak is higher than the answer. `assumed` has all values. A fuse, a
 // ferrite bead, or a MOSFET between connector and net is not in it.
 
+import "real-parts" as parts;
+
 if ARGS.net == () || ARGS.volts == () { throw "pass the net and the voltage, for example --arg net=VIN --arg volts=20"; }
 let ground = ARGS.ground ?? "GND";
 let metres = (ARGS.cable ?? 1).to_float();
-let real = ARGS.real ?? #{};
-
-// The capacitors from a net to the ground.
-fn capacitors(s, net, ground) {
-    let full = [s.net(net).net, s.net(ground).net];
-    let found = [];
-    for part in s.parts {
-        if !part.ref.starts_with("C") || part.dnp || part.ref in found { continue; }
-        let nets = s.pins(part.ref).map(|pin| pin.net);
-        if nets.len() == 2 && full[0] in nets && full[1] in nets { found.push(part.ref); }
-    }
-    found
-}
-
-// Whether a capacitor is an electrolytic, by the names of KiCad's libraries. ()
-// when they do not say it.
-fn is_electrolytic(part) {
-    let footprint = `${part.footprint}`;
-    if `${part.symbol}`.contains("Polarized") || footprint.contains(":CP_") || footprint.contains(":C_Elec") { return true; }
-    if footprint.contains(":C_") { return false; }
-}
-
 let s = schematic();
-let refs = capacitors(s, ARGS.net, ground);
-if refs.len() == 0 { throw `no capacitor from ${ARGS.net} to ${ground}`; }
-for name in real.keys() { if !(name in refs) { throw `${name} is no capacitor from ${ARGS.net} to ${ground}. There are ${refs}`; } }
-let c = s.circuit(refs, #{ ground: ground });
-let assumed = #{};
-let guessed = [];
-for part in c.parts {
-    let own = real[part.name] ?? #{};
-    let big = is_electrolytic(s.parts.find(|own| own.ref == part.name));
-    if big == () {
-        big = part.value >= 47e-6;
-        if big && (own.esr == () || own.value == ()) { guessed.push(`${part.name}: an electrolytic, because of its value`); }
-    }
-    if own.esr == () { own.esr = if big { 0.3 } else { 0.005 }; }
-    if own.value == () { own.value = if part.value >= 1e-6 && !big { part.value / 2.0 } else { part.value }; }
-    c.set(part.name, own);
-    assumed[part.name] = own;
-}
+let net = s.net(ARGS.net).net;
+let zero = s.net(ground).net;
+let refs = parts::capacitors(s, [net], zero);
+if refs.len() == 0 { throw `no capacitor from ${net} to ${zero}`; }
+let taken = parts::in_use(s, s.circuit(refs, #{ ground: ground }), ARGS.real ?? #{}, ());
+let c = taken.circuit;
 // A pair of wires of 0.5 mm²: 0.7 uH and 70 mΩ for each metre there and back.
 c.voltage("supply", ["source", ground], #{ step: [0, ARGS.volts], at: "1us", rise: "100ns" });
 c.resistor("wire", ["source", "cable"], 0.02 + 0.07 * metres);
@@ -73,10 +41,8 @@ c.inductor("cable", ["cable", ARGS.net], #{ value: 0.7e-6 * metres, resistance: 
 c.resistor("leak", [ARGS.net, ground], "10k");
 
 fn look(c, net) {
-    let farads = 0.0;
-    for part in c.parts { if part.kind == "capacitor" { farads += if part.value.type_of() == "string" { parse_value(part.value) } else { part.value }; } }
     // Some ten periods of the ringing.
-    let time = 1e-6 + 60.0 * (parse_value(`${c.parts.find(|p| p.name == "cable").value}H`) * farads).sqrt();
+    let time = 1e-6 + 60.0 * (parse_value(`${c.parts.find(|p| p.name == "cable").value}H`) * parts::farads(c)).sqrt();
     let t = c.transient(#{ time: time });
     let volts = t.signal(net);
     #{
@@ -106,6 +72,6 @@ if ARGS.picture != () {
     volts: ARGS.volts,
     asBuilt: as_built.answer,
     damped: damped.answer,
-    assumed: assumed,
-    guessed: guessed,
+    assumed: taken.assumed,
+    guessed: taken.guessed,
 }

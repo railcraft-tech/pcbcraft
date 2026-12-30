@@ -1,4 +1,4 @@
-//! The test type `Simulation` on a project, with KiCad and ngspice.
+//! The test types that ask ngspice, on a project of KiCad.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -39,9 +39,12 @@ impl Project {
     }
 
     fn run(&self, limits: Value) -> (Option<i32>, Value) {
-        let spec = Self::spec(limits);
+        self.run_as("Simulation", Self::spec(limits))
+    }
+
+    fn run_as(&self, kind: &str, spec: Value) -> (Option<i32>, Value) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
-            .args(["tests", "single-run", "Simulation", "--format", "json"])
+            .args(["tests", "single-run", kind, "--format", "json"])
             .current_dir(&self.0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -52,7 +55,8 @@ impl Project {
         stdin.write_all(spec.to_string().as_bytes()).unwrap();
         drop(stdin);
         let output = child.wait_with_output().unwrap();
-        let report = serde_json::from_slice(&output.stdout).expect("JSON output");
+        // A file that cannot run gives no data.
+        let report = serde_json::from_slice(&output.stdout).unwrap_or_default();
         (output.status.code(), report)
     }
 }
@@ -143,4 +147,66 @@ fn ngspice_holds_a_circuit_against_its_limits() {
         assert!((found - value).abs() < value * 1e-3, "{own}");
         assert_eq!((&own["limit"], &own["unit"]), (&json!(limit), &json!(unit)));
     }
+}
+
+/// Run with `make test-spice`. The filter is that of a review, which calculated
+/// its numbers by hand too: 2.2 uH and 100 nF, with 50 ohms behind them.
+#[test]
+#[ignore = "needs ngspice and kicad-cli"]
+fn ngspice_finds_the_resonance_of_a_filter() {
+    let project = Project::new("response");
+    let spec = |damping: bool| {
+        let mut parts = json!({
+            "noise": { "kind": "voltage", "nets": ["source", "GND"], "value": 0 },
+            "inside": { "kind": "resistor", "nets": ["source", "in"], "value": 1 },
+            "coil": { "kind": "inductor", "nets": ["in", "port"], "value": "2.2uH", "resistance": "50mΩ" },
+            "shunt": { "kind": "capacitor", "nets": ["port", "GND"], "value": "100nF", "esr": "10mΩ", "esl": "1nH" },
+            "feed": { "kind": "inductor", "nets": ["port", "GND"], "value": "50uH", "resistance": "0.1Ω" },
+            "coupling": { "kind": "capacitor", "nets": ["port", "rx"], "value": "100nF", "esr": "20mΩ", "esl": "1nH" },
+            "receiver": { "kind": "resistor", "nets": ["rx", "GND"], "value": 50 }
+        });
+        let mut filter = vec!["coil", "shunt"];
+        if damping {
+            parts["damping"] = json!({ "kind": "capacitor", "nets": ["port", "GND"], "value": "470nF", "esr": "4.7Ω", "esl": "1nH" });
+            filter.push("damping");
+        }
+        let question = |more: Value| {
+            let mut own = json!({ "gain": "rx", "source": "noise", "without": filter, "from": "100kHz", "to": "10MHz" });
+            own.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            own
+        };
+        json!({
+            "project": "board.kicad_pro",
+            "parts": parts,
+            "expect": {
+                "anywhere": question(json!({ "max": "0dB" })),
+                "converter": question(json!({ "max": "-20dB", "harmonics_of": "1MHz" }))
+            }
+        })
+    };
+    // At 1 MHz it is 17.6 dB without the damping branch and 18.5 dB with it.
+    for (damping, wanted) in [
+        (false, &[("anywhere", 10.17), ("converter", -17.6)][..]),
+        (true, &[("converter", -18.5)]),
+    ] {
+        let (code, report) = project.run_as("FrequencyResponse", spec(damping));
+        assert_eq!(code, Some(1), "{report}");
+        let findings = report["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), wanted.len(), "{report}");
+        for (name, value) in wanted {
+            let own = findings.iter().find(|own| own["subtest"] == *name).unwrap();
+            let found = own["value"].as_f64().unwrap();
+            assert!((found - value).abs() < 0.05, "{own}");
+            assert_eq!(own["unit"], "dB", "{own}");
+        }
+        let has_peak = report.to_string().contains(" at 339 kHz");
+        assert_eq!(has_peak, !damping, "{report}");
+    }
+
+    let mut spec = spec(true);
+    spec["expect"]["converter"]["harmonics_of"] = "U77".into();
+    let (code, _) = project.run_as("FrequencyResponse", spec);
+    assert_eq!(code, Some(2));
 }

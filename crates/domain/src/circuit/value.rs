@@ -14,11 +14,13 @@ pub enum Unit {
     Second,
     Hertz,
     Metre,
+    Joule,
+    Decibel,
 }
 
 impl Unit {
     /// How it is written after a number, in small letters, the longest first.
-    fn endings(self) -> &'static [&'static str] {
+    pub fn endings(self) -> &'static [&'static str] {
         match self {
             Self::Ohm => &["ohms", "ohm", "r"],
             Self::Farad => &["farad", "f"],
@@ -29,6 +31,8 @@ impl Unit {
             Self::Second => &["s"],
             Self::Hertz => &["hz"],
             Self::Metre => &["m"],
+            Self::Joule => &["j"],
+            Self::Decibel => &["db"],
         }
     }
 
@@ -43,6 +47,25 @@ impl Unit {
             Self::Second => "100us",
             Self::Hertz => "10kHz",
             Self::Metre => "1.5m",
+            Self::Joule => "40mJ",
+            Self::Decibel => "-20dB",
+        }
+    }
+
+    /// For a person.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Ohm => "Ω",
+            Self::Farad => "F",
+            Self::Henry => "H",
+            Self::Volt => "V",
+            Self::Ampere => "A",
+            Self::Watt => "W",
+            Self::Second => "s",
+            Self::Hertz => "Hz",
+            Self::Metre => "m",
+            Self::Joule => "J",
+            Self::Decibel => "dB",
         }
     }
 }
@@ -86,8 +109,13 @@ fn number(compact: &str, unit: Unit) -> Option<f64> {
         let quantity = parse_quantity(&format!("{body}ohm")).ok()?;
         (quantity.dimension == crate::parts::Dimension::Ohm).then_some(quantity.si)
     })?;
-    // `10k` in the field of a capacitor is a mistake, no 10,000 F.
-    let is_mistake = matches!(unit, Unit::Farad | Unit::Henry) && value >= 1e3;
+    // `10k` in the field of a capacitor is a mistake, no 10,000 F. A decibel
+    // has no prefix but its own.
+    let is_mistake = match unit {
+        Unit::Farad | Unit::Henry => value >= 1e3,
+        Unit::Decibel => plain(body).is_none(),
+        _ => false,
+    };
     (!is_mistake).then_some(sign * value)
 }
 
@@ -188,6 +216,8 @@ mod tests {
             ("2s", Unit::Second, 2.0),
             ("10MHz", Unit::Hertz, 1e7),
             ("1kHz", Unit::Hertz, 1e3),
+            ("40mJ", Unit::Joule, 0.04),
+            ("-17.6 dB", Unit::Decibel, -17.6),
             ("1e-6", Unit::Farad, 1e-6),
         ] {
             let value = read(text, unit).unwrap_or_else(|err| panic!("{text}: {err}"));
@@ -202,6 +232,7 @@ mod tests {
             ("10k", Unit::Farad),
             ("12V", Unit::Second),
             ("1us", Unit::Hertz),
+            ("3kdB", Unit::Decibel),
             ("", Unit::Volt),
             ("inf", Unit::Volt),
             ("nan", Unit::Ohm),

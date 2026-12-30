@@ -2,7 +2,7 @@
 
 [Tests](../tests.md)
 
-A piece of the circuit over time, calculated by [ngspice](https://ngspice.sourceforge.io) and held against limits: the peak when a supply is plugged in, the inrush current, the time that a rail needs. Use it for a question that is answered already and has to stay so when somebody changes a value. To find the answer, take a [script](../scripting-api/Circuit.md): it is quicker to change, and it draws the curves.
+A piece of the circuit over time, calculated by [ngspice](https://ngspice.sourceforge.io) and held against limits: the peak when a supply is plugged in, the inrush current, how long a rail stays too low, the energy that a clamp has to take. Use it for a question that is answered already and has to stay so when somebody changes a value. To find the answer, take a [script](../scripting-api/Circuit.md): it is quicker to change, and it draws the curves.
 
 ```json
 {
@@ -22,7 +22,9 @@ A piece of the circuit over time, calculated by [ngspice](https://ngspice.source
     "expect": {
       "peak": { "signal": "VIN", "max": "36V" },
       "settled": { "signal": "VIN", "min": "19V", "from": "150us" },
-      "surge": { "signal": "I(wire)", "max": "60A" }
+      "surge": { "signal": "I(wire)", "max": "60A" },
+      "above30V": { "signal": "VIN", "above": "30V", "longest": "2us" },
+      "heat": { "energy": "wire", "max": "20mJ" }
     }
   }
 }
@@ -36,10 +38,18 @@ A piece of the circuit over time, calculated by [ngspice](https://ngspice.source
 | `ground` | The net that voltages are counted from, `GND` by default |
 | `expect` | The limits, each with a name without spaces |
 
-A limit has a `signal`, and `min`, `max`, or both, with their unit. The signal is a net, two nets such as `["VIN", "OUT"]`, or a current such as `"I(wire)"`, as in a [`Transient`](../scripting-api/Transient.md). `from` and `to` choose a part of the time. A net that neither the design nor `parts` has is a mistake in the file: the run stops before any test, with exit code 2 and the closest names.
+A limit is one of these, with its values in their unit:
+
+| Keys | Meaning |
+|---|---|
+| `signal` with `min`, `max`, or both | A voltage or a current stays inside |
+| `signal` with `above` or `below`, and `longest` | It may be beyond this level, but not longer than this without a break: a chip that stands 6 V for 1 µs, or a supply that may be too low for 50 µs |
+| `energy` with `min`, `max`, or both | What a part takes in, in joules, such as a clamp or a MOSFET. A source gives, so its energy is below 0 |
+
+The signal is a net, two nets such as `["VIN", "OUT"]`, or a current such as `"I(wire)"`, as in a [`Transient`](../scripting-api/Transient.md). `from` and `to` choose a part of the time. A net that neither the design nor `parts` has is a mistake in the file: the run stops before any test, with exit code 2 and the closest names.
 
 Every limit is a line that starts with its name, so a skip is `Simulation.peak`. A value outside of its limits fails.
 
 The first line also notes what the simulation leaves out: parts without ESR, and other parts on the same nets. **A line that passes is only as good as the values in the file.** A ceramic capacitor has 30 to 80 % of its value left under voltage, and with less of it the peak is higher. So write into `keeps` what the datasheet says for this voltage: 0.5 of 10 uF is 5 uF. `keeps` still follows the schematic, so the test sees when somebody puts a smaller capacitor there. A `value` in the file hides such a change.
 
-Without ngspice the test fails. Leave the file out of the group that runs on a computer without it: `pcbcraft tests init type Simulation hot-plug` writes a skeleton and adds it to `quick`. It also needs `kicad-cli`, the schematic, and the board, as the other tests of nets do.
+Without ngspice the test has [no result](../tests.md#a-test-without-a-result), which counts as failed. Leave the file out of the group that runs on a computer without it: `pcbcraft tests init type Simulation hot-plug` writes a skeleton and adds it to `quick`. It also needs `kicad-cli`, the schematic, and the board, as the other tests of nets do.

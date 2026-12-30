@@ -22,7 +22,7 @@ Each stage can be used by itself. It ends with its tests, the user guide, the sk
 |---|---|---|---|
 | 1. Honest results | A missing program is an error of its own (`ports::ProgramMissing`). It never gets into a baseline and is never known. The end of a run says once which tests have no result and how to install the program. `<error>` in JUnit. Comments in `pcbcraft.yaml` stay | With `NGSPICE=/nope` a mixed run fails only the simulated tests and never turns green with a baseline | 2026-12-30, installed |
 | 2. The product and its ports | `product.ports` and `product.frequencies` in `pcbcraft.yaml`, read by `EMCValidator`. The check `port-protection`: each pin that leaves the product has a clamp or a filter, or is named as bare | A project without `product` gives the same output but for a note. A bare pin beside a protected one is found | 2026-12-30, installed |
-| 3. Filters and supplies | The test `FrequencyResponse`: an impedance or a transfer stays below a limit from one frequency to another. `Simulation` gets the longest time beyond a level, and energy. The scripts `emi-filter` and `pdn` | The experiments 1 and 4 of the review give the same numbers as tests. Without the damping branch the filter test fails near 340 kHz | open |
+| 3. Filters and supplies | The test `FrequencyResponse`: an impedance or a transfer stays below a limit from one frequency to another. `Simulation` gets the longest time beyond a level, and energy. The scripts `emi-filter` and `pdn` | The experiments 1 and 4 of the review give the same numbers as tests. Without the damping branch the filter test fails near 340 kHz | 2026-12-30, installed |
 | 4. Disturbances at a port | The test `PortImmunity` with `dip`, `esd`, `surge`, and `burst`, and a script for each. The inductance of the return comes from the layout, by `b.inductance` | The experiments 2, 3, 5, and 6 are repeated. Each generator is tested open and shorted before it meets a circuit | open |
 | 5. Measured traces | The test `SpectrumLimits`: a CSV file of an analyser or a simulation against a limit line with its source. `harmonic-limits` uses the same comparison | A peak trace against a quasi-peak limit is refused, and so is a band without points. `harmonic-limits` gives its old output | open |
 | 6. Evidence | `pcbcraft export evidence` for the results of a run, and the skill `pcbcraft-evidence` | Failed, passed, skipped, and missing results are all in the file. No missing value becomes a zero | open |
@@ -62,3 +62,14 @@ Stage 5 comes before RED, because the power density, the bandwidth, and the unwa
 - On the copy with eight ports named, the check found nine pins: three lines of a display, the encoder behind 2.2 kΩ without a capacitor, and the terminals of the battery. USB with its clamps passed. All nine are true, and a battery that is soldered in needs no entry under `ports`.
 - The old output of that board is the same but for the note.
 - A name that the board does not have stops only the tests that read the block, with the names of the same kind as a hint.
+
+### Filters and supplies
+
+- The experiments of the review as tests: 10.2 dB at 339 kHz without the damping branch, −0.158 dB with it, −17.6 and −18.5 dB at 1 MHz, 47.7 mΩ and 49.4 mΩ at 10 kHz, and 3.27838 V five microseconds after the step. All are the numbers of the review.
+- **`without` instead of a second circuit in the file.** The review compared its filter with a reference that somebody wrote beside it. Two descriptions of one circuit grow apart, so the test makes the second one itself: wire in place of coils and resistors in the line, nothing in place of what leads to the ground.
+- Each limit of `FrequencyResponse` has its own `from` and `to`, and is a run and a `Job` of its own, because each asks something else. `Simulation` keeps its single run.
+- `harmonics_of` is the reader of `product.frequencies` for a part. Between two points the curve is read as a straight line on logarithmic scales.
+- A level that may be passed for a while has the keys `above` or `below`, and `longest`. The time counts without a break: what recovers between two events starts anew.
+- `emi-filter` and `filter-damping` stay two scripts. One asks about the cable and needs the frequency of the converter, the other asks about its stability and needs its power. What four scripts did in the same way is in `real-parts.rhai` now.
+- `pdn` makes the regulator out of a coil and a resistor, so that its impedance meets that of the capacitors at its bandwidth. A plain voltage behind a coil would ring with the capacitors in a way that no regulator with a phase margin does.
+- The new test joins `quick`, as `Simulation` does. A run without ngspice says so by name since stage 1, so a group of its own would only hide the test.

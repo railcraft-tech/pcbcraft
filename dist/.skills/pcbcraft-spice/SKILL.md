@@ -20,7 +20,7 @@ description: >
 | | Way | Takes values from the schematic | Says what it leaves out |
 |---|---|---|---|
 | 1 | A formula, or a test such as `Divider`, `TimeConstant`, or `ResistorPower` | yes | yes |
-| 2 | A ready script of the [pcbcraft](../pcbcraft/SKILL.md) skill: `hot-plug`, `filter-damping`, `inrush` | yes | yes |
+| 2 | A ready script of the [pcbcraft](../pcbcraft/SKILL.md) skill: `hot-plug`, `inrush`, `filter-damping`, `emi-filter`, `pdn` | yes | yes |
 | 3 | `schematic().circuit([...])` or `circuit()` in `script_run` | yes | yes |
 | 4 | `spice_run` with a netlist that you write | **no** | **no** |
 
@@ -50,7 +50,7 @@ Stay with it when you only miss something small:
 
 - A sweep, a tolerance, or a worst case is a loop with `c.set(...)`. A peak, a crossing, or an energy is `t.signal`, `t.crossings`, or `t.energy`.
 - An ESR, a cable, a clamp, or a converter is a resistor, an inductor, a diode, or a load.
-- A limit that has to hold after later changes is a test of the type `Simulation`. A netlist cannot become one.
+- A limit that has to hold after later changes is a test of the type `Simulation`, or `FrequencyResponse` for an impedance or a filter. A netlist cannot become one.
 
 ## What the schematic does not say
 
@@ -99,7 +99,8 @@ Leave out what cannot matter at the speed of the question. 1 nH does nothing in 
 - A slope down is a capacitor, a slope up is an inductance, flat is a resistance. The lowest point of one capacitor is its ESR.
 - **A peak is an anti-resonance**: the inductance of the one side with the capacitance of the other. Its height is about (L/C) / R. A capacitor *with* ESR flattens it, more ceramics only move it.
 - A load that repeats in the rhythm of a peak is the worst case, not a single step.
-- A filter in front of a converter: its impedance has to stay well below V² / P of the converter at the lowest input voltage. `filter-damping` does this.
+- A filter in front of a converter: its impedance has to stay well below V² / P of the converter at the lowest input voltage. `filter-damping` does this. The same peak lets noise of the converter through, and more of it than without a filter: `emi-filter` does that.
+- A supply is good up to where its impedance stays below ripple / jump of the current. `pdn` calculates both the curve and the dip.
 
 ## Reading gain and phase
 

@@ -614,12 +614,21 @@ mod tests {
             .filter(|link| link.starts_with("scripts/"))
             .map(|link| resolve("pcbcraft/SKILL.md", link))
             .collect();
-        let existing: Vec<&str> = files()
-            .iter()
-            .map(|file| file.path)
-            .filter(|path| path.starts_with("pcbcraft/scripts/"))
-            .collect();
+        let all = files().iter().map(|file| file.path);
+        let all = all.filter(|path| path.starts_with("pcbcraft/scripts/"));
+        // What several of them import takes no arguments and is none itself.
+        let (existing, shared): (Vec<&str>, Vec<&str>) =
+            all.partition(|path| text_of(path).contains("ARGS."));
         assert!(!existing.is_empty());
+        for path in shared {
+            let name = path.trim_start_matches("pcbcraft/scripts/");
+            let import = format!("import \"{}\"", name.trim_end_matches(".rhai"));
+            let users = existing.iter().filter(|own| text_of(own).contains(&import));
+            assert!(
+                users.count() > 1,
+                "{path} is no script, and nobody shares it"
+            );
+        }
         for path in &existing {
             let count = listed.iter().filter(|link| link == path).count();
             assert_eq!(count, 1, "{path} is {count} times in the table");

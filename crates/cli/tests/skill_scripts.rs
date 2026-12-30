@@ -543,7 +543,7 @@ fn scripts_that_simulate_say_what_they_need() {
         (
             "hot-plug",
             &["net=+3V3", "volts=5", "real={\"C1\":{}}"],
-            "C1 is no capacitor from +3V3 to GND",
+            "C1 is none of the parts here",
         ),
         ("inrush", &["volts=12"], "pass the net and the voltage"),
         (
@@ -555,6 +555,13 @@ fn scripts_that_simulate_say_what_they_need() {
             "filter-damping",
             &["coil=L1", "net=+3V3", "volts=5", "watts=1"],
             "not on +3V3",
+        ),
+        ("emi-filter", &["coil=L1"], "pass coil, net, and hz"),
+        ("pdn", &["net=+3V3"], "pass net, step, and ripple"),
+        (
+            "pdn",
+            &["net=/MCU/SENSE", "step=1A", "ripple=0.1"],
+            "no capacitor from /MCU/SENSE to GND",
         ),
     ] {
         let error = sheets.run(script, args).unwrap_err();
@@ -588,6 +595,14 @@ fn ngspice_scripts_answer() {
         (
             "filter-damping",
             &["coil=L1", "net=+5V", "volts=4.5", "watts=5", "picture=1"],
+        ),
+        (
+            "emi-filter",
+            &["coil=L1", "net=/MCU/SENSE", "hz=500kHz", "picture=1"],
+        ),
+        (
+            "pdn",
+            &["net=+3V3", "step=0.5A", "ripple=0.1V", "picture=1"],
         ),
     ] {
         let picture = sheets.dir.join(".pcbcraft/output/chart.png");
@@ -625,4 +640,33 @@ fn ngspice_scripts_answer() {
     let real = "real={\"C1\":{\"value\":\"47uF\",\"esr\":\"0.3Ω\"}}";
     let damped = sheets.json("filter-damping", &[&args[..], &[real]].concat());
     assert_eq!(damped["ok"], true, "{damped}");
+
+    // 1 Ω, 6.9 Ω of the coil, and 64 mΩ of the capacitor less its 3 mΩ of 1 nH.
+    let args = ["coil=L1", "net=/MCU/SENSE", "hz=500kHz"];
+    let filter = sheets.json("emi-filter", &args);
+    assert_eq!(filter["filter"], serde_json::json!(["L1", "C1"]));
+    let first = number(&filter["harmonics"][0]["db"]);
+    assert!((first + 41.1).abs() < 0.3, "{filter}");
+    // Next to no resistance on either side: the coil and 100 nF ring at 339 kHz.
+    let small =
+        "real={\"C1\":{\"value\":\"100nF\",\"esr\":\"10mΩ\"},\"L1\":{\"resistance\":\"50mΩ\"}}";
+    let ringing = sheets.json("emi-filter", &[&args[..], &[small]].concat());
+    assert!(
+        (number(&ringing["worst"]["db"]) - 10.2).abs() < 0.1,
+        "{ringing}"
+    );
+    assert!((number(&ringing["worst"]["hz"]) / 339_000.0 - 1.0).abs() < 0.02);
+    assert_eq!(ringing["ok"], false, "{ringing}");
+
+    // The regulator meets 11.1 uF at 30 kHz, with 0.48 Ω.
+    let args = ["net=+3V3", "step=0.5A", "ripple=100mV"];
+    let weak = sheets.json("pdn", &args);
+    assert!(
+        (number(&weak["worst"]["ohm"]) - 0.47).abs() < 0.02,
+        "{weak}"
+    );
+    assert_eq!(weak["ok"], false, "{weak}");
+    let faster = sheets.json("pdn", &[&args[..], &["bandwidth=200kHz"]].concat());
+    assert_eq!(faster["ok"], true, "{faster}");
+    assert!(number(&faster["dipVolts"]) < 0.03, "{faster}");
 }

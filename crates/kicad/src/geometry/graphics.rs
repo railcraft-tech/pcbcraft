@@ -1,8 +1,8 @@
 //! Lines, shapes, and text on any layer, and courtyards drawn from them.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
-use anyhow::Result;
 use pcbcraft_domain::geometry::{
     is_print_layer, offset_outline, polygon, rotate_point, round_rect, stadium, ClearanceClass,
     Curve, Outline, Point, Print, Shape, Source, Text,
@@ -10,12 +10,12 @@ use pcbcraft_domain::geometry::{
 use pcbcraft_domain::schematic::Align;
 
 use super::edges::{chain_segments, loop_outline, stroke, EdgeSeg};
-use super::make_shape;
 use super::outline::{arc_copper, dist, Place};
+use super::{make_shape, net_of};
 use crate::net::{atom_at, children, head, SExpr};
 use crate::sexp_util::{
-    at_pair, child, child_atom, child_number, is_locked, item_id, number_at, pts_outline,
-    stroke_width, xy_child,
+    at_pair, child, child_atom, child_number, is_locked, item_id, layer_tokens, number_at,
+    pts_outline, stroke_width, xy_child,
 };
 
 /// One courtyard line or arc of a footprint, already placed on the board.
@@ -25,14 +25,45 @@ pub(super) struct YardSeg {
     pub(super) seg: EdgeSeg,
 }
 
+/// A line, a shape, or a text, on each of its layers. On copper it can have a
+/// net, and then it is copper of this net like a track.
 pub(super) fn graphic(
     expr: &SExpr,
+    place: Place,
+    nets: &HashMap<String, String>,
+    shapes: &mut Vec<Shape>,
+    edge_lines: &mut Vec<EdgeSeg>,
+    reference: Option<&str>,
+) {
+    let net = net_of(expr, nets).filter(|net| !net.is_empty());
+    let first = shapes.len();
+    for layer in layers_of(expr) {
+        draw(expr, layer, place, shapes, edge_lines, reference);
+    }
+    for shape in &mut shapes[first..] {
+        if let ClearanceClass::Copper { net: own } = &mut shape.clearance_class {
+            own.clone_from(&net);
+            shape.net.clone_from(&net);
+        }
+    }
+}
+
+/// Copper that the solder mask leaves open is on two: `(layers "F.Cu" "F.Mask")`.
+fn layers_of(expr: &SExpr) -> Vec<String> {
+    match child_atom(expr, "layer") {
+        Some(layer) => vec![layer.to_string()],
+        None => layer_tokens(expr),
+    }
+}
+
+fn draw(
+    expr: &SExpr,
+    layer: String,
     place: Place,
     shapes: &mut Vec<Shape>,
     edge_lines: &mut Vec<EdgeSeg>,
     reference: Option<&str>,
-) -> Result<()> {
-    let layer = child_atom(expr, "layer").unwrap_or("").to_string();
+) {
     let width = stroke_width(expr).unwrap_or(0.0);
     let kind = head(expr).unwrap_or("");
     let courtyard = layer.contains("CrtYd");
@@ -47,13 +78,13 @@ pub(super) fn graphic(
     let outline = match kind {
         "fp_line" | "gr_line" => {
             let (Some(start), Some(end)) = (xy_child(expr, "start"), xy_child(expr, "end")) else {
-                return Ok(());
+                return;
             };
             let start = place.map_point(start);
             let end = place.map_point(end);
             if edge {
                 edge_lines.push((start, end, None));
-                return Ok(());
+                return;
             }
             if courtyard {
                 shapes.push(courtyard_stroke(
@@ -62,13 +93,13 @@ pub(super) fn graphic(
                     (start, end, None),
                     width,
                 ));
-                return Ok(());
+                return;
             }
             stadium(start, end, width.max(0.0))
         }
         "fp_rect" | "gr_rect" => {
             let (Some(start), Some(end)) = (xy_child(expr, "start"), xy_child(expr, "end")) else {
-                return Ok(());
+                return;
             };
             // Corners are mapped one by one: a footprint at 45° turns the rectangle.
             let outline = match child_number(expr, "radius").filter(|radius| *radius > 0.0) {
@@ -91,11 +122,11 @@ pub(super) fn graphic(
             };
             if edge {
                 shapes.push(edge_outline(layer, width, outline));
-                return Ok(());
+                return;
             }
             if has_nothing_inside(expr, &layer) {
                 push_border(shapes, &layer, reference, width, &outline);
-                return Ok(());
+                return;
             }
             grown(outline)
         }
@@ -106,30 +137,30 @@ pub(super) fn graphic(
                 ellipse_arcs(expr).map(|arcs| loop_outline(&arcs))
             };
             let Some(outline) = outline else {
-                return Ok(());
+                return;
             };
             let outline = place.map_outline(outline);
             if edge {
                 shapes.push(edge_outline(layer, width, outline));
-                return Ok(());
+                return;
             }
             if has_nothing_inside(expr, &layer) {
                 push_border(shapes, &layer, reference, width, &outline);
-                return Ok(());
+                return;
             }
             grown(outline)
         }
         "fp_circle" | "gr_circle" => {
             let (Some(center), Some(end)) = (xy_child(expr, "center"), xy_child(expr, "end"))
             else {
-                return Ok(());
+                return;
             };
             let center = place.map_point(center);
             let mut radius = dist(center, place.map_point(end));
             if has_nothing_inside(expr, &layer) {
                 let line = Outline::Circle { center, radius };
                 push_border(shapes, &layer, reference, width, &line);
-                return Ok(());
+                return;
             }
             // The board is cut along the centreline, like every other Edge.Cuts piece.
             if width > 0.0 && !edge {
@@ -143,21 +174,21 @@ pub(super) fn graphic(
                 xy_child(expr, "mid"),
                 xy_child(expr, "end"),
             ) else {
-                return Ok(());
+                return;
             };
             let start = place.map_point(start);
             let mid = place.map_point(mid);
             let end = place.map_point(end);
             if edge {
                 edge_lines.push((start, end, Some(mid)));
-                return Ok(());
+                return;
             }
             let width = width.max(0.05);
             arc_copper(start, mid, end, width).unwrap_or_else(|| stadium(start, end, width))
         }
         "fp_text" | "gr_text" => {
             if hidden(expr) {
-                return Ok(());
+                return;
             }
             let text = words_of(expr, reference);
             let text = text_of(expr, place, text);
@@ -173,7 +204,7 @@ pub(super) fn graphic(
             if let Some(shape) = shapes.last_mut() {
                 shape.text_height_mm = Some(text.height);
             }
-            return Ok(());
+            return;
         }
         "fp_curve" | "gr_curve" | "fp_ellipse_arc" | "gr_ellipse_arc" => {
             let pieces = if kind.ends_with("curve") {
@@ -196,12 +227,11 @@ pub(super) fn graphic(
                     push_graphic(shapes, &layer, reference, width, outline);
                 }
             }
-            return Ok(());
+            return;
         }
-        _ => return Ok(()),
+        _ => return,
     };
     push_graphic(shapes, &layer, reference, width, outline);
-    Ok(())
 }
 
 /// Whether only the line around a closed shape is on the board. The drawing of a

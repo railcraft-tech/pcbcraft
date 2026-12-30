@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pcbcraft_domain::geometry::maze::{tighten, CELL};
 use pcbcraft_domain::geometry::{
     distance, filled_separation, is_joined, outline_window, segment_distance, stadium_axis,
-    BoardGeometry, Change, CopperItem, Grid, Outline, Point, Shape, Source, Window,
+    BoardGeometry, Change, ClearanceClass, CopperItem, Grid, Outline, Point, Shape, Source, Window,
 };
 
 use super::super::check::{close, least_gap, near, place, reach, Candidate, Measure, Placed};
@@ -503,7 +503,8 @@ impl Copper {
         first.width.or_else(|| Some(2.0 * axis(first)?.2))
     }
 
-    /// Tracks, vias, and pads of a net at a point, on one layer or on any.
+    /// Tracks, vias, pads, and drawn copper of a net at a point, on one layer or on
+    /// any.
     pub fn touching(&self, at: Point, layer: Option<&str>, net: &str) -> Vec<usize> {
         let dot = Outline::Circle {
             center: at,
@@ -517,7 +518,8 @@ impl Copper {
         let mut found = near(board, outline_window(outline), TOUCH);
         found.retain(|&index| {
             let shape = &board.shapes[index];
-            matches!(shape.source, Source::Track | Source::Via | Source::Pad)
+            shape.source != Source::Zone
+                && matches!(shape.clearance_class, ClearanceClass::Copper { .. })
                 && shape.net.as_deref() == Some(net)
                 && layer.is_none_or(|layer| shape.layer == layer)
                 && is_joined(outline, &shape.occupied)

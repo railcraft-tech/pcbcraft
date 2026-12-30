@@ -240,7 +240,7 @@ With `tracks: false` nothing counts as `connected` or `withVia`. The number of p
 
 ### .nearest(net, point)
 
-The nearest pads, tracks, vias, and pours of a net, as an array with the nearest first. Each has `source`, `net`, `layers`, `ref` and `pad` for a pad, `id` for a track or via of the board, `distanceMm` from the point to its copper, and `at`, the place where a track from the point would end: on the middle line of a track, in the middle of a pad or via, and a little inside the edge of a pour.
+The nearest pads, tracks, vias, pours, and drawn shapes of a net, as an array with the nearest first. Each has `source`, `net`, `layers`, `ref` and `pad` for a pad, `id` for a track or via of the board, `distanceMm` from the point to its copper, and `at`, the place where a track from the point would end: on the middle line of a track, in the middle of a pad or via, and a little inside the edge of a pour or a drawn shape.
 
 `b.nearest("GND", [20, 20], #{ layer: "F.Cu", source: "via", count: 3 })` takes one layer or kind, or an array of them. Without `count` it returns up to five.
 

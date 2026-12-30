@@ -840,7 +840,10 @@ impl<'a> Placed<'a> {
         for &index in &own {
             let shape = &board.shapes[index];
             let same_part = self.part.is_some() && shape.reference.as_deref() == self.part;
-            let is_solid = matches!(shape.source, Source::Track | Source::Via | Source::Pad);
+            let is_solid = matches!(
+                shape.source,
+                Source::Track | Source::Via | Source::Pad | Source::Graphic
+            );
             if same_part || !is_solid {
                 continue;
             }

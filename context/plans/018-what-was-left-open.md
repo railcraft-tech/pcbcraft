@@ -83,6 +83,18 @@ Written down as they are made, each worker under a heading of their own.
 
 ### Panels and variants (A)
 
+**R-28, the net of drawn copper.** A line or a shape of the board on a copper layer can have a net in KiCad. Two demo projects have such shapes, and KiCad counts them as connected: its DRC names one as the end of a missing connection. So this is not about panels. Decided:
+
+- The reader gives the net to the shape, and `Shape::is_area_of_net` means pours and drawn shapes together. It is asked for planes, for ground in `EMCValidator`, for the heat of a pad, for what a track can end in, and for the gaps in `JLCPCBDFM`. The code that fills pours, or goes through them because they are filled again, still asks for `Zone`: a drawn shape stays where it is.
+- Copper without solder mask is `(layers "F.Cu" "F.Mask")`. The reader knew only `(layer …)` and lost such a shape. Now it is on both layers. The margin of the mask is not added.
+- Shapes in a footprint have no net in the file, so nothing changes for a net tie.
+
+| Board | `JLCPCBDFM` before | after |
+|---|---|---|
+| Decoder, 2 x 2 | 972 errors of `inner-via-hole-to-copper` | none, like the board itself |
+| `RoyalBlue54L-NFC-Antenna`, a demo of KiCad | 4 errors of `via-hole-to-copper` | none |
+| `One-Air-Max`, a demo of KiCad | 11 errors of `pth-to-copper` | 7 |
+
 ### Converters, pairs, and stacks of boards (B)
 
 ### Solids and logic (C)

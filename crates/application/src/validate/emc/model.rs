@@ -146,7 +146,7 @@ impl<'a> Model<'a> {
                 Source::Track => {
                     tracks.extend(tracks_of(shape));
                 }
-                Source::Zone => {
+                Source::Zone | Source::Graphic if shape.is_area_of_net() => {
                     if let Some(net) = shape.net.clone() {
                         zones.push(Zone {
                             net,

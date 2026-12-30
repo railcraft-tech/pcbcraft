@@ -310,11 +310,16 @@ impl Finder {
                     continue;
                 }
                 let axis = axis(shape);
+                // Such an area is met anywhere, like a pour.
+                let is_drawn = shape.source == Source::Graphic;
                 grid.near(&shape.occupied, 0.0, &mut |span| {
                     for cell in span {
                         if seen.enter(layer, cell).is_some() || seen.via(cell).is_some() {
                             let at = grid.point(cell);
-                            let away = distance(at, nearest(at, axis));
+                            let away = match is_drawn {
+                                true => 0.0,
+                                false => distance(at, nearest(at, axis)),
+                            };
                             // More than to go there.
                             let price = 2 * seen.scene.price(away);
                             cells.push((layer, cell, price * seen.usual(layer, cell) / CELL));

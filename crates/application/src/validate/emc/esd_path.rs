@@ -169,7 +169,7 @@ fn way_to_ground(model: &Model<'_>, device: &Part, pad: &Pad, radius: f64) -> Op
         .filter(|(_, at)| model.barrels().any(|own| distance(own.at, *at) < 1e-6))
         .collect();
     let mut through_pours = Vec::new();
-    for pour in shapes().filter(|shape| shape.source == Source::Zone && shape.layer == own.layer) {
+    for pour in shapes().filter(|shape| shape.is_area_of_net() && shape.layer == own.layer) {
         if !is_joined(&own.occupied, &pour.occupied) {
             continue;
         }

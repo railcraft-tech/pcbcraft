@@ -16,7 +16,7 @@ use pcbcraft_domain::schematic::Align;
 
 const MAGIC: &[u8; 4] = b"PCBG";
 /// Bump when the layout below changes.
-const FORMAT: u8 = 12;
+const FORMAT: u8 = 13;
 
 const SOURCES: [Source; 9] = [
     Source::Track,
@@ -365,6 +365,7 @@ impl Writer {
                 self.u8(align.unwrap_or(1) as u8);
             }
             self.u8(u8::from(text.is_mirrored));
+            self.u8(u8::from(text.stays_upright));
             self.u8(u8::from(text.is_hidden));
         }
     }
@@ -554,6 +555,7 @@ impl<'a> Reader<'a> {
                 across: *ALIGNS.get(usize::from(self.u8()?))?,
                 down: *ALIGNS.get(usize::from(self.u8()?))?,
                 is_mirrored: self.u8()? != 0,
+                stays_upright: self.u8()? != 0,
                 is_hidden: self.u8()? != 0,
             }),
         };

@@ -169,6 +169,8 @@ impl Picture {
             false => across,
         };
         let side = side(self.width.map_or(limit, f64::from), grid);
-        (grid.0, (side.round() as u32).clamp(1, self.max_side))
+        // Rounded down, or the shorter side could be one more than was asked for.
+        let side = (side + 1e-6).floor() as u32;
+        (grid.0, side.clamp(1, self.max_side))
     }
 }

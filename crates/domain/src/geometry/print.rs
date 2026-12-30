@@ -42,6 +42,9 @@ pub struct Text {
     pub down: Align,
     /// To be read from the back.
     pub is_mirrored: bool,
+    /// Drawn the other way round when it would stand on its head, as KiCad does
+    /// it with the texts of footprints.
+    pub stays_upright: bool,
     pub is_hidden: bool,
 }
 
@@ -136,28 +139,33 @@ impl Text {
             ..Style::aligned(self.across, self.down)
         };
         let ink = style.ink(&self.words);
-        // Around the anchor when the text is centred on it: KiCad turns a text
-        // that would stand on its head by 180 degrees.
-        let sides = |least: i64, most: i64, align: Align| match align {
-            Align::Centre => (-most.max(-least), most.max(-least)),
-            _ => (least, most),
-        };
-        let (left, right) = sides(ink.min.x, ink.max.x, style.across);
-        let (top, bottom) = sides(ink.min.y, ink.max.y, style.down);
         // The measure is for letters as wide as high, with a pen of an eighth.
         let across = self.width / self.height * if self.is_mirrored { -1.0 } else { 1.0 };
         let usual = mm(style.pen());
         let pen = self.stroke.map_or(0.0, |pen| (pen - usual).max(0.0));
-        let middle = Point::new(mm(left + right) / 2.0 * across, mm(top + bottom) / 2.0);
+        // It leaves the room beside the letters at their left end alone, and has
+        // their feet a step of the font too high.
+        let middle = Point::new(
+            (mm(ink.min.x + ink.max.x) / 2.0 + self.height * 0.1) * across,
+            mm(ink.min.y + ink.max.y) / 2.0 + self.height / 21.0,
+        );
         let letters = rectangle(
             middle,
-            mm(right - left) * across.abs() + pen,
-            mm(bottom - top) + pen,
+            mm(ink.max.x - ink.min.x) * across.abs() + pen,
+            mm(ink.max.y - ink.min.y) + pen,
         );
         map_outline(&letters, |point| {
-            let turned = rotate_point(point, Point::new(0.0, 0.0), -self.rotation);
+            let turned = rotate_point(point, Point::new(0.0, 0.0), -self.drawn_rotation());
             Point::new(turned.x + self.at.x, turned.y + self.at.y)
         })
+    }
+
+    fn drawn_rotation(&self) -> f64 {
+        let is_on_its_head = self.rotation > 90.0 && self.rotation <= 270.0;
+        match self.stays_upright && is_on_its_head {
+            true => self.rotation - 180.0,
+            false => self.rotation,
+        }
     }
 
     fn shape(&self, layer: &str) -> Shape {
@@ -272,7 +280,7 @@ impl Shape {
 
 #[cfg(test)]
 mod tests {
-    use super::super::outline_window;
+    use super::super::{outline_window, Window};
     use super::*;
 
     fn text() -> Text {
@@ -287,6 +295,7 @@ mod tests {
             across: Align::Centre,
             down: Align::Centre,
             is_mirrored: false,
+            stays_upright: true,
             is_hidden: false,
         }
     }
@@ -308,6 +317,38 @@ mod tests {
             rotation,
             back,
         }
+    }
+
+    #[test]
+    fn a_text_of_a_part_is_never_on_its_head() {
+        let long = |rotation: f64, stays_upright: bool| {
+            let text = Text {
+                across: Align::Start,
+                rotation,
+                stays_upright,
+                ..text()
+            };
+            outline_window(&text.outline())
+        };
+        // From the anchor to the right, or to the left when it may be turned.
+        let is_right = |own: Window| own.x_min > 12.0 && own.x_max > 13.0;
+        let is_left = |own: Window| own.x_max < 12.0 && own.x_min < 11.0;
+        assert!(is_right(long(0.0, true)) && is_right(long(180.0, true)));
+        assert!(is_right(long(0.0, false)) && is_left(long(180.0, false)));
+        assert_eq!(long(90.0, true), long(270.0, true));
+        assert_ne!(long(90.0, false), long(270.0, false));
+        // KiCad draws the letters of "HH" 1.62 mm wide around the middle and
+        // their feet 0.457 mm below it, with a pen of 0.1 mm.
+        let middle = Text {
+            words: "HH".into(),
+            stroke: Some(0.1),
+            ..text()
+        };
+        let own = outline_window(&middle.outline());
+        assert!((own.x_min + own.x_max - 24.0).abs() < 1e-4, "{own:?}");
+        assert!((0.86..1.1).contains(&(own.x_max - 12.0)), "{own:?}");
+        assert!((0.507..0.53).contains(&(own.y_max - 10.0)), "{own:?}");
+        assert!((0.593..0.62).contains(&(10.0 - own.y_min)), "{own:?}");
     }
 
     #[test]

@@ -323,6 +323,7 @@ mod tests {
             across: Align::Start,
             down: Align::Centre,
             is_mirrored: true,
+            stays_upright: false,
             is_hidden: false,
         };
         let new = NewPrint::Text {

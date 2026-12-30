@@ -334,7 +334,7 @@ mod tests {
       (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (47 "F.CrtYd" user))
       (net 0 "") (net 1 "GND") (net 2 "A \"b\"")
       (footprint "R" (layer "F.Cu") (tstamp 1a2b-3c) (at 30 30 45)
-        (property "Reference" "R3" (at 0 -1.4 45) (layer "F.SilkS"))
+        (property "Reference" "R3" (at 0 -1.4 45) (layer "F.SilkS") (tstamp 1a2b-3d) (effects (font (size 1 1))))
         (property "Note" "not (at 9 9) here" (at 0 0 45) (layer "F.Fab"))
         (fp_rect (start -1.5 -0.7) (end 1.5 0.7) (stroke (width 0.05)) (layer "F.CrtYd"))
         (pad "1" smd rect (at -0.8 0 45) (size 0.8 0.95) (layers "F.Cu") (net 2 "A \"b\""))

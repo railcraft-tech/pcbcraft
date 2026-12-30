@@ -172,6 +172,7 @@ impl Draft {
             across: *across,
             down: Align::Centre,
             is_mirrored: layer.starts_with("B."),
+            stays_upright: false,
             is_hidden: false,
         };
         let layer = layer.into();
@@ -374,10 +375,22 @@ impl Draft {
                     board.push_shape(shape);
                     self.owners.push(change);
                 }
+            } else if let Some(now) = now.as_ref().filter(|now| *now != own) {
+                self.redraw(now);
             }
             prints.extend(now);
         }
         self.board_mut().prints = prints;
+    }
+
+    /// Draw a text of a part that went elsewhere. It did not just turn with the
+    /// part, because KiCad keeps it upright.
+    fn redraw(&mut self, print: &Print) {
+        if let Some(shape) = print.shape() {
+            for index in print.shapes.clone() {
+                self.board_mut().replace_shape(index, shape.clone());
+            }
+        }
     }
 
     /// The last change that is about a text or a line.
@@ -435,10 +448,11 @@ impl Draft {
             return self.settle_prints();
         }
         let base = Arc::clone(&self.base);
-        let prints = &mut self.board_mut().prints;
-        for (own, print) in prints.iter_mut().zip(&base.prints) {
+        for (index, print) in base.prints.iter().enumerate() {
             if print.part.as_deref() == Some(reference) {
-                *own = print.moved(home, to);
+                let moved = print.moved(home, to);
+                self.redraw(&moved);
+                self.board_mut().prints[index] = moved;
             }
         }
     }
@@ -633,6 +647,7 @@ mod tests {
             across: Align::Centre,
             down: Align::Centre,
             is_mirrored: false,
+            stays_upright: false,
             is_hidden: false,
         }
     }

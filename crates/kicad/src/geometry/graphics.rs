@@ -498,13 +498,14 @@ fn text_of(expr: &SExpr, place: Place, words: String) -> Text {
         words,
         field,
         at: place.map_point(at),
-        rotation,
+        rotation: rotation.rem_euclid(360.0),
         height,
         width,
         stroke: font_thickness(expr),
         across: align("left", "right"),
         down: align("top", "bottom"),
         is_mirrored: is("mirror"),
+        stays_upright: stays_upright(expr),
         is_hidden: hidden(expr),
     }
 }
@@ -531,6 +532,18 @@ pub(super) fn print_of(
         shapes,
         text: is_text.then(|| text_of(expr, place, words_of(expr, part))),
     })
+}
+
+/// Whether KiCad turns a text that would stand on its head. It does so with those of
+/// footprints, unless they are `(unlocked yes)`. Before KiCad 8 that was a word
+/// behind the place.
+fn stays_upright(expr: &SExpr) -> bool {
+    let is_of_footprint = !head(expr).is_some_and(|kind| kind.starts_with("gr_"));
+    let is_free = child_atom(expr, "unlocked").is_some_and(|word| word != "no");
+    let words = child(expr, "at").map(children).unwrap_or_default();
+    let mut words = words.iter();
+    let was_free = words.any(|word| matches!(word, SExpr::Atom(word) if word == "unlocked"));
+    is_of_footprint && !is_free && !was_free
 }
 
 /// KiCad 8 writes `(hide yes)`; older files put a bare `hide` on the text or in

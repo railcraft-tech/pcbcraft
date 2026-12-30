@@ -74,8 +74,16 @@ fn panel_of_board(geometry: &pcbcraft_domain::geometry::BoardGeometry, wishes: W
     Panel::build(&[block]).unwrap()
 }
 
+fn board_text<'a>(text: &'a str, folder: &'a str) -> board::BoardText<'a> {
+    board::BoardText {
+        name: folder.to_string(),
+        text,
+        folder,
+    }
+}
+
 fn panel_text(text: &str, panel: &Panel, folder: &str) -> Result<board::PanelText> {
-    board::panel_text(&[board::BoardText { text, folder }], panel)
+    board::panel_text(&[board_text(text, folder)], panel)
 }
 
 #[test]
@@ -256,7 +264,7 @@ fn two_boards_in_one_file_keep_what_each_has() {
     let of = |other: &str| {
         let boards = [("../a", TEXT), ("../b", other)];
         board::panel_text(
-            &boards.map(|(folder, text)| board::BoardText { text, folder }),
+            &boards.map(|(folder, text)| board_text(text, folder)),
             &panel,
         )
     };
@@ -294,9 +302,7 @@ fn two_boards_in_one_file_keep_what_each_has() {
         TEXT.replace("(embedded_fonts no)", &file)
     };
     let boards = [logo("1"), logo("2")];
-    let boards = boards
-        .each_ref()
-        .map(|text| board::BoardText { text, folder: "." });
+    let boards = boards.each_ref().map(|text| board_text(text, "."));
     let error = board::panel_text(&boards, &panel).err().unwrap();
     assert!(error.to_string().contains("'logo'"), "{error}");
 }

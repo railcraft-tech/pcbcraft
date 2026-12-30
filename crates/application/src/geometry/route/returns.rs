@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 
-use pcbcraft_domain::geometry::maze::Walls;
+use pcbcraft_domain::geometry::maze::{Owner, Walls};
 use pcbcraft_domain::geometry::{
     distance, Change, ClearanceRules, GeometryError, Grid, Outline, Point, Source,
 };
@@ -210,7 +210,7 @@ pub(super) struct Return<'a> {
     site: &'a Site,
     grounds: &'a Grounds,
     walls: &'a Walls,
-    owner: u32,
+    owner: Owner,
     /// Where the places around a via begin that are far enough away from it.
     first: usize,
     /// The vias of ground that came since the start.

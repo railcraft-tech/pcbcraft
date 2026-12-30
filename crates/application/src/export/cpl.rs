@@ -21,11 +21,17 @@ impl CplOutput {
     }
 }
 
+/// The corrections of a project from the text of their file.
+pub fn corrections_of(text: Option<&str>) -> Result<Option<LocalDb>> {
+    let parsed = text.map(LocalDb::parse).transpose();
+    parsed.context("local database")
+}
+
 pub fn correct_position(
     pos_csv: &str,
     bom_csv: Option<&str>,
     database_csv: &str,
-    local_yaml: Option<&str>,
+    local: Option<LocalDb>,
     extra_csv: &[String],
 ) -> Result<CplOutput> {
     if is_empty(pos_csv) {
@@ -38,10 +44,7 @@ pub fn correct_position(
     for extra in extra_csv {
         db.overlay(Database::parse(extra).context("corrections")?);
     }
-    let local = match local_yaml {
-        Some(text) => LocalDb::parse(text).context("local database")?,
-        None => LocalDb::default(),
-    };
+    let local = local.unwrap_or_default();
     let pos = PosFile::parse(pos_csv).context("position file")?;
     let (bom, warnings) = match bom_csv {
         Some(text) => parse_bom(text).context("BOM")?,

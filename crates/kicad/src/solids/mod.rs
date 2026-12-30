@@ -87,22 +87,24 @@ impl SolidSource for KiCad {
         );
         let text = export::plate(plate)?;
         let cache = Cache::of_user();
-        let key = Cache::key(&text);
+        // Before, only the first of several boards was kept under the text alone.
+        let key = Cache::key(&format!("all boards {text}"));
         if let Some(solid) = cache.get(&key) {
             return Ok(solid);
         }
         let run = self.export(&text, None, &["--board-only"])?;
-        let mut bodies = run.components.into_iter().map(|own| own.solid);
-        let body = bodies.find(|solid| !solid.is_empty());
-        let Some(body) = body else {
+        let mut body = Solid::default();
+        for own in &run.components {
+            body.add(&own.solid);
+        }
+        if body.is_empty() {
             bail!("KiCad cannot cut the board out of its outline; run DRC to see what is wrong with the outline");
-        };
+        }
         // KiCad leaves out the copper of the outer layers.
         let extent = body.extent().context("the board has no body")?;
         let height = extent.size().z;
         ensure!(height > 0.0, "the board has no body");
         let stretch = plate.thickness_mm / height;
-        let mut body = body;
         for point in &mut body.points {
             point.z = (point.z - extent.max.z) * stretch;
         }

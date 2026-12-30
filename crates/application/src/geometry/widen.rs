@@ -1,14 +1,16 @@
 //! Tracks of a net made wider, piece by piece, as far as there is room.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pcbcraft_domain::geometry::{
     contains, distance, filled_separation, outline_window, stadium, thickness, Change,
-    GeometryError, PadForm, Point, Source, Window,
+    GeometryError, Outline, PadForm, Point, Source, Window,
 };
 use serde_json::{json, Value};
 
-use super::check::{close, in_the_way, near, place, reach, Candidate, Measure, Owners};
+use super::check::{
+    close, in_the_way, least_gap, near, place, reach, violations_json, Candidate, Measure, Owners,
+};
 use super::draft::{length, point_json, Draft};
 use super::dump::round_mm;
 use super::runs::Run;
@@ -33,13 +35,43 @@ pub struct Widening<'a> {
 }
 
 /// A piece of a line, with the width that it can have.
-#[derive(Clone, Copy)]
 struct Piece {
     from: Point,
     to: Point,
     /// By the room there is.
     room: f64,
     width: f64,
+    /// Where it would be joined badly to copper of its net if it was wider.
+    joints: Vec<Value>,
+}
+
+impl Piece {
+    /// Short ones in its place.
+    fn parts(&self) -> Vec<Self> {
+        let (from, end) = (self.from, self.to);
+        let count = (distance(from, end) / PIECE_MM).ceil().max(1.0) as usize;
+        let at = |nth: usize| {
+            let part = nth as f64 / count as f64;
+            let along = |from: f64, to: f64| from + (to - from) * part;
+            match nth == count {
+                true => end,
+                false => Point::new(along(from.x, end.x), along(from.y, end.y)),
+            }
+        };
+        let parts = (0..count).map(|nth| Self {
+            from: at(nth),
+            to: at(nth + 1),
+            joints: self.joints.clone(),
+            ..*self
+        });
+        parts.collect()
+    }
+}
+
+/// A track that gets wider, with the pieces of each of its lines.
+struct Wider<'a> {
+    run: &'a Run,
+    lines: Vec<Vec<Piece>>,
 }
 
 /// What is near one line of a track.
@@ -90,8 +122,7 @@ impl Draft {
         let stays = self.unmovable(net, to, &runs, is_asked);
 
         let mut lengths = [0.0; 2];
-        let mut narrow: Vec<Narrow> = Vec::new();
-        let mut changed: Vec<(&Run, Vec<Vec<Piece>>)> = Vec::new();
+        let mut all: Vec<Wider> = Vec::new();
         for run in &runs {
             if run.width > to - SAME_MM {
                 lengths[0] += length(&run.points);
@@ -99,33 +130,34 @@ impl Draft {
             }
             let lines = run.points.windows(2);
             let lines = lines.map(|line| Site::of(self, run, line, to)?.pieces(line, to));
-            let lines: Vec<Vec<Piece>> = lines.collect::<Result<_, _>>()?;
-            for (line, pieces) in run.points.windows(2).zip(&lines) {
+            let lines = lines.collect::<Result<_, _>>()?;
+            all.push(Wider { run, lines });
+        }
+        // How the pieces are joined shows only when all of them are there.
+        let before = self.clone();
+        let ids = loop {
+            let ids = self.put_wider(net, &all);
+            let is_changed = self.narrow_at_joints(&ids, &mut all);
+            if !is_changed {
+                break ids;
+            }
+            *self = before.clone();
+            for own in &mut all {
+                own.settle(self, to)?;
+            }
+        };
+        let ids: Vec<u32> = ids.into_iter().map(|own| own.0).collect();
+
+        let mut narrow: Vec<Narrow> = Vec::new();
+        for own in &all {
+            for (line, pieces) in own.run.points.windows(2).zip(&own.lines) {
                 for piece in pieces {
                     let is_full = piece.width > to - SAME_MM;
                     lengths[usize::from(!is_full)] += distance(piece.from, piece.to);
                 }
-                narrow.extend(Site::of(self, run, line, to)?.narrow(pieces, to)?);
-            }
-            if lines.iter().flatten().any(|own| own.width > run.width) {
-                changed.push((run, lines));
+                narrow.extend(Site::of(&before, own.run, line, to)?.narrow(pieces, to)?);
             }
         }
-
-        let first = self.next;
-        self.lift(changed.iter().map(|own| own.0));
-        let mut ids = Vec::new();
-        for (run, lines) in &changed {
-            for (width, points) in joined(lines.iter().flatten()) {
-                ids.push(self.put(Change::Track {
-                    net: net.into(),
-                    layer: run.layer.clone(),
-                    width,
-                    points,
-                }));
-            }
-        }
-        self.as_one_step(first);
 
         let least = self.runs(&[net.to_string()]).into_iter();
         let least = least
@@ -148,6 +180,48 @@ impl Draft {
         }))
     }
 
+    /// Put the wider tracks in the place of the old ones, as one step. Each change
+    /// comes with the number of its track in `all`.
+    fn put_wider(&mut self, net: &str, all: &[Wider]) -> Vec<(u32, usize)> {
+        let changed = || all.iter().enumerate().filter(|(_, own)| own.is_wider());
+        let first = self.next;
+        self.lift(changed().map(|(_, own)| own.run));
+        let mut ids = Vec::new();
+        for (nth, own) in changed() {
+            for (width, points) in joined(own.lines.iter().flatten()) {
+                let change = Change::Track {
+                    net: net.into(),
+                    layer: own.run.layer.clone(),
+                    width,
+                    points,
+                };
+                ids.push((self.put(change), nth));
+            }
+        }
+        self.as_one_step(first);
+        ids
+    }
+
+    /// Take back some of the new width where these changes are joined badly to
+    /// other copper of the net. Says whether there was anything to take back.
+    fn narrow_at_joints(&self, ids: &[(u32, usize)], all: &mut [Wider]) -> bool {
+        let numbers = ids.iter().map(|own| own.0).zip(ids.iter().map(|own| own.1));
+        let numbers: BTreeMap<u32, usize> = numbers.collect();
+        let mut is_changed = false;
+        for item in &self.items {
+            let Some(own) = numbers.get(&item.id).map(|nth| &mut all[*nth]) else {
+                continue;
+            };
+            for joint in self.bad_joints_of(item) {
+                let Some(at) = joint.at else { continue };
+                let owners = self.owners(Some(item.id));
+                let told = violations_json(self.board(), vec![joint], owners);
+                is_changed |= own.narrow_at(at, least_gap(self.rules()), &told);
+            }
+        }
+        is_changed
+    }
+
     /// The tracks of the board that are too narrow and may not be changed.
     fn unmovable(
         &self,
@@ -166,6 +240,54 @@ impl Draft {
         });
         let stays: BTreeSet<usize> = stays.map(|(index, _)| index).collect();
         self.stays_json(&stays, Some("arc"))
+    }
+}
+
+impl Wider<'_> {
+    fn is_wider(&self) -> bool {
+        let mut pieces = self.lines.iter().flatten();
+        pieces.any(|own| own.width > self.run.width + SAME_MM)
+    }
+
+    /// Take back half of the new width of the pieces that come to a place. Says
+    /// whether there are any.
+    fn narrow_at(&mut self, at: Point, gap: f64, joints: &[Value]) -> bool {
+        let least = self.run.width;
+        let dot = Outline::Circle {
+            center: at,
+            radius: gap,
+        };
+        let is_there = |own: &Piece| {
+            let copper = stadium(own.from, own.to, own.width);
+            own.width > least + SAME_MM && filled_separation(&copper, &dot).distance <= SAME_MM
+        };
+        let mut is_changed = false;
+        for pieces in &mut self.lines {
+            if !pieces.iter().any(is_there) {
+                continue;
+            }
+            is_changed = true;
+            let parts = pieces.iter().flat_map(Piece::parts);
+            *pieces = parts.collect();
+            for own in pieces.iter_mut().filter(|own| is_there(own)) {
+                let steps = ((own.width - least) / 2.0 / STEP_MM).floor();
+                own.width = least + steps * STEP_MM;
+                own.room = own.width;
+                own.joints = joints.to_vec();
+            }
+        }
+        is_changed
+    }
+
+    /// Put the places where the width changes right again.
+    fn settle(&mut self, draft: &Draft, to: f64) -> Result<(), GeometryError> {
+        let run = self.run;
+        for (line, pieces) in run.points.windows(2).zip(&mut self.lines) {
+            if pieces.iter().any(|own| !own.joints.is_empty()) {
+                Site::of(draft, run, line, to)?.settle(pieces);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -247,35 +369,30 @@ impl<'a> Site<'a> {
     fn pieces(&self, line: &[Point], to: f64) -> Result<Vec<Piece>, GeometryError> {
         let (from, end) = (line[0], line[1]);
         let whole = self.room([from, end], to)?;
-        let count = match whole > to - SAME_MM {
-            true => 1,
-            false => (distance(from, end) / PIECE_MM).ceil().max(1.0) as usize,
+        let whole = Piece {
+            from,
+            to: end,
+            room: whole,
+            width: whole,
+            joints: Vec::new(),
         };
-        let at = |nth: usize| {
-            let part = nth as f64 / count as f64;
-            let along = |from: f64, to: f64| from + (to - from) * part;
-            match nth == count {
-                true => end,
-                false => Point::new(along(from.x, end.x), along(from.y, end.y)),
-            }
-        };
-        let mut pieces = Vec::new();
-        for nth in 0..count {
-            let (from, end) = (at(nth), at(nth + 1));
-            let room = match count {
-                1 => whole,
-                _ => self.room([from, end], to)?,
-            };
-            pieces.push(Piece {
-                from,
-                to: end,
-                room,
-                width: room,
-            });
+        if whole.width > to - SAME_MM {
+            return Ok(vec![whole]);
         }
-        self.without_ends_in_vias(&mut pieces);
-        without_bumps(&mut pieces);
+        let mut pieces = whole.parts();
+        if pieces.len() > 1 {
+            for own in &mut pieces {
+                own.room = self.room([own.from, own.to], to)?;
+                own.width = own.room;
+            }
+        }
+        self.settle(&mut pieces);
         Ok(pieces)
+    }
+
+    fn settle(&self, pieces: &mut [Piece]) {
+        self.without_ends_in_vias(pieces);
+        without_bumps(pieces);
     }
 
     /// Move the places where the width changes out of the vias of the net. KiCad
@@ -314,12 +431,14 @@ impl<'a> Site<'a> {
                 .iter()
                 .min_by(|one, other| one.room.total_cmp(&other.room));
             let narrowest = narrowest.expect("a chunk is not empty");
+            let mut in_the_way = self.broken([narrowest.from, narrowest.to], to)?;
+            in_the_way.extend(narrowest.joints.iter().cloned());
             found.push(Narrow {
                 layer: self.run.layer.clone(),
                 from: own[0].from,
                 to: own[own.len() - 1].to,
                 width: narrowest.width,
-                in_the_way: self.broken([narrowest.from, narrowest.to], to)?,
+                in_the_way,
             });
         }
         Ok(found)
@@ -383,7 +502,7 @@ fn joined<'a>(pieces: impl Iterator<Item = &'a Piece>) -> Vec<(f64, Vec<Point>)>
 mod tests {
     use std::sync::Arc;
 
-    use pcbcraft_domain::geometry::{rectangle, BoardGeometry, Outline};
+    use pcbcraft_domain::geometry::{rectangle, BoardGeometry, ClearanceRules};
 
     use super::super::check::tests::{rules, shape};
     use super::super::draft::tests::at;
@@ -470,6 +589,37 @@ mod tests {
         let last = drawn(&draft).last().copied().unwrap();
         assert_eq!((last.0, last.2), (1.2, 8.0));
         assert!(last.1 < -6.5, "{:?}", drawn(&draft));
+    }
+
+    #[test]
+    fn two_ends_that_would_only_just_touch_stay_apart() {
+        // With 1.2 mm the round ends overlap by 0.01 mm, which KiCad calls a
+        // connection that is too narrow.
+        let table = Table::new(&["F.Cu", "B.Cu"]).track("VCC", "F.Cu", (-8.0, 0.0), (0.0, 0.0));
+        let table = table.track("VCC", "F.Cu", (1.19, 0.0), (8.0, 0.0));
+        let rules = ClearanceRules {
+            min_connection: 0.24,
+            ..rules()
+        };
+        let mut draft = table.with(rules);
+        let answer = widened(&mut draft, 1.2);
+        let joints = draft.items.iter().map(|own| draft.bad_joints_of(own).len());
+        assert_eq!(joints.sum::<usize>(), 0, "{answer}");
+        assert_eq!(
+            (answer["ok"].clone(), &answer["narrowPlaces"]),
+            (json!(false), &json!(2))
+        );
+        let why = &answer["narrow"][0]["inTheWay"][0];
+        assert_eq!(why["rule"], "connection-width", "{answer}");
+        // Only the ends are narrower.
+        let tracks = drawn(&draft);
+        assert_eq!((tracks[0].0, tracks[tracks.len() - 1].0), (1.2, 1.2));
+        assert!(
+            answer["lengthMm"]["narrower"].as_f64().unwrap() < 3.0,
+            "{answer}"
+        );
+        draft.undo();
+        assert!(draft.is_empty());
     }
 
     #[test]

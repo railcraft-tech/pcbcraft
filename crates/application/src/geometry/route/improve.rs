@@ -15,8 +15,10 @@ use serde_json::{json, Value};
 use super::super::check::Measure;
 use super::super::draft::{length, point_json, side, Draft};
 use super::super::dump::round_mm;
-use super::engine::{Left, Wanted};
-use super::pieces::{Movable, Piece, Stay};
+use super::engine::{bytes_alone, Left, Wanted, BYTES};
+use super::field::grids;
+use super::pieces::{Lifted, Movable, Piece, Stay};
+use super::sizes::Used;
 use super::RouteOptions;
 
 /// Parts that may be anywhere near the pins that they belong to, by how their
@@ -33,12 +35,20 @@ const STRIDES_MM: [f64; 4] = [0.25, 0.5, 1.0, 2.0];
 /// Places of one net that are looked at, and steps that are tried for it.
 const PLACES: usize = 4;
 const STEPS: usize = 32;
-/// Steps that are tried at the same time, and the share of all time that one of
-/// them may take.
+/// Steps that are compared with each other. They are tried at the same time, or as
+/// many of them as fit in this memory.
 const TOGETHER: usize = 4;
+const MEMORY: usize = 3_000_000_000;
+/// The share of all time that one step may take.
 const SLICE: f64 = 0.06;
+/// The part of a trial that the net itself may take. The rest is for those that
+/// the step took apart.
+const OWN: f64 = 0.5;
 /// What a via counts in millimetres of track, as for the router.
 const VIA_MM: f64 = 1.5;
+/// What a millimetre counts that another net has less, such as a second way of a
+/// supply. It has to be worth more than what it saves.
+const LESS: f64 = 10.0;
 /// Places on a way that nothing is in are so far from each other.
 const ALONG_MM: f64 = 2.0;
 /// Points closer than this are one.
@@ -66,14 +76,26 @@ struct Stage {
     draft: Draft,
     /// The nets that are open, and in how many pieces each is.
     open: BTreeMap<String, usize>,
+    /// The copper of nets that a step took apart, to make it again as it was, now
+    /// or in a later step.
+    had: BTreeMap<String, Used>,
     score: Score,
 }
 
 impl Stage {
-    fn of(draft: Draft) -> Self {
+    fn of(draft: Draft, start: &Draft, had: BTreeMap<String, Used>) -> Self {
         let open = draft.open_pieces();
-        let score = draft.score(&open);
-        Self { draft, open, score }
+        let shorter = draft.since(&start.items, start.next).shorter();
+        let score = Score {
+            shorter_mm: shorter.values().sum(),
+            ..draft.score(&open)
+        };
+        Self {
+            draft,
+            open,
+            had,
+            score,
+        }
     }
 
     fn names(&self) -> Vec<String> {
@@ -106,12 +128,22 @@ struct Taken {
     stage: Stage,
 }
 
+impl Taken {
+    /// Whether no net has less than before.
+    fn is_clean(&self, before: &Stage) -> bool {
+        self.stage.score.shorter_mm <= before.score.shorter_mm
+    }
+}
+
 /// One run of the loop.
 struct Run<'a> {
     options: &'a ImproveOptions,
+    start: &'a Draft,
     /// The parts that may move, and where they were at the start.
     movers: Vec<(String, Placement)>,
     left: Left<'a>,
+    /// How many steps are tried at the same time.
+    at_once: usize,
     tried: usize,
     /// The nets that were open together at some time.
     seen: BTreeSet<Vec<String>>,
@@ -173,28 +205,31 @@ impl Run<'_> {
         let route = &self.options.route;
         let stay: BTreeSet<String> = route.keep.iter().cloned().collect();
         let movable = &Movable::all_but(Stay::of(stay, None), &now.draft);
-        let places = now.draft.narrow_places(net, route)?;
+        let places = now
+            .draft
+            .narrow_places(&now.draft.wanted(net, &now.had), route)?;
         let within = self.options.within;
         let steps = now.draft.steps(&places, &self.movers, within, movable);
-        let mut aside = None;
+        let (mut best, mut aside) = (None, None);
         // The first one needs no room, so nothing else is tried beside it.
         let (alone, rest) = steps.split_at(1);
         for some in std::iter::once(alone).chain(rest.chunks(TOGETHER)) {
-            let left = self.left;
+            let (left, start) = (self.left, self.start);
             if left() <= 0.0 {
                 break;
             }
             self.tried += some.len();
-            let found: Vec<Result<Option<Stage>, GeometryError>> = std::thread::scope(|scope| {
-                let trials = some.iter().map(|step| {
-                    let trial = move || now.trial(step, net, (route, movable), left);
-                    scope.spawn(trial)
-                });
-                let trials: Vec<_> = trials.collect();
-                let trials = trials.into_iter();
-                trials
-                    .map(|trial| trial.join().expect("a trial does not panic"))
-                    .collect()
+            let found = some.chunks(self.at_once).flat_map(|some| {
+                std::thread::scope(|scope| {
+                    let trials = some.iter().map(|step| {
+                        let trial = move || now.trial(step, net, (route, movable, start), left);
+                        scope.spawn(trial)
+                    });
+                    let trials: Vec<_> = trials.collect();
+                    let trials = trials.into_iter();
+                    let ends = trials.map(|trial| trial.join().expect("a trial does not panic"));
+                    ends.collect::<Vec<Result<Option<Stage>, GeometryError>>>()
+                })
             });
             let mut taken = None;
             for (step, stage) in some.iter().zip(found) {
@@ -214,25 +249,58 @@ impl Run<'_> {
                     aside = better(aside, own);
                 }
             }
-            if taken.is_some() {
-                return Ok((taken, None));
+            if let Some(own) = taken.take_if(|own| !own.is_clean(now)) {
+                taken = self.spared(own, now)?;
+            }
+            // One that leaves a net with less waits for a better one.
+            best = better(best, taken);
+            if best.as_ref().is_some_and(|own| own.is_clean(now)) {
+                break;
             }
         }
-        Ok((None, aside))
+        match best {
+            Some(best) => Ok((Some(best), None)),
+            None => Ok((None, aside)),
+        }
+    }
+
+    /// The same step again, with the nets left alone that have less after it. The
+    /// better of both.
+    fn spared(&mut self, own: Taken, now: &Stage) -> Result<Option<Taken>, GeometryError> {
+        let route = &self.options.route;
+        let shorter = own.stage.draft.since(&now.draft.items, now.draft.next);
+        let shorter = shorter.shorter().into_keys();
+        let keep: BTreeSet<String> = route.keep.iter().cloned().chain(shorter).collect();
+        let movable = Movable::all_but(Stay::of(keep.clone(), None), &now.draft);
+        let route = RouteOptions {
+            keep: keep.into_iter().collect(),
+            ..route.clone()
+        };
+        self.tried += 1;
+        let with = (&route, &movable, self.start);
+        let stage = now.trial(&own.step, &own.net, with, self.left)?;
+        let again = stage.map(|stage| Taken {
+            net: own.net.clone(),
+            step: own.step.clone(),
+            stage,
+        });
+        Ok(better(Some(own), again))
     }
 }
 
 impl Stage {
-    /// What a step leads to, with all routed again that it took apart. None when
-    /// the step cannot be made.
+    /// What a step leads to. After the net itself, all that the step took away goes
+    /// back to where it was, as far as there is still room, and only what is then
+    /// open is routed again, as wide as it was. None when the step cannot be made.
     fn trial(
         &self,
         step: &Step,
         net: &str,
-        (options, movable): (&RouteOptions, &Movable),
+        (options, movable, beginning): (&RouteOptions, &Movable, &Draft),
         left: Left,
     ) -> Result<Option<Self>, GeometryError> {
         let mut draft = self.draft.clone();
+        let first = draft.next;
         let taken = match step {
             Step::Route => BTreeSet::new(),
             Step::Clear { at, radius } => draft.pieces_around(*at, *radius, movable),
@@ -241,23 +309,41 @@ impl Stage {
                 None => return Ok(None),
             },
         };
-        draft.lift_stretches(taken, movable);
-        let open = draft.open_pieces().into_iter();
-        let more = open.filter(|(net, pieces)| self.open.get(net).is_none_or(|own| own < pieces));
-        let nets = more.map(|own| own.0).chain([net.to_string()]);
-        let nets: Vec<String> = nets.collect::<BTreeSet<_>>().into_iter().collect();
-        let wanted = nets
-            .iter()
-            .map(|net| Wanted::all_of(net, &draft.groups(net)));
-        let wanted: Vec<Wanted> = wanted.collect();
+        let lifted = draft.lift_stretches(taken, movable);
+        let mut had: BTreeMap<String, Used> = BTreeMap::new();
+        for own in lifted.iter().filter(|own| own.net != net) {
+            own.add_to(had.entry(own.net.clone()).or_default(), &draft);
+        }
+        // What a net had when it was taken apart first counts.
+        had.extend(self.had.clone());
 
         let start = left();
         let until = (start - SLICE).max(0.0);
         let own_left = || ((left() - until) / (start - until)).max(0.0);
-        let first = draft.next;
-        draft.connect_all(wanted, options, &own_left)?;
+        let first_left = || ((own_left() - OWN) / (1.0 - OWN)).max(0.0);
+        let bytes = BYTES / TOGETHER;
+        let own = draft.wanted(net, &had);
+        let own_time: Left = if lifted.is_empty() {
+            &own_left
+        } else {
+            &first_left
+        };
+        draft.connect_all(vec![own], options, (own_time, bytes))?;
+        draft.lay_all_back(lifted, movable);
+
+        let open = draft.open_pieces().into_iter();
+        let more = open.filter(|(own, pieces)| {
+            own != net && self.open.get(own).is_none_or(|was| was < pieces)
+        });
+        let more: Vec<String> = more.map(|own| own.0).collect();
+        if !more.is_empty() {
+            let wanted = more.iter().map(|net| draft.wanted(net, &had));
+            let wanted: Vec<Wanted> = wanted.collect();
+            draft.connect_all(wanted, options, (&own_left, bytes))?;
+        }
+        let nets: Vec<String> = more.into_iter().chain([net.to_string()]).collect();
         draft.finish_returns(&nets, options, first)?;
-        Ok(Some(Self::of(draft)))
+        Ok(Some(Self::of(draft, beginning, had)))
     }
 }
 
@@ -284,11 +370,13 @@ struct Score {
     /// All tracks, and vias as so many millimetres.
     length_mm: f64,
     vias: usize,
+    /// How much less the nets have that are shorter than at the start.
+    shorter_mm: f64,
 }
 
 impl Score {
     fn price(&self) -> f64 {
-        self.length_mm + VIA_MM * self.vias as f64
+        self.length_mm + VIA_MM * self.vias as f64 + LESS * self.shorter_mm
     }
 
     fn beats(&self, other: &Self) -> bool {
@@ -355,22 +443,24 @@ impl Draft {
             },
             ..options.clone()
         };
+        let beginning = self.clone();
         let mut run = Run {
             options,
+            start: &beginning,
             movers: self.movers(options)?,
             left,
+            at_once: self.at_once(&options.route)?,
             tried: 0,
             seen: BTreeSet::new(),
         };
-        let first = self.next;
-        let start = Stage::of(self.clone());
+        let start = Stage::of(self.clone(), &beginning, BTreeMap::new());
         let before = start.score;
         let (end, steps, in_time) = run.go(start)?;
         let open = end.asked(&options.nets);
         *self = end.draft;
-        self.tidy(first);
-        self.as_one_step(first);
-        let moved = run.movers.iter().filter_map(|(reference, home)| {
+        self.tidy(beginning.next);
+        self.as_one_step(beginning.next);
+        let parts = run.movers.iter().filter_map(|(reference, home)| {
             let now = self.footprint(reference).ok()?.placement();
             (now != *home).then(|| {
                 json!({
@@ -382,22 +472,29 @@ impl Draft {
                 })
             })
         });
-        let moved: Vec<Value> = moved.collect();
-        let ids: Vec<u32> = self.items.iter().map(|item| item.id).collect();
-        let ids: Vec<u32> = ids.into_iter().filter(|id| *id >= first).collect();
-        Ok(json!({
-            "ok": open.is_empty(),
-            "added": !ids.is_empty(),
-            "ids": ids,
-            "unit": "mm",
-            "before": before.json(),
-            "after": end.score.json(),
-            "steps": steps,
-            "parts": moved,
-            "open": open,
-            "tried": run.tried,
-            "outOfTime": !in_time,
-        }))
+        let parts: Vec<Value> = parts.collect();
+        let mut answer = self.since(&beginning.items, beginning.next).json();
+        let moved = answer["moved"].as_array().into_iter().flatten();
+        let narrower = moved.filter_map(|net| self.narrower(net.as_str()?));
+        answer["narrower"] = narrower.collect();
+        answer["ok"] = json!(open.is_empty());
+        answer["before"] = before.json();
+        answer["after"] = end.score.json();
+        answer["steps"] = json!(steps);
+        answer["parts"] = json!(parts);
+        answer["open"] = json!(open);
+        answer["tried"] = json!(run.tried);
+        answer["outOfTime"] = json!(!in_time);
+        Ok(answer)
+    }
+
+    /// How many trials the memory is enough for, on the finest grid.
+    fn at_once(&self, options: &RouteOptions) -> Result<usize, GeometryError> {
+        let job = self.job(Vec::new(), options)?;
+        let grids = grids(self.board(), &job.kit.pens).into_iter();
+        let needs = grids.map(|grid| bytes_alone(&grid, job.layers.len(), &job.kit));
+        let needs = needs.max().unwrap_or_default().max(1);
+        Ok((MEMORY / needs).clamp(1, TOGETHER))
     }
 
     /// How good it is with these nets open.
@@ -409,6 +506,7 @@ impl Draft {
             open: open.values().map(|own| own - 1).sum(),
             length_mm: 0.0,
             vias: 0,
+            shorter_mm: 0.0,
         };
         for (index, item) in kept {
             score.length_mm += item.length_mm;
@@ -422,6 +520,14 @@ impl Draft {
             }
         }
         score
+    }
+
+    /// To connect all of a net, as it was when that is known.
+    fn wanted(&self, net: &str, had: &BTreeMap<String, Used>) -> Wanted {
+        Wanted {
+            had: had.get(net).cloned(),
+            ..Wanted::all_of(net, &self.groups(net))
+        }
     }
 
     /// The nets in several pieces, and in how many.
@@ -482,17 +588,16 @@ impl Draft {
         is_flat && window.is_some_and(|own| own.width().max(own.height()) <= SMALL_MM)
     }
 
-    /// Where the cheapest way for a net does not fit. When nothing is in it, it
+    /// Where the cheapest way to connect a net does not fit. When nothing is in it, it
     /// cuts a pour that has to stay whole, somewhere on its way.
     fn narrow_places(
         &self,
-        net: &str,
+        own: &Wanted,
         options: &RouteOptions,
     ) -> Result<Vec<Point>, GeometryError> {
-        let own = Wanted::all_of(net, &self.groups(net));
         let mut once = false;
         let (_, reason) =
-            self.still_open(&own, options, &mut || !std::mem::replace(&mut once, true))?;
+            self.still_open(own, options, &mut || !std::mem::replace(&mut once, true))?;
         let Some(reason) = reason else {
             return Ok(Vec::new());
         };
@@ -640,27 +745,41 @@ impl Draft {
     }
 
     /// Take pieces away, and what leads only to them.
-    fn lift_stretches(&mut self, pieces: BTreeSet<Piece>, movable: &Movable) {
+    fn lift_stretches(&mut self, pieces: BTreeSet<Piece>, movable: &Movable) -> Vec<Lifted> {
         let mut queue: VecDeque<Piece> = pieces.into_iter().collect();
+        let mut lifted = Vec::new();
         while let Some(piece) = queue.pop_front() {
             if !self.has(piece) {
                 continue;
             }
-            let net = self.net_of(piece);
-            let ends = self.ends_of(piece);
-            self.take(piece);
-            let Some(net) = net else {
-                continue;
-            };
-            for (at, layer) in ends {
-                queue.extend(self.loose_at(at, layer.as_deref(), &net, movable));
+            if let Some(own) = self.lift_piece(piece) {
+                queue.extend(self.loose_beside(&own, movable));
+                lifted.push(own);
             }
         }
+        lifted
     }
 
-    fn net_of(&self, piece: Piece) -> Option<String> {
-        let first = self.shapes_of(piece).into_iter().next()?;
-        self.board().shapes[first].net.clone()
+    /// Put back what still has its place, but no way that is not whole any more.
+    fn lay_all_back(&mut self, lifted: Vec<Lifted>, movable: &Movable) {
+        let mut gone: Vec<Lifted> = Vec::new();
+        for own in lifted.into_iter().rev() {
+            if !self.lay_back(&own) {
+                gone.push(own);
+            }
+        }
+        let loose = gone.iter();
+        let loose = loose.flat_map(|own| self.loose_beside(own, movable));
+        let loose: BTreeSet<Piece> = loose.collect();
+        self.lift_stretches(loose, movable);
+    }
+
+    /// What leads only to a piece that is gone.
+    fn loose_beside(&self, gone: &Lifted, movable: &Movable) -> Vec<Piece> {
+        let ends = gone.ends.iter();
+        let loose =
+            ends.filter_map(|(at, layer)| self.loose_at(*at, layer.as_deref(), &gone.net, movable));
+        loose.collect()
     }
 
     /// The one track or via that is still at a point and ends there, with

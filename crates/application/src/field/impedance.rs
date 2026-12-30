@@ -166,6 +166,7 @@ impl Line {
             highest,
             length: self.solved(),
             skipped: length(self.parts().1),
+            whole: length(&self.sections) + self.alone + self.wider + self.arcs,
             at: usual.place.at,
             layer: layer(usual.cut.layer),
             width: usual.cut.width(),
@@ -293,6 +294,8 @@ pub struct Routed {
     pub length: f64,
     /// How much was not, because it has other cuts.
     pub skipped: f64,
+    /// All of the line, also arcs, and where the partner is not beside it.
+    pub whole: f64,
     /// Where and what most of the line is.
     pub at: Point,
     pub layer: String,

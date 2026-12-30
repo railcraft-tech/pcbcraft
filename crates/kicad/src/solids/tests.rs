@@ -53,6 +53,22 @@ fn installed_kicad_reads_a_board_and_a_file() {
     assert!(holds(12.0, 12.0) && holds(14.0, 26.5));
     assert!(!holds(30.0, 20.0) && !holds(33.0, 17.0) && !holds(14.5, 25.0) && !holds(20.5, 25.0));
 
+    // Several boards in one file, such as a board and its panel of buttons.
+    let second = rectangle(Point::new(80.0, 20.0), 20.0, 10.0);
+    let two = BarePlate {
+        edges: Edges {
+            boards: vec![&outline, &second],
+            cutouts: Vec::new(),
+        },
+        holes: Vec::new(),
+        thickness_mm: 1.2,
+    };
+    for _ in 0..2 {
+        let extent = kicad.board(&two).unwrap().extent().unwrap();
+        assert!(close(extent.min, [10.0, 10.0, -1.2]), "{extent:?}");
+        assert!(close(extent.max, [90.0, 30.0, 0.0]), "{extent:?}");
+    }
+
     let step = folder.join("own case.step");
     write_step(&step, &kicad, &plate);
     for _ in 0..2 {

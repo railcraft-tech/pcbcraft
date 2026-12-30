@@ -285,8 +285,9 @@ fn judge(
                     let found = fields.of(&pairs, Depth::FEW);
                     for (question, mut own) in questions.iter().zip(found) {
                         // Nobody is told off for a part of a line.
-                        let is_part =
-                            |own: &Routed| own.skipped > 0.0 && !question.accepts(own.ohms);
+                        let is_part = |own: &Routed| {
+                            own.skipped > 0.0 && (!question.accepts(own.ohms) || !says_enough(own))
+                        };
                         if own.as_ref().is_ok_and(is_part) {
                             let all = fields.of(&[question.nets()], Depth::MOST);
                             own = all.into_iter().next().expect("one answer for a pair");
@@ -307,6 +308,11 @@ fn judge(
         notes,
         ..Line::from_findings(NAME, findings, DETAIL_CAP)
     }
+}
+
+/// Whether most of the line was calculated.
+fn says_enough(own: &Routed) -> bool {
+    own.length >= own.whole / 2.0
 }
 
 enum Told {
@@ -336,8 +342,17 @@ fn told(question: &Question, found: Result<Routed, NoAnswer>, facts: &BoardFacts
             return warning(format!("{question} have no impedance: {why}"));
         }
     };
-    let numbers = format!("{:.1} Ω over {:.0} mm", own.ohms, own.length);
+    let of_all = match own.whole - own.length < 0.5 {
+        true => String::new(),
+        false => format!(" of {:.0}", own.whole),
+    };
+    let numbers = format!("{:.1} Ω over {:.0}{of_all} mm", own.ohms, own.length);
     let wanted = question.wanted();
+    if question.accepts(own.ohms) && !says_enough(&own) {
+        return warning(format!(
+            "{question} have {numbers}, {wanted}, and nothing is known about the rest: the two are not beside each other there, or it is an arc or a pad"
+        ));
+    }
     if question.accepts(own.ohms) {
         let Routed {
             lowest, highest, ..
@@ -474,6 +489,21 @@ mod tests {
         let strict = json!({ "tolerancePercent": 5 });
         let own = ask(&usb(30.0), Ok(&Pairs::of(95.0)), strict);
         assert_eq!(own.status, TestStatus::Warning, "{own:?}");
+    }
+
+    #[test]
+    fn a_pair_that_runs_apart_for_most_of_its_way_does_not_pass() {
+        let mut board = usb(10.0);
+        for (net, y) in [("/USB_DP", 12.0), ("/USB_DM", 32.0)] {
+            let [from, to] = [30.3, 70.3].map(|x| Point::new(x, y));
+            let own = segment_track(net, "F.Cu", from, to, 0.2);
+            board.shapes.push(own);
+        }
+        let own = ask(&board, Ok(&Pairs::of(90.0)), json!({}));
+        assert_eq!(own.status, TestStatus::Warning, "{own:?}");
+        let text = &own.texts()[0];
+        assert!(text.contains("90.0 Ω over 10 of 50 mm"), "{text}");
+        assert!(text.contains("nothing is known about the rest"), "{text}");
     }
 
     #[test]

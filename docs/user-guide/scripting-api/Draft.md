@@ -213,6 +213,7 @@ With `push`, the answer also has:
 
 - `moved`, the nets that got other tracks. They are connected as before, with the width and the via that most of their copper had.
 - `dropped`, the numbers of the changes of the draft that gave way. `undo` does not bring them back, so route on a copy when you may want that.
+- `shorter`, those of the `moved` nets that have over 0.5 mm less track than before, with `net` and `byMm`. They are connected, and that is all a router asks. But a second way of a supply can be gone, or a track that ends nowhere on purpose. Put a net into `keep` that has to stay as it is.
 
 Locked tracks, groups, tuned tracks, vias that no track goes to, such as those between two pours, and copper that no pad is connected to stay where they are. So do the nets for which neither a net class nor a track of their own says how wide they are.
 
@@ -246,7 +247,7 @@ let answer = d.autoroute(#{ keep: ["VCC"], time: 20 });
 #{ connected: answer.connected, open: answer.open.map(|one| one.net) }
 ```
 
-- The answer has `connected`, the names of the nets that are whole, `open`, one entry with `net`, `connected`, `missing`, and maybe `forbidden` and `unreadRules` for each of the others, and `moved`, `dropped`, `lengthMm`, `vias`, `ids`, and `outOfTime` as above.
+- The answer has `connected`, the names of the nets that are whole, `open`, one entry with `net`, `connected`, `missing`, and maybe `forbidden` and `unreadRules` for each of the others, and `moved`, `dropped`, `shorter`, `lengthMm`, `vias`, `ids`, and `outOfTime` as above.
 - `crowded`, when nets stay open after such a plan, names the places that several nets still want: `at`, `layer` or `vias: true`, and `nets`, the worst first. There something has to move, or a net needs another layer.
 - A net that was whole before is whole after it, also when a new track cuts its pour or the thermal bridges of a pad. A connection for which that cannot be done is not made. For that a net in `keep` may get a track more, but none of its own is moved. With `push: false` nobody looks after the pours of others.
 - It takes 300 seconds at most, or `time`. On a board that is nearly full it uses all of it, because it goes on trying other orders. The script needs a time limit that is longer (`--timeout`, or `timeout` of `script_run`).
@@ -258,8 +259,10 @@ let answer = d.autoroute(#{ keep: ["VCC"], time: 20 });
 Connect what `autoroute` left open, by making room for it: `d.improve()`, or `d.improve(#{ parts, stay, within, ... })` with the keys of [`autoroute`](#autorouteargs), such as `nets`, `keep`, `layers`, and `time`. It places and routes in turns:
 
 1. It takes a net that is open, and looks for the places where its cheapest way is too narrow.
-2. It tries steps there: only to route the net, to take the tracks and vias around the place away, or to move or turn a small part beside it. After each step it routes the net and all that the step took apart.
+2. It tries steps there: only to route the net, to take the tracks and vias around the place away, or to move or turn a small part beside it. After each step it routes the net, puts back what still has its place, and routes the rest again, as wide as it was.
 3. The first step that leaves fewer connections open stays, and it begins again. When no step does, another net may stay open instead, as long as those nets were not open together before. The way out can begin there. The best draft on the way is the result.
+
+A step that leaves another net with less track than before is tried once more with that net left alone, and stays only when nothing better is found. The answer names such a net in `shorter`.
 
 ```rhai
 let d = board().draft();
@@ -283,11 +286,16 @@ let answer = d.improve(#{ within: 0.5, stay: ["C1"], time: 20 });
 | `before`, `after` | How good the draft was and is: `missing`, the connections that are still to be made on the whole board, `lengthMm` of all tracks, and `vias`. Fewer missing ones count first, then length and vias, a via as 1.5 mm |
 | `steps` | What it did, in this order: `net`, `did` (`route`, `clear`, or `move`), and `open`, the nets that were open after it. `clear` has `at` and `radiusMm`, `move` has `ref`, `from`, and `to` |
 | `parts` | The parts that are somewhere else now, with `at`, `rotation`, `side`, and `movedMm` |
+| `moved`, `dropped`, `shorter` | As for [`route`](#routeargs) with `push` |
+| `narrower` | The nets among them that are not as wide as before somewhere |
+| `lengthMm`, `vias`, `widthsMm`, `ids` | What is new, with the length for each width |
 | `tried`, `outOfTime` | How many steps were tried, and whether there was more to try |
 
 Run `autoroute` first. It connects many nets at a time, and this one takes them one by one, seconds for each on a dense board. On a board of 231 parts and six layers, `autoroute` left five connections open, and two after another 90 seconds. From the same five `improve` connected all in 85 seconds, and moved one capacitor by 0.5 mm.
 
-It knows distances, not circuits. A capacitor stays within `within` of its pin, but nobody asks whether that is still near enough, so look at `parts` and keep `stay` for a crystal, a feedback divider, and what else has to be where it is. All is one step for `undo`, but like after `autoroute`, tracks of the draft that gave way do not come back. The same draft gives the same result, unless the time runs out.
+It knows distances, not circuits. A capacitor stays within `within` of its pin, but nobody asks whether that is still near enough, so look at `parts` and keep `stay` for a crystal, a feedback divider, and what else has to be where it is. All is one step for `undo`, but like after `autoroute`, tracks of the draft that gave way do not come back. Pairs are routed as two nets, so name them in `keep`.
+
+A step may take 6 % of `time`. The same draft gives the same result as long as no step needs more than that. On a large board it takes a lot of memory: 5 GB for one of 100 × 50 mm with four layers and ten sizes of tracks. When there is more to a board than that, fewer steps are tried at the same time.
 
 ### .fix_corners(args)
 
@@ -303,7 +311,7 @@ let answer = d.fix_corners(#{ nets: ["SIG"] });
 
 ### .widen(args)
 
-Give the tracks of a net a larger width, piece by piece: `#{ net, to, layers }`. `to` is the width they should have, in millimetres. Without `layers` it takes those on all copper layers. It changes the tracks of the board and those of the draft, and never makes one narrower.
+Give the tracks of a net a larger width, piece by piece: `#{ net, to, layers }`. `to` is the width they should have, in millimetres. Without `layers` it takes those on all copper layers. It changes the tracks of the board and those of the draft, and never makes one narrower. Where two wide ends of the net would only just touch, or leave a gap that nobody can etch, they stay narrower as well.
 
 ```rhai
 let d = board().draft();

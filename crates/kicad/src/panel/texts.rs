@@ -7,11 +7,16 @@ use std::path::Path;
 use pcbcraft_domain::panel::Names;
 
 use super::template::new_id;
-use crate::form::Form;
+use crate::form::{Edits, Form};
 use crate::layout::quoted;
 
 /// A variable whose value has a variable, and so on.
 const DEEPEST: usize = 8;
+
+/// KiCad knows these by what they are in, whatever variables the board has. The first
+/// one is known everywhere, the others within a part.
+const LAYER: &str = "LAYER";
+const OF_A_PART: [&str; 4] = ["REFERENCE", "VALUE", "FOOTPRINT_LIBRARY", "FOOTPRINT_NAME"];
 
 /// What the variables stand for on this board. One that is not here means the
 /// same on the panel, such as `${LAYER}`, or is a part of a path.
@@ -21,6 +26,9 @@ pub(super) fn variables(
     project: Option<&str>,
 ) -> HashMap<String, String> {
     let mut found = HashMap::new();
+    let root = Form::first(text);
+    // KiCad looks at the title block first, then at what the board remembers of the
+    // variables, and then at the project.
     let project = project.and_then(|own| serde_json::from_str::<serde_json::Value>(own).ok());
     let own = project.as_ref().and_then(|own| own.get("text_variables"));
     for (name, value) in own.and_then(|own| own.as_object()).into_iter().flatten() {
@@ -28,12 +36,17 @@ pub(super) fn variables(
             found.insert(name.clone(), value.to_string());
         }
     }
+    let rows = root.map_or_else(Vec::new, |root| root.children(text));
+    for row in rows.iter().filter(|row| row.head(text) == "property") {
+        if let (Some(name), Some(value)) = (row.string(text, 0), row.string(text, 1)) {
+            found.insert(name, value);
+        }
+    }
     let name = |own: Option<&std::ffi::OsStr>| {
         own.map_or(String::new(), |own| own.to_string_lossy().into_owned())
     };
     found.insert("FILENAME".into(), name(board.file_name()));
     found.insert("PROJECTNAME".into(), name(board.file_stem()));
-    let root = Form::first(text);
     let title = root.and_then(|root| root.child(text, "title_block"));
     let row = |key: &str| {
         let own = title.and_then(|title| title.child(text, key));
@@ -60,31 +73,55 @@ pub(super) fn variables(
         let own = comments.get(&number).cloned().unwrap_or_default();
         found.insert(format!("COMMENT{number}"), own);
     }
-    // KiCad looks here first.
-    let rows = root.map_or_else(Vec::new, |root| root.children(text));
-    for row in rows.iter().filter(|row| row.head(text) == "property") {
-        if let (Some(name), Some(value)) = (row.string(text, 0), row.string(text, 1)) {
-            found.insert(name, value);
-        }
-    }
+    found.remove(LAYER);
     found
 }
 
-/// The text of a board with the values in the place of these variables.
+/// The text of a board with the values in the place of these variables. A text in a
+/// part can show a field of it, and that goes before a variable with this name.
 pub(super) fn resolved(text: &str, variables: &HashMap<String, String>) -> String {
-    with_values(text, variables, DEEPEST)
+    let root = Form::first(text);
+    let items = root.map_or_else(Vec::new, |root| root.children(text));
+    let mut edits = Edits::default();
+    for item in items {
+        let is_part = item.head(text) == "footprint";
+        let hidden = if is_part {
+            shown_by(text, item)
+        } else {
+            HashSet::new()
+        };
+        let own = with_values(item.text(text), (variables, &hidden), DEEPEST);
+        if own != item.text(text) {
+            edits.replace(item, own);
+        }
+    }
+    edits.made_in(text)
 }
 
-fn with_values(text: &str, variables: &HashMap<String, String>, deep: usize) -> String {
+/// The names that a text in this part takes from the part.
+fn shown_by(text: &str, part: Form) -> HashSet<String> {
+    let fields = part.children(text).into_iter();
+    let fields = fields.filter(|own| own.head(text) == "property");
+    let fields = fields.filter_map(|own| own.string(text, 0));
+    fields.chain(OF_A_PART.map(str::to_string)).collect()
+}
+
+/// `hidden` are the names of variables that mean something else here.
+fn with_values(
+    text: &str,
+    (variables, hidden): (&HashMap<String, String>, &HashSet<String>),
+    deep: usize,
+) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((before, name, after)) = next(rest) {
         out.push_str(before);
-        match variables.get(name).filter(|_| deep > 0) {
+        let value = variables.get(name);
+        match value.filter(|_| deep > 0 && !hidden.contains(name)) {
             Some(value) => {
                 let value = quoted(value);
                 let value = &value[1..value.len() - 1];
-                out.push_str(&with_values(value, variables, deep - 1));
+                out.push_str(&with_values(value, (variables, hidden), deep - 1));
             }
             None => {
                 out.push_str("${");
@@ -98,9 +135,11 @@ fn with_values(text: &str, variables: &HashMap<String, String>, deep: usize) -> 
     out
 }
 
-/// The text before the next variable, its name, and the text behind it.
+/// The text before the next variable, its name, and the text behind it. With a
+/// backslash before it, it is no variable, but the text itself.
 fn next(text: &str) -> Option<(&str, &str, &str)> {
-    let start = text.find("${")?;
+    let mut starts = text.match_indices("${").map(|(start, _)| start);
+    let start = starts.find(|start| !text[..*start].ends_with('\\'))?;
     let inside = &text[start + 2..];
     let end = inside.find('}')?;
     Some((&text[..start], &inside[..end], &inside[end + 1..]))
@@ -204,7 +243,25 @@ mod tests {
         ] {
             assert!(text.contains(own), "{own} is not in {text}");
         }
-        assert_eq!(resolved("${LOOP}", &own), "${LOOP}");
+        let loops = "(kicad_pcb (gr_text \"${LOOP}\"))";
+        assert_eq!(resolved(loops, &own), loops);
+    }
+
+    #[test]
+    fn what_a_text_is_in_goes_before_a_variable() {
+        let board = r#"(kicad_pcb
+	(title_block (rev "7"))
+	(property "REVISION" "old") (property "MPN" "of the project") (property "LAYER" "x")
+	(footprint "R" (property "Value" "10k") (property "MPN" "RC0603") (fp_text user "${MPN} ${VALUE} ${REVISION}"))
+	(gr_text "${MPN} ${LAYER} \${MPN} ${REVISION}"))"#;
+        let project = r#"{"text_variables": {"VALUE": "old"}}"#;
+        let own = variables(board, Path::new("a.kicad_pcb"), Some(project));
+        let text = resolved(board, &own);
+        assert!(text.contains(r#"user "${MPN} ${VALUE} 7""#), "{text}");
+        assert!(
+            text.contains(r#"(gr_text "of the project ${LAYER} \${MPN} 7")"#),
+            "{text}"
+        );
     }
 
     #[test]

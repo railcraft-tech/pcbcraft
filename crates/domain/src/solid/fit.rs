@@ -43,12 +43,18 @@ pub enum Height {
 }
 
 impl Fit {
-    /// `model` is everything that is shown of the part, in the frame of the part.
-    pub fn of(part: &Footprint, model: Solid, board: &BarePlate) -> Option<Self> {
+    /// `models` is everything that is shown of the part, in the frame of the part.
+    /// Two of them can be the halves of one, or a socket and what is in it, which
+    /// reaches out of the part.
+    pub fn of(part: &Footprint, models: &[&Solid], board: &BarePlate) -> Option<Self> {
+        let mut model = Solid::default();
+        models.iter().for_each(|own| model.add(own));
         let extent = model.extent()?;
         let leeway_mm = (extent.size().z * 0.25).clamp(LEAST_LEEWAY_MM, LEEWAY_MM);
+        let mut alone = models.iter().filter_map(|own| own.extent());
+        let beside_mm = beside(part, &extent);
         Some(Self {
-            beside_mm: beside(part, &extent),
+            beside_mm: beside_mm.filter(|_| alone.all(|own| beside(part, &own).is_some())),
             height: height(part, model, &extent, board, leeway_mm),
             leeway_mm,
         })
@@ -206,7 +212,7 @@ mod tests {
                 model.add(&block([x - 0.3, -0.3, -3.0], [0.6, 0.6, 3.5]));
             }
         }
-        let fit = Fit::of(part, model, &board).unwrap();
+        let fit = Fit::of(part, &[&model], &board).unwrap();
         (fit.beside_mm, fit.height)
     }
 
@@ -252,6 +258,26 @@ mod tests {
             text: String::new(),
         }];
         assert_eq!(fits(&own, [-1.0, -4.0, 0.0], 2.0), (None, None));
+    }
+
+    #[test]
+    fn a_socket_on_its_pads_fits_with_a_long_module_in_it() {
+        let outline = rectangle(Point::new(50.0, 50.0), 80.0, 80.0);
+        let board = BarePlate {
+            edges: Edges {
+                boards: vec![&outline],
+                cutouts: Vec::new(),
+            },
+            holes: Vec::new(),
+            thickness_mm: 1.6,
+        };
+        let part = part(None, false);
+        let socket = block([-3.0, -1.0, 0.0], [6.0, 2.0, 2.0]);
+        let module = block([-3.0, 0.0, 2.0], [6.0, 20.0, 1.0]);
+        let beside = |models: &[&Solid]| Fit::of(&part, models, &board).unwrap().beside_mm;
+        assert_eq!(beside(&[&socket, &module]), None);
+        assert!(beside(&[&module]).is_some());
+        assert!(beside(&[&module, &module]).is_some());
     }
 
     #[test]

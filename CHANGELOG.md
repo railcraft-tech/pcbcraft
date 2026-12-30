@@ -8,7 +8,8 @@ Built after [plan 019](context/plans/019-what-was-left-open.md).
 
 ### Added
 
-- `d.improve()` connects what `d.autoroute` left open: it clears narrow places, moves small parts beside them, and routes again.
+- `d.improve()` connects what `d.autoroute` left open: it clears narrow places, moves small parts beside them, and routes again. What it took apart goes back to its place where it can, and is as wide as before where it cannot.
+- `d.route`, `d.autoroute`, and `d.improve` name in `shorter` the nets that have less track than before, because a second way of a supply may be gone.
 - `d.widen(#{ net, to })`: wider tracks for a net as far as there is room, and what is in the way where there is none.
 - The test `Models3D`: a 3D model that is missing, lies beside its part, or is in the board or above it. With `cases` it checks parts, pins, and the board against a STEP file of a case.
 - `b.clearance_3d()` in scripts, also for a draft: how close parts, their pins, and the bare board come to a STEP file or to other parts, where, and whether they go through each other.
@@ -49,6 +50,20 @@ Built after [plan 019](context/plans/019-what-was-left-open.md).
 - Texts with variables print on a panel as on the board. `${PROJECTNAME}` was the name of the panel there, and `${R1:VALUE}` an error.
 - Dimensions inside a part are at each copy in a panel, and no longer all at the first one.
 - A test or a command that needs a schematic names the board when it is given a panel.
+- `export cpl` of a panel: `x` and `y` of `corrections.yaml` go the other way on copies that are turned by `--outside`. Make such a panel again if it is from before, because the old one does not say which copies are turned.
+- `export cpl` of a panel of several boards never takes the corrections of one board for another one, and names the board that each file is for.
+- `export pos` and `export gerbers` of a panel name the boards that do not have the variant.
+- Barcodes in a part are at each copy of a panel, and `d.move` takes them along. Variables in the texts of a part say what they say on the board, also when a property of the project has the same name.
+- `panel make` of three or more boards compares all of them, and not each one with the first only. It also compares V-cuts that are drawn on the boards, plated edges, and impedance control.
+- With different boards, the flags that `panel make` suggests name the board that they are for.
+- `rows: 2,relay:3` in `pcbcraft.yaml` and over MCP means the same as behind the flag.
+- `d.widen` no longer leaves ends of the net that only just touch, which KiCad calls a connection that is too narrow.
+- `MetalClearance` fails when the metal lies on two pads of its own part that have different nets.
+- `Models3D`: a case names the parts that were not measured because they have no 3D model, and a part with a socket and a module in it is not beside its place.
+- `b.clearance_3d` and the cases of `Models3D` look at every board of a file with several outlines.
+- `EMCValidator.pair-impedance` warns when it could calculate less than half of a pair, and says how much it was.
+- `EMCValidator` judges `MIC_USB_DP` and `USB_AUDIO_DP` as USB again.
+- `find-free` is faster when there is no free place.
 
 ## 2026-12-30
 

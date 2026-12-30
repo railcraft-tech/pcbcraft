@@ -2,24 +2,30 @@
 
 use std::ops::Range;
 
+/// The number of one who closes cells, from 1. There is one for each cell of each
+/// size of a track on each layer, so it is small.
+pub type Owner = u16;
+
 /// The owner of what closes each cell. A cell that one owner closes is open to
 /// that owner: copper does not keep away from copper of its own net.
 #[derive(Debug, Clone)]
-pub struct Walls(Vec<u32>);
+pub struct Walls(Vec<Owner>);
 
 impl Walls {
-    const FREE: u32 = 0;
+    const FREE: Owner = 0;
     /// Several owners. Each could make room.
-    const SHARED: u32 = u32::MAX - 1;
+    const SHARED: Owner = Owner::MAX - 1;
     /// For everybody, such as beyond the board edge.
-    const SOLID: u32 = u32::MAX;
+    const SOLID: Owner = Owner::MAX;
+    /// The largest number that an owner can have.
+    pub const LAST_OWNER: Owner = Self::SHARED - 1;
 
     pub fn new(cells: usize) -> Self {
         Self(vec![Self::FREE; cells])
     }
 
-    /// Close cells for all but `owner`, a number from 1, or for everybody.
-    pub fn close(&mut self, cells: Range<usize>, owner: Option<u32>) {
+    /// Close cells for all but `owner`, or for everybody.
+    pub fn close(&mut self, cells: Range<usize>, owner: Option<Owner>) {
         for own in &mut self.0[cells] {
             *own = match (*own, owner) {
                 (Self::SOLID, _) | (_, None) => Self::SOLID,
@@ -31,12 +37,12 @@ impl Walls {
     }
 
     /// Open cells to `owner`, whoever closed them.
-    pub fn open(&mut self, cells: Range<usize>, owner: u32) {
+    pub fn open(&mut self, cells: Range<usize>, owner: Owner) {
         self.0[cells].fill(owner);
     }
 
     #[inline]
-    pub fn is_open(&self, cell: usize, owner: u32) -> bool {
+    pub fn is_open(&self, cell: usize, owner: Owner) -> bool {
         self.0[cell] == Self::FREE || self.0[cell] == owner
     }
 

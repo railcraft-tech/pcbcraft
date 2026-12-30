@@ -64,7 +64,7 @@ This holds all boards: --tab-sides left,right in place of --tab-at (tabs at left
 or --tab-width 4 (tabs at left=104.5, right=104.5, but jlcpcb asks for 5 mm)
 ```
 
-It tries narrower tabs in steps of 0.5 mm down to 2 mm, and every choice of sides. When nothing holds the boards, it says that too, and then something on the board has to move.
+With [different boards](#different-boards) the flags are for the one that does not hold: `--tab-sides relay:left,relay:right`. It tries narrower tabs in steps of 0.5 mm down to 2 mm, and every choice of sides. When nothing holds the boards, it says that too, and then something on the board has to move.
 
 ### Tabs at some sides only
 
@@ -111,7 +111,8 @@ A board is called by the name of its file. When two files have the same one, the
 - **`relay:3` is for one board, and `3` is for all.** This holds for `--rows`, `--columns`, `--outside`, `--tab-sides`, and `--tab-at`, and several stand with commas: `--rows 2,relay:3`. What a board has of its own replaces what is for all.
 - The copies of one board stay together, and a strip of the frame is between them and the next board. pcbcraft chooses the arrangement with the smallest area. The frame is needed, because boards of different sizes do not hold each other, so there are no V-cuts and no other `--rails`.
 - The copies are numbered through the whole panel, and `copies` in the answer says which is of which board. With two copies of `main` and three of `relay`, `R1_B2` is the R1 of a main board, and `R1_B4` that of a relay board. So an R1 on both of them is no problem. Rows of the BOM with the same part become one row.
-- The boards must be made alike, or the panel is refused with what differs: the number of copper layers, the thickness of the board, its copper, and its insulation, and what Board Setup says once for all pads, such as the margin of the solder mask. A colour or a finish that differs is a note, because you choose it in the order.
+- The boards must be made alike, or the panel is refused with what differs: the number of copper layers, the thickness of the board, its copper, and its insulation, and what Board Setup says once for all pads, such as the margin of the solder mask. A colour, a finish, plated edges, or impedance control that differs is a note, because you choose it in the order.
+- V-cuts that you drew on the boards yourself must be on a layer with the same name everywhere, because the panel has only one for them.
 - KiCad measures each board in the panel by the rules of its own project, and `drc` counts them together. The project of the panel has the rules of the **first** board, so when you run the DRC in KiCad's window, the other boards are measured by those as well.
 - A [variant](exporting.md#variants) is that of the boards that have one of this name. The others are fitted the usual way, and the export says which.
 - Every board has its own `corrections.yaml`, from the `pcbcraft.yaml` in its folder. `--local FILE` is for all of them, and an `R1` in it is the R1 of each board. A spare part is ordered for one board by the name in the panel: `--use-fallback SW1_B4` takes it for all relay boards.
@@ -170,7 +171,7 @@ pcbcraft panel make order --rows 3 --dry-run
 
 The panel is a KiCad project of its own. Open it, look at it, measure in it, but do not edit it: the next `panel make` writes it anew. **After a change of the board make the panel again.** The exports say so when the panel is older than the board. The board file is only read.
 
-- **Nets** are called `B2/GND` and **parts** `R1_B2` in the second copy. The silkscreen still says `R1`, and a text with a variable, such as `${REVISION}` or `${PROJECTNAME}`, says what it says on the board.
+- **Nets** are called `B2/GND` and **parts** `R1_B2` in the second copy. The silkscreen still says `R1`, and a text with a variable, such as `${REVISION}` or `${PROJECTNAME}`, says what it says on the board. Barcodes, and texts in a part, are at each copy too.
 - **Pours are frozen**: their copper is a plain shape with the net of the pour, so KiCad does not fill them again across the gap.
 - **V-cuts** are on a layer named `V-Cut`. `pcbcraft export gerbers` puts them into the file of the outline with the word `V-CUT` beside each line, as JLCPCB asks for it. An export from KiCad's own window leaves them out of that file. A line that you draw yourself on a layer with this name gets there as well, on any board.
 - **BOM and CPL** list the parts of all copies. `corrections.yaml` stays as it is: [name it](exporting.md#correctionsyaml) in `pcbcraft.yaml` as for the board, and `R1` holds for every copy. When the two lists [do not match](exporting.md#when-the-two-lists-do-not-match), a part that is wrong on every copy is named once, as `R1`. The BOM comes from the schematic of the board, so the panel has none.

@@ -13,8 +13,11 @@ const STEP_MM: f64 = 0.5;
 const NARROWEST_MM: f64 = 2.0 * BITE_PITCH_MM;
 
 impl Finder<'_> {
-    pub fn help(mut self, sides: &TabSides) -> String {
+    /// `name` is that of the board, when there are several.
+    pub fn help(mut self, sides: &TabSides, name: Option<&str>) -> String {
         self.is_told = false;
+        let prefix = name.map_or(String::new(), |name| format!("{name}:"));
+        let prefix = prefix.as_str();
         let others = others(sides);
         let widths = narrower(self.layout.wishes.tab_mm);
         // The two do not go together.
@@ -23,8 +26,8 @@ impl Finder<'_> {
             _ => "",
         };
         let mut ways: Vec<String> = Vec::new();
-        ways.extend(self.on_turned(sides));
-        ways.extend(self.on_others(&others, instead));
+        ways.extend(self.on_turned(sides, prefix));
+        ways.extend(self.on_others(&others, instead, prefix));
         for width in &widths {
             self.layout.wishes.tab_mm = *width;
             if let Ok(placed) = self.place(sides) {
@@ -35,18 +38,19 @@ impl Finder<'_> {
         if ways.is_empty() {
             ways.extend(widths.iter().find_map(|width| {
                 self.layout.wishes.tab_mm = *width;
-                let way = self.on_others(&others, instead)?;
+                let way = self.on_others(&others, instead, prefix)?;
                 Some(format!("--tab-width {width} {way}"))
             }));
         }
         if ways.is_empty() {
             return format!("Tabs down to {NARROWEST_MM} mm do not hold them either, whatever --tab-sides says. Move what is in the way, or try other --rails");
         }
-        format!("This holds all boards: {}", ways.join("; or "))
+        let all = name.map_or("all boards".into(), |name| format!("all copies of {name}"));
+        format!("This holds {all}: {}", ways.join("; or "))
     }
 
     /// The same sides, with one of them outside at every board.
-    fn on_turned(&mut self, sides: &TabSides) -> Option<String> {
+    fn on_turned(&mut self, sides: &TabSides, prefix: &str) -> Option<String> {
         let own = self.layout.clone();
         if own.wishes.outside.is_some() {
             return None;
@@ -56,7 +60,7 @@ impl Finder<'_> {
             let (alone, flag) = match sides {
                 TabSides::Auto => (
                     TabSides::On([side].into()),
-                    format!("--tab-sides {} ", side.as_str()),
+                    format!("--tab-sides {prefix}{} ", side.as_str()),
                 ),
                 own if own.has(side) => (own.clone(), String::new()),
                 _ => return None,
@@ -68,14 +72,17 @@ impl Finder<'_> {
             };
             self.layout = Layout::new(self.outline(), wishes).ok()?;
             let placed = self.place(&alone).ok()?;
-            Some(self.told(&format!("{flag}--outside {}", side.as_str()), &placed))
+            Some(self.told(
+                &format!("{flag}--outside {prefix}{}", side.as_str()),
+                &placed,
+            ))
         });
         self.layout = own;
         way
     }
 
     /// The first of these choices of sides that holds all boards.
-    fn on_others(&self, others: &[BTreeSet<Side>], instead: &str) -> Option<String> {
+    fn on_others(&self, others: &[BTreeSet<Side>], instead: &str, prefix: &str) -> Option<String> {
         // Many choices, but only two pairs and four single sides to look at.
         let mut known: Vec<Found> = Vec::new();
         others.iter().find_map(|on| {
@@ -87,7 +94,8 @@ impl Finder<'_> {
             }
             let found = known.iter().filter(|found| sides.contains(&found.sides));
             let placed = self.place_on(on, &found.collect::<Vec<_>>()).ok()?;
-            let names: Vec<&str> = on.iter().map(|side| side.as_str()).collect();
+            let names = on.iter().map(|side| format!("{prefix}{}", side.as_str()));
+            let names: Vec<String> = names.collect();
             let flag = format!("--tab-sides {}{instead}", names.join(","));
             Some(self.told(&flag, &placed))
         })

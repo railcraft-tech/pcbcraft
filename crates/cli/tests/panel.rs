@@ -395,6 +395,12 @@ fn a_turned_copy_is_the_board_upside_down() {
             continue;
         }
         std::fs::write(project.path("db.csv"), DATABASE).unwrap();
+        // Corrections of the project, on both sides of the board.
+        let own =
+            "transformations:\n  - ref: R1\n    x: 0.5\n    y: 1.3\n  - ref: R20\n    y: -0.7\n";
+        std::fs::write(project.path("corrections.yaml"), own).unwrap();
+        let settings = "export:\n  corrections: corrections.yaml\n";
+        std::fs::write(project.path("pcbcraft.yaml"), settings).unwrap();
         let made = "panel/board-panel.kicad_pro";
         project.each_part_is_placed("board.kicad_pro", made, &spots);
     }
@@ -501,6 +507,16 @@ fn a_variant_is_that_of_the_boards_that_have_it() {
     assert!(said.contains("other has no variant Small"), "{said}");
     // The two lists agree about what is not fitted.
     assert!(run.status.success(), "{said}");
+
+    // So do the files that are not made from the schematics.
+    for kind in ["pos", "gerbers"] {
+        let run = project.run(&["export", kind, made, "--variant", "Small", "-o", "out"]);
+        let said = String::from_utf8(run.stderr).unwrap();
+        assert!(
+            said.contains("other has no variant Small"),
+            "{kind}: {said}"
+        );
+    }
 
     let wrong = project.run(&["export", "bom", made, "--variant", "small"]);
     let wrong = String::from_utf8(wrong.stderr).unwrap();

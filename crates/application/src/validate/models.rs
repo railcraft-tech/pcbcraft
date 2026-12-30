@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use pcbcraft_domain::footprint::Footprint;
 use pcbcraft_domain::geometry::{BarePlate, Point};
 use pcbcraft_domain::names::{natural, unknown};
-use pcbcraft_domain::solid::{Fit, Height, Meeting, Solid};
+use pcbcraft_domain::solid::{Fit, Height, Meeting};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -165,14 +165,36 @@ impl CaseSpec {
             within: self.clearance_mm.max(LEAST_WITHIN_MM),
             ..ClearanceOptions::default()
         };
-        let found = Clearance::of(scene, &options)?;
+        Ok(self.told(Clearance::of(scene, &options)?))
+    }
+
+    fn told(&self, found: Clearance) -> Line {
         let findings = found.pairs.iter().filter_map(|own| self.finding(own));
+        let mut findings: Vec<Finding> = findings.collect();
+        let unread = found.unread.iter().map(|own| own.0.clone());
+        let mut unknown: Vec<String> = unread.chain(found.without_model).collect();
+        unknown.sort_by_cached_key(|name| natural(name));
+        unknown.dedup();
+        // Whoever names a part wants to know about this one.
+        let named = self.parts.iter().flatten();
+        findings.extend(named.filter(|name| unknown.contains(name)).map(|name| {
+            let text = format!("{name} was not measured, because it has no 3D model");
+            Finding::new(TestStatus::Warning, text).part(name)
+        }));
+        let without = [
+            ("not measured, because there is no 3D model", unknown),
+            (
+                "without the pins under the board, because the 3D model has none and pinLengthMm is not set",
+                found.without_pins,
+            ),
+        ];
+        let without = without.into_iter().filter(|(_, names)| !names.is_empty());
+        let notes = without.map(|(what, names)| format!("{what}: {}", some(&names, NAMED)));
         let name = self.step.file_stem().unwrap_or_default().to_string_lossy();
-        Ok(Line::from_findings(
-            &format!("case {name}"),
-            findings.collect(),
-            CAP,
-        ))
+        Line {
+            notes: notes.collect(),
+            ..Line::from_findings(&format!("case {name}"), findings, CAP)
+        }
     }
 
     fn finding(&self, pair: &Pair) -> Option<Finding> {
@@ -208,7 +230,11 @@ fn lines(parts: &[Footprint], models: &[PartModels], board: &BarePlate) -> Vec<L
     let mut height = Vec::new();
     for own in models {
         let part = &parts[own.footprint];
-        let Some(fit) = Fit::of(part, shown(own), board) else {
+        let shown = own
+            .models
+            .iter()
+            .filter_map(|own| own.solid.as_deref().ok());
+        let Some(fit) = Fit::of(part, &shown.collect::<Vec<_>>(), board) else {
             continue;
         };
         let finding = |text: String| {
@@ -235,14 +261,6 @@ fn lines(parts: &[Footprint], models: &[PartModels], board: &BarePlate) -> Vec<L
         Line::from_findings("position", position, CAP),
         Line::from_findings("height", height, CAP),
     ]
-}
-
-/// Everything that is shown of a part. Two models can be the halves of one.
-fn shown(own: &PartModels) -> Solid {
-    let solids = own.models.iter().filter_map(|own| own.solid.as_ref().ok());
-    let mut all = Solid::default();
-    solids.for_each(|solid| all.add(solid));
-    all
 }
 
 /// One finding for each file: many parts share one.
@@ -280,6 +298,7 @@ mod tests {
 
     use pcbcraft_domain::footprint::{Drawing, Placed};
     use pcbcraft_domain::geometry::{rectangle, Edges};
+    use pcbcraft_domain::solid::Solid;
 
     use super::*;
     use crate::ports::PartModel;
@@ -320,6 +339,35 @@ mod tests {
             file: file.into(),
             solid: Err(problem),
         }
+    }
+
+    #[test]
+    fn a_case_says_which_parts_nobody_measured() {
+        let found = || Clearance {
+            without_model: vec!["TP1".into(), "J2".into()],
+            unread: vec![("U9".into(), "u9.step".into(), ModelProblem::NotFound)],
+            without_pins: vec!["J1".into()],
+            ..Clearance::default()
+        };
+        let told = |spec: Value| {
+            let case: CaseSpec = serde_json::from_value(spec).unwrap();
+            case.told(found())
+        };
+        let all = told(json!({ "step": "lid.step" }));
+        assert_eq!(all.status, TestStatus::Passed);
+        assert_eq!(
+            all.notes,
+            [
+                "not measured, because there is no 3D model: J2, TP1, U9",
+                "without the pins under the board, because the 3D model has none and pinLengthMm is not set: J1"
+            ]
+        );
+        let named = told(json!({ "step": "lid.step", "parts": ["J2", "J1"] }));
+        assert_eq!(named.status, TestStatus::Warning);
+        assert_eq!(
+            named.texts(),
+            ["J2 was not measured, because it has no 3D model"]
+        );
     }
 
     fn judged(models: Vec<Vec<PartModel>>) -> Vec<Line> {

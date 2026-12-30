@@ -31,7 +31,8 @@ pub fn load_clearance_rules(pro: &Path, board: &Path) -> Result<Arc<ClearanceRul
             fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
         };
         let custom = has_custom.then(|| read(&custom)).transpose()?;
-        read_all_rules(&read(pro)?, custom.as_deref())
+        let rules = read_all_rules(&read(pro)?, custom.as_deref());
+        rules.with_context(|| pro.display().to_string())
     })
 }
 

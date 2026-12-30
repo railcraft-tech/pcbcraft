@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use super::super::draft::point_json;
 use super::super::pours::Group;
 use super::copper::Copper;
-use super::engine::{InTime, BYTES};
+use super::engine::InTime;
 use super::find::{beside, Finder, Mode, Part};
 use super::site::{Site, Toll};
 use super::traffic::Place;
@@ -183,7 +183,7 @@ impl Planner {
         }
         let scene = &site.copper.scene;
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
-        let threads = threads.min(THREADS).min(BYTES / Finder::bytes(scene));
+        let threads = threads.min(THREADS).min(scene.bytes / Finder::bytes(scene));
         let finders = (0..threads.max(1)).map(|_| Finder::new(scene));
         let mut finders: Vec<Finder> = finders.collect();
         let courses = share(&mut finders, wanted, |finder, (net, groups)| {

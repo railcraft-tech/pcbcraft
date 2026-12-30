@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
-use pcbcraft_domain::geometry::maze::{Areas, Ground, Leg, Prices, Search, Way, CELL};
+use pcbcraft_domain::geometry::maze::{Areas, Ground, Leg, Owner, Prices, Search, Way, CELL};
 use pcbcraft_domain::geometry::{distance, Grid, Point, Source, Window};
 
 use super::super::pours::{Fills, Group};
@@ -92,7 +92,7 @@ pub(super) struct Seen<'a> {
     scene: &'a Scene,
     shut: &'a HashSet<Place>,
     beside: &'a [bool],
-    net: u32,
+    net: Owner,
     tools: &'a Tools,
     /// From [`Tools::only`] for each layer for tracks.
     only: Vec<Option<&'a Vec<usize>>>,

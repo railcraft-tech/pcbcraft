@@ -5,12 +5,13 @@ use std::collections::btree_map::{BTreeMap, Entry};
 use std::collections::BTreeSet;
 
 use anyhow::{bail, ensure, Context, Result};
+use pcbcraft_domain::cpl::LocalDb;
 use pcbcraft_domain::names::natural;
 use pcbcraft_domain::panel::part_of;
 use pcbcraft_domain::parts::FallbackChoice;
 
 use super::bom::designators;
-use super::cpl::{correct_position, CplOutput};
+use super::cpl::{correct_position, corrections_of, CplOutput};
 use super::lists::ListComparison;
 
 /// A board of a panel, and what the lists of the panel need of it.
@@ -20,6 +21,8 @@ pub struct PanelPart {
     pub name: Option<String>,
     /// `B1`, `B2`, and so on.
     pub copies: Vec<String>,
+    /// Those of them that are turned by 180 degrees.
+    pub turned: Vec<String>,
     /// That of the board alone.
     pub bom: String,
     /// The corrections of its project.
@@ -159,7 +162,12 @@ pub fn correct_panel(
         let board = boards.iter().find(|board| board.copies.contains(&copy));
         // What stands beside the boards has no copy.
         let board = board.or(boards.first()).context("the panel has no board")?;
-        let (bom, corrections) = (Some(board.bom.as_str()), board.corrections.as_deref());
+        let bom = Some(board.bom.as_str());
+        let corrections = corrections_of(board.corrections.as_deref())?;
+        let corrections = match board.turned.contains(&copy) {
+            true => corrections.map(LocalDb::upside_down),
+            false => corrections,
+        };
         let own = correct_position(&positions, bom, database_csv, corrections, extra_csv)?;
         let mut lines = own.csv.lines();
         let header = lines.next().unwrap_or_default();
@@ -222,7 +230,7 @@ mod tests {
             name: (!name.is_empty()).then(|| name.to_string()),
             copies: copies.iter().map(|own| own.to_string()).collect(),
             bom: bom.to_string(),
-            corrections: None,
+            ..PanelPart::default()
         }
     }
 
@@ -318,6 +326,18 @@ mod tests {
             corrections: Some(local.into()),
             ..own
         };
+        // A plug that goes 1.3 mm up on the board goes down where that is turned.
+        let moved = PanelPart {
+            corrections: Some("transformations:\n  - ref: R1\n    x: 0.5\n    y: 1.3\n".into()),
+            turned: vec!["B2".into()],
+            ..corrected.clone()
+        };
+        let moved = correct_panel(pos, &[moved], database, &[]).unwrap().csv;
+        assert!(
+            moved.contains("R1_B1,1.500000,3.300000,")
+                && moved.contains("R1_B2,10.500000,0.700000,"),
+            "{moved}"
+        );
         let turned = correct_panel(pos, std::slice::from_ref(&corrected), database, &[]);
         let turned = turned.unwrap().csv;
         let rows: Vec<&str> = turned.lines().skip(1).collect();

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use pcbcraft_domain::geometry::maze::Walls;
+use pcbcraft_domain::geometry::maze::{Owner, Walls};
 use pcbcraft_domain::geometry::{contains, BoardGeometry, Grid, Point, Source};
 
 use super::super::check::Measure;
@@ -67,7 +67,7 @@ impl Poured {
     }
 
     /// Whether a track of a net goes through a pour here that it should not.
-    pub fn is_cut(&self, layer: usize, cell: usize, net: u32) -> bool {
+    pub fn is_cut(&self, layer: usize, cell: usize, net: Owner) -> bool {
         let walls = self.layers[layer].as_ref();
         walls.is_some_and(|walls| !walls.is_open(cell, net))
     }
@@ -116,7 +116,7 @@ fn homes(board: &BoardGeometry, fills: &[Fill]) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn close(walls: &mut Walls, grid: &Grid, fill: &Fill, owner: u32) {
+fn close(walls: &mut Walls, grid: &Grid, fill: &Fill, owner: Owner) {
     let poured = &fill.islands.grid;
     let window = poured.window();
     for row in 0..grid.rows {

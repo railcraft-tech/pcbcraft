@@ -191,6 +191,7 @@ fn part_line(part: &Footprint, copper: &[Copper], warn_mm: f64) -> Line {
     }
     said += &nets.iter().copied().collect::<Vec<_>>().join(" and ");
     let mut findings: Vec<Finding> = too_narrow(part, &metal).into_iter().collect();
+    findings.extend(joined(reference, &own));
     let mut groups: BTreeMap<(&str, &str), Vec<&Near>> = BTreeMap::new();
     for near in others {
         if !nets.contains(near.copper.net) {
@@ -205,6 +206,24 @@ fn part_line(part: &Footprint, copper: &[Copper], warn_mm: f64) -> Line {
     let mut line = Line::from_findings(reference, findings, CAP);
     line.notes.push(said);
     line
+}
+
+/// The metal lies on pads of its own part that have different nets.
+fn joined(reference: &str, own: &[&Near]) -> Option<Finding> {
+    let mut nets: BTreeMap<&str, Vec<&Near>> = BTreeMap::new();
+    for near in own.iter().filter(|near| near.is_under()) {
+        if !is_unconnected(near.copper.net) {
+            nets.entry(near.copper.net).or_default().push(near);
+        }
+    }
+    let (one, other) = (nets.values().next()?, nets.values().nth(1)?);
+    let named = nets.iter();
+    let named = named.map(|(net, pads)| format!("{net} ({})", things(pads)));
+    let named: Vec<String> = named.collect();
+    let text = format!("the metal joins {}", named.join(" and "));
+    let finding = Finding::new(TestStatus::Failed, text).part(reference);
+    let finding = finding.net(one[0].copper.net).at(other[0].at);
+    Some(finding.other_net(other[0].copper.net))
 }
 
 /// All copper on the sides of the metal that is closer to it than `warn_mm`.
@@ -479,6 +498,22 @@ mod tests {
         assert_eq!(line.status, TestStatus::Failed);
         let line = checked(vec![ring("unconnected-(H1-Pad1)"), pour("GND")], "6");
         assert_eq!(line.status, TestStatus::Passed);
+    }
+
+    #[test]
+    fn a_metal_on_two_pads_of_its_part_joins_their_nets() {
+        let own =
+            |number, net, mm| numbered_pad("H1", number, net, right_of_the_middle(mm), &["F.Cu"]);
+        let with = |second| checked([own("1", "+5V", 2.0), own("2", second, -2.0)].concat(), "6");
+        let line = with("GND");
+        assert_eq!(line.status, TestStatus::Failed);
+        assert_eq!(
+            line.texts(),
+            ["the metal joins +5V (pad H1.1) and GND (pad H1.2)"]
+        );
+        for same in ["+5V", "unconnected-(H1-Pad2)"] {
+            assert_eq!(with(same).status, TestStatus::Passed, "{same}");
+        }
     }
 
     #[test]

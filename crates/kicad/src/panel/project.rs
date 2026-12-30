@@ -14,6 +14,9 @@ const PANEL_OF: &str = "PANEL_OF";
 const BOARD_SHA256: &str = "PANEL_BOARD_SHA256";
 /// How many copies a board has, when there are several boards.
 const COPIES: &str = "PANEL_COPIES";
+/// The names of the copies that are turned by 180 degrees, when there are any. What
+/// is written about a place on the board is the other way around on them.
+const TURNED: &str = "PANEL_TURNED";
 /// These are about a schematic, or about the sheets of one.
 const NOT_OF_A_PANEL: [&str; 5] = ["boards", "cvpcb", "erc", "schematic", "sheets"];
 
@@ -70,6 +73,11 @@ pub(super) fn panel_project(
             variables.insert(key(COPIES, index), copies.count().to_string().into());
         }
     }
+    let turned = panel.copies.iter().filter(|copy| copy.is_turned);
+    let turned: Vec<String> = turned.map(|copy| copy.name(panel.names)).collect();
+    if !turned.is_empty() {
+        variables.insert(TURNED.into(), turned.join(" ").into());
+    }
     Ok(serde_json::to_string_pretty(&project)? + "\n")
 }
 
@@ -122,6 +130,15 @@ pub(super) struct Of {
     pub sha256: String,
     /// `None` when all copies are of this one.
     pub copies: Option<usize>,
+}
+
+/// The names of the copies that are turned.
+pub(super) fn turned_of(project: &str) -> Vec<String> {
+    let project: Option<Value> = serde_json::from_str(project).ok();
+    let variables = project.as_ref().and_then(|own| own.get("text_variables"));
+    let turned = variables.and_then(|own| own.get(TURNED)?.as_str());
+    let turned = turned.into_iter().flat_map(str::split_whitespace);
+    turned.map(str::to_string).collect()
 }
 
 /// The boards of a panel, in the order of their copies. `None` when it is no panel.

@@ -249,6 +249,9 @@ pub(crate) fn move_footprint(
         for child in &children {
             match child.head(text) {
                 "at" | "transform" => {}
+                "barcode" => bail!(
+                    "the part has a barcode in it, which pcbcraft cannot put on the other side. Do it in KiCad"
+                ),
                 "zone" | "point" if !is_relative => {
                     board_points(text, *child, &motion, edits);
                     turn.layers_within(text, *child, edits);
@@ -274,6 +277,16 @@ pub(crate) fn move_footprint(
                 }
             }
             "zone" | "point" if !is_relative => board_points(text, *child, &motion, edits),
+            "barcode" if !is_relative => {
+                let Some(at) = child.child(text, "at") else {
+                    continue;
+                };
+                if let [x, y, ref angle @ ..] = at.numbers(text)[..] {
+                    let to = motion(Point::new(x, y));
+                    let angle = (angle.first().unwrap_or(&0.0) + turn).rem_euclid(360.0);
+                    edits.replace(at, format!("(at {} {} {})", mm(to.x), mm(to.y), mm(angle)));
+                }
+            }
             _ => {}
         }
     }

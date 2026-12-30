@@ -10,6 +10,7 @@ mod places;
 
 pub use places::TabSides;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -157,27 +158,26 @@ pub fn make(files: &dyn PanelFiles, request: &Request) -> Result<(Value, bool)> 
 /// Refuses boards that cannot be made in one piece. The notes are about what the
 /// panel has only once, and one of the boards wants otherwise.
 fn in_one_piece(boards: &[BoardRequest], sources: &[PanelSource]) -> Result<Vec<String>> {
-    let (Some((first, others)), Some((source, more))) =
-        (boards.split_first(), sources.split_first())
-    else {
-        bail!("a panel needs a board");
-    };
     let mut notes = Vec::new();
-    for (own, other) in others.iter().zip(more) {
-        let apart = source.make.apart(&other.make);
-        if !apart.is_empty() {
-            bail!(
-                "{} and {} cannot be made in one piece, because a panel has one of each: {}",
-                first.name,
-                own.name,
-                apart.join("; ")
-            );
+    let mut told: BTreeSet<&str> = BTreeSet::new();
+    let all: Vec<_> = boards.iter().zip(sources).collect();
+    // Two can differ in what the first one does not say.
+    for (index, (first, source)) in all.iter().enumerate() {
+        for (own, other) in &all[index + 1..] {
+            let (one, two) = (first.name, own.name);
+            let apart = source.make.apart(&other.make);
+            if !apart.is_empty() {
+                bail!(
+                    "{one} and {two} cannot be made in one piece, because a panel has one of each: {}",
+                    apart.join("; ")
+                );
+            }
+            let choices = source.make.choices_apart(&other.make).into_iter();
+            for (what, own, other) in choices.filter(|own| !told.contains(own.0)) {
+                notes.push(format!("{what}: {one} says {own}, and {two} {other}. A panel has only one, so choose it for the order"));
+            }
         }
-        let choices = source.make.choices_apart(&other.make);
-        notes.extend(choices.into_iter().map(|(what, one, other)| {
-            let (first, own) = (first.name, own.name);
-            format!("{what}: {first} says {one}, and {own} {other}. A panel has only one, and its file says that of {first}")
-        }));
+        told.extend(source.make.choices.iter().map(|own| own.0));
     }
     Ok(notes)
 }
@@ -225,7 +225,9 @@ impl Read<'_> {
                 let layout = self.layout.clone();
                 let finder = Finder::new(layout, &self.edges, &source.geometry, rules, fab);
                 let placed = finder.place(sides);
-                placed.map_err(|why| anyhow!(self.about(&format!("{why}. {}", finder.help(sides)))))
+                placed.map_err(|why| {
+                    anyhow!(self.about(&format!("{why}. {}", finder.help(sides, self.name))))
+                })
             }
             Cut::VCut => Ok(Placed::default()),
         }

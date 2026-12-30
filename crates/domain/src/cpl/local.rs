@@ -54,6 +54,15 @@ impl LocalDb {
         Ok(Self { rules })
     }
 
+    /// The rules for the same board turned by 180 degrees: a part that has to go up
+    /// has to go down there. Its angle is added to that of the part, so it stays.
+    pub fn upside_down(mut self) -> Self {
+        for rule in &mut self.rules {
+            (rule.x, rule.y) = (-rule.x, -rule.y);
+        }
+        self
+    }
+
     pub fn len(&self) -> usize {
         self.rules.len()
     }

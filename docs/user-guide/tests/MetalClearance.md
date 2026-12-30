@@ -46,7 +46,7 @@ One line per part with the field, so a skip is `MetalClearance.H3`. Its note say
 ```
 
 - Copper under the metal fails. Copper that is closer than `warnMm` to its edge warns, because a screw is not always in the middle of its hole.
-- The metal has the net of the pads of its own part that it touches. The screw joins both sides, so a pad on the back counts for the front too.
+- The metal has the net of the pads of its own part that it touches. The screw joins both sides, so a pad on the back counts for the front too. When it touches pads with different nets, it joins them, and that fails.
 - Metal that touches no pad of its part may lie over ground, because the case is ground on most devices. When it lies over two grounds, the second one fails: the metal would join them.
 - The middle of the metal is the hole. A connector with two equal screw holes has the metal at both. A part without a hole of at least 1.6 mm has it at its anchor.
 - Copper without a net, such as a logo, is no finding.

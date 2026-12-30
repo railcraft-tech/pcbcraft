@@ -7,6 +7,13 @@ use anyhow::{ensure, Result};
 
 use crate::names::unknown;
 
+/// A variant as a design lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Variant {
+    pub name: String,
+    pub description: String,
+}
+
 /// What is not as usual for a part in one variant.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Variation {
@@ -44,6 +51,40 @@ impl Variation {
         marks.iter().all(|mark| mark.is_none()) && fields.is_empty()
     }
 
+    /// What a footprint of a board can hold of it, for a part with these fields.
+    /// The usual footprint and the reference are the same in every variant.
+    pub fn on_footprint(mut self, has: impl Fn(&str) -> bool) -> Self {
+        self.on_board = None;
+        self.in_simulation = None;
+        self.fields.retain(|name, _| has(name));
+        self
+    }
+
+    /// The difference in words, such as `dnp: yes, Value: 22k`.
+    pub fn in_words(&self) -> String {
+        let marks = [
+            ("dnp", self.dnp),
+            ("in BOM", self.in_bom),
+            ("on board", self.on_board),
+            ("in position files", self.in_pos),
+            ("in simulation", self.in_simulation),
+        ];
+        let marks = marks.into_iter().filter_map(|(name, is)| {
+            let is = if is? { "yes" } else { "no" };
+            Some(format!("{name}: {is}"))
+        });
+        let fields = self
+            .fields
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}"));
+        let words: Vec<String> = marks.chain(fields).collect();
+        if words.is_empty() {
+            "as usual".into()
+        } else {
+            words.join(", ")
+        }
+    }
+
     /// The value of a field in this variant, where `usual` is what it has
     /// otherwise.
     pub fn value<'a>(&'a self, field: &str, usual: &'a str) -> &'a str {
@@ -76,8 +117,25 @@ mod tests {
         let mut own = Variation::new("Lite");
         assert!(own.is_empty());
         assert_eq!(own.value("Value", "10k"), "10k");
+        assert_eq!(own.in_words(), "as usual");
         own.fields.insert("Value".into(), "22k".into());
         assert!(!own.is_empty());
         assert_eq!(own.value("Value", "10k"), "22k");
+        own.dnp = Some(false);
+        assert_eq!(own.in_words(), "dnp: no, Value: 22k");
+    }
+
+    #[test]
+    fn a_footprint_holds_only_what_a_board_knows() {
+        let field = |name: &str| (name.to_string(), "new".to_string());
+        let own = Variation {
+            in_simulation: Some(false),
+            on_board: Some(false),
+            in_bom: Some(false),
+            fields: ["Value", "Footprint"].map(field).into(),
+            ..Variation::new("Lite")
+        };
+        let own = own.on_footprint(|name| name == "Value");
+        assert_eq!(own.in_words(), "in BOM: no, Value: new");
     }
 }

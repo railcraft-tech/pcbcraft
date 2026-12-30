@@ -87,7 +87,7 @@ fn graph_of(
     let listed: HashMap<&str, &SExpr> = listed.collect();
     let named = in_project_file(schematic)?.into_iter();
     let mut variants: BTreeMap<String, Vec<Component>> =
-        named.map(|name| (name, Vec::new())).collect();
+        named.map(|own| (own.name, Vec::new())).collect();
     for part in &mut parts {
         let Some(own) = listed.get(part.reference.as_str()) else {
             continue;

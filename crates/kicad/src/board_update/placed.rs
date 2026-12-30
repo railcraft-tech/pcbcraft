@@ -11,6 +11,7 @@ use crate::closed_board::COPPER;
 use crate::geometry::holds;
 use crate::net::{atom_at, children, head, SExpr};
 use crate::sexp_util::{child, child_atom, is_locked, item_id};
+use crate::variants;
 
 /// KiCad looks for matching footprints with this. It is no field.
 pub(super) const FILTERS: &str = "ki_fp_filters";
@@ -44,11 +45,14 @@ pub(super) fn placed_board(text: &str) -> Result<PlacedBoard> {
         }
     }
     placed.copper = copper;
+    placed.variants = variants::on_board(text)?;
     Ok(placed)
 }
 
 fn placed_part(item: &SExpr) -> PlacedPart {
+    let variants = variants::of_footprint(item);
     let mut part = PlacedPart {
+        variants: variants.map(|own| (own.variant.clone(), own)).collect(),
         id: item_id(item).unwrap_or_default().to_string(),
         path: child_atom(item, "path").map(str::to_string),
         footprint: atom_at(item, 1).unwrap_or_default().to_string(),

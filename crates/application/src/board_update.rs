@@ -7,9 +7,10 @@ use std::path::Path;
 use anyhow::{bail, ensure, Result};
 use pcbcraft_domain::board_update::{
     compare, parts_without_symbol, Aspect, BoardUpdate, Copper, Difference, PartUpdate,
-    PlacedBoard, Problem, WantedPart, Wishes,
+    PlacedBoard, Problem, Wanted, WantedPart, Wishes,
 };
 use pcbcraft_domain::validate::Violation;
+use pcbcraft_domain::variant::Variant;
 use serde_json::{json, Value};
 
 use crate::geometry::{difference, foreign_on_pads, violation_json};
@@ -61,6 +62,8 @@ struct Plan {
     placed: PlacedBoard,
     update: BoardUpdate,
     footprints: BTreeMap<String, FoundFootprint>,
+    /// Variants that only the board has.
+    old_variants: Vec<String>,
 }
 
 struct PinsWithoutPad {
@@ -235,11 +238,18 @@ impl Plan {
     fn of(desk: &Desk, wishes: &Wishes) -> Result<Self> {
         let text = desk.files.text(desk.board)?;
         let placed = desk.files.placed(&text)?;
-        let mut wanted = desk.files.wanted(desk.schematic)?;
+        let Wanted {
+            parts: mut wanted,
+            variants,
+        } = desk.files.wanted(desk.schematic)?;
         let (own, problems) = parts_without_symbol(&wanted, &placed, wishes);
         wanted.extend(own);
         let mut update = compare(&wanted, &placed, wishes);
         update.problems.extend(problems);
+        update.variants = placed.new_variants(&variants);
+        let is_old = |own: &&Variant| !variants.iter().any(|new| new.name == own.name);
+        let old = placed.variants.iter().filter(is_old);
+        let old_variants = old.map(|own| own.name.clone()).collect();
         let exchanged = update.parts.iter().filter(|part| part.is_exchanged);
         let new = update.add.iter().copied();
         let ids: BTreeSet<&str> = new
@@ -257,6 +267,7 @@ impl Plan {
             update,
             footprints,
             wanted,
+            old_variants,
         })
     }
 
@@ -345,6 +356,13 @@ impl Plan {
                 net.to,
                 net.others.join(", "),
                 net.to
+            ));
+        }
+        if !self.old_variants.is_empty() {
+            notes.push(format!(
+                "the board has variants that the schematic does not have: {}. They stay as they \
+                 are. When one has only another name now, delete the old one in KiCad",
+                self.old_variants.join(", ")
             ));
         }
         for left in &self.update.left {
@@ -488,6 +506,7 @@ impl Plan {
             "add": add.collect::<Vec<_>>(),
             "change": change.collect::<Vec<_>>(),
             "fields": self.fields(),
+            "variants": update.variants.iter().map(|own| &own.name).collect::<Vec<_>>(),
             "extra": extra.collect::<Vec<_>>(),
             "nets": nets.collect::<Vec<_>>(),
             "oldNets": old_nets.collect::<Vec<_>>(),
@@ -533,6 +552,7 @@ impl Plan {
             "pads": of(|one| matches!(one.what, Aspect::Pad(_))),
             "nets": update.nets.len(),
             "fields": of(is_field),
+            "variants": of(|one| matches!(one.what, Aspect::Variant(_))),
         })
     }
 
@@ -569,6 +589,7 @@ fn name_of(aspect: &Aspect) -> String {
         Aspect::Unfitted => "dnp".into(),
         Aspect::NotInBom => "exclude from BOM".into(),
         Aspect::NotInPositions => "exclude from position files".into(),
+        Aspect::Variant(name) => format!("variant {name}"),
         Aspect::Pad(number) => format!("net of pad {number}"),
     }
 }
@@ -591,6 +612,8 @@ mod tests {
     struct Project {
         file: Arc<Mutex<String>>,
         wanted: Vec<WantedPart>,
+        variants: Vec<Variant>,
+        placed_variants: Vec<Variant>,
         missing: Option<&'static str>,
         is_only_on_board: bool,
         copper: BTreeMap<String, Copper>,
@@ -649,9 +672,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_board_gets_the_variants_of_the_schematic_and_keeps_its_own() {
+        let variant = |name: &str| Variant {
+            name: name.into(),
+            ..Variant::default()
+        };
+        let mut project = Project::new("R1", &["R1"]);
+        project.wanted[0].pads = [("1".to_string(), PadNet::default())].into();
+        project.variants = vec![variant("Lite")];
+        project.placed_variants = vec![variant("Old")];
+        let mut lite = pcbcraft_domain::variant::Variation::new("Lite");
+        lite.dnp = Some(true);
+        project.wanted[0].variants.insert("Lite".into(), lite);
+        let told = project.update(|request| request.apply = false).unwrap();
+        assert_eq!(told["upToDate"], false, "{told}");
+        assert_eq!(told["variants"], json!(["Lite"]), "{told}");
+        assert_eq!(told["summary"]["variants"], 1, "{told}");
+        let change = json!([{"what": "variant Lite", "from": "as usual", "to": "dnp: yes"}]);
+        assert_eq!(told["change"][0]["changes"], change, "{told}");
+        assert!(told["notes"][0].as_str().unwrap().contains("Old"), "{told}");
+        project.wanted[0].variants.clear();
+        project.placed_variants = project.variants.clone();
+        let told = project.update(|request| request.apply = false).unwrap();
+        assert_eq!(told["upToDate"], true, "{told}");
+    }
+
     impl BoardUpdater for Project {
-        fn wanted(&self, _: &Path) -> Result<Vec<WantedPart>> {
-            Ok(self.wanted.clone())
+        fn wanted(&self, _: &Path) -> Result<Wanted> {
+            Ok(Wanted {
+                parts: self.wanted.clone(),
+                variants: self.variants.clone(),
+            })
         }
 
         fn text(&self, _: &Path) -> Result<String> {
@@ -669,6 +721,7 @@ mod tests {
             };
             Ok(PlacedBoard {
                 parts: text.split_whitespace().map(part).collect(),
+                variants: self.placed_variants.clone(),
                 copper: self.copper.clone(),
             })
         }
@@ -902,7 +955,7 @@ mod tests {
             answer["summary"],
             json!({
                 "added": 1, "deleted": 0, "extra": 0, "footprints": 0, "values": 1, "pads": 0,
-                "nets": 0, "fields": 2,
+                "nets": 0, "fields": 2, "variants": 0,
             })
         );
     }

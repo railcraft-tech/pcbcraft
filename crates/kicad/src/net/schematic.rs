@@ -151,6 +151,7 @@ fn parts_from(expr: &SExpr, project: &str) -> Vec<SheetPart> {
 pub struct PlacedSymbol {
     pub reference: String,
     pub value: String,
+    pub lib_id: String,
     pub uuid: String,
     /// Sheet path from `(instances (path …))`. Empty when the file has no instances.
     pub path: String,
@@ -252,6 +253,7 @@ fn placed_from(expr: &SExpr, project: &str, pins: &PinNames) -> Vec<PlacedSymbol
         return vec![PlacedSymbol {
             reference: property_reference.unwrap_or_default(),
             value,
+            lib_id: lib_id.to_string(),
             uuid,
             path: String::new(),
             pins,
@@ -262,6 +264,7 @@ fn placed_from(expr: &SExpr, project: &str, pins: &PinNames) -> Vec<PlacedSymbol
         .map(|(path, reference)| PlacedSymbol {
             reference,
             value: value.clone(),
+            lib_id: lib_id.to_string(),
             uuid: uuid.clone(),
             path,
             pins: pins.clone(),
@@ -454,6 +457,7 @@ mod tests {
         assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].reference, "R1");
         assert_eq!(symbols[0].value, "10k");
+        assert_eq!(symbols[0].lib_id, "Device:R");
         assert_eq!(symbols[0].uuid, "11111111-2222-3333-4444-555555555555");
         assert_eq!(
             symbols[0].pins,

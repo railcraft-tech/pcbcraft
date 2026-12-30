@@ -40,6 +40,8 @@ pub(super) struct Model<'a> {
 pub struct Design {
     /// Schematic Value by reference.
     pub values: HashMap<String, String>,
+    /// Symbol in the library, such as `Device:D_TVS`, by reference.
+    pub symbols: HashMap<String, String>,
     /// Electrical type of a pin in its symbol, such as `input`, by `U1.36`.
     pub pin_types: HashMap<String, String>,
     /// Name of a pin in its symbol, such as `VBUS`, by `U1.36`.
@@ -55,6 +57,9 @@ pub(super) struct Part {
     pub footprint: String,
     /// Value field of the footprint on the board.
     pub value: String,
+    /// Its symbol in the library, such as `Device:D_TVS`; empty when the
+    /// schematic does not know the part.
+    pub symbol: String,
     /// On the back of the board; `None` when the board does not say.
     pub back: Option<bool>,
     pub center: Point,
@@ -202,7 +207,7 @@ impl<'a> Model<'a> {
             .collect();
         let parts = groups
             .into_iter()
-            .map(|(reference, shapes)| part_of(reference, &shapes, &names))
+            .map(|(reference, shapes)| part_of(reference, &shapes, &names, design))
             .collect();
         Self {
             board,
@@ -371,7 +376,12 @@ impl<'a> Model<'a> {
 
 /// Pads are emitted once per copper layer; a through-hole pad on four layers
 /// is still one pad.
-fn part_of(reference: &str, shapes: &[&Shape], names: &HashMap<&str, &FootprintName>) -> Part {
+fn part_of(
+    reference: &str,
+    shapes: &[&Shape],
+    names: &HashMap<&str, &FootprintName>,
+    design: &Design,
+) -> Part {
     let mut seen = HashSet::new();
     let mut pads = Vec::new();
     for shape in shapes {
@@ -406,6 +416,7 @@ fn part_of(reference: &str, shapes: &[&Shape], names: &HashMap<&str, &FootprintN
         reference: reference.to_string(),
         footprint: text(|footprint| &footprint.name),
         value: text(|footprint| &footprint.value),
+        symbol: design.symbols.get(reference).cloned().unwrap_or_default(),
         back: footprint.map(|footprint| footprint.back),
         center,
         pads,

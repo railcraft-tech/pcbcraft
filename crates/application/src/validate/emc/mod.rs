@@ -353,6 +353,7 @@ impl ValidatorInterface for EMCValidator {
                 let pin = format!("{}.{number}", part.reference);
                 design.pin_names.insert(pin, name);
             }
+            design.symbols.insert(part.reference.clone(), part.symbol);
             design.values.insert(part.reference, part.value);
         }
         // The board says it last: a part there may be older than the schematic.

@@ -1,4 +1,5 @@
-//! Part roles guessed from the reference prefix and the footprint name.
+//! Part roles guessed from the reference prefix and from the names of the
+//! footprint, the value, and the symbol.
 
 use pcbcraft_domain::electrical::is_bead_value;
 use pcbcraft_domain::names::letters;
@@ -11,10 +12,17 @@ pub(super) fn prefix_is(reference: &str, prefixes: &[&str]) -> bool {
     prefixes.iter().any(|item| prefix == *item)
 }
 
-/// Library and footprint name. Only the name tells what a part is: a project
-/// library can be called anything, `usb-parts` for one.
-fn split_name(footprint: &str) -> (&str, &str) {
-    footprint.split_once(':').unwrap_or(("", footprint))
+/// Library and name of a footprint or a symbol. Only the name tells what a part
+/// is: a project library can be called anything, `usb-parts` for one.
+fn split_name(id: &str) -> (&str, &str) {
+    id.split_once(':').unwrap_or(("", id))
+}
+
+/// What the schematic says that a part is: its value and the name of its symbol.
+/// A diode in `D_SOD-923` can have an order code that nobody knows and still be
+/// drawn as `D_TVS`.
+fn said_of(part: &Part) -> [String; 2] {
+    [&part.value, split_name(&part.symbol).1].map(str::to_ascii_uppercase)
 }
 
 fn named(part: &Part, needles: &[&str]) -> bool {
@@ -79,20 +87,29 @@ pub(super) fn is_filter(part: &Part) -> bool {
         || named(part, WORDS)
         || contains_word(&part.value, WORDS)
         || is_bead_value(&part.value)
+        || is_drawn_as_filter(part)
 }
 
-/// A TVS usually sits in a plain `SOT-23-6` or `D_SMA`, so its value counts too.
+/// Not by the word ferrite: `L_Ferrite` is a coil with a ferrite core.
+fn is_drawn_as_filter(part: &Part) -> bool {
+    const WORDS: &[&str] = &["BEAD", "COMMONMODE", "COMMON_MODE"];
+    contains_word(split_name(&part.symbol).1, WORDS)
+}
+
+/// A TVS usually sits in a plain `SOT-23-6` or `D_SMA`, so its value and its
+/// symbol count too.
 pub(super) fn is_tvs(part: &Part) -> bool {
     const WORDS: &[&str] = &["TVS", "ESD", "USBLC", "RCLAMP", "PRTR", "SRV05", "SP050"];
     const FAMILIES: &[&str] = &[
         "ESD", "PESD", "SRV05", "SP05", "TPD", "SMAJ", "SMBJ", "SMCJ", "SMF", "P4SM", "P6SM",
         "NUP", "CDSOT", "IP42",
     ];
-    let value = part.value.to_ascii_uppercase();
-    named(part, WORDS)
-        || contains_word(&value, &["TVS", "USBLC", "RCLAMP", "PRTR"])
-        || (prefix_is(&part.reference, &["D", "U", "TVS", "ESD"])
-            && FAMILIES.iter().any(|family| value.starts_with(family)))
+    let can_be_a_family = prefix_is(&part.reference, &["D", "U", "TVS", "ESD"]);
+    let says_so = |text: &String| {
+        contains_word(text, &["TVS", "USBLC", "RCLAMP", "PRTR"])
+            || can_be_a_family && FAMILIES.iter().any(|family| text.starts_with(family))
+    };
+    named(part, WORDS) || said_of(part).iter().any(says_so)
 }
 
 /// A Zener diode in a package that says nothing, such as `D_SOD-123`.
@@ -101,11 +118,11 @@ pub(super) fn is_zener(part: &Part) -> bool {
         "BZX", "BZT", "BZV", "BZG", "MMSZ", "MMBZ", "MM3Z", "MM5Z", "1N47", "1N52", "1N53",
         "1SMA59", "PZU", "UDZ", "DDZ",
     ];
-    let value = part.value.to_ascii_uppercase();
+    let says_so = |text: &String| {
+        text.contains("ZENER") || FAMILIES.iter().any(|family| text.starts_with(family))
+    };
     prefix_is(&part.reference, &["D", "ZD", "DZ"])
-        && (contains_word(&value, &["ZENER"])
-            || named(part, &["ZENER"])
-            || FAMILIES.iter().any(|family| value.starts_with(family)))
+        && (named(part, &["ZENER"]) || said_of(part).iter().any(says_so))
 }
 
 pub(super) fn is_power_inductor(part: &Part) -> bool {
@@ -114,6 +131,7 @@ pub(super) fn is_power_inductor(part: &Part) -> bool {
         && !named(part, WORDS)
         && !contains_word(&part.value, WORDS)
         && !is_bead_value(&part.value)
+        && !is_drawn_as_filter(part)
 }
 
 pub(super) fn is_sensitive_part(part: &Part) -> bool {
@@ -133,6 +151,7 @@ mod tests {
             reference: reference.into(),
             footprint: footprint.into(),
             value: value.into(),
+            symbol: String::new(),
             back: None,
             center: Point::new(0.0, 0.0),
             pads: vec![pad("1", "SDA"), pad("2", "GND")],
@@ -177,6 +196,27 @@ mod tests {
         assert!(!is_tvs(&part("D2", "Diode_SMD:D_SMA", "SS34")));
         // A transceiver whose order code ends in ESD.
         assert!(!is_tvs(&part("U3", "Package_SO:SOIC-8", "MAX485ESD+")));
+    }
+
+    #[test]
+    fn the_symbol_says_what_the_value_does_not() {
+        let drawn_as = |symbol: &str, mut part: Part| {
+            part.symbol = symbol.into();
+            part
+        };
+        let diode = || part("D6", "Diode_SMD:D_SOD-923", "D5V0L1B2S9");
+        assert!(!is_tvs(&diode()));
+        assert!(is_tvs(&drawn_as("Device:D_TVS", diode())));
+        assert!(is_zener(&drawn_as("Device:D_Zener", diode())));
+        // The name of a library says nothing.
+        assert!(!is_tvs(&drawn_as("tvs-and-more:D_Schottky", diode())));
+
+        let coil = || part("L2", "Inductor_SMD:L_1210", "744232090");
+        assert!(is_filter(&drawn_as("Device:FerriteBead", coil())));
+        assert!(!is_power_inductor(&drawn_as("Device:FerriteBead", coil())));
+        // A coil with a ferrite core.
+        assert!(!is_filter(&drawn_as("Device:L_Ferrite", coil())));
+        assert!(is_power_inductor(&drawn_as("Device:L_Ferrite", coil())));
     }
 
     #[test]

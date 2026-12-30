@@ -134,6 +134,7 @@ mod tests {
         SchematicSymbol {
             reference: reference.into(),
             value: value.into(),
+            symbol: "Device:R".into(),
             sheet: "board.kicad_sch".into(),
             path: String::new(),
             uuid: "00fe1dd8-4c48-4789-80fe-ae1092b4e42f".into(),

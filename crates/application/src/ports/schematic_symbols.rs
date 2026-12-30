@@ -6,6 +6,8 @@ use std::path::Path;
 pub struct SchematicSymbol {
     pub reference: String,
     pub value: String,
+    /// Its symbol in the library, such as `Device:D_TVS`.
+    pub symbol: String,
     /// Sheet file name, such as `mcp-buttons.kicad_sch`.
     pub sheet: String,
     /// Instance path. Empty when the symbol has no `(instances)` block.

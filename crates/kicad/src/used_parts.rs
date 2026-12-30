@@ -52,6 +52,7 @@ impl SchematicSymbols for KiCad {
                 symbols.push(SchematicSymbol {
                     reference: symbol.reference,
                     value: symbol.value,
+                    symbol: symbol.lib_id,
                     sheet: file_name.clone(),
                     path: symbol.path,
                     uuid: symbol.uuid,

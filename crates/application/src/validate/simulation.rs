@@ -8,7 +8,7 @@ use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::over_time::{expect_schema, named, Expected};
+use super::over_time::{clamp_notes, expect_schema, named, Expected};
 use super::scheduler::TestContext;
 use super::validator::{ready_jobs, spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::spec::{with_circuit, CircuitSpec};
@@ -92,7 +92,8 @@ impl Spec {
         });
         let mut lines: Vec<Line> = lines.collect::<Result<_>>()?;
         if let Some(first) = lines.first_mut() {
-            first.notes = self.circuit.notes(&circuit);
+            first.notes = clamp_notes(&result);
+            first.notes.extend(self.circuit.notes(&circuit));
         }
         Ok(lines)
     }

@@ -113,6 +113,8 @@ pub struct GateCharge {
 pub struct Breakdown {
     pub volts: f64,
     pub ohms: Option<f64>,
+    /// The largest current that somebody knows its voltage for.
+    pub known_to: Option<f64>,
 }
 
 /// What a source gives over time.

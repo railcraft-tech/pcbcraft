@@ -215,7 +215,11 @@ fn diode(args: &Args) -> Result<Diode> {
     };
     Ok(Diode {
         forward,
-        breakdown: volts.map(|volts| Breakdown { volts, ohms }),
+        breakdown: volts.map(|volts| Breakdown {
+            volts,
+            ohms,
+            known_to: clamp_at,
+        }),
         capacitance: args.above_zero("capacitance", Unit::Farad)?,
     })
 }

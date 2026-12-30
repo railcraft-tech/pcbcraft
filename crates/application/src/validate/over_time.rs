@@ -52,6 +52,16 @@ pub(super) fn named<'a>(limits: impl Iterator<Item = (&'a String, &'a Expected)>
     named
 }
 
+/// Says of which clamps the voltage is only a guess.
+pub(super) fn clamp_notes(result: &Transient) -> Vec<String> {
+    let clamps = result.beyond_the_datasheet().into_iter();
+    let notes = clamps.map(|(name, most, known)| {
+        let [most, known] = [most, known].map(|own| labelled(own, Unit::Ampere.symbol()));
+        format!("{name} takes {most}, and its voltage is known up to {known}: beyond that it is only a straight line")
+    });
+    notes.collect()
+}
+
 /// The schema of `expect`: limits by their names. `more` are keys that a test
 /// type adds to each.
 pub(super) fn expect_schema(more: &Value) -> Value {

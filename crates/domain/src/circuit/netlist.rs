@@ -490,6 +490,7 @@ mod tests {
             breakdown: Some(Breakdown {
                 volts: 26.0,
                 ohms: Some(0.5),
+                known_to: None,
             }),
             capacitance: Some(1e-9),
         };

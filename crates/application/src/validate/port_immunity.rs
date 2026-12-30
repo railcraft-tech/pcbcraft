@@ -12,7 +12,7 @@ use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::over_time::{expect_schema, named, Expected};
+use super::over_time::{clamp_notes, expect_schema, named, Expected};
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::disturb::{EventArgs, SupplyArgs};
@@ -322,6 +322,11 @@ impl Event {
                 Some(_) => format!("{}: ", told(&what)),
                 None => String::new(),
             };
+            notes.extend(
+                clamp_notes(&result)
+                    .iter()
+                    .map(|own| format!("{sign}{own}")),
+            );
             for (name, expected) in &self.limits {
                 let line = expected.line(name, &result);
                 let line = line.with_context(|| name.clone())?;

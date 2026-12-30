@@ -105,7 +105,7 @@ Written down as they are made, each worker under a heading of their own.
 
 **R-27, parts near a tab.** The note names every part that is too near, once, with the tab that is nearest to it, and `tabs.onEachBoard` lists them for each tab as `tooNear`. Too near is what the search already goes by: 3 mm, and 5 mm for a ceramic capacitor. A capacitor counts as ceramic when its footprint does not begin with `CP`, KiCad's sign for one with a plus and a minus. Before, every reference with a `C` counted.
 
-The list showed that the search was blind behind a connector. It compared places by the worst part alone, and on the decoder J1 is 0.3 mm from every place of its side, so all places were equal and the middle won, 0.59 mm from C603, a 1206. Now the lacks of all parts are added up, as squares, so that one part that nearly touches weighs more than several at half the distance. The same side now gets its tab at 103, with no ceramic capacitor closer than 5 mm.
+The list showed that the search was blind behind a connector. It compared places by the worst part alone, and on the decoder J1 is 0.3 mm from every place of its side, so all places were equal and the middle won, 0.59 mm from C603, a 1206. Now the lacks of all parts are added up, as squares, so that one part that nearly touches weighs more than several at half the distance. The same side now gets its tab of 4 mm at 103, with no ceramic capacitor closer than 5 mm.
 
 **R-29, the width of a tab.** `PanelLimits.tab_mm`, reported in `fabricator.breaks`. Read on 2026-12-30:
 
@@ -115,6 +115,20 @@ The list showed that the search was blind behind a connector. It compared places
 | PCBWay | 2 mm | [Panel requirements for assembly](https://www.pcbway.com/pcb_prototype/Panel_Requirements_for_Assembly.html): "Tab width has to be at least 2mm" |
 
 Tabs of pcbcraft always have holes, so 5 mm holds at JLCPCB. It is a line in the answer and no refusal: a panel of 4 mm tabs can be the only one that a board allows, and then a person asks the factory.
+
+**R-30, what is in the way.** A refusal names the things at each side, first those that close most places, with the place of a pad or a via: `a via of GND (100.45, 102.35)`. Then it names flags that hold all boards. Each was built before it is named, so the hint is no guess: other sides at the same width, and the widest narrower tab at the same sides, in steps of 0.5 mm down to 2 mm. Only when neither holds are both changed.
+
+With names the decoder showed that the refusal itself was wrong. A row of holes passes between two vias at 105.1, and the search went in steps of 0.5 mm. Now it looks again in steps of 0.1 mm where the long steps find nothing, and **the decoder gets the tabs of 5 mm that it was refused**, without a word about flags. KiCad's DRC finds nothing new in this panel, and `JLCPCBDFM` nothing that the board does not have.
+
+To look at more places, the search had to become faster. The edges of a pour are sorted into a grid now (`EdgeGrid`):
+
+| Demo of KiCad | Search without the grid | with it |
+|---|---|---|
+| `video`, three tabs for each long side | 30 s | 0.4 s |
+| `royalblue54L_feather`, refused | 12 s | 0.4 s |
+| `tiny_tapeout` | 2.9 s | 0.1 s |
+
+The hints of a refusal took 0.1 to 1.7 s on these boards. `stickhub` stays refused and says that nothing down to 2 mm helps. `royalblue54L_feather` is told that 2 mm would fit, and that JLCPCB asks for 5.
 
 ### Converters, pairs, and stacks of boards (B)
 

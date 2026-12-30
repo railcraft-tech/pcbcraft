@@ -2,7 +2,9 @@
 //! the files into a scratch folder, compares what the DRC says about them with
 //! what it says about the board, and only then puts them in their place.
 
+mod blockers;
 mod findings;
+mod help;
 mod limits;
 mod places;
 
@@ -48,11 +50,9 @@ pub fn make(files: &dyn PanelFiles, request: &Request) -> Result<(Value, bool)> 
     let rules = source.rules.as_deref();
     let placed = match request.wishes.cut {
         Cut::Tabs => {
-            let finder = Finder::new(&layout, &edges, &source.geometry, rules, request.fab);
+            let finder = Finder::new(layout.clone(), &edges, &source.geometry, rules, request.fab);
             let placed = finder.place(&request.sides);
-            placed.map_err(|why| {
-                anyhow!("{why}. Other rails, --tab-sides, or --tab-width may help")
-            })?
+            placed.map_err(|why| anyhow!("{why}. {}", finder.help(&request.sides)))?
         }
         Cut::VCut => Placed {
             panel: Panel::build(&layout, &edges, &Places::default(), 0.0)?,

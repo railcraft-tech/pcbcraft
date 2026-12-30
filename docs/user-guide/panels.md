@@ -54,7 +54,15 @@ Make a panel of your own when:
 
 pcbcraft looks for places by itself, the same ones on every copy. A tab is at least 3 mm away from parts, and 5 mm from ceramic capacitors, which crack first: breaking a tab bends the board. When a side has no such place, the tab goes where the parts are farthest, and `notes` names **all** that are too near, the ceramic capacitors before the others. Pay attention to large ones, 1206 and up, that lie across the tab. Where a tab would touch copper, a hole, or a part there is none, and `notes` says what is in the way.
 
-A board that cannot be held is refused with the reasons. Then try other `--tab-sides`, a narrower `--tab-width`, or move what is in the way.
+A board that cannot be held is refused. The message names what is in the way at each side, first what closes most places: a pad or a via with its place on the board, a part, or a pour. Then it says which other flags hold all boards. pcbcraft has made the panel with them before it says so, so you do not have to try:
+
+```
+no tab of 5 mm fits at the left at 104.5; in the way: a via of USB_DP (100.55, 106.6), a via of GND (100.45, 102.35).
+This holds all boards: --tab-sides left,right in place of --tab-at (tabs at left=105.1, right=105.1);
+or --tab-width 4 (tabs at left=104.5, right=104.5, but jlcpcb asks for 5 mm)
+```
+
+It tries narrower tabs in steps of 0.5 mm down to 2 mm, and every choice of sides. When nothing holds the boards, it says that too, and then something on the board has to move.
 
 ### Tabs at some sides only
 

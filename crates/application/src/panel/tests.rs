@@ -269,7 +269,7 @@ fn holes_go_into_the_board_as_far_as_copper_lets_them() {
     assert_eq!(of(1.0).unwrap().0["tabs"]["holesIntoBoardMm"], 0.3);
     assert_eq!(of(0.4).unwrap().0["tabs"]["holesIntoBoardMm"], 0.2);
     let error = of(0.15).unwrap_err().to_string();
-    assert!(error.contains("copper at the edge"), "{error}");
+    assert!(error.contains("a track on F.Cu"), "{error}");
 }
 
 #[test]
@@ -382,7 +382,7 @@ fn tabs_stand_where_somebody_puts_them() {
     // On copper there is none, and nothing looks for another place.
     let error = of(&[(Side::Left, 20.0), (Side::Right, 20.0)]).unwrap_err();
     assert!(
-        error.contains("no tab fits at the left at 20") && error.contains("copper"),
+        error.contains("no tab of 5 mm fits at the left at 20; in the way: a track on F.Cu"),
         "{error}"
     );
     let error = of(&[(Side::Top, 99.0)]).unwrap_err();
@@ -425,6 +425,139 @@ fn a_tab_or_a_gap_that_is_too_narrow_for_the_fabricator_is_said() {
     let own = breaks(4.0, 1.0);
     assert_eq!(own.as_array().unwrap().len(), 2, "{own}");
     assert!(own[1].as_str().unwrap().contains("4 mm is under 5 mm"));
+}
+
+/// Holes of a header along the left and the right side, with room of `free` mm
+/// around the middle.
+fn header(free: f64) -> BoardGeometry {
+    let hole = |x: f64, y: f64, pad: &str| {
+        let outline = Outline::Circle {
+            center: Point::new(x, y),
+            radius: 0.5,
+        };
+        let mut own = shape(Source::Hole, "drill", Some("J7"), outline);
+        own.pad = Some(pad.into());
+        own
+    };
+    let y = |index: i32| {
+        15.0 + f64::from(index.signum()) * (free / 2.0 + 0.5)
+            + 2.0 * f64::from(index - index.signum())
+    };
+    let places = (-7..=7).filter(|index| *index != 0);
+    let mut shapes: Vec<Shape> = places
+        .flat_map(|index| {
+            let left = hole(0.7, y(index), &format!("L{index}"));
+            [left, hole(19.3, y(index), &format!("R{index}"))]
+        })
+        .collect();
+    // Nothing at the top and the bottom either.
+    for at in [1.0, 29.0] {
+        let track = rectangle(Point::new(10.0, at), 20.0, 1.9);
+        let mut track = shape(Source::Track, "B.Cu", None, track);
+        track.net = Some("SDA".into());
+        shapes.push(track);
+    }
+    board(20.0, 30.0, shapes)
+}
+
+#[test]
+fn a_refusal_names_what_is_in_the_way_and_what_would_fit() {
+    let files = fake(header(4.2));
+    let square = wishes(2, 2, Cut::Tabs, Rails::Frame);
+    let error = asked(&files, square, TabSides::Auto)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("no tab of 5 mm fits at the left and right; in the way at the left: "),
+        "{error}"
+    );
+    // The two holes beside the middle close more places than those at the ends.
+    assert!(error.contains("pad L1 of J7 (0.7, 17.6)"), "{error}");
+    assert!(error.contains("a track of SDA on B.Cu"), "{error}");
+    assert_eq!(error.matches("at the left and right").count(), 1, "{error}");
+    assert!(
+        error.contains("This holds all boards: --tab-width 4.5 (tabs at left=15, right=15, but jlcpcb asks for 5 mm)"),
+        "{error}"
+    );
+    // And it does.
+    let narrow = Wishes {
+        tab_mm: 4.5,
+        ..square
+    };
+    let (answer, _) = asked(&files, narrow, TabSides::Auto).unwrap();
+    assert_eq!(at(&answer, "left"), [15.0]);
+    // Two columns do not hang at the left alone, whatever the width.
+    let error = asked(&files, narrow, on(&[Side::Left])).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("fall apart"), "{error}");
+    assert!(error.contains("--tab-sides left,right (tabs"), "{error}");
+}
+
+#[test]
+fn a_refusal_says_when_nothing_helps() {
+    let files = fake(header(0.5));
+    let square = wishes(2, 2, Cut::Tabs, Rails::Frame);
+    let error = asked(&files, square, TabSides::Auto)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Tabs down to 2 mm do not hold them either"),
+        "{error}"
+    );
+    let mut places = Places::default();
+    places.add(Side::Left, 15.0);
+    let error = asked(&files, square, TabSides::At(places)).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("Tabs down to 2 mm do not hold"), "{error}");
+}
+
+#[test]
+fn a_place_that_is_closed_leads_to_the_next_free_one() {
+    let shapes = vec![copper(1.0, 15.0, 1.9)];
+    let files = fake(board(30.0, 30.0, shapes));
+    let column = wishes(2, 1, Cut::Tabs, Rails::Frame);
+    let mut places = Places::default();
+    places.add(Side::Left, 15.0);
+    let error = asked(&files, column, TabSides::At(places)).unwrap_err();
+    let error = error.to_string();
+    assert!(
+        error.contains("--tab-sides left in place of --tab-at (tabs at left="),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_hint_for_places_adds_a_side_when_the_boards_need_one() {
+    let files = fake(board(30.0, 30.0, Vec::new()));
+    let row = wishes(1, 2, Cut::Tabs, Rails::Frame);
+    let mut places = Places::default();
+    places.add(Side::Left, 15.0);
+    let error = asked(&files, row, TabSides::At(places)).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("fall apart"), "{error}");
+    assert!(
+        error.contains("This holds all boards: --tab-sides left,right in place of --tab-at (tabs at left=15, right=15)"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_row_of_holes_passes_between_two_vias() {
+    // Holes and vias are 1 mm apart, so all or none are in the way. At no place in
+    // steps of half a millimetre are the holes far enough from both neighbours.
+    let via = |y: f64| {
+        let outline = Outline::Circle {
+            center: Point::new(0.3, y),
+            radius: 0.25,
+        };
+        shape(Source::Via, "F.Cu", None, outline)
+    };
+    let shapes = (0..30).map(|index| via(f64::from(index) + 0.65)).collect();
+    let files = fake(board(20.0, 30.0, shapes));
+    let column = wishes(2, 1, Cut::Tabs, Rails::Frame);
+    let (answer, _) = asked(&files, column, on(&[Side::Left])).unwrap();
+    let place = at(&answer, "left")[0];
+    assert!((place * 2.0).fract().abs() > 1e-6, "{answer}");
 }
 
 #[test]

@@ -8,6 +8,7 @@ mod contact;
 mod corners;
 mod custom;
 mod draft;
+mod edge_grid;
 mod facts;
 mod frame;
 mod islands;
@@ -30,6 +31,7 @@ pub use custom::{
     Quantity, Side, Unread, Yard, FILLED_LENGTHS,
 };
 pub use draft::{footprint_motion, joined_copper, map_outline, opposite_layer, Change, Placement};
+pub use edge_grid::EdgeGrid;
 pub use facts::{BoardFacts, Dielectric, EmptyZone};
 pub use islands::{Cells, Each, Islands};
 pub use necks::{distances, necks, Neck};

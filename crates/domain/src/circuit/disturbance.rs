@@ -50,6 +50,9 @@ pub struct Supply {
     pub ohms: f64,
 }
 
+/// Before the names of its parts and nets.
+const PREFIX: &str = "event ";
+
 /// How long the supply takes to go down and up.
 const DIP_EDGE: f64 = 1e-6;
 
@@ -108,6 +111,11 @@ impl Disturbance {
         }
     }
 
+    /// Whether a part has the name of one that a generator is made of.
+    pub fn is_part(name: &str) -> bool {
+        name.starts_with(PREFIX)
+    }
+
     /// How long it takes to see what it does.
     pub fn duration(&self) -> f64 {
         match self {
@@ -146,9 +154,9 @@ impl Disturbance {
         let mut own = Vec::new();
         let mut add = |name: &str, nets: [&str; 2], element: Element| {
             own.push(Part {
-                name: format!("event {name}"),
+                name: format!("{PREFIX}{name}"),
                 nets: nets.map(|net| match net.strip_prefix('*') {
-                    Some(inner) => format!("event {inner}"),
+                    Some(inner) => format!("{PREFIX}{inner}"),
                     None => net.to_string(),
                 }),
                 gate: None,

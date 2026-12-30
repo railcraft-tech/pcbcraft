@@ -10,6 +10,7 @@ use super::limits::{beyond, is_above, limit_schema, Limits, Reading};
 use super::validator::Line;
 use crate::circuit::arguments::amount;
 use crate::circuit::measure::{signal_of, unit_of, Window};
+use crate::circuit::spec::Named;
 
 /// The schema lets one of three through: a signal with limits, a signal with a
 /// level and the longest time beyond it, and the energy of a part with limits.
@@ -26,15 +27,24 @@ pub(super) struct Expected {
     to: Option<Value>,
 }
 
-/// The nets that limits name, each with its place in the file.
-pub(super) fn named_nets<'a>(
-    limits: impl Iterator<Item = (&'a String, &'a Expected)>,
-) -> Vec<(String, String)> {
-    let nets = limits.flat_map(|(name, own)| {
-        let nets = own.nets().into_iter();
-        nets.map(move |net| (format!("expect {name}"), net))
-    });
-    nets.collect()
+/// The nets and parts that limits name.
+pub(super) fn named<'a>(limits: impl Iterator<Item = (&'a String, &'a Expected)>) -> Named {
+    let mut named = Named::default();
+    for (name, own) in limits {
+        let place = format!("expect {name}");
+        named
+            .parts
+            .extend(own.energy.clone().map(|part| (place.clone(), part)));
+        match own.signal.as_ref().map(signal_of) {
+            Some(Ok(Signal::Net(net))) => named.nets.push((place, net)),
+            Some(Ok(Signal::Between(one, other))) => {
+                named.nets.extend([(place.clone(), one), (place, other)]);
+            }
+            Some(Ok(Signal::Current(part))) => named.parts.push((place, part)),
+            Some(Err(_)) | None => {}
+        }
+    }
+    named
 }
 
 /// The schema of `expect`: limits by their names. `more` are keys that a test
@@ -87,16 +97,6 @@ pub(super) fn expect_schema(more: &Value) -> Value {
 }
 
 impl Expected {
-    /// The nets that its signal names.
-    pub fn nets(&self) -> Vec<String> {
-        let signal = self.signal.as_ref().map(signal_of);
-        match signal {
-            Some(Ok(Signal::Net(net))) => vec![net],
-            Some(Ok(Signal::Between(one, other))) => vec![one, other],
-            Some(Ok(Signal::Current(_)) | Err(_)) | None => Vec::new(),
-        }
-    }
-
     /// The signal that it is about, unless it is about energy.
     pub fn measured(&self) -> Result<Option<(Signal, Unit)>> {
         let signal = self.signal.as_ref().map(signal_of).transpose()?;

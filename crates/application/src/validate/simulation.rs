@@ -9,7 +9,7 @@ use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::over_time::{expect_schema, named_nets, Expected};
+use super::over_time::{expect_schema, named, Expected};
 use super::scheduler::TestContext;
 use super::validator::{ready_jobs, spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::spec::{with_circuit, CircuitSpec};
@@ -74,7 +74,7 @@ impl ValidatorInterface for Simulation {
             return Vec::new();
         };
         let graph = ctx.graph.load(Path::new(&spec.circuit.project));
-        graph.map_or(Vec::new(), |graph| spec.unknown_nets(&graph))
+        graph.map_or(Vec::new(), |graph| spec.unknown_names(&graph))
     }
 
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
@@ -101,9 +101,9 @@ impl Spec {
         Ok(lines)
     }
 
-    fn unknown_nets(&self, graph: &NetGraph) -> Vec<String> {
+    fn unknown_names(&self, graph: &NetGraph) -> Vec<String> {
         self.circuit
-            .unknown_nets(graph, &named_nets(self.expect.iter()))
+            .unknown_names(graph, &named(self.expect.iter()))
     }
 }
 
@@ -302,16 +302,36 @@ mod tests {
             "b": { "signal": ["VOUT", "GND"], "max": "3V" },
             "c": { "signal": "I(wire)", "max": "3A" }
         }));
-        let unknown = own.unknown_nets(&graph());
+        let unknown = own.unknown_names(&graph());
         assert_eq!(unknown.len(), 1, "{unknown:?}");
         assert!(
             unknown[0].starts_with("expect b: no net 'VOUT'"),
             "{unknown:?}"
         );
         own.circuit.set_ground("GNDD");
-        let unknown = own.unknown_nets(&graph());
+        let unknown = own.unknown_names(&graph());
         assert!(
             unknown[0].starts_with("ground: no net 'GNDD'"),
+            "{unknown:?}"
+        );
+    }
+
+    #[test]
+    fn a_part_that_nobody_has_is_known_before_the_simulation() {
+        let own = spec(json!({
+            "a": { "energy": "wier", "max": "3J" },
+            "b": { "signal": "I(C7)", "max": "3A" },
+            // Named in the file, and not fitted.
+            "c": { "energy": "C2", "max": "3J" }
+        }));
+        let unknown = own.unknown_names(&graph());
+        assert_eq!(unknown.len(), 2, "{unknown:?}");
+        assert!(
+            unknown[0].starts_with("expect a: no part 'wier'; known: 'C1'"),
+            "{unknown:?}"
+        );
+        assert!(
+            unknown[1].starts_with("expect b: no part 'C7'"),
             "{unknown:?}"
         );
     }

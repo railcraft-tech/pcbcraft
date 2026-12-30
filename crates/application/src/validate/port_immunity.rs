@@ -13,7 +13,7 @@ use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::over_time::{expect_schema, named_nets, Expected};
+use super::over_time::{expect_schema, named, Expected};
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::disturb::{EventArgs, SupplyArgs};
@@ -176,7 +176,7 @@ impl ValidatorInterface for PortImmunity {
         let mut wrong = spec.unknown_events();
         if let Ok(graph) = ctx.graph.load(Path::new(&spec.circuit.project)) {
             wrong.extend(spec.unknown_pins(&graph));
-            wrong.extend(spec.unknown_nets(&graph));
+            wrong.extend(spec.unknown_names(&graph));
         }
         wrong
     }
@@ -239,15 +239,19 @@ impl Spec {
         wrong.map(|err| format!("port: {err}")).collect()
     }
 
-    fn unknown_nets(&self, graph: &NetGraph) -> Vec<String> {
+    fn unknown_names(&self, graph: &NetGraph) -> Vec<String> {
         let limits = self.expect.iter();
         let limits = limits.map(|(name, limit)| (name, &limit.expected));
-        let mut named = named_nets(limits);
+        let mut named = named(limits);
+        // Those of the generator join the circuit with the event.
+        named.parts.retain(|(_, part)| !Disturbance::is_part(part));
         // A port that no part of the circuit is on.
         if let Ok(net) = net_of(graph, &self.port.pin) {
-            named.push((format!("port: {} is on {net}", self.port.pin), net));
+            named
+                .nets
+                .push((format!("port: {} is on {net}", self.port.pin), net));
         }
-        self.circuit.unknown_nets(graph, &named)
+        self.circuit.unknown_names(graph, &named)
     }
 
     fn events(self, graph: &NetGraph) -> Result<Vec<Event>> {
@@ -459,11 +463,26 @@ mod tests {
         let wrong = spec.unknown_pins(&graph);
         assert_eq!(wrong.len(), 1, "{wrong:?}");
         assert!(wrong[0].starts_with("port: J1: no pin '2'"), "{wrong:?}");
-        let wrong = spec.unknown_nets(&graph);
+        let wrong = spec.unknown_names(&graph);
         assert_eq!(wrong.len(), 1, "{wrong:?}");
         assert!(
             wrong[0].starts_with("port: J1.1 is on VBUS: no net 'VBUS'"),
             "{wrong:?}"
         );
+    }
+
+    #[test]
+    fn a_limit_may_be_about_the_generator() {
+        let mut spec = PortImmunity.scaffold("board.kicad_pro");
+        spec["schematic"] = json!({});
+        spec["port"]["pin"] = "J1.7".into();
+        spec["expect"] = json!({
+            "inrush": { "signal": "I(event feed)", "max": "10A" },
+            "clamp": { "energy": "clmp", "max": "1J" }
+        });
+        let spec: Spec = serde_json::from_value(spec).unwrap();
+        let wrong = spec.unknown_names(&NetGraph::default());
+        assert_eq!(wrong.len(), 1, "{wrong:?}");
+        assert!(wrong[0].starts_with("expect clamp: no part 'clmp'; did you mean 'clamp'"));
     }
 }

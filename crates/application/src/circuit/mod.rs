@@ -342,6 +342,12 @@ impl Circuit {
         Ok(self.model.known_net(name)?)
     }
 
+    /// An error with the names that it has, when there is no such part.
+    pub(crate) fn known_part(&self, name: &str) -> Result<()> {
+        self.model.index(name)?;
+        Ok(())
+    }
+
     /// What the circuit leaves out, for a person.
     pub fn gaps(&self) -> Vec<String> {
         self.model.gaps()

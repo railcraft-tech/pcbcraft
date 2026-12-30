@@ -11,6 +11,7 @@ Built after [plan 018](context/plans/018-what-was-left-open.md).
 - `d.improve()` connects what `d.autoroute` left open: it clears narrow places, moves small parts beside them, and routes again.
 - `d.widen(#{ net, to })`: wider tracks for a net as far as there is room, and what is in the way where there is none.
 - `geometry find-free` for a via says in `almost` why there is no place: where one nearly fits, what is in the way, and how much is missing.
+- `d.apply()` changes texts and lines on a board that is open in KiCad too, with version 0.2 or later of `pcbcraft-kicad-bridge`.
 
 ### Fixed
 

@@ -4,12 +4,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Context;
-use pcbcraft_domain::geometry::{Locks, Pick, Point, Snag, TrackAngle};
+use pcbcraft_domain::geometry::{
+    BoardGeometry, Locks, Pick, Point, Print, Restyle, Snag, Text, TrackAngle,
+};
+use pcbcraft_domain::schematic::Align;
 use pcbcraft_domain::validate::{Severity, Violation, ViolationItem};
 use serde_json::{json, Value};
 
 use super::*;
-use crate::geometry::{samples, Draft, MoveTo, ZoneOptions};
+use crate::geometry::{samples, Draft, MoveTo, TextOptions, ZoneOptions};
 use crate::ports::{BoardEditor, DocumentKind, FoundKicad, OpenDocument, Original, Part};
 
 const BOARD: &str = "/b/radio.kicad_pcb";
@@ -31,6 +34,8 @@ struct State {
     wrong: &'static str,
     /// What goes wrong in KiCad.
     fault: Fault,
+    /// The bridge knows texts and lines.
+    can_print: bool,
 }
 
 /// What is on a board. Its text has a line for each.
@@ -77,6 +82,7 @@ impl World {
             steps: Vec::new(),
             wrong: "nothing",
             fault: Fault::None,
+            can_print: true,
         };
         Self(Arc::new(Mutex::new(state)))
     }
@@ -238,6 +244,11 @@ impl BoardEditor for World {
 impl OpenBoard for World {
     fn is_in_kicad(&self) -> bool {
         !self.state().running.is_empty()
+    }
+
+    fn can_print(&mut self) -> Result<()> {
+        ensure!(self.state().can_print, "the bridge is too old");
+        Ok(())
     }
 
     fn backup(&self) -> Option<PathBuf> {
@@ -564,6 +575,91 @@ fn a_zone_is_refused_while_kicad_has_the_board() {
     only.keepout(&["F.Cu".into()], &corners).unwrap();
     let error = world.apply(&only, |_| {}).unwrap_err().to_string();
     assert!(error.contains("only temporary keepouts"), "{error}");
+}
+
+#[test]
+fn a_text_goes_onto_a_board_that_is_open_when_the_bridge_knows_texts() {
+    let with_text = || {
+        let mut draft = draft();
+        let at = Point::new(0.0, -8.0);
+        let text = draft.print_text("USB", at, &TextOptions::default());
+        assert_eq!(text.unwrap()["ok"], true);
+        draft
+    };
+    let world = World::new();
+    let answer = world.apply(&with_text(), |it| it.name = None).unwrap();
+    assert_eq!(answer["saved"], true, "{answer}");
+    assert_eq!(answer["name"], "GND: 2 tracks, 1 via, 1 print change");
+    assert!(world.state().file.contains("USB"));
+
+    // It goes with everything else that KiCad's DRC does not like.
+    let world = World::with(|state| state.wrong = "print");
+    let answer = world.apply(&with_text(), |_| {}).unwrap();
+    assert_eq!(answer["takenBack"], true, "{answer}");
+    assert!(world.untouched());
+
+    let world = World::with(|state| state.can_print = false);
+    let error = world.apply(&with_text(), |_| {}).unwrap_err();
+    let told = format!("{error:#}");
+    assert!(
+        told.contains("change 3") && told.contains("too old"),
+        "{told}"
+    );
+    assert!(world.untouched());
+}
+
+/// KiCad gets the whole part again when one of its texts changes.
+#[test]
+fn a_text_of_a_part_that_kicad_would_damage_changes_only_in_the_file() {
+    let draft = |snags: Vec<Snag>| {
+        let plain = samples::draft();
+        let mut board = BoardGeometry::clone(plain.board());
+        board.footprints[0].snags = snags;
+        board.prints.push(Print {
+            id: "id-R1".into(),
+            layer: "F.Fab".into(),
+            part: Some("R1".into()),
+            locked: false,
+            shapes: 0..0,
+            text: Some(Text {
+                words: "10k".into(),
+                field: Some("Value".into()),
+                at: Point::new(0.0, 0.0),
+                rotation: 0.0,
+                height: 1.0,
+                width: 1.0,
+                stroke: None,
+                across: Align::Centre,
+                down: Align::Centre,
+                is_mirrored: false,
+                stays_upright: true,
+                is_hidden: true,
+            }),
+        });
+        let mut draft = Draft::new(Arc::new(board), Arc::clone(plain.rules()));
+        let look = Restyle {
+            height: Some(0.8),
+            ..Restyle::default()
+        };
+        draft.restyle("R1.Value", look).unwrap();
+        draft
+    };
+    let error = World::new().apply(&draft(vec![Snag::Group]), |_| {});
+    let told = format!("{:#}", error.unwrap_err());
+    assert!(
+        told.contains("a text of R1") && told.contains(Snag::Group.as_str()),
+        "{told}"
+    );
+    let dry = |it: &mut Proposal| it.dry_run = true;
+    let closed = World::with(|state| {
+        state.running.clear();
+        state.locked = false;
+    });
+    // A text box is in the way only when the part is slanted.
+    for (world, snag) in [(closed, Snag::Group), (World::new(), Snag::TextBox)] {
+        let answer = world.apply(&draft(vec![snag]), dry).unwrap();
+        assert_eq!(answer["items"][0]["of"], "R1", "{answer}");
+    }
 }
 
 #[test]

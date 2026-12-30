@@ -1,4 +1,4 @@
-//! Moves of a draft that KiCad's API cannot make.
+//! What of a draft KiCad's API cannot do to a part.
 
 use pcbcraft_domain::geometry::{Change, Placement, Snag};
 use serde_json::{json, Value};
@@ -9,6 +9,12 @@ impl Draft {
     /// Why a part cannot be brought to a place through KiCad's API.
     pub(crate) fn stuck(&self, reference: &str, to: Placement) -> Option<&'static str> {
         self.snag(reference, to, true).map(Snag::as_str)
+    }
+
+    /// Why a part does not come back through KiCad's API as it was, even when it
+    /// stays where it is.
+    pub(crate) fn damaged(&self, reference: &str) -> Option<&'static str> {
+        self.stuck(reference, self.home(reference))
     }
 
     /// What stops a part on its way through KiCad's API, or in the text of the

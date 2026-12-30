@@ -390,7 +390,7 @@ for dy in [-3, 3, -5, 5] {
 d.items()
 ```
 
-`apply` changes texts and lines only on [a board that is not open](../kicad.md#a-board-that-is-not-open), like [zones](#zoneargs).
+On a board that is open in KiCad, `apply` changes texts and lines only with version 0.2 or later of the [bridge](../kicad.md#the-kicad-bridge). With an older one, close the board first.
 
 ### .line(args)
 

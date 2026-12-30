@@ -432,14 +432,21 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
                 steps.push((item.id, step));
             }
             Change::Zone(zone) => {
-                only_in_file(desk, item.id, "adds zones", "draw the zone")?;
+                // What takes a zone back exactly was never tried with KiCad.
+                ensure!(
+                    !desk.open.is_in_kicad(),
+                    "change {}: pcbcraft adds zones only in the file of a board that is not \
+                     open. Close the board in KiCad and apply again, or draw the zone there",
+                    item.id
+                );
                 let id = Uuid::new_v4().to_string();
                 let zone = zone.clone();
                 steps.push((item.id, Step::AddZone { id, zone }));
             }
             Change::Print(change) => {
-                only_in_file(desk, item.id, "changes texts and lines", "do it")?;
-                let made = print_steps(draft, change, &parts);
+                let made = desk.open.can_print();
+                let in_kicad = desk.open.is_in_kicad();
+                let made = made.and_then(|()| print_steps(draft, change, &parts, in_kicad));
                 let made = made.with_context(|| format!("change {}", item.id))?;
                 steps.extend(made.into_iter().map(|step| (item.id, step)));
             }
@@ -456,18 +463,12 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
     Ok(steps)
 }
 
-/// Refuses what only the file of a board can get, because the bridge to an open
-/// KiCad does not know it.
-fn only_in_file(desk: &Desk, change: u32, does: &str, instead: &str) -> Result<()> {
-    ensure!(
-        !desk.open.is_in_kicad(),
-        "change {change}: pcbcraft {does} only in the file of a board that is not open. Close the \
-         board in KiCad and apply again, or {instead} there"
-    );
-    Ok(())
-}
-
-fn print_steps(draft: &Draft, change: &PrintChange, parts: &[Part]) -> Result<Vec<Step>> {
+fn print_steps(
+    draft: &Draft,
+    change: &PrintChange,
+    parts: &[Part],
+    in_kicad: bool,
+) -> Result<Vec<Step>> {
     let new_id = || Uuid::new_v4().to_string();
     Ok(match change {
         PrintChange::Add(print) => {
@@ -486,6 +487,13 @@ fn print_steps(draft: &Draft, change: &PrintChange, parts: &[Part]) -> Result<Ve
                     let part = named
                         .next()
                         .with_context(|| format!("there is no {reference}"))?;
+                    // KiCad gets the whole part again, as when it moves.
+                    if let Some(why) = draft.damaged(reference).filter(|_| in_kicad) {
+                        bail!(
+                            "a text of {reference} cannot change through KiCad's API: {why}. \
+                             Change it by hand in KiCad, or close the board there and apply again"
+                        );
+                    }
                     (part.id.clone(), reference.clone())
                 }
                 None => {

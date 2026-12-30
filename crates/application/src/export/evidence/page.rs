@@ -188,8 +188,9 @@ impl Evidence {
         let pictures = self.pictures.iter().enumerate();
         let pictures = pictures.map(|(index, own)| {
             let gap = if index == 0 { "" } else { "\n" };
-            let title = own.chart.title.as_deref().unwrap_or_default();
-            format!("{gap}![{}](<{}>)\n", literal(title), own.picture)
+            // What it shows stands in the picture. The caption says which test it is.
+            let name = format!("{} in {}", title(&own.name), own.name.file);
+            format!("{gap}![{}](<{}>)\n", literal(&name), own.picture)
         });
         pictures.collect()
     }

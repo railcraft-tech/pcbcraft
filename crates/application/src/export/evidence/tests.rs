@@ -181,12 +181,12 @@ fn nothing_that_a_run_ends_with_is_left_out() {
 
 #[test]
 fn each_curve_gets_a_picture_with_a_name_of_its_own() {
-    let chart = |title: &str| Chart::over_time(Some(title.into()), Vec::new());
+    let chart = || Chart::over_time(Some("level V(a)".into()), Vec::new());
     let mut own = evidence();
     assert!(!own.page().contains("## Charts"));
-    own.run.tests[0].charts = vec![chart("level V(a|b)"), chart("level, again")];
+    own.run.tests[0].charts = vec![chart(), chart()];
     own.run.tests[0].name.subtest = Some("a/b".into());
-    own.run.tests[1].charts = vec![chart("peak VIN")];
+    own.run.tests[1].charts = vec![chart()];
     own.run.tests[1].name.subtest = Some("A:b".into());
     own.picture_in("board charts");
     assert_eq!(
@@ -195,11 +195,11 @@ fn each_curve_gets_a_picture_with_a_name_of_its_own() {
             .skip(3)
             .collect::<Vec<_>>(),
         [
-            r"![level V(a\|b)](<board charts/plug-a-b.png>)",
+            "![Simulation.a/b in plug](<board charts/plug-a-b.png>)",
             "",
-            "![level, again](<board charts/plug-a-b-2.png>)",
+            "![Simulation.a/b in plug](<board charts/plug-a-b-2.png>)",
             "",
-            "![peak VIN](<board charts/plug-A-b-3.png>)",
+            "![Simulation.A:b in plug](<board charts/plug-A-b-3.png>)",
         ]
     );
     let data = serde_json::to_value(own).unwrap();

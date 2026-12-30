@@ -106,6 +106,25 @@ Written down as they are made, each worker under a heading of their own.
 
 Measured while three other builds ran on the same 16 processors. jetson-agx-thor-baseboard and vme-wren cannot be read at all, because pcbcraft does not know `gr_arc` and `gr_rect` in a pad.
 
+**`converter-loop` (L-Y26).**
+
+- It only warns. What a converter is follows from names, and a wrong guess must not fail a build.
+- The nets around the inductor do not tell a buck from a boost, the names of the pins do: a chip fed from the far end of the inductor steps up, one fed from elsewhere steps down. Both boards of dcc-hardware have no names of pins in the board file, so they are read from the schematic as well.
+- Not judged, but named: transistors outside of the chip, an inductor to ground, and names that fit both ways.
+- The way is straight from pad edge to pad edge, as in `cap-loops`. So it is never too long, and a detour of the track is not seen.
+- A missing small capacitor is only reported when the nearest one is farther than 3 mm there and back. On the Jetson board two converters have 22 µF at 2.5 mm and no 100 nF, which is what their datasheet draws. The inductance is the one of the package, not of the value. For the same reason small means up to 1 µF, as in `decoupling`, and not 100 nF.
+- A capacitor below 10 nF does not count: without this rule 47 pF for the radio at `U1` of longfred-v1b hid that the next one is 4.3 mm away.
+
+| Board | Converters | Result |
+|---|---|---|
+| longfred-v1b on 2026-12-29 | charger U3, boost U9, buck in U1 | U3: 5.5 mm from PMID through 22 µF, U9: 4.2 mm from VOUT through 22 µF, no small one, no place for a snubber: all three points of the report |
+| longfred-v1b today | the same | 1.8, 1.8, and 4.3 mm, right. The places for the snubbers are found |
+| plux22-decoder, its programming board | 2 bucks; 1 boost with a diode, 1 buck | 1.0 to 3.5 mm, right |
+| CM5_MINIMA_3, One-Air-Max, RoyalBlue54L (demos) | 4 bucks, 1 buck-boost charger | 0.9 to 3.2 mm, right |
+| jetson-agx-thor-baseboard, vme-wren (demos, pads rewritten) | 16 bucks, 4 of them in one chip | 0.8 to 4.8 mm, nothing to report |
+| pic_programmer (demo) | 1 boost with a diode | 32 mm through an axial 22 µF: true |
+| 12 other demos | none | nothing said, also not about filters with an inductor |
+
 ### Solids and logic (C)
 
 ### Drafts and the router (me)

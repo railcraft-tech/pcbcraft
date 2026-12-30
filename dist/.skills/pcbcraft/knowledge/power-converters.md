@@ -146,7 +146,8 @@ Output at lowest, nominal, and highest input, each at no, half, and full load. T
 ## Check it with pcbcraft
 
 - `geometry_get_distance_between` for chip and capacitor, inductor, and divider. `geometry_find_symbol` for the pad positions.
-- [cap-loops](../scripts/cap-loops.rhai) with `chip=U3`: for each capacitor the way from pin to capacitor and back, the vias beside it, and the vias in the exposed pad. Buck: the row of VIN and ground, below 6 mm. Boost: the row of VOUT and ground.
+- `converter-loop` measures the hot loop and looks for a small ceramic and a snubber. Goal: below 6 mm.
+- [cap-loops](../scripts/cap-loops.rhai) with `chip=U3`, when `converter-loop` does not judge the chip: the way to each capacitor and back, its vias, and those in the exposed pad. Buck: the row of VIN and ground. Boost: VOUT and ground.
 - `switching-copper` measures the switch node (warns at 25 mm², fails at 100). `inductor-leakage` measures the distance to sensitive parts.
 - `Divider` with `expect` for VOUT, `VoltageRating` for the capacitors.
 - `net_dump` on the switch node and FB: length, vias.

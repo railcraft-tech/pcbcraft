@@ -43,6 +43,8 @@ pub struct Design {
     pub pin_types: HashMap<String, String>,
     /// Name of a pin in its symbol, such as `VBUS`, by `U1.36`.
     pub pin_names: HashMap<String, String>,
+    /// References of the parts that are marked "do not populate".
+    pub unfitted: HashSet<String>,
     pub rules: Option<Arc<ClearanceRules>>,
 }
 
@@ -223,6 +225,10 @@ impl<'a> Model<'a> {
             .map(String::as_str)
     }
 
+    pub fn is_fitted(&self, part: &Part) -> bool {
+        !self.design.unfitted.contains(&part.reference)
+    }
+
     /// Differential pairs by their names, the positive net first. Both halves
     /// have tracks.
     pub fn pairs(&self) -> Vec<[&str; 2]> {
@@ -273,6 +279,11 @@ impl<'a> Model<'a> {
         }
         let nearest = grounds.iter().skip(1).position(|is_ground| *is_ground);
         gaps.iter().take(nearest.unwrap_or(0) + 1).sum()
+    }
+
+    /// From one outer layer to the other.
+    pub fn height_mm(&self) -> f64 {
+        self.gaps().iter().sum()
     }
 
     /// The insulation between each copper layer and the next, front to back.

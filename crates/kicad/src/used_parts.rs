@@ -60,6 +60,7 @@ impl SchematicSymbols for KiCad {
                     sheet: file_name.clone(),
                     path: symbol.path,
                     uuid: symbol.uuid,
+                    pins: symbol.pins,
                 });
             }
         }

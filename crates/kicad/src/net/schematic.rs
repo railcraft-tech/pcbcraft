@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 use pcbcraft_domain::net::Component;
 use pcbcraft_domain::parts::{LCSC_FALLBACK_FIELD, LCSC_FIELDS};
@@ -118,18 +120,50 @@ pub struct PlacedSymbol {
     pub uuid: String,
     /// Sheet path from `(instances (path …))`. Empty when the file has no instances.
     pub path: String,
+    /// Names of its pins by their numbers, those of every unit.
+    pub pins: BTreeMap<String, String>,
 }
 
 /// Placed symbols outside `lib_symbols`. A symbol with several instances
 /// yields one entry each; `project` works as in [`components_and_sheets`].
 pub fn placed_symbols(text: &str, project: &str) -> Result<Vec<PlacedSymbol>> {
     let expr = parse(text)?;
+    let library = children(&expr)
+        .iter()
+        .find(|child| head(child) == Some("lib_symbols"));
+    let library = library.map(children).unwrap_or_default().iter();
+    let pins = library.filter_map(|symbol| {
+        let mut pins = BTreeMap::new();
+        collect_pins(symbol, &mut pins);
+        Some((atom_at(symbol, 1)?.to_string(), pins))
+    });
     let mut symbols = Vec::new();
-    collect_placed(&expr, project, &mut symbols);
+    collect_placed(&expr, project, &pins.collect(), &mut symbols);
     Ok(symbols)
 }
 
-fn collect_placed(expr: &SExpr, project: &str, symbols: &mut Vec<PlacedSymbol>) {
+/// Pin names by symbol, then by number.
+type PinNames = BTreeMap<String, BTreeMap<String, String>>;
+
+fn collect_pins(symbol: &SExpr, pins: &mut BTreeMap<String, String>) {
+    for child in children(symbol) {
+        match head(child) {
+            Some("symbol") => collect_pins(child, pins),
+            Some("pin") => {
+                let named = |name| {
+                    let own = children(child).iter().find(|own| head(own) == Some(name));
+                    own.and_then(|own| atom_at(own, 1))
+                };
+                if let (Some(number), Some(name)) = (named("number"), named("name")) {
+                    pins.insert(number.to_string(), name.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_placed(expr: &SExpr, project: &str, pins: &PinNames, symbols: &mut Vec<PlacedSymbol>) {
     let Some(name) = head(expr) else {
         return;
     };
@@ -137,23 +171,26 @@ fn collect_placed(expr: &SExpr, project: &str, symbols: &mut Vec<PlacedSymbol>) 
         return;
     }
     if name == "symbol" {
-        symbols.extend(placed_from(expr, project));
+        symbols.extend(placed_from(expr, project, pins));
         return;
     }
     for child in children(expr).iter().skip(1) {
-        collect_placed(child, project, symbols);
+        collect_placed(child, project, pins, symbols);
     }
 }
 
-fn placed_from(expr: &SExpr, project: &str) -> Vec<PlacedSymbol> {
-    let mut lib_id = false;
+fn placed_from(expr: &SExpr, project: &str, pins: &PinNames) -> Vec<PlacedSymbol> {
+    let mut lib_id = None;
+    // The name in this file, when the symbol was changed in it.
+    let mut lib_name = None;
     let mut value = String::new();
     let mut property_reference = None;
     let mut uuid = String::new();
     let mut instances = Vec::new();
     for child in children(expr).iter().skip(1) {
         match head(child) {
-            Some("lib_id") => lib_id = true,
+            Some("lib_id") => lib_id = atom_at(child, 1),
+            Some("lib_name") => lib_name = atom_at(child, 1),
             Some("uuid") => {
                 if let Some(id) = atom_at(child, 1) {
                     uuid = id.to_string();
@@ -172,15 +209,18 @@ fn placed_from(expr: &SExpr, project: &str) -> Vec<PlacedSymbol> {
             _ => {}
         }
     }
-    if !lib_id {
+    let Some(lib_id) = lib_id else {
         return Vec::new();
-    }
+    };
+    let pins = pins.get(lib_name.unwrap_or(lib_id));
+    let pins = pins.cloned().unwrap_or_default();
     if instances.is_empty() {
         return vec![PlacedSymbol {
             reference: property_reference.unwrap_or_default(),
             value,
             uuid,
             path: String::new(),
+            pins,
         }];
     }
     instances
@@ -190,6 +230,7 @@ fn placed_from(expr: &SExpr, project: &str) -> Vec<PlacedSymbol> {
             value: value.clone(),
             uuid: uuid.clone(),
             path,
+            pins: pins.clone(),
         })
         .collect()
 }
@@ -351,6 +392,9 @@ mod tests {
     (symbol "Device:R"
       (property "Reference" "R" (at 0 0 0))
       (property "Value" "R" (at 0 0 0))
+      (symbol "R_1_1"
+        (pin passive line (at 0 0 0) (length 1) (name "VIN" (effects)) (number "1" (effects)))
+      )
     )
   )
   (symbol
@@ -372,6 +416,10 @@ mod tests {
         assert_eq!(symbols[0].reference, "R1");
         assert_eq!(symbols[0].value, "10k");
         assert_eq!(symbols[0].uuid, "11111111-2222-3333-4444-555555555555");
+        assert_eq!(
+            symbols[0].pins,
+            [("1".to_string(), "VIN".to_string())].into()
+        );
         assert_eq!(symbols[1].reference, "#PWR057");
         let (components, _) = components_and_sheets(text, "board").unwrap();
         assert_eq!(components.len(), 1);

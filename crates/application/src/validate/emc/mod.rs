@@ -6,6 +6,7 @@ mod board_edge;
 mod cavity;
 mod classify;
 mod clock_routing;
+mod converter_loop;
 mod crosstalk;
 mod decoupling;
 mod diff_pair_skew;
@@ -92,6 +93,12 @@ const CHECKS: &[CheckDef] = &[
         default_enabled: true,
         schema: switching_copper::schema,
         run: |model, settings| Ok(switching_copper::run(model, &parse(settings)?).into()),
+    },
+    CheckDef {
+        name: "converter-loop",
+        default_enabled: true,
+        schema: converter_loop::schema,
+        run: |model, settings| Ok(converter_loop::run(model, &parse(settings)?).into()),
     },
     CheckDef {
         name: "clock-routing",
@@ -299,14 +306,23 @@ impl ValidatorInterface for EMCValidator {
         let facts = ctx.boards.facts(project)?;
         // A project without readable schematics still gets every geometric check.
         let symbols = ctx.symbols.symbols(project).unwrap_or_default();
-        let values = symbols.into_iter();
         let footprints = ctx.boards.footprints(project)?;
         let mut design = Design {
-            values: values.map(|part| (part.reference, part.value)).collect(),
             rules: ctx.boards.rules(project)?,
             ..Design::default()
         };
+        for part in symbols {
+            for (number, name) in part.pins {
+                let pin = format!("{}.{number}", part.reference);
+                design.pin_names.insert(pin, name);
+            }
+            design.values.insert(part.reference, part.value);
+        }
+        // The board says it last: a part there may be older than the schematic.
         for part in footprints.iter() {
+            if part.is_unfitted {
+                design.unfitted.insert(part.reference.clone());
+            }
             for pad in &part.pads {
                 let pin = || format!("{}.{}", part.reference, pad.number);
                 if let Some(kind) = &pad.pin_type {
@@ -506,6 +522,7 @@ mod tests {
                 "crosstalk": { "settings": { "widthFactor": 3.0 } },
                 "decoupling": { "settings": { "clusterMm": 2.0, "hfMaxUf": 1.0 } },
                 "io-filtering": { "settings": { "minPins": 5 } },
+                "converter-loop": { "settings": { "maxMm": 8, "nearMm": 2, "smallUf": 0.1 } },
                 "pair-impedance": {
                     "settings": {
                         "tolerancePercent": 15,

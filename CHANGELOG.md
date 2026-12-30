@@ -2,28 +2,9 @@
 
 What changes for whoever uses pcbcraft, newest first. There are no numbered releases yet, so a section is the day on which something came to `main`. Why something is as it is stands in [context/plans](context/plans).
 
-## Unreleased
-
-Built after [plan 021](context/plans/021-a-review-for-ce.md).
-
-### Added
-
-- [`export evidence`](docs/user-guide/evidence.md) draws a chart of each curve that `Simulation`, `PortImmunity`, `FrequencyResponse`, and `SpectrumLimits` judged, with its limit, into a folder beside the page, and the page shows them.
-- [`export report`](docs/user-guide/report.md) sets one or more Markdown files as one PDF for a customer or a laboratory: a title, a table of contents with pages, bookmarks, tables whose head comes again on each page, PNG pictures with their caption, call-outs, and links. In MCP and scripts it is `export_report`.
-- The skill `pcbcraft-certification`: how to prepare a board for EMC and radio approval, from the questions about the product to `pcbcraft.yaml`, the tests for each kind of connector, what their results mean, and the plan for the laboratory.
-- The command `/review-pcb-ce` for an agent: a complete review of a board for CE that ends in a PDF, with findings, numbers, charts, and the record of the tests. Only a person starts it.
-
-### Changed
-
-- The skill `pcbcraft-evidence` is only about the record: how to make, read, and compare it. What a product has to show, and which tests that needs, is in `pcbcraft-certification` now.
-
-### Fixed
-
-- `EMCValidator` knows a clamp, a Zener diode, a bead, or a common mode choke by its symbol too. A diode drawn as `D_TVS`, with an order code that says nothing, was taken for no clamp by `port-protection`.
-
 ## 2026-12-30
 
-Built after [plan 019](context/plans/019-what-was-left-open.md) and [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
+Built after [plan 019](context/plans/019-what-was-left-open.md), [plan 020](context/plans/020-emc-before-the-board-is-ordered.md), and [plan 021](context/plans/021-a-review-for-ce.md).
 
 ### Added
 
@@ -80,6 +61,10 @@ Built after [plan 019](context/plans/019-what-was-left-open.md) and [plan 020](c
 - `ringingLeft` in the answer of `b.fields`, and the argument `ringing`.
 - `parts download-model --models-only`, and a cache for what EasyEDA answered.
 - `JLCPCBDFM`: `assembly-size`, and `allow` for single parts of a check.
+- [`export evidence`](docs/user-guide/evidence.md) draws a chart of each curve that `Simulation`, `PortImmunity`, `FrequencyResponse`, and `SpectrumLimits` judged, with its limit, into a folder beside the page, and the page shows them.
+- [`export report`](docs/user-guide/report.md) sets one or more Markdown files as one PDF for a customer or a laboratory: a title, a table of contents with pages, bookmarks, tables whose head comes again on each page, PNG pictures with their caption, call-outs, and links. In MCP and scripts it is `export_report`.
+- The skill `pcbcraft-certification`: how to prepare a board for EMC and radio approval, from the questions about the product to `pcbcraft.yaml`, the tests for each kind of connector, what their results mean, and the plan for the laboratory.
+- The command `/review-pcb-ce` for an agent: a complete review of a board for CE that ends in a PDF, with findings, numbers, charts, and the record of the tests. Only a person starts it.
 
 ### Changed
 
@@ -100,6 +85,7 @@ Built after [plan 019](context/plans/019-what-was-left-open.md) and [plan 020](c
 - `export cpl` names only the parts that a rule has turned. `--verbose` has all.
 - `EMCValidator.esd-path` measures distances and no longer counts vias: the setting `minVias` is gone.
 - `parts search` reads the standard input only for the file `-`.
+- The skill `pcbcraft-evidence` is only about the record: how to make, read, and compare it. What a product has to show, and which tests that needs, is in `pcbcraft-certification` now.
 
 ### Fixed
 
@@ -134,6 +120,7 @@ Built after [plan 019](context/plans/019-what-was-left-open.md) and [plan 020](c
 - Fewer false alarms of `EMCValidator` (`clock-routing`, `return-path`, `decoupling`) and of the script `plane-gaps`.
 - A run of `b.fields` that somebody stopped no longer counts as finished.
 - The corners of a `gr_rect` with a radius are round.
+- `EMCValidator` knows a clamp, a Zener diode, a bead, or a common mode choke by its symbol too. A diode drawn as `D_TVS`, with an order code that says nothing, was taken for no clamp by `port-protection`.
 
 ## 2026-12-29
 

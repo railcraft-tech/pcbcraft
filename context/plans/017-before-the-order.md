@@ -7,6 +7,8 @@ The two agents of [plan 014](014-routing-of-a-dense-board.md) kept writing after
 - **L:** `longfred-v1b`, 6 layers, and its encoder board. Points X7 to X16, Y12 to Y38, Z2 to Z5.
 - **D:** the sound decoder of 30 × 16 mm, up to its review before the order. Errors 5 to 14, wishes 6 to 8 and 13 to 22, review 15 to 20.
 
+While the work went on, both reports got more points: L-Y39 to L-Y43, and 21 to 31 of the review of the decoder (**R**).
+
 The new points are mostly about the last steps: does what is ordered match what was checked? One rule holds as before: **pcbcraft does not depend on Python.**
 
 ## Reports
@@ -18,9 +20,11 @@ Each point is checked against the code before anything is changed. The letter at
 | # | Report | Found | Decision | |
 |---|---|---|---|---|
 | L-Y12 | `update-pcb` writes the keepout areas of a new footprint at a wrong place, and DRC is silent | True. A file of a library has the points of a zone from the middle of the part, a board file has them from the corner of the sheet. `on_board` only writes the place of the part | The points move, turn, and turn over with the part, also when a part is made anew where the old one was | A |
-| L-X9 | `d.move` with a turn, on a part that `update-pcb` has just added, is refused with "KiCad did not do only what was asked" | It worked for F1 and not for eleven others, so the cause is not known yet | Reproduce it first, with C81, J18, and J19 of the report | A |
+| L-X9 | `d.move` with a turn, on a part that `update-pcb` has just added, is refused with "KiCad did not do only what was asked" | True. Libraries whose things have no ids: 12,052 of the 15,472 footprints of KiCad. Without an id nothing in a part can be found again after a move | A new part gives an id to everything in it | A |
 | D-16, D-17 | Nothing checks the turns in the CPL, nor the mark of polarity | True. It is the most expensive mistake in an order | A new test, `CplRotation`: [below](#turns-in-the-cpl) | B |
 | L-Y21 | The BOM has rows without a number, and the CPL a part that is not in the BOM | True, both files are made without looking at each other | Both exports compare the two lists. A placed part without a number is an error of the command: [below](#bom-and-cpl) | B |
+| R-31 | `export cpl` says nothing about a `corrections.yaml` that lies beside the project | True | `export.corrections` in `pcbcraft.yaml` names the file, for the export and for `CplRotation`. One that nobody named gives a warning | B |
+| L-Y40 | The router leaves gaps of some hundredths of a millimetre to copper of the same net | True, KiCad has no rule about them, and nobody can etch them | A gap that is too narrow counts like a neck: the router avoids it, and the answers have `narrowGaps` | me |
 | D-13, D-18 | `b.fields` goes on when the result is ready, and after `ABORT` nobody says that the line still rings | To be read in the code | `ringingLeft` in the answer always, and a line in `leftOut` when it is above the limit. Stop by itself when the asked curve no longer changes, if openEMS allows it | later |
 
 ### False alarms
@@ -39,7 +43,8 @@ They count as much as wrong results: 359 lines that are not true hide the one th
 | L-Y15 | `SeriesPassives` fails without any pair in series | Nothing to check is no failure, unless `expect` names a pair | C |
 | L-Y17 | `tests run --name` complains about each entry of `tests.skipped` for another test | Only a full run can know that an entry fits nothing | C |
 | L-Y29 | A new description is refused because labels overlapped before | A change that moves nothing brings no new overlap | me |
-| D-9 | `courtyard-overlap` where KiCad is silent | To be measured against KiCad's DRC first | me |
+| D-9 | `courtyard-overlap` where KiCad is silent | Repaired already in `25c1af5`, before this plan: half of the drawn line is taken off | |
+| R-22 | The same as L-Y29 | As there | me |
 | D-11, L-Y27 | `esd-path` counts vias, not the way, and does not see that a line branches off before the clamp | The way to ground is measured in mm of track and via, and the order along the copper is checked: connector, clamp, the rest | C |
 | D-12 | `clock-routing` warns about a clock on an outer layer, although it needs no via there | Warn when the outer line has no whole plane below it, or is longer than the limit. A line of 0 vias above a whole plane is good | C |
 | D-14 | `plane-gaps` says "no way around the gap" when the line has a whole plane on its other side | A warning with the name of the other plane, not a failure | C |
@@ -53,6 +58,7 @@ They count as much as wrong results: 359 lines that are not true hide the one th
 | L-Y16 | `--query C45783` | A number of the catalog is asked for by its number | C |
 | L-Y35 | `export 2d --symbol J17 --side front` ignores the side | A side that is given wins | C |
 | D-6 | A refusal prints 210 kB of DRC | The first sentences, and the place of the report | C |
+| R-23 | `download-model` says the same for HTTP 403 and for a number that EasyEDA does not have | Two answers, and for the second one how to find a part of the same maker and package | B |
 | D-10 | `at` in the violations of a schematic has no unit | `atMm` beside it, so that nobody who reads `at` today breaks | me |
 | D-22 | `schematic().parts` has no fields | It gets them | me |
 | D | `export cpl` prints 110 lines | The parts that a rule has turned, and a count of the others. `--verbose` has them all | B |
@@ -67,6 +73,7 @@ They count as much as wrong results: 359 lines that are not true hide the one th
 | L-Y23 | There is no notion of a spare part | The user decided: the field **`LCSC-Fallback`** is the standard of pcbcraft: [below](#spare-parts) | B |
 | L-Y24 | `PartAvailability` does not know what the customer has in stock at JLCPCB | `ownStock` in the test: the number and how many. A file of its own would be one more format for one number | B |
 | D-18 | Nobody says that a board of 30 × 16 mm with parts on both sides cannot be ordered with assembly as it is | A warning, `assembly-size`, in `JLCPCBDFM`. It points to panels ([plan 016](016-panels.md)) | C |
+| R-24 | `CplRotation` or the datasheet should say when the datasheet numbers the pins in another way than EasyEDA | **No.** A drawing in a PDF cannot be read reliably. `CplRotation` warns when the numbers of the pads differ, and says to look | |
 | D-21 | Difference of two BOM or CPL | **No.** Both are sorted text, and `git diff` shows them. What was meant is whether a variant is right, see variants below | |
 
 ### Changing a board
@@ -85,6 +92,10 @@ They count as much as wrong results: 359 lines that are not true hide the one th
 | L-Y28 | `b.impedance` of a draft does not see a zone of the same draft | The zone is filled as `d.refill()` does it, and `leftOut` says that it is an estimate | me |
 | L-Y34 | Nobody says that a net got narrower | `narrower` in the summary: net, before, now | me |
 | L-Y36 | `find_free` and `move` do not see texts of the silkscreen | A soft note, never a refusal | me |
+| L-Y39 | A new part shows its texts as the library has them, although all others of its kind are tidied up | A new part takes over how most parts with its footprint have them | A |
+| L-Y41 | A moved part covers texts of others | Done with L-Y36: `coversPrint` | me |
+| L-Y43 | `d.route` adds vias of signals without ground, and only `EMCValidator` tells | `viasWithoutGround` in the summary. It does not count against `ok`, because a slow signal needs none | me |
+| R-21 | A text of a schematic that is not true any more can only be deleted and written again | `d.set_text(id, #{ text, at, size })` for schematics | me |
 | L-X15 | A script outside pcbcraft wiped 237 exclusions of DRC | Not ours, and with L-X9 and L-X10 nobody needs that script. pcbcraft itself never writes that list. **No** note in `kicad status`: it does not know the list of yesterday, and git does | |
 | L-Y22 | Mirrored footprints from before 22 December lie in the libraries | `CplRotation` finds them, because mirrored pads fit at no turn, and says so | B |
 | L-X13 | Models that stand a metre away from the board | A test `Models3D`: a missing file, and a model that is far from its pads | later |
@@ -105,6 +116,8 @@ Each of these needs a decision of the user, because it is a feature of its own.
 | D-14, D-7 (wish) | Wider tracks, reasons why a via has no place | The second one is mostly in `via_places` |
 | L-Z2 | Copper under a metal nut | A field in the footprint, and a rule for it. Worth it, but alone |
 | L-Y30 | The description of a part against its nets | Free text cannot be checked without guessing |
+| L-Y42 | Change the type of a pin of a symbol | It needs a writer for symbol libraries, for one word that KiCad's symbol editor changes. `d.refresh_symbol` brings it to the sheets then |
+| R-26 to R-30 | Panels: tabs on one side only, all parts near a tab, `inner-via-hole-to-copper` on a panel, 4 or 5 mm for a tab, a hole without a place in "in the way" | Belong to [plan 016](016-panels.md) |
 
 ## Spare parts
 
@@ -143,7 +156,7 @@ The use case compares both lists, whichever of them is exported: parts that are 
 
 ## Vias of ground beside signals
 
-`d.autoroute(#{ returnVias: 1.0 })`: a signal gets a via only where a via of ground fits within that distance, and both are placed together. The distance and the question whether one is needed at all come from the same function as `EMCValidator.return-path`, so that what the router draws passes the test. `d.stitch(#{ beside: … })` does it for vias that are there, as many as fit, with a list of those that got none.
+`d.autoroute(#{ return_vias: 1.0 })`, and the same for `route`: a signal gets a via only where a via of ground fits within that distance, and both are placed together. The distance and the question whether one is needed at all come from the same function as `EMCValidator.return-path`, so that what the router draws passes the test. `d.stitch(#{ beside, net, radius })` does it for vias that are there, as many as fit, with a list of those that got none.
 
 ## Phases
 
@@ -151,10 +164,10 @@ Work is divided between three agents and me. Each has a branch from `feedback-3`
 
 | Phase | What | Who | Done |
 |---|---|---|---|
-| A | Update of a board: L-Y12, L-X9, L-Y37, L-Y31, L-Y32, then L-X8, L-X14, L-X11 | Agent A | |
-| B | Order: `CplRotation`, `LCSC-Fallback`, BOM against CPL, then stock, cache, datasheets, answers of the exports | Agent B | |
-| C | False alarms and the command line | Agent C | |
-| D | Texts of the silkscreen, vias of ground, small things in drafts and schematics | me | |
+| A | Update of a board: L-Y12, L-X9, L-Y37, L-Y31, L-Y32, then L-X8, L-X14, L-X11, L-Y39 | Agent A | 2026-12-30 |
+| B | Order: `CplRotation`, `LCSC-Fallback`, BOM against CPL, then stock, cache, datasheets, answers of the exports | Agent B | 2026-12-30 |
+| C | False alarms and the command line | Agent C | 2026-12-30 |
+| D | Texts of the silkscreen, vias of ground, small things in drafts and schematics | me | 2026-12-30 |
 | E | `b.fields` and `Models3D` | whoever is free | |
 | F | All suites, trials on copies of both boards, review | me | |
 
@@ -170,3 +183,53 @@ Written down as they are made.
 - `Restyle` keeps the place of a text of a part as it is while the part lies where the board file has it. So a move and a change of its text can come in any order, and `undo` of one leaves the other alone.
 - The shape of a text was worked out in `crates/kicad` while it read the file. A draft needs the same for a new text, so it is in `domain::geometry::print` now, once.
 - Tried on a copy of the longfred board: moved, turned, shrunk, shown, added on the back, framed, and erased, in one `apply` of 20 s. The file changed in these places only, and the new warnings of KiCad's DRC were the overlaps that `covers` had named.
+- KiCad turns a text of a footprint that would stand on its head, unless it is `unlocked`. This was measured on 48 texts that KiCad drew, and `Text::outline` does the same now, instead of room for both ways. Of 8 false warnings of `silk-to-pad` on the longfred board 2 are left. They come from the room beside single letters, up to 0.15 mm.
+
+**Vias of ground (L-X7, D-13, L-Y43)**
+
+- One rule, `geometry/returns.rs`, for the test, for `stitch`, and for the router. Between two layers beside the same plane no via of ground is needed, so the test says less than before: on the decoder 3 of 93 lines are gone.
+- Pads of a net count as a layer that its via joins, and pads of ground with copper on several layers count as ground.
+- Vias of ground that belong to a signal are not pushed aside for other nets, and those that nobody needs at the end are taken away.
+- Asking the router costs connections on a dense board. On 24 nets of longfred: 24 connected without, and 14 to 18 vias without ground, which `stitch` could not repair for lack of room; 21 connected with `return_vias`, and no via without ground. On the decoder 10 and 8 of 20. So it is an option and not the default.
+
+**Copper of one net (L-Y20, L-Y40)**
+
+- KiCad's DRC found two things in the trials that pcbcraft had not seen: a via 0.002 mm beside its own pad, and a track that ended at the rim of a via. A via and the end of a track nearer than 0.001 mm are one point since then, and a track to a via goes to its middle.
+- A narrow gap is no violation, because no rule of the project asks for it. The router does not make any.
+
+**Drafts (L-Y28, L-Y34)**
+
+- Only the pours that a draft changes are filled anew for `b.impedance` and the others. The rest is as KiCad left it, which is more exact than an estimate.
+- `narrower` compares the width of most of the length, and the narrowest place.
+
+**Schematics (L-Y29, D-10, D-22, R-21)**
+
+- A flaw is an old one when the same two things are at the same places. So another value may be longer and still not count, which is right: the place was bad before.
+- `atMm` is measured from the corner of the sheet, also in a group, because that is what KiCad shows.
+- Only the piece of the text in the file is replaced, so bold, colour, and links stay.
+
+**Update of a board (A)**
+
+- L-Y39: shown, place, layer, and size are judged one by one, and more than half of the parts decide. "All agree" would have failed on longfred: all 65 parts `R_0402` hide the reference, and 8 have it elsewhere.
+- L-X8 is an option of `update-pcb`, `--footprint REF=LIBRARY:NAME`, because search, place, texts, DRC, and saving are there. A part with a symbol is refused: its footprint belongs into the schematic.
+- L-X14: `stackup apply` adds layers, or takes empty ones away. It is refused when something is on a layer that would go.
+- L-X11: `footprint export` has no `--from-board`, because there is no other source. A footprint that is in the library already is never written over. Where parts with one footprint are drawn differently, the drawing of most of them is taken, and `notes` names the others.
+- Tried with all 228 parts of longfred, and all 15,472 footprints of KiCad.
+- Known gaps: a footprint with an arc in a pad of its own shape, or with a trapezoid pad, cannot be read (190 of KiCad's).
+
+**Order (B)**
+
+- `corrections.yaml` has the key `lcsc`. It wins over `ref`, because a spare part can need another turn than the first one.
+- A pin is right when its middle or that of the pad lies on the other. More than 0.2 mm beside the middle is a warning. For parts with two pads the names of the pins decide, then the mark on the silkscreen, and never the numbers.
+- `CplRotation` found all 8 turns that were corrected by hand on the decoder, with the same angles. **On longfred-v1b, which has no corrections, 12 of 69 numbers fail**, and each was looked at: they are true.
+- A part without a number that is not placed is only named, because somebody solders it by hand.
+- `min_connection` is the one rule of which `export gerbers` cannot say what the board really has.
+- The datasheet that JLCPCB has is the second source. A PDF without text is saved, and the answer says so.
+
+**False alarms (C)**
+
+- `annular-ring` went from 421, 18, and 359 lines on the three boards to 17, 0, and 0. All that went were vias.
+- `esd-path`: 1.5 mm to ground and 1.5 mm before the clamp. A pulse of IEC 61000-4-2 has 30 A in less than 1 ns, and a millimetre has about 0.7 nH, which is 30 to 40 V more. `minVias` is gone, and nobody used it. On two older states of longfred it finds the real mistake at `LN_DATA`.
+- `clock-routing` warns on an outer layer only where the plane below is not whole.
+- `parts search` reads the standard input only for the file `-`. `--query` is always needed, so there was no safe way to guess.
+- A rail with 4.7 µF and nothing smaller gets a warning now, because `4.7uF 10V` was not read as a value before. For `VREG_AVDD` of an RP2350 that may be what its maker wants: `hfMaxUf` in the test says so.

@@ -88,3 +88,5 @@ Written down as they are made, each worker under a heading of their own.
 ### Solids and logic (C)
 
 ### Drafts and the router (me)
+
+- All 15,472 footprints of KiCad 10.0.9 can be read now. The shapes of trapezoid pads, and of arcs, rectangles, and curves in pads of their own shape, are those of a plot by KiCad. A test with the installed KiCad reads the libraries.

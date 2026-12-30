@@ -268,7 +268,7 @@ fn push_border(
 const BEZIER_PIECES: usize = 24;
 
 /// The cubic bezier of `(pts (xy …) ×4)` as [`BEZIER_PIECES`] lines.
-fn bezier_lines(expr: &SExpr) -> Option<Vec<EdgeSeg>> {
+pub(super) fn bezier_lines(expr: &SExpr) -> Option<Vec<EdgeSeg>> {
     let pts = child(expr, "pts")?;
     let controls: Vec<Point> = children(pts)
         .iter()

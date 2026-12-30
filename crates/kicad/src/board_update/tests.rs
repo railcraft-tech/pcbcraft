@@ -321,10 +321,7 @@ fn parts_from_the_libraries_of_the_installed_kicad_can_be_moved() {
         let placed = placed_board(BOARD).unwrap();
         let update = compare(&parts, &placed, &Wishes::default());
         let made = kicad.updated(BOARD, &parts, &placed, &update, &footprints);
-        // Some have a pad of a shape that pcbcraft cannot measure.
-        let Ok(UpdatedBoard { text: made, .. }) = made else {
-            continue;
-        };
+        let UpdatedBoard { text: made, .. } = made.unwrap();
         let id = placed_board(&made).unwrap().parts[1].id.clone();
         for (rotation, flip) in [(90.0, false), (33.3, false), (-90.0, true), (0.0, true)] {
             let edits = [Edit::Move(Motion {

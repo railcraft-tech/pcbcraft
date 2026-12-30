@@ -131,9 +131,9 @@ fn courtyard_hole_and_unknown_pad() {
     assert!(!point_blocked(edge, Point::new(15.0, 10.0)));
     assert!(point_blocked(edge, Point::new(0.2, 10.0)));
     let err = parse_board(
-        r#"(kicad_pcb (layers (0 "F.Cu" signal)) (footprint "R" (layer "F.Cu") (at 0 0) (pad "1" smd trapezoid (at 0 0) (size 1 1) (layers "F.Cu"))))"#,
+        r#"(kicad_pcb (layers (0 "F.Cu" signal)) (footprint "R" (layer "F.Cu") (at 0 0) (pad "1" smd star (at 0 0) (size 1 1) (layers "F.Cu"))))"#,
     );
-    assert!(err.unwrap_err().to_string().contains("trapezoid"));
+    assert!(err.unwrap_err().to_string().contains("star"));
 }
 
 fn parsed(text: &str, edge: f64) -> BoardGeometry {
@@ -765,16 +765,16 @@ fn rotated_text_turns_its_box() {
 }
 
 #[test]
-fn a_trapezoid_pad_error_names_the_footprint_and_the_pad() {
+fn an_error_about_a_pad_names_the_footprint_and_the_pad() {
     let err = parse_board(
         r#"(kicad_pcb (layers (0 "F.Cu" signal))
           (footprint "Lib:Odd" (layer "F.Cu") (at 0 0)
             (property "Reference" "U7" (at 0 0) (layer "F.Fab"))
-            (pad "3" smd trapezoid (at 0 0) (size 1 1) (rect_delta 0.2 0) (layers "F.Cu"))))"#,
+            (pad "3" smd star (at 0 0) (size 1 1) (layers "F.Cu"))))"#,
     )
     .unwrap_err()
     .to_string();
-    assert!(err.contains("trapezoid"), "{err}");
+    assert!(err.contains("star"), "{err}");
     assert!(
         err.contains("U7") && err.contains("pad 3") && err.contains("Lib:Odd"),
         "{err}"
@@ -956,6 +956,72 @@ fn a_clearance_of_a_pad_goes_before_that_of_its_footprint() {
     assert_eq!(own, [Some(0.5), Some(0.1), None, Some(1.5), None]);
     let read = super::binary::decode(&super::binary::encode(&board)).unwrap();
     assert_eq!(read, board);
+}
+
+/// The numbers are from a plot of these pads by KiCad 10.
+#[test]
+fn a_trapezoid_pad_is_wider_where_kicad_draws_it_wider() {
+    let board = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+        (footprint "U" (layer "F.Cu") (at 0 0)
+            (property "Reference" "U1" (at 0 0) (layer "F.Fab"))
+            (pad "1" smd trapezoid (at 10 10) (size 4 2) (rect_delta 0.6 0) (layers "F.Cu"))
+            (pad "2" smd trapezoid (at 20 10) (size 4 2) (rect_delta 0 0.6) (layers "F.Cu"))))"#,
+    )
+    .unwrap();
+    let pads = of(&board, Source::Pad);
+    let has = |pad: usize, x, y| contains(&pads[pad].occupied, Point::new(x, y));
+    assert!(has(0, 8.01, 8.75) && has(0, 8.01, 11.25));
+    assert!(has(0, 11.99, 9.35) && !has(0, 11.99, 9.25) && !has(0, 11.99, 10.75));
+    assert!(has(1, 17.75, 10.99) && has(1, 22.25, 10.99));
+    assert!(has(1, 18.35, 9.01) && !has(1, 18.25, 9.01) && !has(1, 21.75, 9.01));
+}
+
+#[test]
+fn arcs_curves_and_rectangles_in_a_pad_are_copper() {
+    let board = parse_board(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+        (footprint "U" (layer "F.Cu") (at 0 0)
+            (property "Reference" "U1" (at 0 0) (layer "F.Fab"))
+            (pad "1" smd custom (at 30 10) (size 0.2 0.2) (layers "F.Cu") (options (anchor circle))
+                (primitives
+                    (gr_arc (start 1 0) (mid 1.7071 0.29289) (end 2 1) (width 0.2))
+                    (gr_rect (start 0 2) (end 1 3) (width 0.1) (fill none))
+                    (gr_curve (pts (xy 0 -1) (xy 1 -2) (xy 2 -2) (xy 3 -1)) (width 0.1))
+                    (gr_bbox (start -1 -1) (end 1 1))))))"#,
+    )
+    .unwrap();
+    let pads = of(&board, Source::Pad);
+    let has = |x, y| {
+        let mut pads = pads.iter();
+        pads.any(|pad| contains(&pad.occupied, Point::new(x, y)))
+    };
+    assert!(has(31.7071, 10.2929) && !has(31.0, 11.0));
+    assert!(has(30.5, 11.96) && has(30.5, 13.04) && !has(30.5, 12.5));
+    assert!(has(31.5, 8.25) && !has(31.5, 8.4));
+    assert!(!has(30.5, 10.5));
+}
+
+#[test]
+#[ignore = "reads the footprints of the installed KiCad"]
+fn every_footprint_of_the_installed_kicad_can_be_read() {
+    let folders = std::fs::read_dir("/usr/share/kicad/footprints").expect("KiCad's footprints");
+    let files = folders.flat_map(|folder| std::fs::read_dir(folder.unwrap().path()).unwrap());
+    let texts = files.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap());
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    for text in texts {
+        let board = format!(r#"(kicad_pcb (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) {text})"#);
+        wrong.extend(parse_board(&board).err().map(|err| err.to_string()));
+        count += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count}: {:#?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(10)]
+    );
+    assert!(count > 10_000, "{count}");
 }
 
 #[test]

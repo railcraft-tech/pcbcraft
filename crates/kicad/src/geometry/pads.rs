@@ -4,11 +4,12 @@ use std::collections::HashMap;
 
 use anyhow::{bail, Result};
 use pcbcraft_domain::geometry::{
-    offset_outline, rectangle, round_rect, stadium, ClearanceClass, Outline, PadAt, PadForm,
-    PadLink, Point, Relief, Shape, Source,
+    offset_outline, polygon, rectangle, round_rect, stadium, ClearanceClass, Outline, PadAt,
+    PadForm, PadLink, Point, Relief, Shape, Source,
 };
 
-use super::graphics::{border, is_hollow};
+use super::edges::{stroke, EdgeSeg};
+use super::graphics::{bezier_lines, border, is_hollow};
 use super::outline::{dist, rotate_outline, translate_outline, Place};
 use super::zones::pad_link;
 use super::{listed_copper, make_shape, net_of};
@@ -203,12 +204,24 @@ fn pad_outlines(
             outlines.extend(custom_primitives(expr)?);
             Ok(outlines)
         }
-        "trapezoid" => bail!(
-            "{who} is a trapezoid pad, which pcbcraft cannot measure yet; \
-             change it to a rect or custom pad in the footprint editor"
-        ),
+        "trapezoid" => Ok(vec![trapezoid(expr, width, height)]),
         other => bail!("unknown pad shape '{other}' on {who}"),
     }
+}
+
+/// `(rect_delta a b)`: the left side is longer than the right one by `2a`, and
+/// the lower one longer than the upper one by `2b`, both around the usual size.
+fn trapezoid(expr: &SExpr, width: f64, height: f64) -> Outline {
+    let delta = child(expr, "rect_delta");
+    let half = |index| delta.and_then(|own| number_at(own, index)).unwrap_or(0.0) / 2.0;
+    let (taller, wider) = (half(1), half(2));
+    let (x, y) = (width / 2.0, height / 2.0);
+    polygon(&[
+        Point::new(-x - wider, y + taller),
+        Point::new(x + wider, y - taller),
+        Point::new(x - wider, -y + taller),
+        Point::new(-x + wider, -y - taller),
+    ])
 }
 
 fn custom_primitives(expr: &SExpr) -> Result<Vec<Outline>> {
@@ -222,24 +235,45 @@ fn custom_primitives(expr: &SExpr) -> Result<Vec<Outline>> {
     };
     let mut outlines = Vec::new();
     for item in children(primitives).iter().skip(1) {
+        let width = stroke_width(item).unwrap_or(0.0);
         // The line around a shape is copper too.
-        let rim = stroke_width(item).unwrap_or(0.0) / 2.0;
+        let rim = width / 2.0;
+        let closed = |shape: Outline| match is_hollow(item) {
+            true => border(&shape, width),
+            false => vec![offset_outline(&shape, rim)],
+        };
+        let lines = |pieces: Vec<EdgeSeg>| {
+            let pieces = pieces.into_iter().filter(|_| width > 0.0);
+            pieces.map(|piece| stroke(piece, width)).collect::<Vec<_>>()
+        };
+        let ends = xy_child(item, "start").zip(xy_child(item, "end"));
         match head(item) {
-            Some("gr_poly") => {
-                let shape = pts_outline(item);
-                outlines.extend(shape.iter().flat_map(|shape| match is_hollow(item) {
-                    true => border(shape, 2.0 * rim),
-                    false => vec![offset_outline(shape, rim)],
-                }));
+            Some("gr_poly") => outlines.extend(pts_outline(item).into_iter().flat_map(closed)),
+            Some("gr_rect") => {
+                let shape = ends.map(|(start, end)| {
+                    round_rect(
+                        Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0),
+                        (end.x - start.x).abs(),
+                        (end.y - start.y).abs(),
+                        child_number(item, "radius").unwrap_or(0.0),
+                        0.0,
+                    )
+                });
+                outlines.extend(shape.into_iter().flat_map(closed));
             }
-            Some("gr_line") => {
-                if let (Some(start), Some(end)) = (xy_child(item, "start"), xy_child(item, "end")) {
-                    let width = stroke_width(item).unwrap_or(0.0);
-                    if width > 0.0 {
-                        outlines.push(stadium(start, end, width));
-                    }
-                }
+            Some("gr_line") => outlines.extend(lines(
+                ends.map(|(start, end)| (start, end, None))
+                    .into_iter()
+                    .collect(),
+            )),
+            Some("gr_arc") => {
+                let arc = ends.zip(xy_child(item, "mid"));
+                let arc = arc.map(|((start, end), mid)| (start, end, Some(mid)));
+                outlines.extend(lines(arc.into_iter().collect()));
             }
+            Some("gr_curve") => outlines.extend(lines(bezier_lines(item).unwrap_or_default())),
+            // Where the number of the pad is written, and how it is bridged.
+            Some("gr_bbox" | "gr_vector") => {}
             Some("gr_circle") => {
                 if let (Some(center), Some(end)) = (xy_child(item, "center"), xy_child(item, "end"))
                 {

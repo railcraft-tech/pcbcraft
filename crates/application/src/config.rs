@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use pcbcraft_domain::names::unknown;
 use serde::Deserialize;
 use serde_yaml::{Mapping, Value};
 use thiserror::Error;
@@ -15,9 +16,38 @@ pub struct Config {
     pub groups: BTreeMap<String, Vec<String>>,
     /// Scripts the project names, for `pcbcraft script run --name`.
     pub scripts: BTreeMap<String, NamedScript>,
+    /// Panels the project names, for `pcbcraft panel make NAME`.
+    pub panels: BTreeMap<String, NamedPanel>,
     pub kicad: KicadConfig,
     pub export: ExportConfig,
 }
+
+/// One entry under `panels`: the arguments of `panel make`, each under the name of
+/// its flag. The command reads their values as it reads those of its flags, so both
+/// always know the same ones.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(transparent)]
+pub struct NamedPanel(pub serde_json::Map<String, serde_json::Value>);
+
+/// All but `dry_run`, which says something about one call and not about the panel.
+pub const PANEL_KEYS: [&str; 16] = [
+    "input",
+    "board",
+    "rows",
+    "columns",
+    "outside",
+    "cut",
+    "gap",
+    "rails",
+    "rail_width",
+    "tab_width",
+    "tab_sides",
+    "tab_at",
+    "marks",
+    "fab",
+    "output",
+    "on_errors",
+];
 
 /// The files for the fabricator.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -59,6 +89,10 @@ pub enum ConfigError {
     RepeatedGroupEntry { group: String, name: String },
     #[error("pcbcraft.yaml: script '{0}' needs a name and a file")]
     EmptyScript(String),
+    #[error("pcbcraft.yaml: '{0}' is no name for a panel, because its file is called like it")]
+    PanelName(String),
+    #[error("pcbcraft.yaml: panel '{panel}': {what}")]
+    PanelKey { panel: String, what: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,6 +102,8 @@ struct FileConfig {
     tests: TestsConfig,
     #[serde(default)]
     scripts: BTreeMap<String, NamedScript>,
+    #[serde(default)]
+    panels: BTreeMap<String, NamedPanel>,
     #[serde(default)]
     kicad: KicadConfig,
     #[serde(default)]
@@ -104,13 +140,33 @@ pub fn parse_config(text: &str) -> Result<Config, ConfigError> {
     {
         return Err(ConfigError::EmptyScript(name.clone()));
     }
+    for (name, panel) in &file.panels {
+        ensure_panel(name, panel)?;
+    }
     Ok(Config {
         skipped: file.tests.skipped,
         groups: normalize_groups(file.tests.groups)?,
         scripts: file.scripts,
+        panels: file.panels,
         kicad: file.kicad,
         export: file.export,
     })
+}
+
+fn ensure_panel(name: &str, panel: &NamedPanel) -> Result<(), ConfigError> {
+    // `panel make` tells a name from a file by the ending.
+    let is_path = name.contains(['/', '\\', ':']) || name.contains(".kicad_");
+    if name.trim().is_empty() || is_path {
+        return Err(ConfigError::PanelName(name.into()));
+    }
+    let is_known = |key: &String| PANEL_KEYS.contains(&key.as_str());
+    match panel.0.keys().find(|key| !is_known(key)) {
+        Some(key) => Err(ConfigError::PanelKey {
+            panel: name.into(),
+            what: unknown("key", key, &PANEL_KEYS),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Add test names under `tests.groups`. An empty name list still creates the group.
@@ -268,6 +324,28 @@ mod tests {
             ConfigError::EmptyScript("x".into())
         );
         assert!(parse_config("scripts:\n  x:\n    path: a.rhai\n").is_err());
+    }
+
+    #[test]
+    fn a_panel_has_the_keys_of_the_flags() {
+        let text = "panels:\n  order:\n    input: [main.kicad_pro, relay.kicad_pro]\n    rows: [1, relay:3]\n    gap: 2.5\n    marks: false\n";
+        let config = parse_config(text).unwrap();
+        let own = serde_json::json!({"input": ["main.kicad_pro", "relay.kicad_pro"],
+            "rows": [1, "relay:3"], "gap": 2.5, "marks": false});
+        assert_eq!(
+            serde_json::Value::Object(config.panels["order"].0.clone()),
+            own
+        );
+
+        let error = |text: &str| parse_config(text).unwrap_err().to_string();
+        let said = error("panels:\n  order:\n    tab-side: left\n");
+        let expected = "pcbcraft.yaml: panel 'order': no key 'tab-side'; did you mean 'tab_sides'?";
+        assert_eq!(said, expected);
+        assert!(error("panels:\n  order:\n    dry_run: true\n").contains("no key"));
+        for name in ["''", "a/b", "main.kicad_pro"] {
+            let said = error(&format!("panels:\n  {name}:\n    rows: 2\n"));
+            assert!(said.contains("no name for a panel"), "{said}");
+        }
     }
 
     #[test]

@@ -92,7 +92,7 @@ let ask = #{ provider: "elmer", ohms: 90, pair: true };
 
 ## panel_make
 
-Returns data: `ok`, `written`, `sizeMm`, `copies`, `tabs` or `vCuts`, `marks`, `fabricator`, `drc`, `files`, `next`, and where there is something to say `notes`, `leftOut`, and `why`. New errors of the DRC do not throw: `ok` is `false`. A board that cannot be cut or held that way throws a `ToolError`. `tab_sides` is a list like `["left", "top-bottom"]`, and `tab_at` one like `["left=104.5"]`; a single value may stand without the brackets. With `outside: "right"` half of the boards are turned, and have `turn: 180` in `copies`. With several projects in `input` there is `boards` with the `name`, the `board`, and the `tabs` of each, and every one of `copies` names its `board`; `rows: [1, "relay:3"]` is then for one of them. See [panels.md](../panels.md).
+Returns data: `ok`, `written`, `sizeMm`, `copies`, `tabs` or `vCuts`, `marks`, `fabricator`, `drc`, `files`, `next`, and where there is something to say `notes`, `leftOut`, and `why`. New errors of the DRC do not throw: `ok` is `false`. A board that cannot be cut or held that way throws a `ToolError`. `tab_sides` is a list like `["left", "top-bottom"]`, and `tab_at` one like `["left=104.5"]`; a single value may stand without the brackets. With `outside: "right"` half of the boards are turned, and have `turn: 180` in `copies`. With several projects in `input` there is `boards` with the `name`, the `board`, and the `tabs` of each, and every one of `copies` names its `board`; `rows: [1, "relay:3"]` is then for one of them. `input: "order"` makes the panel `order` of `pcbcraft.yaml`. See [panels.md](../panels.md).
 
 ```rhai
 // needs: kicad-cli

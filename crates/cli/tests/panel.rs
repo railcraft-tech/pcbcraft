@@ -509,6 +509,29 @@ fn a_variant_is_that_of_the_boards_that_have_it() {
 
 #[test]
 #[ignore = "needs kicad-cli"]
+fn a_panel_of_the_project_is_made_by_its_name() {
+    let project = Project::of("named", Path::new(FIXTURE));
+    let panels = "panels:\n  order:\n    input: board.kicad_pro\n    rows: 2\n    columns: 2\n    tab_sides: left-right\n";
+    std::fs::write(project.path("pcbcraft.yaml"), panels).unwrap();
+    // A flag goes before what the file says.
+    let answer = project.panel(&["order", "--columns", "1"]);
+    assert_eq!(answer["copies"].as_array().unwrap().len(), 2, "{answer}");
+    let sides = answer["tabs"]["onEachBoard"].as_object().unwrap().keys();
+    assert_eq!(sides.collect::<Vec<_>>(), ["left", "right"]);
+    assert!(project.path("panel/order-panel.kicad_pcb").is_file());
+
+    for (args, expected) in [
+        (&["ordr"][..], "did you mean 'order'"),
+        (&[], "which panel of pcbcraft.yaml to make: order"),
+    ] {
+        let run = project.run(&[&["panel", "make"], args].concat());
+        let error = String::from_utf8(run.stderr).unwrap();
+        assert!(!run.status.success() && error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+#[ignore = "needs kicad-cli"]
 fn a_board_with_round_corners_is_no_board_for_v_cuts() {
     let project = Project::of("round", Path::new(FIXTURE));
     let args = [

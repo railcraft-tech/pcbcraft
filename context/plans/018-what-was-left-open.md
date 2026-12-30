@@ -173,6 +173,14 @@ Tried with KiCad 10.0.9:
 | `ecc83-pp` twice and `interf_u` twice, one turned | Every line and flash of the Gerbers of each board is there, each part in the CPL at its place, each value in the BOM, and the DRC finds nothing new |
 | `complex_hierarchy`, `interf_u` twice, and `pic_programmer` | 174 x 429 mm, nothing new in the DRC, 179 parts in the CPL. One DRC of the panel takes 10 s. The three run at the same time, which took 26 s in all instead of 34 |
 
+**`panels:` in `pcbcraft.yaml`.** `panel make order` makes the panel `order`. Decided:
+
+- The name goes where a project goes, so CLI, MCP, and scripts need no new flag. An input that ends with `.kicad_…` is a file, and everything else is a name. A name that is a path is refused when the file is read.
+- `application/src/config.rs` knows the keys and refuses a wrong one with the one that was meant. The values are read by the struct of the command, the same one that reads the flags and the arguments of MCP, so there is no second list of what `cut` or `rails` can be. A test holds the keys against the fields of this struct. A wrong value is therefore found when its panel is made, and not by every other command that reads `pcbcraft.yaml`.
+- A flag replaces the key. So nothing in the flags has a default any more that clap fills in: it would replace the file with a value that nobody gave.
+- `dry_run` is no key. It is about one call.
+- The file of the panel is called by its name, `panel/order-panel.kicad_pcb`. Two panels of one board would otherwise write over each other.
+
 ### Converters, pairs, and stacks of boards (B)
 
 **`pair-impedance` (L-Z5).**

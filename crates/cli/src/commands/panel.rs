@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, ValueEnum};
+use pcbcraft_application::config::NamedPanel;
 use pcbcraft_application::panel::{self, BoardRequest, Request, TabSides};
 use pcbcraft_domain::fab;
 use pcbcraft_domain::names::unknown;
@@ -16,6 +17,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::args::one_or_more;
+use super::load_config;
 use super::output::{place, Outcome};
 
 const GAP_MM: f64 = 2.0;
@@ -143,10 +145,8 @@ pub enum PanelFab {
     Pcbway,
 }
 
-fn yes() -> bool {
-    true
-}
-
+/// The arguments of the command, of the MCP tool, and of a panel in `pcbcraft.yaml`.
+/// What has a default is an `Option`, so that a flag can replace what the file says.
 #[derive(Debug, Args, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PanelMakeArgs {
@@ -166,10 +166,10 @@ pub struct PanelMakeArgs {
     #[arg(long, value_delimiter = ',', value_name = "SIDE")]
     #[serde(default, deserialize_with = "one_or_more")]
     outside: Vec<For>,
-    /// How the boards come apart.
-    #[arg(long, value_enum, default_value_t)]
+    /// How the boards come apart. Defaults to tabs.
+    #[arg(long, value_enum)]
     #[serde(default)]
-    cut: CutKind,
+    cut: Option<CutKind>,
     /// Between two boards and to the rails, in millimetres. Defaults to 2. With
     /// V-cuts there is none.
     #[arg(long, value_name = "MM")]
@@ -202,23 +202,25 @@ pub struct PanelMakeArgs {
     #[arg(long, value_delimiter = ',', value_name = "SIDE=MM")]
     #[serde(default, deserialize_with = "one_or_more")]
     tab_at: Vec<For>,
-    /// Put fiducials and tooling holes into the rails.
-    #[arg(long, default_value_t = true, action = clap::ArgAction::Set, value_name = "BOOL")]
-    #[serde(default = "yes")]
-    marks: bool,
-    /// Whose limits the answer compares the panel with.
-    #[arg(long, value_enum, default_value_t)]
+    /// Put fiducials and tooling holes into the rails. Defaults to true.
+    #[arg(long, value_name = "BOOL")]
     #[serde(default)]
-    fab: PanelFab,
+    marks: Option<bool>,
+    /// Whose limits the answer compares the panel with. Defaults to jlcpcb.
+    #[arg(long, value_enum)]
+    #[serde(default)]
+    fab: Option<PanelFab>,
     /// The .kicad_pcb file of the panel. Defaults to panel/<board>-panel.kicad_pcb
-    /// beside the board, with the names of all boards.
+    /// beside the board, with the names of all boards, or with the name of the panel
+    /// in pcbcraft.yaml.
     #[arg(long, short)]
     #[serde(default)]
     output: Option<PathBuf>,
-    /// What to do when the DRC finds errors that the board does not have.
-    #[arg(long, value_enum, default_value_t)]
+    /// What to do when the DRC finds errors that the board does not have. Defaults
+    /// to refuse.
+    #[arg(long, value_enum)]
     #[serde(default)]
-    on_errors: OnErrors,
+    on_errors: Option<OnErrors>,
     /// Check everything and write nothing.
     #[arg(long)]
     #[serde(default)]
@@ -228,25 +230,35 @@ pub struct PanelMakeArgs {
     #[serde(default)]
     board: Option<PathBuf>,
     /// A .kicad_pro, .kicad_sch, or .kicad_pcb file. Several of them make a panel of
-    /// different boards.
+    /// different boards. Or the name of a panel under `panels` in pcbcraft.yaml, and
+    /// flags then replace what it says.
     #[serde(default, deserialize_with = "one_or_more")]
     input: Vec<PathBuf>,
 }
 
-pub fn make(cwd: &Path, args: &PanelMakeArgs) -> Outcome {
+pub fn make(cwd: &Path, args: PanelMakeArgs) -> Outcome {
     Outcome::from_result(made(cwd, args))
 }
 
-fn made(cwd: &Path, args: &PanelMakeArgs) -> Result<Outcome> {
+fn made(cwd: &Path, args: PanelMakeArgs) -> Result<Outcome> {
+    let name = args.name(cwd)?;
+    let args = &match &name {
+        Some(name) => args.or(PanelMakeArgs::named(cwd, name)?),
+        None => args,
+    };
     let boards = args.boards(cwd)?;
     let names = names_of(&boards)?;
     let saved = boards.iter().map(|board| SavedFile::of(board));
     let saved: Vec<SavedFile> = saved.collect();
     let output = match &args.output {
         Some(output) => place(cwd, output),
-        None => beside(&boards[0], &names),
+        // Two panels of one board do not write over each other.
+        None => beside(
+            &boards[0],
+            name.as_ref().map_or(&names[..], std::slice::from_ref),
+        ),
     };
-    let fab = match args.fab {
+    let fab = match args.fab.unwrap_or_default() {
         PanelFab::Jlcpcb => fab::jlcpcb(),
         PanelFab::Pcbway => fab::pcbway(),
     };
@@ -263,7 +275,7 @@ fn made(cwd: &Path, args: &PanelMakeArgs) -> Result<Outcome> {
         boards: asked.collect::<Result<_>>()?,
         output: &output,
         fab: &fab,
-        keeps_errors: args.on_errors == OnErrors::Keep,
+        keeps_errors: args.on_errors == Some(OnErrors::Keep),
         is_trial: args.dry_run,
     };
     let (answer, is_good) = panel::make(&KiCad::from_env(), &request)?;
@@ -318,7 +330,90 @@ fn beside(board: &Path, names: &[String]) -> PathBuf {
     folder.join(format!("{name}-panel.kicad_pcb"))
 }
 
+/// An input without the ending of a file of KiCad is a name in `pcbcraft.yaml`.
+fn is_name(input: &Path) -> bool {
+    let ending = input.extension().and_then(|own| own.to_str());
+    !ending.is_some_and(|own| own.starts_with("kicad_"))
+}
+
+/// serde says what is wrong with a value, but not under which key it stands.
+fn read_named(name: &str, panel: NamedPanel) -> Result<PanelMakeArgs> {
+    for (key, value) in &panel.0 {
+        let alone = serde_json::json!({ key: value });
+        serde_json::from_value::<PanelMakeArgs>(alone)
+            .with_context(|| format!("pcbcraft.yaml: panel '{name}': {key}"))?;
+    }
+    Ok(serde_json::from_value(Value::Object(panel.0))?)
+}
+
 impl PanelMakeArgs {
+    /// Which panel of `pcbcraft.yaml` is meant.
+    fn name(&self, cwd: &Path) -> Result<Option<String>> {
+        match &self.input[..] {
+            [name] if is_name(name) => Ok(Some(name.to_string_lossy().into_owned())),
+            [] if self.rows.is_empty() && self.columns.is_empty() => {
+                let panels = load_config(cwd)?.panels;
+                let names: Vec<String> = panels.into_keys().collect();
+                ensure!(
+                    names.is_empty(),
+                    "say which panel of pcbcraft.yaml to make: {}. Or how many copies of the board another one has, with --rows and --columns",
+                    names.join(", ")
+                );
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn named(cwd: &Path, name: &str) -> Result<Self> {
+        let mut panels = load_config(cwd)?.panels;
+        match panels.remove(name) {
+            Some(panel) => read_named(name, panel),
+            None => {
+                let names: Vec<&str> = panels.keys().map(String::as_str).collect();
+                let what = unknown("panel", name, &names);
+                bail!("pcbcraft.yaml: {what} (a board is a .kicad_pro, .kicad_sch, or .kicad_pcb file)")
+            }
+        }
+    }
+
+    /// What the flags say, and for the rest what the panel in the file says.
+    fn or(self, named: Self) -> Self {
+        fn list<T>(own: Vec<T>, named: Vec<T>) -> Vec<T> {
+            if own.is_empty() {
+                named
+            } else {
+                own
+            }
+        }
+        // Tabs have sides or places, so a flag for the one replaces both.
+        let has_tabs = !self.tab_sides.is_empty() || !self.tab_at.is_empty();
+        let (tab_sides, tab_at) = match has_tabs {
+            true => (self.tab_sides, self.tab_at),
+            false => (named.tab_sides, named.tab_at),
+        };
+        Self {
+            rows: list(self.rows, named.rows),
+            columns: list(self.columns, named.columns),
+            outside: list(self.outside, named.outside),
+            cut: self.cut.or(named.cut),
+            gap: self.gap.or(named.gap),
+            rails: self.rails.or(named.rails),
+            rail_width: self.rail_width.or(named.rail_width),
+            tab_width: self.tab_width.or(named.tab_width),
+            tab_sides,
+            tab_at,
+            marks: self.marks.or(named.marks),
+            fab: self.fab.or(named.fab),
+            output: self.output.or(named.output),
+            on_errors: self.on_errors.or(named.on_errors),
+            dry_run: self.dry_run,
+            board: self.board.or(named.board),
+            // The name was the only input.
+            input: named.input,
+        }
+    }
+
     fn boards(&self, cwd: &Path) -> Result<Vec<PathBuf>> {
         let board = self.board.as_deref();
         ensure!(
@@ -414,7 +509,7 @@ impl PanelMakeArgs {
     }
 
     fn wishes(&self, board: &str, is_one: bool) -> Result<Wishes> {
-        let cut = match self.cut {
+        let cut = match self.cut.unwrap_or_default() {
             CutKind::Tabs => Cut::Tabs,
             CutKind::VCut => Cut::VCut,
         };
@@ -440,7 +535,7 @@ impl PanelMakeArgs {
             rails,
             rail_mm: self.rail_width.unwrap_or(RAIL_MM),
             tab_mm: self.tab_width.unwrap_or(TAB_MM),
-            marks: self.marks,
+            marks: self.marks.unwrap_or(true),
             outside: self.outside(board)?,
         })
     }
@@ -448,6 +543,7 @@ impl PanelMakeArgs {
 
 #[cfg(test)]
 mod tests {
+    use pcbcraft_application::config::PANEL_KEYS;
     use serde_json::json;
 
     use super::*;
@@ -494,6 +590,46 @@ mod tests {
             let args = serde_json::from_value::<PanelMakeArgs>(wrong.clone()).unwrap();
             assert!(args.wishes("main", false).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_panel_in_the_file_has_the_arguments_of_the_command() {
+        let fields = super::super::tests::field_names::<PanelMakeArgs>();
+        let mut fields: Vec<&str> = fields.to_vec();
+        fields.retain(|own| *own != "dry_run");
+        fields.sort_unstable();
+        let mut keys = PANEL_KEYS;
+        keys.sort_unstable();
+        assert_eq!(fields, keys);
+
+        let named = |own: serde_json::Value| {
+            let own = NamedPanel(own.as_object().unwrap().clone());
+            read_named("order", own)
+        };
+        let own = json!({"rows": 2, "columns": 2, "tab_sides": "left", "marks": false,
+            "cut": "tabs", "fab": "pcbway"});
+        let flags = json!({"input": "order", "columns": 3, "tab_at": "left=3", "fab": "jlcpcb"});
+        let flags = serde_json::from_value::<PanelMakeArgs>(flags).unwrap();
+        let args = flags.or(named(own).unwrap());
+        let wishes = args.wishes("main", true).unwrap();
+        assert_eq!((wishes.rows, wishes.columns, wishes.marks), (2, 3, false));
+        assert_eq!(args.fab, Some(PanelFab::Jlcpcb));
+        // The place replaces the side, and the name is no file.
+        assert!(matches!(args.sides("main").unwrap(), TabSides::At(_)));
+        assert!(args.input.is_empty());
+
+        let error = format!("{:#}", named(json!({"rows": 2, "cut": "tab"})).unwrap_err());
+        assert!(
+            error.contains("panel 'order': cut: unknown variant"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_name_has_no_ending_of_a_file() {
+        assert!(is_name(Path::new("order")) && is_name(Path::new("v1.2")));
+        assert!(!is_name(Path::new("order.kicad_pro")));
+        assert!(!is_name(Path::new("main/order.kicad_pcb")));
     }
 
     #[test]

@@ -118,6 +118,34 @@ A board is called by the name of its file. When two files have the same one, the
 
 **What it costs.** JLCPCB takes [up to ten designs](https://jlcpcb.com/help/article/instructions-for-ordering) in one panel, and [charges extra](https://jlcpcb.com/help/article/in-what-cases-will-there-be-charged-extra) when there is more than one. `fabricator.breaks` says when there are more, and `fabricator.cost` reminds you of the price. PCBWay names no number. Two small orders are often cheaper than one of this kind, so compare them. And when one of the boards has a mistake, you order all of them again.
 
+## A panel with a name
+
+A panel is made anew after each change of the board, with the same flags. Put them into `pcbcraft.yaml`, and give the panel a name:
+
+```yaml
+panels:
+  order:
+    rows: 2
+    columns: 2
+    outside: right
+    tab_sides: right
+  device:
+    input: [main/main.kicad_pro, relay/relay.kicad_pro]
+    rows: relay:3
+    fab: pcbway
+```
+
+```sh
+pcbcraft panel make order
+pcbcraft panel make order --rows 3 --dry-run
+```
+
+- The keys are the names of the flags with underscores, and `input` for the projects. Without `input` it is the project in the folder. A key that does not exist is refused with the one that you meant. `--dry-run` has none, because it is about one call.
+- A flag replaces what the file says. `--tab-at` replaces `tab_sides` too, and the other way round.
+- The panel is `panel/order-panel.kicad_pcb`, so several panels of one board lie beside each other. `output` names another file.
+- Over MCP and in a script the name goes into `input`: `panel_make(#{ input: "order" })`.
+- Paths are relative to `pcbcraft.yaml`, which is read from the folder that you are in.
+
 ## The answer
 
 | Key | Meaning |

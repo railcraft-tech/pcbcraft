@@ -372,12 +372,12 @@ fn registry() -> Vec<Tool> {
                     "output": {"type": "string", "description": "The .kicad_pcb file of the panel. Defaults to panel/<board>-panel.kicad_pcb beside the board, with the names of all boards. A file that is no panel of pcbcraft is never written over."},
                     "on_errors": {"type": "string", "enum": ["refuse", "keep"], "description": "What to do when the DRC finds errors that the board does not have. refuse (default) writes nothing."},
                     "dry_run": {"type": "boolean", "description": "Check everything and write nothing."},
-                    "input": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}], "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd. A list of them makes a panel of different boards, which are called by the names of their files."},
+                    "input": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}], "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd. A list of them makes a panel of different boards, which are called by the names of their files. Or the name of a panel under panels in pcbcraft.yaml, which has the same keys as this tool; other arguments then replace what it says."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file. Only for a panel of one board."}
                 }),
                 &[],
             ),
-            run: |cwd, args: panel::PanelMakeArgs| panel::make(cwd, &args),
+            run: |cwd, args: panel::PanelMakeArgs| panel::make(cwd, args),
         },
         tool! {
             name: "export_bom",

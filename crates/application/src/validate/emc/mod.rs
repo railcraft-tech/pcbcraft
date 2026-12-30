@@ -35,6 +35,9 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+pub(super) use classify::{is_called_connector, is_external_footprint};
+pub(super) use clock_routing::clock_tokens;
+
 use super::scheduler::TestContext;
 use super::validator::{checks_schema, ready_jobs, spec_schema, Job, Line, ValidatorInterface};
 use crate::ports::{FieldSolver, Finding, TestStatus};

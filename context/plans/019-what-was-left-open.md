@@ -279,6 +279,30 @@ All parts of longfred-v1b, plux22-decoder, StickHub, pic_programmer, ecc83, One-
 
 `esd-path` takes 5 s on the Jetson board, and every other check at most 0.1 s.
 
+**`BoardStack`, two boards that are plugged together (L-Z4).** The file is short because the boards know most of it. Connectors with the same name and the same pads on both boards meet, and their places say how the other board lies. What a person has to say is only asked for when the boards do not say it:
+
+- **How the boards lie.** Every pair of connectors gives four ways, by the turns of its footprints, each with the other board turned over or not. The way is taken in which most connectors and pins lie on each other, then the one in which the nets fit, then the one in which equal numbers are closest. An offset in the file would have been one more number that is wrong after a board was moved.
+- **The side of a header says little.** On the main board and the encoder board four of five headers are on the back of both, and the boards still face the same way: the pins are soldered from the other side. So only an SMD connector decides alone. When the sides and the pins disagree and nothing else speaks for one of them, the test asks for `faces` and does not run. That is the mistake with pin 1 over pin 2, or a header that goes through a board, and no file says which.
+- **Names.** Certain mistakes fail: a supply on a ground, two voltages, a net that is at another pin of the other board. Two names that only differ warn until `nets` has them. A name that KiCad made up is not judged. `TX` meets `RX` or `TX`, because some name the line and some the pin.
+- **A module is a list of pins.** Its names say what a pin can do, so a signal on a pin with another name is no finding. Supplies and grounds are judged, and two nets that would be right the other way round. A ground and a signal that changed places in both directions are a list that is turned.
+- **Room between the boards** belongs here: it takes the pose of the other board, which nobody else has, and `solids::Between` measures it. It is only done with `standoffMm`, because no file says how high a pair of headers is.
+- **Not done:** the impedance across the connector. `EMCValidator` judges the pair on each board, and the connector itself is in no file. Boards on a cable are not covered either.
+
+Tried on copies:
+
+| Boards | What it says |
+|---|---|
+| main board and encoder board of today, 5 connectors | passes; one connector is 5 µm off; 6.6 mm of standoff is enough, at 2.6 mm U10 goes 0.12 mm into J19 |
+| the same two before the repair (`e2e0f08`, `904753d`) | the ground is 16.44 mm from the USB-A socket: the finding Z4 of the feedback |
+| main board of today with the old encoder board | J17 is 0.60 mm beside J17 |
+| older main board with its encoder board, and the toggle board | pass; the toggle board has no name for its ground |
+| PluX22 decoder and its programming board | `VDC` meets `DEC_PLUS`: right, it wants `nets`. Told that both fronts are inside, it says that J1 is mirrored |
+| RoyalBlue54L Feather as a carrier, with J2 of the module listed from the wrong end | 4 failures and 6 warnings, all about J2 |
+
+False alarms with modules: every part with at least 8 named pins of nine boards (256 parts, seven of the boards are KiCad demos) was taken as a module on its own board, where all is right. The first rules gave 228 findings and the final ones 32, none on the 200 pins of the Compute Module 5. What is left are pairs that are swapped on purpose (PCIe, SuperSpeed), a supply pin of a chip that may be tied to ground, supplies whose names say nothing, and pins of a VME connector that are called after their row.
+
+**`P3V3` is a supply.** `net::roles` knew `3V3`, `V3V3`, and `PP3V3`, but not `P3V3` and `N12V`, which vme-wren uses throughout. This changes `EMCValidator` there: 9 more findings about decoupling, about 600 fewer about vias of supplies that were taken for signals, and the stackup passes now, because its supply planes are known. The CM5 board has the same findings as before. So has the Jetson board, but `pair-impedance` could not be compared there: Elmer ran out of time in the second run, while others were building.
+
 ### Solids and logic (C)
 
 **How KiCad reads solids** (KiCad 10.0.9)

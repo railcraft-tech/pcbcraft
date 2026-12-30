@@ -230,6 +230,7 @@ pub fn ready_jobs(file_name: &str, lines: Vec<Line>) -> Vec<Job> {
 pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
     use super::attributes::Attributes;
     use super::availability::PartAvailability;
+    use super::board_stack::BoardStack;
     use super::cpl_rotation::CplRotation;
     use super::drc::DrcValidator;
     use super::electrical::{
@@ -258,6 +259,7 @@ pub fn validators() -> &'static [&'static dyn ValidatorInterface] {
         &Models3D,
         &ThermalVias,
         &MetalClearance,
+        &BoardStack,
         &RoutingAngles,
         &Attributes,
         &Enumeration,

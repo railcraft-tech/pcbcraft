@@ -137,6 +137,17 @@ pub struct Clearance {
     pub without_pins: Vec<String>,
 }
 
+/// Two boards that are plugged together, measured against each other.
+#[derive(Debug, Clone)]
+pub struct Between {
+    /// The first of a pair is of this board and the second of the other one. They
+    /// are in the order of [`Clearance::pairs`].
+    pub pairs: Vec<Pair>,
+    /// The parts of this board and of the other one that have no model, or one that
+    /// cannot be read.
+    pub without_model: [Vec<String>; 2],
+}
+
 struct Named {
     body: Body,
     /// The number of its footprint.
@@ -172,7 +183,7 @@ impl Clearance {
         let models = scene.solids.models(scene.project, &wanted)?;
 
         let mut found = Self::default();
-        let mut bodies = found.bodies(scene, &models, options.pin_length);
+        let mut bodies = found.bodies(scene, &models, options.pin_length, None);
         let sides = bodies.iter().map(|own| {
             let name = own.part.map_or("", |part| known[part]);
             (is_from(name), is_to(name))
@@ -192,7 +203,7 @@ impl Clearance {
             let mut asked = sides.iter();
             bodies.retain(|_| asked.next().is_some_and(|own| own.0));
             if options.with_board {
-                bodies.push(bare_board(scene)?);
+                bodies.push(bare_board(scene, None)?);
             }
             for piece in pieces(scene, case)? {
                 let pairs = bodies.iter();
@@ -200,17 +211,18 @@ impl Clearance {
                 found.pairs.extend(pairs);
             }
         }
-        let rank = |own: &Pair| own.meeting.distance_mm - own.meeting.depth_mm;
-        found.pairs.sort_by(|a, b| rank(a).total_cmp(&rank(b)));
+        deepest_first(&mut found.pairs);
         Ok(found)
     }
 
-    /// The models and the pins of the parts, in the frame of the board.
+    /// The models and the pins of the parts, in the frame of the board, or in that
+    /// of the board that this one is plugged into.
     fn bodies(
         &mut self,
         scene: &Scene,
         models: &[PartModels],
         pin_length: Option<f64>,
+        lies: Option<&Pose>,
     ) -> Vec<Named> {
         let places = places(scene);
         let bottom = -scene.thickness_mm;
@@ -221,6 +233,7 @@ impl Clearance {
             let mut push = |body: Body, solid: Solid| {
                 if !solid.is_empty() {
                     let pose = Pose::of_part(&places[own.footprint], scene.thickness_mm);
+                    let pose = lies.map_or(pose, |lies| pose.within(lies));
                     bodies.push(Named {
                         body,
                         part: Some(own.footprint),
@@ -303,6 +316,44 @@ impl Clearance {
     }
 }
 
+impl Between {
+    /// `lies` is where the other board is, seen from this one. `is_judged` leaves
+    /// out what touches on purpose, such as two connectors.
+    pub fn of(
+        own: &Scene,
+        other: &Scene,
+        lies: &Pose,
+        is_judged: &dyn Fn(&Body, &Body) -> bool,
+        within: f64,
+    ) -> Result<Self> {
+        let (own, own_without) = with_board(own, None)?;
+        let (other, other_without) = with_board(other, Some(lies))?;
+        let mut pairs = Vec::new();
+        for from in &own {
+            let to = other.iter().filter(|to| is_judged(&from.body, &to.body));
+            pairs.extend(to.filter_map(|to| pair(from, to, within)));
+        }
+        deepest_first(&mut pairs);
+        Ok(Self {
+            pairs,
+            without_model: [own_without, other_without],
+        })
+    }
+}
+
+/// The bodies of a board, and the parts whose models are not there.
+fn with_board(scene: &Scene, lies: Option<&Pose>) -> Result<(Vec<Named>, Vec<String>)> {
+    let models = scene.solids.models(scene.project, &|_| true)?;
+    let mut found = Clearance::default();
+    let mut bodies = found.bodies(scene, &models, None, lies);
+    bodies.push(bare_board(scene, lies)?);
+    let mut without = found.without_model;
+    without.extend(found.unread.into_iter().map(|own| own.0));
+    without.sort_by_cached_key(|name| natural(name));
+    without.dedup();
+    Ok((bodies, without))
+}
+
 impl fmt::Display for Body {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -328,6 +379,11 @@ impl Body {
 /// KiCad cuts round faces into triangles that are a hundredth off.
 fn thousandths(mm: f64) -> f64 {
     (mm * 1000.0).round() / 1000.0
+}
+
+fn deepest_first(pairs: &mut [Pair]) {
+    let rank = |own: &Pair| own.meeting.distance_mm - own.meeting.depth_mm;
+    pairs.sort_by(|a, b| rank(a).total_cmp(&rank(b)));
 }
 
 fn pair(from: &Named, to: &Named, within: f64) -> Option<Pair> {
@@ -363,13 +419,16 @@ fn places(scene: &Scene) -> Vec<Placed> {
     parts.collect()
 }
 
-fn bare_board(scene: &Scene) -> Result<Named> {
+fn bare_board(scene: &Scene, lies: Option<&Pose>) -> Result<Named> {
     let plate = BarePlate::of(scene.board, scene.thickness_mm);
     let solid = scene.solids.board(&plate)?;
     Ok(Named {
         body: Body::Board,
         part: None,
-        tree: Tree::new((*solid).clone()),
+        tree: Tree::new(match lies {
+            Some(lies) => solid.placed(lies),
+            None => (*solid).clone(),
+        }),
     })
 }
 

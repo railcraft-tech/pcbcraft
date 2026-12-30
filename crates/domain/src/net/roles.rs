@@ -63,6 +63,22 @@ pub fn is_power(net: &str) -> bool {
     leaf(net).trim_start().starts_with('+') || tokens.iter().any(|token| is_rail_token(token))
 }
 
+/// The volts that the name of a rail says: 3.3 of `+3V3`, 5 of `/USB_5V`, and -12
+/// of `-12V`. None for `VCC`, and for a net that is no rail.
+pub fn rail_volts(net: &str) -> Option<f64> {
+    if !is_power(net) {
+        return None;
+    }
+    let is_negative = leaf(net).trim_start().starts_with('-');
+    rail_tokens(net).into_iter().find_map(|token| {
+        let bare = token.strip_prefix("PP");
+        let bare = bare.or(token.strip_prefix(['V', 'P', 'N']));
+        let (volts, _) = voltage(bare.unwrap_or(&token))?;
+        let is_negative = is_negative || token.starts_with('N');
+        Some(if is_negative { -volts } else { volts })
+    })
+}
+
 fn is_qualifier(token: &str) -> bool {
     let word = token.trim_end_matches(|ch: char| ch.is_ascii_digit());
     QUALIFIERS.contains(&word)
@@ -85,10 +101,10 @@ fn is_rail_token(token: &str) -> bool {
             return true;
         }
     }
-    if let Some(rest) = token.strip_prefix('V') {
-        if is_voltage(rest) {
-            return true;
-        }
+    // `V5V`, and `P3V3` as opposed to `N12V`.
+    let bare = token.strip_prefix(['V', 'P', 'N']);
+    if bare.is_some_and(is_voltage) {
+        return true;
     }
     let bare = strip_domain(token);
     if ["VCC", "VDD", "VEE"]
@@ -105,7 +121,7 @@ fn is_rail_token(token: &str) -> bool {
 
 /// `3V3`, `5V`, `12V`, `1V8`, `5V0`, `3.3V`, `1.8V`, `12VDC`, `3V3A`; never `0V`.
 fn is_voltage(token: &str) -> bool {
-    let Some(rest) = voltage_rest(token) else {
+    let Some((_, rest)) = voltage(token) else {
         return false;
     };
     rest.len() <= 3 && rest.chars().all(|ch| ch.is_ascii_alphabetic())
@@ -113,10 +129,11 @@ fn is_voltage(token: &str) -> bool {
 
 /// A voltage followed by anything, as in `PP3V3` + `_S0` written without a separator.
 fn is_voltage_prefix(token: &str) -> bool {
-    voltage_rest(token).is_some()
+    voltage(token).is_some()
 }
 
-fn voltage_rest(token: &str) -> Option<&str> {
+/// The volts at the start of a token, and what follows them.
+fn voltage(token: &str) -> Option<(f64, &str)> {
     let digits = token.len()
         - token
             .trim_start_matches(|ch: char| ch.is_ascii_digit())
@@ -143,11 +160,11 @@ fn voltage_rest(token: &str) -> Option<&str> {
                 .trim_start_matches(|ch: char| ch.is_ascii_digit())
                 .len();
         if count > 0 {
-            value += 0.1;
+            value += format!("0.{}", &rest[..count]).parse::<f64>().ok()?;
         }
         rest = &rest[count..];
     }
-    (value > 0.0).then_some(rest)
+    (value > 0.0).then_some((value, rest))
 }
 
 /// A token from `tokens`, alone or followed by a digit (`CLK`, `CLK2`).
@@ -373,6 +390,25 @@ mod tests {
         assert!(net_has_token("/mcu/XTAL_IN", &clock));
         assert!(!net_has_token("CLKA", &clock));
         assert!(!net_has_token("BLACK", &clock));
+    }
+
+    #[test]
+    fn the_name_of_a_rail_says_its_volts() {
+        for (net, volts) in [
+            ("+3V3", Some(3.3)),
+            ("/power/1V25_CORE", Some(1.25)),
+            ("+3.3VA", Some(3.3)),
+            ("PP5V_S0", Some(5.0)),
+            ("V12V", Some(12.0)),
+            ("-12V", Some(-12.0)),
+            ("N12V_MGMT", Some(-12.0)),
+            ("P0V85", Some(0.85)),
+            ("VCC", None),
+            ("5V_EN", None),
+            ("GND", None),
+        ] {
+            assert_eq!(rail_volts(net), volts, "{net}");
+        }
     }
 
     #[test]

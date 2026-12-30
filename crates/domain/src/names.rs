@@ -55,6 +55,12 @@ pub fn is_unconnected(net: &str) -> bool {
     net.trim().starts_with("unconnected-(")
 }
 
+/// Whether KiCad named the net after one of its pins, because nobody did:
+/// `Net-(U1-OUT)`.
+pub fn is_made_up(net: &str) -> bool {
+    net.trim().starts_with("Net-(")
+}
+
 /// What a reference says about the kind of a part: `C` of `C12`, in capitals.
 pub fn letters(reference: &str) -> String {
     let own = reference.chars();

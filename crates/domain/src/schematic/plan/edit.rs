@@ -8,7 +8,7 @@ use super::super::place::{units, Turn};
 use super::super::rules::{clash, Tie, TEXT_GAP};
 use super::super::{paper_names, paper_size, Area, LibSymbol, Note, Page, Stamp, Use};
 use super::*;
-use crate::variant::{Variant, Variation};
+use crate::variant::{Variant, Variation, SAME_IN_VARIANTS};
 
 /// A symbol that is going to be placed.
 #[derive(Debug, Clone, PartialEq)]
@@ -630,6 +630,8 @@ impl Plan {
                     name: name.to_string(),
                     description: String::new(),
                 });
+                let unlisted = &mut self.schematic.unlisted_variants;
+                unlisted.insert(name.to_string());
                 Ok(true)
             }
         }
@@ -654,7 +656,7 @@ impl Plan {
         }
         let symbol = self.part(reference)?[0].symbol;
         for (name, _) in fields {
-            if ["Reference", "Footprint"].contains(&name.as_str()) {
+            if SAME_IN_VARIANTS.contains(&name.as_str()) {
                 refuse!("all variants have the same board, so {name} is the same in each of them")
             }
             if !symbol.fields.iter().any(|field| field.name == *name) {
@@ -678,16 +680,17 @@ impl Plan {
         })
     }
 
-    /// Variants that KiCad would not find in the files, because no part is
-    /// different in them. `known` are those of the project.
-    pub fn unused_variants(&self, known: &[Variant]) -> Vec<&str> {
-        let new = self.schematic.variants.iter();
-        let new = new.filter(|own| !known.contains(own));
+    /// Variants that KiCad would not find in the files: the project does not list
+    /// them, and no part and no sheet is different in them, or not any more.
+    pub fn unused_variants(&self) -> Vec<&str> {
         let is_used = |name: &str| {
             let mut uses = self.symbols().flat_map(|found| &found.symbol.uses);
+            let mut boxes = self.schematic.sheets.iter().flat_map(|own| &own.boxes);
             uses.any(|used| used.variants.contains_key(name))
+                || boxes.any(|own| own.variants.values().any(|own| own.contains_key(name)))
         };
-        let names = new.map(|own| own.name.as_str());
+        let names = self.schematic.unlisted_variants.iter();
+        let names = names.map(String::as_str);
         names.filter(|name| !is_used(name)).collect()
     }
 

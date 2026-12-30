@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::font::{Align, Style};
 use super::place::{Area, Spot, Turn, Way, GRID};
-use crate::variant::Variation;
+use crate::variant::{Fitting, Variation};
 
 /// A symbol of a library, or the copy of it that a sheet keeps.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -308,8 +308,13 @@ impl LibSymbol {
 
 /// The value of a field that is not empty.
 pub fn value_of<'a>(fields: &'a [Field], name: &str) -> Option<&'a str> {
+    written(fields, name).filter(|value| !value.is_empty())
+}
+
+/// The same for a field that can be empty.
+fn written<'a>(fields: &'a [Field], name: &str) -> Option<&'a str> {
     let field = fields.iter().find(|field| field.name == name)?;
-    Some(field.value.as_str()).filter(|value| !value.is_empty())
+    Some(field.value.as_str())
 }
 
 /// A symbol on a sheet.
@@ -421,25 +426,29 @@ impl Symbol {
         });
     }
 
-    /// Lets the variants say only what is not as usual, as KiCad has them. It
-    /// takes no notice of fields that the symbol does not have.
+    /// What is not as usual about it in a variant, when `own` is how it is there.
+    pub(super) fn differences(&self, mut own: Variation, usual: Fitting) -> Variation {
+        own.keep_differences(usual, |name| written(&self.fields, name));
+        own
+    }
+
+    /// Its own marks, without those of the sheets that it is on.
+    pub fn fitting(&self) -> Fitting {
+        Fitting {
+            dnp: self.dnp,
+            in_bom: self.in_bom,
+            on_board: self.on_board,
+            in_pos: self.in_pos,
+        }
+    }
+
+    /// Lets the variants say only what is not as usual.
     pub fn tidy_variants(&mut self) {
-        let usual = &self.fields;
+        let fitting = self.fitting();
+        let fields = &self.fields;
         for used in &mut self.uses {
             for own in used.variants.values_mut() {
-                let marks = [
-                    (&mut own.dnp, self.dnp),
-                    (&mut own.in_bom, self.in_bom),
-                    (&mut own.on_board, self.on_board),
-                    (&mut own.in_pos, self.in_pos),
-                ];
-                for (mark, usual) in marks {
-                    *mark = mark.filter(|own| *own != usual);
-                }
-                own.fields.retain(|name, value| {
-                    let mut usual = usual.iter();
-                    usual.any(|field| field.name == *name && field.value != *value)
-                });
+                own.keep_differences(fitting, |name| written(fields, name));
             }
             used.variants.retain(|_, own| !own.is_empty());
         }

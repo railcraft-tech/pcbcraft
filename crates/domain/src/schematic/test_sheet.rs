@@ -142,6 +142,8 @@ pub fn sheet_box(name: &str, pins: &[(&str, Spot)]) -> SheetBox {
         area: Area::between(at(0, 0), at(10, 10)),
         pins: pins.collect(),
         fields: Vec::new(),
+        fitting: Fitting::default(),
+        variants: BTreeMap::new(),
     }
 }
 

@@ -287,7 +287,7 @@ impl Fabrication for KiCad {
         // rows that differ only in their spare parts.
         let numbers = format!("{},{LCSC_FALLBACK_FIELD}", LCSC_FIELDS.join(","));
         if let Some(name) = variant {
-            ensure_in_schematic(&self.cli, schematic, name)?;
+            ensure_in_schematic(schematic, name)?;
         }
         let mut args: Vec<String> = vec![
             "sch".into(),

@@ -768,8 +768,7 @@ fn parts_in(list: &str) -> BTreeSet<(String, String)> {
 #[ignore = "needs kicad-cli"]
 fn the_variants_of_a_schematic_are_those_of_the_board_and_of_the_lists() {
     let project = Project::new("variants");
-    let files = ["board.kicad_sch", "channel.kicad_sch", "board.kicad_pcb"];
-    for file in files {
+    let upgrade = |file: &str| {
         let kind = if file.ends_with("sch") { "sch" } else { "pcb" };
         let upgrade = Command::new(std::env::var("KICAD_CLI").unwrap_or("kicad-cli".into()))
             .args([kind, "upgrade", "--force"])
@@ -777,13 +776,23 @@ fn the_variants_of_a_schematic_are_those_of_the_board_and_of_the_lists() {
             .output()
             .unwrap();
         assert!(upgrade.status.success());
+    };
+    for file in ["board.kicad_sch", "channel.kicad_sch", "board.kicad_pcb"] {
+        upgrade(file);
     }
     let sheet = project.path("board.kicad_sch");
     let text = std::fs::read_to_string(&sheet).unwrap();
     let sheet_box = text.find("\"Sheetfile\"").unwrap();
     let page = sheet_box + text[sheet_box..].find("(page \"").unwrap();
     let without = text[page..].replacen(")", ") (variant (name \"Bare\") (dnp yes))", 1);
-    write(&sheet, &format!("{}{without}", &text[..page]));
+    let text = format!("{}{without}", &text[..page]);
+    // The other sheet is there in one variant only.
+    let other = text.rfind("\n\t(sheet\n").unwrap();
+    let left_out = text[other..].replacen("(dnp no)", "(dnp yes)", 1);
+    let page = left_out.find("(page \"").unwrap();
+    let back = left_out[page..].replacen(")", ") (variant (name \"Full\") (dnp no))", 1);
+    let left_out = &left_out[..page];
+    write(&sheet, &format!("{}{left_out}{back}", &text[..other]));
     let script = r#"
         let s = schematic();
         let d = s.draft();
@@ -809,12 +818,19 @@ fn the_variants_of_a_schematic_are_those_of_the_board_and_of_the_lists() {
 
     let told = project.json(&["kicad", "update-pcb", "--apply"]);
     assert_eq!(told["saved"], true, "{told}");
-    assert_eq!(told["variants"], serde_json::json!(["Bare", "Small"]));
+    assert_eq!(
+        told["variants"],
+        serde_json::json!(["Bare", "Full", "Small"])
+    );
+    let again = project.json(&["kicad", "update-pcb"]);
+    assert_eq!(again["upToDate"], true, "{again}");
+    // KiCad leaves out what is as usual when it saves a board.
+    upgrade("board.kicad_pcb");
     let again = project.json(&["kicad", "update-pcb"]);
     assert_eq!(again["upToDate"], true, "{again}");
 
     let mut lists = BTreeSet::new();
-    for variant in [None, Some("Bare"), Some("Small")] {
+    for variant in [None, Some("Bare"), Some("Full"), Some("Small")] {
         let with = |args: &[&str]| -> Vec<String> {
             let own = variant.into_iter().flat_map(|name| ["--variant", name]);
             args.iter()
@@ -848,7 +864,7 @@ fn the_variants_of_a_schematic_are_those_of_the_board_and_of_the_lists() {
         assert_eq!(pos, expected, "{variant:?}");
         lists.insert((bom, pos));
     }
-    assert_eq!(lists.len(), 3, "every variant is another board");
+    assert_eq!(lists.len(), 4, "every variant is another board");
     let wrong = project.output(&["export", "bom", "--variant", "small", "-o", "-"]);
     let wrong = String::from_utf8(wrong.stderr).unwrap();
     assert!(wrong.contains("did you mean 'Small'"), "{wrong}");

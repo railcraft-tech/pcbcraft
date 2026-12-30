@@ -7,6 +7,10 @@ use anyhow::{ensure, Result};
 
 use crate::names::unknown;
 
+/// The board has one part with one name for all variants, so these are the same
+/// in each of them, whatever a file says.
+pub const SAME_IN_VARIANTS: [&str; 2] = ["Reference", "Footprint"];
+
 /// A variant as a design lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Variant {
@@ -26,6 +30,49 @@ pub struct Variation {
     pub in_simulation: Option<bool>,
     /// Other values for fields that the part has.
     pub fields: BTreeMap<String, String>,
+}
+
+/// Whether a part is fitted, and in which lists and files it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fitting {
+    /// Do not fit it.
+    pub dnp: bool,
+    pub in_bom: bool,
+    pub on_board: bool,
+    pub in_pos: bool,
+}
+
+impl Default for Fitting {
+    fn default() -> Self {
+        Self {
+            dnp: false,
+            in_bom: true,
+            on_board: true,
+            in_pos: true,
+        }
+    }
+}
+
+impl Fitting {
+    /// As it is in a variant.
+    pub fn varied(self, own: &Variation) -> Self {
+        Self {
+            dnp: own.dnp.unwrap_or(self.dnp),
+            in_bom: own.in_bom.unwrap_or(self.in_bom),
+            on_board: own.on_board.unwrap_or(self.on_board),
+            in_pos: own.in_pos.unwrap_or(self.in_pos),
+        }
+    }
+
+    /// Of something on a sheet. KiCad's sheets say nothing about position files.
+    pub fn on_sheet(self, sheet: Self) -> Self {
+        Self {
+            dnp: self.dnp || sheet.dnp,
+            in_bom: self.in_bom && sheet.in_bom,
+            on_board: self.on_board && sheet.on_board,
+            in_pos: self.in_pos,
+        }
+    }
 }
 
 impl Variation {
@@ -49,6 +96,36 @@ impl Variation {
         } = self;
         let marks = [dnp, in_bom, on_board, in_pos, in_simulation];
         marks.iter().all(|mark| mark.is_none()) && fields.is_empty()
+    }
+
+    pub fn set(&mut self, own: Fitting) {
+        self.dnp = Some(own.dnp);
+        self.in_bom = Some(own.in_bom);
+        self.on_board = Some(own.on_board);
+        self.in_pos = Some(own.in_pos);
+    }
+
+    /// Lets it say only what is not as usual, as KiCad has it. `field` is the
+    /// usual value of a field. A variant knows no fields that the part does not
+    /// have, and those of [`SAME_IN_VARIANTS`] are never different.
+    pub fn keep_differences<'a>(
+        &mut self,
+        usual: Fitting,
+        field: impl Fn(&str) -> Option<&'a str>,
+    ) {
+        let marks = [
+            (&mut self.dnp, usual.dnp),
+            (&mut self.in_bom, usual.in_bom),
+            (&mut self.on_board, usual.on_board),
+            (&mut self.in_pos, usual.in_pos),
+        ];
+        for (mark, usual) in marks {
+            *mark = mark.filter(|own| *own != usual);
+        }
+        self.fields.retain(|name, value| {
+            let is_different = field(name).is_some_and(|usual| usual != value);
+            is_different && !SAME_IN_VARIANTS.contains(&name.as_str())
+        });
     }
 
     /// What a footprint of a board can hold of it, for a part with these fields.

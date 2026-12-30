@@ -820,7 +820,7 @@ fn the_file_of_a_page_is_found_in_the_folder_of_its_sheet() {
     ] {
         fs::write(folder.join(file), text).unwrap();
     }
-    let files = files_by_page(&folder.join("a.kicad_sch")).unwrap();
+    let files = files_by_page(&read(&folder.join("a.kicad_sch")).unwrap());
     let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (&**a, &**b)).collect();
     assert_eq!(
         files,

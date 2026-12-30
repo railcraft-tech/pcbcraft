@@ -39,6 +39,9 @@ pub struct WantedPart {
     /// Every variant that the schematic knows, by its name, and what it changes
     /// about this part. That can be nothing.
     pub variants: BTreeMap<String, Variation>,
+    /// The footprints that variants name instead of the usual one, by the variant.
+    /// No board can have them.
+    pub other_footprints: BTreeMap<String, String>,
     /// By the number of the pad.
     pub pads: BTreeMap<String, PadNet>,
     /// The id of its footprint, for a part of the board that has no symbol and

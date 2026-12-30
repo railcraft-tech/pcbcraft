@@ -254,7 +254,7 @@ fn a_variant_without_a_part_is_not_saved_in_silence() {
     let answer = apply(&desk, &mut draft, &Proposal::default()).unwrap();
     assert_eq!(answer["ok"], false);
     let problem = answer["problem"].as_str().unwrap();
-    assert!(problem.contains("the new variant Lite"), "{problem}");
+    assert!(problem.contains("the variant Lite"), "{problem}");
     assert_eq!(folder.state(), None);
 }
 

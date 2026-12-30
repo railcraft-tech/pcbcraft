@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use super::connect::Connections;
 use super::run::{run_logic, LogicAnswer, LIMIT, WIRING_FILE};
-use crate::ports::{LogicJob, LogicSimulator};
+use crate::ports::{LogicJob, LogicSimulator, RunStopped};
 
 /// Mistakes that are tried at most. A card with a transceiver, a decoder, and a
 /// buffer has 220, a bus with 32 lines through two chips 560.
@@ -84,9 +84,15 @@ pub fn mutate(
         let mut wrong = connections.clone();
         wrong.wiring = wiring.with(&mistakes[index]);
         for trial in &trials {
-            let answer = run(&trial.job, &wrong);
-            let answer = answer.with_context(|| wiring.tell(&mistakes[index]).text)?;
-            if trial.notices(&answer) {
+            // The same test ran to its end without the mistake.
+            let is_noticed = match run(&trial.job, &wrong) {
+                Err(err) if err.is::<RunStopped>() => true,
+                answer => {
+                    let answer = answer.with_context(|| wiring.tell(&mistakes[index]).text);
+                    trial.notices(&answer?)
+                }
+            };
+            if is_noticed {
                 return Ok(true);
             }
         }
@@ -100,8 +106,10 @@ pub fn mutate(
         let Some(twins) = twins else {
             return Ok(Alone::Differs);
         };
-        let log = simulator.run(&beside(&jobs[0], wiring, twins), dir, LIMIT)?;
-        Ok(Alone::read(&Said::read(&log.text), silent[index]))
+        match simulator.run(&beside(&jobs[0], wiring, twins), dir, LIMIT) {
+            Err(err) if err.is::<RunStopped>() => Ok(Alone::Unknown),
+            log => Ok(Alone::read(&Said::read(&log?.text), silent[index])),
+        }
     })?;
     let mut own = Mutation {
         of: mistakes.len(),
@@ -260,6 +268,21 @@ mod tests {
     use super::*;
     use crate::ports::LogicLog;
 
+    /// Runs the right connections, and says this about all others.
+    struct Stops(fn() -> anyhow::Error);
+
+    impl LogicSimulator for Stops {
+        fn run(&self, job: &LogicJob, _: &Path, _: Duration) -> Result<LogicLog> {
+            if job.files[0].1 != gate().wiring.vhdl() {
+                return Err(self.0());
+            }
+            Ok(LogicLog {
+                has_run: true,
+                text: "simulation finished @40ns\n".into(),
+            })
+        }
+    }
+
     /// Knows a part by its line in the connections, as GHDL would run it.
     struct Knows {
         /// The test fails when a line of the connections has this.
@@ -350,6 +373,7 @@ mod tests {
             },
             joined: Vec::new(),
             left_out: Vec::new(),
+            not_fitted: Vec::new(),
         }
     }
 
@@ -426,6 +450,17 @@ mod tests {
         let own = |jobs: &[LogicJob]| mutate(&first(), jobs, &gate(), Path::new("."));
         assert_eq!(own(&jobs[..1]).unwrap().unwrap().noticed(), 0);
         assert_eq!(own(&jobs).unwrap().unwrap().noticed(), 1);
+    }
+
+    #[test]
+    fn a_mistake_that_stops_the_simulation_is_noticed() {
+        // As a model does that gets a number out of its range.
+        let stops = Stops(|| RunStopped("bound check failure".into()).into());
+        let own = mutate(&stops, &[job(&[])], &gate(), Path::new(".")).unwrap();
+        let own = own.unwrap();
+        assert_eq!((own.of, own.noticed()), (8, 8));
+        let broken = Stops(|| anyhow::anyhow!("the disk is full"));
+        assert!(mutate(&broken, &[job(&[])], &gate(), Path::new(".")).is_err());
     }
 
     #[test]

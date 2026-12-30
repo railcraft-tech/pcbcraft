@@ -63,6 +63,10 @@ The lists have the parts, values, and numbers of that variant, and the picture l
 
 The name has to be written as in KiCad, with the same capital letters. A wrong one is an error here, because `kicad-cli` would take it for the usual board and say nothing. The CPL, the Gerbers, and the picture come from the board, so the board has to know the variant too: [`kicad update-pcb`](kicad.md#update-the-board-from-the-schematic) brings it there from the schematic. A position file that you pass yourself is of one variant already, so `--variant` does not go with it.
 
+A part has the same footprint and the same reference in every variant, because there is one board. KiCad lets you write another `Footprint` into a variant and then puts it into the BOM of that variant, though the board has the usual one. `kicad update-pcb` names such parts under `notes`. For two footprints draw two parts, and fit one of them in each variant.
+
+A sheet can be left out as a whole, or be there in one variant only. That holds for all parts on it and on the sheets below.
+
 A script can [make variants](scripting-api/SchematicDraft.md#variantname), and a test can [look at one](tests.md#one-variant).
 
 ### corrections.yaml

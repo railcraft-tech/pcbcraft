@@ -36,6 +36,8 @@ Built after [plan 018](context/plans/018-what-was-left-open.md).
 ### Fixed
 
 - The parts of a sheet that is left out as a whole count as not fitted everywhere.
+- Several pcbcraft programs that work on one project at the same time no longer break the cache of the nets. It is one file now, `.pcbcraft/net.json`.
+- `ghdl_run`: a part that is not fitted is on no net, as on the board. `notFitted` names such parts.
 - A part with variants that `d.move` puts on another sheet keeps them.
 - All footprints of the libraries of KiCad can be read, also those with trapezoid pads, and with arcs, rectangles, and curves in a pad.
 - `verified` of `d.summary()` is no longer about a `d.verify()` from before `d.fix_corners`.

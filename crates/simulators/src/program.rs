@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
+use pcbcraft_application::ports::RunStopped;
 
 /// Set by whoever no longer waits for the answer.
 pub type Cancel = Option<Arc<AtomicBool>>;
@@ -121,44 +122,45 @@ impl Program {
             if let Some(status) = child.try_wait()? {
                 return Ok(status);
             }
-            if let Some(reason) = self.enough(child.id(), started.elapsed(), start) {
+            let is_set = |flag: &Arc<AtomicBool>| flag.load(Ordering::Relaxed);
+            if self.cancel.as_ref().is_some_and(is_set) {
                 stop(&mut child);
-                bail!("{} {reason}", self.name);
+                bail!("{} was cancelled", self.name);
+            }
+            if let Some(reason) = enough(child.id(), started.elapsed(), start) {
+                stop(&mut child);
+                return Err(RunStopped(format!("{} {reason}", self.name)).into());
             }
             look();
             std::thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_millis(20));
         }
     }
+}
 
-    /// Why a run has to be stopped.
-    fn enough(&self, id: u32, elapsed: Duration, start: &Start) -> Option<String> {
-        let is_set = |flag: &Arc<AtomicBool>| flag.load(Ordering::Relaxed);
-        if self.cancel.as_ref().is_some_and(is_set) {
-            return Some("was cancelled".into());
-        }
-        if elapsed > start.limit {
-            let seconds = start.limit.as_secs_f64();
-            let instead = start.instead;
-            return Some(format!("did not finish within {seconds:.0} s; {instead}"));
-        }
-        let files = start.results.iter().chain([&start.log]);
-        let sizes = files.map(|path| fs::metadata(path).map_or(0, |file| file.len()));
-        if sizes.max().is_some_and(|size| size > MOST_BYTES) {
-            let most = MOST_BYTES >> 20;
-            let instead = start.instead;
-            return Some(format!("wrote more than {most} MiB; {instead}"));
-        }
-        let (own, all) = (
-            kibibytes(&format!("/proc/{id}/status"), "VmRSS:")?,
-            memory()?,
-        );
-        (own > all / 2).then(|| {
-            let own = own >> 20;
-            let instead = start.instead;
-            format!("took {own} GiB of memory, more than half of this computer; {instead}")
-        })
+/// Why a run has to be stopped.
+fn enough(id: u32, elapsed: Duration, start: &Start) -> Option<String> {
+    if elapsed > start.limit {
+        let seconds = start.limit.as_secs_f64();
+        let instead = start.instead;
+        return Some(format!("did not finish within {seconds:.0} s; {instead}"));
     }
+    let files = start.results.iter().chain([&start.log]);
+    let sizes = files.map(|path| fs::metadata(path).map_or(0, |file| file.len()));
+    if sizes.max().is_some_and(|size| size > MOST_BYTES) {
+        let most = MOST_BYTES >> 20;
+        let instead = start.instead;
+        return Some(format!("wrote more than {most} MiB; {instead}"));
+    }
+    let (own, all) = (
+        kibibytes(&format!("/proc/{id}/status"), "VmRSS:")?,
+        memory()?,
+    );
+    (own > all / 2).then(|| {
+        let own = own >> 20;
+        let instead = start.instead;
+        format!("took {own} GiB of memory, more than half of this computer; {instead}")
+    })
 }
 
 /// What ended a program that did not end by itself.

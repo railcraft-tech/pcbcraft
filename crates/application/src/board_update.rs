@@ -331,6 +331,23 @@ impl Plan {
             .collect()
     }
 
+    /// Parts that get another footprint in a variant, which no board can have.
+    fn footprints_of_variants(&self) -> impl Iterator<Item = String> + '_ {
+        let named = |part: &WantedPart| {
+            let all = part.other_footprints.iter();
+            let notes = all.map(|(variant, other)| {
+                format!(
+                    "{} names the footprint {other} in the variant {variant}. The board has {} \
+                     in all variants, but KiCad writes the other one into the BOM of {variant}. \
+                     Take it out of the variant, or draw a second part for it",
+                    part.reference, part.footprint
+                )
+            });
+            notes.collect::<Vec<_>>()
+        };
+        self.wanted.iter().flat_map(named)
+    }
+
     /// What somebody has to look at, and what is no reason to stop.
     fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
@@ -346,6 +363,7 @@ impl Plan {
                 _ => {}
             }
         }
+        notes.extend(self.footprints_of_variants());
         let without_pad = self.pins_without_pad().into_iter();
         notes.extend(without_pad.map(|part| part.note));
         notes.extend(self.pads_without_net());
@@ -694,8 +712,12 @@ mod tests {
         assert!(told["notes"][0].as_str().unwrap().contains("Old"), "{told}");
         project.wanted[0].variants.clear();
         project.placed_variants = project.variants.clone();
+        let named = [("Lite".to_string(), "own:R_1206".to_string())];
+        project.wanted[0].other_footprints = named.into();
         let told = project.update(|request| request.apply = false).unwrap();
         assert_eq!(told["upToDate"], true, "{told}");
+        let note = told["notes"][0].as_str().unwrap();
+        assert!(note.contains("own:R_1206 in the variant Lite"), "{told}");
     }
 
     impl BoardUpdater for Project {

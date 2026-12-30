@@ -279,12 +279,15 @@ Found on the way: on vme-wren the transceiver IC17 connects `VMEF.D8` to `VMEPX.
 - A sheet has only what is not as usual, for each page: `(variant (name "Lite") (dnp yes) (field …))` in the `(path …)` of a symbol. The box of a sheet can have one too, and it holds for all parts below. The project file has the list with descriptions, but KiCad also knows a variant that only a symbol names.
 - In sheets from before the release (version below 20260306) `in_bom` of a variant means the opposite.
 - `kicad-cli --variant` takes a name that it does not know, also one in other capital letters, for the usual board, and says nothing. So pcbcraft asks first.
-- The netlist has every part with its variants, and whole sheets that are left out are worked out in it. The sheets alone do not say that of a part.
+- The netlist has every part with its variants, and whole sheets that are left out are worked out in it. But it does not say that a variant puts a sheet back that is usually left out, and nothing about `on_board` in a variant.
+- `in_pos_files` does nothing on a sheet: KiCad cannot load a file with it there, and ignores it in a variant of the sheet.
+- KiCad drops differences that are none when it saves a board.
+- A variant can name another `Footprint`. KiCad writes it into the BOM and leaves the board as it is.
 - A value for a field that the symbol does not have is ignored.
 
 **Decided**
 
-- The netlist has one reader now, `kicad::netlist`. There were two, one for XML and one for s-expressions. The net graph takes the marks of a part from it. That mended a fault: the parts of a sheet that is left out as a whole counted as fitted.
+- The netlist has one reader now, `kicad::netlist`. There were two, one for XML and one for s-expressions. The net graph took the marks of a part from it at first. The review showed that this is wrong for a sheet that only a variant fits, so the marks come from the sheets now, see below.
 - KiCad leaves the parts that are kept off the board out of the s-expression format, and only out of that. The one reader took that format for everything at first, so such parts were missing in `net` and in the check of a draft. The comparison with KiCad's demos found it. Now `Netlist::of` reads the XML, which has all parts, and `Netlist::for_board` serves `kicad update-pcb`. Both are the same tree in KiCad, so all that comes after the parser is shared.
 - A test type does not know what a variant is. The scheduler gives it the net graph of the variant. A type that looks at copper refuses the key, because the copper is the same.
 - `PartAvailability` asks only for parts that somebody orders: fitted, and in the bill of materials. Without this rule a variant would make no difference to it.
@@ -293,7 +296,26 @@ Found on the way: on vme-wren the transceiver IC17 connects `VMEF.D8` to `VMEPX.
 - Reference and footprint cannot differ. The board has one footprint for all variants, and KiCad brings no other one to it.
 - A change of the usual state takes away differences that are none any more, as KiCad does when it saves.
 - `kicad update-pcb` carries the list and the differences to the board, as KiCad does. A variant that only the board has stays, with a note: it can be somebody's work, or the old name of another one, and only a person knows which.
-- `Logic` and `s.circuit` see the usual way. They read the sheets, and nobody asked for more yet.
+- `Logic` and `s.circuit` see the usual way. Nobody asked for more yet.
+- `Schematic::fitting` is the one place that knows whether a part is fitted. Before, three pieces of code knew it, each a little differently. It was compared with KiCad's BOM and position files on 32 random projects with sheets inside sheets and variants of parts and sheets: no difference.
+- Another footprint in a variant is not mended silently, because it is a mistake in the schematic: `kicad update-pcb` names it.
+- The net graph is kept in one JSON file that is written beside and renamed. It was a SQLite database, and several programs at once broke it: 29 of 120 calls failed, and in 2 of 10 rounds the file stayed broken. Now none of 120 fail. A table was never asked for a part of it, so nothing is lost.
+
+**Review** (an agent that had not seen the work, 11 findings, all right)
+
+| # | Finding | Now |
+|---|---|---|
+| 1 | A variant that puts a left-out sheet back changed nothing in tests and on the board | `Schematic::fitting` |
+| 2 | Calls at the same time broke the cache of the nets | One file, replaced as a whole |
+| 3 | `Logic` passed with a chip that is not fitted | Such a part is on no net, `notFitted` names it |
+| 4 | A draft that takes the last difference from a variant deleted it without a word | `unusedVariants`, and `apply` refuses |
+| 5 | A control character in a value made the netlist unreadable | It is read as U+FFFD |
+| 6 | A mistake that keeps GHDL from ending made `mutate` fail | It counts as noticed |
+| 7 | `update-pcb` and the exports asked for each other when a variant changes only `on_board` | The list of the board gets the variant |
+| 8 | `update-pcb` never said `upToDate` after KiCad had saved the board | Only differences are compared |
+| 9 | `PartAvailability` asked for parts of a sheet that is left out in the variant | As 1 |
+| 10 | Another footprint in a variant | A note in `update-pcb` |
+| 11 | `on_board` of a variant was lost | As 1 |
 
 `make test-kicad` makes a variant with a script, leaves out a sheet in another one, brings both to the board, and compares the BOM and the CPL of all three ways with those of `kicad-cli`.
 

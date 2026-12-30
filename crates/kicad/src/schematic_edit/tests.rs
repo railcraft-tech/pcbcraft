@@ -620,6 +620,37 @@ fn a_part_gets_what_is_new_in_its_symbol() {
     assert_eq!(after.matches("(lib_name \"R_1\")").count(), 1);
 }
 
+/// What the project lists stays when no part differs in it. A sheet box names one as
+/// well as a symbol does.
+#[test]
+fn a_sheet_can_be_there_in_one_variant_only() {
+    let folder = ScratchDir::new("variant-of-a-sheet");
+    let below = r#"(kicad_sch (version 20260306) (uuid "below") (lib_symbols)
+      (symbol (lib_id "Device:R") (at 10 10 0) (unit 1) (in_bom yes) (on_board yes) (dnp no) (uuid "r")
+        (property "Reference" "R1" (at 10 9 0)) (property "Value" "10k" (at 10 11 0))
+        (instances (project "a" (path "/main/box" (reference "R1") (unit 1))))))"#;
+    let main = r#"(kicad_sch (version 20260306) (uuid "main") (lib_symbols)
+      (sheet (at 10 10) (size 10 10) (in_bom no) (on_board yes) (dnp yes) (uuid "box")
+        (property "Sheetname" "Radio" (at 10 9 0)) (property "Sheetfile" "b.kicad_sch" (at 10 21 0))
+        (instances (project "a" (path "/main" (page "2") (variant (name "Full") (dnp no)))))))"#;
+    let project = r#"{"schematic": {"variants": [{"name": "Lite", "description": "no radio"}]}}"#;
+    for (file, text) in [
+        ("a.kicad_sch", main),
+        ("b.kicad_sch", below),
+        ("a.kicad_pro", project),
+    ] {
+        std::fs::write(folder.join(file), text).unwrap();
+    }
+    let own = crate::schematic::read(&folder.join("a.kicad_sch")).unwrap();
+    let names: Vec<&str> = own.variants.iter().map(|own| own.name.as_str()).collect();
+    assert_eq!(names, ["Lite", "Full"]);
+    assert_eq!(own.unlisted_variants, ["Full".to_string()].into());
+    let part = &own.fitted_parts()["R1"];
+    assert!(part.usual.dnp && !part.usual.in_bom);
+    assert_eq!(part.variants.len(), 1);
+    assert_eq!(part.variants["Full"].in_words(), "dnp: no");
+}
+
 #[test]
 fn variants_of_a_part_are_written_for_this_project_only() {
     let full = r#"(variant (name "Full") (in_bom no) (exclude_from_sim yes))"#;

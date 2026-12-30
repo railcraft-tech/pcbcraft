@@ -2,7 +2,7 @@
 
 [Tests](../tests.md)
 
-Stock of every LCSC and PCBWay number on the schematic. A quantity below the minimum fails. A number with no stock figure fails. A lookup error fails. A schematic with no catalog numbers fails the file. Parts that are not fitted, or are not in the bill of materials, are not asked for, because nobody orders them.
+Stock of every LCSC and PCBWay number on the schematic. A quantity below the minimum fails. A number with no stock figure fails. A lookup error fails. A schematic with no catalog numbers fails the file. Parts that are not fitted, or are not in the bill of materials, are not asked for, because nobody orders them. A sheet that is left out as a whole counts for all its parts.
 
 `variant` asks for the parts of [one variant](../tests.md#one-variant).
 

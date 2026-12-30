@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::schematic::{Page, Schematic, Use};
+use pcbcraft_domain::variant::Variant;
 
 use crate::memo::Memo;
 use crate::net::project_name;
@@ -130,8 +131,21 @@ impl Reading<'_> {
     fn finish(mut self) -> Schematic {
         let sheets = self.read.iter();
         let named: BTreeSet<&String> = sheets.flat_map(|sheet| &sheet.variants).collect();
-        let named = named.into_iter().cloned();
-        variants::add_named(&mut self.schematic.variants, named);
+        let is_listed = |name: &String| {
+            let mut listed = self.schematic.variants.iter();
+            listed.any(|own| own.name == *name)
+        };
+        let unlisted: BTreeSet<String> = named
+            .into_iter()
+            .filter(|name| !is_listed(name))
+            .cloned()
+            .collect();
+        let variants = unlisted.iter().map(|name| Variant {
+            name: name.clone(),
+            ..Variant::default()
+        });
+        self.schematic.variants.extend(variants);
+        self.schematic.unlisted_variants = unlisted;
         let main = self.schematic.pages[0].path.clone();
         for page in &mut self.schematic.pages {
             // Older files leave the main sheet out of the path.

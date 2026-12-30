@@ -467,12 +467,12 @@ fn a_variant_changes_a_part_on_its_own_page_only() {
     assert!(error.contains("no variant 'Lite'"), "{error}");
     assert!(plan.add_variant("Lite").unwrap());
     assert!(!plan.add_variant("Lite").unwrap());
-    assert_eq!(plan.unused_variants(&[]), ["Lite"]);
+    assert_eq!(plan.unused_variants(), ["Lite"]);
     for name in ["lite", "", " Lite", "<default>"] {
         assert!(plan.add_variant(name).is_err(), "{name}");
     }
     plan.vary("R2", "Lite", unfitted, &value("22k")).unwrap();
-    assert!(plan.unused_variants(&[]).is_empty());
+    assert!(plan.unused_variants().is_empty());
     let uses = |plan: &Plan| plan.part("R1").unwrap()[0].symbol.uses.clone();
     let own = uses(&plan);
     assert!(own[0].variants.is_empty());
@@ -494,6 +494,8 @@ fn a_variant_changes_a_part_on_its_own_page_only() {
     };
     plan.vary("R2", "Lite", fitted, &[]).unwrap();
     assert!(uses(&plan)[1].variants.is_empty());
+    // Nothing in the files would say that there is such a variant.
+    assert_eq!(plan.unused_variants(), ["Lite"]);
 }
 
 #[test]

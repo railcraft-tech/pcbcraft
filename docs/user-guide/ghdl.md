@@ -89,6 +89,7 @@ It needs the program GHDL (`apt install ghdl`, `brew install ghdl`, `pacman -S g
 - The nets of all sheets, by name, and the pins of the parts that you name.
 - **Resistors from a net to a supply** hold the net weakly, `'H'` or `'L'`, as long as the supply is there. Nobody has to name them.
 - Parts named in `wire` join their two nets. The net of a supply keeps its name, or else the first in the alphabet.
+- **A part that is not fitted is on no net**, also when its whole sheet is left out. A chip drives nothing then, a resistor holds nothing, and a part in `wire` joins nothing. `notFitted` has those that you named.
 - All other parts on these nets are in `leftOut`. A capacitor between supplies is not mentioned, because it does nothing here.
 
 A pin that the symbol calls an input can only be read by its model. All others can drive.
@@ -115,7 +116,7 @@ The nets stay the same, so the test needs no change. The answer is under `mutate
 | Key | Meaning |
 |---|---|
 | `of`, `tried` | How many mistakes there are, and how many were tried: at most 1000, and no new one after 30 seconds |
-| `noticed` | The test failed with them |
+| `noticed` | The test failed with them, or GHDL stopped or did not come to an end because of them |
 | `unnoticed` | The test passed, though the part behaves in another way: `mistake`, `text`, `pins`, and `nets`. The first 40, and `moreUnnoticed` counts the rest. The test lacks a case |
 | `unsure` | The test passed, and nobody can say whether the mistake changes anything |
 | `changeNothing` | The mistake makes no difference, so no test can notice it: two inputs of one gate |
@@ -139,6 +140,7 @@ An unnoticed mistake does not change `ok` or the exit code. A run with 100 mista
 | `messages` | What GHDL itself said |
 | `pulls` | Resistors that it found: `R1 pulls /SEL to +3V3` |
 | `joined` | Nets that a wire made one |
+| `notFitted` | Parts named in `part` and `wire` that are not fitted, so they are on no net |
 | `leftOut` | Parts on these nets that have no model. **The answer says nothing about them** |
 | `mutate` | Only with `--mutate`: which mistakes the test noticed. See above |
 | `vhdl` | Only without a source: the text that a test is written against |

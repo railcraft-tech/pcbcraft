@@ -33,6 +33,9 @@ pub struct Connections {
     pub joined: Vec<(String, String)>,
     /// What is on these nets and has no model.
     pub left_out: Vec<String>,
+    /// Parts that have a model or are a wire, and that nobody puts on the board.
+    /// They are not connected to anything here either.
+    pub not_fitted: Vec<String>,
 }
 
 /// A pin as [`Sheets::pins`] gives it.
@@ -137,8 +140,13 @@ fn pins(sheets: &Sheets, reference: &str) -> Result<Vec<Pin>> {
 
 pub fn connect(sheets: &Sheets, args: &WiringArgs) -> Result<Connections> {
     let mut nets = Nets::default();
+    let mut not_fitted = Vec::new();
     for reference in &args.wire {
         let ends = pins(sheets, reference)?;
+        if !sheets.is_fitted(reference)? {
+            not_fitted.push(reference.clone());
+            continue;
+        }
         let ends: Vec<String> = ends.into_iter().filter_map(|pin| pin.net).collect();
         let [one, other] = &ends[..] else {
             bail!(
@@ -165,10 +173,16 @@ pub fn connect(sheets: &Sheets, args: &WiringArgs) -> Result<Connections> {
             let pin = pins.iter().find(|pin| pin.pin == wanted.number);
             pin.and_then(|pin| Some(nets.add(pin.net.as_deref()?)))
         });
+        // The nets are there for the test, whether the part is or not.
+        let mut on: Vec<Option<usize>> = on.collect();
+        if !sheets.is_fitted(reference)? {
+            on.fill(None);
+            not_fitted.push(reference.to_string());
+        }
         parts.push(Placed {
             reference: reference.to_string(),
             model,
-            nets: on.collect(),
+            nets: on,
         });
     }
     for name in &args.high {
@@ -184,6 +198,7 @@ pub fn connect(sheets: &Sheets, args: &WiringArgs) -> Result<Connections> {
     Ok(Connections {
         joined: joined.collect(),
         left_out,
+        not_fitted,
         wiring: Wiring {
             models,
             parts,
@@ -356,6 +371,27 @@ mod tests {
         assert_eq!(nets.add("A"), nets.add("+3V3"));
         assert_eq!(nets.own_name("C"), "+3V3");
         assert_eq!(nets.known.len(), 1);
+    }
+
+    #[test]
+    fn a_part_that_nobody_fits_is_on_no_net() {
+        let mut schematic = (*supply_sheet().as_basis().schematic).clone();
+        let args = WiringArgs {
+            part: vec!["U1=ldo".into()],
+            wire: vec!["R1".into()],
+            ..WiringArgs::default()
+        };
+        let own = connect(&Sheets::new(schematic.clone()), &args).unwrap();
+        assert!(own.not_fitted.is_empty() && own.joined.len() == 1);
+        // The sheet with both of them is left out.
+        schematic.sheets[0].boxes[0].fitting.dnp = true;
+        let own = connect(&Sheets::new(schematic), &args).unwrap();
+        assert_eq!(own.not_fitted, ["R1", "U1"]);
+        assert!(own.joined.is_empty() && own.left_out.is_empty());
+        assert!(own.wiring.parts[0].nets.iter().all(Option::is_none));
+        // The test can still drive its nets.
+        let mut nets = own.wiring.nets.iter();
+        assert!(nets.any(|net| net.name == "VDD_3V3"));
     }
 
     #[test]

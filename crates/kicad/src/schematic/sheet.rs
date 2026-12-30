@@ -1,6 +1,6 @@
 //! One `.kicad_sch` file.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use anyhow::{bail, Result};
@@ -10,6 +10,8 @@ use pcbcraft_domain::schematic::{
 };
 
 use super::symbol::{drawn_area, field, flag, lib_symbol, spot, style, words};
+use pcbcraft_domain::variant::{Fitting, Variation};
+
 use crate::net::{atom_at, children, head, parse_sexp, SExpr};
 use crate::schematic_edit::KICAD_10;
 use crate::sexp_util::{child, child_atom, item_id, number_at};
@@ -105,10 +107,11 @@ pub(super) fn sheet(text: &str, project: &str) -> Result<SheetFile> {
             }
             "sheet" => {
                 file.numbers.extend(numbers(item, project));
-                let paths = of_project(item, project).into_iter();
-                let names = paths.flat_map(variants::names_on);
-                file.variants.extend(names.map(String::from));
-                sheet.boxes.extend(sheet_box(item));
+                let own = sheet_box(item, project, is_early);
+                let variants = own.iter().flat_map(|own| own.variants.values());
+                file.variants
+                    .extend(variants.flat_map(|own| own.keys()).cloned());
+                sheet.boxes.extend(own);
             }
             "sheet_instances" => {
                 let paths = children(item).iter();
@@ -224,7 +227,7 @@ fn symbol(
     let number = |name| child(expr, name).and_then(|form| number_at(form, 1));
     let fields = children(expr).iter();
     let fields = fields.filter(|item| head(item) == Some("property"));
-    let on = |name| flag(expr, name) != Some(false);
+    let fitting = fitting(expr);
     Some(Symbol {
         id: item_id(expr).unwrap_or_default().to_string(),
         lib_id: lib_id.to_string(),
@@ -238,10 +241,10 @@ fn symbol(
             .into_iter()
             .filter_map(|path| used_as(path, is_early))
             .collect(),
-        dnp: flag(expr, "dnp") == Some(true),
-        in_bom: on("in_bom"),
-        on_board: on("on_board"),
-        in_pos: on("in_pos_files"),
+        dnp: fitting.dnp,
+        in_bom: fitting.in_bom,
+        on_board: fitting.on_board,
+        in_pos: fitting.in_pos,
     })
 }
 
@@ -276,11 +279,27 @@ fn of_project<'a>(expr: &'a SExpr, project: &str) -> Vec<&'a SExpr> {
 fn used_as(path: &SExpr, is_early: bool) -> Option<Use> {
     let unit = child(path, "unit").and_then(|unit| number_at(unit, 1));
     let (own, reference) = (atom_at(path, 1)?, child_atom(path, "reference")?);
-    let variants = variants::of_symbol(path, is_early);
     Some(Use {
-        variants: variants.map(|own| (own.variant.clone(), own)).collect(),
+        variants: variants_on(path, is_early),
         ..Use::new(own, reference, unit.unwrap_or(1.0) as u32)
     })
+}
+
+/// The variants of a symbol or a box on one page, by their names.
+fn variants_on(path: &SExpr, is_early: bool) -> BTreeMap<String, Variation> {
+    let own = variants::on_page(path, is_early);
+    own.map(|own| (own.variant.clone(), own)).collect()
+}
+
+/// What a symbol or a box says about whether it is fitted.
+fn fitting(expr: &SExpr) -> Fitting {
+    let on = |name| flag(expr, name) != Some(false);
+    Fitting {
+        dnp: flag(expr, "dnp") == Some(true),
+        in_bom: on("in_bom"),
+        on_board: on("on_board"),
+        in_pos: on("in_pos_files"),
+    }
 }
 
 fn path_number(path: &SExpr) -> Option<(String, String)> {
@@ -314,7 +333,7 @@ fn label(expr: &SExpr, kind: LabelKind) -> Option<Label> {
     })
 }
 
-fn sheet_box(expr: &SExpr) -> Option<SheetBox> {
+fn sheet_box(expr: &SExpr, project: &str, is_early: bool) -> Option<SheetBox> {
     let at = spot(child(expr, "at")?, false)?;
     let size = spot(child(expr, "size")?, false)?;
     let items = || children(expr).iter();
@@ -351,6 +370,14 @@ fn sheet_box(expr: &SExpr) -> Option<SheetBox> {
         area: Area::between(at, at + size),
         pins: pins.collect(),
         fields,
+        fitting: fitting(expr),
+        variants: of_project(expr, project)
+            .into_iter()
+            .filter_map(|path| {
+                let own = variants_on(path, is_early);
+                (!own.is_empty()).then_some((atom_at(path, 1)?.to_string(), own))
+            })
+            .collect(),
     })
 }
 

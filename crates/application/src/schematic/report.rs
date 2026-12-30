@@ -94,8 +94,7 @@ impl Review<'_> {
         let mistakes: Vec<Value> = mistakes.map(|own| self.mistake(own)).collect();
         let refused = self.refused();
         let footprints = self.draft.footprints();
-        let known = &self.draft.basis().schematic.variants;
-        let unused = self.draft.state.plan.unused_variants(known);
+        let unused = self.draft.state.plan.unused_variants();
         let is_ok = refused.is_empty()
             && unused.is_empty()
             && violations.is_empty()

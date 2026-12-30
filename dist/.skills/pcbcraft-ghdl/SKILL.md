@@ -59,7 +59,7 @@ entity board is
   \/nCS\: inout std_logic := 'Z';
 ```
 
-Read `pulls` (resistors to a supply, which pcbcraft finds alone), `joined`, and `leftOut` here already. Everything in `leftOut` has to be a model, a wire, the test itself, or without meaning for the question.
+Read `pulls` (resistors to a supply, which pcbcraft finds alone), `joined`, and `leftOut` here already. Everything in `leftOut` has to be a model, a wire, the test itself, or without meaning for the question. A part in `notFitted` is marked *do not populate* and is on no net, as on the board. When the question is about the board with that part, tell the user.
 
 **2. Take or write the models.** [models.md](models.md) has buffers, transceivers, gates, decoders, latches, shift registers, transistors, a regulator, a reset chip, and an I2C memory. For this example copy `ls138` and `ls245` into `models.vhd`. The file may only hold models that `part` names.
 

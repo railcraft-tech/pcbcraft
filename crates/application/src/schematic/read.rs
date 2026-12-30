@@ -242,6 +242,7 @@ impl Sheets {
         let symbol = found.symbol;
         let path = &self.schematic.pages[found.page].path;
         let text = |name: &str| symbol.field(name).unwrap_or_default().to_string();
+        let fitting = self.schematic.fitting(found.page, symbol, None);
         let mut value = json!({
             "ref": symbol.reference(path),
             "value": symbol.value(),
@@ -250,9 +251,9 @@ impl Sheets {
             "sheet": self.page_name(found.page),
             "at": spot_json(symbol.at),
             "rotation": symbol.turn.degrees(),
-            "dnp": symbol.dnp,
-            "in_bom": symbol.in_bom,
-            "in_pos": symbol.in_pos,
+            "dnp": fitting.dnp,
+            "in_bom": fitting.in_bom,
+            "in_pos": fitting.in_pos,
         });
         let others = ["Reference", "Value", "Footprint"];
         let fields = symbol.fields.iter();
@@ -329,6 +330,17 @@ impl Sheets {
         nets.collect()
     }
 
+    /// Whether somebody puts it on the board. A sheet that is left out takes its parts
+    /// with it.
+    pub fn is_fitted(&self, reference: &str) -> Result<bool> {
+        Ok(self.is_found_fitted(&self.plan.part(reference)?[0]))
+    }
+
+    fn is_found_fitted(&self, found: &Found) -> bool {
+        let fitting = self.schematic.fitting(found.page, found.symbol, None);
+        PartOnNets::is_fitted(found.symbol.value(), fitting.dnp)
+    }
+
     /// What a circuit takes from a part: its value, and the net of each pin.
     pub fn part_on_nets(&self, reference: &str) -> Result<PartOnNets> {
         let units = self.plan.part(reference)?;
@@ -348,7 +360,7 @@ impl Sheets {
             }
         }
         Ok(PartOnNets {
-            is_fitted: PartOnNets::is_fitted(&value, symbol.dnp),
+            is_fitted: self.is_found_fitted(&units[0]),
             value,
             nets,
         })

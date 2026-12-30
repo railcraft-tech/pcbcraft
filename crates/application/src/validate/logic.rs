@@ -209,8 +209,12 @@ impl Ready {
         let mut line = Line::from_findings(name, answer.findings(), CAP);
         // A test that passes never comes without what it knows nothing of.
         if index == 0 {
+            let gone = self.connections.not_fitted.iter();
+            let gone = gone.map(|own| format!("not fitted, so it does nothing here: {own}"));
             let gaps = self.connections.left_out.iter();
-            line.notes = gaps.map(|gap| format!("no model: {gap}")).collect();
+            line.notes = gone
+                .chain(gaps.map(|gap| format!("no model: {gap}")))
+                .collect();
         }
         Ok(line)
     }
@@ -387,9 +391,14 @@ mod tests {
         let files = Files::new("gaps");
         let mut ready = files.spec(json!({})).ready(&sheets()).unwrap();
         ready.connections.left_out = vec!["J1 on /D0".into()];
+        ready.connections.not_fitted = vec!["U2".into()];
         let ends = "simulation finished @5us\n";
         let says = Says(files.0.clone(), ends, ends);
-        assert_eq!(ready.line(0, &says).unwrap().notes, ["no model: J1 on /D0"]);
+        let notes = [
+            "not fitted, so it does nothing here: U2",
+            "no model: J1 on /D0",
+        ];
+        assert_eq!(ready.line(0, &says).unwrap().notes, notes);
         assert!(ready.line(1, &says).unwrap().notes.is_empty());
     }
 

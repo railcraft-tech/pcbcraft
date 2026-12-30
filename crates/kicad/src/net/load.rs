@@ -10,11 +10,9 @@ use super::board::track_widths;
 use super::build::assemble;
 use super::cache::NetCache;
 use super::schematic::{parts_and_sheets, SheetPart};
-use super::sexp::SExpr;
 use crate::command::KiCadCli;
-use crate::netlist::{mark, variations, Netlist};
-use crate::sexp_util::child_atom;
-use crate::variants::in_project_file;
+use crate::netlist::Netlist;
+use crate::schematic::read;
 
 /// The project name KiCad records in `(instances (project …))`: the stem of
 /// the root schematic.
@@ -52,15 +50,16 @@ pub fn load_graph(cli: &KiCadCli, project: &Project) -> Result<NetGraph> {
     Ok(graph)
 }
 
-/// The parts of a schematic, without a board, as a variant has them.
-pub(crate) fn parts_in_variant(
-    cli: &KiCadCli,
-    schematic: &Path,
-    variant: &str,
-) -> Result<Vec<Component>> {
-    let sheets = collect_sheets(schematic)?;
-    let graph = graph_of(cli, schematic, &sheets, &HashMap::new())?;
-    Ok(graph.in_variant(Some(variant))?.components)
+/// The parts of a schematic, without a board, as a variant has them. This needs
+/// no KiCad.
+pub(crate) fn parts_in_variant(schematic: &Path, variant: Option<&str>) -> Result<Vec<Component>> {
+    let (components, variants) = parts_of(schematic, &collect_sheets(schematic)?)?;
+    let graph = NetGraph {
+        components,
+        variants,
+        ..NetGraph::default()
+    };
+    Ok(graph.in_variant(variant)?.components)
 }
 
 fn graph_of(
@@ -69,6 +68,16 @@ fn graph_of(
     sheets: &[PathBuf],
     widths: &HashMap<String, Vec<f64>>,
 ) -> Result<NetGraph> {
+    let (parts, variants) = parts_of(schematic, sheets)?;
+    let list = Netlist::of(cli, schematic)?;
+    Ok(assemble(parts, variants, list.groups(), widths))
+}
+
+/// Those that are not as usual in a variant, by its name.
+type Varied = BTreeMap<String, Vec<Component>>;
+
+/// The parts as they usually are, and what is different in the variants.
+fn parts_of(schematic: &Path, sheets: &[PathBuf]) -> Result<(Vec<Component>, Varied)> {
     let name = project_name(schematic);
     let mut parts: Vec<SheetPart> = Vec::new();
     for path in sheets {
@@ -81,28 +90,22 @@ fn graph_of(
             }
         }
     }
-    let list = Netlist::of(cli, schematic)?;
-    let listed = list.parts();
-    let listed = listed.filter_map(|own| Some((child_atom(own, "ref")?, own)));
-    let listed: HashMap<&str, &SExpr> = listed.collect();
-    let named = in_project_file(schematic)?.into_iter();
-    let mut variants: BTreeMap<String, Vec<Component>> =
-        named.map(|own| (own.name, Vec::new())).collect();
+    let schematic = read(schematic)?;
+    let named = schematic.variants.iter();
+    let mut variants: Varied = named.map(|own| (own.name.clone(), Vec::new())).collect();
+    // Its sheets say as much about a part as the part itself.
+    let fitted = schematic.fitted_parts();
     for part in &mut parts {
-        let Some(own) = listed.get(part.reference.as_str()) else {
+        let Some(own) = fitted.get(part.reference.as_str()) else {
             continue;
         };
-        // A whole sheet can be left out, and only the netlist says that of a part.
-        part.dnp = mark(own, "dnp") == Some(true);
-        part.in_bom = mark(own, "exclude_from_bom") != Some(true);
-        part.in_pos_files = mark(own, "exclude_from_pos_files") != Some(true);
-        for variation in variations(own) {
-            let varied = part.varied(&variation).component();
-            variants.entry(variation.variant).or_default().push(varied);
+        part.fitting = own.usual;
+        for (name, variation) in &own.variants {
+            let varied = part.varied(variation).component();
+            variants.entry(name.clone()).or_default().push(varied);
         }
     }
-    let parts = parts.iter().map(SheetPart::component).collect();
-    Ok(assemble(parts, variants, list.groups(), widths))
+    Ok((parts.iter().map(SheetPart::component).collect(), variants))
 }
 
 pub(crate) fn collect_sheets(root: &Path) -> Result<Vec<PathBuf>> {

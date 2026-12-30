@@ -256,7 +256,7 @@ In a script and over MCP it is `kicad_update_pcb`, with the same options: `kicad
 
 A part of the board belongs to the symbol that KiCad noted in it, so a new reference is a change and not a new part. What follows the schematic: reference, value, fields, footprint, the sheet, the marks *do not populate*, *exclude from BOM* and *exclude from position files*, and the net of every pad. A sheet that was last saved before KiCad 10 cannot say *exclude from position files*, so that mark stays as the board has it.
 
-The variants of KiCad 10 come along too: their list, and what each changes about a part. A variant that only the board has stays as it is, and `notes` names it. When a variant only got another name in the schematic, delete the old one in KiCad.
+The variants of KiCad 10 come along too: their list, and what each changes about a part. A variant that only the board has stays as it is, and `notes` names it. When a variant only got another name in the schematic, delete the old one in KiCad. A variant that names another footprint for a part is in `notes` too: the board has [one footprint for all variants](exporting.md#variants).
 
 The fields of the symbol win over those of the footprint, also when they are empty: that is how KiCad's parity check compares them. A field that only the footprint has stays.
 

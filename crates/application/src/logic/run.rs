@@ -10,7 +10,7 @@ use pcbcraft_domain::logic::{Check, Ending, Message, Said, Severity};
 use serde_json::{json, Value};
 
 use super::connect::{time, Connections};
-use crate::ports::{Finding, LogicJob, LogicSimulator, TestStatus};
+use crate::ports::{Finding, LogicJob, LogicSimulator, RunStopped, TestStatus};
 
 /// A test of a few chips takes a second.
 pub const LIMIT: Duration = Duration::from_secs(60);
@@ -62,7 +62,8 @@ pub fn run_logic(
     let is_empty = said.messages.is_empty() && said.ending == Ending::Idle;
     // It began, and stopped before anything happened.
     if is_empty && said.others.iter().any(|line| line.contains(":error:")) {
-        bail!("GHDL cannot run '{}':\n{}", job.top, said.others.join("\n"));
+        let why = said.others.join("\n");
+        return Err(RunStopped(format!("GHDL cannot run '{}':\n{why}", job.top)).into());
     }
     Ok(LogicAnswer {
         said,
@@ -271,6 +272,7 @@ impl Connections {
             ("pulls", pulls.collect::<Vec<_>>()),
             ("joined", joined.collect()),
             ("leftOut", self.left_out.clone()),
+            ("notFitted", self.not_fitted.clone()),
         ] {
             if !lines.is_empty() {
                 own[key] = json!(lines);
@@ -470,6 +472,7 @@ mod tests {
             },
             joined: Vec::new(),
             left_out: vec!["J1 on /REF8".into()],
+            not_fitted: Vec::new(),
         };
         let own = answer(
             "w.vhd:1:2:@46ns:(report error): pcbcraft net unknown /MATCH\n\

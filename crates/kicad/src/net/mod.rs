@@ -10,5 +10,5 @@ pub use load::{load_graph, project_name};
 
 pub use board::track_widths;
 pub use build::{assemble, PinGroup};
-pub use schematic::{components_and_sheets, placed_symbols, PlacedSymbol, SheetRef};
+pub use schematic::{placed_symbols, PlacedSymbol, SheetRef};
 pub use sexp::{atom_at, children, head, parse as parse_sexp, SExpr};

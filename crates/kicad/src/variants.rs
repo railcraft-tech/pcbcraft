@@ -2,23 +2,21 @@
 //! takes any other name for the usual way and says nothing, so it is asked for
 //! none that is not there.
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::variant::{ensure_known, Variant, Variation};
 use serde_json::Value;
 
-use crate::command::KiCadCli;
 use crate::fabrication::read_board;
 use crate::form::Form;
 use crate::layout::quoted;
 use crate::net::{atom_at, parse_sexp, SExpr};
-use crate::netlist::{of_kind, variations, Netlist};
+use crate::netlist::of_kind;
 use crate::sexp_util::{child, child_atom};
 
 /// Those in the project file beside a schematic. KiCad also knows a variant that
-/// only a symbol has.
+/// only a symbol or a sheet has, see `Schematic::variants`.
 pub(crate) fn in_project_file(schematic: &Path) -> Result<Vec<Variant>> {
     let file = schematic.with_extension("kicad_pro");
     if !file.is_file() {
@@ -39,34 +37,8 @@ pub(crate) fn in_project_file(schematic: &Path) -> Result<Vec<Variant>> {
     Ok(variants.collect())
 }
 
-/// Adds those that the list does not have. Only a project describes them.
-pub(crate) fn add_named(list: &mut Vec<Variant>, names: impl IntoIterator<Item = String>) {
-    for name in names {
-        if !list.iter().any(|own| own.name == name) {
-            list.push(Variant {
-                name,
-                description: String::new(),
-            });
-        }
-    }
-}
-
-/// All that a schematic has: those of its project, and those that only its
-/// symbols and sheets name.
-pub(crate) fn of_schematic(schematic: &Path, list: &Netlist) -> Result<Vec<Variant>> {
-    let mut all = in_project_file(schematic)?;
-    let named = list.parts().flat_map(variations);
-    let named: BTreeSet<String> = named.map(|own| own.variant).collect();
-    add_named(&mut all, named);
-    Ok(all)
-}
-
-pub(crate) fn ensure_in_schematic(cli: &KiCadCli, schematic: &Path, name: &str) -> Result<()> {
-    let is_listed = |all: &[Variant]| all.iter().any(|own| own.name == name);
-    if is_listed(&in_project_file(schematic)?) {
-        return Ok(());
-    }
-    let known = of_schematic(schematic, &Netlist::of(cli, schematic)?)?;
+pub(crate) fn ensure_in_schematic(schematic: &Path, name: &str) -> Result<()> {
+    let known = crate::schematic::read(schematic)?.variants;
     ensure_known(name, known.iter().map(|own| own.name.as_str()))
 }
 
@@ -128,9 +100,9 @@ pub(crate) fn of_footprint(footprint: &SExpr) -> impl Iterator<Item = Variation>
     })
 }
 
-/// What a symbol says about its variants on one page, in its `(path …)`. Before
-/// KiCad 10 was released, `in_bom` was written the wrong way round.
-pub(crate) fn of_symbol(path: &SExpr, is_early: bool) -> impl Iterator<Item = Variation> + '_ {
+/// What a symbol or the box of a sheet says about its variants on one page, in its
+/// `(path …)`. Before KiCad 10 was released, `in_bom` was written the wrong way round.
+pub(crate) fn on_page(path: &SExpr, is_early: bool) -> impl Iterator<Item = Variation> + '_ {
     read(path, move |mark| Variation {
         dnp: mark("dnp"),
         in_bom: mark("in_bom").map(|is_in| is_in != is_early),
@@ -139,11 +111,6 @@ pub(crate) fn of_symbol(path: &SExpr, is_early: bool) -> impl Iterator<Item = Va
         in_simulation: mark("exclude_from_sim").map(|is_out| !is_out),
         ..Variation::default()
     })
-}
-
-/// The variants that the box of a sheet names on its pages.
-pub(crate) fn names_on(path: &SExpr) -> impl Iterator<Item = &str> {
-    of_kind(path, "variant").filter_map(|own| child_atom(own, "name"))
 }
 
 pub(crate) fn footprint_form(own: &Variation) -> String {

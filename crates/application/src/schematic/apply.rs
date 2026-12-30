@@ -113,15 +113,15 @@ pub fn apply(desk: &Desk, draft: &mut Draft, proposal: &Proposal) -> Result<Valu
     Ok(answer)
 }
 
-/// A new variant without a part in it would be lost, because it is only written
-/// where a part differs.
+/// A variant that the project does not list is only written where a part differs,
+/// so without one it would be lost.
 fn unused_variants(summary: &Value) -> Option<String> {
     let unused = summary["unusedVariants"].as_array().into_iter().flatten();
     let names: Vec<&str> = unused.filter_map(Value::as_str).collect();
     (!names.is_empty()).then(|| {
         format!(
-            "No part differs in the new variant {}, so KiCad would not know of it. Change a part \
-             in it with set and variant, or make the variant in KiCad.",
+            "No part differs in the variant {}, and the project does not list it, so KiCad would \
+             not know of it. Change a part in it with set and variant, or make the variant in KiCad.",
             names.join(", ")
         )
     })

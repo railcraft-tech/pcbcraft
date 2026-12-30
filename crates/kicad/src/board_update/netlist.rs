@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use pcbcraft_domain::board_update::{Marks, PadNet, WantedPart};
 
 use crate::net::{atom_at, children, SExpr};
-use crate::netlist::{fields, of_kind, variations, Netlist};
+use crate::netlist::{fields, of_kind, Netlist};
 use crate::sexp_util::{child, child_atom};
 
 /// These are no fields of the part, or are said elsewhere.
@@ -45,11 +45,6 @@ fn wanted_part(comp: &SExpr) -> Option<WantedPart> {
     let fields = fields(comp).filter(|(name, _)| !NO_FIELDS.contains(name));
     let fields = fields.map(|(name, value)| (name.to_string(), value.to_string()));
     let fields: Vec<(String, String)> = fields.collect();
-    let has = |name: &str| name == "Value" || fields.iter().any(|(own, _)| own == name);
-    let variants = variations(comp)
-        .into_iter()
-        .map(|own| own.on_footprint(has));
-    let variants = variants.map(|own| (own.variant.clone(), own)).collect();
     let units = child(comp, "units").into_iter();
     let units = units.flat_map(|units| of_kind(units, "unit")).map(|unit| {
         let pins = child(unit, "pins").into_iter();
@@ -64,7 +59,6 @@ fn wanted_part(comp: &SExpr) -> Option<WantedPart> {
         value: word("value"),
         footprint: word("footprint"),
         fields,
-        variants,
         sheet: sheet("names").to_string(),
         sheet_file: properties.get("Sheetfile").unwrap_or(&"").to_string(),
         filters: properties.get("ki_fp_filters").map(|own| own.to_string()),
@@ -108,9 +102,6 @@ mod tests {
               (fields (field (name "Footprint") "SO:SO-8") (field (name "Datasheet"))
                 (field (name "LCSC") "C1"))
               (property (name "Sheetname") (value "amp")) (property (name "Sheetfile") (value "amp.kicad_sch"))
-              (variants (variant (name "Lite") (property (name "dnp") (value "0"))
-                (property (name "exclude_from_sim") (value "1"))
-                (fields (field (name "Footprint") "SO:X") (field (name "LCSC") "C2"))))
               (property (name "dnp")) (property (name "ki_fp_filters") (value "SO*"))
               (sheetpath (names "/amp/") (tstamps "/s1/")) (tstamps "a" "b")
               (units (unit (name "A") (pins (pin (num "1")) (pin (num "2"))))))
@@ -128,7 +119,6 @@ mod tests {
         let field = |name: &str, value: &str| (name.to_string(), value.to_string());
         assert_eq!(part.fields, [field("Datasheet", ""), field("LCSC", "C1")]);
         assert!(part.marks.is_unfitted && !part.marks.is_not_in_bom);
-        assert_eq!(part.variants["Lite"].in_words(), "dnp: no, LCSC: C2");
         assert_eq!(
             part.units,
             [("A".to_string(), vec!["1".to_string(), "2".into()])]

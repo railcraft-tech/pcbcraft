@@ -40,7 +40,7 @@ Logic (1)
 
 An assertion of the severity `warning` only warns.
 
-The first line also notes the parts on these nets that have no model. **A line that passes says nothing about them**, and nothing about voltages and delays.
+The first line also notes the parts on these nets that have no model. **A line that passes says nothing about them**, and nothing about voltages and delays. A part that has a model and is marked *do not populate*, or is on a sheet that is, does nothing in the test, as on the board. The first line names it: `not fitted, so it does nothing here: U2`.
 
 ## Mistakes that no test notices
 

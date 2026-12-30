@@ -2,21 +2,15 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use pcbcraft_application::ports::{SchematicSymbol, SchematicSymbols, UsedPart, UsedParts};
-use pcbcraft_domain::net::Component;
 use pcbcraft_domain::parts::Supplier;
 
 use crate::fabrication::KiCad;
-use crate::net::{
-    collect_sheets, components_and_sheets, parts_in_variant, placed_symbols, project_name,
-};
+use crate::net::{collect_sheets, parts_in_variant, placed_symbols, project_name};
 
 impl UsedParts for KiCad {
     fn list(&self, project: &Path, variant: Option<&str>) -> Result<Vec<UsedPart>> {
         let schematic = schematic_of(project);
-        let components = match variant {
-            Some(name) => parts_in_variant(&self.cli, &schematic, name)?,
-            None => usual_parts(&schematic)?,
-        };
+        let components = parts_in_variant(&schematic, variant)?;
         let ordered = components.into_iter().filter(|own| own.in_bom && !own.dnp);
         let mut parts = Vec::new();
         for component in ordered {
@@ -39,18 +33,6 @@ impl UsedParts for KiCad {
         }
         Ok(parts)
     }
-}
-
-/// The parts of all sheets. This needs no KiCad.
-fn usual_parts(schematic: &Path) -> Result<Vec<Component>> {
-    let name = project_name(schematic);
-    let mut parts = Vec::new();
-    for sheet in collect_sheets(schematic)? {
-        let text = std::fs::read_to_string(&sheet)
-            .with_context(|| format!("cannot read {}", sheet.display()))?;
-        parts.extend(components_and_sheets(&text, &name)?.0);
-    }
-    Ok(parts)
 }
 
 impl SchematicSymbols for KiCad {

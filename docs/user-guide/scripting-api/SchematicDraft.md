@@ -337,7 +337,7 @@ What the draft adds up to:
 | `withoutSource` | Supply nets on which KiCad finds no source |
 | `wrong` | Connections that are drawn differently than asked. It should never happen, and `apply` does not save them |
 | `badFootprints` | Footprints of new or changed parts that no library has, or that have no pad for a pin: `footprint`, `parts`, and `what`. KiCad says so only when it updates the board. `apply` saves them |
-| `unusedVariants` | New variants in which no part is different. `apply` does not save the draft then, because KiCad would not know them |
+| `unusedVariants` | Variants in which no part and no sheet is different: new ones, and those that lost their last difference in this draft and are not in the list of the project. `apply` does not save the draft then, because KiCad would not know them |
 | `sheets` | Each sheet that changes: `sheet`, `file`, `isNew`, `size`, `lines`, `signs`, the number of labels and supply symbols, the `boxes` of other sheets on it that are new or changed, with `sheet` and `area`, and the `groups` that change, with `area`, `zero`, where the zero of the group is on the sheet, `parts`, and `isNew` |
 | `labels` | Nets with labels instead of a line: `net`, `sheet`, and `why`. `far`: the line would be longer than 48 steps or bend more than twice. `blocked`: something is in its way |
 | `madeUpNames` | Nets that are named after a pin |

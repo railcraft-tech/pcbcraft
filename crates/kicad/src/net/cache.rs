@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::record;
 
 /// Bump when the same files are read in another way, or stored in another form.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 pub(super) struct NetCache {
     file: PathBuf,

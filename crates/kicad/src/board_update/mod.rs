@@ -19,6 +19,7 @@ use pcbcraft_domain::board_update::{
 };
 use pcbcraft_domain::footprint::changes;
 use pcbcraft_domain::geometry::{outline_window, Placement, Point, Source, Window};
+use pcbcraft_domain::schematic::{Page, Schematic};
 use pcbcraft_domain::validate::Violation;
 use pcbcraft_domain::variant::{Variant, Variation};
 use uuid::Uuid;
@@ -47,20 +48,21 @@ const BEFORE_VARIANTS: [&str; 4] = ["version", "layers", "setup", "property"];
 
 /// The file of each page by its name, `/power/`. A sheet names the files below it
 /// from its own folder, so what the netlist says of a file is not enough.
-fn files_by_page(schematic: &Path) -> Result<BTreeMap<String, String>> {
-    let own = read(schematic)?;
-    let pages = own.pages.iter();
-    let files = pages.map(|page| (page.name.clone(), own.sheets[page.sheet].file.clone()));
-    Ok(files.collect())
+fn files_by_page(schematic: &Schematic) -> BTreeMap<String, String> {
+    let file = |page: &Page| schematic.sheets[page.sheet].file.clone();
+    let pages = schematic.pages.iter();
+    pages.map(|page| (page.name.clone(), file(page))).collect()
 }
 
 impl BoardUpdater for KiCad {
     fn wanted(&self, schematic: &Path) -> Result<Wanted> {
         let list = Netlist::for_board(&self.cli, schematic)?;
         let mut parts = netlist::wanted_parts(&list);
-        let variants = variants::of_schematic(schematic, &list)?;
         let folder = schematic.parent().unwrap_or(Path::new("."));
-        let files = files_by_page(schematic)?;
+        let schematic = read(schematic)?;
+        let files = files_by_page(&schematic);
+        let fitted = schematic.fitted_parts();
+        let variants = schematic.variants.clone();
         let mut sheets: BTreeMap<PathBuf, bool> = BTreeMap::new();
         for part in &mut parts {
             let file = files.get(&part.sheet).unwrap_or(&part.sheet_file);
@@ -70,9 +72,16 @@ impl BoardUpdater for KiCad {
                 text.is_ok_and(|text| text.contains("(in_pos_files "))
             });
             part.says_positions = *says;
+            let fitted = fitted.get(part.reference.as_str());
+            part.other_footprints = fitted.map_or_else(BTreeMap::new, |own| own.footprints.clone());
             for Variant { name, .. } in &variants {
-                let own = part.variants.entry(name.clone());
-                own.or_insert_with(|| Variation::new(name));
+                let own = fitted.and_then(|own| own.variants.get(name)).cloned();
+                let own = own.unwrap_or_else(|| Variation::new(name));
+                let has = |field: &str| {
+                    field == "Value" || part.fields.iter().any(|(own, _)| own == field)
+                };
+                let own = own.on_footprint(has);
+                part.variants.insert(name.clone(), own);
             }
         }
         Ok(Wanted { parts, variants })

@@ -77,7 +77,7 @@ pub(super) fn schema() -> Value {
 }
 
 /// Clock-net tokens with default settings, for checks that treat clocks as aggressors.
-pub(super) fn clock_tokens() -> Vec<String> {
+pub(in crate::validate) fn clock_tokens() -> Vec<String> {
     Settings::default().nets
 }
 

@@ -106,18 +106,21 @@ impl Pose {
     /// From the frame of a part to that of the board. The parts on the back
     /// hang under a board of this thickness.
     pub fn of_part(place: &Placed, thickness_mm: f64) -> Self {
+        Self::at_height(place, if place.on_back { -thickness_mm } else { 0.0 })
+    }
+
+    /// Of something that lies flat at this height, face down when it is `on_back`:
+    /// a part, or a whole board that is plugged into this one.
+    pub fn at_height(place: &Placed, height_mm: f64) -> Self {
         let zero = place.on_board(Point::new(0.0, 0.0));
         let axis = |x: f64, y: f64| {
             let end = place.on_board(Point::new(x, y));
             Vector::new(end.x - zero.x, end.y - zero.y, 0.0)
         };
-        let (up, surface) = match place.on_back {
-            true => (-1.0, -thickness_mm),
-            false => (1.0, 0.0),
-        };
+        let up = if place.on_back { -1.0 } else { 1.0 };
         Self {
             axes: [axis(1.0, 0.0), axis(0.0, 1.0), Vector::new(0.0, 0.0, up)],
-            at: Vector::new(zero.x, zero.y, surface),
+            at: Vector::new(zero.x, zero.y, height_mm),
         }
     }
 
@@ -151,7 +154,7 @@ impl Pose {
     }
 
     /// This pose inside of another one.
-    pub(super) fn within(&self, outer: &Self) -> Self {
+    pub fn within(&self, outer: &Self) -> Self {
         Self {
             axes: self.axes.map(|axis| outer.along(axis)),
             at: outer.place(self.at),

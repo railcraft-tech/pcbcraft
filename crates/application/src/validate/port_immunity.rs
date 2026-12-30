@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
-use pcbcraft_domain::chart::{labelled, Chart};
+use pcbcraft_domain::chart::{labelled, Chart, Scale};
 use pcbcraft_domain::circuit::{Disturbance, SurgePath, Transient, THIN_CABLE_FARADS};
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net::NetGraph;
@@ -337,7 +337,8 @@ impl Event {
             for (name, expected) in &self.limits {
                 let line = expected.line(name, result);
                 let line = line.with_context(|| name.clone())?;
-                notes.push(format!("{sign}{}", line.name));
+                let own = std::iter::once(&line.name).chain(&line.notes);
+                notes.extend(own.map(|own| format!("{sign}{own}")));
                 findings.extend(line.details.into_iter().map(|own| Finding {
                     text: format!("{sign}{}", own.text),
                     ..own
@@ -352,9 +353,15 @@ impl Event {
             }
         }
         let title = format!("{} {} at {}", self.name, told(&self.what), self.pin);
+        // A discharge has its peak within a nanosecond, and what it leaves behind takes
+        // microseconds. Only decades of time show both.
+        let scale = match self.what {
+            Disturbance::Discharge { .. } => Scale::Logarithmic,
+            _ => Scale::Linear,
+        };
         let limits = self.limits.iter();
         let charts = limits.map(|(name, expected)| {
-            let chart = expected.chart(&format!("{title}: {name}"), &runs);
+            let chart = expected.chart(&format!("{title}: {name}"), &runs, scale);
             chart.with_context(|| name.clone())
         });
         let charts: Vec<Option<Chart>> = charts.collect::<Result<_>>()?;

@@ -99,7 +99,8 @@ pub fn crossings(result: &Transient, name: &Value, level: &Value) -> Result<Valu
 
 /// Pairs of time and value, with every peak.
 pub fn points(result: &Transient, name: &Value, count: usize) -> Result<Value> {
-    let points = result.points(&signal_of(name)?, 0.0, result.end(), count.max(2))?;
+    let whole = (0.0, result.end());
+    let points = result.points(&signal_of(name)?, whole, count.max(2), Scale::Linear)?;
     let rows = points.into_iter();
     let rows = rows.map(|(time, value)| json!([short(time), short(value)]));
     Ok(rows.collect())
@@ -113,14 +114,15 @@ pub fn energy(result: &Transient, part: &str) -> Result<f64> {
 /// More than a chart is wide in pixels.
 const CHART_POINTS: usize = 3000;
 
-/// A signal from one time to another, with every peak.
+/// A signal from one time to another, with every peak, for an axis with this scale.
 pub(crate) fn curve(
     name: String,
     signal: &Signal,
     result: &Transient,
-    (from, to): (f64, f64),
+    window: (f64, f64),
+    scale: Scale,
 ) -> Result<Line> {
-    let points = result.points(signal, from, to, CHART_POINTS)?;
+    let points = result.points(signal, window, CHART_POINTS, scale)?;
     Ok(Line { name, points })
 }
 
@@ -149,7 +151,7 @@ pub fn chart(result: &Transient, names: &Value, args: &ChartArgs) -> Result<Char
     let [mut voltages, mut currents] = [Unit::Volt, Unit::Ampere].map(panel_of);
     for name in names {
         let signal = signal_of(name)?;
-        let line = curve(signal.to_string(), &signal, result, window)?;
+        let line = curve(signal.to_string(), &signal, result, window, Scale::Linear)?;
         let panel = match signal {
             Signal::Current(_) => &mut currents,
             _ => &mut voltages,

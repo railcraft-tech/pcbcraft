@@ -1,9 +1,11 @@
 //! Voltages and currents over time, and what somebody wants to know of them.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use super::netlist::{current_of, voltage_of};
 use super::{refuse, Circuit, Element, Fallible, RawPlot};
+use crate::chart::Scale;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Signal {
@@ -331,13 +333,34 @@ impl Transient {
     pub fn points(
         &self,
         signal: &Signal,
-        from: f64,
-        to: f64,
+        (from, to): (f64, f64),
         count: usize,
+        scale: Scale,
     ) -> Fallible<Vec<(f64, f64)>> {
         let all = self.piece(&self.curve(signal)?, from, to)?;
+        if all.len() <= count {
+            return Ok(all);
+        }
         let values: Vec<f64> = all.iter().map(|point| point.1).collect();
-        let kept = with_peaks(&values, count);
+        let kept = match scale {
+            Scale::Linear => with_peaks(&values, count),
+            Scale::Logarithmic => {
+                if from <= 0.0 {
+                    refuse!("a logarithmic axis has no 0, so it begins later");
+                }
+                // Each stretch is as wide on the axis as every other.
+                let stretches = (count / 2).max(1);
+                let place = |stretch: usize| {
+                    let share = stretch as f64 / stretches as f64;
+                    let time = from * (to / from).powf(share);
+                    all.partition_point(|point| point.0 < time)
+                };
+                peaks_of(
+                    &values,
+                    (0..stretches).map(|own| place(own)..place(own + 1)),
+                )
+            }
+        };
         Ok(kept.into_iter().map(|index| all[index]).collect())
     }
 }
@@ -349,9 +372,14 @@ pub fn with_peaks(values: &[f64], count: usize) -> Vec<usize> {
         return (0..values.len()).collect();
     }
     let stretches = (count / 2).max(1);
+    let place = |stretch: usize| stretch * values.len() / stretches;
+    peaks_of(values, (0..stretches).map(|own| place(own)..place(own + 1)))
+}
+
+/// The places of the highest and the lowest value of each part, and of both ends.
+fn peaks_of(values: &[f64], parts: impl Iterator<Item = Range<usize>>) -> Vec<usize> {
     let mut kept = vec![0];
-    for stretch in 0..stretches {
-        let part = stretch * values.len() / stretches..(stretch + 1) * values.len() / stretches;
+    for part in parts {
         let by_value = |a: &usize, b: &usize| values[*a].total_cmp(&values[*b]);
         let highest = part.clone().max_by(by_value);
         let (Some(one), Some(other)) = (highest, part.min_by(by_value)) else {
@@ -480,17 +508,45 @@ mod tests {
     #[test]
     fn fewer_points_keep_the_peaks() {
         let result = result();
+        let points = |window: (f64, f64), count: usize| {
+            let own = result.points(&Signal::parse("A"), window, count, Scale::Linear);
+            own.unwrap()
+        };
+        assert_eq!(points((0.0, 3.0), 100).len(), 4);
         assert_eq!(
-            result
-                .points(&Signal::parse("A"), 0.0, 3.0, 100)
-                .unwrap()
-                .len(),
-            4
+            points((0.0, 3.0), 2),
+            [(0.0, 0.0), (1.0, 10.0), (3.0, -10.0)]
         );
-        let points = result.points(&Signal::parse("A"), 0.0, 3.0, 2).unwrap();
-        assert_eq!(points, [(0.0, 0.0), (1.0, 10.0), (3.0, -10.0)]);
-        let points = result.points(&Signal::parse("A"), 0.5, 1.5, 100).unwrap();
-        assert_eq!(points, [(0.5, 5.0), (1.0, 10.0), (1.5, 5.0)]);
+        assert_eq!(
+            points((0.5, 1.5), 100),
+            [(0.5, 5.0), (1.0, 10.0), (1.5, 5.0)]
+        );
+    }
+
+    #[test]
+    fn decades_of_time_keep_as_many_points_of_the_first_as_of_the_last() {
+        let own = circuit(vec![part("R1", ["A", "GND"], resistor(2.0))]);
+        let time: Vec<f64> = (0..=10_000).map(f64::from).collect();
+        let plot = RawPlot {
+            names: ["time", "v(n1)", "i(vi1)"].map(String::from).into(),
+            real: vec![time.clone(), time.clone(), time],
+            ..RawPlot::default()
+        };
+        let result = Transient::new(own, plot, 10_000.0).unwrap();
+        let early = |scale: Scale| {
+            let points = result.points(&Signal::parse("A"), (1.0, 10_000.0), 100, scale);
+            let points = points.unwrap();
+            assert_eq!(points.last(), Some(&(10_000.0, 10_000.0)));
+            assert!(
+                points.windows(2).all(|own| own[0].0 < own[1].0),
+                "{points:?}"
+            );
+            points.iter().filter(|point| point.0 <= 100.0).count()
+        };
+        assert!(early(Scale::Linear) < 4);
+        assert!(early(Scale::Logarithmic) > 30);
+        let from_0 = result.points(&Signal::parse("A"), (0.0, 9.0), 4, Scale::Logarithmic);
+        assert!(from_0.unwrap_err().to_string().contains("no 0"));
     }
 
     #[test]

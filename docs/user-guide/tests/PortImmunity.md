@@ -50,7 +50,7 @@ What a disturbance at a connector does to the circuit behind it: a supply that g
 | `surge` | `level`, and `ohms`: 2 between the lines of a supply, 12 from a line to the earth, 42 on a line of signals | 1.2/50 µs into an open port, and 8/20 µs into a short (IEC 61000-4-5) |
 | `burst` | `level`, `pulses`, 3 by default, `every`, `10us` by default, and `coupling` | Pulses that rise in 5 ns and take 50 ns, through `coupling` (IEC 61000-4-4). That is 33 nF into a supply and 100 pF into a line of signals when nobody says otherwise, as of a clamp around a thin cable. Around a thick one it has up to `1nF`, and more comes through. A whole burst has 75 of them. When something still moves from pulse to pulse, a note says so, and `energy` is that of the calculated pulses only |
 
-Each event can have `time`: how long to look, counted from its beginning. By default that is 200 ns for `esd`, 120 µs for `surge`, three times `for` for a `dip`, and until the last period is over for a `burst`. A capacitor behind a resistor is charged for longer than a discharge lasts. When a signal is still on its way to its limit at the end, the line is a warning that asks for more time.
+Each event can have `time`: how long to look, counted from its beginning. By default that is 200 ns for `esd`, 120 µs for `surge`, three times `for` for a `dip`, and until the last period is over for a `burst`. A capacitor behind a resistor is charged for longer than a discharge lasts. When a signal is still on its way to its limit at the end, the line is a warning that asks for more time. When it still moves and cannot get there, a note says that its highest or lowest value is not known yet.
 
 All but `dip` are calculated with both signs, and each text begins with the one that it is about.
 
@@ -71,6 +71,8 @@ Above the current `clamp_at` the voltage of a clamp goes on in a straight line. 
   not simulated: on VIN but not in the circuit: U1
   4 kV: input VIN is 47.2 V at 671 ps, above 30 V
 ```
+
+In a [record](../evidence.md) each limit of a voltage or a current has a chart with both signs. That of an `esd` has decades of time, because the peak is over within nanoseconds and the rest takes microseconds.
 
 The notes have the lowest and the highest value also when a line passes. A skip is `PortImmunity.esd`, and a line that is skipped is not calculated. Without ngspice the test has [no result](../tests.md#a-test-without-a-result), which counts as failed. A pin, an event, a net, or a part that does not exist is a mistake in the file, and so is an event that no limit is for: the run stops before any test.
 

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use pcbcraft_domain::chart::Scale;
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -92,7 +93,7 @@ impl Spec {
         let result = &runs[0].1;
         let judged = |name: &str, expected: &Expected| {
             let line = expected.line(name, result)?;
-            let chart = expected.chart(&line.name, &runs)?;
+            let chart = expected.chart(&line.name, &runs, Scale::Linear)?;
             anyhow::Ok(Line {
                 charts: chart.into_iter().collect(),
                 ..line
@@ -106,7 +107,7 @@ impl Spec {
         notes.extend(self.circuit.notes(&circuit));
         // Any of the lines may be skipped, so each says it.
         for line in &mut lines {
-            line.notes.clone_from(&notes);
+            line.notes.extend_from_slice(&notes);
         }
         Ok(lines)
     }
@@ -280,6 +281,7 @@ mod tests {
             "low": { "signal": "VIN", "below": "14V", "longest": "50us", "from": "50us" },
             "min": { "signal": "VIN", "min": "11V" },
             "on": { "signal": "VIN", "min": "11V", "from": "15us" },
+            "far": { "signal": "VIN", "min": "-300V", "from": "15us" },
             "settled": { "signal": "VIN", "min": "11V", "from": "15us", "to": "95us" }
         }));
         let lines = own.lines(&graph(), &Ringing).unwrap();
@@ -301,6 +303,14 @@ mod tests {
             ["VIN still falls when the calculation ends, 12 V at 100 µs, and gets below 11 V if it goes on like this: take a longer time"]
         );
         assert_eq!(of("settled").status, TestStatus::Passed);
+        // It cannot come that far, and nobody saw its lowest value.
+        assert_eq!(
+            (of("far").status, of("far").held.len()),
+            (TestStatus::Passed, 1)
+        );
+        let moving = "VIN still falls when the calculation ends, 12 V at 100 µs, so that is not its lowest value: a longer time shows it";
+        let says = |name: &str| of(name).notes.iter().any(|own| own == moving);
+        assert!(says("far") && !says("on") && !says("settled"));
     }
 
     #[test]

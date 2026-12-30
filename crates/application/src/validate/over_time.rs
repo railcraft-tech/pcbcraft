@@ -1,7 +1,7 @@
 //! What signals and parts of a circuit may do over time.
 
 use anyhow::{bail, Context, Result};
-use pcbcraft_domain::chart::{labelled, Chart, Level};
+use pcbcraft_domain::chart::{labelled, Chart, Level, Scale};
 use pcbcraft_domain::circuit::{Signal, Summary, Transient, Unit};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -16,6 +16,22 @@ use crate::ports::{Finding, Limit, TestStatus};
 /// How many tenths of the time a signal gets to reach its limit, when it goes on
 /// as it was at the end. What is slower than that has settled.
 const TENTHS: f64 = 100.0;
+
+/// A signal that moves by less than this share of its range in the last tenth of
+/// the time has settled.
+const MOVES: f64 = 0.01;
+
+/// Where decades of time begin, which have no 0. The fastest disturbance has its
+/// peak within a nanosecond.
+const FIRST_SHOWN: f64 = 1e-10;
+
+/// What is not known because a signal still moves when the calculation ends.
+enum Ending {
+    /// It gets beyond its limit when it goes on like this.
+    Beyond(Box<Finding>),
+    /// It stays inside, and its highest or lowest value is another one.
+    Inside(String),
+}
 
 /// The schema lets one of three through: a signal with limits, a signal with a
 /// level and the longest time beyond it, and the energy of a part with limits.
@@ -123,7 +139,12 @@ impl Expected {
 
     /// The signal in each run with the limits that it is held against, over the
     /// time that counts. A run without a name is the only one. Energy has no curve.
-    pub fn chart(&self, title: &str, runs: &[(String, Transient)]) -> Result<Option<Chart>> {
+    pub fn chart(
+        &self,
+        title: &str,
+        runs: &[(String, Transient)],
+        scale: Scale,
+    ) -> Result<Option<Chart>> {
         let Some((signal, unit)) = self.measured()? else {
             return Ok(None);
         };
@@ -134,7 +155,12 @@ impl Expected {
                 true => signal.to_string(),
                 false => format!("{signal}, {run}"),
             };
-            let line = curve(name, &signal, result, window.times(result)?)?;
+            let (from, to) = window.times(result)?;
+            let from = match scale {
+                Scale::Linear => from,
+                Scale::Logarithmic => from.max(FIRST_SHOWN),
+            };
+            let line = curve(name, &signal, result, (from, to), scale)?;
             panel.lines.push(line);
         }
         let beyond = |side: &str| {
@@ -155,7 +181,11 @@ impl Expected {
             let level = limit.map(|own| Level::flat(name, own));
             panel.levels.extend(level);
         }
-        Ok(Chart::over_time(Some(title.into()), vec![panel]).drawable())
+        let chart = Chart {
+            scale,
+            ..Chart::over_time(Some(title.into()), vec![panel])
+        };
+        Ok(chart.drawable())
     }
 
     pub fn line(&self, name: &str, result: &Transient) -> Result<Line> {
@@ -184,38 +214,43 @@ impl Expected {
             unit,
             extremes,
         )?;
-        let unfinished = self.unfinished(&signal, &own, result, (from, to))?;
         let mut findings = line.details;
-        // Nobody knows then whether it stays inside its limits.
-        let held = match unfinished {
-            Some(_) => Vec::new(),
-            None => line.held,
-        };
-        findings.extend(unfinished);
+        let mut held = line.held;
+        let mut notes = Vec::new();
+        match self.ending(&signal, &own, result, (from, to))? {
+            Some(Ending::Beyond(finding)) => {
+                // Nobody knows then whether it stays inside its limits.
+                held.clear();
+                findings.push(*finding);
+            }
+            Some(Ending::Inside(note)) => notes.push(note),
+            None => {}
+        }
         let count = findings.len();
         Ok(Line {
             held,
+            notes,
             ..Line::from_findings(&line.name, findings, count)
         })
     }
 
-    /// A warning when the calculation ends while a signal is on its way to its
-    /// limit. In each tenth of the time it is taken to go on by the same share of
-    /// the tenth before, as a capacitor does that is charged through a resistor.
-    fn unfinished(
+    /// Whether the calculation ends while a signal is on its way to its limit. In
+    /// each tenth of the time it is taken to go on by the same share of the tenth
+    /// before, as a capacitor does that is charged through a resistor.
+    fn ending(
         &self,
         signal: &Signal,
         own: &Summary,
         result: &Transient,
         (from, to): (f64, f64),
-    ) -> Result<Option<Finding>> {
+    ) -> Result<Option<Ending>> {
         let tenth = (to - from) / 10.0;
         let before = result.at(signal, to - tenth)?;
         let earlier = result.at(signal, to - 2.0 * tenth)?;
         let moved = own.last - before;
-        let (limit, extreme_at, way, side) = match moved > 0.0 {
-            true => (&self.limits.max, own.max_at, "rises", "above"),
-            false => (&self.limits.min, own.min_at, "falls", "below"),
+        let (limit, extreme_at, way, side, extreme) = match moved > 0.0 {
+            true => (&self.limits.max, own.max_at, "rises", "above", "highest"),
+            false => (&self.limits.min, own.min_at, "falls", "below", "lowest"),
         };
         let Some(limit) = limit else {
             return Ok(None);
@@ -229,18 +264,27 @@ impl Expected {
         };
         let room = (limit - own.last) * moved.signum();
         let is_last = to >= result.end() && extreme_at >= to - tenth / 10.0;
-        if !is_last || room <= 0.0 || room > left.min(moved.abs() * TENTHS) {
+        if !is_last || room <= 0.0 {
             return Ok(None);
         }
         let [last, limit_told] = [own.last, limit].map(|own| labelled(own, unit.symbol()));
         let end = labelled(to, Unit::Second.symbol());
+        let moving = format!("{signal} still {way} when the calculation ends, {last} at {end}");
+        if room > left.min(moved.abs() * TENTHS) {
+            let is_moving = moved.abs() > MOVES * (own.max - own.min);
+            return Ok(is_moving.then(|| {
+                Ending::Inside(format!(
+                    "{moving}, so that is not its {extreme} value: a longer time shows it"
+                ))
+            }));
+        }
         let text = format!(
-            "{signal} still {way} when the calculation ends, {last} at {end}, and gets {side} {limit_told} if it goes on like this: take a longer time"
+            "{moving}, and gets {side} {limit_told} if it goes on like this: take a longer time"
         );
-        Ok(Some(Finding {
+        Ok(Some(Ending::Beyond(Box::new(Finding {
             status: Some(TestStatus::Warning),
             ..beyond(text, own.last, limit, unit)
-        }))
+        }))))
     }
 
     /// How long a signal stays beyond a level at a stretch.

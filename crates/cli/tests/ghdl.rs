@@ -106,12 +106,17 @@ impl Project {
 
     /// The exit code, the answer, and stderr.
     fn run(&self, args: &[&str]) -> (Option<i32>, Value, String) {
-        let output = Command::new(env!("CARGO_BIN_EXE_pcbcraft"))
-            .args(["ghdl", "run"])
-            .args(args)
-            .current_dir(&self.0)
-            .output()
-            .unwrap();
+        self.pcbcraft(&[&["ghdl", "run"], args].concat(), None)
+    }
+
+    /// The same for any command, with another program in place of GHDL.
+    fn pcbcraft(&self, args: &[&str], ghdl: Option<&str>) -> (Option<i32>, Value, String) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pcbcraft"));
+        command.args(args).current_dir(&self.0);
+        if let Some(ghdl) = ghdl {
+            command.env("GHDL", ghdl);
+        }
+        let output = command.output().unwrap();
         let answer = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
         let err = String::from_utf8_lossy(&output.stderr).into_owned();
         (output.status.code(), answer, err)
@@ -845,4 +850,63 @@ fn ghdl_runs_the_examples_without_a_schematic() {
     assert_eq!(code, Some(1), "{err}");
     let shown: Value = serde_json::from_str(&blocks(&guide, "json")[0]).unwrap();
     assert_eq!(answer, shown);
+}
+
+/// The example of the skill as a test that stays with the project.
+fn kept(project: &Project) {
+    let folder = project.0.join("tests/pcbcraft");
+    std::fs::create_dir_all(folder.join("logic")).unwrap();
+    for (from, to) in [("models.vhd", "models.vhd"), ("test.vhd", "bus.vhd")] {
+        let to = folder.join("logic").join(to);
+        std::fs::copy(project.0.join(from), to).unwrap();
+    }
+    let guide = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/user-guide/tests/Logic.md"
+    );
+    let guide = std::fs::read_to_string(guide).unwrap();
+    let shown = blocks(&guide, "json")[0].replace("board.kicad_pro", "bus.kicad_pro");
+    std::fs::write(folder.join("card.json"), shown).unwrap();
+}
+
+#[test]
+#[ignore = "needs ghdl"]
+fn ghdl_runs_a_test_that_stays_with_the_project() {
+    let run = |project: &Project, ghdl| {
+        kept(project);
+        let args = ["tests", "run", "--name", "card", "--format", "json"];
+        let (code, answer, err) = project.pcbcraft(&args, ghdl);
+        let findings = answer["findings"].as_array().cloned().unwrap_or_default();
+        let texts = findings.iter().map(|own| own["message"].to_string());
+        (code, texts.collect::<Vec<_>>().join("\n"), err)
+    };
+    let (code, found, err) = run(&card("kept", &[], &[]), None);
+    assert_eq!((code, found.as_str()), (Some(0), ""), "{err}");
+
+    let swapped = card("kept-swapped", &[], &[(12, "IO5"), (13, "IO6")]);
+    let (code, found, err) = run(&swapped, None);
+    assert_eq!(code, Some(1), "{err}");
+    let wanted = "write 00100000: the device sees 01000000 at 3250ns (bus.vhd:32)";
+    assert!(found.contains(wanted), "{found}");
+
+    // Without the program nothing is known of the board, so nothing passes.
+    let (code, found, _) = run(&card("kept-none", &[], &[]), Some("/no/such/ghdl"));
+    assert_eq!(code, Some(1));
+    assert!(found.contains("install GHDL"), "{found}");
+
+    // A net with another name is one that the test cannot see any more.
+    let renamed = card("kept-renamed", &[(6, "A17")], &[]);
+    let (code, found, _) = run(&renamed, None);
+    assert_eq!(code, Some(1));
+    assert!(found.contains("no declaration for"), "{found}");
+
+    let own = card("kept-new", &[], &[]);
+    let args = ["tests", "init", "type", "Logic", "bus"];
+    let (code, _, err) = own.pcbcraft(&args, None);
+    assert_eq!(code, Some(0), "{err}");
+    let groups = std::fs::read_to_string(own.0.join("pcbcraft.yaml")).unwrap();
+    assert!(
+        groups.contains("quick:\n") && groups.contains("- bus"),
+        "{groups}"
+    );
 }

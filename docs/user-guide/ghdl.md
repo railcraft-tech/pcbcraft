@@ -116,6 +116,8 @@ A pin that the symbol calls an input can only be read by its model. All others c
 
 A message such as `no declaration for "\/A7\"` is often a finding: this net is on none of the named parts.
 
+A test that has to hold after later changes too becomes a test of the project: the type [`Logic`](tests/Logic.md) runs it with the others.
+
 In a script `ghdl_run` returns the same data, and a test that fails does not stop the script:
 
 ```rhai

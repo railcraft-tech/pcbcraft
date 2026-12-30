@@ -9,7 +9,7 @@ use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net::roles::{is_ground, is_power};
 use serde::Deserialize;
 
-use crate::schematic::Basis;
+use crate::schematic::Sheets;
 
 /// Longer than a bus needs to turn around.
 const SETTLE: &str = "50ns";
@@ -35,7 +35,7 @@ pub struct Connections {
     pub left_out: Vec<String>,
 }
 
-/// A pin as [`Basis::pins`] gives it.
+/// A pin as [`Sheets::pins`] gives it.
 #[derive(Deserialize)]
 struct Pin {
     pin: String,
@@ -119,8 +119,8 @@ impl Nets {
     }
 }
 
-fn pins(basis: &Basis, reference: &str) -> Result<Vec<Pin>> {
-    let rows: Vec<Pin> = serde_json::from_value(basis.pins(reference)?)?;
+fn pins(sheets: &Sheets, reference: &str) -> Result<Vec<Pin>> {
+    let rows: Vec<Pin> = serde_json::from_value(sheets.pins(reference)?)?;
     // A symbol can have the same pin in several of its units.
     let mut own: Vec<Pin> = Vec::new();
     for row in rows {
@@ -131,10 +131,10 @@ fn pins(basis: &Basis, reference: &str) -> Result<Vec<Pin>> {
     Ok(own)
 }
 
-pub fn connect(basis: &Basis, args: &WiringArgs) -> Result<Connections> {
+pub fn connect(sheets: &Sheets, args: &WiringArgs) -> Result<Connections> {
     let mut nets = Nets::default();
     for reference in &args.wire {
-        let ends = pins(basis, reference)?;
+        let ends = pins(sheets, reference)?;
         let ends: Vec<String> = ends.into_iter().filter_map(|pin| pin.net).collect();
         let [one, other] = &ends[..] else {
             bail!(
@@ -154,7 +154,7 @@ pub fn connect(basis: &Basis, args: &WiringArgs) -> Result<Connections> {
                 .any(|part: &Placed| part.reference == reference),
             "{reference} is there twice"
         );
-        let pins = pins(basis, reference)?;
+        let pins = pins(sheets, reference)?;
         ensure!(!pins.is_empty(), "{reference} has no pins");
         let model = model_of(&mut models, reference, name, &pins)?;
         let on = models[model].pins.iter().map(|wanted| {
@@ -174,7 +174,7 @@ pub fn connect(basis: &Basis, args: &WiringArgs) -> Result<Connections> {
         })?;
         nets.known[net].level = Some(Level::High);
     }
-    let left_out = pull(basis, args, &parts, &mut nets)?;
+    let left_out = pull(sheets, args, &parts, &mut nets)?;
     let joined = nets.joined.keys();
     let joined = joined.map(|gone| (gone.clone(), nets.own_name(gone).to_string()));
     Ok(Connections {
@@ -244,13 +244,13 @@ fn model_of(models: &mut Vec<Model>, reference: &str, name: &str, pins: &[Pin]) 
 
 /// Finds the resistors that pull a net, and says what else is on the nets.
 fn pull(
-    basis: &Basis,
+    sheets: &Sheets,
     args: &WiringArgs,
     parts: &[Placed],
     nets: &mut Nets,
 ) -> Result<Vec<String>> {
     let mut others: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (net, on) in basis.parts_on_nets() {
+    for (net, on) in sheets.parts_on_nets() {
         if nets.get(&net).is_none() {
             continue;
         }
@@ -274,11 +274,11 @@ fn pull(
         }
         let pins = match passive_kind(&reference) {
             Some(Kind::Resistor)
-                if basis
+                if sheets
                     .part_on_nets(&reference)
                     .is_ok_and(|own| own.is_fitted) =>
             {
-                pins(basis, &reference)?
+                pins(sheets, &reference)?
             }
             _ => Vec::new(),
         };

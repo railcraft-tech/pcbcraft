@@ -22,7 +22,8 @@ pub struct LogicLog {
     pub text: String,
 }
 
-pub trait LogicSimulator {
+/// Several runs can go on at once.
+pub trait LogicSimulator: Sync {
     /// Files that the source reads or writes are relative to `dir`.
     fn run(&self, job: &LogicJob, dir: &Path, limit: Duration) -> anyhow::Result<LogicLog>;
 }

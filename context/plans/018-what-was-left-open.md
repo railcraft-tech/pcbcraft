@@ -113,6 +113,15 @@ Written down as they are made, each worker under a heading of their own.
 - A test with a limit is part of `Models3D` as `cases`, because it was little work and needs the same models. Parts have to keep the distance. The board only has to stay out of the case, since it lies on it.
 - Not done: STL files. KiCad finds no solids in them, and the error says which files it reads. FreeCAD and every CAD program that makes them writes STEP too.
 
+**The test type `Logic`**
+
+- It is the use case behind `ghdl run` with other clothes, not a second one: the same `connect`, the same checks of the nets, the same judgement of what GHDL prints. What works on the command line is copied into the file.
+- `schematic` is a map of the parts, as in `Simulation`, and `benches` are the tests, each a line of its own. `high`, `wire`, `settle`, `top`, `time`, and `option` have the names that they have in `ghdl run`.
+- The schematic is read from its files, not from KiCad's netlist as `Simulation` does. The netlist would need `kicad-cli`, and a second way to find the connections could disagree with the first. For this `Basis` was divided: `Sheets` answers questions about parts and nets, and `Basis` adds the libraries that a draft needs.
+- An assertion with the severity `warning` warns, but only one in a file of the project: the libraries of VHDL warn of every level that is not known at the start.
+- A test needs parts of the schematic. VHDL that knows nothing of the board would pass whatever happens to it, and `pcbcraft ghdl run` has an exit code already.
+- Tried on KiCad's demo interf_u, an ISA card with a '245, a '688, and a '541: addresses, both directions of the bus, and the strobes, in 0.1 s with the models of the skill.
+
 ### Drafts and the router (me)
 
 - There is no `d.why_no_via`. The question is asked where a place is looked for, so `geometry find-free` answers it itself: `almost`, on the command line, over MCP, and in scripts, for the board and for a draft (`d.as_board()`). Without being asked it is there only when nothing is free, so that a good answer stays short.

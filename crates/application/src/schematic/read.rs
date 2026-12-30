@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use super::draft::round;
 use super::steps::{Clearable, MirrorWord};
 use super::take::swept_json;
-use super::Basis;
+use super::{Basis, Sheets};
 
 /// A length in steps of 1.27 mm, whole on the grid.
 pub(super) fn steps(units: i64) -> Value {
@@ -109,7 +109,7 @@ impl PartOnNets {
     }
 }
 
-impl Basis {
+impl Sheets {
     fn page_name(&self, page: usize) -> &str {
         &self.schematic.pages[page].name
     }
@@ -351,21 +351,6 @@ impl Basis {
         }))
     }
 
-    /// A symbol of the libraries: its pins as they are when it is not turned.
-    pub fn symbol(&self, id: &str) -> Result<Value> {
-        let lib = self.libraries.symbol(id, &self.schematic)?;
-        Ok(symbol_json(&lib))
-    }
-
-    /// The symbols with all of the words in their name, keywords, or description.
-    pub fn find_symbol(&self, words: &str) -> Result<Value> {
-        let found = self.libraries.find_symbols(words)?.into_iter();
-        let found = found.take(MOST_FOUND);
-        Ok(found
-            .map(|own| json!({"symbol": own.id, "description": own.description}))
-            .collect())
-    }
-
     /// What makes the sheets hard to read, and what no part is connected to.
     pub fn problems(&self) -> Value {
         let mut found = Vec::new();
@@ -386,6 +371,23 @@ impl Basis {
             }));
         }
         json!(found)
+    }
+}
+
+impl Basis {
+    /// A symbol of the libraries: its pins as they are when it is not turned.
+    pub fn symbol(&self, id: &str) -> Result<Value> {
+        let lib = self.libraries.symbol(id, &self.schematic)?;
+        Ok(symbol_json(&lib))
+    }
+
+    /// The symbols with all of the words in their name, keywords, or description.
+    pub fn find_symbol(&self, words: &str) -> Result<Value> {
+        let found = self.libraries.find_symbols(words)?.into_iter();
+        let found = found.take(MOST_FOUND);
+        Ok(found
+            .map(|own| json!({"symbol": own.id, "description": own.description}))
+            .collect())
     }
 }
 

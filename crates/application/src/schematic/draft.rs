@@ -16,10 +16,26 @@ use super::verify::{Findings, Verdict};
 use super::{Libraries, Step};
 use crate::ports::SchematicTrial;
 
-/// The schematic that drafts start from.
-pub struct Basis {
+/// The sheets of a schematic, to ask them about parts and nets. This takes no
+/// library.
+pub struct Sheets {
     pub schematic: Arc<Schematic>,
     pub(super) plan: Arc<Plan>,
+}
+
+impl Sheets {
+    pub fn new(schematic: Schematic) -> Self {
+        let schematic = Arc::new(schematic);
+        Self {
+            plan: Arc::new(Plan::new(Arc::clone(&schematic))),
+            schematic,
+        }
+    }
+}
+
+/// The schematic that drafts start from.
+pub struct Basis {
+    sheets: Sheets,
     pub(super) libraries: Rc<Libraries>,
     /// The copy of the project that KiCad looks at.
     pub(super) trial: OnceCell<Arc<dyn SchematicTrial>>,
@@ -29,14 +45,20 @@ pub struct Basis {
 
 impl Basis {
     pub fn new(schematic: Schematic, libraries: Rc<Libraries>) -> Self {
-        let schematic = Arc::new(schematic);
         Self {
-            plan: Arc::new(Plan::new(Arc::clone(&schematic))),
-            schematic,
+            sheets: Sheets::new(schematic),
             libraries,
             trial: OnceCell::new(),
             findings: OnceCell::new(),
         }
+    }
+}
+
+impl std::ops::Deref for Basis {
+    type Target = Sheets;
+
+    fn deref(&self) -> &Sheets {
+        &self.sheets
     }
 }
 

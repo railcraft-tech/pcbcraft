@@ -10,8 +10,10 @@ use pcbcraft_domain::logic::{Check, Ending, Message, Said, Severity};
 use serde_json::{json, Value};
 
 use super::connect::{time, Connections};
-use crate::ports::{LogicJob, LogicSimulator};
+use crate::ports::{Finding, LogicJob, LogicSimulator, TestStatus};
 
+/// A test of a few chips takes a second.
+pub const LIMIT: Duration = Duration::from_secs(60);
 /// A test that is wrong fails in every step.
 const MOST_FAILURES: usize = 20;
 /// Different ones. A test may print a table.
@@ -25,17 +27,20 @@ pub struct LogicAnswer {
     is_time_given: bool,
     /// Without one a test cannot fail.
     asserts: bool,
+    /// The files of whoever wrote the test.
+    files: Vec<String>,
     connections: Option<Connections>,
 }
 
 /// `job` has the files of somebody else. The connections come before them.
 pub fn run_logic(
     simulator: &dyn LogicSimulator,
-    mut job: LogicJob,
-    connections: Option<Connections>,
+    job: &LogicJob,
+    connections: Option<&Connections>,
     dir: &Path,
     limit: Duration,
 ) -> Result<LogicAnswer> {
+    let mut job = job.clone();
     let is_time_given = !job.time.is_empty();
     let text = if is_time_given { &job.time } else { TIME };
     job.time = time(text)?.replace(' ', "");
@@ -44,7 +49,8 @@ pub fn run_logic(
             let text = text.to_ascii_lowercase();
             text.contains("assert") || text.contains("severity")
         });
-    if let Some(own) = &connections {
+    let files = job.files.iter().map(|(name, _)| name.clone()).collect();
+    if let Some(own) = connections {
         let text = own.wiring.vhdl();
         job.files.insert(0, (WIRING_FILE.into(), text));
     }
@@ -62,8 +68,32 @@ pub fn run_logic(
         said,
         is_time_given,
         asserts,
-        connections,
+        files,
+        connections: connections.cloned(),
     })
+}
+
+/// A message, and how often it came.
+struct Told<'a> {
+    first: &'a Message,
+    last: &'a Message,
+    count: usize,
+}
+
+/// A net that was bad for too long.
+struct BadNet {
+    check: Check,
+    at: String,
+    pins: Vec<String>,
+}
+
+impl BadNet {
+    fn problem(&self) -> &'static str {
+        match self.check.floats {
+            true => "an input floats",
+            false => "the level is unknown: two outputs fight, or a model gave no level",
+        }
+    }
 }
 
 impl LogicAnswer {
@@ -119,20 +149,29 @@ impl LogicAnswer {
         if !why.is_empty() {
             own["why"] = json!(why);
         }
-        let checks = self.checks();
-        if !checks.is_empty() {
-            own["nets"] = json!(checks);
+        let (nets, later) = self.bad_nets();
+        if !nets.is_empty() {
+            let rows = nets.iter().map(|own| {
+                json!({
+                    "net": own.check.net,
+                    "at": own.at,
+                    "problem": own.problem(),
+                    "pins": own.pins,
+                })
+            });
+            let later = (later > 0).then(|| json!({ "later": later }));
+            own["nets"] = rows.chain(later).collect();
         }
-        let (failures, more) = shown(self.asserted(), MOST_FAILURES);
-        own["failures"] = json!(failures);
+        let (failures, more) = told(self.asserted(), MOST_FAILURES);
+        own["failures"] = failures.iter().map(Told::json).collect();
         if more > 0 {
             own["moreFailures"] = json!(more);
         }
         let reports = self.said.messages.iter();
         let reports = reports.filter(|own| own.severity < Severity::Error);
-        let (reports, more) = shown(reports, MOST_REPORTS);
+        let (reports, more) = told(reports, MOST_REPORTS);
         if !reports.is_empty() {
-            own["reports"] = json!(reports);
+            own["reports"] = reports.iter().map(Told::json).collect();
         }
         if more > 0 {
             own["moreReports"] = json!(more);
@@ -146,55 +185,66 @@ impl LogicAnswer {
         own
     }
 
+    /// The same for the report of the tests of a project: what fails, and what
+    /// the author of the test only warns about.
+    pub fn findings(&self) -> Vec<Finding> {
+        let failed = |text: String| Finding::new(TestStatus::Failed, text);
+        let mut own: Vec<Finding> = self.why().into_iter().map(failed).collect();
+        let (nets, _) = self.bad_nets();
+        own.extend(nets.into_iter().map(|own| {
+            let (net, at, pins) = (&own.check.net, &own.at, own.pins.join(", "));
+            failed(format!("{net} at {at}: {}; on it: {pins}", own.problem())).net(net)
+        }));
+        let (failures, more) = told(self.asserted(), MOST_FAILURES);
+        own.extend(failures.iter().map(|own| failed(own.text())));
+        if more > 0 {
+            own.push(failed(format!("{more} more failures")));
+        }
+        // The libraries of VHDL warn too, of every level that is not known yet.
+        let warnings = self
+            .said
+            .messages
+            .iter()
+            .filter(|own| own.severity == Severity::Warning && self.files.contains(&own.file));
+        let (warnings, _) = told(warnings, MOST_FAILURES);
+        let warned = |own: &Told| Finding::new(TestStatus::Warning, own.text());
+        own.extend(warnings.iter().map(warned));
+        own
+    }
+
     /// The failures of the test itself, not those of the checks on the nets.
     fn asserted(&self) -> impl Iterator<Item = &Message> {
         self.failures()
             .filter(|own| Check::read(&own.text).is_none())
     }
 
-    /// The nets that went bad first. An unknown level spreads to all that is
-    /// behind it, so the later ones say nothing.
-    fn checks(&self) -> Vec<Value> {
+    /// The nets that went bad first, and how many did so later. An unknown level
+    /// spreads to all that is behind it, so the later ones say nothing.
+    fn bad_nets(&self) -> (Vec<BadNet>, usize) {
         let Some(connections) = &self.connections else {
-            return Vec::new();
+            return (Vec::new(), 0);
         };
         let all = self.failures();
-        let mut all = all.filter_map(|own| Some((&own.at, Check::read(&own.text)?)));
-        let Some((first, check)) = all.next() else {
-            return Vec::new();
-        };
-        let mut own = vec![check];
-        let mut later = 0;
-        for (at, check) in all {
-            if at == first {
-                own.push(check);
-            } else {
-                later += 1;
-            }
-        }
-        // One that floats is the cause of others that are unknown.
-        own.sort_by_key(|check| !check.floats);
+        let all = all.filter_map(|own| Some((&own.at, Check::read(&own.text)?)));
+        let all: Vec<_> = all.collect();
+        let first = all.first().map(|(at, _)| *at);
+        let (now, later): (Vec<_>, Vec<_>) =
+            all.into_iter().partition(|(at, _)| Some(*at) == first);
         let wiring = &connections.wiring;
-        let mut rows: Vec<Value> = own
-            .iter()
-            .map(|check| {
+        let mut own: Vec<BadNet> = now
+            .into_iter()
+            .map(|(at, check)| {
                 let net = wiring.nets.iter().position(|net| net.name == check.net);
-                let problem = match check.floats {
-                    true => "an input floats",
-                    false => "the level is unknown: two outputs fight, or a model gave no level",
-                };
-                json!({
-                    "net": check.net,
-                    "at": first,
-                    "problem": problem,
-                    "pins": net.map(|net| wiring.pins_on(net)).unwrap_or_default(),
-                })
+                BadNet {
+                    pins: net.map(|net| wiring.pins_on(net)).unwrap_or_default(),
+                    at: at.clone(),
+                    check,
+                }
             })
             .collect();
-        if later > 0 {
-            rows.push(json!({ "later": later }));
-        }
-        rows
+        // One that floats is the cause of others that are unknown.
+        own.sort_by_key(|own| !own.check.floats);
+        (own, later.len())
     }
 }
 
@@ -221,26 +271,9 @@ impl Connections {
     }
 }
 
-/// The first `most` different messages, and how many messages are in none of
-/// them. A line that says the same in every step is one, with how often and
-/// until when.
-fn shown<'a>(all: impl Iterator<Item = &'a Message>, most: usize) -> (Vec<Value>, usize) {
-    let mut places: HashMap<(&str, u32, Severity, &str), usize> = HashMap::new();
-    let mut found: Vec<(&Message, &Message, usize)> = Vec::new();
-    let mut more = 0;
-    for own in all {
-        let key = (&*own.file, own.line, own.severity, &*own.text);
-        if let Some(place) = places.get(&key) {
-            let (_, last, count) = &mut found[*place];
-            (*last, *count) = (own, *count + 1);
-        } else if found.len() < most {
-            places.insert(key, found.len());
-            found.push((own, own, 1));
-        } else {
-            more += 1;
-        }
-    }
-    let rows = found.into_iter().map(|(first, last, count)| {
+impl Told<'_> {
+    fn json(&self) -> Value {
+        let Self { first, last, count } = self;
         let mut row = json!({
             "at": first.at,
             "severity": first.severity.as_str(),
@@ -248,13 +281,52 @@ fn shown<'a>(all: impl Iterator<Item = &'a Message>, most: usize) -> (Vec<Value>
             "line": first.line,
             "text": first.text,
         });
-        if count > 1 {
+        if *count > 1 {
             row["count"] = json!(count);
             row["lastAt"] = json!(last.at);
         }
         row
-    });
-    (rows.collect(), more)
+    }
+
+    fn text(&self) -> String {
+        let Message {
+            file,
+            line,
+            at,
+            text,
+            ..
+        } = self.first;
+        let again = match self.count {
+            1 => String::new(),
+            count => format!(", {count} times until {}", self.last.at),
+        };
+        format!("{text} at {at}{again} ({file}:{line})")
+    }
+}
+
+/// The first `most` different messages, and how many messages are in none of
+/// them. A line that says the same in every step is one.
+fn told<'a>(all: impl Iterator<Item = &'a Message>, most: usize) -> (Vec<Told<'a>>, usize) {
+    let mut places: HashMap<(&str, u32, Severity, &str), usize> = HashMap::new();
+    let mut found: Vec<Told> = Vec::new();
+    let mut more = 0;
+    for own in all {
+        let key = (&*own.file, own.line, own.severity, &*own.text);
+        if let Some(place) = places.get(&key) {
+            found[*place].last = own;
+            found[*place].count += 1;
+        } else if found.len() < most {
+            places.insert(key, found.len());
+            found.push(Told {
+                first: own,
+                last: own,
+                count: 1,
+            });
+        } else {
+            more += 1;
+        }
+    }
+    (found, more)
 }
 
 #[cfg(test)]
@@ -287,7 +359,13 @@ mod tests {
 
     fn answer(text: &'static str, time: &str, connections: Option<Connections>) -> Value {
         let limit = Duration::from_secs(1);
-        let own = run_logic(&Says(text), job(time), connections, Path::new("."), limit);
+        let own = run_logic(
+            &Says(text),
+            &job(time),
+            connections.as_ref(),
+            Path::new("."),
+            limit,
+        );
         own.unwrap().json()
     }
 
@@ -327,7 +405,7 @@ mod tests {
         own.files[0].1 = "wait;".into();
         let limit = Duration::from_secs(1);
         let says = Says("simulation finished @5ns\n");
-        let own = run_logic(&says, own, None, Path::new("."), limit).unwrap();
+        let own = run_logic(&says, &own, None, Path::new("."), limit).unwrap();
         assert!(!own.passed());
         assert!(own.json()["why"][0].as_str().unwrap().contains("asserts"));
     }

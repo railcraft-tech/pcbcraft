@@ -1,22 +1,19 @@
 //! `pcbcraft ghdl run`: a test in VHDL, on the connections of the schematic or
 //! on its own.
 
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{bail, ensure, Result};
 use clap::Args;
-use pcbcraft_application::logic::{connect, run_logic, Connections, WiringArgs};
+use pcbcraft_application::logic::{
+    connect, read_sources, run_logic, Connections, WiringArgs, LIMIT,
+};
 use pcbcraft_application::ports::LogicJob;
 use serde::Deserialize;
 use serde_json::json;
 
 use super::output::{place, Outcome, ScratchDir};
 use super::{programs, schematic};
-
-/// A test of a few chips takes a second.
-const LIMIT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Args, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,18 +79,8 @@ pub fn run(cwd: &Path, args: &GhdlRunArgs) -> Outcome {
 }
 
 fn sources(cwd: &Path, args: &GhdlRunArgs) -> Result<Vec<(String, String)>> {
-    let mut files = Vec::new();
-    for file in &args.file {
-        let path = place(cwd, file);
-        let text = fs::read_to_string(&path);
-        let text = text.with_context(|| format!("cannot read {}", path.display()))?;
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        ensure!(
-            !files.iter().any(|(own, _)| *own == name),
-            "two files are called {name}"
-        );
-        files.push((name.into_owned(), text));
-    }
+    let paths: Vec<PathBuf> = args.file.iter().map(|file| place(cwd, file)).collect();
+    let mut files = read_sources(&paths)?;
     if let Some(text) = &args.vhdl {
         files.push(("vhdl".into(), text.clone()));
     }
@@ -145,7 +132,7 @@ fn answer(cwd: &Path, args: &GhdlRunArgs, files: Vec<(String, String)>) -> Resul
         time: args.time.clone().unwrap_or_default(),
         options: args.option.clone(),
     };
-    let answer = run_logic(&ghdl, job, connections, cwd, LIMIT)?;
+    let answer = run_logic(&ghdl, &job, connections.as_ref(), cwd, LIMIT)?;
     let mut outcome = Outcome::json(answer.json())?.about(read);
     if !answer.passed() {
         outcome.code = 1;

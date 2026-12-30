@@ -135,7 +135,15 @@ On this board IO5 and IO6 are swapped at U2. ERC finds nothing. The answer, with
 
 Bit 5 arrives as bit 6 and the other way round, in both directions, and the other six bits are right. So two lines are swapped, and `schematic().pins("U2")` shows IO5 on pin 12, where the datasheet has B6. After the correction `ok` is true and `failures` is empty.
 
-**Keep the test.** Put both files beside the project, and run `pcbcraft ghdl run models.vhd test.vhd --part U1=ls138 --part U2=ls245 --high +3V3` after each change of the schematic. It ends with exit code 1 when something fails.
+**Keep the test.** Offer the user to make it a test of the project, so that a later change of the schematic cannot break it without anybody noticing. `pcbcraft tests init type Logic card` (MCP `tests_init_type`) writes `tests/pcbcraft/card.json`. Put the VHDL beside it, and write the same names into the spec:
+
+```text
+{ "project": "../../board.kicad_pro", "schematic": { "U1": "ls138", "U2": "ls245" },
+  "high": ["+3V3"], "models": ["logic/models.vhd"],
+  "benches": { "bus": { "file": "logic/test.vhd" } } }
+```
+
+`benches` can have several tests for the same connections. `pcbcraft tests run` runs them with the others.
 
 ## What to pass
 

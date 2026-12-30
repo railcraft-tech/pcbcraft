@@ -3,6 +3,8 @@
 
 mod connect;
 mod run;
+mod source;
 
 pub use connect::{connect, Connections, WiringArgs};
-pub use run::{run_logic, LogicAnswer};
+pub use run::{run_logic, LogicAnswer, LIMIT};
+pub use source::read_sources;

@@ -19,8 +19,15 @@ pub enum Disturbance {
         volts: f64,
         pulses: u32,
         period: f64,
+        /// Between the line beside it and the wires of the cable. Without it 33 nF
+        /// of a network in the supply, or [`THIN_CABLE_FARADS`].
+        farads: Option<f64>,
     },
 }
+
+/// What a clamp around a thin cable has to its wires. Around a thick one it is up
+/// to ten times as much.
+pub const THIN_CABLE_FARADS: f64 = 100e-12;
 
 /// Between what a surge comes, which decides how much current it brings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +57,9 @@ pub struct Supply {
     pub ohms: f64,
 }
 
+/// Before the names of its parts and nets.
+const PREFIX: &str = "event ";
+
 /// How long the supply takes to go down and up.
 const DIP_EDGE: f64 = 1e-6;
 
@@ -61,6 +71,9 @@ const DISCHARGE_VOLTS: f64 = 4e3;
 /// Rise time and decay of a pulse of a burst, and the factor that brings its peak
 /// to the level.
 const BURST: (f64, f64, f64) = (3.5e-9, 51e-9, 0.92);
+
+/// Of the leads in the generator of a surge. Without any the simulator gives up.
+const LEAD_OHMS: f64 = 1e-3;
 
 /// By how much more than its peak the source of a surge is charged.
 const SURGE_CHARGE: f64 = 1.082;
@@ -78,7 +91,7 @@ impl SurgePath {
     /// The capacitor and the resistor between generator and port.
     fn coupling(self) -> (f64, f64) {
         match self {
-            Self::Lines => (18e-6, 0.0),
+            Self::Lines => (18e-6, LEAD_OHMS),
             Self::Earth => (9e-6, 10.0),
             Self::Signal => (0.5e-6, 40.0),
         }
@@ -103,6 +116,11 @@ impl Disturbance {
             Self::Surge { .. } => "IEC 61000-4-5",
             Self::Burst { .. } => "IEC 61000-4-4",
         }
+    }
+
+    /// Whether a part has the name of one that a generator is made of.
+    pub fn is_part(name: &str) -> bool {
+        name.starts_with(PREFIX)
     }
 
     /// How long it takes to see what it does.
@@ -143,9 +161,9 @@ impl Disturbance {
         let mut own = Vec::new();
         let mut add = |name: &str, nets: [&str; 2], element: Element| {
             own.push(Part {
-                name: format!("event {name}"),
+                name: format!("{PREFIX}{name}"),
                 nets: nets.map(|net| match net.strip_prefix('*') {
-                    Some(inner) => format!("event {inner}"),
+                    Some(inner) => format!("{PREFIX}{inner}"),
                     None => net.to_string(),
                 }),
                 gate: None,
@@ -205,9 +223,9 @@ impl Disturbance {
                     ["*high", back],
                     Element::Voltage(Drive::Points(step)),
                 );
-                add("store", ["*high", "*wave"], capacitor(6.038e-6, 0.0));
+                add("store", ["*high", "*wave"], capacitor(6.038e-6, LEAD_OHMS));
                 add("tail", ["*wave", back], resistor(25.105));
-                add("front", ["*wave", "*bent"], coil(10.37e-6, 0.0));
+                add("front", ["*wave", "*bent"], coil(10.37e-6, LEAD_OHMS));
                 add("series", ["*bent", "*out"], resistor(path.series()));
                 add("across", ["*out", back], resistor(19.8));
                 let (farads, ohms) = path.coupling();
@@ -217,6 +235,7 @@ impl Disturbance {
                 volts,
                 pulses,
                 period,
+                farads,
             } => {
                 let points = burst(*volts, *pulses, *period);
                 add(
@@ -224,13 +243,11 @@ impl Disturbance {
                     ["*high", back],
                     Element::Voltage(Drive::Points(points)),
                 );
-                // 33 nF of a network in the supply, or what a clamp around the
-                // cable has to its wires.
-                let farads = if port.supply.is_some() {
-                    33e-9
-                } else {
-                    100e-12
+                let usual = match port.supply {
+                    Some(_) => 33e-9,
+                    None => THIN_CABLE_FARADS,
                 };
+                let farads = farads.unwrap_or(usual);
                 add("coupling", ["*high", net], capacitor(farads, 50.0));
             }
         }
@@ -266,10 +283,12 @@ fn discharge(factor: f64) -> Vec<(f64, f64)> {
             .sum()
     };
     let times = times(&[(5e-9, 0.1e-9), (20e-9, 0.5e-9), (200e-9, 3e-9)]);
-    times
-        .into_iter()
-        .map(|time| (time, factor * current(time)))
-        .collect()
+    let points = times.into_iter();
+    let mut points: Vec<_> = points.map(|time| (time, factor * current(time))).collect();
+    // The generator is empty now. A rest of the current would charge what has no
+    // way to the ground for as long as somebody looks.
+    points.push((203e-9, 0.0));
+    points
 }
 
 fn burst(volts: f64, pulses: u32, period: f64) -> Vec<(f64, f64)> {
@@ -326,6 +345,12 @@ mod tests {
         let turned = Disturbance::Discharge { volts: 2e3 }.turned().unwrap();
         assert_eq!(turned, Disturbance::Discharge { volts: -2e3 });
         assert_eq!(turned.turned().unwrap().turned(), Some(turned));
+        // What 150 pF have at 4 kV, and nothing after that.
+        let steps = points.windows(2);
+        let areas = steps.map(|own| (own[1].0 - own[0].0) * (own[0].1 + own[1].1) / 2.0);
+        let charge: f64 = areas.sum();
+        assert!((0.4e-6..0.8e-6).contains(&charge), "{charge:e}");
+        assert_eq!(points[points.len() - 1].1, 0.0);
     }
 
     #[test]
@@ -368,6 +393,7 @@ mod tests {
             ..port
         };
         let burst = Disturbance::Burst {
+            farads: None,
             volts: 1e3,
             pulses: 3,
             period: 1e-5,

@@ -294,6 +294,7 @@ pub static EXPOSED: &[Exposed] = &[
             "resistor",
             "capacitor",
             "inductor",
+            "bead",
             "diode",
             "mosfet",
             "voltage",

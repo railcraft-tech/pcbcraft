@@ -45,7 +45,7 @@ A simulation answers **one sentence**, such as "does the input stay below 36 V w
 
 ## In a script
 
-`schematic().circuit(["C2", "L1"])` takes resistors, capacitors, and inductors with their nets and values. You add the rest: `c.voltage`, `c.current`, `c.load`, `c.resistor`, `c.capacitor`, `c.inductor`, `c.diode`, `c.mosfet`. Then ask `c.transient`, `c.impedance`, or `c.gain`. `script_api` with `object: "Circuit"` has every part and argument.
+`schematic().circuit(["C2", "L1"])` takes resistors, capacitors, inductors, and ferrite beads with their nets and values. You add the rest: `c.voltage`, `c.current`, `c.load`, `c.resistor`, `c.capacitor`, `c.inductor`, `c.bead`, `c.diode`, `c.mosfet`. Then ask `c.transient`, `c.impedance`, or `c.gain`. `script_api` with `object: "Circuit"` has every part and argument.
 
 Stay with it when you only miss something small:
 
@@ -68,7 +68,7 @@ A circuit made of the drawn parts alone rings forever or not at all. What decide
 | Input of a chip, probe | 3 to 10 pF each |
 | Output of a chip | R = V<sub>OL</sub> / I<sub>OL</sub> of the datasheet: 10 to 20 Ω strong, 50 Ω weak |
 | Inductor | Its winding resistance, and the inductance that is left at the peak current |
-| Ferrite bead | A resistor with an inductor beside it, both from its impedance curve. Under half of its rated current it may have lost half |
+| Ferrite bead | `c.bead` with its ohms at 100 MHz, or a resistor with an inductor beside it, both from its impedance curve. Under half of its rated current up to 90 % of the inductance are gone, and in a discharge or a surge nearly all: look at `c.without(["FB1"])` too |
 | Regulator | A voltage behind 10 mΩ and 0.1 to 1 µH, until its datasheet says more |
 | Converter as a load | `c.load`: it takes *more* current when the voltage falls, so it makes a filter ring |
 

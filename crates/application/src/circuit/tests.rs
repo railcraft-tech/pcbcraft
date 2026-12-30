@@ -152,11 +152,39 @@ fn wrong_arguments_say_what_is_right() {
             json!({"forward": 0.7, "at": 1, "breakdown": 30, "clamp": 20, "clamp_at": 1}),
             "clamp is a voltage above breakdown",
         ),
+        (
+            PartKind::Diode,
+            json!({"forward": 0.7, "at": 1, "breakdown": 30, "both_ways": true}),
+            "neither forward nor at",
+        ),
         (PartKind::Load, json!({"power": 6}), "undervoltage lockout"),
     ] {
         let err = refused(kind, value.clone());
         assert!(err.contains(wanted), "{value}: {err}");
     }
+}
+
+#[test]
+fn a_bead_is_read_from_the_ways_people_write_it() {
+    use super::arguments::{kind_of, written};
+    for text in ["600R", "600R 2A", "600R@100MHz", "600Ω @ 100MHz", "FB600R"] {
+        assert_eq!(kind_of("FB3", text), Some(PartKind::Bead));
+        assert_eq!(written(PartKind::Bead, text).unwrap(), 600.0, "{text}");
+    }
+    assert_eq!(kind_of("L3", "600R@100MHz"), Some(PartKind::Bead));
+    assert_eq!(kind_of("L3", "10uH"), Some(PartKind::Inductor));
+    assert_eq!(kind_of("U3", "600R"), None);
+    for link in ["0", "0R"] {
+        assert_eq!(kind_of("FB4", link), Some(PartKind::Resistor));
+    }
+    let err = written(PartKind::Bead, "Ferrite").unwrap_err().to_string();
+    assert!(err.contains("impedance at 100 MHz"), "{err}");
+
+    let mut circuit = Circuit::empty(None).unwrap();
+    let bead = json!({ "value": "600R", "resistance": "0.4Ω" });
+    add(&mut circuit, PartKind::Bead, "FB1", ["A", "B"], bead);
+    let without = circuit.without(&["FB1".into()]).unwrap();
+    assert_eq!(without.parts()[0]["kind"], "resistor");
 }
 
 #[test]
@@ -336,7 +364,7 @@ fn parts_come_from_the_schematic() {
 
     let err = Circuit::from_schematic(&basis, &["U1".into()], None).unwrap_err();
     let err = format!("{err:#}");
-    assert!(err.contains("only R, C, and L"), "{err}");
+    assert!(err.contains("only R, C, L, and FB"), "{err}");
     let err = Circuit::from_schematic(&basis, &["C77".into()], None).unwrap_err();
     assert!(format!("{err:#}").contains("no part 'C77'"));
 }

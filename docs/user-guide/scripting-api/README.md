@@ -24,7 +24,7 @@ A script sees only the names on this page. Each one is on an allowlist in `crate
 ## Simulation
 
 - [`circuit`](Circuit.md#circuit): make an empty circuit. `s.circuit(["C1", "L1"])` makes one with parts of the schematic.
-- [`Circuit`](Circuit.md): a few parts with a source and a load, for ngspice: `resistor`, `capacitor`, `inductor`, `diode`, `mosfet`, `voltage`, `current`, `load`, `set`, `remove`, `parts`, `nets`, `gaps`, `netlist`, `transient`, `impedance`, `gain`.
+- [`Circuit`](Circuit.md): a few parts with a source and a load, for ngspice: `resistor`, `capacitor`, `inductor`, `bead`, `diode`, `mosfet`, `voltage`, `current`, `load`, `set`, `remove`, `without`, `disturb`, `parts`, `nets`, `gaps`, `netlist`, `transient`, `impedance`, `gain`.
 - [`Transient`](Transient.md): voltages and currents over time: `time`, `signal`, `at`, `crossings`, `energy`, `points`, `chart`.
 - [`chart`](chart.md): draw lines over each other: variants of a circuit, or an impedance over frequency.
 - [`impedance`, `inductance`, `current`, `heat`, `fields`](Board.md) of a `Board`: what happens in the copper of the board. See [Fields on the board](../fields.md).

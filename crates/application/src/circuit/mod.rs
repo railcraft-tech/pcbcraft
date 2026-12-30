@@ -10,7 +10,7 @@ pub(crate) mod spec;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use run::{decibels, short};
+pub(crate) use run::{decibels, short, TEST_LIMIT};
 
 pub use pcbcraft_domain::circuit::Transient;
 pub use raw::{run_raw, RawAnswer};
@@ -21,7 +21,6 @@ use std::collections::BTreeSet;
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::circuit as domain;
 use pcbcraft_domain::circuit::{NetParts, Part};
-use pcbcraft_domain::electrical::{passive_kind, Kind};
 use pcbcraft_domain::names::natural;
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
@@ -168,15 +167,12 @@ impl Circuit {
     }
 
     fn take(&mut self, part: PartOnNets, reference: &str) -> Result<()> {
-        let kind = match passive_kind(reference) {
-            Some(Kind::Resistor) => PartKind::Resistor,
-            Some(Kind::Capacitor) => PartKind::Capacitor,
-            Some(Kind::Inductor) => PartKind::Inductor,
-            None => bail!(
-                "only R, C, and L have a value that says what they do. Describe on the nets of \
-                 {reference} what it does there: load or current for what a chip takes, diode, \
-                 mosfet, or an inductor and a resistor for a ferrite bead"
-            ),
+        let Some(kind) = arguments::kind_of(reference, &part.value) else {
+            bail!(
+                "only R, C, L, and FB have a value that says what they do. Describe on the nets of \
+                 {reference} what it does there: load or current for what a chip takes, diode, or \
+                 mosfet"
+            );
         };
         let [one, other] = <[String; 2]>::try_from(part.nets).map_err(|nets| {
             anyhow::anyhow!("it has {} pins, and a part here has two ends", nets.len())
@@ -277,7 +273,8 @@ impl Circuit {
     /// the line is a piece of wire, and what leads to the ground is gone.
     pub fn without(&self, names: &[String]) -> Result<Self> {
         let mut own = self.clone();
-        for name in names {
+        // One that is not fitted is out already.
+        for name in names.iter().filter(|name| !self.model.is_not_fitted(name)) {
             let index = own.model.index(name)?;
             let is_to_ground = own.model.parts()[index].nets.contains(&own.model.ground);
             match own.given[index].kind {
@@ -287,7 +284,7 @@ impl Circuit {
                     own.model.leave_out(index);
                     own.given.remove(index);
                 }
-                PartKind::Resistor | PartKind::Inductor => {
+                PartKind::Resistor | PartKind::Inductor | PartKind::Bead => {
                     let wire = Map::from_iter([("value".to_string(), json!(WIRE))]);
                     let element = arguments::element(PartKind::Resistor, &wire)?;
                     own.model.change(index, element, false);
@@ -297,7 +294,7 @@ impl Circuit {
                     };
                 }
                 kind => bail!(
-                    "{name} is a {}, and only resistors, capacitors, and inductors can be left out",
+                    "{name} is a {}, and only resistors, capacitors, inductors, and beads can be left out",
                     kind.name()
                 ),
             }
@@ -340,6 +337,12 @@ impl Circuit {
     /// The full name of a net that a part of it is on.
     pub(crate) fn known_net(&self, name: &str) -> Result<String> {
         Ok(self.model.known_net(name)?)
+    }
+
+    /// An error with the names that it has, when there is no such part.
+    pub(crate) fn known_part(&self, name: &str) -> Result<()> {
+        self.model.index(name)?;
+        Ok(())
     }
 
     /// What the circuit leaves out, for a person.

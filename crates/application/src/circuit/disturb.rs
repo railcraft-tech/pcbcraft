@@ -1,6 +1,7 @@
 //! A disturbance at a port, as a script or the file of a test describes it.
 
 use anyhow::{bail, ensure, Context, Result};
+use pcbcraft_domain::chart::labelled;
 use pcbcraft_domain::circuit::{Disturbance, Port, Supply, SurgePath, Unit};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -8,18 +9,34 @@ use serde_json::{Map, Value};
 use super::arguments::{amount, described};
 use super::{Circuit, Given, TransientArgs};
 
+/// Less than any generator gives, and more than the number of a level.
+const LEAST_VOLTS: f64 = 10.0;
 /// How many pulses of a burst are calculated when nobody says so.
 const PULSES: u32 = 3;
+/// Through which a burst can come: a clamp around a cable has 100 pF to 1 nF, and
+/// a network in a supply 33 nF.
+const COUPLING: std::ops::RangeInclusive<f64> = 10e-12..=100e-9;
 /// More of them take long and say nothing new.
 const MOST_PULSES: u32 = 100;
 /// 100 kHz.
 const PERIOD: f64 = 10e-6;
 /// Of a supply with its cable, when nobody says so.
 const SUPPLY_OHMS: f64 = 0.1;
+/// Of a calculation, when somebody wants to look longer.
+const MOST_STEPS: f64 = 1e5;
+
+/// What happens, and how long to look at it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct EventArgs {
+    /// Without it as long as the event itself takes.
+    time: Option<Value>,
+    #[serde(flatten)]
+    kind: EventKind,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum EventArgs {
+enum EventKind {
     /// The supply goes to another voltage for a while.
     Dip {
         to: Option<Value>,
@@ -38,6 +55,8 @@ pub enum EventArgs {
         level: Value,
         every: Option<Value>,
         pulses: Option<u32>,
+        /// The capacitance through which the pulses come.
+        coupling: Option<Value>,
     },
 }
 
@@ -49,13 +68,37 @@ pub struct SupplyArgs {
 }
 
 impl EventArgs {
-    pub(crate) fn read(&self) -> Result<Disturbance> {
+    /// The disturbance, and how long to look at what it does.
+    pub(crate) fn read(&self) -> Result<(Disturbance, f64)> {
+        let what = self.kind.read()?;
+        let least = what.duration();
+        let time = self.time.as_ref();
+        let time = time.map(|time| amount(time, Unit::Second)).transpose();
+        let time = time.context("time")?.unwrap_or(least);
+        ensure!(
+            time >= least,
+            "time is {} or longer, as long as the event takes",
+            labelled(least, "s")
+        );
+        Ok((what, time))
+    }
+}
+
+impl EventKind {
+    fn read(&self) -> Result<Disturbance> {
         let above_zero = |value: &Value, unit: Unit, key: &'static str| {
             let own = amount(value, unit).context(key)?;
             ensure!(own > 0.0, "{key} has to be above 0");
             Ok(own)
         };
-        let level = |value| above_zero(value, Unit::Volt, "level");
+        let level = |value| {
+            let own = amount(value, Unit::Volt).context("level")?;
+            ensure!(
+                own >= LEAST_VOLTS,
+                "level is the voltage of the generator, such as 4kV, not the number of a level in the standard"
+            );
+            Ok(own)
+        };
         Ok(match self {
             Self::Dip { to, lasts } => {
                 let to = to.as_ref().map(|to| amount(to, Unit::Volt));
@@ -87,6 +130,7 @@ impl EventArgs {
                 level: volts,
                 every,
                 pulses,
+                coupling,
             } => {
                 let every = every.as_ref();
                 let every = every.map(|every| above_zero(every, Unit::Second, "every"));
@@ -97,10 +141,18 @@ impl EventArgs {
                     "pulses is 1 to {MOST_PULSES}"
                 );
                 ensure!(period >= 1e-6, "every is 1 us or longer");
+                let farads = coupling.as_ref();
+                let farads = farads.map(|own| amount(own, Unit::Farad)).transpose();
+                let farads = farads.context("coupling")?;
+                ensure!(
+                    farads.is_none_or(|own| COUPLING.contains(&own)),
+                    "coupling is the capacitance to the cable, 100pF to 1nF for a clamp around it"
+                );
                 Disturbance::Burst {
                     volts: level(volts)?,
                     pulses,
                     period,
+                    farads,
                 }
             }
         })
@@ -125,11 +177,13 @@ impl SupplyArgs {
 }
 
 impl Circuit {
-    /// Puts the generator of a disturbance on a port, and says how long to look.
+    /// Puts the generator of a disturbance on a port, and says how to look at it
+    /// for this `time`.
     pub(crate) fn disturb(
         &mut self,
         [net, back]: [&str; 2],
         what: &Disturbance,
+        time: f64,
         supply: &SupplyArgs,
     ) -> Result<TransientArgs> {
         let port = Port {
@@ -147,11 +201,9 @@ impl Circuit {
             self.model.add(part)?;
             self.given.push(Given { kind, args });
         }
-        let time = |own: f64| Value::from(own);
-        Ok(TransientArgs::new(
-            time(what.duration()),
-            Some(time(what.step())),
-        ))
+        // Where the generator bends, the simulator makes smaller steps by itself.
+        let step = what.step().max(time / MOST_STEPS);
+        Ok(TransientArgs::new(time.into(), Some(step.into())))
     }
 
     /// The same for a script, in which one map says all of it.
@@ -166,14 +218,14 @@ impl Circuit {
             Some(value) => value.as_bool().context("turned is true or false")?,
         };
         let event: EventArgs = serde_json::from_value(args.into())?;
-        let mut what = event.read()?;
+        let (mut what, time) = event.read()?;
         if is_turned {
             what = what.turned().context("a dip has no other sign")?;
         }
-        self.disturb(nets, &what, &supply)?;
+        let look = self.disturb(nets, &what, time, &supply)?;
         Ok(serde_json::json!({
-            "time": what.duration(),
-            "step": what.step(),
+            "time": look.time,
+            "step": look.step,
             "standard": what.standard(),
         }))
     }

@@ -33,7 +33,7 @@ A piece of the circuit over time, calculated by [ngspice](https://ngspice.source
 | Key | Meaning |
 |---|---|
 | `schematic` | Resistors, capacitors, and inductors of the schematic, by reference. They have its nets and values. The map says what they are in use, with the keys of [the script methods](../scripting-api/Circuit.md#parts), and `keeps` for the share of the value that is left. `{}` takes a part as it is |
-| `parts` | What the rest of the world does: the source, the cable, the load. `kind` is `resistor`, `capacitor`, `inductor`, `diode`, `mosfet`, `voltage`, `current`, or `load`. `nets` and the other keys are those of the script method with this name. An inductor can have `layout` in place of `value`: a pad such as `"D1.2"`, and then it is the copper from there to the plane of its second net, [as the board has it](PortImmunity.md#the-way-to-the-ground) |
+| `parts` | What the rest of the world does: the source, the cable, the load. `kind` is `resistor`, `capacitor`, `inductor`, `bead`, `diode`, `mosfet`, `voltage`, `current`, or `load`. `nets` and the other keys are those of the script method with this name. An inductor can have `layout` in place of `value`: a pad such as `"D1.2"`, and then it is the copper from there to the plane of its second net, [as the board has it](PortImmunity.md#the-way-to-the-ground) |
 | `time`, `step` | How long, and the longest step of the calculation |
 | `ground` | The net that voltages are counted from, `GND` by default |
 | `expect` | The limits, each with a name without spaces |
@@ -46,10 +46,10 @@ A limit is one of these, with its values in their unit:
 | `signal` with `above` or `below`, and `longest` | It may be beyond this level, but not longer than this without a break: a chip that stands 6 V for 1 µs, or a supply that may be too low for 50 µs |
 | `energy` with `min`, `max`, or both | What a part takes in, in joules, such as a clamp or a MOSFET. A source gives, so its energy is below 0 |
 
-The signal is a net, two nets such as `["VIN", "OUT"]`, or a current such as `"I(wire)"`, as in a [`Transient`](../scripting-api/Transient.md). `from` and `to` choose a part of the time. A net that neither the design nor `parts` has is a mistake in the file: the run stops before any test, with exit code 2 and the closest names.
+The signal is a net, two nets such as `["VIN", "OUT"]`, or a current such as `"I(wire)"`, as in a [`Transient`](../scripting-api/Transient.md). `from` and `to` choose a part of the time. A net or a part that neither the design nor `parts` has is a mistake in the file: the run stops before any test, with exit code 2 and the closest names.
 
-Every limit is a line that starts with its name, so a skip is `Simulation.peak`. A value outside of its limits fails.
+Every limit is a line that starts with its name, so a skip is `Simulation.peak`. A value outside of its limits fails. One that is still on its way to its limit when the time is over is a warning, and so is a signal that is still beyond the level of `longest`: take a longer `time`.
 
-The first line also notes what the simulation leaves out: parts without ESR, and other parts on the same nets. **A line that passes is only as good as the values in the file.** A ceramic capacitor has 30 to 80 % of its value left under voltage, and with less of it the peak is higher. So write into `keeps` what the datasheet says for this voltage: 0.5 of 10 uF is 5 uF. `keeps` still follows the schematic, so the test sees when somebody puts a smaller capacitor there. A `value` in the file hides such a change.
+Each line also notes what the simulation leaves out: parts without ESR, and other parts on the same nets. **A line that passes is only as good as the values in the file.** A ceramic capacitor has 30 to 80 % of its value left under voltage, and with less of it the peak is higher. So write into `keeps` what the datasheet says for this voltage: 0.5 of 10 uF is 5 uF. `keeps` still follows the schematic, so the test sees when somebody puts a smaller capacitor there. A `value` in the file hides such a change.
 
 Without ngspice the test has [no result](../tests.md#a-test-without-a-result), which counts as failed. Leave the file out of the group that runs on a computer without it: `pcbcraft tests init type Simulation hot-plug` writes a skeleton and adds it to `quick`. It also needs `kicad-cli`, the schematic, and the board, as the other tests of nets do.

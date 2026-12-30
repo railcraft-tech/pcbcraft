@@ -253,6 +253,10 @@ fn ngspice_disturbs_a_port() {
     assert!((own / 15.0 - 1.0).abs() < 0.15, "{own}");
     let own = alone(json!("1MΩ"), esd, volts.clone())[0].1;
     assert!((4e3..6e3).contains(&own), "{own}");
+    // Nothing more comes when somebody looks for longer.
+    let late = json!({ "kind": "esd", "level": "4kV", "time": "100us" });
+    let own = alone(json!("1MΩ"), late, volts.clone())[0].1;
+    assert!((4e3..6e3).contains(&own), "{own}");
     let energy = alone(
         json!(8),
         surge(2),
@@ -272,15 +276,20 @@ fn ngspice_disturbs_a_port() {
                 "leak": { "kind": "resistor", "nets": ["in", "GND"], "value": "100kΩ" }
             },
             "events": { "train": { "kind": "burst", "level": "1kV", "every": "2us", "pulses": pulses } },
-            "expect": { "in": { "signal": "in", "max": "9V" } }
+            "expect": {
+                "heat": { "energy": "leak", "max": "1J" },
+                "in": { "signal": "in", "max": "9V" }
+            }
         }));
         (code, report["tests"][0]["notes"].to_string())
     };
     let (one, five) = (train(1), train(5));
     assert_eq!(one.0, Some(0), "{one:?}");
+    assert!(one.1.contains("one pulse does not show"), "{one:?}");
     assert!(!one.1.contains("moves from"), "{one:?}");
     assert_eq!(five.0, Some(1), "{five:?}");
     assert!(five.1.contains("in moves from"), "{five:?}");
+    assert!(five.1.contains("the energy of 5 pulses"), "{five:?}");
 }
 
 /// Run with `make test-spice`. The filter is that of a review, which calculated

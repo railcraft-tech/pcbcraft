@@ -51,7 +51,13 @@ The value of a part of the schematic is read from its field, where more may foll
 
 ### .inductor(name, nets, value)
 
-`value` in henries, `resistance` of the winding, and `start`, the current in it when the time begins. A cable is an inductor of about 0.7 uH and a resistor of 0.05 to 0.1 Ω for each metre. A ferrite bead is an inductor with a resistor between the same nets. The inductance does not fall with the current as that of a real one does.
+`value` in henries, `resistance` of the winding, and `start`, the current in it when the time begins. A cable is an inductor of about 0.7 uH and a resistor of 0.05 to 0.1 Ω for each metre. The inductance does not fall with the current as that of a real one does.
+
+### .bead(name, nets, value)
+
+A ferrite bead. `value` is its impedance at 100 MHz in ohms, as datasheets rate it, and `resistance` that of its winding: `c.bead("FB1", ["VBUS", "VIN"], #{ value: "600R", resistance: "0.4Ω" })`. It counts as a resistor with an inductor beside it that have this impedance together. In the schematic `600R`, `600R@100MHz`, and `FB600R` are read, `0R` is a link in its place, and a part number is not read.
+
+**A bead does less than this under current.** At half of its rated current up to 90 % of the inductance are gone, and a discharge or a surge brings far more than that. So look at the circuit without it as well: `c.without(["FB1"])`. The inductance is estimated from the one impedance: beads for signals have up to twice as much, and beads for large currents down to a third. When it matters, take both values from the curves in the datasheet, and describe an inductor and a resistor between the same nets.
 
 ### .diode(name, nets, args)
 
@@ -59,9 +65,10 @@ It conducts from the first net to the second.
 
 | Key | Meaning |
 |---|---|
-| `forward`, `at` | The forward voltage, and at which current. Needed |
+| `forward`, `at` | The forward voltage, and at which current. Needed, but for a clamp with `both_ways` |
 | `breakdown` | In reverse it conducts from this voltage on: a clamp or Zener diode |
 | `clamp`, `clamp_at` | The voltage it has in reverse at the current `clamp_at`, from the datasheet of a clamp |
+| `both_ways` | `true` for a clamp that breaks down forwards as it does in reverse, such as an SMF24CA |
 | `capacitance` | Farads between its ends |
 
 `c.diode("D1", ["GND", "VIN"], #{ forward: 0.9, at: 1, breakdown: 26.7, clamp: 38.9, clamp_at: 15.4 })` is a clamp of 24 V.
@@ -129,7 +136,7 @@ Takes a part out.
 
 ### .without(names)
 
-Another circuit, as if the filter made of these parts had never been put in: a coil or a resistor in the line is a piece of wire of 1 mΩ, and a capacitor, or a resistor to the ground, is gone. Compare the two to see what the filter does: `c.without(["L1", "C1"]).gain("noise", "OUT", args)`. A source, a diode, a MOSFET, or a load cannot be left out like this.
+Another circuit, as if the filter made of these parts had never been put in: a coil, a bead, or a resistor in the line is a piece of wire of 1 mΩ, and a capacitor, or a resistor to the ground, is gone. Compare the two to see what the filter does: `c.without(["L1", "C1"]).gain("noise", "OUT", args)`. A source, a diode, a MOSFET, or a load cannot be left out like this.
 
 ### .disturb(nets, args)
 
@@ -140,9 +147,9 @@ Puts the generator of a disturbance between two nets, the port and the one where
 | `dip` | `for`, and `to`, 0 V by default. It needs `supply` |
 | `esd` | `level` |
 | `surge` | `level`, and `ohms`: 2 between the lines of a supply, 12 to the earth, 42 on a line of signals |
-| `burst` | `level`, `pulses`, 3 by default, and `every`, `10us` by default |
+| `burst` | `level`, `pulses`, 3 by default, `every`, `10us` by default, and `coupling`, the capacitance through which it comes: 33 nF into a supply and 100 pF into a signal by default |
 
-`supply` and `supply_ohms` feed the port, and `turned: true` gives a pulse the other sign. The waveforms are those of the standards, and no result proves that a product passes. The current out of the supply is `I(event feed)`.
+`supply` and `supply_ohms` feed the port, and `turned: true` gives a pulse the other sign. With `time` you look for longer than the event itself takes, for example when a capacitor behind a resistor is still being charged. The waveforms are those of the standards, and no result proves that a product passes. The current out of the supply is `I(event feed)`.
 
 ## What is in it
 

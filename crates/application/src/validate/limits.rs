@@ -15,8 +15,8 @@ use crate::ports::{Finding, Held, Limit, TestStatus};
 /// `min`, `max`, or both, as the file of a test has them.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub(super) struct Limits {
-    min: Option<Value>,
-    max: Option<Value>,
+    pub min: Option<Value>,
+    pub max: Option<Value>,
 }
 
 /// A value, and where on its curve it is.

@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use super::netlist::{current_of, voltage_of};
-use super::{refuse, Circuit, Fallible, RawPlot};
+use super::{refuse, Circuit, Element, Fallible, RawPlot};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Signal {
@@ -307,6 +307,25 @@ impl Transient {
         Ok(areas.sum())
     }
 
+    /// Clamps that carry more than the current which their voltage is known for,
+    /// each with what it carries and with that current.
+    pub fn beyond_the_datasheet(&self) -> Vec<(&str, f64, f64)> {
+        let parts = self.circuit.parts().iter().zip(&self.currents);
+        let beyond = parts.filter_map(|(part, current)| {
+            let Element::Diode(diode) = &part.element else {
+                return None;
+            };
+            let known = diode.breakdown?.known_to?;
+            let into = |own: &f64| match diode.forward {
+                Some(_) => -own,
+                None => own.abs(),
+            };
+            let most = current.iter().map(into).fold(0.0, f64::max);
+            (most > known).then_some((&*part.name, most, known))
+        });
+        beyond.collect()
+    }
+
     /// At most about `count` points of a curve. The highest and the lowest of
     /// each stretch are among them, so no peak gets lost.
     pub fn points(
@@ -351,14 +370,19 @@ pub fn with_peaks(values: &[f64], count: usize) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{circuit, part, resistor};
-    use super::super::{Drive, Element};
+    use super::super::{Breakdown, Diode, Drive};
     use super::*;
 
     /// 2 Ω at a voltage of 0, 10, 0, and -10 V at 0, 1, 2, and 3 s.
     fn result() -> Transient {
+        result_of("R1", resistor(2.0))
+    }
+
+    /// The same for any part that takes as much as 2 Ω.
+    fn result_of(name: &str, element: Element) -> Transient {
         let own = circuit(vec![
             part("V1", ["A", "GND"], Element::Voltage(Drive::Constant(0.0))),
-            part("R1", ["A", "GND"], resistor(2.0)),
+            part(name, ["A", "GND"], element),
         ]);
         let plot = RawPlot {
             names: ["time", "v(n1)", "i(vs1)", "i(vi2)"]
@@ -393,6 +417,28 @@ mod tests {
         assert_eq!((piece.first, piece.last, piece.mean), (2.5, -2.5, 0.0));
         assert!(result.summary(&Signal::parse("A"), 1.0, 4.0).is_err());
         assert!(result.summary(&Signal::parse("A"), 2.0, 1.0).is_err());
+    }
+
+    #[test]
+    fn a_clamp_may_carry_more_than_its_datasheet_speaks_of() {
+        let clamp = |forward, known_to| {
+            let breakdown = Breakdown {
+                volts: 5.0,
+                ohms: Some(1.0),
+                known_to: Some(known_to),
+            };
+            let diode = Diode {
+                forward,
+                breakdown: Some(breakdown),
+                capacitance: None,
+            };
+            result_of("D1", Element::Diode(diode))
+        };
+        for forward in [Some((0.9, 1.0)), None] {
+            let result = clamp(forward, 4.0);
+            assert_eq!(result.beyond_the_datasheet(), [("D1", 5.0, 4.0)]);
+            assert_eq!(clamp(forward, 5.0).beyond_the_datasheet(), []);
+        }
     }
 
     #[test]

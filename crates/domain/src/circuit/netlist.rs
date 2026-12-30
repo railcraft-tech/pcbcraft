@@ -251,14 +251,22 @@ fn write_part(
             );
         }
         Element::Diode(diode) => {
-            write_junction(text, k, [&m, &b], diode.forward, diode.at);
+            if let Some((volts, amperes)) = diode.forward {
+                write_junction(text, k, [&m, &b], volts, amperes);
+            }
             if let Some(own) = diode.breakdown {
                 let volts = own.volts;
                 let ohms = own.ohms.unwrap_or(CLAMP_OHMS).max(LEAST_OHMS);
+                let otherwise = match diode.forward {
+                    Some(_) => "0".to_string(),
+                    None => format!(
+                        "(v({b},{m}) < -{volts:e} ? (v({b},{m}) + {volts:e}) / {ohms:e} : 0)"
+                    ),
+                };
                 line(
                     text,
                     format_args!(
-                        "b{k} {b} {m} I = v({b},{m}) > {volts:e} ? (v({b},{m}) - {volts:e}) / {ohms:e} : 0"
+                        "b{k} {b} {m} I = v({b},{m}) > {volts:e} ? (v({b},{m}) - {volts:e}) / {ohms:e} : {otherwise}"
                     ),
                 );
             }
@@ -477,23 +485,34 @@ mod tests {
 
     #[test]
     fn a_clamp_conducts_backwards_above_its_voltage() {
-        let clamp = Element::Diode(Diode {
-            forward: 3.0,
-            at: 0.02,
+        let mut diode = Diode {
+            forward: Some((3.0, 0.02)),
             breakdown: Some(Breakdown {
                 volts: 26.0,
                 ohms: Some(0.5),
             }),
             capacitance: Some(1e-9),
-        });
-        let own = circuit(vec![part("D1", ["GND", "A"], clamp)]);
-        let text = Netlist::new(&own, &TRANSIENT).unwrap().text;
+        };
+        let clamp = |diode: &Diode| part("D1", ["GND", "A"], Element::Diode(diode.clone()));
+        let written = |diode: &Diode| {
+            let leak = part("R1", ["A", "GND"], resistor(1e6));
+            let own = circuit(vec![clamp(diode), leak]);
+            Netlist::new(&own, &TRANSIENT).unwrap().text
+        };
+        let text = written(&diode);
         let wanted = "b1 n2 m1 I = v(n2,m1) > 2.6e1 ? (v(n2,m1) - 2.6e1) / 5e-1 : 0\n";
         assert!(text.contains(wanted), "{text}");
         assert!(text.contains("cj1 m1 n2 1e-9"), "{text}");
         // exp(28) is about 1.4e12.
         assert!(text.contains("IS=1.38"), "{text}");
         assert!(text.contains(" RS=5e-3)"), "{text}");
+        diode.forward = None;
+        let text = written(&diode);
+        let wanted = "/ 5e-1 : (v(n2,m1) < -2.6e1 ? (v(n2,m1) + 2.6e1) / 5e-1 : 0)\n";
+        assert!(text.contains(wanted) && !text.contains("dm1"), "{text}");
+        // At rest nothing goes through it.
+        let error = circuit(vec![clamp(&diode)]).check(true).unwrap_err();
+        assert!(error.to_string().contains("no direct current"), "{error}");
     }
 
     #[test]

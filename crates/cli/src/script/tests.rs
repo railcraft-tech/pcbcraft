@@ -2979,18 +2979,21 @@ fn ngspice_does_not_give_up_on_a_pulse() {
         r#"
         let given_up = [];
         for level in [["surge", "2kV"], ["esd", "8kV"], ["burst", "4kV"]] { for farads in [1e-9, 1e-7] {
-        for henries in [0.05e-9, 0.3e-9, 0.7e-9, 3e-9] { for supply in [(), 18] { for turned in [false, true] {
+        for henries in [0.05e-9, 0.3e-9, 0.7e-9, 3e-9] { for supply in [(), 18] { for turned in [false, true] { for both in [false, true] {
             let c = circuit();
             c.capacitor("C1", ["VIN", "GND"], #{ value: farads, esr: "5mΩ", esl: "1nH" });
             c.capacitor("C2", ["VIN", "GND"], #{ value: "500nF", esr: "5mΩ", esl: "1nH" });
-            c.diode("D1", ["foot", "VIN"], #{ forward: 0.9, at: 1, breakdown: 26.7, clamp: 38.9, clamp_at: 5.1 });
+            let clamp = #{ breakdown: 26.7, clamp: 38.9, clamp_at: 5.1 };
+            if both { clamp.both_ways = true; } else { clamp.forward = 0.9; clamp.at = 1; }
+            c.diode("D1", ["foot", "VIN"], clamp);
             c.inductor("way", ["foot", "GND"], #{ value: henries, resistance: 0 });
             let what = #{ kind: level[0], level: level[1], turned: turned };
             if supply != () { what.supply = supply; }
+            if both { c.resistor("leak", ["VIN", "GND"], "1M"); }
             let look = c.disturb(["VIN", "GND"], what);
             try { c.transient(#{ time: look.time, step: look.step }); }
-            catch (err) { given_up.push([level[0], farads, henries, supply, turned, err.message]); }
-        } } } } }
+            catch (err) { given_up.push([level[0], farads, henries, supply, turned, both, err.message]); }
+        } } } } } }
         emit(given_up);
         "#,
     );

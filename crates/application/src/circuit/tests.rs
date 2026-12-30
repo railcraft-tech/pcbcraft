@@ -152,6 +152,11 @@ fn wrong_arguments_say_what_is_right() {
             json!({"forward": 0.7, "at": 1, "breakdown": 30, "clamp": 20, "clamp_at": 1}),
             "clamp is a voltage above breakdown",
         ),
+        (
+            PartKind::Diode,
+            json!({"forward": 0.7, "at": 1, "breakdown": 30, "both_ways": true}),
+            "neither forward nor at",
+        ),
         (PartKind::Load, json!({"power": 6}), "undervoltage lockout"),
     ] {
         let err = refused(kind, value.clone());

@@ -74,9 +74,9 @@ pub enum Element {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Diode {
-    /// The forward voltage at the current `at`.
-    pub forward: f64,
-    pub at: f64,
+    /// The forward voltage, and at which current. A clamp for both directions has
+    /// none: it breaks down forwards too.
+    pub forward: Option<(f64, f64)>,
     pub breakdown: Option<Breakdown>,
     pub capacitance: Option<f64>,
 }
@@ -372,11 +372,11 @@ impl Circuit {
     /// The nets that no direct current can reach.
     fn floating<'a>(&self, nets: &[&'a str]) -> Vec<&'a str> {
         let mut reached = vec![&*self.ground];
-        let conducts = |part: &&Part| {
-            !matches!(
-                part.element,
-                Element::Capacitor { .. } | Element::Current(_)
-            )
+        // A clamp for both directions conducts in none of them at rest.
+        let conducts = |part: &&Part| match &part.element {
+            Element::Capacitor { .. } | Element::Current(_) => false,
+            Element::Diode(own) => own.forward.is_some(),
+            _ => true,
         };
         loop {
             let before = reached.len();

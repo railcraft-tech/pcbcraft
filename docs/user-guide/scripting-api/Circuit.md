@@ -59,9 +59,10 @@ It conducts from the first net to the second.
 
 | Key | Meaning |
 |---|---|
-| `forward`, `at` | The forward voltage, and at which current. Needed |
+| `forward`, `at` | The forward voltage, and at which current. Needed, but for a clamp with `both_ways` |
 | `breakdown` | In reverse it conducts from this voltage on: a clamp or Zener diode |
 | `clamp`, `clamp_at` | The voltage it has in reverse at the current `clamp_at`, from the datasheet of a clamp |
+| `both_ways` | `true` for a clamp that breaks down forwards as it does in reverse, such as an SMF24CA |
 | `capacitance` | Farads between its ends |
 
 `c.diode("D1", ["GND", "VIN"], #{ forward: 0.9, at: 1, breakdown: 26.7, clamp: 38.9, clamp_at: 15.4 })` is a clamp of 24 V.

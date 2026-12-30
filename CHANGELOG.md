@@ -25,6 +25,7 @@ Built after [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).
 - A test that could not find anything out is never saved in a baseline, and a baseline never makes it pass. Before, a run without ngspice turned green when its baseline was made without ngspice too.
 - With `product.ports`, `EMCValidator.io-filtering` asks only the ports for a filter, and a connector inside the product is left alone.
 - `tests init` keeps the comments, blank lines, and order of `pcbcraft.yaml`.
+- A diode and a coil that carry tens of amperes no longer end a simulation with "Timestep too small". A diode in a simulation has up to 5 mΩ in series for that, inside the voltage that it was given.
 
 ## 2026-12-30
 

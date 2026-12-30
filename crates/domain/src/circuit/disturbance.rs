@@ -62,6 +62,9 @@ const DISCHARGE_VOLTS: f64 = 4e3;
 /// to the level.
 const BURST: (f64, f64, f64) = (3.5e-9, 51e-9, 0.92);
 
+/// Of the leads in the generator of a surge. Without any the simulator gives up.
+const LEAD_OHMS: f64 = 1e-3;
+
 /// By how much more than its peak the source of a surge is charged.
 const SURGE_CHARGE: f64 = 1.082;
 
@@ -78,7 +81,7 @@ impl SurgePath {
     /// The capacitor and the resistor between generator and port.
     fn coupling(self) -> (f64, f64) {
         match self {
-            Self::Lines => (18e-6, 0.0),
+            Self::Lines => (18e-6, LEAD_OHMS),
             Self::Earth => (9e-6, 10.0),
             Self::Signal => (0.5e-6, 40.0),
         }
@@ -205,9 +208,9 @@ impl Disturbance {
                     ["*high", back],
                     Element::Voltage(Drive::Points(step)),
                 );
-                add("store", ["*high", "*wave"], capacitor(6.038e-6, 0.0));
+                add("store", ["*high", "*wave"], capacitor(6.038e-6, LEAD_OHMS));
                 add("tail", ["*wave", back], resistor(25.105));
-                add("front", ["*wave", "*bent"], coil(10.37e-6, 0.0));
+                add("front", ["*wave", "*bent"], coil(10.37e-6, LEAD_OHMS));
                 add("series", ["*bent", "*out"], resistor(path.series()));
                 add("across", ["*out", back], resistor(19.8));
                 let (farads, ohms) = path.coupling();

@@ -14,6 +14,12 @@ const THERMAL_VOLTAGE: f64 = 0.025_865;
 /// A resistor of 0 Ω would divide by zero.
 const LEAST_OHMS: f64 = 1e-6;
 
+/// More accuracy than usual for what is large, and less for what is small: a
+/// current counts from 1 nA on, and a charge from 10 pC on. By itself ngspice wants
+/// a thousandth of both. A number cannot hold that beside the 100 A of a surge,
+/// and ngspice gives up.
+const OPTIONS: &str = ".options reltol=1e-4 abstol=1e-9 chgtol=1e-11";
+
 /// The resistance of a clamp of which nobody said how its voltage rises.
 const CLAMP_OHMS: f64 = 0.05;
 
@@ -90,7 +96,7 @@ impl Netlist {
             }
             Analysis::Gain { sweep, .. } => write_sweep(&mut text, sweep),
         }
-        text.push_str(".options reltol=1e-4\n.end\n");
+        line(&mut text, format_args!("{OPTIONS}\n.end"));
         for (index, part) in circuit.parts().iter().enumerate() {
             words.push((format!("part{}", index + 1), part.name.clone()));
         }
@@ -279,8 +285,14 @@ fn write_part(
     }
 }
 
-/// What a diode does forwards.
+/// The most that a diode has in series. Without anything ngspice does not get
+/// over the moment in which one takes over a large current.
+const JUNCTION_OHMS: f64 = 0.005;
+
+/// What a diode does forwards. At the current `at` it has exactly its voltage.
 fn write_junction(text: &mut String, k: usize, [from, to]: [&str; 2], forward: f64, at: f64) {
+    let ohms = JUNCTION_OHMS.min(0.1 * forward / at);
+    let forward = forward - ohms * at;
     // From about 0.7 V on the factor grows instead of the exponent, so that an
     // LED of 3 V does not need a current of 1e-50 A.
     let factor = (forward / (28.0 * THERMAL_VOLTAGE)).max(1.0);
@@ -288,7 +300,7 @@ fn write_junction(text: &mut String, k: usize, [from, to]: [&str; 2], forward: f
     line(text, format_args!("d{k} {from} {to} dm{k}"));
     line(
         text,
-        format_args!(".model dm{k} D(IS={saturation:e} N={factor:e})"),
+        format_args!(".model dm{k} D(IS={saturation:e} N={factor:e} RS={ohms:e})"),
     );
 }
 
@@ -394,7 +406,7 @@ mod tests {
              vi2 n1 m2 DC 0\n\
              r2 m2 0 5e1\n\
              .tran 1e-7 1e-4 0 1e-7\n\
-             .options reltol=1e-4\n\
+             .options reltol=1e-4 abstol=1e-9 chgtol=1e-11\n\
              .end\n"
         );
     }
@@ -481,6 +493,7 @@ mod tests {
         assert!(text.contains("cj1 m1 n2 1e-9"), "{text}");
         // exp(28) is about 1.4e12.
         assert!(text.contains("IS=1.38"), "{text}");
+        assert!(text.contains(" RS=5e-3)"), "{text}");
     }
 
     #[test]

@@ -2951,7 +2951,8 @@ fn ngspice_finds_what_is_known() {
         let t = c.transient(#{ time: "2ms" });
         // The end at the higher voltage is the one that counts, so 10 V over the threshold.
         emit([t.signal(["in", "out"]).last, 10.0 - (100.0 - 2.0 * 11.96 / 12.0 / 2.5).sqrt()]);
-        emit([t.at("out", "0.15ms"), 1.8 - 0.731]);
+        // 0.8 V at 1 A, of which 5 mV are resistance, are 0.727 V at 90 mA.
+        emit([t.at("out", "0.15ms"), 1.8 - 0.727]);
         c.set("V1", #{ step: [0, -12], rise: "1ms" });
         if c.transient(#{ time: "2ms" }).signal("out").min < -0.01 { throw "it conducts backwards"; }
         "#,
@@ -2966,4 +2967,32 @@ fn ngspice_finds_what_is_known() {
         let share = (found - wanted).abs() / wanted.abs();
         assert!(share < 2e-3, "{index}: {found} is not {wanted}");
     }
+}
+
+/// Ports with a clamp and two ceramic capacitors that nearly nothing damps. A
+/// large current goes from one part to another here in no time.
+#[test]
+#[ignore = "needs ngspice"]
+fn ngspice_does_not_give_up_on_a_pulse() {
+    let outcome = script(
+        &board(),
+        r#"
+        let given_up = [];
+        for level in [["surge", "2kV"], ["esd", "8kV"], ["burst", "4kV"]] { for farads in [1e-9, 1e-7] {
+        for henries in [0.05e-9, 0.3e-9, 0.7e-9, 3e-9] { for supply in [(), 18] { for turned in [false, true] {
+            let c = circuit();
+            c.capacitor("C1", ["VIN", "GND"], #{ value: farads, esr: "5mΩ", esl: "1nH" });
+            c.capacitor("C2", ["VIN", "GND"], #{ value: "500nF", esr: "5mΩ", esl: "1nH" });
+            c.diode("D1", ["foot", "VIN"], #{ forward: 0.9, at: 1, breakdown: 26.7, clamp: 38.9, clamp_at: 5.1 });
+            c.inductor("way", ["foot", "GND"], #{ value: henries, resistance: 0 });
+            let what = #{ kind: level[0], level: level[1], turned: turned };
+            if supply != () { what.supply = supply; }
+            let look = c.disturb(["VIN", "GND"], what);
+            try { c.transient(#{ time: look.time, step: look.step }); }
+            catch (err) { given_up.push([level[0], farads, henries, supply, turned, err.message]); }
+        } } } } }
+        emit(given_up);
+        "#,
+    );
+    assert_eq!(*data(&emitted(outcome)[0]), json!([]));
 }

@@ -13,6 +13,7 @@ use super::schematic::{parts_and_sheets, SheetPart};
 use super::sexp::SExpr;
 use crate::command::KiCadCli;
 use crate::netlist::{mark, variations, Netlist};
+use crate::panel::ensure_schematic;
 use crate::sexp_util::child_atom;
 use crate::variants::in_project_file;
 
@@ -106,6 +107,7 @@ fn graph_of(
 }
 
 pub(crate) fn collect_sheets(root: &Path) -> Result<Vec<PathBuf>> {
+    ensure_schematic(root)?;
     let mut pending = vec![root.to_path_buf()];
     let mut seen = Vec::new();
     while let Some(path) = pending.pop() {

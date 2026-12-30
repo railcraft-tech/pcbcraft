@@ -181,6 +181,8 @@ Tried with KiCad 10.0.9:
 - `dry_run` is no key. It is about one call.
 - The file of the panel is called by its name, `panel/order-panel.kicad_pcb`. Two panels of one board would otherwise write over each other.
 
+**`CplRotation` on a panel.** The plan asked that it is right for a turned copy. It never ran on a panel, turned or not: a panel has no schematic, and the message was that of `kicad-cli`. It is not built, because it could only repeat what it says about the board. It holds the footprint against the drawing of EasyEDA at the angle of the CPL, and in a turned copy both have 180° more. That they do is tested on the panel itself: on `crosscheck`, `interf_u`, and the decoder with its 179 parts for each copy. Instead, every test that needs the schematic of a panel now names the project of the board.
+
 ### Converters, pairs, and stacks of boards (B)
 
 **`pair-impedance` (L-Z5).**

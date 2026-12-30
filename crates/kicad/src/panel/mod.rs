@@ -17,7 +17,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use pcbcraft_application::ports::{MadePanel, PanelFiles, PanelSource};
 use pcbcraft_application::validate::relative_path;
 use pcbcraft_domain::geometry::OwnRules;
@@ -248,6 +248,23 @@ impl<'a> Beside<'a> {
             rules,
         })
     }
+}
+
+/// A panel has no schematic. What is asked of one, such as the parts, their numbers,
+/// and their angles in the CPL, is the same for every copy, so the board answers it.
+pub(crate) fn ensure_schematic(schematic: &Path) -> Result<()> {
+    if schematic.is_file() {
+        return Ok(());
+    }
+    let Some(origin) = origin(schematic) else {
+        return Ok(());
+    };
+    let boards = origin.boards.iter();
+    let boards = boards.map(|own| own.board.with_extension(PROJECT).display().to_string());
+    bail!(
+        "a panel has no schematic, and each copy has the parts of its board. Take the project of the board: {}",
+        boards.collect::<Vec<_>>().join(" or ")
+    )
 }
 
 impl KiCad {

@@ -178,7 +178,7 @@ The panel is a KiCad project of its own. Open it, look at it, measure in it, but
 
 ## Before you order
 
-1. Run your tests on the board. The panel is only compared with it.
+1. Run your tests on the board. The panel is only compared with it. A test that needs the schematic, such as [`CplRotation`](tests/CplRotation.md), names the board when you give it the panel: a turned copy has 180° more on the board and in the CPL, so a part that lies right on the board lies right on every copy.
 2. Say in the order that the files are a panel already, and enter its rows, its columns, and the size of the whole panel. *Panel By JLCPCB* is something else: there JLCPCB copies the files itself, and would copy the panel.
 3. Look at the preview: all copies, the gaps, and the V-cuts.
 4. With assembly look at the parts of **every** copy. JLCPCB does not write whether it wants the CPL of the whole panel or of one board. pcbcraft exports the whole panel. Files for one board come from the project of the board.

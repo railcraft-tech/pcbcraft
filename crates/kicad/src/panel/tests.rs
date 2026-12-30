@@ -332,6 +332,15 @@ fn a_project_knows_the_boards_of_its_panel() {
     };
     assert!(one.has("B1") && !one.has("B2") && !one.is_outdated);
     assert!(other.has("B2") && other.has("B03") && !other.has("B4") && other.is_outdated);
+
+    // Tests of the parts get the names of the boards.
+    let error = ensure_schematic(&dir.join("p.kicad_sch")).unwrap_err();
+    let error = error.to_string();
+    assert!(
+        error.contains("a.kicad_pro or ") && error.contains("b.kicad_pro"),
+        "{error}"
+    );
+    assert!(ensure_schematic(&dir.join("other.kicad_sch")).is_ok());
 }
 
 #[test]

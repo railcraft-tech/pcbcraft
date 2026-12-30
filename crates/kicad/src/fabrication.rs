@@ -16,6 +16,7 @@ use pcbcraft_domain::validate::Violation;
 
 use crate::command::KiCadCli;
 use crate::erc::parse_report;
+use crate::panel::ensure_schematic;
 use crate::scratch::ScratchDir;
 use crate::variants::{ensure_in_schematic, ensure_on_board};
 
@@ -440,6 +441,7 @@ impl Fabrication for KiCad {
 
     fn erc(&self, schematic: &Path) -> Result<Vec<Violation>> {
         let path = schematic_file(schematic);
+        ensure_schematic(&path)?;
         let dir = ScratchDir::new("erc");
         let output = dir.join("erc.json");
         self.cli.run_to_file(&[

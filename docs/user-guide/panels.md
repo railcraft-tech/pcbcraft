@@ -41,7 +41,7 @@ Make a panel of your own when:
 | `--gap` | Between two boards and to the rails, in millimetres. 2 by default |
 | `--rails` | Strips along the edge by which a machine holds the panel: `frame`, `top-bottom`, `left-right`, or `none`. `frame` by default, with V-cuts `top-bottom` |
 | `--rail-width` | 5 mm by default |
-| `--tab-width` | 5 mm by default, which is five holes |
+| `--tab-width` | 5 mm by default, which is five holes. JLCPCB asks for that much, PCBWay for 2 mm |
 | `--tab-sides` | Which sides of a board have tabs: `top`, `bottom`, `left`, `right`, `top-bottom`, `left-right`, or `all`, and several with commas, like `left,top-bottom`. `auto`, the default, takes two sides of a board up to 30 mm, and all four of a larger one |
 | `--tab-at` | Where the tabs are, instead of a search: `left=104.5`, and several with commas |
 | `--marks false` | No fiducials and no tooling holes in the rails |

@@ -410,6 +410,24 @@ fn a_small_board_is_held_by_two_sides_and_a_long_one_by_more_tabs() {
 }
 
 #[test]
+fn a_tab_or_a_gap_that_is_too_narrow_for_the_fabricator_is_said() {
+    let files = fake(board(40.0, 40.0, Vec::new()));
+    let breaks = |tab_mm: f64, gap_mm: f64| {
+        let row = Wishes {
+            tab_mm,
+            gap_mm,
+            ..wishes(1, 2, Cut::Tabs, Rails::Frame)
+        };
+        let (answer, _) = asked(&files, row, TabSides::Auto).unwrap();
+        answer["fabricator"]["breaks"].clone()
+    };
+    assert_eq!(breaks(5.0, 2.0), json!([]));
+    let own = breaks(4.0, 1.0);
+    assert_eq!(own.as_array().unwrap().len(), 2, "{own}");
+    assert!(own[1].as_str().unwrap().contains("4 mm is under 5 mm"));
+}
+
+#[test]
 fn v_cuts_say_what_is_too_close_to_them() {
     let shapes = vec![
         copper(20.0, 0.3, 0.2),

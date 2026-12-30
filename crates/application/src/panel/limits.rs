@@ -30,6 +30,12 @@ pub(super) fn broken(fab: &FabProfile, layout: &Layout, source: &PanelSource) ->
                     hundredths(wishes.gap_mm)
                 ));
             }
+            if let Some(least) = limits.tab_mm.filter(|least| wishes.tab_mm < least - 1e-9) {
+                breaks.push(format!(
+                    "a tab of {} mm is under {least} mm, the least for one with holes",
+                    hundredths(wishes.tab_mm)
+                ));
+            }
         }
         Cut::VCut => {
             let (width, height) = (layout.window.width(), layout.window.height());

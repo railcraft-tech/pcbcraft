@@ -107,6 +107,15 @@ Written down as they are made, each worker under a heading of their own.
 
 The list showed that the search was blind behind a connector. It compared places by the worst part alone, and on the decoder J1 is 0.3 mm from every place of its side, so all places were equal and the middle won, 0.59 mm from C603, a 1206. Now the lacks of all parts are added up, as squares, so that one part that nearly touches weighs more than several at half the distance. The same side now gets its tab at 103, with no ceramic capacitor closer than 5 mm.
 
+**R-29, the width of a tab.** `PanelLimits.tab_mm`, reported in `fabricator.breaks`. Read on 2026-12-30:
+
+| Fabricator | Least | Source |
+|---|---|---|
+| JLCPCB | 5 mm with holes, 4 mm without | [PCB capabilities](https://jlcpcb.com/capabilities/pcb-capabilities): "The minimum width of breakaway tab is 4mm." and "For breakaway with mouse-bites, the minimum width is 5mm." |
+| PCBWay | 2 mm | [Panel requirements for assembly](https://www.pcbway.com/pcb_prototype/Panel_Requirements_for_Assembly.html): "Tab width has to be at least 2mm" |
+
+Tabs of pcbcraft always have holes, so 5 mm holds at JLCPCB. It is a line in the answer and no refusal: a panel of 4 mm tabs can be the only one that a board allows, and then a person asks the factory.
+
 ### Converters, pairs, and stacks of boards (B)
 
 ### Solids and logic (C)

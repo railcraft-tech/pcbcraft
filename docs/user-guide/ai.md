@@ -97,6 +97,6 @@ Ask where a part sits. `geometry_find_symbol` returns its anchor, rotation, side
 
 ### Fix incorrect placements when placing an order to JLCPCB
 
-Ask it to fix placement before the JLCPCB assembly order goes into the cart. The test [`CplRotation`](tests/CplRotation.md) finds most wrong angles before that, and says the rules. For what is left, give it screenshots of the 2D preview. It writes `corrections.yaml`: the visible offset goes into `x` and `y` in millimetres (position-file axes, X right, Y up), and a wrong angle goes into `rotation` as whole degrees. Then `export_cpl` with `local` set to that file. See [Exporting](exporting.md).
+Ask it to fix placement before the JLCPCB assembly order goes into the cart. The test [`CplRotation`](tests/CplRotation.md) finds most wrong angles before that, and says the rules. For what is left, give it screenshots of the 2D preview. It writes `corrections.yaml`: the visible offset goes into `x` and `y` in millimetres (position-file axes, X right, Y up), and a wrong angle goes into `rotation` as whole degrees. `pcbcraft.yaml` names that file, and `export_cpl` reads it. See [Exporting](exporting.md#correctionsyaml).
 
 Corrected CPL files upload again to the JLCPCB, take a look and verify if they are correct.

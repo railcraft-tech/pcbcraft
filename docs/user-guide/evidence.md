@@ -22,7 +22,7 @@ Both come from the same run. Keep them together with the project as it was, for 
 
 Without an option all tests in `tests/pcbcraft` run. `--group quick` and `--name emc` take a part of them, as with `tests run`, and the record then names the test files that it left out.
 
-`-o out/rev-C` writes `out/rev-C.md` and `out/rev-C.json`. With `.md` or `.json` at the end only that file is written, and so with `--format human` or `--format json`. `-o -` prints the page.
+`-o out/rev-C` writes `out/rev-C.md` and `out/rev-C.json`. With `.md` or `.json` at the end only that file is written, and so with `--format human` or `--format json`. `-o -` prints the page. A page alone still points to the JSON file for what it cuts, so keep both for the archive.
 
 The exit code is 0 when the record is written, also when tests failed, because a record with failures is a good record. Use `tests run` in CI. The exit code is 1 when a file of the project changed while the tests ran: nobody knows then which state the results belong to, so make the record again. A mistake in the question, such as an unknown group, is 2, and no file is written.
 

@@ -15,6 +15,7 @@ use crate::geometry::{
 };
 use crate::ports::{Finding, Repair, TestStatus};
 use crate::validate::validator::Line;
+use crate::workers::{processors, side_by_side};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -43,9 +44,14 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     let lonely = lonely(changing, &ground_points(model.board), radius);
     let clock = clock_tokens();
     let places = Places::of(model);
+    // On a large board this is most of the time of all checks.
+    let repairs = side_by_side(&lonely, processors(), |own| {
+        places.as_ref()?.near(own.via.at, own.away, radius)
+    });
     let findings: Vec<Finding> = lonely
         .into_iter()
-        .map(|Lonely { via, away: nearest }| {
+        .zip(repairs)
+        .map(|(Lonely { via, away: nearest }, repair)| {
             let status = if net_has_token(&via.net, &clock) {
                 TestStatus::Failed
             } else {
@@ -63,11 +69,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
                 .net(&via.net)
                 .at(via.at)
                 .measured(nearest.unwrap_or(f64::INFINITY), radius, "mm")
-                .repair(
-                    places
-                        .as_ref()
-                        .and_then(|places| places.near(via.at, nearest, radius)),
-                )
+                .repair(repair)
         })
         .collect();
     let all = findings.len() == count;

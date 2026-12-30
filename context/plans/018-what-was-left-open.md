@@ -146,6 +146,15 @@ Measured while three other builds ran on the same 16 processors. jetson-agx-thor
 | jetson-agx-thor-baseboard, 13 holes with the usual head | 5 warnings for copper 0.00 to 0.13 mm beside the head |
 | all boards without the field | nothing said beside the note |
 
+**Time of `EMCValidator` on the two large demos.** One check took nearly all of it: `return-path` looked for a place for a new via beside each via without ground, one after the other, 50 ms each (562 on the Jetson board, 1906 on vme-wren). They are now looked for side by side, with the same findings. Whole command, release build, while three others were building:
+
+| Board | Before | After |
+|---|---|---|
+| jetson-agx-thor-baseboard | 57 s, 30 s of it Elmer for `pair-impedance` | 50 s, 16 s without `pair-impedance` |
+| vme-wren | 53 s | 20 s |
+
+`esd-path` takes 5 s on the Jetson board, and every other check at most 0.1 s.
+
 ### Solids and logic (C)
 
 **How KiCad reads solids** (KiCad 10.0.9)

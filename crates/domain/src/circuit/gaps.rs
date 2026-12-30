@@ -41,7 +41,7 @@ impl Circuit {
         });
         say(
             "a ferrite bead known only by its impedance at 100 MHz, and without what it loses \
-             under current, up to 90 % at half of its rated one",
+             under current, 70 to 85 % of its inductance at a fifth of the rated one",
             &|part| matches!(part.element, Element::Bead { .. }),
         );
         say(
@@ -137,7 +137,7 @@ mod tests {
                 "capacitance as written, without what is lost under voltage: C1",
                 "no ESR: C1",
                 "a ferrite bead known only by its impedance at 100 MHz, and without what it loses \
-                 under current, up to 90 % at half of its rated one: FB1",
+                 under current, 70 to 85 % of its inductance at a fifth of the rated one: FB1",
                 "not fitted, so left out: C3",
                 "on VIN but not in the circuit: C2, U1",
                 "nothing but FB1 is on OUT",

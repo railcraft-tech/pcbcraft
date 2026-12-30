@@ -240,8 +240,9 @@ fn write_part(
             write_coil(text, k, [&m, &b], (*henries, *resistance), &begin(start));
         }
         Element::Bead { ohms, resistance } => {
-            let (core, henries) = inside_a_bead(*ohms);
-            line(text, format_args!("rp{k} {m} {b} {core:e}"));
+            let henries = WINDING_TO_CORE * ohms / (std::f64::consts::TAU * 100e6);
+            line(text, format_args!("rp{k} {m} {b} {ohms:e}"));
+            line(text, format_args!("cp{k} {m} {b} {BEAD_FARADS:e}"));
             write_coil(text, k, [&m, &b], (henries, *resistance), "");
         }
         Element::Diode(diode) => {
@@ -304,18 +305,15 @@ fn write_coil(
     line(text, format_args!("l{k} {at} {to} {henries:e}{begin}"));
 }
 
-/// By how much the winding of a bead has more ohms at 100 MHz than its core.
-/// By their datasheets, beads for signals have up to twice this inductance, and
-/// beads for large currents down to a third of it.
+/// By how much the winding of a bead has more ohms at 100 MHz than its core. The
+/// core, the winding, and the capacitance lie side by side, as in the application
+/// note AN-1368 of Analog Devices. Most beads have one to two times this
+/// inductance, and one in that note a third of it.
 const WINDING_TO_CORE: f64 = 2.0;
 
-/// The resistance of the core and the inductance of the winding beside it, which
-/// together have these ohms at 100 MHz.
-fn inside_a_bead(ohms: f64) -> (f64, f64) {
-    let core = ohms * (1.0 + WINDING_TO_CORE.powi(-2)).sqrt();
-    let henries = WINDING_TO_CORE * core / (std::f64::consts::TAU * 100e6);
-    (core, henries)
-}
+/// Past a bead, from one end to the other. From some hundred MHz on it lets more
+/// through than the core. Measured ones have 0.2 to 1.7 pF.
+const BEAD_FARADS: f64 = 0.6e-12;
 
 /// The most that a diode has in series. Without anything ngspice does not get
 /// over the moment in which one takes over a large current.
@@ -488,19 +486,15 @@ mod tests {
     }
 
     #[test]
-    fn a_bead_has_its_ohms_at_100_mhz() {
-        let (core, henries) = inside_a_bead(600.0);
-        let winding = std::f64::consts::TAU * 100e6 * henries;
-        let both = core * winding / core.hypot(winding);
-        assert!((both - 600.0).abs() < 1e-6, "{both}");
+    fn a_bead_is_a_core_a_winding_and_a_capacitance() {
         let bead = Element::Bead {
             ohms: 600.0,
             resistance: Some(0.4),
         };
         let own = circuit(vec![part("FB1", ["A", "GND"], bead)]);
         let text = Netlist::new(&own, &TRANSIENT).unwrap().text;
-        let wanted = format!("rp1 m1 0 {core:e}\nrs1 m1 x1 4e-1\nl1 x1 0 {henries:e}\n");
-        assert!(text.contains(&wanted), "{wanted}\n{text}");
+        let wanted = "rp1 m1 0 6e2\ncp1 m1 0 6e-13\nrs1 m1 x1 4e-1\nl1 x1 0 1.9098";
+        assert!(text.contains(wanted), "{wanted}\n{text}");
     }
 
     #[test]

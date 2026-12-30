@@ -2912,11 +2912,12 @@ fn ngspice_finds_what_is_known() {
         c.load("X", ["v", "GND"], #{ power: "6W", above: 5 });
         let t = c.transient(#{ time: "10ms" });
         emit([t.crossings("v", 8)[0].time, 470e-6 * (144.0 - 64.0) / 12.0]);
-        // A bead has its ohms at 100 MHz, and those of its winding at rest.
+        // A bead has about its ohms at 100 MHz, and those of its winding at rest.
+        // The parallel ways: 1/600 S, and 1/1200 S less those of 0.6 pF.
         let c = circuit();
         c.bead("FB1", ["a", "GND"], #{ value: "600R", resistance: "0.4Ω" });
         let sweep = #{ from: "99.9MHz", to: "100.1MHz", points: 1000 };
-        emit([c.impedance("a", sweep).max.ohm, 600]);
+        emit([c.impedance("a", sweep).max.ohm, 578.7]);
         emit([c.impedance("a", #{ from: 1, to: 10 }).min.ohm, 0.4]);
         // Diodes: a clamp, and one that conducts.
         let c = circuit();

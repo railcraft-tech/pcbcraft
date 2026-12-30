@@ -68,7 +68,7 @@ A circuit made of the drawn parts alone rings forever or not at all. What decide
 | Input of a chip, probe | 3 to 10 pF each |
 | Output of a chip | R = V<sub>OL</sub> / I<sub>OL</sub> of the datasheet: 10 to 20 Ω strong, 50 Ω weak |
 | Inductor | Its winding resistance, and the inductance that is left at the peak current |
-| Ferrite bead | `c.bead` with its ohms at 100 MHz, or a resistor with an inductor beside it, both from its impedance curve. Under half of its rated current up to 90 % of the inductance are gone, and in a discharge or a surge nearly all: look at `c.without(["FB1"])` too |
+| Ferrite bead | `c.bead` with its ohms at 100 MHz, or an inductor, a resistor, and a capacitor side by side, from its impedance curve. At a fifth of its rated current 15 to 30 % of the inductance are left, and a tenth at half of it: give it that share of its ohms. In a discharge or a surge nearly nothing is left: look at `c.without(["FB1"])` too |
 | Regulator | A voltage behind 10 mΩ and 0.1 to 1 µH, until its datasheet says more |
 | Converter as a load | `c.load`: it takes *more* current when the voltage falls, so it makes a filter ring |
 

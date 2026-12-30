@@ -4,9 +4,11 @@
 
 pub mod board;
 pub mod board_update;
+pub mod calendar;
 pub mod chart;
 pub mod circuit;
 pub mod config;
+pub mod digest;
 pub mod export;
 pub mod field;
 pub mod footprint;

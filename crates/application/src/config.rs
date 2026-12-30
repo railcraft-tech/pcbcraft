@@ -393,6 +393,18 @@ mod tests {
     }
 
     #[test]
+    fn a_product_names_what_only_a_document_can_show() {
+        let text =
+            "product:\n  documents:\n    radiated emissions:\n    discharge at J1: lab/esd.pdf\n";
+        let documents = parse_config(text).unwrap().product.documents;
+        let file = PathBuf::from("lab/esd.pdf");
+        assert_eq!(documents["discharge at J1"], Some(file));
+        assert_eq!(documents["radiated emissions"], None);
+        let err = parse_config("product:\n  documents: { esd: '' }\n").unwrap_err();
+        assert!(err.to_string().contains("product.documents.esd: "), "{err}");
+    }
+
+    #[test]
     fn a_board_can_keep_changes_that_the_drc_refuses() {
         let on_errors = |text: &str| parse_config(text).map(|config| config.kicad.on_errors);
         assert_eq!(on_errors("tests: {}\n"), Ok(OnErrors::TakeBack));

@@ -274,8 +274,6 @@ fn is_shield(model: &Model<'_>, part: &Part, pad: &Pad) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::super::model::Design;
     use super::super::test_support::*;
     use super::*;
@@ -303,7 +301,7 @@ mod tests {
             values: values.iter().map(text).collect(),
             product: Product {
                 ports: Some(ports.iter().map(own).collect()),
-                frequencies: BTreeMap::new(),
+                ..Product::default()
             },
             ..Design::default()
         }

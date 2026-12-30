@@ -3,6 +3,7 @@
 //! the file of the test.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::circuit::Unit;
@@ -18,6 +19,9 @@ pub struct Product {
     pub ports: Option<BTreeMap<String, Port>>,
     /// What switches or oscillates, in hertz: a part or a net.
     pub frequencies: BTreeMap<String, f64>,
+    /// What only a document or a laboratory can show, and the file that shows it,
+    /// relative to `pcbcraft.yaml`. `None` while nobody has it.
+    pub documents: BTreeMap<String, Option<PathBuf>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -33,6 +37,7 @@ pub struct Port {
 pub(crate) struct Written {
     ports: Option<BTreeMap<String, Option<WrittenPort>>>,
     frequencies: BTreeMap<String, Value>,
+    documents: BTreeMap<String, Option<PathBuf>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -66,9 +71,21 @@ impl Written {
             anyhow::Ok((name, own))
         };
         let frequencies = self.frequencies.into_iter().map(frequency);
+        for (name, file) in &self.documents {
+            let is_empty = file.as_ref().is_some_and(|own| own.as_os_str().is_empty());
+            ensure!(
+                !name.trim().is_empty(),
+                "documents: a document needs a name"
+            );
+            ensure!(
+                !is_empty,
+                "documents.{name}: write nothing behind it while there is no file"
+            );
+        }
         Ok(Product {
             ports: ports.transpose()?,
             frequencies: frequencies.collect::<Result<_>>()?,
+            documents: self.documents,
         })
     }
 }

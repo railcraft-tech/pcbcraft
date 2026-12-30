@@ -38,6 +38,11 @@ impl Ghdl {
     pub fn ensure_installed(&self) -> Result<(), ProgramMissing> {
         self.program.ensure_installed()
     }
+
+    /// `None` when it does not say it.
+    pub fn version(&self) -> Option<String> {
+        self.program.version(&self.scratch)
+    }
 }
 
 impl Ghdl {

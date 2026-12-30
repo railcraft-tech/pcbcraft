@@ -540,6 +540,7 @@ pub(crate) mod tests {
     pub(crate) static NO_PRODUCT: Product = Product {
         ports: None,
         frequencies: BTreeMap::new(),
+        documents: BTreeMap::new(),
     };
 
     pub(crate) fn no_elmer() -> ProgramMissing {

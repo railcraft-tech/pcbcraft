@@ -32,6 +32,7 @@ pub mod panel;
 pub mod placement_files;
 mod print;
 pub mod project;
+pub mod project_files;
 mod record;
 pub mod rotation_db;
 pub mod saved;

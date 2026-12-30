@@ -42,6 +42,11 @@ impl Elmer {
         self.solver.ensure_installed()
     }
 
+    /// `None` when it does not say it.
+    pub fn version(&self) -> Option<String> {
+        self.solver.version(&self.scratch)
+    }
+
     fn start(
         &self,
         program: &Program,

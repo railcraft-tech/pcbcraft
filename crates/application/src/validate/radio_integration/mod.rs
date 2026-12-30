@@ -112,6 +112,12 @@ impl ValidatorInterface for RadioIntegration {
             )];
         }
         let mut wrong = spec.unknown_to(radios);
+        let empty = spec.keep_out.iter().filter(|(_, area)| area.is_empty());
+        wrong.extend(
+            empty.map(|(part, _)| {
+                format!("keepOut, {part}: from and to have to differ in x and in y")
+            }),
+        );
         if let Ok(board) = ctx.boards.load(Path::new(&spec.project)) {
             let parts: BTreeSet<&String> = radios.iter().map(|radio| &radio.part).collect();
             wrong.extend(unknown_parts("radio", parts.into_iter(), &board));
@@ -129,14 +135,13 @@ impl ValidatorInterface for RadioIntegration {
         let antennas = Antennas::find(radios, &parts, &board, &spec.keep_out);
         let mut lines = vec![antennas.keep_out(&board, &facts)];
         lines.extend(antennas.at_the_edge(&board));
-        lines.push(power::radiated(radios, &spec.radiated)?);
+        let mut radiated = power::radiated(radios, &spec.radiated)?;
         if spec.exposure.is_empty() {
-            let line = lines.last_mut();
             let note = "no limit under exposure, so nothing is said about the field at a distance";
-            line.into_iter()
-                .for_each(|line| line.notes.push(note.into()));
+            radiated.notes.push(note.into());
+            lines.push(radiated);
         } else {
-            lines.push(power::exposure(radios, &spec.exposure)?);
+            lines.extend([radiated, power::exposure(radios, &spec.exposure)?]);
         }
         Ok(ready_jobs(file_name, lines))
     }

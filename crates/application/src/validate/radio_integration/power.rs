@@ -66,19 +66,18 @@ fn warning(radio: &Radio, text: String) -> Finding {
     Finding::new(TestStatus::Warning, text).part(&radio.part)
 }
 
-/// The limits for the band of a radio, or a warning that there is none.
+/// The limits for the band of a radio, or that there is none.
 fn limits_for<'a, T>(
     radio: &Radio,
     limits: &'a [(f64, T)],
     key: &str,
-) -> Result<Vec<&'a T>, Finding> {
+) -> Result<Vec<&'a T>, String> {
     let own = limits.iter().filter(|(band, _)| is_band(radio, *band));
     let own: Vec<&T> = own.map(|(_, limit)| limit).collect();
     match own.is_empty() {
         true => {
             let band = told_band(radio.band);
-            let text = format!("this test has no limit for {band} under {key}");
-            Err(warning(radio, text))
+            Err(format!("this test has no limit for {band} under {key}"))
         }
         false => Ok(own),
     }
@@ -96,7 +95,7 @@ pub(super) fn radiated(radios: &[Radio], limits: &[RadiatedLimit]) -> Result<Lin
     let limits: Vec<(f64, (f64, &String))> = limits.collect::<Result<_>>()?;
     let mut notes = vec![
         "added up from product.radio and not measured; power density, unwanted emissions, and \
-         which antennas the papers of the module allow are not looked at"
+         which antennas the documents of the module allow are not looked at"
             .to_string(),
     ];
     let mut findings = Vec::new();
@@ -121,9 +120,9 @@ pub(super) fn radiated(radios: &[Radio], limits: &[RadiatedLimit]) -> Result<Lin
         );
         let limits = match limits_for(radio, &limits, "radiated") {
             Ok(own) => own,
-            Err(finding) => {
+            Err(text) => {
                 notes.push(format!("{}: {sum}", told(radio)));
-                findings.push(finding);
+                findings.push(warning(radio, text));
                 continue;
             }
         };
@@ -211,8 +210,8 @@ pub(super) fn exposure(radios: &[Radio], limits: &[ExposureLimit]) -> Result<Lin
         };
         let limits = match limits_for(radio, &limits, "exposure") {
             Ok(own) => own,
-            Err(finding) => {
-                findings.push(finding);
+            Err(text) => {
+                findings.push(warning(radio, text));
                 continue;
             }
         };

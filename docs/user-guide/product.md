@@ -13,6 +13,8 @@ product:
   frequencies:          # what switches or oscillates: a part or a net
     U3: 500kHz
     /CLK: 25MHz
+  radio:                # only for a product with a radio: each way in which it sends
+    - { part: U1, name: stub antenna, band: 2.4GHz, power: 17dBm, gain: 2dBi, loss: 1dB }
 ```
 
 Everything in it is optional, and a project without it is tested as before. It holds facts. What a test asks, and its limits, stay in the file of the test, and a setting there wins over the product.
@@ -23,7 +25,8 @@ Everything in it is optional, and a project without it is tested as before. It h
 | `ports.….cable` | The longest cable that is used with it | `port-protection` says from 3 m on that bursts matter, and from 30 m on surges |
 | `ports.….shielded` | The cable has a shield | `port-protection`: the shield of the connector has to lead to ground |
 | `frequencies` | The frequency of a clock or a converter, by a net or a part | `clock-routing`, `return-path`, `crosstalk`, and `board-edge` treat such a net as a clock, whatever it is called. `clock-routing` also keeps it below a twentieth of the wavelength of its fifth harmonic, which is 57 mm for 25 MHz. In [`FrequencyResponse`](tests/FrequencyResponse.md) the key `harmonics_of` takes a name from here |
+| `radio` | A list with an entry for each band, mode, and antenna. `part` is the module, or the socket of the antenna. `name` tells entries of one part apart. `power` is the highest at the output of the transmitter, `gain` that of the antenna, and `loss` what the cable and the connector between them take. `external: true` is for an antenna on a cable. Only `part` and `band` are required. Leave out what you do not know, and the test asks for it | [`RadioIntegration`](tests/RadioIntegration.md) |
 
-Lengths, times, and frequencies are texts with a unit. Millimetres are `500mm`.
+Lengths, frequencies, powers, and gains are texts with a unit. Millimetres are `500mm`. Powers are in dBm, 100 mW is `20dBm`.
 
 A name that the board does not have is a mistake in the file: the tests that read the block [do not run](tests.md#a-file-that-cannot-run), and say which names come close. An unknown key stops every command that reads `pcbcraft.yaml`, as everywhere in this file.

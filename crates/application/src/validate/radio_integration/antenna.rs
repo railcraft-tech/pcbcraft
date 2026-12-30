@@ -28,6 +28,10 @@ pub(super) struct KeepOut {
 }
 
 impl KeepOut {
+    pub fn is_empty(self) -> bool {
+        (0..2).any(|axis| self.from[axis] == self.to[axis])
+    }
+
     fn on_board(self, place: Placed) -> Outline {
         let ([x0, y0], [x1, y1]) = (self.from, self.to);
         let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];

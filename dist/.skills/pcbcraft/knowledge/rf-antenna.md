@@ -116,13 +116,39 @@ Crystal ±10 ppm, away from the antenna line, no vias in its lines. RF supply pi
 
 ## Check it with pcbcraft
 
+**Every board with a radio gets the test `RadioIntegration`.** It finds copper of any kind in the area of the antenna on every layer, one via on an inner layer too, says whether the antenna is at the edge, and adds up the radiated power. The radio stands in `pcbcraft.yaml`, one entry for each band, mode, and antenna:
+
+```yaml
+product:
+  radio:
+    - { part: U1, name: stub antenna, band: 2.4GHz, power: 17dBm, gain: 2dBi, loss: 1dB }
+```
+
+The limits stand in the file of the test, and so does the area when the footprint has none, in millimetres as the footprint is drawn:
+
+```json
+{ "type": "RadioIntegration",
+  "spec": {
+    "project": "../../board.kicad_pro",
+    "keepOut": { "U1": { "from": [-9, -15.75], "to": [9, -9.75] } },
+    "radiated": [{ "band": "2.4GHz", "max": "20dBm", "source": "EN 300 328 V2.2.2, 4.3.2.2.3" }],
+    "exposure": [{ "band": "2.4GHz", "max": "10W/m2", "distance": "20cm", "source": "1999/519/EC" }] } }
+```
+
+- Take power, gain, and loss from the datasheets, or ask the user. **Leave out what you do not know.** The test warns then, and that is the right answer: do not fill in a usual value. `external: true` is an antenna on a cable.
+- These two limits are for wideband radios at 2.4 GHz in the EU. For another band or market look the limit up, and write where you read it. Do not write one from memory.
+- The area comes from the footprint. When the test finds none, read it in the datasheet. Best is a rule area on all copper layers in the footprint, because KiCad then keeps it free too.
+- A power below the limit does not mean that the antenna is allowed. Tell the user to compare it with the antennas in the documents of the module, and also power settings, channels, and region of the firmware. Never say that the product complies: the manufacturer decides that.
+
+More:
+
 - `via-stitching` with `frequencyMHz` at 2450: it judges the entire board, so read only the RF area. `return-path` for vias.
 - `geometry_dump` as a picture of each layer around the antenna: nothing may be in it. `geometry_is_occupied` for points of the area.
 - `board-edge` can complain that ground is missing along the antenna edge. That is intended there: skip or accept it with a note.
 - `inductor-leakage` for converters near the module.
 - [rf-line](../scripts/rf-line.rhai) with `net=RF_OUT`: length, widths, vias in the line, the gap to the ground on the left and right, and the largest distance between ground vias on each side, beside the goal of λ/20.
 - [plane-gaps](../scripts/plane-gaps.rhai) for the same net: the ground below has to be whole.
-- Not measured: antenna area against the datasheet, impedance.
+- Not measured: metal and plastic near the antenna, matching, impedance.
 
 A keep-out zone in KiCad on *all* layers around the antenna prevents a later pour from filling it.
 

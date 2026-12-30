@@ -131,6 +131,7 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 - [`FrequencyResponse`](tests/FrequencyResponse.md) — a few parts over frequency, calculated by ngspice: an impedance, a gain, or what a filter changes. Finds a filter that makes the noise worse at its resonance. Needs the program ngspice.
 - [`PortImmunity`](tests/PortImmunity.md) — what a dip of the supply, a discharge, a surge, or a burst at a connector does behind its clamp and its filter, calculated by ngspice. Needs the program ngspice.
 - [`Logic`](tests/Logic.md) — whether chips work together: tests in VHDL on the connections of the schematic, run by GHDL. `benches` has one or more of them, each a line. Needs the program GHDL.
+- [`RadioIntegration`](tests/RadioIntegration.md) — copper in the area of an antenna on any layer, and the radiated power of each antenna under [`product.radio`](product.md) against limits that you give.
 - [`EMCValidator`](tests/EMCValidator.md) — geometric EMC risk screen. The [product](product.md) says which connectors lead outside. `checks` turns each subtest on or off and overrides its defaults.
 
 Run [`pcbcraft components sync`](parts.md#parts-of-the-project) before the catalog and electrical checks, and again when a part number changed. It fetches only the cards that are not there yet. A rail is an object with string `min` and `max`, both required (`"3.3V"`). A bare number is a schema error.

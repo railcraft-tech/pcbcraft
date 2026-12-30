@@ -26,7 +26,7 @@ Each stage can be used by itself. It ends with its tests, the user guide, the sk
 | 4. Disturbances at a port | The test `PortImmunity` with `dip`, `esd`, `surge`, and `burst`, and a script for each. The inductance of the return comes from the layout, by `b.inductance` | The experiments 2, 3, 5, and 6 are repeated. Each generator is tested open and shorted before it meets a circuit | 2026-12-30, installed |
 | 5. Measured traces | The test `SpectrumLimits`: a CSV file of an analyser or a simulation against a limit line with its source. `harmonic-limits` uses the same comparison | A peak trace against a quasi-peak limit is refused, and so is a band without points. `harmonic-limits` gives its old output | open |
 | 6. Evidence | `pcbcraft export evidence` for the results of a run, and the skill `pcbcraft-evidence` | Failed, passed, skipped, and missing results are all in the file. No missing value becomes a zero | open |
-| 7. RED | `product.radio` and the test `RadioIntegration`: the keep-out of the antenna on every layer, the radiated power by mode and antenna, and the distance for exposure. What only documents can show goes into the export | The table of plan 018 is repeated: 18 dBm passes, 21 dBm fails, an unknown gain warns and gives no number | open |
+| 7. RED | `product.radio` and the test `RadioIntegration`: the keep-out of the antenna on every layer, the radiated power by mode and antenna, and the distance for exposure. What only documents can show goes into the export | The table of plan 018 is repeated: 18 dBm passes, 21 dBm fails, an unknown gain warns and gives no number | 2026-12-30, on its branch |
 
 Stage 5 comes before RED, because the power density, the bandwidth, and the unwanted emissions of a transmitter are traces against a limit too.
 
@@ -84,3 +84,16 @@ Stage 5 comes before RED, because the power density, the bandwidth, and the unwa
 - There is one script, `port-events`, and not one for each event: they differ only in the generator, and `c.disturb` has all four.
 - **Not built: a note for a port that no test looks at.** A test knows only its own file, and in a run of a group the others are missing, so the note would be wrong there. `port-protection` looks at every named port without a file.
 - A dip pulls the port down. A supply that is unplugged leaves it open, which is easier for the circuit. The guide says how to describe that with a diode.
+
+### RED
+
+- The table of plan 018 is repeated: 18 dBm passes, 21 dBm fails and leaves 16 dBm for the transmitter, and an unknown gain warns without a number. An unknown power or loss does the same. A missing loss could count as 0 dB on the safe side, but then a number would stand there that nobody gave.
+- **The limits are in the file of the test, and `source` is required.** The starter file has none, so a new test warns until somebody looks one up. A number in the starter file would be kept by whoever does not read it.
+- `product.radio` got two keys that the review does not have. `name` tells two antennas of one module apart, and `external` says that the antenna is on a cable. Without it a board with a socket would be asked for an area for ever.
+- **The area of the antenna is the rule area that is on the side opposite to the module too.** In KiCad's library most modules have it on all layers. Several have another one only on their own side. In `Digi_XBee_SMT`, which has no other, it is marked as the area below the module. Footprints for one or two inner layers are looked at on every layer that the board has.
+- All copper in the area fails, also what the rule area allows. Modules often allow pads there, and the pads of the module itself never count.
+- One finding for each net and not for each layer: a via through eight layers is one mistake.
+- `antenna-edge` needs the area, so it is left out without one. Nothing else on the board says where the antenna is.
+- Closer than λ/2π the distance gets no result. The formula would give 0.5 cm for 5 dBm and 10 W/m², and at 2.4 GHz that is inside the near field, which reaches 2 cm.
+- Tried on copies: `RoyalBlue54L-Feather` passes with the area of its footprint, and a buried via between two of its eight layers is found. `One-Air-Max` has its module on the back, turned by 180°, and the antenna beyond the edge. Its footprint has no area, so the test asks, and passes with the one of the drawing under `keepOut`. longfred-v1a has a socket for an antenna and is asked for gain and loss. longfred-v1b has no radio.
+- **Not built:** the area as a named rule area of the board, a sum over radios that send at the same time, and arrays of antennas. What only documents show is a list in the guide.

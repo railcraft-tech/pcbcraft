@@ -856,18 +856,31 @@ fn a_via_below_an_antenna_and_a_strong_antenna_fail() {
 fn a_test_of_a_radio_stops_when_the_product_has_none_or_another() {
     let board = board_with_a_radio("radio-names", "30 20", "");
     let path = board.0.join("pcbcraft.yaml");
-    let said = |product: &str| {
+    let said_of = |product: &str, own: &str| {
         std::fs::write(&path, product).unwrap();
-        let spec = r#"{ "project": "board.kicad_pro" }"#;
-        let output = board.run(&["tests", "single-run", "RadioIntegration"], Some(spec));
+        let spec = format!(r#"{{ "project": "board.kicad_pro"{own} }}"#);
+        let output = board.run(&["tests", "single-run", "RadioIntegration"], Some(&spec));
         assert_eq!(output.status.code(), Some(2));
         String::from_utf8_lossy(&output.stderr).into_owned()
             + &String::from_utf8_lossy(&output.stdout)
     };
+    let said = |product: &str| said_of(product, "");
     assert!(said("tests: {}\n").contains("pcbcraft.yaml says nothing of a radio"));
     let wrong = said("product: { radio: [{ part: U9, band: 2.4GHz }] }\n");
     assert!(
         wrong.contains("product.radio in pcbcraft.yaml: no part 'U9'"),
         "{wrong}"
     );
+
+    let radio = "product: { radio: [{ part: U1, band: 2.4GHz }] }\n";
+    let area = |part: &str, to: &str| {
+        said_of(
+            radio,
+            &format!(r#", "keepOut": {{ "{part}": {{ "from": [0, 0], "to": {to} }} }}"#),
+        )
+    };
+    assert!(area("U2", "[1, 1]").contains("has no radio 'U2'; "));
+    assert!(area("U1", "[1, 0]").contains("from and to have to differ in x and in y"));
+    let limit = r#", "radiated": [{ "band": "868MHz", "max": "14dBm", "source": "x" }]"#;
+    assert!(said_of(radio, limit).contains("has no radio at '868 MHz'"));
 }

@@ -155,6 +155,7 @@ These types are not created by `tests init defaults`. `tests init type` writes o
 - `FrequencyResponse` calculates an impedance or a gain over frequency with ngspice. With `without` it compares a filter with a piece of wire, and `max: "0dB"` then finds a resonance that makes noise worse. `harmonics_of` looks only at the frequencies of a converter. Run `emi-filter` or `pdn` first, and keep the answer with this test.
 - `PortImmunity` puts a dip, a discharge, a surge, or a burst on a pin of a connector and calculates what comes through the clamp and the filter. `"layout": "D1.2"` for an inductor takes the way of the clamp to ground from the copper of the board. Run `port-events` first. Never say that a passing line means that the product passes the standard.
 - `Logic` runs tests in VHDL on the connections of the schematic and fails when chips do not work together. Find out with `ghdl_run` first, as the `pcbcraft-ghdl` skill says, and keep the test when it passes. It needs GHDL, and fails without it.
+- `RadioIntegration` finds copper in the area of an antenna on any layer, and compares power, gain, and loss of each antenna with a limit. It needs `product.radio` in `pcbcraft.yaml`: the knowledge file `rf-antenna` says how.
 - `EMCValidator` is the EMC risk screen. See the `emc` skill.
 
 Rails are objects with string `min` and `max`, both required, for example `"3.3V"`. A bare number is a schema error. Run `pcbcraft components sync` before these tests.

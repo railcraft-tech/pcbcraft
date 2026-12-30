@@ -136,6 +136,8 @@ The check of the layout says nothing about whether a filter works. `emi-filter` 
 
 `port-protection` says that a pin has a clamp, and not whether it is enough. `port-events` of the pcbcraft skill puts a discharge, a surge, a burst, or a dip on the pin and says how high the voltage goes behind the clamp, with the inductance of its way to ground from the board. The test `PortImmunity` keeps the answer. Neither proves that the product passes a standard: say so.
 
+A board with a radio module gets the test `RadioIntegration` too: copper below the antenna, and the radiated power. [rf-antenna](../pcbcraft/knowledge/rf-antenna.md) says how.
+
 A check that combines many values or positions, such as divider ratios and RC constants from the BOM or the distance from each decoupling capacitor to its IC, can run in one `script_run` call. See the pcbcraft-scripting skill.
 
 In a script, `tests_run` and `tests_single_run` return every finding as data, also when a test fails. Use it to put findings in order, to mark their places on a picture, or to plan the repair:

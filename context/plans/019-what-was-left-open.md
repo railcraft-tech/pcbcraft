@@ -182,6 +182,21 @@ Tried with KiCad 10.0.9:
 - The file of the panel is called by its name, `panel/order-panel.kicad_pcb`. Two panels of one board would otherwise write over each other.
 
 **`CplRotation` on a panel.** The plan asked that it is right for a turned copy. It never ran on a panel, turned or not: a panel has no schematic, and the message was that of `kicad-cli`. It is not built, because it could only repeat what it says about the board. It holds the footprint against the drawing of EasyEDA at the angle of the CPL, and in a turned copy both have 180° more. That they do is tested on the panel itself: on `crosscheck`, `interf_u`, and the decoder with its 179 parts for each copy. Instead, every test that needs the schematic of a panel now names the project of the board.
+**Review of the panels** (an agent that had not seen the work, 11 findings, all right). `fcf19e1` on `main` has these faults.
+
+| # | Finding | Now |
+|---|---|---|
+| 1 | `x` and `y` of `corrections.yaml` went the wrong way on turned copies in the CPL | The project of the panel names the turned copies in `PANEL_TURNED`, and the correction is turned with them. A panel from before has to be made again |
+| 2 | With several boards, the corrections of one board were used for another, and nobody said which board a file is for | Each file holds for its own board, and notes name the board |
+| 3 | V-cuts drawn on several boards on different layers: only those of the first one got into the outline | They have to be on one layer, or the panel is refused with the boards named |
+| 4 | A variable in the text of a part took the value of the project, where KiCad takes that of the part or the title block | The order of KiCad: part, title block, board, project |
+| 5 | A barcode in a part stood at the first copy for all copies | It is moved and turned, and a child of a footprint that has places and is not known is an error, so that this cannot come back in silence |
+| 6 | Of three boards, the second and the third were not compared | Every pair is |
+| 7 | Plated edges, castellated pads, edge connectors, and impedance control that differ were not said | A note names them |
+| 8 | A suggested flag had no name of the board, so it was for all of them | `relay:left` |
+| 9 | `rows: 2,relay:3` with commas worked as a flag and not in YAML | Both are read the same way |
+| 10 | `export pos` and `gerbers` did not say which boards do not have the variant | They do |
+| 11 | An error in the rules of a board did not say in which file | It names the project |
 
 ### Converters, pairs, and stacks of boards (B)
 
@@ -418,6 +433,22 @@ Found on the way: on vme-wren the transceiver IC17 connects `VMEF.D8` to `VMEPX.
 - Tried with KiCad 10.0.9 in a window that nobody sees: all 1610 texts of a copy of longfred-v1b, moved, turned, resized, and hidden or shown at once, were as asked for, and came back as they were. `make test-kicad-window` does the same on the board of the tests.
 - Found on the way: KiCad gives a keepout of a footprint the settings that the *project* has for new zones, not its own defaults, when the part comes back through the API. `kicad::geometry::snags` compares with KiCad's defaults, so with other defaults in the project a move is not refused before. `apply` finds it afterwards and undoes it. To say it before, the snags would have to know the project, which `parse_board` does not get. Left as it is.
 - All 15,472 footprints of KiCad 10.0.9 can be read now. The shapes of trapezoid pads, and of arcs, rectangles, and curves in pads of their own shape, are those of a plot by KiCad. A test with the installed KiCad reads the libraries.
+**Review of the router, the solids, and the EMC tests** (an agent that had not seen the work, 12 findings, all right). `fcf19e1` on `main` has these faults.
+
+| # | Finding | Now |
+|---|---|---|
+| 1 | `d.improve` took away the second way of a supply and did not say so | A step is judged by the length of each net too, and tried again with the nets kept that became shorter. `shorter` names what is left of that |
+| 2 | `d.improve` left tracks narrower than they were | They get their width back where there is room |
+| 3 | `d.widen` left ends that only just touch, an error in KiCad | All pieces are drawn, their joints are measured, and those that are bad take back half of the new width until none is. A piece alone does not show it, because its neighbour gets wider as well |
+| 4 | `MetalClearance` passed when the metal joins two pads of its own part | It fails and names both nets |
+| 5 | The cases of `Models3D` passed for parts that nobody measured | A note names them, and a part that the test names warns |
+| 6 | Of a file with two boards, only the first one was measured in space | All of them |
+| 7 | `pair-impedance` passed after 5 of 71 mm | It says of how much, and warns below half |
+| 8 | `MIC_USB_DP` lost the limits of USB, because of the word `MIC` | The last word that says something counts: `USB_MIC_P` is a microphone |
+| 9 | `d.improve` took 9.5 GB on a dense board | Trials run side by side only as far as an estimate of 3 GB goes: 5.5 GB, in the same time |
+| 10 | `find_free` took 8 s in place of 1 s for 26 calls when nothing is free | What is near is looked up once: 1.5 s |
+| 11 | `d.improve` did not say which nets have less track | `shorter`, also of `route` and `autoroute` |
+| 12 | `position` failed for a socket with a long module in it | It is enough that one of the models fits alone |
 
 ### Trials (me)
 

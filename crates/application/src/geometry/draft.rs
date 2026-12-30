@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 use super::areas::zone_json;
 use super::attempt::{Attempt, Block};
 use super::check::{
-    caught, check_among, close, measure_json, near, place, reach, violations_json, Candidate,
-    Measure, Owners, Placed,
+    caught, check_among, close, least_gap, measure_json, near, place, reach, violations_json,
+    Candidate, Measure, Owners, Placed,
 };
 use super::dump::round_mm;
 use super::own_rules::Own;
@@ -250,6 +250,19 @@ impl Draft {
             ids: &self.owners,
             skip,
         }
+    }
+
+    /// Where the copper of a change is joined badly to other copper of its net.
+    pub(super) fn bad_joints_of(&self, item: &DraftItem) -> Vec<Measure> {
+        let (board, rules) = (&self.board, &self.rules);
+        let own = Candidate::of(&item.change);
+        let own = own.as_ref();
+        let placed = own.and_then(|(net, piece)| place(board, rules, net, piece).ok());
+        let Some((placed, ..)) = placed else {
+            return Vec::new();
+        };
+        let around = near(board, placed.window(), least_gap(rules));
+        placed.bad_joints(board, &around, rules, self.owners(Some(item.id)))
     }
 
     /// Check new copper against the board and everything proposed so far, and

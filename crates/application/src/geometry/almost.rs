@@ -6,7 +6,7 @@ use pcbcraft_domain::geometry::{
 };
 use serde_json::{json, Value};
 
-use super::check::{close, in_the_way, reach, Measure, Owners, Placed};
+use super::check::{close, in_the_way, near, reach, Measure, Owners, Placed};
 use super::draft::point_json;
 use super::dump::round_mm;
 use super::free::places_around;
@@ -56,10 +56,11 @@ pub(super) fn almost_json(
     let apart = window.width();
     let reach = reach(board, rules);
     let mut found: Vec<Almost> = Vec::new();
+    let around_all = near(board, window.grown(radius), reach);
     for at in places_around(around, radius, step.max(radius / SIDE))? {
         via.move_via(at);
         let window = via.window();
-        let among = 0..board.shapes.len();
+        let among = around_all.iter().copied();
         let among: Vec<usize> = among
             .filter(|&own| close(board, own, window, reach))
             .collect();

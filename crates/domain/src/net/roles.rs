@@ -258,9 +258,20 @@ impl Link {
 /// Whether a net is called after a bus or a signal for which no connector and no
 /// sheet makes a fast pair.
 pub fn is_slow_pair(net: &str) -> bool {
-    let parts = word_tokens(net);
-    let mut slow = SLOW_PAIRS.iter();
-    slow.any(|word| parts.iter().any(|part| matches_token(part, word)))
+    let words = word_tokens(net);
+    let is_slow = |word: &String| SLOW_PAIRS.iter().any(|slow| matches_token(word, slow));
+    let is_fast = |word: &String| {
+        Link::named(word).is_some() || matches!(word.as_str(), "D" | "DP" | "DM" | "DN")
+    };
+    if Link::named(leaf(net)).is_none() {
+        return words.iter().any(is_slow);
+    }
+    // `MIC_USB_DP` and `USB_AUDIO_DP` are USB, and `USB_MIC_P` is a microphone.
+    let last = words
+        .iter()
+        .rev()
+        .find(|word| is_slow(word) || is_fast(word));
+    last.is_some_and(is_slow)
 }
 
 /// Whether the two nets are the halves of one differential pair, which are
@@ -420,6 +431,10 @@ mod tests {
             ("/USB bridge/CAN_P", None),
             ("/USB bridge/RS485_P", None),
             ("/USB/USBC1_SBU_P", None),
+            ("/USB_MIC_P", None),
+            ("/MIC_USB_DP", Some(Link::Usb)),
+            ("/USB_AUDIO_D+", Some(Link::Usb)),
+            ("/CAN_USB_N", Some(Link::Usb)),
             ("LVDS_TX0+", None),
         ] {
             assert_eq!(Link::of_net(net), link, "{net}");

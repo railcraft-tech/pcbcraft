@@ -10,8 +10,8 @@ use pcbcraft_domain::geometry::{
     BoardGeometry, Change, ClearanceClass, Grid, Outline, Point, Shape, Source, Window,
 };
 
-use super::super::check::{least_gap, near, place, reach, Candidate, Measure, Placed};
-use super::super::draft::{length, Draft, DraftItem, PadId};
+use super::super::check::{near, place, reach, Candidate, Measure, Placed};
+use super::super::draft::{length, Draft, PadId};
 use super::super::pours::{connected, starved, Fill, Fills, Group, Pads};
 use super::cuts::Poured;
 use super::engine::BYTES;
@@ -724,7 +724,12 @@ impl Copper {
     /// its net. It can only be told when all of a connection is there.
     pub fn bad_joint_since(&self, mark: u32) -> Option<(&Change, Measure)> {
         let mut new = self.draft.items.iter().filter(|item| item.id >= mark);
-        new.find_map(|item| Some((&item.change, self.bad_joint_of(item)?)))
+        new.find_map(|item| {
+            Some((
+                &item.change,
+                self.draft.bad_joints_of(item).into_iter().next()?,
+            ))
+        })
     }
 
     /// The tracks and vias of the draft that touch a piece and are joined well.
@@ -747,18 +752,8 @@ impl Copper {
     pub fn joined_badly(&self, pieces: &BTreeSet<Piece>) -> BTreeSet<Piece> {
         let items = self.draft.items.iter();
         let items = items.filter(|item| pieces.contains(&Piece::Item(item.id)));
-        let bad = items.filter(|item| self.bad_joint_of(item).is_some());
+        let bad = items.filter(|item| !self.draft.bad_joints_of(item).is_empty());
         bad.map(|item| Piece::Item(item.id)).collect()
-    }
-
-    fn bad_joint_of(&self, item: &DraftItem) -> Option<Measure> {
-        let (board, rules) = (self.board(), &self.draft.rules);
-        let (net, piece) = Candidate::of(&item.change)?;
-        let (placed, ..) = place(board, rules, net, &piece).ok()?;
-        let around = near(board, placed.window(), least_gap(rules));
-        let owners = self.draft.owners(Some(item.id));
-        let bad = placed.bad_joints(board, &around, rules, owners);
-        bad.into_iter().next()
     }
 }
 

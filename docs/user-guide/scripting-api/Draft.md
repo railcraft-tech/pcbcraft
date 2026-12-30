@@ -311,7 +311,7 @@ let answer = d.fix_corners(#{ nets: ["SIG"] });
 
 ### .widen(args)
 
-Give the tracks of a net a larger width, piece by piece: `#{ net, to, layers }`. `to` is the width they should have, in millimetres. Without `layers` it takes those on all copper layers. It changes the tracks of the board and those of the draft, and never makes one narrower.
+Give the tracks of a net a larger width, piece by piece: `#{ net, to, layers }`. `to` is the width they should have, in millimetres. Without `layers` it takes those on all copper layers. It changes the tracks of the board and those of the draft, and never makes one narrower. Where two wide ends of the net would only just touch, or leave a gap that nobody can etch, they stay narrower as well.
 
 ```rhai
 let d = board().draft();

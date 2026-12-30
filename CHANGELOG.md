@@ -57,6 +57,13 @@ Built after [plan 019](context/plans/019-what-was-left-open.md).
 - `panel make` of three or more boards compares all of them, and not each one with the first only. It also compares V-cuts that are drawn on the boards, plated edges, and impedance control.
 - With different boards, the flags that `panel make` suggests name the board that they are for.
 - `rows: 2,relay:3` in `pcbcraft.yaml` and over MCP means the same as behind the flag.
+- `d.widen` no longer leaves ends of the net that only just touch, which KiCad calls a connection that is too narrow.
+- `MetalClearance` fails when the metal lies on two pads of its own part that have different nets.
+- `Models3D`: a case names the parts that were not measured because they have no 3D model, and a part with a socket and a module in it is not beside its place.
+- `b.clearance_3d` and the cases of `Models3D` look at every board of a file with several outlines.
+- `EMCValidator.pair-impedance` warns when it could calculate less than half of a pair, and says how much it was.
+- `EMCValidator` judges `MIC_USB_DP` and `USB_AUDIO_DP` as USB again.
+- `find-free` is faster when there is no free place.
 
 ## 2026-12-30
 

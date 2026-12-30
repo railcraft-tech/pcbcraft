@@ -19,8 +19,6 @@ pub struct Meeting {
     /// The places on the first and on the second solid: the closest ones, or
     /// from the deepest place inside to where it is closest to the outside.
     pub at: [Vector; 2],
-    /// The triangles these places are on.
-    pub triangles: [usize; 2],
 }
 
 /// How close two solids come. None when they are farther apart than `within`.
@@ -39,7 +37,6 @@ pub fn meet(one: &Tree, two: &Tree, within: f64) -> Option<Meeting> {
             distance_mm: near.distance,
             depth_mm: 0.0,
             at: near.at,
-            triangles: near.triangles,
         }))
 }
 
@@ -50,7 +47,6 @@ impl Meeting {
 
     fn turned_round(mut self) -> Self {
         self.at.reverse();
-        self.triangles.reverse();
         self
     }
 }
@@ -64,7 +60,7 @@ fn sunk(own: &Tree, other: &Tree, meets: bool) -> Option<Meeting> {
     }
     let solid = &own.solid;
     let mut best: Option<Meeting> = None;
-    let mut look = |place: Vector, triangle: usize| {
+    let mut look = |place: Vector| {
         if !around.contains(place) {
             return;
         }
@@ -78,7 +74,6 @@ fn sunk(own: &Tree, other: &Tree, meets: bool) -> Option<Meeting> {
                 distance_mm: 0.0,
                 depth_mm: near.distance,
                 at: near.at,
-                triangles: [triangle, near.triangles[1]],
             });
         }
     };
@@ -88,12 +83,12 @@ fn sunk(own: &Tree, other: &Tree, meets: bool) -> Option<Meeting> {
     };
     for triangle in (0..solid.triangles.len()).step_by(step.max(1)) {
         let corners = solid.corners(triangle);
-        look(corners[0], triangle);
+        look(corners[0]);
         if !meets {
             continue;
         }
-        look(corners[1], triangle);
-        look(corners[2], triangle);
+        look(corners[1]);
+        look(corners[2]);
         for (from, to) in [(0, 1), (1, 2), (2, 0)] {
             let (from, to) = (corners[from], corners[to]);
             let mut places = other.crossings(from, to);
@@ -103,7 +98,7 @@ fn sunk(own: &Tree, other: &Tree, meets: bool) -> Option<Meeting> {
             places.extend([0.0, 1.0]);
             places.sort_by(f64::total_cmp);
             for pair in places.windows(2) {
-                look(from + (to - from) * ((pair[0] + pair[1]) / 2.0), triangle);
+                look(from + (to - from) * ((pair[0] + pair[1]) / 2.0));
             }
         }
     }

@@ -618,6 +618,12 @@ fn absolutize_paths(base: &Path, spec: &mut serde_json::Value) {
             spec[key] = path.display().to_string().into();
         }
     }
+    let cases = spec.get_mut("cases").and_then(|own| own.as_array_mut());
+    for case in cases.into_iter().flatten() {
+        if let Some(path) = case["step"].as_str().map(|path| base.join(path)) {
+            case["step"] = path.display().to_string().into();
+        }
+    }
 }
 
 pub fn keep_named(files: &mut Vec<(String, PathBuf)>, name: &str) -> String {

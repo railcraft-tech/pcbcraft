@@ -25,7 +25,9 @@ use crate::commands::output::{Outcome, ScratchDir};
 
 use super::api::Registrar;
 use super::draft::{self, Draft, DraftArgs};
-use super::{arrange, convert, fields, place, prints, tools, via_places, Clock, Fallible, Session};
+use super::{
+    arrange, convert, fields, place, prints, solids, tools, via_places, Clock, Fallible, Session,
+};
 
 /// The board as it was when the script opened it. Copies share it.
 #[derive(Clone)]
@@ -138,6 +140,7 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
     place::register(registrar);
     arrange::register(registrar);
     via_places::register(registrar);
+    solids::register(registrar);
     prints::register(registrar);
     registrar.method("Board", "escape", |board: &mut Board, reference: &str| {
         board.escape(reference, None, Map::new())
@@ -375,6 +378,10 @@ impl Board {
             .map_err(|err| thrown("Board.draft", format!("{err:#}")))
     }
 
+    pub(super) fn cwd(&self) -> &std::path::Path {
+        self.0.session.cwd()
+    }
+
     pub(super) fn scratch(&self) -> &ScratchDir {
         &self.0.session.scratch
     }
@@ -449,7 +456,7 @@ impl Board {
 
     /// KiCad reads the files as they are now, so its answer is about this
     /// board only while nothing was saved.
-    fn unchanged(&self) -> anyhow::Result<()> {
+    pub(super) fn unchanged(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             !self.0.loaded.stale(),
             "the board was saved after this script opened it; open it again with board()"

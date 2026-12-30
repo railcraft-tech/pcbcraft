@@ -19,5 +19,6 @@ pub mod panel;
 pub mod parts;
 pub mod ports;
 pub mod schematic;
+pub mod solids;
 pub mod stackup;
 pub mod validate;

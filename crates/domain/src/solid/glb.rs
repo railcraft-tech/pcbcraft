@@ -411,7 +411,7 @@ mod tests {
         let [case] = &found[..] else {
             panic!("{found:?}")
         };
-        let names: Vec<&str> = (0..3).filter_map(|own| case.solid.piece(own)).collect();
+        let names: Vec<&str> = case.solid.split().iter().map(|own| own.0).collect();
         assert_eq!(names, ["Lid", "Wall", "R_0603"]);
         assert_eq!(rounded(case.solid.points[6]), [1002.0, 6.0, 4.0]);
     }

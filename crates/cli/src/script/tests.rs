@@ -999,7 +999,7 @@ fn the_schematic_examples_run() {
 #[test]
 #[ignore = "needs kicad-cli"]
 fn the_kicad_examples_in_the_guide_and_the_skill_run() {
-    run_examples(GUIDES.iter().copied(), &["kicad-cli"]);
+    run_examples(pages_with_programs(), &["kicad-cli"]);
 }
 
 #[test]
@@ -1038,8 +1038,8 @@ fn the_ngspice_examples_run() {
     run_examples(pages(), &["ngspice", "schematic"]);
 }
 
-/// The guides, and the page with the questions that take a field solver.
-fn pages_with_fields() -> impl Iterator<Item = &'static str> {
+/// The guides, and the page with the questions that take a program.
+fn pages_with_programs() -> impl Iterator<Item = &'static str> {
     let own = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../docs/user-guide/scripting-api/Board.md"
@@ -1056,15 +1056,15 @@ fn the_ghdl_examples_run() {
 #[test]
 #[ignore = "needs elmer"]
 fn the_elmer_examples_run() {
-    run_examples(pages_with_fields(), &["elmer"]);
+    run_examples(pages_with_programs(), &["elmer"]);
 }
 
 /// Some minutes.
 #[test]
 #[ignore = "needs openems and elmer"]
 fn the_openems_examples_run() {
-    run_examples(pages_with_fields(), &["openems"]);
-    run_some_examples(pages_with_fields(), &["elmer", "openems"]);
+    run_examples(pages_with_programs(), &["openems"]);
+    run_some_examples(pages_with_programs(), &["elmer", "openems"]);
 }
 
 #[test]

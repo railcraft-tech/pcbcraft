@@ -48,14 +48,6 @@ impl Solid {
         self.triangles[triangle].map(|index| self.points[index as usize])
     }
 
-    /// The name of the piece that a triangle belongs to. Nobody needs it when
-    /// there is only one.
-    pub fn piece(&self, triangle: usize) -> Option<&str> {
-        let next = self.pieces.partition_point(|(first, _)| *first <= triangle);
-        let (_, name) = self.pieces.get(next.checked_sub(1)?)?;
-        (self.pieces.len() > 1 && !name.is_empty()).then_some(name)
-    }
-
     pub fn placed(&self, pose: &Pose) -> Self {
         Self {
             points: self.points.iter().map(|own| pose.place(*own)).collect(),
@@ -73,6 +65,35 @@ impl Solid {
         let named = other.pieces.iter();
         self.pieces
             .extend(named.map(|(first, name)| (first + triangles, name.clone())));
+    }
+
+    /// Each piece as a solid of its own, with its name.
+    pub fn split(&self) -> Vec<(&str, Self)> {
+        if self.pieces.is_empty() {
+            return vec![("", self.clone())];
+        }
+        let mut new = vec![u32::MAX; self.points.len()];
+        let ends = self.pieces.iter().skip(1).map(|(first, _)| *first);
+        let ends = ends.chain([self.triangles.len()]);
+        let pieces = self.pieces.iter().zip(ends).map(|((first, name), end)| {
+            let mut piece = Self::default();
+            let own = &self.triangles[*first..end];
+            for triangle in own {
+                piece.triangles.push(triangle.map(|index| {
+                    let known = &mut new[index as usize];
+                    if *known == u32::MAX {
+                        *known = piece.points.len() as u32;
+                        piece.points.push(self.points[index as usize]);
+                    }
+                    *known
+                }));
+            }
+            for index in own.iter().flatten() {
+                new[*index as usize] = u32::MAX;
+            }
+            (name.as_str(), piece)
+        });
+        pieces.filter(|(_, piece)| !piece.is_empty()).collect()
     }
 
     /// An upright body over an outline without dents, such as a pin.
@@ -120,15 +141,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_piece_is_named_only_beside_others() {
+    fn a_solid_comes_apart_into_its_pieces() {
         let mut one = block([0.0; 3], [1.0; 3]);
+        assert_eq!(one.split(), [("", one.clone())]);
         one.pieces = vec![(0, "Lid".into())];
-        assert_eq!(one.piece(3), None);
         let mut other = block([5.0, 0.0, 0.0], [1.0; 3]);
         other.pieces = vec![(0, "Wall".into())];
-        one.add(&other);
-        assert_eq!(one.triangles.len(), 24);
-        assert_eq!((one.piece(11), one.piece(12)), (Some("Lid"), Some("Wall")));
-        assert_eq!(one.extent().unwrap().max, Vector::new(6.0, 1.0, 1.0));
+        let mut both = one.clone();
+        both.add(&other);
+        assert_eq!(both.extent().unwrap().max, Vector::new(6.0, 1.0, 1.0));
+        let pieces = both.split();
+        assert_eq!(
+            pieces.iter().map(|own| own.0).collect::<Vec<_>>(),
+            ["Lid", "Wall"]
+        );
+        for ((_, piece), whole) in pieces.iter().zip([&one, &other]) {
+            assert_eq!(piece.points.len(), whole.points.len());
+            assert_eq!(piece.extent(), whole.extent());
+            assert_eq!(piece.triangles.len(), 12);
+        }
     }
 }

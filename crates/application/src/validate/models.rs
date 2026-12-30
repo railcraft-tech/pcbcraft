@@ -3,25 +3,28 @@
 //! otherwise, and KiCad only says that a file is missing, among other lines.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use pcbcraft_domain::footprint::Footprint;
-use pcbcraft_domain::geometry::BarePlate;
+use pcbcraft_domain::geometry::{BarePlate, Point};
 use pcbcraft_domain::names::{natural, unknown};
-use pcbcraft_domain::solid::{Fit, Height, Solid};
+use pcbcraft_domain::solid::{Fit, Height, Meeting, Solid};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::scheduler::TestContext;
 use super::validator::{ready_jobs, some, spec_schema, Job, Line, ValidatorInterface};
 use crate::ports::{Finding, ModelProblem, PartModels, TestStatus};
+use crate::solids::{Body, Case, CaseAt, CaseTurn, Clearance, ClearanceOptions, Pair, Scene};
 
 pub struct Models3D;
 
 /// Findings printed for each line, and parts named in one of them.
 const CAP: usize = 20;
 const NAMED: usize = 8;
+/// What touches a case without a clearance is looked at all the same.
+const LEAST_WITHIN_MM: f64 = 0.01;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +33,25 @@ struct Spec {
     /// Parts that nobody has to look at.
     #[serde(default)]
     ignore: BTreeSet<String>,
+    /// Files with solids around the board.
+    #[serde(default)]
+    cases: Vec<CaseSpec>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CaseSpec {
+    step: PathBuf,
+    at: Option<CaseAt>,
+    turn: Option<CaseTurn>,
+    /// Between the case and a part or a pin. The board may lie on the case.
+    #[serde(default)]
+    clearance_mm: f64,
+    pin_length_mm: Option<f64>,
+    parts: Option<Vec<String>>,
+    /// Parts that go through the case on purpose.
+    #[serde(default)]
+    ignore: Vec<String>,
 }
 
 impl ValidatorInterface for Models3D {
@@ -43,10 +65,36 @@ impl ValidatorInterface for Models3D {
     }
 
     fn schema(&self) -> Value {
+        let names = json!({ "type": "array", "items": { "type": "string", "minLength": 1 } });
+        let numbers = |least: usize| {
+            json!({
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": least,
+                "maxItems": 3
+            })
+        };
         spec_schema(
             json!({
                 "project": { "type": "string", "minLength": 1 },
-                "ignore": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+                "ignore": names,
+                "cases": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["step"],
+                        "properties": {
+                            "step": { "type": "string", "minLength": 1 },
+                            "at": numbers(2),
+                            "turn": { "anyOf": [{ "type": "number" }, numbers(3)] },
+                            "clearanceMm": { "type": "number", "minimum": 0 },
+                            "pinLengthMm": { "type": "number", "minimum": 0 },
+                            "parts": names,
+                            "ignore": names
+                        }
+                    }
+                }
             }),
             &["project"],
         )
@@ -64,10 +112,17 @@ impl ValidatorInterface for Models3D {
             return Vec::new();
         };
         let known: Vec<&str> = parts.iter().map(|part| part.reference.as_str()).collect();
-        let ignored = spec.ignore.iter().map(String::as_str);
-        let wrong = ignored.filter(|name| !known.contains(name));
+        let mut named: Vec<(&str, &String)> = Vec::new();
+        named.extend(spec.ignore.iter().map(|name| ("ignore", name)));
+        for case in &spec.cases {
+            let parts = case.parts.iter().flatten();
+            named.extend(parts.map(|name| ("cases: parts", name)));
+            named.extend(case.ignore.iter().map(|name| ("cases: ignore", name)));
+        }
+        let wrong = named.into_iter();
         wrong
-            .map(|name| format!("ignore: {}", unknown("part", name, &known)))
+            .filter(|(_, name)| !known.contains(&name.as_str()))
+            .map(|(place, name)| format!("{place}: {}", unknown("part", name, &known)))
             .collect()
     }
 
@@ -76,11 +131,75 @@ impl ValidatorInterface for Models3D {
         let project = Path::new(&spec.project);
         let parts = ctx.boards.footprints(project)?;
         let board = ctx.boards.load(project)?;
-        let plate = BarePlate::of(&board, ctx.boards.facts(project)?.thickness());
+        let thickness_mm = ctx.boards.facts(project)?.thickness();
+        let plate = BarePlate::of(&board, thickness_mm);
         let is_judged = |name: &str| !spec.ignore.contains(name);
         let mut models = ctx.solids.models(project, &is_judged)?;
         models.sort_by_cached_key(|own| natural(&parts[own.footprint].reference));
-        Ok(ready_jobs(file_name, lines(&parts, &models, &plate)))
+        let mut lines = lines(&parts, &models, &plate);
+        let scene = Scene {
+            project,
+            board: &board,
+            parts: &parts,
+            thickness_mm,
+            solids: ctx.solids,
+        };
+        for case in &spec.cases {
+            lines.push(case.line(&scene)?);
+        }
+        Ok(ready_jobs(file_name, lines))
+    }
+}
+
+impl CaseSpec {
+    fn line(&self, scene: &Scene) -> Result<Line> {
+        let options = ClearanceOptions {
+            case: Some(Case {
+                path: self.step.clone(),
+                at: self.at.map(Into::into).unwrap_or_default(),
+                turn: self.turn.map(Into::into).unwrap_or_default(),
+            }),
+            parts: self.parts.clone(),
+            ignore: self.ignore.clone(),
+            pin_length: self.pin_length_mm,
+            within: self.clearance_mm.max(LEAST_WITHIN_MM),
+            ..ClearanceOptions::default()
+        };
+        let found = Clearance::of(scene, &options)?;
+        let findings = found.pairs.iter().filter_map(|own| self.finding(own));
+        let name = self.step.file_stem().unwrap_or_default().to_string_lossy();
+        Ok(Line::from_findings(
+            &format!("case {name}"),
+            findings.collect(),
+            CAP,
+        ))
+    }
+
+    fn finding(&self, pair: &Pair) -> Option<Finding> {
+        let Meeting {
+            distance_mm, at, ..
+        } = pair.meeting;
+        let is_through = pair.meeting.is_through();
+        let is_close = pair.from != Body::Board && distance_mm < self.clearance_mm;
+        if !is_through && !is_close {
+            return None;
+        }
+        let (from, to) = (&pair.from, &pair.to);
+        let text = match is_through {
+            true => format!("{from} goes {:.2} mm into {to}", pair.meeting.depth_mm),
+            false => format!(
+                "{from} is {distance_mm:.2} mm from {to}, less than {:.2} mm",
+                self.clearance_mm
+            ),
+        };
+        let finding = Finding::new(TestStatus::Failed, text)
+            .at(Point::new(at[0].x, at[0].y))
+            .measured(distance_mm, self.clearance_mm, "mm");
+        Some(match from {
+            Body::Part(part) => finding.part(part),
+            Body::Pin(part, pad) => finding.part(part).pad(Some(pad)),
+            Body::Board | Body::Case(_) => finding,
+        })
     }
 }
 
@@ -160,7 +279,7 @@ mod tests {
     use std::sync::Arc;
 
     use pcbcraft_domain::footprint::{Drawing, Placed};
-    use pcbcraft_domain::geometry::{rectangle, Edges, Point};
+    use pcbcraft_domain::geometry::{rectangle, Edges};
 
     use super::*;
     use crate::ports::PartModel;

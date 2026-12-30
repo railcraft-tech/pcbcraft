@@ -42,7 +42,6 @@ pub(super) struct Near {
     pub distance: f64,
     /// The places on the first and on the second solid.
     pub at: [Vector; 2],
-    pub triangles: [usize; 2],
 }
 
 impl Tree {
@@ -96,11 +95,7 @@ impl Tree {
                             between(&corners, &other.solid.corners(two as usize), *limit);
                         if distance < *limit {
                             *limit = distance;
-                            *best = Some(Near {
-                                distance,
-                                at,
-                                triangles: [one as usize, two as usize],
-                            });
+                            *best = Some(Near { distance, at });
                         }
                     }
                 }
@@ -164,7 +159,6 @@ impl Tree {
                             best = Some(Near {
                                 distance,
                                 at: [point, at],
-                                triangles: [0, triangle as usize],
                             });
                         }
                     }

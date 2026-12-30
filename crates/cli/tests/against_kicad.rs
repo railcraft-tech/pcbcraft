@@ -48,6 +48,16 @@ impl Project {
         self.command(args).output().unwrap()
     }
 
+    /// Whether it went well, and what it said. The solids that KiCad reads here
+    /// are of no use to anybody later, so they stay out of the user's cache.
+    fn with_solids(&self, args: &[&str]) -> (bool, String) {
+        let mut command = self.command(args);
+        let output = command.env("XDG_CACHE_HOME", self.path("cache")).output();
+        let output = output.unwrap();
+        let said = [output.stdout, output.stderr].concat();
+        (output.status.success(), String::from_utf8(said).unwrap())
+    }
+
     fn pcbcraft(&self, args: &[&str]) -> String {
         let output = self.output(args);
         assert!(
@@ -796,4 +806,123 @@ fn the_models_of_a_demo_board_are_where_their_parts_are() {
     );
     assert_eq!(found("mm beside the part"), 1, "{said}");
     assert_eq!(found("the board ("), 0, "{said}");
+}
+
+/// A block around the zero of a STEP file, made by KiCad from a small board.
+fn write_block(step: &Path, size: [f64; 3]) {
+    let [x, y, height] = size;
+    let (x, y) = (x / 2.0, y / 2.0);
+    // The file has the board without the copper on both sides.
+    let thickness = height + 0.07;
+    let board = step.with_extension("kicad_pcb");
+    let text = format!(
+        r#"(kicad_pcb (version 20241229) (generator "test") (general (thickness {thickness}))
+          (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+          (gr_rect (start -{x} -{y}) (end {x} {y}) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts")))"#
+    );
+    write(&board, &text);
+    let program = std::env::var_os("KICAD_CLI").unwrap_or_else(|| "kicad-cli".into());
+    let args = [
+        "pcb",
+        "export",
+        "step",
+        "--board-only",
+        "--user-origin",
+        "0x0mm",
+        "--output",
+    ];
+    let output = Command::new(program)
+        .args(args)
+        .args([step, &board])
+        .output()
+        .unwrap();
+    assert!(
+        step.is_file(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::remove_file(&board).unwrap();
+}
+
+/// R1 and R2 are blocks of 1.6 by 0.8 by 0.6 mm, R3 has no model.
+#[test]
+#[ignore = "needs kicad-cli"]
+fn parts_of_a_board_and_of_a_draft_are_measured_against_each_other_and_a_case() {
+    let project = Project::new("solids");
+    write_block(&project.path("block.step"), [1.6, 0.8, 0.6]);
+    write_block(&project.path("lid.step"), [30.0, 30.0, 1.0]);
+    let part = |name: &str, x: f64, model: &str| {
+        format!(
+            r#"(footprint "own:{name}" (layer "F.Cu") (at {x} 20)
+              (property "Reference" "{name}" (at 0 0) (layer "F.Fab"))
+              (pad "1" smd rect (at 0 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask")) {model})"#
+        )
+    };
+    let model = r#"(model "${KIPRJMOD}/block.step" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))"#;
+    let board = format!(
+        r#"(kicad_pcb (version 20241229) (generator "test") (general (thickness 1.6))
+          (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+          (gr_rect (start 10 10) (end 40 40) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts"))
+          {} {} {})"#,
+        part("R1", 20.0, model),
+        part("R2", 24.0, model),
+        part("R3", 30.0, "")
+    );
+    std::fs::copy(
+        project.path("board.kicad_pro"),
+        project.path("own.kicad_pro"),
+    )
+    .unwrap();
+    write(&project.path("own.kicad_pcb"), &board);
+    let script = r#"
+        fn same(one, other) {
+            if one != other { throw `${one} is not ${other}`; }
+        }
+        let b = board("own.kicad_pro");
+        let near = b.clearance_3d(#{ parts: ["R1"], to: ["R2", "R3"] });
+        same([near.distanceMm, near.through, near.total], [2.4, false, 1]);
+        same(near.pairs[0].from, #{ kind: "part", "ref": "R1" });
+        same(near.pairs[0].at[0], 20.8);
+        same(near.withoutModel, ["R3"]);
+        let d = b.draft();
+        d.move("R1", #{ at: [22.6, 20], force: true });
+        let own = d.as_board();
+        let through = own.clearance_3d(#{ parts: "R1", to: "R2" });
+        same([through.distanceMm, through.through], [0.0, true]);
+        // The lid hangs 0.2 mm over the parts, and lower when it is turned over.
+        let lid = #{ step: "lid.step", at: [25, 25, 0.8] };
+        let under = own.clearance_3d(lid + #{ parts: "R1" });
+        same([under.distanceMm, under.pairs[0].to], [0.2, #{ kind: "case", name: "lid_PCB" }]);
+        let all = b.clearance_3d(lid).pairs.map(|own| [own.from.kind, own.distanceMm]);
+        same(all, [["part", 0.2], ["part", 0.2], ["board", 0.8]]);
+        let turned = b.clearance_3d(lid + #{ turn: [180, 0, 0], parts: ["R1"] });
+        same([turned.through, turned.pairs[0].depthMm > 0.1], [true, true]);
+        let wrong = "";
+        try { b.clearance_3d(#{ at: [1, 2] }); } catch(err) { wrong = `${err}`; }
+        same(wrong.contains("name its file with step"), true);
+        try { b.clearance_3d(#{ step: "lid.step", at: [1] }); } catch(err) { wrong = `${err}`; }
+        same(wrong.contains("at is [x, y] or [x, y, z]"), true);
+    "#;
+    write(&project.path("own.rhai"), script);
+    let (is_ok, said) = project.with_solids(&["script", "run", "own.rhai"]);
+    assert!(is_ok, "{said}");
+
+    std::fs::create_dir_all(project.path("tests/pcbcraft")).unwrap();
+    let run = |clearance: f64| {
+        let test = format!(
+            r#"{{"type": "Models3D", "spec": {{"project": "../../own.kicad_pro", "cases":
+              [{{"step": "../../lid.step", "at": [25, 25, 0.8], "clearanceMm": {clearance}}}]}}}}"#
+        );
+        write(&project.path("tests/pcbcraft/case.json"), &test);
+        project.with_solids(&["tests", "run", "--name", "case"])
+    };
+    let (is_ok, said) = run(0.15);
+    assert!(is_ok, "{said}");
+    let (is_ok, said) = run(0.25);
+    assert!(!is_ok, "{said}");
+    assert!(
+        said.contains("R1 is 0.20 mm from lid_PCB, less than 0.25 mm"),
+        "{said}"
+    );
+    assert!(!said.contains("the board"), "{said}");
 }

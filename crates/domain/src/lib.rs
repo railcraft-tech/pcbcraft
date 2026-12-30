@@ -6,6 +6,7 @@ pub mod board_update;
 pub mod chart;
 pub mod circuit;
 pub mod cpl;
+pub mod document;
 pub mod drawing;
 pub mod easyeda;
 pub mod electrical;

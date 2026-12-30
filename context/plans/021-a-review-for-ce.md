@@ -15,6 +15,20 @@ Asked on 2026-12-30: a skill with detailed instructions for `pcbcraft.yaml`, for
 | Stage | What | Done when | State |
 |---|---|---|---|
 | 1. Charts | A line of these four tests carries the chart of what it judged, and `export evidence` writes them | A record of a real board shows each curve with its limit | |
-| 2. Report | `pcbcraft export report a.md b.md -o report.pdf`: headings, tables, lists, pictures, links, page numbers, a table of contents | The record of a real board and a written review are one readable PDF | |
+| 2. Report | `pcbcraft export report a.md b.md -o report.pdf`: headings, tables, lists, pictures, links, page numbers, a table of contents | The record of a real board and a written review are one readable PDF | Built 2026-12-30 |
 | 3. Skill | `pcbcraft-certification` | Each file in it that is shown as an example runs | |
 | 4. Prompt template | `review-pcb-ce` | A review of a copy of a real board, from the first question to the PDF | |
+
+### Report
+
+- **`lopdf` writes the file, not `printpdf` 0.7.** `printpdf` puts a random id and the time into every file, allows one bookmark for a page and none below another, has no links inside a document, and embeds fonts unpacked. `lopdf` is the crate below it and in the tree already, so nothing new comes along. `PdfRenderer` keeps `printpdf` for the drawings.
+- **`pulldown-cmark` reads the Markdown** (MIT, without its default features, which would add an HTML writer and a command line). It brings one small crate, `unicase`.
+- **A picture that is missing or no PNG is an error, and no PDF is written.** The report goes to somebody who cannot know that a picture belongs there, and a note scrolls by. The message names all of them at once, each with file and line. The same holds for a picture on the web.
+- **Letters that the font does not have and HTML are notes.** They do not change what the report says, and `�` or the tag is visible in it. ✅ and ❌ are common in what agents write and become ✔ and ✘ without a note, because they say the same.
+- **No oblique fonts.** Those of DejaVu are the upright ones, slanted by 11 degrees, so the PDF slants the upright ones. That saves a file for each face, and slanted text has every letter that upright text has.
+- **The table of contents has no title,** because reports are written in several languages and pcbcraft does not know in which. It comes from three pages and four headings on. The labels of call-outs such as `[!WARNING]` are English, since the writer can use a bold word instead.
+- **The first page has no header.** The title stands there in large letters.
+- **White margins of a picture are cut off.** `export 2d` draws a square, so a long board would be a thin strip in a page of nothing.
+- **The width of columns is tried, not calculated.** No single rule was good for both a table with checksums and one with long sentences. Eight ways are measured, and the lowest table with the fewest cut words wins.
+- A report carries its three fonts whole, some 350 kB packed. Cutting them down to the letters of each report would save most of it and is not done.
+- A wide picture of 2000 pixels is not made smaller. A laboratory may want to look closer.

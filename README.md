@@ -39,6 +39,7 @@ Connecting with GitHub Actions you can monitor components availability more freq
 - `pcbcraft board net-classes` adds, lists, and removes KiCad net classes
 - CLI can be embedded as a GitHub Actions step for constantly checking your board for breaking changes, missing components on the supplier side
 - A4 2D 1:1 printing for physical THT components placement check (`pcbcraft export drawing`)
+- A review in Markdown and the record of the tests as one PDF for a customer or a laboratory (`pcbcraft export report`)
 
 ## Commands
 
@@ -50,6 +51,7 @@ pcbcraft export pos <project.kicad_pro>
 pcbcraft export cpl <project.kicad_pro>
 pcbcraft export gerbers <project.kicad_pro> -o board.zip
 pcbcraft export drawing <project.kicad_pro>
+pcbcraft export report review.md board-evidence.md
 pcbcraft panel make <project.kicad_pro> --rows 2 --columns 3
 pcbcraft export 2d <project.kicad_pro> --symbol J1 --around-space 2mm
 pcbcraft geometry find-symbol J1

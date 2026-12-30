@@ -14,6 +14,8 @@ Wrote /home/me/power-meter/board-evidence.json
 - `board-evidence.md` is a page to read. What failed stands first, then what has no result, and what is in order comes near the end.
 - `board-evidence.json` has everything, for machines and for the archive. Where the page cuts a long list, it says so, and the rest is here.
 
+`pcbcraft export report board-evidence.md` makes a PDF of the page, alone or behind a [review](report.md).
+
 Both come from the same run. Keep them together with the project as it was, for example under the same tag of git.
 
 **The record proves no conformity.** It has calculations and checks of design files, and no measurement. It does not say that the product meets a law or a standard. That is for the manufacturer to decide, and usually needs a laboratory too.

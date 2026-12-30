@@ -9,6 +9,8 @@ description = "PDF drawing renderer"
 [dependencies]
 pcbcraft-domain = { path = "../domain" }
 anyhow = "1"
+# The version that comes with printpdf already.
+lopdf = { version = "0.31", default-features = false }
 png = "0.17"
 printpdf = { version = "0.7", features = ["svg"] }
 # The version whose usvg comes with printpdf already.

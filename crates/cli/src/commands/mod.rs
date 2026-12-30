@@ -36,6 +36,7 @@ pub mod panel;
 pub mod parts;
 pub mod programs;
 pub mod providers;
+pub mod report;
 pub mod schematic;
 pub mod script;
 pub mod skills;
@@ -441,6 +442,19 @@ fn registry() -> Vec<Tool> {
                 &[],
             ),
             run: |cwd, args: args::EvidenceArgs| evidence::export(cwd, &args),
+        },
+        tool! {
+            name: "export_report",
+            description: "Set Markdown files as one PDF on A4 that a customer or a laboratory can read: a title, a table of contents with pages, bookmarks, numbered pages, tables whose head comes again on each page, and PNG pictures with their caption. Give a review that you wrote first and the page of export_evidence behind it, each begins a new page. What it can set: headings, paragraphs, bold, italic, code, nested lists, check boxes, quotes as call-outs, blocks of code, tables with pictures and <br> in their cells, and links to the web. Name a picture relative to its Markdown file, as ![caption](charts/vin.png). A picture that is missing or no PNG is an error with file and line, and nothing is written. Read the notes: they name letters that the font does not have, such as coloured emoji, and lines with other HTML, which stays as text.",
+            input_schema: schema(
+                json!({
+                    "files": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The Markdown files, relative to cwd, in the order in which they stand in the report."},
+                    "output": {"type": "string", "description": "Output PDF, relative to cwd. Defaults to the first file with the ending .pdf, beside it."},
+                    "title": {"type": "string", "description": "The title on the first page and in the header. Defaults to the first heading of the first file."}
+                }),
+                &["files"],
+            ),
+            run: |cwd, args: args::ReportArgs| report::export(cwd, &args),
         },
         tool! {
             name: "export_drawing",

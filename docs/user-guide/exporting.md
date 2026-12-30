@@ -102,6 +102,10 @@ The test [`CplRotation`](tests/CplRotation.md) finds the parts that need a rule,
 
 `pcbcraft export evidence` runs the tests and writes what came out, with the files and programs it is about, for the documentation of a product. See [A record of what was checked](evidence.md).
 
+## A report as PDF
+
+`pcbcraft export report review.md board-evidence.md` sets Markdown files with their pictures as one PDF. See [A report as PDF](report.md).
+
 ## 2D view
 
 `pcbcraft export 2d board.kicad_pro --symbol J1` writes a square PNG framed on that footprint. The picture shows the side that the footprint is on. `--side front` or `--side back` shows the same place from that side, and the file name then says which one. `--around-space` defaults to `5mm`. Without `--symbol`, the picture has the whole face (default `front`, 1024 px). `--labels`, `--grid MM`, and `--highlight NET` name the parts, draw numbered millimetre lines, and pick out nets, as in [Reading a picture](geometry.md#reading-a-picture).

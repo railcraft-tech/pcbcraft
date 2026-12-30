@@ -2,6 +2,12 @@
 
 What changes for whoever uses pcbcraft, newest first. There are no numbered releases yet, so a section is the day on which something came to `main`. Why something is as it is stands in [context/plans](context/plans).
 
+## Unreleased
+
+### Added
+
+- [`export report`](docs/user-guide/report.md) sets one or more Markdown files as one PDF for a customer or a laboratory: a title, a table of contents with pages, bookmarks, tables whose head comes again on each page, PNG pictures with their caption, call-outs, and links. In MCP and scripts it is `export_report`.
+
 ## 2026-12-30
 
 Built after [plan 019](context/plans/019-what-was-left-open.md) and [plan 020](context/plans/020-emc-before-the-board-is-ordered.md).

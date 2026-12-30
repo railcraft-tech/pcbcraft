@@ -1,0 +1,16 @@
+{
+  "project": "board.kicad_pro",
+  "parts": {
+    "supply": { "kind": "voltage", "nets": ["src", "GND"], "points": [[0, 5.35], ["1ms", 5.35], ["1.001ms", 0], ["3.001ms", 0], ["3.002ms", 5.35]] },
+    "lead": { "kind": "resistor", "nets": ["src", "input"], "value": "0.25Ω" },
+    "block": { "kind": "diode", "nets": ["input", "5V_OUT"], "forward": 0.3, "at": 0.2 },
+    "hold": { "kind": "capacitor", "nets": ["5V_OUT", "GND"], "value": "470uF", "esr": "50mΩ" },
+    "load": { "kind": "current", "nets": ["5V_OUT", "GND"], "value": "200mA" }
+  },
+  "time": "6ms",
+  "step": "500ns",
+  "expect": {
+    "holdUp": { "signal": "5V_OUT", "min": "4.5V" },
+    "recharge": { "signal": "I(lead)", "max": "3A" }
+  }
+}

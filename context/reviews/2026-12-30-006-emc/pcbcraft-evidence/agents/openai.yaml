@@ -1,0 +1,3 @@
+interface:
+  display_name: "PCBcraft Evidence"
+  short_description: "Draft EMC and RED reports from PCBcraft JSON"

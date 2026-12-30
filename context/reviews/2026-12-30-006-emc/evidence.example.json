@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "pcbcraft.evidence/1-draft",
+  "purpose": "pre-compliance",
+  "synthetic": true,
+  "product": {"id": "example-dc-controller", "revision": "B", "firmware": "demo-1", "radio": false},
+  "profile": "product.example.yaml",
+  "run": {
+    "id": "example-01",
+    "pcbcraft": "0.1.0",
+    "solver": "ngspice 47",
+    "inputs": ["hold-up.spec.json", "dropout.rhai"],
+    "model": "Synthetic DC circuit. No host board parasitics or firmware model."
+  },
+  "results": [
+    {
+      "id": "E03-A",
+      "test": "E03",
+      "scenario": "interruption",
+      "mode": "active",
+      "port": "J1",
+      "kind": "simulation",
+      "method": {"reference": "IEC 61000-4-29", "edition": null, "role": "context"},
+      "source": "hold-up.spec.json",
+      "conditions": {"durationMs": 2, "loadA": 0.2, "capacitanceUf": 470},
+      "metric": "minimum rail voltage relative to GND",
+      "value": 4.13822, "unit": "V",
+      "criterion": {"operator": ">=", "value": 4.5, "source": "Example design budget B1"},
+      "margin": -0.36178, "status": "outside-target"
+    },
+    {
+      "id": "E03-B",
+      "test": "E03",
+      "scenario": "interruption",
+      "mode": "active",
+      "port": "J1",
+      "kind": "simulation",
+      "method": {"reference": "IEC 61000-4-29", "edition": null, "role": "context"},
+      "source": "dropout.rhai",
+      "conditions": {"durationMs": 2, "loadA": 0.2, "capacitanceUf": 1000},
+      "metric": "minimum rail voltage relative to GND",
+      "value": 4.58966, "unit": "V",
+      "criterion": {"operator": ">=", "value": 4.5, "source": "Example design budget B1"},
+      "margin": 0.08966, "status": "within-target"
+    },
+    {
+      "id": "E04-A",
+      "test": "E04",
+      "scenario": "usb-discharge",
+      "mode": "active",
+      "port": "J2",
+      "kind": "planned",
+      "method": {"reference": "IEC 61000-4-2", "edition": null, "role": "context"},
+      "status": "unassessed",
+      "reason": "Missing discharge path, stimulus and shield bond."
+    }
+  ],
+  "gaps": [
+    "Product standard and editions remain unassessed.",
+    "No physical measurements or firmware recovery log.",
+    "The adapter and USB shield bond are unknown."
+  ],
+  "attachments": [],
+  "review": {"state": "draft", "reviewer": null}
+}

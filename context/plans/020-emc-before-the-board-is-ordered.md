@@ -1,0 +1,44 @@
+# EMC before the board is ordered
+
+Started on 2026-12-30, after [plan 019](019-what-was-left-open.md). It builds what the [engineering review](../reviews/2026-12-30-006-emc/README.md) and [plan 018](018-emc-and-red.md) propose. Those two say why and what. This plan says what is built, what is not, and where things stand.
+
+The order is the wish of the user: everything about EMC as soon as possible, with an installed version after each stage, and RED last.
+
+## Checked before the start
+
+| Claim of the review | Found |
+|---|---|
+| `tests init type` drops the comments in `pcbcraft.yaml` | Right, tried on a copy |
+| A baseline from a run without ngspice makes the next run green, and nothing was simulated | Right: `✓ Simulation: hold`, exit code 0. It is the same for every error of a test, such as a part that does not exist |
+| `return-path` is slow and has to run on several threads | Was right. Plan 019 made it look for places side by side: `video` takes 0.8 s, and the aim was 1.5 s |
+| 33 proposals fit into four new test types, two extended ones, and an export | A good cut. Checks are grouped by what they take in and which program they need, not by standard |
+| The numbers E01 to R16 do not belong into the code | Right. Names of checks say what they do |
+
+## Stages
+
+Each stage can be used by itself. It ends with its tests, the user guide, the skill `emc`, `ARCHITECTURE.md`, `CHANGELOG.md`, and an installed version.
+
+| Stage | What | Done when | State |
+|---|---|---|---|
+| 1. Honest results | A missing program is an error of its own (`ports::ProgramMissing`). It never gets into a baseline and is never known. The end of a run says once which tests have no result and how to install the program. `<error>` in JUnit. Comments in `pcbcraft.yaml` stay. A line that is skipped is not simulated | With `NGSPICE=/nope` a mixed run fails only the simulated tests and never turns green with a baseline | open |
+| 2. The product and its ports | `product.ports` and `product.frequencies` in `pcbcraft.yaml`, read by `EMCValidator`. The check `port-protection`: each pin that leaves the product has a clamp or a filter, or is named as bare | A project without `product` gives the same output but for a note. A bare pin beside a protected one is found | open |
+| 3. Filters and supplies | The test `FrequencyResponse`: an impedance or a transfer stays below a limit from one frequency to another. `Simulation` gets the longest time beyond a level, and energy. The scripts `emi-filter` and `pdn` | The experiments 1 and 4 of the review give the same numbers as tests. Without the damping branch the filter test fails near 340 kHz | open |
+| 4. Disturbances at a port | The test `PortImmunity` with `dip`, `esd`, `surge`, and `burst`, and a script for each. The inductance of the return comes from the layout, by `b.inductance` | The experiments 2, 3, 5, and 6 are repeated. Each generator is tested open and shorted before it meets a circuit | open |
+| 5. Measured traces | The test `SpectrumLimits`: a CSV file of an analyser or a simulation against a limit line with its source. `harmonic-limits` uses the same comparison | A peak trace against a quasi-peak limit is refused, and so is a band without points. `harmonic-limits` gives its old output | open |
+| 6. Evidence | `pcbcraft export evidence` for the results of a run, and the skill `pcbcraft-evidence` | Failed, passed, skipped, and missing results are all in the file. No missing value becomes a zero | open |
+| 7. RED | `product.radio` and the test `RadioIntegration`: the keep-out of the antenna on every layer, the radiated power by mode and antenna, and the distance for exposure. What only documents can show goes into the export | The table of plan 018 is repeated: 18 dBm passes, 21 dBm fails, an unknown gain warns and gives no number | open |
+
+Stage 5 comes before RED, because the power density, the bandwidth, and the unwanted emissions of a transmitter are traces against a limit too.
+
+## Not built
+
+| Proposal | Why |
+|---|---|
+| E07 conducted emissions, E09 conducted RF immunity | The linear part is `FrequencyResponse`. The rest needs an artificial network and a receiver that were compared with a real one. After stage 5 a measured trace can be compared with the simulation, and then it is worth it |
+| The receiver of E08 with a quasi-peak detector | Nothing here to test it against. `SpectrumLimits` reads what a real receiver measured |
+| E11 to E14 as tests | A run takes minutes to hours, and no scene was compared with a measurement yet. A test would give a number that nobody can judge |
+| E15 magnetic field of the mains, E16 harmonics of the mains current, E17 flicker | They wait for the first product that needs them. A trace for E16 can be judged with `SpectrumLimits` |
+| R08 to R10 and R12 to R16 as tests | They are logs, documents, and decisions of the manufacturer. A test could only ask whether a file exists |
+| `scenarios`, `environment`, `enclosure`, and a list of standards in `product` | A key comes with the first code that reads it |
+
+## Decisions on the way

@@ -1,0 +1,9 @@
+# Proposed block for pcbcraft.yaml, which does not know it yet. See "Implementation plan" in README.md.
+product:
+  ports:                # what a cable or a hand reaches
+    J1: { cable: 1.5m }
+    J2: { cable: 2m, shielded: true }
+    SW1: {}
+  frequencies:          # what switches or oscillates: a part or a net
+    U3: 500kHz
+    CLK: 25MHz

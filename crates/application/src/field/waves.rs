@@ -180,11 +180,14 @@ impl FieldsWork {
         Ok(())
     }
 
-    fn answer(&self, plate: Plate, run: &WaveRun) -> Value {
+    /// `seen` is how much of the ringing was left when somebody looked last. After
+    /// that there is not more of it, whatever the few steps until the end say.
+    fn answer(&self, plate: Plate, run: &WaveRun, seen: Option<f64>) -> Value {
         let waves = &self.scene.waves;
         let quiet = run.is_quiet.then(Waves::ringing_when_quiet);
         let measured = waves.ringing_left(&run.signals);
-        let ringing = measured.into_iter().chain(quiet).reduce(f64::min);
+        let known = [measured, quiet, seen].into_iter().flatten();
+        let ringing = known.reduce(f64::min);
         let mut left_out = self.left_out();
         left_out.extend(warns_of_ringing(ringing, self.ringing));
         let hertz = |point: usize| waves.hertz * point as f64 / self.points as f64;
@@ -375,15 +378,16 @@ pub fn fields(
         next: 5.0,
     };
     let start = left();
+    let mut seen = None;
     let run = solver.run(waves, start, &mut |signals| {
         let spent = start.saturating_sub(left()).as_secs_f64();
-        let ringing = waves.ringing_left(signals);
-        if let Some(text) = progress.after(spent, signals, ringing) {
+        seen = waves.ringing_left(signals);
+        if let Some(text) = progress.after(spent, signals, seen) {
             say(&text);
         }
-        ringing.is_some_and(|left| left < work.ringing)
+        seen.is_some_and(|left| left < work.ringing)
     })?;
-    Ok(work.answer(plate, &run))
+    Ok(work.answer(plate, &run, seen))
 }
 
 #[cfg(test)]

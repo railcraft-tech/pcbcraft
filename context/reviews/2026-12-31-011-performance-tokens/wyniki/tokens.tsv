@@ -1,0 +1,20 @@
+source	bytes	o200k_base
+tools/list (52)	80410	19051
+subset/7	10364	2450
+without repeated cwd description	75158	18167
+emc	34675	9438
+lcsc	9729	2510
+pcb-automated-tests	5020	1257
+pcbcraft	33514	8689
+pcbcraft-certification	9125	2235
+pcbcraft-evidence	6830	1708
+pcbcraft-fields	9489	2704
+pcbcraft-ghdl	19858	5748
+pcbcraft-kicad	9997	2655
+pcbcraft-schematic	12379	3436
+pcbcraft-scripting	31773	9117
+pcbcraft-spice	16659	4920
+review-pcb-ce	6679	1655
+pcbcraft/Geometry	2842	743
+pcbcraft-scripting/Rules	5114	1570
+Board/pad section	125	43

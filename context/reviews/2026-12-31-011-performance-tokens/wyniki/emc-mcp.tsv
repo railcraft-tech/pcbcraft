@@ -1,0 +1,6 @@
+project	case	status	n	median_ms	samples_ms	rchar_B	RSS_KiB	HWM_KiB	params_tok	blocks_B	text_tok	refused_KiB
+jetson-agx-thor-baseboard	all-except-impedance	limit	1	148825.760	148825.760	276446306	697084	5137428	54	442	139	290
+jetson-agx-thor-baseboard	also-no-converter	limit	1	6696.391	6696.391	21973214	725176	5137428	61	442	139	289
+jetson-agx-thor-baseboard	prepare	ok	1	3723.578	3723.578	276446593	1385840	1466176	194	2100+152	627	-
+jetson-agx-thor-baseboard	disabled	ok	3	278.336	278.351,278.336,277.894	21973552	1385840	1466176	194	2100+152	627	-
+jetson-agx-thor-baseboard	skipped	ok	3	3022.988	3281.439,3022.988,3013.303	21973717	1502348	1639164	194	2100+152	627	-

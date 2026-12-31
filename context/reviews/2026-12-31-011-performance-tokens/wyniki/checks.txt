@@ -1,0 +1,7 @@
+C1-C10 refs, anchors and ordered net lists equal
+NetNames {'failed': 168, 'skipped': 0, 'tests': 883, 'warnings': 0, 'withoutResult': 0} findings=168
+baseline {'new': 0, 'known': 168, 'gone': 0} 883 test rows, no new findings
+RoutingAngles {'failed': 3, 'skipped': 0, 'tests': 149, 'warnings': 146, 'withoutResult': 0} findings=1465
+same track counts (1387 nets, 22151 shapes)
+cap-loops U7 outputs equal, 641 bytes
+cap-loops U65 outputs equal, 1856 bytes

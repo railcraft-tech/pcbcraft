@@ -39,7 +39,7 @@ pub use erc::ErcValidator;
 pub use init::{relative_path, write_one, write_scaffold};
 pub(crate) use jlcpcb_dfm::body_shapes;
 pub use jlcpcb_dfm::{smallest, Smallest, JLCPCBDFM};
-pub use report::{FoundIn, RunReport, TestName, TestResult};
+pub use report::{FindingSeverity, FoundIn, RunReport, TestName, TestResult};
 pub use scheduler::{
     known_types, order, run_tests, run_tests_skipping, schema_problems, LoadedTest, RunTotals,
     TestContext,

@@ -204,15 +204,21 @@ pub fn write_report(path: &Path, report: &Report) -> Result<()> {
 
 /// Forwards every event, and keeps the lines and a JUnit report of the same run.
 pub struct Capture<P> {
-    inner: P,
+    inner: Option<P>,
+    junit: bool,
     report: Report,
     lines: Vec<TestLine>,
 }
 
 impl<P> Capture<P> {
     pub fn new(inner: P) -> Self {
+        Self::with_outputs(Some(inner), true)
+    }
+
+    pub fn with_outputs(inner: Option<P>, junit: bool) -> Self {
         Self {
             inner,
+            junit,
             report: Report {
                 elapsed: Duration::ZERO,
                 suites: Vec::new(),
@@ -235,19 +241,28 @@ impl<P: TestPrinter> TestPrinter for Capture<P> {
             message: own.problems.join("\n"),
         };
         self.report.errors = files.iter().map(case).collect();
-        self.inner.broken_files(files);
+        if let Some(inner) = &mut self.inner {
+            inner.broken_files(files);
+        }
     }
 
     fn suite(&mut self, header: &SuiteHeader) {
-        self.report.suites.push(Suite {
-            name: header.name.clone(),
-            cases: Vec::new(),
-        });
-        self.inner.suite(header);
+        if self.junit {
+            self.report.suites.push(Suite {
+                name: header.name.clone(),
+                cases: Vec::new(),
+            });
+        }
+        if let Some(inner) = &mut self.inner {
+            inner.suite(header);
+        }
     }
 
     fn test_line(&mut self, line: &TestLine) {
-        if self.report.suites.last().map(|suite| suite.name.as_str()) != Some(line.group.as_str()) {
+        if self.junit
+            && self.report.suites.last().map(|suite| suite.name.as_str())
+                != Some(line.group.as_str())
+        {
             self.report.suites.push(Suite {
                 name: line.group.clone(),
                 cases: Vec::new(),
@@ -264,16 +279,22 @@ impl<P: TestPrinter> TestPrinter for Capture<P> {
             });
         }
         self.lines.push(line.clone());
-        self.inner.test_line(line);
+        if let Some(inner) = &mut self.inner {
+            inner.test_line(line);
+        }
     }
 
     fn separator(&mut self) {
-        self.inner.separator();
+        if let Some(inner) = &mut self.inner {
+            inner.separator();
+        }
     }
 
     fn summary(&mut self, summary: &RunSummary) {
         self.report.elapsed = summary.elapsed;
-        self.inner.summary(summary);
+        if let Some(inner) = &mut self.inner {
+            inner.summary(summary);
+        }
     }
 }
 

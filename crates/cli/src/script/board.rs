@@ -7,9 +7,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pcbcraft_application::geometry::{
-    board_summary, centre_json, distance_json, escape_pad, escape_part, find_pad, find_symbol,
-    nearest_json, net_pads, outline_map, point_from_json, point_json, round_mm, select_shapes,
-    shape_map, window_json, DraftPicture, EscapeOptions, NearestOptions, Refilled, ShapeFilter,
+    board_outline, board_summary, centre_json, distance_json, escape_pad, escape_part, find_pad,
+    find_symbol, nearest_json, net_pads, outline_map, point_from_json, point_json, round_mm,
+    select_shapes, shape_map, window_json, DraftPicture, EscapeOptions, NearestOptions, Refilled,
+    ShapeFilter,
 };
 use pcbcraft_application::ports::DraftFindings;
 use pcbcraft_domain::geometry::{self as domain, parse_window, BoardGeometry, Window};
@@ -88,12 +89,21 @@ pub fn register(registrar: &mut Registrar, session: &Rc<Session>) {
     registrar.getter("Board", "path", |board: &mut Board| -> String {
         board.0.loaded.saved.path.display().to_string()
     });
-    for (member, key) in [
-        ("layers", "copperLayers"),
-        ("outline", "outline"),
-        ("parts", "footprints"),
-        ("nets", "nets"),
-    ] {
+    registrar.getter(
+        "Board",
+        "layers",
+        |board: &mut Board| -> Fallible<Dynamic> {
+            dynamic("Board", json!(board.geometry().copper_layers))
+        },
+    );
+    registrar.getter(
+        "Board",
+        "outline",
+        |board: &mut Board| -> Fallible<Dynamic> {
+            dynamic("Board", json!(board_outline(board.geometry())))
+        },
+    );
+    for (member, key) in [("parts", "footprints"), ("nets", "nets")] {
         registrar.getter(
             "Board",
             member,

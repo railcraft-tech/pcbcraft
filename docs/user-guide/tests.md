@@ -95,7 +95,7 @@ Every finding has `test`, `file`, `severity` (`error` or `warning`), and `messag
 
 `EMCValidator` fills most of them. `JLCPCBDFM` has the values, and the place for `body-to-edge` and the gaps between copper; the other places are in `message`. `RoutingAngles`, `ERCValidator`, and `DRCValidator` give the place. With `--baseline`, `findings` has only the new ones, and `baseline` counts `new`, `known`, and `gone`.
 
-In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` returns.
+In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` returns. Use `--summary` for JSON counts and a small sample of findings. Add `--report-json reports/run.json` to save the complete report from the same run. These options work with `tests run` and `tests single-run`. The report destination must be a new file.
 
 ## Create
 

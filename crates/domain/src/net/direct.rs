@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::geometry::{
-    contains, distance_to_segment, filled_separation, stadium, Outline, PieceKind, Point,
-    TrackLayout, TrackPiece, JOIN_MM,
+    contains, distance_to_segment, filled_separation, outline_window, stadium, Outline, PieceKind,
+    Point, TrackLayout, TrackPiece, Window, JOIN_MM,
 };
 use crate::net::connection::pin_ord;
 use crate::net::{Connection, Pin};
@@ -21,15 +21,24 @@ pub fn direct_connections(name: &str, pins: &[Pin], layout: &TrackLayout) -> Vec
         return Vec::new();
     }
     let graph = copper_graph(name, layout, &terminals);
-    let mut attached: Vec<Vec<Key>> = Vec::new();
+    let node_index = NodeIndex::new(&graph.nodes);
+    let reach = graph.reach.iter().copied().fold(JOIN_MM, f64::max);
+    let mut attached: Vec<Vec<usize>> = Vec::new();
     let mut pins_at: HashMap<Key, Vec<usize>> = HashMap::new();
     for (index, terminal) in terminals.iter().enumerate() {
         let mut keys = Vec::new();
-        for (node, key) in graph.nodes.iter().enumerate() {
-            if terminal.layers.iter().any(|layer| layer == &key.layer)
-                && terminal.reaches(key.point(), graph.reach[node])
-            {
-                keys.push(key.clone());
+        let window = terminal.bounds().grown((reach + JOIN_MM).max(PAD_SNAP_MM));
+        let mut candidates: Vec<_> = terminal
+            .layers
+            .iter()
+            .flat_map(|layer| node_index.within(layer, window))
+            .collect();
+        candidates.sort_unstable();
+        candidates.dedup();
+        for node in candidates {
+            let key = &graph.nodes[node];
+            if terminal.reaches(key.point(), graph.reach[node]) {
+                keys.push(node);
                 pins_at.entry(key.clone()).or_default().push(index);
             }
         }
@@ -71,6 +80,14 @@ struct Terminal {
 }
 
 impl Terminal {
+    fn bounds(&self) -> Window {
+        let corners = self
+            .outlines
+            .iter()
+            .flat_map(|outline| outline_window(outline).corners());
+        Window::around(self.anchors.iter().copied().chain(corners))
+    }
+
     /// Whether copper of radius `reach` around `point` (a track end or a via)
     /// touches this pad.
     fn reaches(&self, point: Point, reach: f64) -> bool {
@@ -87,6 +104,49 @@ impl Terminal {
         };
         self.outlines.iter().any(|outline| {
             contains(outline, point) || filled_separation(&copper, outline).distance <= JOIN_MM
+        })
+    }
+}
+
+/// Candidate nodes on each layer, sorted along both axes. Scan the shorter
+/// range of the two, then apply the original copper contact test.
+struct NodeIndex<'a> {
+    nodes: &'a [Key],
+    by_layer: HashMap<&'a str, [Vec<usize>; 2]>,
+}
+
+impl<'a> NodeIndex<'a> {
+    fn new(nodes: &'a [Key]) -> Self {
+        let mut by_layer = HashMap::<_, [Vec<usize>; 2]>::new();
+        for (index, node) in nodes.iter().enumerate() {
+            let [x, y] = by_layer.entry(node.layer.as_str()).or_default();
+            x.push(index);
+            y.push(index);
+        }
+        for [x, y] in by_layer.values_mut() {
+            x.sort_unstable_by_key(|&index| nodes[index].x);
+            y.sort_unstable_by_key(|&index| nodes[index].y);
+        }
+        Self { nodes, by_layer }
+    }
+
+    fn within(&self, layer: &str, window: Window) -> impl Iterator<Item = usize> + '_ {
+        let candidates = self.by_layer.get(layer).map_or(&[][..], |[x, y]| {
+            let range = |sorted: &[usize], axis: fn(Point) -> f64, min, max| {
+                let at = |i: usize| axis(self.nodes[i].point());
+                sorted.partition_point(|&i| at(i) < min)..sorted.partition_point(|&i| at(i) <= max)
+            };
+            let xs = range(x, |p| p.x, window.x_min, window.x_max);
+            let ys = range(y, |p| p.y, window.y_min, window.y_max);
+            if xs.len() <= ys.len() {
+                &x[xs]
+            } else {
+                &y[ys]
+            }
+        });
+        candidates.iter().copied().filter(move |&i| {
+            let point = self.nodes[i].point();
+            window.contains_x(point.x) && window.contains_y(point.y)
         })
     }
 }
@@ -182,31 +242,56 @@ fn copper_graph(name: &str, layout: &TrackLayout, terminals: &[Terminal]) -> Gra
     // pads it runs over. The track is a chain through them in order, so a pad
     // in the middle splits the run.
     let mut extra = Vec::new();
-    for node in &nodes {
-        let point = node.point();
-        for via in layout.vias.iter().filter(|via| via.net == name) {
-            if via.layers.iter().any(|layer| layer == &node.layer)
-                && distance(point, via.at) <= via.size / 2.0 + JOIN_MM
-            {
-                extra.push((node.clone(), key(via.at, &node.layer)));
+    let index = NodeIndex::new(&nodes);
+    let mut via_joins = Vec::new();
+    for (order, via) in layout.vias.iter().filter(|via| via.net == name).enumerate() {
+        let reach = via.size / 2.0 + JOIN_MM;
+        let window = Window::square(via.at.x, via.at.y, 0.0).grown(reach + JOIN_MM);
+        for layer in &via.layers {
+            let via_key = key(via.at, layer);
+            for candidate in index.within(layer, window) {
+                let node = &nodes[candidate];
+                if distance(node.point(), via.at) <= reach {
+                    via_joins.push((candidate, order, via_key.clone()));
+                }
             }
         }
     }
+    // Keep the walk's original adjacency order (first node, then via).
+    via_joins.sort_unstable_by_key(|(node, via, _)| (*node, *via));
+    via_joins.dedup_by_key(|(node, via, _)| (*node, *via));
+    extra.extend(
+        via_joins
+            .into_iter()
+            .map(|(i, _, key)| (nodes[i].clone(), key)),
+    );
+    let pad_bounds: Vec<_> = terminals.iter().map(Terminal::bounds).collect();
     for piece in layout.pieces.iter().filter(|piece| piece.net == name) {
         let PieceKind::Segment { start, end } = piece.kind else {
             continue;
         };
         let touches =
             |point: Point| distance_to_segment(point, start, end) <= piece.width / 2.0 + JOIN_MM;
-        let mut stops: Vec<Key> = nodes
-            .iter()
-            .filter(|node| node.layer == piece.layer && touches(node.point()))
-            .cloned()
+        let window = Window::around([start, end].into_iter())
+            .grown(piece.width.max(JOIN_MM) / 2.0 + 2.0 * JOIN_MM);
+        let mut candidates: Vec<usize> = index
+            .within(&piece.layer, window)
+            .filter(|&i| touches(nodes[i].point()))
             .collect();
+        // Keep the original node order when two stops project to the same point.
+        candidates.sort_unstable();
+        let mut stops: Vec<Key> = candidates.into_iter().map(|i| nodes[i].clone()).collect();
         let copper = stadium(start, end, piece.width.max(JOIN_MM));
         for terminal in terminals
             .iter()
-            .filter(|terminal| terminal.layers.contains(&piece.layer))
+            .zip(&pad_bounds)
+            .filter_map(|(terminal, bounds)| {
+                let meets = bounds.x_max >= window.x_min
+                    && bounds.x_min <= window.x_max
+                    && bounds.y_max >= window.y_min
+                    && bounds.y_min <= window.y_max;
+                (meets && terminal.layers.contains(&piece.layer)).then_some(terminal)
+            })
         {
             let crossed = terminal
                 .outlines
@@ -305,17 +390,15 @@ fn key(point: Point, layer: &str) -> Key {
 
 fn walk(
     graph: &Graph,
-    attached: &[Vec<Key>],
+    attached: &[Vec<usize>],
     pins_at: &HashMap<Key, Vec<usize>>,
     start: usize,
 ) -> Vec<usize> {
     let mut seen = HashSet::new();
     let mut queue = VecDeque::new();
-    for key in &attached[start] {
-        if let Some(index) = graph.nodes.iter().position(|node| node == key) {
-            if seen.insert(index) {
-                queue.push_back(index);
-            }
+    for &index in &attached[start] {
+        if seen.insert(index) {
+            queue.push_back(index);
         }
     }
     let mut found = Vec::new();

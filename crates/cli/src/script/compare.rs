@@ -58,22 +58,32 @@ where
 
 struct Notes {
     session: Rc<Session>,
-    /// A loop says each thing once.
-    said: RefCell<BTreeSet<String>>,
+    /// One example per operator position and type.
+    said: RefCell<BTreeSet<(Option<String>, Option<usize>, Option<usize>, &'static str)>>,
 }
 
 impl Notes {
     /// Only a text that reads as the same value is worth a word. A script may
     /// ask whether a width is `"auto"` or a number.
-    fn unequal<T>(&self, context: &NativeCallContext, kind: &str, value: &T, text: &str)
+    fn unequal<T>(&self, context: &NativeCallContext, kind: &'static str, value: &T, text: &str)
     where
         T: Display + FromStr + PartialEq,
     {
         if !text.parse::<T>().is_ok_and(|read| read == *value) {
             return;
         }
-        let file = context.call_source().map(|file| format!("{file}, "));
-        let line = context.call_position().line();
+        let position = context.call_position();
+        let source = context.call_source();
+        if !self.said.borrow_mut().insert((
+            source.map(str::to_string),
+            position.line(),
+            position.position(),
+            kind,
+        )) {
+            return;
+        }
+        let file = source.map(|file| format!("{file}, "));
+        let line = position.line();
         let line = line.map(|line| format!("line {line}: "));
         let note = format!(
             "{}{}the {kind} {value} is not equal to the text \"{text}\". Compare with {value} \
@@ -81,8 +91,6 @@ impl Notes {
             file.unwrap_or_default(),
             line.unwrap_or_default(),
         );
-        if self.said.borrow_mut().insert(note.clone()) {
-            self.session.note(&note);
-        }
+        self.session.note(&note);
     }
 }

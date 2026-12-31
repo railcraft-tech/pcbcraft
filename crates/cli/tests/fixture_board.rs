@@ -227,6 +227,25 @@ fn repeated_mcp_geometry_calls_agree() {
     }
     assert_eq!(answers[0], answers[1]);
     assert!(answers[0].as_str().unwrap().contains("\"edgeToEdgeMm\""));
+
+    let mut dumps = Vec::new();
+    for (id, output) in [(4, None), (5, Some("inline"))] {
+        let mut arguments = serde_json::json!({"cwd": board.0, "window": "21-25x19-22"});
+        if let Some(output) = output {
+            arguments["output"] = output.into();
+        }
+        let request = serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "geometry_dump", "arguments": arguments}
+        });
+        send(&mut stdin, &request.to_string());
+        let reply: Value = serde_json::from_str(&read_line(&mut stdout)).unwrap();
+        assert_ne!(reply["result"]["isError"], Value::Bool(true), "{reply}");
+        dumps.push(reply["result"]["content"][0]["text"].clone());
+    }
+    assert_eq!(dumps[0], dumps[1]);
+    let data: Value = serde_json::from_str(dumps[0].as_str().unwrap()).unwrap();
+    assert!(data["layers"].is_object(), "{data}");
 }
 
 fn send(stdin: &mut impl Write, line: &str) {
@@ -393,6 +412,89 @@ fn a_test_run_as_json_has_the_findings_and_the_exit_code() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     assert!(!output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn a_short_test_report_keeps_the_exit_code_and_saves_the_full_json() {
+    let board = Board::with_a_thin_via("tests-summary");
+    let spec = Some(r#"{"project":"board.kicad_pro"}"#);
+    let args = [
+        "tests",
+        "single-run",
+        "JLCPCBDFM",
+        "--summary",
+        "--report-json",
+        "report.json",
+    ];
+    let short = board.run(&args, spec);
+    assert_eq!(short.status.code(), Some(1), "{short:?}");
+    let short: Value = serde_json::from_slice(&short.stdout).unwrap();
+    let saved = std::fs::read(board.0.join("report.json")).unwrap();
+    let full: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(short["summary"], full["summary"]);
+    assert_eq!(short["ok"], false);
+    assert_eq!(
+        short["findingCount"],
+        full["findings"].as_array().unwrap().len()
+    );
+    assert!(short.get("tests").is_none());
+    let normal = board.run(
+        &["tests", "single-run", "JLCPCBDFM", "--format", "json"],
+        spec,
+    );
+    assert_eq!(
+        full,
+        serde_json::from_slice::<Value>(&normal.stdout).unwrap()
+    );
+    let exists = board.run(&args, spec);
+    assert!(!exists.status.success());
+    assert_eq!(std::fs::read(board.0.join("report.json")).unwrap(), saved);
+}
+
+#[test]
+fn overview_matches_full_summary_and_pages_retain_the_original_order() {
+    let board = Board::new("overview");
+    let full = board.json(&["board", "summary"]);
+    let short = board.json(&["board", "summary", "--overview"]);
+    for key in ["outline", "copperLayers", "board", "openInKicad"] {
+        assert_eq!(full[key], short[key], "{key}");
+    }
+    let mut parts = Vec::new();
+    let mut nets = Vec::new();
+    let mut offset = 0;
+    loop {
+        let page = board.json(&[
+            "board",
+            "summary",
+            "--limit",
+            "1",
+            "--offset",
+            &offset.to_string(),
+        ]);
+        parts.extend_from_slice(page["footprints"].as_array().unwrap());
+        nets.extend_from_slice(page["nets"].as_array().unwrap());
+        let Some(next) = page["nextOffset"].as_u64() else {
+            break;
+        };
+        assert_eq!(next, offset + 1);
+        offset = next;
+    }
+    assert_eq!(parts, *full["footprints"].as_array().unwrap());
+    assert_eq!(nets, *full["nets"].as_array().unwrap());
+    assert_eq!(short["footprintCount"], parts.len());
+    assert_eq!(short["netCount"], nets.len());
+}
+
+#[test]
+fn script_api_returns_the_linked_method_and_its_signatures() {
+    let board = Board::new("script-api-section");
+    let section = board.run(&["script", "api", "Board.md#padreference-number"], None);
+    assert!(section.status.success(), "{section:?}");
+    let body = String::from_utf8(section.stdout).unwrap();
+    assert!(body.starts_with("### .pad(reference, number)"), "{body}");
+    assert!(body.contains("Board.pad("), "{body}");
+    assert!(!body.contains("### .pads("), "{body}");
+    assert!(!body.contains("Board.pads("), "{body}");
 }
 
 #[test]

@@ -84,8 +84,14 @@ impl Comparison {
     pub fn new(known: Option<&Baseline>) -> Self {
         let left = known.map(|baseline| {
             let mut left = baseline.findings.clone();
-            for text in left.values_mut().flatten() {
-                *text = remembered(text).to_string();
+            for (name, findings) in &mut left {
+                for text in findings {
+                    *text = if name == "EMCValidator.converter-loop" {
+                        without_converter_estimate(remembered(text))
+                    } else {
+                        remembered(text).to_string()
+                    };
+                }
             }
             left
         });
@@ -200,6 +206,18 @@ impl Comparison {
     }
 }
 
+/// Older converter-loop findings put an estimate immediately after the distance.
+fn without_converter_estimate(text: &str) -> String {
+    if let Some((before, after)) = text.split_once(" mm and about ") {
+        if let Some((nh, rest)) = after.split_once(" nH from ") {
+            if nh.parse::<f64>().is_ok() {
+                return format!("{before} mm from {rest}");
+            }
+        }
+    }
+    text.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,6 +306,29 @@ mod tests {
                 assert_eq!((next.status, run.counts().unwrap().new), (Passed, 0));
             }
         }
+    }
+
+    #[test]
+    fn older_converter_loop_estimates_do_not_make_a_known_warning_new() {
+        let older = json!({"version": 1, "findings": {
+            "EMCValidator.converter-loop": ["U1: 9.0 mm and about 4.1 nH from VIN, more than 6 mm"]
+        }});
+        let older = Baseline::parse(&older.to_string()).unwrap();
+        let mut run = Comparison::new(Some(&older));
+        let mut current = line(
+            "converter-loop",
+            &[(Warning, "U1: 9.0 mm from VIN, more than 6 mm")],
+        );
+        run.apply("EMCValidator", &mut current);
+        assert_eq!(current.status, Passed);
+        assert_eq!(
+            run.counts(),
+            Some(BaselineCounts {
+                new: 0,
+                known: 1,
+                gone: 0
+            })
+        );
     }
 
     #[test]

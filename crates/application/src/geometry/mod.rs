@@ -80,7 +80,7 @@ pub use shapes::{
 };
 pub use sheet::Sheet;
 pub use stitch::{StitchOptions, StitchTo};
-pub use summary::board_summary;
+pub use summary::{board_outline, board_overview, board_summary, board_summary_page};
 pub(crate) use unroute::foreign_on_pads;
 pub use unroute::Selection;
 pub use unrouted::{unrouted_json, BoardItem};

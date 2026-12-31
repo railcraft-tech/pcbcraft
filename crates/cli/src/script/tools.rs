@@ -90,7 +90,10 @@ fn machine_format(tool: &Tool, args: &serde_json::Map<String, Value>) -> Option<
 /// back to it.
 fn tool_error(tool: &Tool, outcome: &Outcome, position: Position) -> Box<EvalAltResult> {
     let output = match &outcome.product {
-        Product::Text(text) | Product::Data { text, .. } => text.trim_end(),
+        Product::Text(text)
+        | Product::Data {
+            text: Some(text), ..
+        } => text.trim_end(),
         _ => "",
     };
     let notes = outcome.notes.trim_end();

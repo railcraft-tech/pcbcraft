@@ -113,8 +113,15 @@ pub fn inductance(
 
 /// Around a loop: from some pads through a part and back to other pads of a net.
 /// `None` when no copper joins them, or when nobody can say.
-pub(crate) fn loop_nh(plate: Plate, from: &[usize], through: &str, to: &[usize]) -> Option<f64> {
-    let stack = plate.stack().ok()?;
+pub(crate) fn loop_nh(plate: Plate, from: &[usize], through: &str, to: &[usize]) -> Result<f64> {
+    // At most 4,096 pieces in the dense solver for an EMC report. Its
+    // matrices and temporary copies grow quadratically with that count.
+    const MAX_PIECES: usize = 4096;
+    let stack = plate.stack()?;
+    let net = to
+        .first()
+        .and_then(|&pad| plate.board.shapes[pad].net.as_deref())
+        .ok_or_else(|| anyhow::anyhow!("no return pad with a net"))?;
     let args = InductanceArgs {
         through: Some(Names::One(through.into())),
         ..InductanceArgs::default()
@@ -122,13 +129,13 @@ pub(crate) fn loop_nh(plate: Plate, from: &[usize], through: &str, to: &[usize])
     let ask = Ask {
         plate,
         stack: &stack,
-        net: plate.board.shapes[*to.first()?].net.as_deref()?,
+        net,
         args: &args,
         unfitted: &BTreeSet::new(),
         back: Some((String::new(), to.to_vec())),
     };
-    let question = ask.question(String::new(), from.to_vec()).ok()?;
-    Some(ask.way(&question).ok()?.nh)
+    let question = ask.question(String::new(), from.to_vec())?;
+    Ok(ask.way_with_limit(&question, MAX_PIECES)?.nh)
 }
 
 /// The answer for one pad.
@@ -395,6 +402,10 @@ impl Ask<'_> {
 
     /// Looks around the pad, and farther when the current goes far.
     fn way(&self, question: &Question) -> Result<Way> {
+        self.way_with_limit(question, usize::MAX)
+    }
+
+    fn way_with_limit(&self, question: &Question, max_pieces: usize) -> Result<Way> {
         let board = self.plate.board;
         let mut own = shapes_window(board, &question.pads);
         if let Some((_, back)) = &self.back {
@@ -422,6 +433,10 @@ impl Ask<'_> {
                 close: own,
             };
             let ways = Ways::new(board, self.stack, &area);
+            anyhow::ensure!(
+                ways.piece_count() <= max_pieces,
+                "the copper model exceeds the {max_pieces}-piece limit for this estimate"
+            );
             let goal = match &self.back {
                 Some((_, pads)) => Goal::Pads(pads),
                 None => Goal::Plane,

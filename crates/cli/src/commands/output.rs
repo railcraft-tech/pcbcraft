@@ -5,6 +5,7 @@
 //! that writes a product, so the CLI and MCP print and save it the same way.
 
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -48,7 +49,30 @@ impl CommandOutput {
                 compact: Some(compact),
                 ..
             } if frontend == Frontend::Mcp => self.print(&compact),
-            Product::Text(text) | Product::Data { text, .. } => self.print(&text),
+            Product::Text(text)
+            | Product::Data {
+                text: Some(text), ..
+            } => self.print(&text),
+            Product::Data { value, .. } => {
+                if frontend == Frontend::Mcp {
+                    self.compact_json(&value);
+                } else {
+                    match serde_json::to_string_pretty(&value) {
+                        Ok(mut text) => {
+                            text.push('\n');
+                            self.print(&text);
+                        }
+                        Err(err) => self.fail(&err.to_string()),
+                    }
+                }
+            }
+            Product::InlineJson { value, .. } if frontend == Frontend::Mcp => {
+                self.compact_json(&value);
+            }
+            Product::InlineJson { value, name } => match Product::inline_json_file(&value, name) {
+                Ok(product) => self.take_from(product, frontend, scripted),
+                Err(err) => self.fail(&err.to_string()),
+            },
             Product::Many(items) => {
                 for item in items {
                     self.take_from(item, frontend, true);
@@ -85,6 +109,23 @@ impl CommandOutput {
             self.stdout.push('\n');
         }
         self.stdout.push_str(text);
+    }
+
+    fn compact_json(&mut self, value: &Value) {
+        let mut bytes = LimitedText::default();
+        match serde_json::to_writer(&mut bytes, value) {
+            Ok(()) => {
+                self.print(std::str::from_utf8(&bytes.text).expect("JSON is UTF-8"));
+                self.stdout.push('\n');
+            }
+            Err(_) if bytes.full => self.text_limit(),
+            Err(err) => self.fail(&err.to_string()),
+        }
+    }
+
+    fn text_limit(&mut self) {
+        self.stdout.clear();
+        self.fail("the reply exceeds 256 KiB. Narrow the request or save the full result to a file. For boards use overview or limit, for tests use summary or report_json, and for geometry use window, layer or net.");
     }
 
     fn attach(&mut self, artifact: Artifact, scripted: bool) {
@@ -140,6 +181,38 @@ impl CommandOutput {
 /// MCP refuses a text reply longer than this. A model reads every byte of it,
 /// and a whole-board dump is megabytes.
 pub const MCP_TEXT_BYTES: usize = 256 << 10;
+const MCP_NOTE_BYTES: usize = 16 << 10;
+
+#[derive(Default)]
+struct LimitedText {
+    text: Vec<u8>,
+    full: bool,
+}
+
+impl Write for LimitedText {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.len() >= MCP_TEXT_BYTES - self.text.len() {
+            self.full = true;
+            return Err(io::Error::other("MCP text limit"));
+        }
+        self.text.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn limit_notes(notes: &mut String, limit: usize) {
+    if notes.len() <= limit {
+        return;
+    }
+    const NOTICE: &str = "\nAdditional notes omitted.\n";
+    let end = notes.floor_char_boundary(limit.saturating_sub(NOTICE.len()));
+    notes.truncate(end);
+    notes.push_str(&NOTICE[..NOTICE.len().min(limit)]);
+}
 
 /// Emitted and MCP images are shrunk to at most this many pixels on the longer side.
 pub const EMITTED_IMAGE_SIDE: u32 = 2048;
@@ -179,8 +252,12 @@ pub enum Product {
     /// `value` is boxed, so an `Outcome` stays small.
     Data {
         value: Box<Value>,
-        text: String,
+        text: Option<String>,
         compact: Option<String>,
+    },
+    InlineJson {
+        value: Box<Value>,
+        name: &'static str,
     },
     /// A file the command made but did not write.
     /// Boxed, so an `Outcome` stays small.
@@ -314,6 +391,17 @@ impl Outcome {
         Ok(Self::new(Product::json(value)?, "", 0))
     }
 
+    pub fn inline_json(value: Value, name: &'static str) -> Self {
+        Self::new(
+            Product::InlineJson {
+                value: Box::new(value),
+                name,
+            },
+            "",
+            0,
+        )
+    }
+
     /// Data printed as JSON in the field order of `data`'s own type.
     /// `Value` sorts object keys, so it is used only for the data, not the text.
     pub fn serialized(data: &impl serde::Serialize) -> Result<Self> {
@@ -321,7 +409,7 @@ impl Outcome {
         Ok(Self::new(
             Product::Data {
                 value: Box::new(serde_json::to_value(data)?),
-                text,
+                text: Some(text),
                 compact: Some(compact),
             },
             "",
@@ -334,7 +422,7 @@ impl Outcome {
         Self::new(
             Product::Data {
                 value: Box::new(value),
-                text: text.into(),
+                text: Some(text.into()),
                 compact: None,
             },
             "",
@@ -403,6 +491,9 @@ impl Outcome {
             code: self.code,
             images: Vec::new(),
         };
+        if frontend == Frontend::Mcp {
+            limit_notes(&mut output.stderr, MCP_NOTE_BYTES);
+        }
         output.take(self.product, frontend);
         // An agent keeps answers from many calls and has to know how old each
         // is. In a terminal only the warning is worth a line.
@@ -413,17 +504,13 @@ impl Outcome {
                     .push_str(&describe_file(file, SystemTime::now()));
             }
         }
-        if frontend == Frontend::Mcp && output.stdout.len() > MCP_TEXT_BYTES {
-            let size = output.stdout.len();
-            output.stdout.clear();
-            output.fail(&format!(
-                "the reply is {} kB, more than the {} kB returned over MCP. Narrow the request \
-                 (geometry tools take window, layer, and net; simulations take signal and \
-                 fewer points), pass output to write it to a \
-                 file, or read it inside script_run and return only the answer",
-                size >> 10,
-                MCP_TEXT_BYTES >> 10
-            ));
+        if frontend == Frontend::Mcp {
+            if output.stdout.len() + output.stderr.len() > MCP_TEXT_BYTES
+                && !output.stdout.is_empty()
+            {
+                output.text_limit();
+            }
+            limit_notes(&mut output.stderr, MCP_TEXT_BYTES - output.stdout.len());
         }
         output
     }
@@ -493,12 +580,21 @@ fn local_time(time: SystemTime) -> String {
 impl Product {
     /// Data printed as indented JSON, and as compact JSON over MCP.
     pub fn json(value: Value) -> Result<Self> {
-        let (text, compact) = json_texts(&value)?;
         Ok(Self::Data {
             value: Box::new(value),
-            text,
-            compact: Some(compact),
+            text: None,
+            compact: None,
         })
+    }
+
+    pub fn inline_json_file(value: &Value, name: &'static str) -> Result<Self> {
+        Ok(Outcome::file(
+            name,
+            MediaType::Json,
+            serde_json::to_vec_pretty(value)?,
+            Target::Inline,
+        )
+        .product)
     }
 }
 
@@ -616,6 +712,18 @@ mod tests {
         assert_eq!(mcp.code, 1);
         assert!(mcp.stdout.is_empty());
         assert!(mcp.stderr.contains("Narrow the request"), "{}", mcp.stderr);
+    }
+
+    #[test]
+    fn mcp_bounds_utf8_notes_and_preserves_a_small_answer() {
+        let response = Outcome::json(json!(42))
+            .unwrap()
+            .after(&"żółć\n".repeat(MCP_TEXT_BYTES / 4))
+            .deliver(Frontend::Mcp);
+        assert_eq!(response.code, 0);
+        assert_eq!(response.stdout, "42\n");
+        assert!(response.stderr.ends_with("Additional notes omitted.\n"));
+        assert!(response.stdout.len() + response.stderr.len() < MCP_TEXT_BYTES);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 [Tests](../tests.md)
 
-A part between two declared rails against its voltage rating. Every capacitor on two rails is checked. A resistor or an inductor is checked when the LCSC card publishes a voltage rating. The applied voltage is the widest gap between the two rail windows. It fails when that voltage is above `rating / voltageHeadroom`. `voltageHeadroom` defaults to 2 and must be at least 1.
+A part between two declared rails against its voltage rating. Every capacitor on two rails is checked. A resistor or an inductor is checked when the LCSC card publishes a voltage rating. For a resistor that can also be `Voltage-Supply(Max)`, as JLCPCB calls its highest working voltage. A resistor under 0.1 Ω is a link and is left out. The applied voltage is the widest gap between the two rail windows. It fails when that voltage is above `rating / voltageHeadroom`. `voltageHeadroom` defaults to 2 and must be at least 1.
 
 Run `pcbcraft components sync` first. `DNP` parts are skipped.
 

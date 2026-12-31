@@ -79,7 +79,8 @@ struct ExpectSpec {
 }
 
 /// Below this a resistor is a link: V²/R between two rails says nothing
-/// useful, so ResistorPower defers to the part's current rating.
+/// useful, so ResistorPower defers to the part's current rating. Nor is the
+/// gap between the rails a voltage over it, so VoltageRating leaves it out.
 const JUMPER_OHMS: f64 = 0.1;
 
 fn two() -> f64 {
@@ -269,7 +270,10 @@ fn voltage(
         };
         let rated = match part.kind {
             Kind::Capacitor => true,
-            Kind::Resistor => part.voltage.is_some(),
+            Kind::Resistor => {
+                let link = part.nominal.is_some_and(|ohms| ohms < JUMPER_OHMS);
+                part.voltage.is_some() && !link
+            }
             Kind::Inductor => part.voltage.is_some(),
         };
         if !rated {
@@ -1595,6 +1599,32 @@ mod tests {
             lines[0]
         );
         assert!(lines[0].texts()[0].contains("6.3V"));
+    }
+
+    #[test]
+    fn a_link_between_two_rails_has_no_voltage_to_check() {
+        let check = |ohms: &str| {
+            let graph = between("R1", "VIN", "VIN_F", "1", "2");
+            let rail = json!({ "min": "0V", "max": "22V" });
+            let spec = json!({
+                "project": "board.kicad_pro",
+                "rails": { "VIN": rail, "VIN_F": rail }
+            });
+            let cards = FixedCards(vec![card("C10", ohms, "1%", "0.05W", "25V")]);
+            run(
+                "VoltageRating",
+                "voltage",
+                &spec,
+                &FixedGraph(graph),
+                &cards,
+            )
+            .unwrap()
+        };
+        let resistor = check("10k").remove(0);
+        assert_eq!(resistor.name, "R1 22V");
+        assert_eq!(resistor.status, crate::ports::TestStatus::Failed);
+        let link = check("0ohm").remove(0);
+        assert!(link.texts()[0].contains("no rated part"), "{link:?}");
     }
 
     #[test]

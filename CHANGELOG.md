@@ -60,6 +60,9 @@ Built after [plan 022](context/plans/022-what-the-emc-checks-overlook.md).
 - `EMCValidator`, `via-stitching` looked at the ground in steps of 2 mm, so it missed corners by up to 2 mm, and a board that was turned around could have another answer.
 - `EMCValidator`, `cavity-resonance` gave a board that is turned by 30° other frequencies, and planes beside each other a cavity.
 - An inductor called "Unshielded" was taken for a shielded one, and `converter-loop` did not look at shielded ones at all.
+- `ResistorPower` said "has no power rating" for each resistor whose rating JLCPCB calls `Power(Watts)`. `parts alternatives` found none of these parts for an item with `power`.
+- `VoltageRating` left out each resistor whose highest voltage JLCPCB calls `Voltage-Supply(Max)`. It checks them now, so a board can have new lines that fail. `parts alternatives` found none of these resistors for an item with `voltage`. In other parts, such as a thermistor with a chip in it, this name is the limit of the supply and still no rating.
+- `VoltageRating` took the gap between two rails for the voltage over a link. A resistor under 0.1 Ω is left out.
 
 ## 2026-12-30
 

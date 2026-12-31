@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::offer::PartRecord;
+use super::offer::{ElecParam, PartRecord};
 use super::units::{parse_quantity, Dimension, Quantity};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,12 +46,7 @@ pub fn matches(record: &PartRecord, query: &LcscQuery) -> bool {
         return false;
     }
     query.constraints.iter().all(|(key, constraint)| {
-        let Some(param) = record.parameters.iter().find(|param| {
-            aliases(key)
-                .iter()
-                .any(|alias| param_key(&param.name) == *alias)
-                || param_key(&param.name) == param_key(key)
-        }) else {
+        let Some(param) = parameter(record, key) else {
             return false;
         };
         match constraint {
@@ -161,17 +156,33 @@ pub fn attribute_quantity(record: &PartRecord, key: &str) -> Option<Quantity> {
         "current" => Dimension::Ampere,
         _ => return None,
     };
-    let param = record.parameters.iter().find(|param| {
-        aliases(key)
-            .iter()
-            .any(|alias| param_key(&param.name) == *alias)
-            || param_key(&param.name) == param_key(key)
-    })?;
+    let param = parameter(record, key)?;
     let quantity = parse_quantity(&param.value).ok()?;
     if quantity.dimension != expected {
         return None;
     }
     Some(quantity)
+}
+
+/// The attribute of a part that the key of a search or a test means.
+fn parameter<'a>(record: &'a PartRecord, key: &str) -> Option<&'a ElecParam> {
+    let named = |names: &[&str]| {
+        record
+            .parameters
+            .iter()
+            .find(|param| names.contains(&param_key(&param.name).as_str()))
+    };
+    let own = param_key(key);
+    let names = [aliases(key), &[own.as_str()]].concat();
+    named(&names).or_else(|| {
+        // The catalog calls the highest working voltage of a resistor
+        // `Voltage-Supply(Max)`. A thermistor that is a chip has the limit of its
+        // supply under that name, so it is no alias for every part.
+        let resistor = record.category.to_ascii_lowercase().contains("resistor");
+        (key == "voltage" && resistor)
+            .then(|| named(&["voltagesupplymax"]))
+            .flatten()
+    })
 }
 
 fn aliases(key: &str) -> &'static [&'static str] {
@@ -180,7 +191,7 @@ fn aliases(key: &str) -> &'static [&'static str] {
         "capacitance" => &["capacitance"],
         "inductance" => &["inductance"],
         "tolerance" => &["tolerance"],
-        "power" => &["power", "powerrating"],
+        "power" => &["power", "powerrating", "powerwatts"],
         "voltage" => &["voltage", "voltagerating", "ratedvoltage"],
         "current" => &["current", "currentrating"],
         "dielectric" => &["dielectric", "temperaturecoefficient"],
@@ -287,6 +298,85 @@ mod tests {
         assert!(matches(&record("0805", "10k"), &query));
         assert!(!matches(&record("0603", "10k"), &query));
         assert!(!matches(&record("0805", "100k"), &query));
+    }
+
+    #[test]
+    fn power_in_watts_is_the_power_rating() {
+        let mut resistor = record("0402", "10k");
+        resistor.parameters.push(ElecParam {
+            name: "Power(Watts)".into(),
+            value: "62.5mW".into(),
+            si: parse_quantity("62.5mW").ok().map(|q| q.si),
+        });
+        assert_eq!(
+            attribute_quantity(&resistor, "power"),
+            parse_quantity("62.5mW").ok()
+        );
+        let at_least = |min: &str| LcscQuery {
+            category: "resistor".into(),
+            package: Vec::new(),
+            constraints: BTreeMap::from([(
+                "power".into(),
+                Constraint::Range {
+                    min: parse_quantity(min).unwrap(),
+                    max: parse_quantity("1W").unwrap(),
+                },
+            )]),
+        };
+        assert!(matches(&resistor, &at_least("50mW")));
+        assert!(!matches(&resistor, &at_least("100mW")));
+    }
+
+    #[test]
+    fn the_highest_supply_voltage_is_a_rating_of_resistors_only() {
+        let part = |category: &str, voltages: &[(&str, &str)]| {
+            let mut found = record("0201", "10k");
+            found.category = category.into();
+            for (name, value) in voltages {
+                found.parameters.push(ElecParam {
+                    name: (*name).into(),
+                    value: (*value).into(),
+                    si: parse_quantity(value).ok().map(|q| q.si),
+                });
+            }
+            found
+        };
+        let supply = ("Voltage-Supply(Max)", "25V");
+        let rating = ("Voltage Rating", "50V");
+        let chip_resistor = "Chip Resistor - Surface Mount";
+        for (category, voltages, expected) in [
+            (chip_resistor, &[supply][..], Some("25V")),
+            ("Through Hole Resistors", &[supply], Some("25V")),
+            // The TMP6131 is a chip that is sold as a thermistor.
+            ("PTC Thermistors", &[supply], None),
+            ("Operational Amplifier", &[supply], None),
+            (chip_resistor, &[supply, rating], Some("50V")),
+            (chip_resistor, &[rating, supply], Some("50V")),
+            ("PTC Thermistors", &[supply, rating], Some("50V")),
+        ] {
+            let found = part(category, voltages);
+            let volts = attribute_quantity(&found, "voltage").map(|q| q.raw);
+            assert_eq!(volts.as_deref(), expected, "{category} {voltages:?}");
+            for wanted in ["25V", "50V"] {
+                let exactly = parse_quantity(wanted).unwrap();
+                let query = LcscQuery {
+                    category: "resistor".into(),
+                    package: Vec::new(),
+                    constraints: BTreeMap::from([(
+                        "voltage".into(),
+                        Constraint::Range {
+                            min: exactly.clone(),
+                            max: exactly,
+                        },
+                    )]),
+                };
+                assert_eq!(
+                    matches(&found, &query),
+                    expected == Some(wanted),
+                    "{category} {voltages:?} for {wanted}"
+                );
+            }
+        }
     }
 
     #[test]

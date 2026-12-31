@@ -23,6 +23,7 @@ pub struct CommandOutput {
     pub code: i32,
     /// PNGs MCP returns as image content. The CLI writes them instead.
     pub images: Vec<Artifact>,
+    text_refused: bool,
 }
 
 impl CommandOutput {
@@ -32,6 +33,7 @@ impl CommandOutput {
             stderr: stderr.into(),
             code,
             images: Vec::new(),
+            text_refused: false,
         }
     }
 
@@ -105,6 +107,9 @@ impl CommandOutput {
 
     /// Text after earlier text starts on its own line.
     fn print(&mut self, text: &str) {
+        if self.text_refused {
+            return;
+        }
         if !self.stdout.is_empty() && !self.stdout.ends_with('\n') {
             self.stdout.push('\n');
         }
@@ -112,6 +117,9 @@ impl CommandOutput {
     }
 
     fn compact_json(&mut self, value: &Value) {
+        if self.text_refused {
+            return;
+        }
         let mut bytes = LimitedText::default();
         match serde_json::to_writer(&mut bytes, value) {
             Ok(()) => {
@@ -124,6 +132,7 @@ impl CommandOutput {
     }
 
     fn text_limit(&mut self) {
+        self.text_refused = true;
         self.stdout.clear();
         self.fail("the reply exceeds 256 KiB. Narrow the request or save the full result to a file. For boards use overview or limit, for tests use summary or report_json, and for geometry use window, layer or net.");
     }
@@ -490,6 +499,7 @@ impl Outcome {
             stderr: self.notes,
             code: self.code,
             images: Vec::new(),
+            text_refused: false,
         };
         if frontend == Frontend::Mcp {
             limit_notes(&mut output.stderr, MCP_NOTE_BYTES);
@@ -724,6 +734,18 @@ mod tests {
         assert_eq!(response.stdout, "42\n");
         assert!(response.stderr.ends_with("Additional notes omitted.\n"));
         assert!(response.stdout.len() + response.stderr.len() < MCP_TEXT_BYTES);
+    }
+
+    #[test]
+    fn an_oversized_script_answer_does_not_return_only_its_last_value() {
+        let items = vec![
+            Product::json(json!("x".repeat(MCP_TEXT_BYTES))).unwrap(),
+            Product::json(json!(42)).unwrap(),
+        ];
+        let output = Outcome::new(Product::Many(items), "", 0).deliver(Frontend::Mcp);
+        assert_eq!(output.code, 1);
+        assert!(output.stdout.is_empty());
+        assert!(output.stderr.contains("exceeds 256 KiB"));
     }
 
     #[test]

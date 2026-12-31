@@ -1,0 +1,98 @@
+Z44 rachunek: najgorsze zaniżenie w połowie drogi między punktami, 200 punktów na dekadę
+  Q=5: 0.01 dB
+  Q=10: 0.06 dB
+  Q=20: 0.22 dB
+  Q=30: 0.49 dB
+  Q=50: 1.24 dB
+  Q=70: 2.17 dB
+  Q=100: 3.67 dB
+  Q=150: 6.00 dB
+  dobroć: filtr 4,7 uH (40 mOhm) + 10 uF przy napięciu (5 mOhm): 22
+  dobroć: 10 uH (50 mOhm) + 1 uF (5 mOhm): 57
+  dobroć: 2,2 uH + 100 nF, bez obciążenia: 78
+Z44 program: impedancja szczytowa 100 Ohm przy 500 kHz, `from` dobrane tak, że 500 kHz wypada w połowie między punktami albo na punkcie
+[Z44_Q20_polowa] x: failed | x VIN24 1.33 Ω to 99.2 Ω
+       error: the impedance of VIN24 is 99.2 Ω at 500 kHz, above 80 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z44_Q20_punkt] x: failed | x VIN24 1.33 Ω to 98.5 Ω
+       error: the impedance of VIN24 is 98.5 Ω at 500 kHz, above 80 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z44_Q50_polowa] x: failed | x VIN24 533 mΩ to 96.4 Ω
+       error: the impedance of VIN24 is 96.4 Ω at 500 kHz, above 80 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z44_Q50_punkt] x: failed | x VIN24 533 mΩ to 92.5 Ω
+       error: the impedance of VIN24 is 92.5 Ω at 500 kHz, above 80 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z44_Q150_polowa] x: failed | x VIN24 178 mΩ to 86.9 Ω
+       error: the impedance of VIN24 is 86.9 Ω at 500 kHz, above 80 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z44_Q150_punkt] x: passed | x VIN24 178 mΩ to 70.7 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+Z05: rezonans 480 kHz, 226 Ohm, limit 40 Ohm
+[Z05_FR_harm_Q10] x: failed | x VIN24 362 mΩ to 175 Ω
+       error: the impedance of VIN24 is 175 Ω at 500 kHz, above 40 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z05_FR_harm_Q30] x: failed | x VIN24 121 mΩ to 85.9 Ω
+       error: the impedance of VIN24 is 85.9 Ω at 500 kHz, above 40 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z05_FR_calosc_Q10] x: failed | x VIN24 362 mΩ to 226 Ω
+       error: the impedance of VIN24 is 226 Ω at 480 kHz, above 40 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z05_FR_calosc_Q30] x: failed | x VIN24 121 mΩ to 226 Ω
+       error: the impedance of VIN24 is 226 Ω at 480 kHz, above 40 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+Z05: większa dobroć
+[Z05_FR_harm_Q60] x: failed | x VIN24 60.3 mΩ to 45.6 Ω
+       error: the impedance of VIN24 is 45.6 Ω at 500 kHz, above 40 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z05_FR_harm_Q80] x: passed | x VIN24 45.2 mΩ to 34.5 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+Z44: Q=150, przesuwanie `from` (szczyt 100 Ohm)
+[Z44_przes_0.0] x: passed | x VIN24 178 mΩ to 81.6 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z44_przes_0.2] x: passed | x VIN24 178 mΩ to 98.7 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z44_przes_0.4] x: passed | x VIN24 178 mΩ to 84.9 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z44_przes_0.6] x: passed | x VIN24 178 mΩ to 68.4 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z44_przes_0.8] x: passed | x VIN24 178 mΩ to 57.1 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z44_1000pkt] x: passed | x VIN24 178 mΩ to 94.6 Ω
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: no winding resistance: L1
+       uwaga: not simulated: on VIN24 but not in the circuit: J1

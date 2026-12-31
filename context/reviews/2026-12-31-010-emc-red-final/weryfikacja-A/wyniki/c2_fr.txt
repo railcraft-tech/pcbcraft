@@ -1,0 +1,18 @@
+== Z05: L i C równolegle, rezonans 480 kHz, limit 40 Ω
+   Q=70 Z0=3.2 wpisane 500kHz: [('cale A 310 mΩ to 217 Ω', 'failed'), ('harm A 310 mΩ to 38.9 Ω', 'passed'), ('harm480 A 323 mΩ to 200 Ω', 'failed')]
+   Q=22.6 Z0=10 wpisane 500kHz: [('cale A 969 mΩ to 225 Ω', 'failed'), ('harm A 969 mΩ to 108 Ω', 'failed'), ('harm480 A 1.01 Ω to 222 Ω', 'failed')]
+   Q=10 Z0=10 wpisane 500kHz: [('cale A 969 mΩ to 99.9 Ω', 'failed'), ('harm A 969 mΩ to 77.4 Ω', 'failed'), ('harm480 A 1.01 Ω to 99.6 Ω', 'failed')]
+   Q=10 Z0=10 wpisane 570kHz: [('cale A 969 mΩ to 99.9 Ω', 'failed'), ('harm A 1.06 Ω to 27.8 Ω', 'passed'), ('harm480 A 1.01 Ω to 99.6 Ω', 'failed')]
+   Q=10 Z0=22 wpisane 570kHz: [('cale A 2.13 Ω to 220 Ω', 'failed'), ('harm A 2.34 Ω to 61.2 Ω', 'failed'), ('harm480 A 2.22 Ω to 219 Ω', 'failed')]
+== Z44: szeregowy RLC, wzmocnienie w rezonansie = Q; f0 pośrodku siatki albo przesunięte przez `from`; dokładnie 20·log10(Q)
+   Q=5: dokładnie 14.02 dB; rachunek: strata szczytu do 0.01 dB; program: [(0, 'harm v at OUT -18.1 dB to 14 dB', 'szczyt v at OUT -19.1 dB to 14 dB'), (0.25, 'harm v at OUT -18.1 dB to 14 dB', 'szczyt v at OUT -19.1 dB to 14 dB'), (0.5, 'harm v at OUT -18.1 dB to 14 dB', 'szczyt v at OUT -19 dB to 14 dB')]
+   Q=10: dokładnie 20.01 dB; rachunek: strata szczytu do 0.02 dB; program: [(0, 'harm v at OUT -18.1 dB to 20 dB', 'szczyt v at OUT -19.1 dB to 20 dB'), (0.25, 'harm v at OUT -18.1 dB to 20 dB', 'szczyt v at OUT -19 dB to 20 dB'), (0.5, 'harm v at OUT -18.1 dB to 19.9 dB', 'szczyt v at OUT -19 dB to 20 dB')]
+   Q=20: dokładnie 26.02 dB; rachunek: strata szczytu do 0.18 dB; program: [(0, 'harm v at OUT -18.1 dB to 26 dB', 'szczyt v at OUT -19.1 dB to 26 dB'), (0.25, 'harm v at OUT -18.1 dB to 25.9 dB', 'szczyt v at OUT -19 dB to 26 dB'), (0.5, 'harm v at OUT -18.1 dB to 25.8 dB', 'szczyt v at OUT -19 dB to 25.8 dB')]
+   Q=30: dokładnie 29.54 dB; rachunek: strata szczytu do 0.44 dB; program: [(0, 'harm v at OUT -18.1 dB to 29.5 dB', 'szczyt v at OUT -19.1 dB to 29.5 dB'), (0.25, 'harm v at OUT -18.1 dB to 29.2 dB', 'szczyt v at OUT -19 dB to 29.4 dB'), (0.5, 'harm v at OUT -18.1 dB to 29.1 dB', 'szczyt v at OUT -19 dB to 29.1 dB')]
+   Q=50: dokładnie 33.98 dB; rachunek: strata szczytu do 1.19 dB; program: [(0, 'harm v at OUT -18.1 dB to 34 dB', 'szczyt v at OUT -19.1 dB to 34 dB'), (0.25, 'harm v at OUT -18.1 dB to 33.1 dB', 'szczyt v at OUT -19 dB to 33.7 dB'), (0.5, 'harm v at OUT -18.1 dB to 32.7 dB', 'szczyt v at OUT -19 dB to 32.8 dB')]
+   Q=100: dokładnie 40.00 dB; rachunek: strata szczytu do 3.62 dB; program: [(0, 'harm v at OUT -18.1 dB to 40 dB', 'szczyt v at OUT -19.1 dB to 40 dB'), (0.25, 'harm v at OUT -18.1 dB to 37.6 dB', 'szczyt v at OUT -19 dB to 38.8 dB'), (0.5, 'harm v at OUT -18.1 dB to 36.3 dB', 'szczyt v at OUT -19 dB to 36.4 dB')]
+   Q=150: dokładnie 43.52 dB; rachunek: strata szczytu do 5.95 dB; program: [(0, 'harm v at OUT -18.1 dB to 43.5 dB', 'szczyt v at OUT -19.1 dB to 43.5 dB'), (0.25, 'harm v at OUT -18.1 dB to 39.5 dB', 'szczyt v at OUT -19 dB to 41.1 dB'), (0.5, 'harm v at OUT -18.1 dB to 37.5 dB', 'szczyt v at OUT -19 dB to 37.6 dB')]
+   Q=100, from 100kHz [('szczyt v at OUT -19 dB to 36.4 dB', 'passed')]
+   Q=100, from 100.3kHz [('szczyt v at OUT -18.8 dB to 38.9 dB', 'failed')]
+   Q=100, from 100.576kHz [('szczyt v at OUT -18.9 dB to 40 dB', 'failed')]
+   Q=100, points 1000 [('szczyt v at OUT -19 dB to 39.8 dB', 'failed')]

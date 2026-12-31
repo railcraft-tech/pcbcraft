@@ -1,0 +1,11 @@
+  z23b_brak return-path: failed error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the board has none
+  z23b_z_otworem_bez_masy return-path: failed error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the board has none
+  z23b_masa_w_otworze return-path: passed 
+    DRC KiCada: ['clearance', 'hole_clearance', 'isolated_copper', 'track_dangling', 'via_dangling']
+  z23b_AGND return-path: passed 
+  z23b_CHASSIS_GND return-path: passed 
+  z24b_nic return-path: failed error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the board has none
+  z24b_sama_przelotka return-path: passed 
+  z24b_kond_z_przelotkami return-path: failed error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the nearest is 1.56 mm away
+  z41b_26 return-path: passed no signal via changes its reference plane
+  z41b_24 return-path: failed error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the board has none

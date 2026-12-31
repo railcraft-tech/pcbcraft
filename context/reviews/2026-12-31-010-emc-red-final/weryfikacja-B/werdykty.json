@@ -1,0 +1,1295 @@
+[
+ {
+  "id": "Z01",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "zrodlo",
+   "lektura"
+  ],
+  "liczby": "58 dBµV przy 5 MHz: 4,996–5,004 MHz `failed` (+2 dB), 5,000–5,004 `passed` (−2 dB); tak samo od drugiej strony dla limitów 60/56.",
+  "zrodlo": "47 CFR 15.107(a), law.cornell.edu: „The lower limit applies at the band edges”.",
+  "korekta": "",
+  "uzasadnienie": "Przycięcie zostawia w `between` tylko pasma o dodatniej szerokości, więc na granicy ginie ostrzejszy limit. Potrzebny jest punkt dokładnie na granicy i zakres kończący się w tym samym miejscu.",
+  "poprawka": "W `between` zachować pasma zerowej szerokości stykające się z zakresem."
+ },
+ {
+  "id": "Z02",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie"
+  ],
+  "liczby": "49 dBµV przy 1 i 2 MHz, +10 dB przy 1,5 MHz: `passed`, zapas 1,0 dB. Przy gładkiej korekcji 3 dB na dekadę i zwykłym kroku błąd wynosi około 0,06 dB.",
+  "zrodlo": "Keysight AN 150 nieotwarty; SpectrumLimits.md opisuje sens `swept`.",
+  "korekta": "",
+  "uzasadnienie": "Ujęcie jest słuszne, ale szczyt korekcji 10 dB między sąsiednimi punktami śladu nie zdarza się przy normalnym przemiataniu. Przy kilkuset punktach na dekadę skutek jest pomijalny.",
+  "poprawka": "Przy `swept` brać największą korekcję z odcinka między sąsiadami."
+ },
+ {
+  "id": "Z03",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "50 Hz, jeden punkt 100 Hz, RBW 120 Hz: `passed` dla trzech pasm; RBW 5 Hz: „no point at these harmonics of 50Hz: 1, 3”.",
+  "zrodlo": "SpectrumLimits.md: „A harmonic without a point has no result”; okno 61000-4-7 (około 5 Hz) – tekstu normy nie otwierałem.",
+  "korekta": "",
+  "uzasadnienie": "Próbka zalicza każdą harmoniczną leżącą w połowie pasma. RBW większe niż odstęp harmonicznych jest dla prądu sieci nierealne, więc przykład jest sztuczny.",
+  "poprawka": "Odrzucać pasmo większe niż podstawa częstotliwości w trybie `harmonics_of`."
+ },
+ {
+  "id": "Z04",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "rachunek"
+  ],
+  "liczby": "Ton 57 dBµV, 60 kHz za zakresem: 100 kHz: 48,36 dBµV `passed` z zapasem 1,6 dB (dozwolone 48,42), 120 kHz: 51,0 dBµV `failed`. RBW 1 MHz: ton 80 dBµV 300 kHz za zakresem: odczyt 77,8, `failed`, choć 120 kHz widzi go o 150 dB niżej.",
+  "zrodlo": "Rachunek dla filtra Gaussa 6 dB; opis filtru R&S nieotwarty.",
+  "korekta": "Fałszywy `failed` przy 1 MHz wymaga tonu o 19–24 dB ponad limitem, leżącego tuż za zakresem.",
+  "uzasadnienie": "Granica jest słuszna dla maksimum w otoczeniu (P06), nie dla punktu na zboczu silnego sygnału. Potrzebny jest silny ton w odległości mniejszej niż pasmo od końca zakresu.",
+  "poprawka": "Punkty bliżej końca zakresu niż szerokość pasma przy różnych pasmach uznawać za nierozstrzygnięte."
+ },
+ {
+  "id": "Z05",
+  "werdykt": "czesciowo",
+  "rodzaj": "blad-metody",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "rachunek",
+   "zrodlo"
+  ],
+  "liczby": "SpectrumLimits, 5 harmonicznych 12 dB ponad limitem, wpisane 500 kHz: prawdziwe 490 i 485 kHz: `passed`; gdy za wysokie są wszystkie harmoniczne do 30 MHz, nawet 475 kHz daje `failed` przez przypadkową zbieżność wysokich. FrequencyResponse, rezonans 480 kHz, 226 Ω, limit 40: Q 10, 30 i 60: `failed` (175, 86, 46 Ω), Q 80: `passed` (34,5 Ω).",
+  "zrodlo": "TI TPS54331: 456/570/684 kHz (±20 %). SpectrumLimits.md: „write the frequency that you measured … a converter for 500 kHz may work at 480 kHz”.",
+  "korekta": "Próg „490 `failed`, 485 `passed`” jest przypadkowy i zależy od liczby harmonicznych ponad limitem. W FrequencyResponse przykład wymaga dobroci powyżej około 70, a settings.md certyfikacji poleca sprawdzić filtr także bez `harmonics_of` (tam ze względu na tryb impulsowy).",
+  "uzasadnienie": "Istota jest prawdziwa: brak tolerancji przy przetwornicach o rozrzucie ±20 % może dać fałszywy `passed`. Ostrzeżenie jest w dokumentacji, nie w wyniku.",
+  "poprawka": "Klucz `tolerance` (domyślnie np. 10 % dla części, 0 dla sieci 50 Hz) i ocena całego pasma wokół n·f."
+ },
+ {
+  "id": "Z06",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "52 przy limicie 50: rezerwa 0, 3 i −1: `failed`; −3: `passed`, „margin -2.000 dB at_or_below_limit_screen”.",
+  "zrodlo": "crates/application/src/validate/emc/harmonic_limits.rs:143-156; docs/user-guide/tests/EMCValidator.md: „A margin below 0 fails”.",
+  "korekta": "",
+  "uzasadnienie": "Warunek rezerwy jest sprawdzany przed warunkiem przekroczenia. Wymaga ujemnego ustawienia wpisanego świadomie, a reguła jest domyślnie wyłączona.",
+  "poprawka": "`minimum: 0` w schemacie."
+ },
+ {
+  "id": "Z07",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "Jeden odcinek 12 mm: `failed`; 3 × 4 mm, 20 × 4,5 mm oraz 80 mm obok kawałków po 4 mm: `passed`. 18 płytek demonstracyjnych: 218 z 1117 par biegnących obok siebie co najmniej 5 mm (19,5 %) nie ma odcinka 5 mm, z tego 49 ma ponad 10 mm.",
+  "zrodlo": "crates/application/src/validate/emc/crosstalk.rs:91-95, 132-140; docs/user-guide/tests/EMCValidator.md: „for at least `minParallelMm`”. ADI AN-333 nie udało się pobrać.",
+  "korekta": "Mój udział to 19,5 % (odstęp do 0,6 mm, warstwy zewnętrzne, bez zasilania) zamiast 14,5 %; kryteria pary nie są podane.",
+  "uzasadnienie": "Podział na odcinki powstaje przy każdym załamaniu i połączeniu T, więc wynik zależy od sposobu rysowania. Większość zgłoszeń tej reguły to tylko ostrzeżenia.",
+  "poprawka": "Filtr 5 mm usunąć z odcinków i sumować wspólną długość pary sieci na warstwie."
+ },
+ {
+  "id": "Z08",
+  "werdykt": "potwierdzony",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "In2.Cu, odstęp 0,10 mm na 90 mm: `passed` bez uwagi.",
+  "zrodlo": "docs/user-guide/tests/EMCValidator.md: „Parallel outer-layer tracks”.",
+  "korekta": "",
+  "uzasadnienie": "Ograniczenie jest w dokumentacji, brak go w wyniku. Na czterech warstwach dotyczy niewielu ścieżek, na sześciu i więcej większości.",
+  "poprawka": "Objąć warstwy wewnętrzne z tym samym 3h (h do bliższej płaszczyzny) albo dodać uwagę."
+ },
+ {
+  "id": "Z09",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "rachunek",
+   "zrodlo"
+  ],
+  "liczby": "h = 1,5, w = 0,2: 0,39 mm `failed`, 0,41 mm `passed`. Przesłuch zbliżny (własny solver): 2W na dwóch warstwach 19,9–20,9 % (Lm/L 0,43–0,45), 3h na dwóch 1,4 %, 3h na czterech 1,7–1,9 %, 2h 3,4 %.",
+  "zrodlo": "LearnEMC, pytanie z 29.09.2025: 3H daje zwykle –20 dB i lepiej, reguła 3W myli. Przeciwnie TI SCAA082A 1.4: co najmniej 2 szerokości, bez warunku na h.",
+  "korekta": "Wartość 20 % dotyczy linii dłuższej niż połowa zbocza; na 90 mm przy zboczu 3 ns zostaje 38 %, przy 10 ns 11 % tej liczby.",
+  "uzasadnienie": "Na dwóch warstwach obowiązuje mniejszy z limitów, czyli ten, który pomija wysokość. Zachowanie jest opisane jako 3W, ale daje 10 razy większy przesłuch niż na czterech warstwach.",
+  "poprawka": "Zostawić 2W jako próg `failed`/ostrzeżenia, a w uwadze podać szacowany przesłuch przy danym h."
+ },
+ {
+  "id": "Z10",
+  "werdykt": "czesciowo",
+  "rodzaj": "blad-implementacji",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "Kondensator DNP: jak zamontowany, usunięty: `failed` (`decoupling`). TVS DNP: `io-filtering` `passed`, usunięta: `failed`. `esd-path`: `passed` w obu wypadkach. `port-protection` z TVS DNP: `failed`.",
+  "zrodlo": "crates/application/src/validate/emc/model.rs:275 (is_fitted używane tylko w converter_loop i port_protection); results.md:34 poleca miejsca „not fitted at first”.",
+  "korekta": "Dla `esd-path` usunięcie TVS nie daje `failed`: reguła ocenia tylko istniejące diody, więc DNP najwyżej daje zbędne zgłoszenie o niezamontowanej części.",
+  "uzasadnienie": "Trzy reguły nie pytają o montaż, a `decoupling` i `io-filtering` dają przez to fałszywy `passed`. Własne skille zachęcają do niemontowanych miejsc.",
+  "poprawka": "`is_fitted` stosować w `decoupling`, `io_filtering` i `esd_path`."
+ },
+ {
+  "id": "Z11",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "rachunek"
+  ],
+  "liczby": "22 pF i 1 pF przy pinie: bez zgłoszenia o wartości; samo 100 µF: „no capacitor of 1 µF or less”; 100 µF przy pinie i 100 nF 70 mm dalej: brak zgłoszenia. 10 MHz: 22 pF 723 Ω, 100 nF 0,16 Ω.",
+  "zrodlo": "crates/application/src/validate/emc/decoupling.rs:62-84, 296-312; docs/user-guide/tests/EMCValidator.md opisuje warunek na całą szynę.",
+  "korekta": "",
+  "uzasadnienie": "22 pF na zasilaniu to pomyłka rzadka. Realny jest drugi przypadek: duży kondensator przy pinie, a mały daleko.",
+  "poprawka": "Kondensator zaliczać dopiero od 10 nF, a warunek `hfMaxUf` sprawdzać w promieniu `failMm`."
+ },
+ {
+  "id": "Z12",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "rachunek",
+   "zrodlo"
+  ],
+  "liczby": "8 kV, układ 1 Ω: bez ochrony 29,7 A, koralik 120/600/2200 Ω: 26,1/22,8/19,1 A; ładunek 1,27 µC i energia 23,6 → 22,7 µJ bez zmian; układ 5 Ω: tak samo. HBM 2 kV: 1,33 A, 0,20 µC.",
+  "zrodlo": "TI SLAA530B 2.3.1: małe elementy bierne SMD zwykle nie chronią przed bezpośrednim 8 kV IEC, tylko przed wtórnymi impulsami.",
+  "korekta": "",
+  "uzasadnienie": "Koralik w szereg nie ma dokąd odprowadzić ładunku, więc przepływa on w całości przez układ. Nasycenie, którego model nie ma, pogarsza to jeszcze. `EMCValidator.md` podaje ferryt jako wystarczający.",
+  "poprawka": "Ferryt lub dławik w szereg bez diody i bez 1 µF: ostrzeżenie „a bead alone does not take the charge”. W `io-filtering` bez zmian."
+ },
+ {
+  "id": "Z13",
+  "werdykt": "czesciowo",
+  "rodzaj": "blad-metody",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "rachunek",
+   "zrodlo"
+  ],
+  "liczby": "8 kV, układ 1 Ω: R 10 Ω → C: 16,7 A, 0,88 µC, 6,2 µJ; R 100 Ω → C: 13,6 A, 0,88 µC; C → R 10 Ω: 5,8 A, 0,63 µC; C → R 100 Ω: 1,0 A, 0,12 µC; bez ochrony 29,7 A, 1,27 µC, 23,6 µJ; dioda 8 V/0,5 Ω: 20 A, 0,74 µC, 7,5 µJ. Układ 5 Ω: R 10 → C 9,1 A, 0,82 µC. 4 kV: 7,7 A, 0,25 µC.",
+  "zrodlo": "TI SLAA530B 2.3.3 i tab. 5-1: rezystory szeregowe działają na słabsze (wtórne) wyładowania, do bezpośrednich potrzebny ogranicznik; 39 Ω nie poprawiło progu resetu (2,5 kV), 1 kΩ tak (3,5 kV), przy wyładowaniu pośrednim. ST AN5612 nie udało się pobrać.",
+  "korekta": "Energia w układzie spada około 4 razy, tyle co z typową diodą bez rezystora za nią, więc filtr nie jest bezwartościowy. Nieprawdziwe jest „the small rest”: przy kondensatorze za rezystorem to 70 % ładunku przy 8 kV.",
+  "uzasadnienie": "Kolejność R i C zmienia ładunek w układzie do 7 razy, a kod jej nie widzi. Przy 4 kV, czyli poziomie dla domu, układ jest znacznie bliżej bezpiecznego.",
+  "poprawka": "Dla kondensatora za rezystorem uwaga o kolejności albo próg 1 µF; komentarz w kodzie poprawić."
+ },
+ {
+  "id": "Z14",
+  "werdykt": "potwierdzony",
+  "rodzaj": "opis",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "10 kΩ do +3V3 i 33 Ω do VCCIO, bez kondensatora na szynie: `passed`; 33 Ω do zwykłej sieci: ostrzeżenie; 0 Ω do +3V3: ostrzeżenie.",
+  "zrodlo": "docs/user-guide/tests/EMCValidator.md: wymagane jest „10 Ω or more together with 100 nF to ground”.",
+  "korekta": "",
+  "uzasadnienie": "Kod jest łagodniejszy od opisu, bo nazwa zasilania zastępuje kondensator. Szyna bez żadnego kondensatora na prawdziwej płytce prawie nie występuje.",
+  "poprawka": "Dla szyny też żądać 100 nF łącznie albo opisać założenie."
+ },
+ {
+  "id": "Z15",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "100 Ω i kondensator o wartości `C_ESD` albo `DNP`: `passed` bez uwagi; z 10 pF: ostrzeżenie „up to 7.5 kV”.",
+  "zrodlo": "crates/application/src/validate/emc/port_protection.rs:236-255.",
+  "korekta": "Dotyczy tylko drogi z rezystorem; sam nieczytelny kondensator bez rezystora daje `failed`.",
+  "uzasadnienie": "Wartość nieznana jest traktowana jak wystarczająca, a znana i zbyt mała jak zła.",
+  "poprawka": "Przy nieczytelnej wartości ostrzeżenie z nazwą kondensatora."
+ },
+ {
+  "id": "Z16",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie"
+  ],
+  "liczby": "R1 0 Ω ‖ R2 10 kΩ, za nimi 100 nF: ostrzeżenie; po zamianie oznaczeń: `passed`.",
+  "zrodlo": "crates/application/src/validate/emc/port_protection.rs:262-297.",
+  "korekta": "",
+  "uzasadnienie": "Pierwsza część, przez którą przejście dotrze do sieci, decyduje o wyniku. Równoległe 0 Ω i duży rezystor są rzadkie.",
+  "poprawka": "Odwiedzoną sieć zapamiętywać razem z tym, czy droga miała rezystor filtru, i brać gorszą."
+ },
+ {
+  "id": "Z17",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "FB1 = 0R: `port-protection` i `io-filtering` `passed`; R1 = 0R: ostrzeżenie i `failed`.",
+  "zrodlo": "crates/application/src/validate/emc/classify.rs:83-85.",
+  "korekta": "",
+  "uzasadnienie": "Własne skille polecają zostawić miejsce na koralik zmostkowane 0 Ω, więc jest to zwykły przypadek, a nie sztuczny.",
+  "poprawka": "W `is_filter` odrzucać część, której wartość czyta się jako poniżej 1 Ω."
+ },
+ {
+  "id": "Z18",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie"
+  ],
+  "liczby": "Ekran na SHLD: bez części `failed`; sam 1 MΩ, sam kondensator DNP, a nawet dowolny układ z padem GND: `passed`.",
+  "zrodlo": "crates/application/src/validate/emc/port_protection.rs:356-375; emc-design.md: 1–10 nF równolegle z 1 MΩ.",
+  "korekta": "Wystarcza dowolna część na sieci ekranu, nie tylko bierna.",
+  "uzasadnienie": "1 MΩ sam nie uziemia ekranu dla w.cz. ani ESD. Brak kondensatora obok rezystora jest rzadki.",
+  "poprawka": "Wymagać kondensatora od 1 nF, rezystora poniżej 10 Ω albo koralika, zamontowanych."
+ },
+ {
+  "id": "Z19",
+  "werdykt": "potwierdzony",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "Bez `product.ports`: `passed`, uwaga „no pin was looked at … By their names these could be J1”.",
+  "zrodlo": "docs/user-guide/tests/EMCValidator.md: „Without `product.ports` it judges nothing and says so”; results.md: „Always: the question is open”.",
+  "korekta": "",
+  "uzasadnienie": "Uwaga jest wyraźna i podaje kandydatów, ale stan jest zielony. Stan „skipped” istnieje i opisałby to dokładniej.",
+  "poprawka": "Zwracać „skipped” z tą samą uwagą."
+ },
+ {
+  "id": "Z20",
+  "werdykt": "potwierdzony",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "wysoka",
+  "metoda": [
+   "uruchomienie",
+   "zrodlo",
+   "lektura"
+  ],
+  "liczby": "Dwie warstwy, zegar 60 mm: w poprzek przecięcia, nad szczeliną 45 mm i bez masy pod spodem: `clock-routing` `passed` bez uwagi; `ground-plane` `failed` tylko bez żadnej masy. Cztery warstwy, to samo przecięcie: ostrzeżenie (2,0 mm).",
+  "zrodlo": "TI SCAA082A 1.6 i 2.3: szczelina pod ścieżką tworzy dużą pętlę, nie prowadzić sygnału nad przerwą. docs/user-guide/tests/EMCValidator.md: „when an inner layer exists”.",
+  "korekta": "",
+  "uzasadnienie": "Dwie warstwy to najczęstsza płytka, a przecięta masa pod zegarem najczęstszy na niej błąd. Zastrzeżenie w tabeli nie wystarcza, bo wynik jest zielony i bez uwagi.",
+  "poprawka": "Dla dwóch warstw sprawdzać drugą warstwę tym samym kodem (`pours_below` już ją zwraca), bez warunku o połowie długości."
+ },
+ {
+  "id": "Z21",
+  "werdykt": "potwierdzony",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "SPI_MOSI w poprzek przecięcia, SPI_CLK na In2 w poprzek przecięcia i 40 % długości na zewnątrz: `passed` bez uwagi.",
+  "zrodlo": "docs/user-guide/tests/EMCValidator.md, `clock-routing`; tests.md certyfikacji: „`EMCValidator` sees only the way of vias” i skrypt `plane-gaps`.",
+  "korekta": "",
+  "uzasadnienie": "Zakres reguły jest opisany, a lukę wypełnia osobny skrypt. Sam werdykt walidatora o tym nie mówi.",
+  "poprawka": "Uwaga „tracks other than clocks: script plane-gaps”; warunek połowy długości stosować tylko, gdy pod ścieżką jest cała płaszczyzna."
+ },
+ {
+  "id": "Z22",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "2 i 3 osobne kawałki GND: `passed` bez uwagi; 4: `failed`.",
+  "zrodlo": "docs/user-guide/tests/EMCValidator.md: „more islands than `maxIslands`”, domyślnie 3.",
+  "korekta": "Próg jest opisany; nieopisane jest to, że wynik milczy o dwóch i trzech kawałkach.",
+  "uzasadnienie": "Masa przecięta na dwie części to poważny błąd na dwóch warstwach, a reguła o masie go zna i nie mówi. Małe wyspy bez części są nieszkodliwe, stąd zapewne próg.",
+  "poprawka": "Liczbę kawałków i pole drugiego podawać w uwadze, a ostrzegać, gdy drugi ma ponad 5 % masy."
+ },
+ {
+  "id": "Z23",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "Przelotka GND w otworze obu płaszczyzn, 0,9 mm obok: `passed`; AGND i CHASSIS_GND: `passed`; bez niej: `failed`. DRC KiCada zgłasza `via_dangling`.",
+  "zrodlo": "crates/application/src/geometry/returns.rs (ground_points: tylko nazwa sieci). TI SPRACP4A 2.4: przelotka ma łączyć obie płaszczyzny GND.",
+  "korekta": "",
+  "uzasadnienie": "Styk z płaszczyznami nie jest sprawdzany. Przelotka bez styku jest rzadka i widoczna w DRC; realniejszy jest przypadek dwóch mas na jednej płytce.",
+  "poprawka": "Liczyć tylko przelotki sieci, która jest wylana na obu warstwach odniesienia."
+ },
+ {
+  "id": "Z24",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "wysoka",
+  "metoda": [
+   "uruchomienie",
+   "rachunek",
+   "zrodlo",
+   "lektura"
+  ],
+  "liczby": "Sama przelotka GND 0,9 mm: `passed`; kondensator 100 nF z własnymi przelotkami tuż obok, masa 1,56 mm: `failed` z radą o masie. |Z| między płaszczyznami, 50 × 50 mm: 58/17/5,8 Ω przy 30/100/250 MHz, z kondensatorem 1 mm obok 0,2/0,9/3,0 Ω; 100 × 80 mm: 18/4,9/0,9 i 0,2/0,8/2,6 Ω. 3 z 4 czterowarstwowych płytek demonstracyjnych mają w środku parę masa/zasilanie.",
+  "zrodlo": "skills/pcbcraft/knowledge/routing.md, tabela odniesień: „Ground → power: 100 nF … A ground via cannot do it”. TI SPRACP4A 2.4: potrzebne kondensatory przy przelotce, pomagają tylko dla niższych częstotliwości.",
+  "korekta": "Liczby zarzutu odpowiadają płytce około 50 × 50 mm. Na 100 × 80 mm kondensator pomaga tylko do 100–200 MHz, wyżej lepsze jest samo sprzężenie płaszczyzn.",
+  "uzasadnienie": "Kod przeczy własnej wiedzy narzędzia na najpopularniejszym stosie czterech warstw. Rada „dołóż przelotkę masy” (także `d.stitch`) usuwa zgłoszenie, a nie przyczynę.",
+  "poprawka": "W `Lonely` rozróżnić sieć płaszczyzny po obu stronach: masa–masa wymaga przelotki, masa–zasilanie kondensatora między tymi sieciami w 2–3 mm; poprawić tekst rady."
+ },
+ {
+  "id": "Z25",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "rachunek"
+  ],
+  "liczby": "F→In2 w stosie 0,1/0,55/0,11/0,55/0,1 bez przelotki masy: `passed`, „no signal via changes its reference plane”; udział bliższej płaszczyzny In3: 0,55/0,66 = 83 %.",
+  "zrodlo": "crates/application/src/geometry/returns.rs:71-83.",
+  "korekta": "",
+  "uzasadnienie": "Wystarcza jedna wspólna sąsiednia płaszczyzna, choćby daleka. Grubości odpowiadają popularnemu stosowi sześciu warstw; łagodzi to fakt, że obie płaszczyzny to masa i zwykle mają wiele przelotek.",
+  "poprawka": "Za odniesienie brać płaszczyznę, do której odległość jest najmniejsza (z tolerancją 2:1)."
+ },
+ {
+  "id": "Z26",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "wysoka",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "SPI_CLK: `failed` w `board-edge`, `return-path`, `crosstalk`; SPI_CLK_3V3, MCLK_1V8, SPI_MOSI_3V3: `passed`. Jetson: 60 z 69 zgłoszeń `decoupling` na 55 sieciach, które nie są szynami (I2C0_SDA_1V8, 12V_BOOT, 5V_SW, …).",
+  "zrodlo": "crates/domain/src/net/roles.rs:5,55-64; docs/user-guide/tests/EMCValidator.md (reguła tokenów napięcia).",
+  "korekta": "Moje liczenie: 60 zgłoszeń i 55 sieci (różnica zależy od uznania `~{VDDIN_PWR_BAD}` za szynę).",
+  "uzasadnienie": "Przyrostek napięcia w nazwie sygnału jest powszechny na płytkach z kilkoma poziomami logiki. Błąd działa w obie strony: cichy `passed` na sygnałach i dziesiątki fałszywych `failed`.",
+  "poprawka": "Token funkcji sygnału (CLK, SDA, SCL, TX, RX, SW, BOOT, PHASE, IRQ, …) ma pierwszeństwo przed napięciem; pomocne są też typ pinu `power_in` i kondensator do masy."
+ },
+ {
+  "id": "Z27",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "Nie są zegarami: SPICLK, DCLK, CLKOUT, SWCLK, I2S_BCK, TCK, MCO, CK_P. Nie są parami: USBDP/DM, U1D+/-, ETH_TXP/TXN, CANH/L, CAN_H/L, RS485_A/B, Net-(J1-D±) (`passed` przy 53 ps). Płytki demonstracyjne: co najmniej 60 ze 187 sieci z CLK/SCK/OSC/XTAL w nazwie nierozpoznanych.",
+  "zrodlo": "crates/domain/src/net/roles.rs:179-184, 305-325; docs/user-guide/tests/EMCValidator.md opisuje przyrostki par i listę zegarów.",
+  "korekta": "Na płytkach demonstracyjnych pary są prawie zawsze rozpoznane (na Jetsonie pominięte 3 ze 136); częstszy jest problem zegarów.",
+  "uzasadnienie": "Reguły nazw są opisane, ale pominięcie jest ciche (Z61). `nets` w `clock-routing` pozwala dopisać nazwę.",
+  "poprawka": "Uznawać token kończący się na CLK oraz pary …P/…N, H/L przy tokenach DIFF; w uwadze wypisać, co rozpoznano."
+ },
+ {
+  "id": "Z28",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "160 mm²: `SW`, `LX`, `PH`, `BUCK_SW`, `Net-(U1-SW)`: `failed`; `VSW`, `PHASE`, `VLX`, `3V3_SW`, `SW_3V3`, `SWITCH`, `Net-(L1-Pad1)`: `passed`. `nets: [VSW]` działa, `nets: [3V3_SW]` nie. Płytka Jetson: 14 z 14 węzłów (12V_SW, 5V_PHASE, …) pominiętych.",
+  "zrodlo": "crates/domain/src/net/roles.rs:189-204; pins.rs zna VSW, VLX, PHASE. docs/user-guide/tests/EMCValidator.md opisuje listę nazw i wykluczenie szyn.",
+  "korekta": "",
+  "uzasadnienie": "`converter-loop` rozpoznaje te same węzły po nazwach pinów, więc wiedza jest w programie. `passed` na profesjonalnej płytce oznacza tu, że nic nie zmierzono.",
+  "poprawka": "Brać węzeł z pinów układu (jak `converter-loop`), a klucz `nets` uznawać przed `is_power`."
+ },
+ {
+  "id": "Z29",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie"
+  ],
+  "liczby": "Wylewka 10 × 8 mm i ścieżka 8,4 × 3,33 mm w niej: 108,0 mm² i `failed`; fizycznie 80 mm² (ostrzeżenie).",
+  "zrodlo": "crates/application/src/validate/emc/switching_copper.rs:42-55.",
+  "korekta": "",
+  "uzasadnienie": "Pola ścieżek i wylewek są dodawane bez sprawdzenia, czy się pokrywają. Zawyżenie zwykle nie przekracza kilkunastu mm², więc zmienia werdykt tylko blisko progu.",
+  "poprawka": "Pomijać ścieżki, których środek leży w wylewce tej samej sieci i warstwy."
+ },
+ {
+  "id": "Z30",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "`10uH`: ostrzeżenie w `converter-loop`, `failed` w `inductor-leakage`; `10uH Shielded`, `10uH Unshielded` i footprint `L_Unshielded_4x4`: oba `passed`.",
+  "zrodlo": "crates/application/src/validate/emc/classify.rs:128-134; tabela reguł opisuje „shielded part” tylko przy `inductor-leakage`. Not ADI AN-136 nie udało się pobrać.",
+  "korekta": "W 990 footprintach cewek KiCada słowo „shield” nie występuje, więc chodzi tylko o wartości i biblioteki obce.",
+  "uzasadnienie": "Dla `inductor-leakage` ekran ma znaczenie, dla pętli kondensatora wejściowego żadnego. Dopasowanie „Unshielded” jest odwrotne do sensu.",
+  "poprawka": "Słowo SHIELD usunąć z `is_power_inductor` i sprawdzać je tylko w `inductor-leakage`, bez „UNSHIELD”."
+ },
+ {
+  "id": "Z31",
+  "werdykt": "potwierdzony",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "rachunek",
+   "zrodlo"
+  ],
+  "liczby": "Połowy 130 i 60 Ω: średnia 95,3 Ω, `passed`; 104 i 72 Ω: 88,1 Ω, `passed`; uwaga „from 60 to 130 Ω”.",
+  "zrodlo": "docs/user-guide/tests/EMCValidator.md: „The number is the mean along the line”. TI SLLA414A, rozdz. 2 i 3.1: 90 Ω ± 15 % dla USB, 100 Ω ± 15 % dla HDMI; projektować możliwie blisko wartości zalecanej.",
+  "korekta": "SLLA414A podaje tolerancję, ale nie mówi, czy dotyczy średniej, czy każdego odcinka.",
+  "uzasadnienie": "Zachowanie jest opisane, a zakres stoi w wyniku. Linia z tak różnymi połowami jest rzadka, ale `passed` jest wtedy mylący.",
+  "poprawka": "Ostrzegać, gdy odcinki spoza tolerancji są razem dłuższe niż próg krótkiej linii."
+ },
+ {
+  "id": "Z32",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "rachunek",
+   "zrodlo"
+  ],
+  "liczby": "PCIe, tylko N przechodzi F→B→F: `passed`, 0 ps. Droga pionowa 1,6 mm: 11,2 ps na przejście, dwa 22,4 ps.",
+  "zrodlo": "TI SLAAE45, 2.3: przelotki wydłużają ścieżkę, ich liczba w parze ma być równa. Wszystkie 7 zgłoszonych par USB na płytkach demonstracyjnych ma nierówną liczbę przelotek.",
+  "korekta": "",
+  "uzasadnienie": "Przelotki nie wchodzą do opóźnienia, a nierówna ich liczba nie jest nawet wspomniana. Najczęstszy przypadek to skrzyżowanie linii przy USB-C.",
+  "poprawka": "Dodać wysokość między łączonymi warstwami razy 7 ps/mm albo uwagę o nierównej liczbie przelotek."
+ },
+ {
+  "id": "Z33",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "wysoka",
+  "metoda": [
+   "uruchomienie",
+   "lektura",
+   "rachunek"
+  ],
+  "liczby": "Odgałęzienie 6 mm: 33,0 ps `failed`; równe odgałęzienie i różnica: `passed`. Płytki demonstracyjne: 7 z 9 zgłoszeń dotyczy par USB-C z odgałęzieniami. Jetson USB0: program 25,9 ps `failed`, prawdziwa droga 2–15 ps; USBC4: 25,7 wobec 7–18 ps; USBC0: 44,5 wobec 8–26 ps.",
+  "zrodlo": "crates/application/src/validate/emc/diff_pair_skew.rs:42-49; publiczne płytki KiCada; własne wyszukiwanie najkrótszej drogi w miedzi.",
+  "korekta": "",
+  "uzasadnienie": "Złącze USB-C ma po dwa pola każdej linii, więc połączenie między nimi zawsze wchodzi do sumy. Dlatego błąd występuje na typowej płytce z USB-C przy ustawieniach domyślnych.",
+  "poprawka": "Liczyć drogę między polami złącza i układu (`Wires` w domenie już umie iść po miedzi), a sumę zostawić dla sieci bez odgałęzień."
+ },
+ {
+  "id": "Z34",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "srednia",
+  "metoda": [
+   "zrodlo",
+   "rachunek",
+   "lektura"
+  ],
+  "liczby": "TMDS 225 MHz: nadajnik 0,15 Tbit = 66 ps, odbiornik 0,4 Tbit = 178 ps; przy 340 MHz 44 i 118 ps. 5 ps to 0,9 mm ścieżki.",
+  "zrodlo": "TI, HDMI Design Guide (e2e.ti.com, plik 4812), część o intra-pair skew: dokładnie te liczby.",
+  "korekta": "Dla HDMI 2.x (6 Gb/s) 0,15 Tbit to 25 ps, więc i tam 5 ps jest celem projektowym, a nie granicą.",
+  "uzasadnienie": "`failed` przy rozsunięciu od 5 do około 40 ps jest sprzeczny ze specyfikacją złącza. Jako ostrzeżenie próg jest rozsądny.",
+  "poprawka": "Dla HDMI: ostrzeżenie od 5 ps, `failed` od 40 ps."
+ },
+ {
+  "id": "Z35",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie"
+  ],
+  "liczby": "Ta sama geometria: 12,3 mm `passed`, po obrocie o 180° 14,5 mm i ostrzeżenie; prawdziwa odległość 14,51 mm, limit 14,29 mm.",
+  "zrodlo": "crates/application/src/validate/emc/via_stitching.rs:104-139.",
+  "korekta": "",
+  "uzasadnienie": "Siatka 2 mm zaczyna się w narożniku obwiedni i może pominąć pas do 2 mm przy przeciwnej krawędzi. Błąd dochodzi do 2,8 mm i dotyczy tylko ostrzeżenia blisko progu.",
+  "poprawka": "Sprawdzać dodatkowo wierzchołki wylewki."
+ },
+ {
+  "id": "Z36",
+  "werdykt": "czesciowo",
+  "rodzaj": "opis",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "zrodlo",
+   "rachunek"
+  ],
+  "liczby": "Siatka 20 mm: najdalsza miedź 13,9 mm, `passed`; 22 mm: 15,3 mm, ostrzeżenie. Dopuszczalny odstęp siatki: 1,41 · λ/20 = λ/14.",
+  "zrodlo": "JLCPCB, „Via Stitching in PCB Design”: odstęp środków do λ/20 w materiale płytki, ale λ/10 wystarcza do zwykłego łączenia mas.",
+  "korekta": "",
+  "uzasadnienie": "Reguła mierzy odległość miedzi od przelotki, a nie odstęp przelotek, i tak jest opisana. Siatka λ/14 mieści się w granicy λ/10 ze źródła.",
+  "poprawka": "Zdanie w dokumentacji: „a grid of vias may be 1.4 times that”."
+ },
+ {
+  "id": "Z37",
+  "werdykt": "potwierdzony",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "rachunek"
+  ],
+  "liczby": "product.radio 2,4 GHz: `passed`, „farthest ground copper is 6.8 mm from a ground via”, bez częstotliwości; λ/20 przy 2,45 GHz: 2,9–3,4 mm.",
+  "zrodlo": "docs/user-guide/tests/EMCValidator.md, `via-stitching` (`frequencyMHz` 500).",
+  "korekta": "Domyślna wartość jest opisana, a częstotliwość pojawia się tylko w ostrzeżeniu, nie w `passed`.",
+  "uzasadnienie": "Przy module radiowym tor w.cz. zwykle nie biegnie po płytce, więc siatka 3 mm na całej płytce nie jest konieczna. Brakuje samej informacji.",
+  "poprawka": "W uwadze przy `passed` podać limit i częstotliwość; przy `product.radio` dopisać λ/20 dla pasma."
+ },
+ {
+  "id": "Z38",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie"
+  ],
+  "liczby": "GND na lewych 40 %, +3V3 na prawych 40 %, bez pokrycia: 714,6/893,3/1143,9 MHz jak dla pełnej płytki.",
+  "zrodlo": "crates/application/src/geometry/planes.rs (covered liczy tylko pole).",
+  "korekta": "",
+  "uzasadnienie": "Wnęka bez wspólnej powierzchni nie istnieje, a wynik podaje jej rezonanse. Reguła zawsze przechodzi i służy tylko do planowania pomiarów.",
+  "poprawka": "Liczyć z obrysu części wspólnej, a przy małym pokryciu pominąć parę."
+ },
+ {
+  "id": "Z39",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie"
+  ],
+  "liczby": "60 × 40 mm: 1191/1787/2147 MHz; obrócona o 30°: 993/1106/1486 MHz.",
+  "zrodlo": "crates/application/src/validate/emc/cavity.rs:32-33.",
+  "korekta": "",
+  "uzasadnienie": "Prostokąt opisany równolegle do osi zawyża wymiary obróconej płytki. Wynik jest tylko informacją, a płytki obrócone są rzadkie; częstsze są obrysy inne niż prostokąt.",
+  "poprawka": "Uwaga „of the box around the outline”, gdy pole obrysu jest mniejsze niż 90 % prostokąta."
+ },
+ {
+  "id": "Z40",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "zrodlo"
+  ],
+  "liczby": "S/GND/S/S/+3V3/S: `failed`; S/GND/S/S/GND/S: ostrzeżenie; S/GND/S/GND/+3V3/S: `passed`.",
+  "zrodlo": "Bez źródła publicznego: S-P-S-S-P-S to często spotykany układ sześciu warstw.",
+  "korekta": "",
+  "uzasadnienie": "Obie warstwy wewnętrzne mają sąsiednią płaszczyznę, więc `failed` jest za ostre; oba źródła opisują warunki, przy których układ działa. Uwaga o prowadzeniu pod kątem prostym byłaby właściwa.",
+  "poprawka": "Warunek `shielded` rozszerzyć na masę po jednej i pełne zasilanie po drugiej stronie, z ostrzeżeniem."
+ },
+ {
+  "id": "Z41",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "26 % płytki na In1: `stackup` `passed`, F→In2 poza tą wylewką bez masy obok: `return-path` „no signal via changes its reference plane”; 24 %: oba `failed`. Dwie wylewki GND i +3V3 po 13 % też razem dają płaszczyznę (N01).",
+  "zrodlo": "crates/application/src/geometry/planes.rs, returns.rs (PLANE_FILL 0,25).",
+  "korekta": "Pola różnych sieci na jednej warstwie są sumowane, więc wystarczą dwie małe wylewki.",
+  "uzasadnienie": "Czy pod daną przelotką jest miedź, nie jest sprawdzane. Częściowe wylewki na warstwie zasilania są częste, więc fałszywy `passed` jest realny.",
+  "poprawka": "W `return-path` pytać, czy płaszczyzna leży w punkcie przelotki (`segments().contains`), jak robi to `clock-routing`."
+ },
+ {
+  "id": "Z42",
+  "werdykt": "czesciowo",
+  "rodzaj": "opis",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "rachunek",
+   "zrodlo"
+  ],
+  "liczby": "h = 0,2 mm: 0,50 mm od krawędzi `failed`, 0,70 mm `passed`. Poza 3h od osi ścieżki płynie po jednej stronie około 10 % prądu powrotnego.",
+  "zrodlo": "TI SPRACP4A 2.6: co najmniej 90 mils (2,3 mm) od krawędzi płaszczyzny dla par szybkich.",
+  "korekta": "Odstęp ponad centymetra to też reguła praktyczna, i na małej płytce nie da się go zachować. Kod nazywa swój próg „3H rule”; w dokumentacji pochodzenia brak.",
+  "uzasadnienie": "Próg 3h jest łagodniejszy od obu źródeł, ale nie jest błędem. Zegar 0,6 mm od krawędzi to najłagodniejsza z trzech reguł.",
+  "poprawka": "Dopisać pochodzenie progu i ostrzeżenie dla zegarów poniżej 2,3 mm."
+ },
+ {
+  "id": "Z43",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "SYSCK 115 mm, 25 MHz: wpis `SYSCK` ostrzega (limit 57,2 mm), wpis `Y1` i brak wpisu: `passed`.",
+  "zrodlo": "crates/application/src/validate/emc/clock_routing.rs (frequencies.get(net)); settings.md certyfikacji: „a clock by the net or by the crystal”; product.md: „such a net”.",
+  "korekta": "",
+  "uzasadnienie": "Częstotliwość jest szukana tylko po nazwie sieci, a skill poleca także kwarc. Wpis jest cicho ignorowany. Sieci kwarcu są zwykle krótkie, więc skutek jest mały.",
+  "poprawka": "Wpis części `Y`/`X` przenosić na jej sieci niebędące masą ani zasilaniem."
+ },
+ {
+  "id": "Z44",
+  "werdykt": "potwierdzony",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "rachunek"
+  ],
+  "liczby": "Zaniżenie w najgorszym położeniu: Q 10: 0,06 dB; 20: 0,22; 30: 0,49; 50: 1,24; 70: 2,2; 100: 3,7; 150: 6,0. Program, Q 150, szczyt 100 Ω: od 57,1 do 98,7 Ω po samym przesunięciu `from`; z `points` 1000: 94,6 Ω.",
+  "zrodlo": "FrequencyResponse.md:48: „The peak of a filter that nothing damps is narrow, so fewer of them can miss its top”.",
+  "korekta": "",
+  "uzasadnienie": "Dobroć filtrów zasilania z podanymi ESR i rezystancją cewki to około 20–60 (4,7 µH + 5 µF: 22), czyli błąd do 1,7 dB, a z obciążeniem mniej. Przy Q powyżej 100, bez podanych strat, werdykt może się odwrócić.",
+  "poprawka": "Harmoniczne liczyć w dokładnych częstotliwościach (dodatkowe punkty przemiatania) zamiast interpolować."
+ },
+ {
+  "id": "Z45",
+  "werdykt": "potwierdzony",
+  "rodzaj": "opis",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "zrodlo"
+  ],
+  "liczby": "Zwarcie: 2 Ω: 7,0/16,6 µs; 12 Ω: 2,72/22 µs; 42 Ω: 1,46/14 µs.",
+  "zrodlo": "IEC 61000-4-5:2014, publiczna kopia FDIS, tabele dla sieci sprzęgających: 2,5/25 µs dla 12 Ω i 1,3/13 µs dla 42 Ω, tolerancja ±30 %.",
+  "korekta": "",
+  "uzasadnienie": "Model jest zgodny z normą, nieścisłe jest tylko zdanie dokumentacji, które podaje 8/20 µs dla wszystkich trzech.",
+  "poprawka": "„8/20 µs into a short with 2 Ω; 2.5/25 with 12 and 1.3/13 with 42”."
+ },
+ {
+  "id": "Z46",
+  "werdykt": "potwierdzony",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "zrodlo"
+  ],
+  "liczby": "24 V, dioda, 2,2 µF, 5 mA, limit 36 V, 500 V: 3 impulsy 26,2 V `passed`; 75 co 10 µs 45,2 V `failed`; 75 co 200 µs (5 kHz) 30,5 V. Z 22 µF albo 100 mA: 28–30 V. Energia w diodzie ochronnej: 64 µJ wobec 1,96 mJ, limit 1 mJ.",
+  "zrodlo": "EN 301 489-1 V2.2.3, 9.4.2: 0,5 kV przy 5 kHz. PortImmunity.md: „`energy` is that of the calculated pulses only”.",
+  "korekta": "Moje liczby różnią się od podanych (45 zamiast 61 V, inne parametry diody i obciążenia), wniosek jest ten sam. Wymaga małego kondensatora za diodą i małego obciążenia.",
+  "uzasadnienie": "Program zna brak (pisze uwagę), a mimo to daje `passed`. Dla energii porównanie z limitem po 3 z 75 impulsów jest wprost niepełne.",
+  "poprawka": "Energię mnożyć do 75 impulsów, a przy dryfie w stronę limitu dawać ostrzeżenie albo liczyć całą serię."
+ },
+ {
+  "id": "Z47",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "pulses 75, every 10 µs: „between the pulses VOUT moves from 23.5 V to 43 V, and further in a whole burst”.",
+  "zrodlo": "crates/application/src/validate/port_immunity.rs:426-456: warunek `WHOLE_BURST` jest tylko w gałęzi energii.",
+  "korekta": "",
+  "uzasadnienie": "Po całej serii 75 impulsów zdanie jest nieprawdziwe. Werdykt się nie zmienia.",
+  "poprawka": "Przed porównaniem: `if *pulses >= WHOLE_BURST { return Ok(None) }`."
+ },
+ {
+  "id": "Z48",
+  "werdykt": "czesciowo",
+  "rodzaj": "opis",
+  "waga": "srednia",
+  "metoda": [
+   "zrodlo",
+   "lektura"
+  ],
+  "liczby": "—",
+  "zrodlo": "IEC 61000-6-1:2005 i 2016 oraz 6-2:2016 (podglądy): definicja „long distance lines”: linie dłuższe niż 30 m w budynku albo wychodzące z budynku. EN 301 489-1 V2.2.3, 9.8: kabel zewnętrzny bez progu, wewnętrzny powyżej 30 m; tylko porty sieciowe i sieć zasilająca.",
+  "korekta": "Tabel z poziomami dla portu DC (±0,5 kV) i sygnałowego nie udało się otworzyć w żadnym wydaniu, więc tej części nie potwierdzam. tests.md certyfikacji mówi poprawnie „long or leaves the building”.",
+  "uzasadnienie": "Sam próg 30 m pomija krótki kabel wychodzący z budynku, na przykład do czujnika na ścianie zewnętrznej. Skutkiem jest brak uwagi, a nie błędny `passed` pinu.",
+  "poprawka": "W `product.ports` klucz `outdoors: true`, a w uwadze i product.md „over 30 m or out of the building”."
+ },
+ {
+  "id": "Z49",
+  "werdykt": "potwierdzony",
+  "rodzaj": "brak-funkcji",
+  "waga": "niska",
+  "metoda": [
+   "zrodlo",
+   "lektura"
+  ],
+  "liczby": "10/700 µs, 1 kV, linie do masy, porty symetryczne z kablem zewnętrznym.",
+  "zrodlo": "EN 301 489-1 V2.2.3, 9.8.2.1.",
+  "korekta": "42 Ω i 1,2/50 µs są właściwe dla portów niesymetrycznych z kablem na zewnątrz (ten sam punkt normy).",
+  "uzasadnienie": "Impulsu 10/700 µs nie ma w modelu, a skill zaleca 42 Ω bez rozróżnienia. Dotyczy wąskiej grupy: symetrycznych linii telekomunikacyjnych na zewnątrz.",
+  "poprawka": "W tests.md: „symmetrical telecom lines outdoors get 10/700 µs, which no event here gives”."
+ },
+ {
+  "id": "Z50",
+  "werdykt": "czesciowo",
+  "rodzaj": "opis",
+  "waga": "niska",
+  "metoda": [
+   "rachunek",
+   "zrodlo"
+  ],
+  "liczby": "Energia do P·20 µs: impuls 8/20: 0,81–0,90 (16–18 mJ dla 1 kW); wykładniczy z półszczytem 20 µs: 1,18–1,42 (24–28 mJ).",
+  "zrodlo": "Rachunek z kształtów impulsów. Fragment ST AN316 widziany w wynikach wyszukiwarki podaje równoważnik 1,4 między prostokątem a wykładniczym; samego dokumentu nie udało się pobrać.",
+  "korekta": "Reguła nie jest błędna dwukrotnie. Dla 8/20 zawyża dopuszczalną energię o 11–23 %, dla kształtu wykładniczego ją zaniża.",
+  "uzasadnienie": "Trójkąt o podstawie 20 µs nie opisuje impulsu 8/20, w którym 20 µs to czas do połowy, a cały impuls trwa około 30 µs. Błąd jest mniejszy niż rozrzut parametrów diody.",
+  "poprawka": "Dopisać mnożnik 0,8 dla karty z mocą 8/20."
+ },
+ {
+  "id": "Z51",
+  "werdykt": "czesciowo",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "rachunek",
+   "zrodlo"
+  ],
+  "liczby": "Wobec wzoru pola dalekiego, najgorszy punkt: dipol krótki 2 cm: E 2,4×, H 1,4×, gęstość mocy 1,00×; 5 cm: E 0,93×. Dipol λ/4 i λ/2 od 2 cm: E najwyżej 1,0×, gęstość mocy 0,55–1,00×. Apertura 30 cm w 20 cm: 0,40×; 60 cm w 20 cm: 0,02×.",
+  "zrodlo": "FCC OET Bulletin 65 (1997), rozdz. 2: wzory pola dalekiego w polu bliskim zawyżają gęstość mocy i nadają się do oszacowania najgorszego przypadku. ITU-T K.91 i BS.1698 nie otwierałem.",
+  "korekta": "Dla dużej anteny błąd jest po bezpiecznej stronie. Niebezpieczny (E do 2,4 raza) jest tylko dla anteny dużo mniejszej od λ i odległości poniżej około 4 cm.",
+  "uzasadnienie": "λ/(2π) nie jest granicą pola dalekiego, ale program pisze „or farther” i „far from the antenna”. Przy 20 cm błąd małej anteny wynosi najwyżej 1 %.",
+  "poprawka": "Granicę podnieść do λ/2 albo poniżej niej dawać ostrzeżenie."
+ },
+ {
+  "id": "Z52",
+  "werdykt": "potwierdzony",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "rachunek",
+   "zrodlo"
+  ],
+  "liczby": "35 dBm w 20 cm: 62,9 % limitu każdy, razem 125,8 %, `passed` z uwagą. Moce realistyczne: 20 dBm: 2,0 % każdy, razem 4 %; suma dochodzi do limitu dopiero w 4 cm.",
+  "zrodlo": "1999/519/WE, zał. IV (sumowanie przy jednoczesnej ekspozycji). Uwaga w wyniku: „each entry alone; what sends at the same time adds up”.",
+  "korekta": "",
+  "uzasadnienie": "Zachowanie jest jawne w wyniku i w skillu. Przy mocach 2,4 GHz do 20 dBm i odległości 20 cm nie zmienia werdyktu; liczy się przy 35 dBm albo w kilku centymetrach.",
+  "poprawka": "Dodać linię z sumą udziałów wszystkich wpisów."
+ },
+ {
+  "id": "Z53",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "F.Cu 32–50 mm, B.Cu 30–50 mm, CLK na F.Cu: `passed`, uwaga „on B.Cu”; równe obrysy: `failed`; `kicad-cli pcb drc`: items_not_allowed w obu. Biblioteka KiCada (87 footprintów RF): 31 ze strefą wspólną, 2 z osobnymi równymi, 2 z osobnymi różnymi (AVX_M620720, Pulse_W3000), 11 jednostronnych.",
+  "zrodlo": "crates/application/src/validate/radio_integration/antenna.rs (drawn, on_own_side).",
+  "korekta": "",
+  "uzasadnienie": "Warunek równości obrysów działa jak opisano. Dotyczy rzadkich footprintów, a naruszenie wykrywa DRC KiCada, który należy do domyślnego zestawu testów.",
+  "poprawka": "Gdy obrysy obu stron się pokrywają częściowo, sprawdzać każdą stronę jej własnym obrysem."
+ },
+ {
+  "id": "Z54",
+  "werdykt": "potwierdzony",
+  "rodzaj": "opis",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "zrodlo"
+  ],
+  "liczby": "17 dBm, 2 dBi, 0 dB: program 19 dBm, `passed`; suma dwóch torów 17+3+2 = 22 dBm, z zyskiem wiązki 3 dB 25 dBm, limit 20.",
+  "zrodlo": "EN 300 328 V2.2.2, 5.4.2.2.1.2: suma mocy wszystkich torów, P = A + G + Y.",
+  "korekta": "",
+  "uzasadnienie": "product.md mówi tylko „the highest at the output of the transmitter”, a karty modułów 2×2 często podają moc na tor. Dla modułu jednotorowego (typowe ESP32) problem nie występuje.",
+  "poprawka": "W product.md i w uwadze testu: „of all chains together, and gain with beamforming”; później klucz `chains`."
+ },
+ {
+  "id": "Z55",
+  "werdykt": "czesciowo",
+  "rodzaj": "opis",
+  "waga": "niska",
+  "metoda": [
+   "zrodlo",
+   "lektura",
+   "rachunek"
+  ],
+  "liczby": "Granica pasma dla śladu 10 kHz przy limicie 1 MHz: 40 dB, więc zamiast fałszywego `passed` wychodzi brak wyniku.",
+  "zrodlo": "EN 300 328 V2.2.2, 5.4.3.2.1: opcja 1 sumuje próbki RBW 10 kHz w oknie 1 MHz; opcja 2 (nadawanie ciągłe) bierze najwyższy punkt z RBW 1 MHz i detektorem RMS.",
+  "korekta": "Porównanie punkt po punkcie odpowiada opcji 2. Dokumentacja nie mówi o detektorze RMS, o warunku nadawania ciągłego ani o opcji 1.",
+  "uzasadnienie": "Przykład jest poprawny dla śladu zrobionego według opcji 2. Brakuje wskazania procedury pomiaru.",
+  "poprawka": "Dopisać: „measured with RBW 1 MHz and an RMS detector while it sends all the time”."
+ },
+ {
+  "id": "Z56",
+  "werdykt": "potwierdzony",
+  "rodzaj": "opis",
+  "waga": "niska",
+  "metoda": [
+   "rachunek"
+  ],
+  "liczby": "Obwiednia trapezu: 50 MHz/4 ns wyżej o 20 dB do 80 MHz, 14,5 dB przy 150 MHz, 8 dB od 318 MHz. Najwyższa linia dokładnie: 16–17 dB w 30–230 MHz, 3–4 dB w 230–1000 MHz.",
+  "zrodlo": "emc-design.md:18: „What matters is the **edge**, not the clock. … 5 MHz with 1 ns edges is worse than 50 MHz with 4 ns.”",
+  "korekta": "Różnica wynosi 8–20 dB (nie 8–18), zawsze na niekorzyść 50 MHz.",
+  "uzasadnienie": "Zdanie stoi w części o promieniowaniu, więc dotyczy widma, a tam jest odwrotne. Prawdziwe byłoby dla przesłuchu i odbić, które zależą od samego zbocza.",
+  "poprawka": "„The edge decides how high the spectrum reaches, the clock how strong each line is.”"
+ },
+ {
+  "id": "Z57",
+  "werdykt": "czesciowo",
+  "rodzaj": "opis",
+  "waga": "brak",
+  "metoda": [
+   "zrodlo",
+   "lektura"
+  ],
+  "liczby": "IEC 61000-4-2:2025 i 61000-4-29:2026 istnieją; EN 301 489-1 V2.2.3 powołuje EN 61000-4-2:2009 (= IEC 2008).",
+  "zrodlo": "EN 301 489-1 V2.2.3, rozdz. 2.1; podgląd prEN IEC 61000-4-29:2026.",
+  "korekta": "Datowane jest tylko 61000-4-2:2008 w tests.md; roku przy 61000-4-29 dokumentacja nigdzie nie podaje.",
+  "uzasadnienie": "Powołanie na wydanie 2008 jest właściwe, dopóki normy zharmonizowane odwołują się do niego. Numer punktu (8.3.2) odnosi się do tego wydania, więc rok musi zostać.",
+  "poprawka": "Dopisać „(a newer edition of 2025 exists; the harmonised standards still name this one)”."
+ },
+ {
+  "id": "Z58",
+  "werdykt": "potwierdzony",
+  "rodzaj": "opis",
+  "waga": "niska",
+  "metoda": [
+   "zrodlo",
+   "lektura"
+  ],
+  "liczby": "EN 50566:2017+A1:2023+A2:2025 cytowana od 7.9.2026; wersja tylko z A1 do 7.3.2028.",
+  "zrodlo": "Wykaz RED z 18.12.2026; decyzja (UE) 2026/2003 (boe.es).",
+  "korekta": "Tak samo brakuje EN 50360:2017+A1:2023 (urządzenia przy uchu), która też jest cytowana.",
+  "uzasadnienie": "Wiersz mówi, że EN 62311 i 62479 nie są cytowane, i odsyła do „standard for body-worn devices” bez nazwy. Czytelnik może uznać, że dla urządzeń noszonych nie ma normy z domniemaniem zgodności.",
+  "poprawka": "Dopisać EN 50566 i EN 50360 z wydaniami."
+ },
+ {
+  "id": "Z59",
+  "werdykt": "czesciowo",
+  "rodzaj": "brak-funkcji",
+  "waga": "niska",
+  "metoda": [
+   "lektura",
+   "zrodlo"
+  ],
+  "liczby": "3 V, 0,15–80 MHz; porty sygnałowe i DC z kablem powyżej 3 m.",
+  "zrodlo": "testing.md: wiersz „Radio on cables | 3 V, 0.15 to 80 MHz: mains always, signal and DC cables above 3 m”; tests.md certyfikacji, akapit „Radio on this line”. EN 301 489-1 V2.2.3, 9.5.",
+  "korekta": "Uwagi są w dokumentacji (tabela poziomów i sposób z `FrequencyResponse`). Nie ma ich w wyniku programu ani w `port-protection`, które mówi tylko o seriach i udarach.",
+  "uzasadnienie": "Testu nie ma i dokumentacja mówi to wprost („No test calculates that value”).",
+  "poprawka": "W uwadze `port-protection` od 3 m obok „bursts” dopisać „radio on cables (IEC 61000-4-6)”."
+ },
+ {
+  "id": "Z60",
+  "werdykt": "potwierdzony",
+  "rodzaj": "brak-funkcji",
+  "waga": "brak",
+  "metoda": [
+   "rachunek",
+   "lektura"
+  ],
+  "liczby": "E = 1,26e-6·f·I·L/r = 63 µV/m = 36,0 dBµV/m (5 µA, 1 m, 100 MHz, 10 m).",
+  "zrodlo": "emc-design.md podaje ten sam rachunek i cel 1 µA na metr; tests.md certyfikacji ma gotowy `SpectrumLimits` na prąd kabla.",
+  "korekta": "",
+  "uzasadnienie": "Rachunek jest poprawny. Funkcji brak, ale prądu współbieżnego nie da się wyznaczyć z pliku płytki, więc szacunek wymagałby pomiaru, a tę drogę narzędzie już ma.",
+  "poprawka": ""
+ },
+ {
+  "id": "Z61",
+  "werdykt": "czesciowo",
+  "rodzaj": "brak-funkcji",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie"
+  ],
+  "liczby": "Płytka bez zegarów, par, portów i układów: 8 reguł (`decoupling`, `io-filtering`, `switching-copper`, `clock-routing`, `crosstalk`, `esd-path`, `inductor-leakage`, `diff-pair-skew`) daje `passed` bez żadnej uwagi, także `converter-loop`.",
+  "zrodlo": "Wynik własnej próby z61.",
+  "korekta": "Nie „żadna”: `return-path` („no signal vias”), `port-protection` („no pin was looked at”), `pair-impedance` („no pair of USB, HDMI, or Ethernet”) i `cavity-resonance` mówią, co widziały.",
+  "uzasadnienie": "Brak liczby rozpoznanych obiektów zamienia przeoczenia z Z27 i Z28 w cichy `passed`. To najtańsza poprawka o największym zasięgu.",
+  "poprawka": "Uwaga w każdej regule zależnej od nazw: „looked at 3 clock nets: …” albo „no clock net was recognized”."
+ },
+ {
+  "id": "Z62",
+  "werdykt": "potwierdzony",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "niska",
+  "metoda": [
+   "lektura",
+   "uruchomienie"
+  ],
+  "liczby": "—",
+  "zrodlo": "PortImmunity.md: „How a real one is coupled in, what jumps over on the board … is not in them”.",
+  "korekta": "",
+  "uzasadnienie": "Seria wchodzi między jeden pin a powrót na płytce. Klamra działa na wszystkie żyły naraz, a prąd wraca przez pojemność urządzenia do ziemi; tego model nie obejmuje i dokumentacja to zastrzega.",
+  "poprawka": "Zdanie o prądzie współbieżnym w opisie `burst`."
+ },
+ {
+  "id": "Z63",
+  "werdykt": "czesciowo",
+  "rodzaj": "opis",
+  "waga": "niska",
+  "metoda": [
+   "lektura"
+  ],
+  "liczby": "25 mm dla `io-filtering` wobec zalecanych 10 mm.",
+  "zrodlo": "emc-design.md: „`io-filtering` accepts 25 mm: aim at 10. `esd-path` accepts 15 mm: aim at 5”; EMCValidator.md, sekcja o pochodzeniu progów.",
+  "korekta": "Rozbieżność 25/10 mm jest w wiedzy narzędzia nazwana wprost. Promień `return-path` jest opisany (większa z 1 mm i 2h), brakuje tylko uzasadnienia.",
+  "uzasadnienie": "Dla `decoupling`, `io-filtering`, `inductor-leakage` i `minFill` ani kod, ani dokumentacja nie podają źródła progu. To nie błąd działania.",
+  "poprawka": "W sekcji o pochodzeniu progów dopisać, że są to wartości praktyczne narzędzia."
+ },
+ {
+  "id": "Z64",
+  "werdykt": "czesciowo",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "2 warstwy, 1,51 mm: przelotka 0,6 mm obok pola: ostrzeżenie (1,6 mm > 1,5); przelotka w polu: `passed`; dwie obok: `passed`; laminat 0,9 mm: `passed`; 4 warstwy: `passed`.",
+  "zrodlo": "docs/user-guide/tests/EMCValidator.md, `esd-path` (przelotka w głąb do płaszczyzny jest liczona).",
+  "korekta": "Nie „na każdej płytce 1,6 mm”: tylko na dwóch warstwach, z jedną przelotką poza polem.",
+  "uzasadnienie": "Ostrzeżenie jest zgodne z opisem i z zaleceniem dwóch przelotek w wiedzy narzędzia, a dwie przelotki je usuwają. To ostrzeżenie, a nie błędny werdykt.",
+  "poprawka": ""
+ },
+ {
+  "id": "Z65",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-metody",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "F/sygnał/GND/B, 0,2 mm do In1, masa 1,265 mm niżej: crosstalk i board-edge liczą 3h = 0,6 mm zamiast około 3,8 mm; `stackup` daje w tym samym przebiegu `failed`.",
+  "zrodlo": "crates/application/src/validate/emc/model.rs (dielectric_mm → under_outer).",
+  "korekta": "Układ, w którym to szkodzi, ma dwie sąsiednie warstwy sygnałowe i `stackup` go odrzuca.",
+  "uzasadnienie": "Wysokość rzeczywiście jest odległością do następnej warstwy. W modelu istnieje już `ground_depth`, które liczy do płaszczyzny, więc poprawka jest mała.",
+  "poprawka": "W `crosstalk` i `board-edge` użyć odległości do najbliższej płaszczyzny (jak `ground_depth`)."
+ },
+ {
+  "id": "Z66",
+  "werdykt": "potwierdzony",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "lektura",
+   "zrodlo"
+  ],
+  "liczby": "Zapad 1 ms: bez diody kondensator 100 µF rozładowany do −2 mV w 0,3 ms; z diodą szeregową 23,0 V.",
+  "zrodlo": "Podgląd prEN IEC 61000-4-29:2026: definicje trybu małej i dużej impedancji generatora. PortImmunity.md: „It pulls the port down with it. For a plug that is pulled out, put a diode in front of the circuit”.",
+  "korekta": "Dokumentacja podaje obejście (dioda w `parts`), nie jest to więc cichy brak.",
+  "uzasadnienie": "Model zwarciowy jest ostrzejszy od przerwy, więc nie daje fałszywego `passed`. Może dać fałszywy `failed`, gdy norma wyrobu wymaga tylko przerwy.",
+  "poprawka": "Opcja `open: true` dla zapadu."
+ },
+ {
+  "id": "Z67",
+  "werdykt": "potwierdzony",
+  "rodzaj": "udokumentowane-ograniczenie",
+  "waga": "brak",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "R 1 kΩ + 1 nF za pinem, 500 V: 14,9 V przy domyślnych 100 pF, 23,9 V przy 1 nF.",
+  "zrodlo": "docs/user-guide/tests/PortImmunity.md, wiersz `burst`; tests.md certyfikacji („100 pF is a clamp around a thin cable. Around a thick or a shielded one it is up to 1nF”).",
+  "korekta": "",
+  "uzasadnienie": "To świadomy, opisany wybór, a każdy wynik z domyślną wartością ma uwagę o 1 nF i kluczu `coupling`. Skutek może być znaczny, ale użytkownik go widzi.",
+  "poprawka": ""
+ },
+ {
+  "id": "Z68",
+  "werdykt": "potwierdzony",
+  "rodzaj": "brak-funkcji",
+  "waga": "niska",
+  "metoda": [
+   "lektura"
+  ],
+  "liczby": "—",
+  "zrodlo": "docs/user-guide/tests/SpectrumLimits.md: ostrzega tylko przed zbyt szybkim przemiataniem i poleca zostawić czas analizatorowi.",
+  "korekta": "",
+  "uzasadnienie": "Test nie ma klucza na czas przebywania ani liczbę przemiatań i nie mówi o emisji przerywanej. Sam plik ze śladem też tego nie zawiera, więc program może to najwyżej przypomnieć.",
+  "poprawka": "Jedno zdanie w dokumentacji: dla emisji przerywanej „max hold” z wielu przemiatań."
+ },
+ {
+  "id": "P01",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "uruchomienie",
+   "rachunek"
+  ],
+  "liczby": "4 kV: 14,92 A, narastanie 0,81 ns, 8,03 A w 30 ns, 4,04 A w 60 ns; ładunek 0,58 µC.",
+  "zrodlo": "Wzór analityczny przebiegu z parametrami 16,6/9,3 A, 1,1/2/12/37 ns, n = 1,8 podanymi z pamięci; płatnego tekstu normy nie otwierałem.",
+  "korekta": "",
+  "uzasadnienie": "Cztery wielkości, którymi norma określa przebieg (15 A, 0,8 ns, 8 A, 4 A), mieszczą się w kilku procentach.",
+  "poprawka": ""
+ },
+ {
+  "id": "P02",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "uruchomienie"
+  ],
+  "liczby": "Narastanie 5,12 ns, szerokość 49,4 ns, szczyt 1,003, 50 Ω w szereg, 75 impulsów = 15 ms przy 5 kHz.",
+  "zrodlo": "IEC 61000-4-4 – wartości powszechnie podawane, tekstu normy nie otwierałem.",
+  "korekta": "Domyślnie liczone są 3 impulsy, nie 75 (Z46).",
+  "uzasadnienie": "Kształt impulsu mieści się w tolerancji ±30 %.",
+  "poprawka": ""
+ },
+ {
+  "id": "P03",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "uruchomienie",
+   "zrodlo"
+  ],
+  "liczby": "1 kV, otwarty: 1009/1000/1000 V; zwarty: 483/83,0/22,0 A dla 2/12/42 Ω.",
+  "zrodlo": "IEC 61000-4-5:2014, publiczna kopia FDIS, tabele prądów zwarcia: 500 A i 83,3 A na 1 kV, 87 A przy 4 kV (21,75 A na 1 kV).",
+  "korekta": "2 Ω daje 483 A zamiast 500 A (−3,4 %, w tolerancji 10 %).",
+  "uzasadnienie": "Amplitudy zgadzają się z tabelami w granicach tolerancji.",
+  "poprawka": ""
+ },
+ {
+  "id": "P04",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "rachunek",
+   "uruchomienie"
+  ],
+  "liczby": "0 dBm = 106,99 dBµV (50 Ω), 108,75 dBµV (75 Ω); program: −50,9897 dBm = 56,0 dBµV.",
+  "zrodlo": "—",
+  "korekta": "",
+  "uzasadnienie": "Przeliczenia zgadzają się z U = √(P·R).",
+  "poprawka": ""
+ },
+ {
+  "id": "P05",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "rachunek",
+   "lektura"
+  ],
+  "liczby": "9000 losowych obwiedni (szum, impulsy, modulacja), trzy zestawy stałych czasowych CISPR: 0 naruszeń porządku; znak quasi-peak minus RMS przyjmuje obie wartości.",
+  "zrodlo": "Model detektora quasi-peak z bilansu ładunku (45/500, 1/160, 1/550 ms).",
+  "korekta": "RMS przewyższa quasi-peak dopiero przy wypełnieniu poniżej około 4e-5 (pasmo B) i 3e-6 (C/D).",
+  "uzasadnienie": "Porządek wynika z definicji detektorów, a własna próba nie znalazła wyjątku.",
+  "poprawka": ""
+ },
+ {
+  "id": "P06",
+  "werdykt": "czesciowo",
+  "rodzaj": "blad-metody",
+  "waga": "niska",
+  "metoda": [
+   "uruchomienie",
+   "rachunek"
+  ],
+  "liczby": "Gauss, 9 → 10 kHz: 55,9 przechodzi, 56,5 bez wyniku, 57,0 odrzucone. Losowe sumy tonów (150 prób, 100 i 120 kHz): największa różnica maksimów po częstotliwości 1,42 dB (granica 1,58), w pojedynczym punkcie aż 26 dB.",
+  "zrodlo": "Rozkład filtra Gaussa: szerszy filtr to splot węższego z dodatnim jądrem.",
+  "korekta": "Granica jest poprawna dla maksimum w otoczeniu, a nie dla pojedynczego punktu ani dla końca ocenianego zakresu (Z04).",
+  "uzasadnienie": "Przy ocenie najwyższego punktu całego pasma granica jest poprawna i ostrożna. Zawodzi na zboczu silnego sygnału leżącego tuż za zakresem.",
+  "poprawka": "Jak w Z04."
+ },
+ {
+  "id": "P07",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "uruchomienie"
+  ],
+  "liczby": "Limit pochyły przy 298 kHz (60,298 dBµV): punkty o 0,01 dB niżej i wyżej ocenione właściwie; luka 24 kHz i krok 10 kHz przy RBW 9 kHz: brak wyniku.",
+  "zrodlo": "docs/tests/SpectrumLimits.md",
+  "korekta": "Wyjątkiem jest punkt dokładnie na granicy pasm przy przyciętym zakresie (Z01) i strome współczynniki między punktami (Z02).",
+  "uzasadnienie": "W zwykłych danych interpolacja, schodki i luki działają zgodnie z opisem.",
+  "poprawka": ""
+ },
+ {
+  "id": "P08",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "rachunek"
+  ],
+  "liczby": "14,29 mm i 57,17 mm.",
+  "zrodlo": "—",
+  "korekta": "",
+  "uzasadnienie": "Rachunek zgadza się dla fali w dielektryku o εr = 4,4.",
+  "poprawka": ""
+ },
+ {
+  "id": "P09",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "uruchomienie",
+   "rachunek"
+  ],
+  "liczby": "100 × 80 mm, εr 4,4: 714,6/893,3/1143,9 MHz w programie i we własnym rachunku; 60 × 40 mm: 1191 MHz.",
+  "zrodlo": "—",
+  "korekta": "",
+  "uzasadnienie": "Wzór na mody TMmn wnęki z otwartymi krawędziami jest zastosowany poprawnie. Dotyczy tylko pełnych, pokrywających się prostokątów (Z38, Z39).",
+  "poprawka": ""
+ },
+ {
+  "id": "P10",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "rachunek"
+  ],
+  "liczby": "εeff 2,7–3,3: 5,5–6,06 ps/mm na zewnątrz; εr 3,9–4,6: 6,6–7,15 ps/mm wewnątrz.",
+  "zrodlo": "—",
+  "korekta": "5,5 ps/mm to dolny koniec dla mikropaska bez maski; z maską typowo 5,7–6,0.",
+  "uzasadnienie": "Błąd wynosi najwyżej około 10 % i nie zmienia werdyktu przy progach reguły.",
+  "poprawka": ""
+ },
+ {
+  "id": "P11",
+  "werdykt": "czesciowo",
+  "rodzaj": "poprawne",
+  "waga": "niska",
+  "metoda": [
+   "rachunek",
+   "uruchomienie"
+  ],
+  "liczby": "Ścieżka nad płaszczyzną: 0,35–0,42 nH/mm przy h = 0,2 mm, 0,74–0,82 przy 1,5 mm; przelotka 0,5–0,8 nH/mm; pętla dwóch ścieżek 0,33–0,54 nH/mm; 2 A/5 ns · 6 nH = 2,4 V; 1 nH przy 30 A/0,8 ns: 30–37 V.",
+  "zrodlo": "Wzory na mikropasek i przelotkę (Rosa) oraz symulacja programu.",
+  "korekta": "0,7 nH/mm jest trafne na dwóch warstwach i dla przelotki, na czterech zawyża około 2 razy; 1 nH/mm pętli zawyża 2–3 razy. To górne oszacowania, nie wartości typowe.",
+  "uzasadnienie": "Arytmetyka (2,4 V, 30–40 V) jest poprawna. Współczynniki na milimetr są ostrożną regułą praktyczną, zależną od wysokości nad płaszczyzną.",
+  "poprawka": "Dopisać, że 0,7 nH/mm to wartość dla dwóch warstw, a nad płaszczyzną w 0,2 mm jest to około 0,4."
+ },
+ {
+  "id": "P12",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "uruchomienie",
+   "rachunek"
+  ],
+  "liczby": "Pary, własny solver różnic skończonych wobec programu: 100,6/103,8; 83,9/87,6; 80,0/82,6; 88,4–90,1/88,6 Ω (do 4,5 %). Ścieżki 3–20 mm, program wobec wzoru: 1,14/1,05; 4,02/3,78; 2,60/2,42; 6,84/6,44 nH (4 warstwy), 1,95/2,07; 7,53/7,45; 5,94/5,97; 14,22/13,85 nH (2 warstwy).",
+  "zrodlo": "Własny solver 2D pola elektrostatycznego z maską lutowniczą; wzory zamknięte na mikropasek.",
+  "korekta": "Zgodność pary jest w granicach 4,5 %, ścieżek w granicach 9 %. Dotyczy to pary z maską (program zakłada 0,015/0,025 mm, εr 3,8); bez maski wynik jest o 5–20 % wyższy.",
+  "uzasadnienie": "Dwie niezależne metody dają zbliżone wyniki. Różnice nie zmieniają werdyktów przy tolerancji 10 %.",
+  "poprawka": ""
+ },
+ {
+  "id": "P13",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "rachunek",
+   "zrodlo",
+   "lektura"
+  ],
+  "liczby": "18 dBm EIRP: 2,24 cm dla 10 W/m², 2,26 cm dla 61 V/m; 20 dBm: 2,82 cm.",
+  "zrodlo": "Zalecenie 1999/519/WE, zał. III, tab. 2 (boe.es/doue/1999/199/L00059-00070.pdf, otwarte): 2–300 GHz: 61 V/m, 0,16 A/m, 10 W/m².",
+  "korekta": "",
+  "uzasadnienie": "Wzory EIRP, S = P/(4πr²) i E = √(30P)/r są poprawne w polu dalekim, a poziomy zgadzają się z tekstem zalecenia. Granice stosowania opisują Z51, Z52 i Z54.",
+  "poprawka": ""
+ },
+ {
+  "id": "P14",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "rachunek"
+  ],
+  "liczby": "8 kV · 150 pF = 1,2 µC; na 1 µF: 1,2 V (dokładnie, z podziałem ładunku: 1,1998 V). Całka przebiegu programu przy 4 kV: 0,58 µC wobec 0,60 µC.",
+  "zrodlo": "IEC 61000-4-2 (150 pF, 330 Ω) – wartości powszechnie podawane, tekstu normy nie otwierałem.",
+  "korekta": "",
+  "uzasadnienie": "Rachunek zachowania ładunku jest poprawny. Pojemność kondensatora trzeba brać przy jego napięciu pracy.",
+  "poprawka": ""
+ },
+ {
+  "id": "P15",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "zrodlo",
+   "lektura"
+  ],
+  "liczby": "Wykaz RED wygenerowany 18.12.2026: EN 300 328 V2.2.2; EN 301 893 V2.2.1 (V2.1.1 do 15.05.2028); EN 303 687 V1.1.1; EN 18031-1/-2/-3 (z zastrzeżeniami); brak wpisów EN 62311, EN 62479, EN 62368-1.",
+  "zrodlo": "Oficjalny wykaz norm zharmonizowanych RED Komisji z 18.12.2026 (webgate.ec.europa.eu/circabc-ewpp, dokument 8e7cd43d-…); decyzja (UE) 2026/2003 (boe.es/doue/2026/2003/L00001-00005.pdf); wykaz EMC z 19.9.2022 (EN 55032:2015+A11:2020, EN 55035:2017+A11:2020).",
+  "korekta": "Dla dyrektywy EMC najnowszy pełny wykaz, który otworzyłem, jest z 19.9.2022; późniejszych decyzji EMC nie przejrzałem w całości.",
+  "uzasadnienie": "Wszystkie wpisy radiowe zgadzają się z urzędowym wykazem sprzed dwóch tygodni. Wpisy EMC zgadzają się z ostatnim wykazem, do którego dotarłem.",
+  "poprawka": ""
+ },
+ {
+  "id": "P16",
+  "werdykt": "potwierdzony",
+  "rodzaj": "poprawne",
+  "waga": "brak",
+  "metoda": [
+   "rachunek",
+   "lektura"
+  ],
+  "liczby": "200 losowych łamanych, porównanie z kwadraturą Gaussa: różnica RMS najwyżej 3,6e-15, energii 1,4e-14.",
+  "zrodlo": "—",
+  "korekta": "",
+  "uzasadnienie": "Wzory (a²+ab+b²)/3 i (2(v0i0+v1i1)+v0i1+v1i0)/6 to dokładne całki z iloczynu dwóch prostych na odcinku. Błąd całości zależy więc tylko od kroku symulacji.",
+  "poprawka": ""
+ },
+ {
+  "id": "P17",
+  "werdykt": "czesciowo",
+  "rodzaj": "poprawne",
+  "waga": "niska",
+  "metoda": [
+   "rachunek",
+   "zrodlo"
+  ],
+  "liczby": "tr = 1 ns: 71,5 mm (εr 4,4); 500 ps i εeff 2,8: 89,6 mm całej drogi, 1/6 tego = 14,9 mm; kryterium tr·c/(2√ε) dla 500 ps daje 35,7–44,8 mm.",
+  "zrodlo": "USB-IF, USB 2.0 Electrical Compliance Specification v1.08, EL_6 (otwarta): zbocza nadajnika HS nie krótsze niż 300 ps (starsza granica: 500 ps).",
+  "korekta": "Wzór jest poprawny (droga tam i z powrotem równa czasowi narastania). 15 mm nie wynika jednak z tego wzoru, tylko z reguły tr/6 przy 500 ps; przy 300 ps z nowszej specyfikacji tr/6 daje około 9 mm.",
+  "uzasadnienie": "Oba kryteria są uznanymi regułami praktycznymi, ale to dwa różne kryteria. 15 mm dla USB pozostaje rozsądne, choć dla najszybszych dozwolonych zboczy jest lekko łagodne.",
+  "poprawka": "Napisać przy 15 mm, że to 1/6 czasu narastania 500 ps."
+ },
+ {
+  "id": "N01",
+  "werdykt": "potwierdzony",
+  "rodzaj": "blad-implementacji",
+  "waga": "srednia",
+  "metoda": [
+   "uruchomienie",
+   "lektura"
+  ],
+  "liczby": "In1 z jedną wylewką GND na 13 % płytki, przejście F→In2 poza nią: `return-path` i `stackup` `failed`. Po dodaniu +3V3 na 13 % przy przeciwnej krawędzi, też daleko od przelotki: oba `passed`. Pięć szyn po 6 %: oba `passed`.",
+  "zrodlo": "crates/application/src/geometry/planes.rs, `covered`: suma pól wszystkich wylewek masy i zasilania na warstwie, bez podziału na sieci; skrypty/sumowanie_N01.py.",
+  "korekta": "",
+  "uzasadnienie": "Lista opisuje tylko jedną małą wylewkę (Z41). Tu próg 25 % przechodzi warstwa, na której żadna sieć nie ma ciągłej miedzi, czyli typowa warstwa z kilkoma szynami zasilania. Fałszywy `passed` dotyczy `return-path`, `stackup` i reguł, które korzystają z tej samej funkcji.",
+  "poprawka": "Liczyć pokrycie osobno dla każdej sieci i brać największe, a w `return-path` dodatkowo sprawdzać miedź w punkcie przelotki."
+ }
+]

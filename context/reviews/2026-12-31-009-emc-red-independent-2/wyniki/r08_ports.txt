@@ -1,0 +1,42 @@
+### a ferrite bead alone, FB1 = 600R@100MHz
+✓ EMCValidator.io-filtering (0.00s)
+✓ EMCValidator.port-protection (0.00s)
+exit code 0
+### the place of a bead with a bridge: FB1 = 0R
+✓ EMCValidator.io-filtering (0.00s)
+✓ EMCValidator.port-protection (0.00s)
+exit code 0
+### a bead with 0 ohm written as a resistor: R1 = 0R
+✗ EMCValidator.io-filtering (0.00s)
+  J1 has no EMC filter on its nets
+! EMCValidator.port-protection (0.00s)
+  a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+  J1.1, SENSE_EXT, has only R1 (0R) before U1: no clamp and no filter
+exit code 1
+### R1 = 'NTC' (cannot be read) and C1 = 10pF
+✗ EMCValidator.io-filtering (0.00s)
+  J1 has no EMC filter on its nets
+! EMCValidator.port-protection (0.00s)
+  a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+  J1.1, SENSE_EXT, has only R1 (NTC) before U1: a pulse of 8 kV brings the 10 pF to ground there up to 7.5 kV; a filter has 100 nF or more, and a signal that cannot bear that needs a clamp
+exit code 1
+### R1 = 100R and C1 = '10p?' (cannot be read)
+✗ EMCValidator.io-filtering (0.00s)
+  J1 has no EMC filter on its nets
+✓ EMCValidator.port-protection (0.00s)
+exit code 1
+### R1 = 100R and C1 = 10pF
+✗ EMCValidator.io-filtering (0.00s)
+  J1 has no EMC filter on its nets
+! EMCValidator.port-protection (0.00s)
+  a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+  J1.1, SENSE_EXT, has only R1 (100R) before U1: a pulse of 8 kV brings the 10 pF to ground there up to 7.5 kV; a filter has 100 nF or more, and a signal that cannot bear that needs a clamp
+exit code 1
+### shield to ground only through 1 MOhm, its capacitor not fitted
+✓ EMCValidator.io-filtering (0.00s)
+✓ EMCValidator.port-protection (0.00s)
+exit code 0
+### shield to ground only through a capacitor that is not fitted
+✓ EMCValidator.io-filtering (0.00s)
+✓ EMCValidator.port-protection (0.00s)
+exit code 0

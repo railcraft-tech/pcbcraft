@@ -1,0 +1,17 @@
+poprawny; wpisów 86 nowe ['N01']
+Z werdykt {'potwierdzony': 54, 'czesciowo': 14}
+Z rodzaj {'blad-implementacji': 17, 'blad-metody': 20, 'udokumentowane-ograniczenie': 14, 'opis': 12, 'brak-funkcji': 5}
+Z waga {'niska': 40, 'srednia': 21, 'wysoka': 4, 'brak': 3}
+P werdykt {'potwierdzony': 14, 'czesciowo': 3}
+P rodzaj {'poprawne': 16, 'blad-metody': 1}
+P waga {'brak': 14, 'niska': 3}
+N werdykt {'potwierdzony': 1}
+N rodzaj {'blad-implementacji': 1}
+N waga {'srednia': 1}
+czesciowo ['Z05', 'Z10', 'Z13', 'Z36', 'Z42', 'Z48', 'Z50', 'Z51', 'Z55', 'Z57', 'Z59', 'Z61', 'Z63', 'Z64', 'P06', 'P11', 'P17']
+obalony []
+nierozstrzygniety []
+waga wysoka ['Z20', 'Z24', 'Z26', 'Z33']
+waga srednia ['Z05', 'Z07', 'Z09', 'Z10', 'Z11', 'Z12', 'Z13', 'Z17', 'Z21', 'Z22', 'Z25', 'Z27', 'Z28', 'Z32', 'Z34', 'Z40', 'Z41', 'Z46', 'Z48', 'Z54', 'Z61', 'N01']
+waga brak ['Z57', 'Z60', 'Z67', 'P01', 'P02', 'P03', 'P04', 'P05', 'P07', 'P08', 'P09', 'P10', 'P12', 'P13', 'P14', 'P15', 'P16']
+bez uruchomienia: ['Z34', 'Z48', 'Z49', 'Z50', 'Z55', 'Z56', 'Z57', 'Z58', 'Z59', 'Z60', 'Z63', 'Z68', 'P05', 'P08', 'P10', 'P13', 'P14', 'P15', 'P16', 'P17']

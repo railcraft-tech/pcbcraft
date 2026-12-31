@@ -1,0 +1,7 @@
+kontrola: 0,35 mm nad 0,2 mm, er 4,4: Z0 = 52.7 om (Hammerstad ok. 52)
+2 warstwy: 0,41 (granica 2W): Ze 196 Zo 89 Lm/L 0.399 Cm/C 0.349 przesłuch zbliżny nasycony 19.4 % (-14 dB); tr 1.0 ns: nasycenie od 88 mm, przy 5 mm 1.10 %, przy 30 mm 6.6 %; tr 4.0 ns: nasycenie od 354 mm, przy 5 mm 0.27 %, przy 30 mm 1.6 %; 
+2 warstwy: w 0,25, odstęp 0,5: Ze 181 Zo 88 Lm/L 0.371 Cm/C 0.317 przesłuch zbliżny nasycony 17.8 % (-15 dB); tr 1.0 ns: nasycenie od 88 mm, przy 5 mm 1.01 %, przy 30 mm 6.0 %; tr 4.0 ns: nasycenie od 353 mm, przy 5 mm 0.25 %, przy 30 mm 1.5 %; 
+2 warstwy: 3h = 4,5 mm: Ze 147 Zo 139 Lm/L 0.042 Cm/C 0.013 przesłuch zbliżny nasycony 1.4 % (-37 dB); tr 1.0 ns: nasycenie od 88 mm, przy 5 mm 0.08 %, przy 30 mm 0.5 %; tr 4.0 ns: nasycenie od 350 mm, przy 5 mm 0.02 %, przy 30 mm 0.1 %; 
+4 warstwy: 0,61 (granica 3h): Ze 73 Zo 69 Lm/L 0.054 Cm/C 0.015 przesłuch zbliżny nasycony 1.7 % (-35 dB); tr 1.0 ns: nasycenie od 84 mm, przy 5 mm 0.10 %, przy 30 mm 0.6 %; tr 4.0 ns: nasycenie od 337 mm, przy 5 mm 0.03 %, przy 30 mm 0.2 %; 
+4 warstwy h 0,1: 0,31: Ze 59 Zo 56 Lm/L 0.053 Cm/C 0.014 przesłuch zbliżny nasycony 1.7 % (-35 dB); tr 1.0 ns: nasycenie od 83 mm, przy 5 mm 0.10 %, przy 30 mm 0.6 %; tr 4.0 ns: nasycenie od 332 mm, przy 5 mm 0.03 %, przy 30 mm 0.2 %; 
+4 warstwy h 0,2: 2W = 0,41: Ze 75 Zo 67 Lm/L 0.090 Cm/C 0.033 przesłuch zbliżny nasycony 3.1 % (-30 dB); tr 1.0 ns: nasycenie od 84 mm, przy 5 mm 0.18 %, przy 30 mm 1.1 %; tr 4.0 ns: nasycenie od 337 mm, przy 5 mm 0.05 %, przy 30 mm 0.3 %; 

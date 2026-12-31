@@ -1,0 +1,20 @@
+## /CM5/USB2P.D_P
+   USB2P.D_P: suma miedzi 14.78 mm; drogi złącze->część: {}
+   USB2P.D_N: suma miedzi 19.52 mm; drogi złącze->część: {}
+## /USB_C.D_P
+   USB_C.D_P: suma miedzi 21.19 mm; drogi złącze->część: {'D101.1': [('A6', 2.2), ('B6', 3.19)], 'Module302.105': [('A6', 17.57), ('B6', 16.58)]}
+   USB_C.D_N: suma miedzi 24.08 mm; drogi złącze->część: {'D101.2': [('A7', 2.22), ('B7', 6.78)], 'Module302.103': [('A7', 20.8), ('B7', 17.06)]}
+## /Recovery USB/USB0.D+
+   USB0.D+: suma miedzi 193.50 mm; drogi złącze->część: {'U58.1': [('F12', 176.39), ('A6', 15.46), ('B6', 13.72)], 'U58.10': [('F12', 177.16), ('A6', 14.69), ('B6', 12.94)]}
+   USB0.D-: suma miedzi 196.68 mm; drogi złącze->część: {'U58.2': [('F13', 176.34), ('A7', 18.3), ('B7', 13.37)], 'U58.9': [('F13', 177.12), ('A7', 17.53), ('B7', 12.6)]}
+## /USB Debug, PD/USBC0_D_P
+   USBC0_D_P: suma miedzi 26.13 mm; drogi złącze->część: {'U42.4': [('A6', 13.12), ('B6', 8.15)], 'U42.7': [('A6', 12.34), ('B6', 7.38)], 'C150.1': [('A6', 22.11), ('B6', 17.14)], 'R147.2': [('A6', 23.08), ('B6', 18.11)]}
+   USBC0_D_N: suma miedzi 19.40 mm; drogi złącze->część: {'U42.2': [('A7', 9.4), ('B7', 7.68)], 'U42.9': [('A7', 8.63), ('B7', 6.91)], 'R148.2': [('A7', 18.42), ('B7', 16.71)], 'C149.2': [('A7', 17.45), ('B7', 15.73)]}
+## /USB Hub/USBC4_D+
+   USBC4_D+: suma miedzi 40.77 mm; drogi złącze->część: {'U25.1': [('A6', 21.35), ('B6', 25.94)], 'U25.10': [('A6', 20.58), ('B6', 25.17)], 'U21.5': [('A6', 33.97), ('B6', 38.55)]}
+   USBC4_D-: suma miedzi 36.38 mm; drogi złącze->część: {'U25.2': [('A7', 20.13), ('B7', 22.62)], 'U25.9': [('A7', 19.36), ('B7', 21.84)], 'U21.6': [('A7', 32.73), ('B7', 35.21)]}
+Odczyt (5,5 ps/mm, ta sama strona wtyczki):
+ CM5 USB_C: strona A 3,2 mm = 18 ps, strona B 0,5 mm = 3 ps; program 16,3 ps (ostrzeżenie)
+ Jetson USB0 (F12/F13 do złącza): A 2,8 mm = 15 ps, B 0,4 mm = 2 ps; program 25,9 ps, `failed` przy 25
+ Jetson USBC0 (R147/R148): A 4,7 mm = 26 ps, B 1,4 mm = 8 ps; program 44,5 ps, `failed`
+ Jetson USBC4 (U21): A 1,2 mm = 7 ps, B 3,3 mm = 18 ps; program 25,7 ps, `failed`

@@ -1,0 +1,13 @@
+== udar 1 kV: rozwarcie (1 Mom) i zwarcie (1 mom)
+rozwarcie 2 om: szczyt 1008.87, 10-90 % 0.0000010073941 s, czas czoła 0.000001682348147 s, połowa-połowa 0.0000497769 s, czas trwania (x1.0) 0.0000497769 s, min 0.0
+zwarcie 2 om: szczyt 483.238, 10-90 % 0.000005629658000000001 s, czas czoła 0.0000070370725000000005 s, połowa-połowa 0.000014079570000000001 s, czas trwania (x1.18) 0.0000166138926 s, min -226.886
+rozwarcie 12 om: szczyt 999.913, 10-90 % 0.0000009993619 s, czas czoła 0.0000016689343729999999 s, połowa-połowa 0.000050002336999999995 s, czas trwania (x1.0) 0.000050002336999999995 s, min 0.0
+zwarcie 12 om: szczyt 82.9689, 10-90 % 0.000002176046 s, czas czoła 0.0000027200575 s, połowa-połowa 0.000021204261000000003 s, czas trwania (x1.18) 0.000025021027980000003 s, min -6.69123
+rozwarcie 42 om: szczyt 999.879, 10-90 % 0.0000009993521 s, czas czoła 0.000001668918007 s, połowa-połowa 0.000049993139 s, czas trwania (x1.0) 0.000049993139 s, min 0.0
+zwarcie 42 om: szczyt 21.9511, 10-90 % 0.0000011645725 s, czas czoła 0.0000014557156250000001 s, połowa-połowa 0.000011895378 s, czas trwania (x1.18) 0.000014036546039999999 s, min -2.51658
+== seria 1 kV: jeden impuls
+seria, obciążenie 50 om: szczyt 500.13, 10-90 % 0.000000005125411 s, czas czoła 0.000000005125411 s, połowa-połowa 0.00000004839026 s, czas trwania (x1.0) 0.00000004839026 s, min -8.8084
+seria, obciążenie 1000 om: szczyt 954.57, 10-90 % 0.000000005140158 s, czas czoła 0.000000005140158 s, połowa-połowa 0.00000004931429 s, czas trwania (x1.0) 0.00000004931429 s, min -1.75581
+seria, obciążenie 1000000 om: szczyt 1002.47, 10-90 % 0.0000000051418 s, czas czoła 0.0000000051418 s, połowa-połowa 0.000000049418410000000005 s, czas trwania (x1.0) 0.000000049418410000000005 s, min -0.00195488
+== P02: 75 impulsów w całej serii (100 kHz), 1000 om, klamra 33 nF
+#{"standard": "IEC 61000-4-4", "step": 1e-8, "time": 0.00075}

@@ -1,0 +1,10 @@
+planes 60 x 40 mm, 1.065 mm apart: C = 88 pF
+100 nF at 1.2 mm: loop about 1.5 nH (own rough sum)
+     30 MHz: planes alone    60.3 ohm; with the capacitor beside it   0.29 ohm; a ground via changes nothing between GND and +3V3
+     50 MHz: planes alone    36.0 ohm; with the capacitor beside it   0.48 ohm; a ground via changes nothing between GND and +3V3
+    100 MHz: planes alone    17.6 ohm; with the capacitor beside it   1.00 ohm; a ground via changes nothing between GND and +3V3
+    200 MHz: planes alone     8.0 ohm; with the capacitor beside it   2.47 ohm; a ground via changes nothing between GND and +3V3
+    300 MHz: planes alone     4.4 ohm; with the capacitor beside it   7.82 ohm; a ground via changes nothing between GND and +3V3
+    500 MHz: planes alone     0.9 ohm; with the capacitor beside it   1.10 ohm; a ground via changes nothing between GND and +3V3
+   1190 MHz: planes alone    38.6 ohm; with the capacitor beside it  10.27 ohm; a ground via changes nothing between GND and +3V3
+sensitivity: capacitor 5 mm away: [np.float64(1.43), np.float64(37.49)] ohm at 100, 300 MHz; planes 0.1 mm apart (six layers): [np.float64(1.82), np.float64(0.46)] ohm without a capacitor

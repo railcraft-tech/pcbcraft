@@ -1,0 +1,26 @@
+RadioIntegration (4)
+✓ RadioIntegration.antenna-keep-out (0.19s)
+  U1: the area of its footprint, on F.Cu, In1.Cu, In2.Cu, In3.Cu, In4.Cu, In5.Cu, In6.Cu, B.Cu
+✓ RadioIntegration.antenna-edge (0.00s)
+✓ RadioIntegration.radiated-power (0.00s)
+  added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at
+  U1, 2x2 MIMO, power per chain from the datasheet, at 2.4 GHz: 17 dBm + 2 dBi - 0 dB = 19 dBm, 1 dB below 20 dBm (EN 300 328 V2.2.2, 4.3.2.2.3)
+✓ RadioIntegration.exposure-distance (0.00s)
+  an estimate for free space and far from the antenna; it does not hold for what is worn or held, for a large antenna, or beside metal
+  U1, 2x2 MIMO, power per chain from the datasheet, at 2.4 GHz: 19 dBm is below 10 W/m² from 2.51 cm on, and 20 cm is kept (1999/519/EC)
+Time: 392 ms, Memory: 125.27MB
+OK (4 tests, 4 assertions)
+SpectrumLimits (2)
+✗ SpectrumLimits.avg 9.5 dB above the limit at 1.0005 MHz (0.02s)
+  the limit is from: CISPR 32 B
+  a line that passes is about this trace, and is no proof that the product passes
+  the smallest margin: 55.5 dBµV at 1.0005 MHz is 9.5 dB above the limit of 46.0 dBµV
+  the trace is peak with 9 kHz, and the limit for average with 9 kHz: what is below the limit holds, and what is above has to be measured again
+  55.5 dBµV at 1.0005 MHz is 9.5 dB above the limit of 46.0 dBµV, which decides nothing: measure again there, average with 9 kHz
+✓ SpectrumLimits.qp 0.5 dB below the limit at 1.0005 MHz (0.00s)
+  the limit is from: CISPR 32 B
+  a line that passes is about this trace, and is no proof that the product passes
+  the smallest margin: 55.5 dBµV at 1.0005 MHz is 0.5 dB below the limit of 56.0 dBµV
+  the trace is peak with 9 kHz, and the limit for quasi-peak with 9 kHz: what is below the limit holds, and what is above has to be measured again
+Time: 167 ms, Memory: 110.47MB
+FAILURES! (2 tests, 3 assertions, 1 without a result)

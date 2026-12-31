@@ -1,0 +1,84 @@
+### jetson-agx-thor-baseboard
+== decoupling failed []
+== diff-pair-skew failed []
+error decoupling | U1 has no decoupling capacitor on /SoM_IO/I2C0_SDA_1V8
+error decoupling | U1 has no decoupling capacitor on /SoM_IO/I2C0_SCL_1V8
+error decoupling | U1 has no decoupling capacitor on /SoM_IO/I2C3_SDA_1V8
+error decoupling | U1 has no decoupling capacitor on /SoM_IO/I2C3_SCL_1V8
+error decoupling | U11 has no decoupling capacitor on /DCDC/16V_SW
+error decoupling | U11 pad 14 to C236 is 97.92 mm on /DCDC/~{VDDIN_PWR_BAD}, past 10 mm
+error decoupling | U11 pad 18 to C286 is 8.55 mm on /DCDC/16V_OUT, past 8 mm
+error decoupling | U11 has no decoupling capacitor on /DCDC/16V_BOOT
+error decoupling | U11 has no decoupling capacitor on /DCDC/16V_PHASE
+error decoupling | U12 has no decoupling capacitor on /DCDC/5V_SW
+error decoupling | U12 has no decoupling capacitor on /DCDC/5V_BOOT
+error decoupling | U12 has no decoupling capacitor on /DCDC/5V_PHASE
+error decoupling | U13 has no decoupling capacitor on /DCDC/3V3_SW
+error decoupling | U13 has no decoupling capacitor on /DCDC/3V3_BOOT
+error decoupling | U13 has no decoupling capacitor on /DCDC/3V3_PHASE
+error decoupling | U16 has no decoupling capacitor on /Peripherals/FAN_TACH_5V
+error decoupling | U16 has no decoupling capacitor on /Peripherals/FAN_PWM_5V
+error decoupling | U30 pad 3 to C153 is 26.92 mm on /USB DP Alt mode/USBC1_VBUS, past 10 mm
+error decoupling | U30 pad 13 to C123 is 9.62 mm on /USB Debug, PD/USBC0_VBUS, past 8 mm
+error decoupling | U30 has no decoupling capacitor on /USB Debug, PD/USBC0_5V_PEN
+error decoupling | U30 has no decoupling capacitor on /USB DP Alt mode/USBC1_5V_PEN
+error decoupling | U44 has no decoupling capacitor on /CSI/CSIA_5V_ISET
+error decoupling | U45 has no decoupling capacitor on /CSI/CSIA_3V3_ISET
+error decoupling | U46 pad 1 to C161 is 8.12 mm on /CSI/CSIB_5V, past 8 mm
+error decoupling | U46 has no decoupling capacitor on /CSI/CSIB_5V_ISET
+error decoupling | U47 has no decoupling capacitor on /CSI/CSIB_3V3_ISET
+error decoupling | U48 has no decoupling capacitor on /CSI/VSYNC_CAM1_3V3
+error decoupling | U48 has no decoupling capacitor on /CSI/VSYNC_CAM0_3V3
+error decoupling | U49 has no decoupling capacitor on /CSI/VSYNC_CAM3_3V3
+error decoupling | U49 has no decoupling capacitor on /CSI/VSYNC_CAM2_3V3
+error decoupling | U5 has no decoupling capacitor on /SoM_IO/M2_E_W_DIS_1_1V8
+error decoupling | U5 has no decoupling capacitor on /SoM_IO/M2_E_W_DIS_2_1V8
+error decoupling | U5 has no decoupling capacitor on /SoM_IO/UART3_DEBUG_TX_1V8
+error decoupling | U5 has no decoupling capacitor on /SoM_IO/UART3_DEBUG_RX_1V8
+error decoupling | U5 has no decoupling capacitor on /SoM_IO/USBC1_FLG_1V8
+error decoupling | U5 has no decoupling capacitor on /SoM_IO/GPIO_EXP_IRQ_1V8
+error decoupling | U51 has no decoupling capacitor on /Peripherals/FAN_TACH_5V
+error decoupling | U51 has no decoupling capacitor on /Peripherals/FAN_PWM_5V
+error decoupling | U53 has no decoupling capacitor on /Peripherals/I2C_CONN1_3V3
+error decoupling | U55 has no decoupling capacitor on /Peripherals/I2C_CONN2_3V3
+error decoupling | U65 has no decoupling capacitor on /DCDC/20V_SW
+error decoupling | U65 pad 18 to C289 is 8.55 mm on /DCDC/20V_OUT, past 8 mm
+error decoupling | U65 has no decoupling capacitor on /DCDC/20V_BOOT
+error decoupling | U65 has no decoupling capacitor on /DCDC/20V_PHASE
+error decoupling | U67 has no decoupling capacitor on /Peripherals/I2C_CONN1_3V3
+error decoupling | U68 has no decoupling capacitor on /Peripherals/I2C_CONN2_3V3
+error decoupling | U69 has no decoupling capacitor on /DCDC/1V15_SW
+error decoupling | U7 has no decoupling capacitor on /DCDC/1V8_SW
+error decoupling | U75 has no decoupling capacitor on /DCDC/5V_{AON}_SW
+error decoupling | U75 pad 14 to C236 is 42.70 mm on /DCDC/~{VDDIN_PWR_BAD}, past 10 mm
+error decoupling | U75 pad 18 to C378 is 8.73 mm on /DCDC/5V_{AON}_OUT, past 8 mm
+error decoupling | U75 has no decoupling capacitor on /DCDC/5V_{AON}_BOOT
+error decoupling | U75 has no decoupling capacitor on /DCDC/5V_{AON}_PHASE
+error decoupling | U78 has no decoupling capacitor on /SoM_IO/SFP_LEDY_1V8
+error decoupling | U78 has no decoupling capacitor on /SoM_IO/SFP_LEDG_1V8
+error decoupling | U78 has no decoupling capacitor on /SoM_IO/USBC2_PEN_1V8
+error decoupling | U78 has no decoupling capacitor on /SoM_IO/USBC2_ID_1V8
+error decoupling | U78 has no decoupling capacitor on /SoM_IO/~{USBC2_INT}_1V8
+error decoupling | U78 has no decoupling capacitor on /SoM_IO/~{PDC_I2C1_IRQ}_1V8
+error decoupling | U8 has no decoupling capacitor on /DCDC/12V_SW
+error decoupling | U8 pad 18 to C222 is 8.84 mm on /DCDC/12V_OUT, past 8 mm
+error decoupling | U8 has no decoupling capacitor on /DCDC/12V_BOOT
+error decoupling | U8 has no decoupling capacitor on /DCDC/12V_PHASE
+error decoupling | U80 has no decoupling capacitor on /SoM_IO/I2C2_SCL_1V8
+error decoupling | U80 has no decoupling capacitor on /SoM_IO/I2C2_SDA_1V8
+error decoupling | U80 has no decoupling capacitor on /SoM_IO/I2C5_SCL_1V8
+error decoupling | U80 has no decoupling capacitor on /SoM_IO/I2C5_SDA_1V8
+warning decoupling | U12 pad 18 to C66 is 7.05 mm on /DCDC/5V_OUT, past 5 mm
+warning decoupling | U13 pad 18 to C70 is 6.82 mm on /DCDC/3V3_OUT, past 5 mm
+error diff-pair-skew | /Recovery USB/USB0.D+ and /Recovery USB/USB0.D- differ by 25.9 ps, limit 25 ps
+error diff-pair-skew | /USB Debug, PD/USBC0_D_P and /USB Debug, PD/USBC0_D_N differ by 44.5 ps, limit 25 ps
+error diff-pair-skew | /USB Hub/USBC4_D+ and /USB Hub/USBC4_D- differ by 25.7 ps, limit 25 ps
+warning diff-pair-skew | /SoM_IO2/USB1.D+ and /SoM_IO2/USB1.D- differ by 24.0 ps, limit 25 ps
+warning diff-pair-skew | /USB Hub/USBC3_D+ and /USB Hub/USBC3_D- differ by 24.1 ps, limit 25 ps
+### CM5_MINIMA_3
+== decoupling warning []
+== diff-pair-skew failed []
+warning decoupling | U602 pad 5 to C704 is 6.34 mm on +5V, past 5 mm
+warning decoupling | VBUS_USB2.0 has no capacitor of 1 µF or less
+error diff-pair-skew | /CM5/USB2P.D_P and /CM5/USB2P.D_N differ by 26.1 ps, limit 25 ps
+warning diff-pair-skew | /USB_C.D_P and /USB_C.D_N differ by 16.3 ps, limit 25 ps

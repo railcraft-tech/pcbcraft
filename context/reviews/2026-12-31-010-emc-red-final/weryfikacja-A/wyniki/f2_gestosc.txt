@@ -1,0 +1,17 @@
+== Z55: ślad RMS o różnej RBW; prawdziwa gęstość = poziom + 10log10(1 MHz/RBW)
+  RBW 1MHz, poziom 12 dBm, gęstość 12 dBm/MHz: failed ['error: 12.0 dBm at 2.4052 GHz is 2.0 dB above the limit of 10.0 dBm']
+  RBW 1MHz, poziom 8 dBm, gęstość 8 dBm/MHz: passed []
+  RBW 1MHz, poziom -35 dBm, gęstość -35 dBm/MHz: passed []
+  RBW 100kHz, poziom 2 dBm, gęstość 12 dBm/MHz: failed (bez wyniku) ['error: 2.0 dBm at 2.405 GHz is 8.0 dB below the limit of 10.0 dBm, which decides nothing: measure again there, rms with 1 MHz']
+  RBW 100kHz, poziom -2 dBm, gęstość 8 dBm/MHz: failed (bez wyniku) ['error: -2.0 dBm at 2.405 GHz is 12.0 dB below the limit of 10.0 dBm, which decides nothing: measure again there, rms with 1 MHz']
+  RBW 100kHz, poziom -35 dBm, gęstość -25 dBm/MHz: passed []
+  RBW 10kHz, poziom -8 dBm, gęstość 12 dBm/MHz: failed (bez wyniku) ['error: -8.0 dBm at 2.405 GHz is 18.0 dB below the limit of 10.0 dBm, which decides nothing: measure again there, rms with 1 MHz']
+  RBW 10kHz, poziom -12 dBm, gęstość 8 dBm/MHz: failed (bez wyniku) ['error: -12.0 dBm at 2.405 GHz is 22.0 dB below the limit of 10.0 dBm, which decides nothing: measure again there, rms with 1 MHz']
+  RBW 10kHz, poziom -35 dBm, gęstość -15 dBm/MHz: passed []
+== Z56: pojedyncze harmoniczne trapezu 3,3 V, wypełnienie 50 %, dBuV (wartość skuteczna), maksimum w paśmie
+  30-100 MHz: 5 MHz/1 ns 107, 50 MHz/4 ns 123, różnica +16 dB; obwiednia przy 30 MHz +20 dB
+  100-230 MHz: 5 MHz/1 ns 97, 50 MHz/4 ns 108, różnica +11 dB; obwiednia przy 100 MHz +18 dB
+  230-400 MHz: 5 MHz/1 ns 89, 50 MHz/4 ns 93, różnica +4 dB; obwiednia przy 230 MHz +11 dB
+  400-700 MHz: 5 MHz/1 ns 83, 50 MHz/4 ns 85, różnica +2 dB; obwiednia przy 400 MHz +8 dB
+  700-1000 MHz: 5 MHz/1 ns 72, 50 MHz/4 ns 78, różnica +6 dB; obwiednia przy 700 MHz +8 dB
+  to samo f0: skrócenie zbocza 4 -> 1 ns podnosi obwiednię powyżej 318 MHz o 12 dB

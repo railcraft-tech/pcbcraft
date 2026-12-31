@@ -1,0 +1,11 @@
+   w    odstęp   h   | Zparz  Znieparz | Lm/L  Cm/C | NEXT %
+  0.20  0.40  1.50 |  184.0   75.6 | 0.450 0.384 |  20.9   2 warstwy, granica 2W
+  0.20  0.40  1.50 |  189.0   81.2 | 0.428 0.369 |  19.9   to samo, gęstsza siatka
+  0.30  0.60  1.50 |  159.0   78.3 | 0.375 0.305 |  17.0   2 warstwy, W=0,3, granica 2W
+  0.20  4.50  1.50 |  134.3  127.2 | 0.041 0.013 |   1.4   2 warstwy, odstęp 3h
+  0.20  0.60  0.20 |   68.1   63.6 | 0.053 0.016 |   1.7   4 warstwy, granica 3h=0,6
+  0.15  0.30  0.10 |   54.0   50.1 | 0.058 0.017 |   1.9   4 warstwy h=0,1, granica 3h
+  0.20  0.40  0.20 |   70.2   61.3 | 0.098 0.038 |   3.4   4 warstwy, odstęp 2W=2h
+  2 warstwy, 90 mm (Td=0.57 ns), zbocze 1 ns: mnożnik krótkiej linii 1.00
+  2 warstwy, 90 mm (Td=0.57 ns), zbocze 3 ns: mnożnik krótkiej linii 0.38
+  2 warstwy, 90 mm (Td=0.57 ns), zbocze 10 ns: mnożnik krótkiej linii 0.11

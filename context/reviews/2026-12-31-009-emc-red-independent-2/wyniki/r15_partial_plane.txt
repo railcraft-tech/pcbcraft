@@ -1,0 +1,165 @@
+### 2 layers 80x50, SPI_CLK 58 mm on F.Cu, GND on B.Cu under the left 100% of the board
+   ground-plane passed | 
+   decoupling skipped | disabled
+   io-filtering skipped | disabled
+   switching-copper skipped | disabled
+   converter-loop skipped | disabled
+   clock-routing passed | 
+   via-stitching skipped | disabled
+   board-edge passed | 
+   return-path passed | no signal vias
+   crosstalk passed | 
+   esd-path skipped | disabled
+   port-protection skipped | disabled
+   inductor-leakage skipped | disabled
+   diff-pair-skew skipped | disabled
+   pair-impedance skipped | disabled
+   stackup passed | two copper layers
+   cavity-resonance skipped | disabled
+   harmonic-limits skipped | disabled
+### 2 layers 80x50, SPI_CLK 58 mm on F.Cu, GND on B.Cu under the left 60% of the board
+   ground-plane warning | 
+   decoupling skipped | disabled
+   io-filtering skipped | disabled
+   switching-copper skipped | disabled
+   converter-loop skipped | disabled
+   clock-routing passed | 
+   via-stitching skipped | disabled
+   board-edge warning | 
+   return-path passed | no signal vias
+   crosstalk passed | 
+   esd-path skipped | disabled
+   port-protection skipped | disabled
+   inductor-leakage skipped | disabled
+   diff-pair-skew skipped | disabled
+   pair-impedance skipped | disabled
+   stackup passed | two copper layers
+   cavity-resonance skipped | disabled
+   harmonic-limits skipped | disabled
+      warning ground fill on B.Cu is 59%, below 60%
+      warning ground pour covers 58% of the perimeter within 2 mm
+### 2 layers 80x50, SPI_CLK 58 mm on F.Cu, GND on B.Cu under the left 45% of the board
+   ground-plane warning | 
+   decoupling skipped | disabled
+   io-filtering skipped | disabled
+   switching-copper skipped | disabled
+   converter-loop skipped | disabled
+   clock-routing passed | 
+   via-stitching skipped | disabled
+   board-edge warning | 
+   return-path passed | no signal vias
+   crosstalk passed | 
+   esd-path skipped | disabled
+   port-protection skipped | disabled
+   inductor-leakage skipped | disabled
+   diff-pair-skew skipped | disabled
+   pair-impedance skipped | disabled
+   stackup passed | two copper layers
+   cavity-resonance skipped | disabled
+   harmonic-limits skipped | disabled
+      warning ground fill on B.Cu is 44%, below 60%
+      warning ground pour covers 48% of the perimeter within 2 mm
+### 2 layers 80x50, SPI_CLK 58 mm on F.Cu, GND on B.Cu under the left 30% of the board
+   ground-plane warning | 
+   decoupling skipped | disabled
+   io-filtering skipped | disabled
+   switching-copper skipped | disabled
+   converter-loop skipped | disabled
+   clock-routing passed | 
+   via-stitching skipped | disabled
+   board-edge warning | 
+   return-path passed | no signal vias
+   crosstalk passed | 
+   esd-path skipped | disabled
+   port-protection skipped | disabled
+   inductor-leakage skipped | disabled
+   diff-pair-skew skipped | disabled
+   pair-impedance skipped | disabled
+   stackup passed | two copper layers
+   cavity-resonance skipped | disabled
+   harmonic-limits skipped | disabled
+      warning ground fill on B.Cu is 29%, below 60%
+      warning ground pour covers 39% of the perimeter within 2 mm
+### 2 layers 80x50, SPI_CLK 58 mm on F.Cu, GND on B.Cu under the left 26% of the board
+   ground-plane warning | 
+   decoupling skipped | disabled
+   io-filtering skipped | disabled
+   switching-copper skipped | disabled
+   converter-loop skipped | disabled
+   clock-routing passed | 
+   via-stitching skipped | disabled
+   board-edge warning | 
+   return-path passed | no signal vias
+   crosstalk passed | 
+   esd-path skipped | disabled
+   port-protection skipped | disabled
+   inductor-leakage skipped | disabled
+   diff-pair-skew skipped | disabled
+   pair-impedance skipped | disabled
+   stackup passed | two copper layers
+   cavity-resonance skipped | disabled
+   harmonic-limits skipped | disabled
+      warning ground fill on B.Cu is 25%, below 60%
+      warning ground pour covers 36% of the perimeter within 2 mm
+### 2 layers 80x50, SPI_CLK 58 mm on F.Cu, GND on B.Cu under the left 20% of the board
+   ground-plane warning | 
+   decoupling skipped | disabled
+   io-filtering skipped | disabled
+   switching-copper skipped | disabled
+   converter-loop skipped | disabled
+   clock-routing passed | 
+   via-stitching skipped | disabled
+   board-edge warning | 
+   return-path passed | no signal vias
+   crosstalk passed | 
+   esd-path skipped | disabled
+   port-protection skipped | disabled
+   inductor-leakage skipped | disabled
+   diff-pair-skew skipped | disabled
+   pair-impedance skipped | disabled
+   stackup passed | two copper layers
+   cavity-resonance skipped | disabled
+   harmonic-limits skipped | disabled
+      warning ground fill on B.Cu is 20%, below 60%
+      warning ground pour covers 33% of the perimeter within 2 mm
+### 4 layers: In1 GND only under the left 30 %, In2 whole GND; SPI_CLK F->B at the right, no via near
+   ground-plane passed | 
+   decoupling skipped | disabled
+   io-filtering skipped | disabled
+   switching-copper skipped | disabled
+   converter-loop skipped | disabled
+   clock-routing warning | 
+   via-stitching skipped | disabled
+   board-edge passed | 
+   return-path failed | 
+   crosstalk passed | 
+   esd-path skipped | disabled
+   port-protection skipped | disabled
+   inductor-leakage skipped | disabled
+   diff-pair-skew skipped | disabled
+   pair-impedance skipped | disabled
+   stackup passed | 
+   cavity-resonance skipped | disabled
+   harmonic-limits skipped | disabled
+      warning SPI_CLK has 100% of its length on an outer layer, 9.4 mm of it without a whole plane below
+      error SPI_CLK via at 60.00,25.00 has no ground via within 1.0 mm; the nearest is 50.00 mm away
+### the same, In1 whole
+   ground-plane passed | 
+   decoupling skipped | disabled
+   io-filtering skipped | disabled
+   switching-copper skipped | disabled
+   converter-loop skipped | disabled
+   clock-routing passed | 
+   via-stitching skipped | disabled
+   board-edge passed | 
+   return-path failed | 
+   crosstalk passed | 
+   esd-path skipped | disabled
+   port-protection skipped | disabled
+   inductor-leakage skipped | disabled
+   diff-pair-skew skipped | disabled
+   pair-impedance skipped | disabled
+   stackup passed | 
+   cavity-resonance skipped | disabled
+   harmonic-limits skipped | disabled
+      error SPI_CLK via at 60.00,25.00 has no ground via within 1.0 mm; the nearest is 50.00 mm away

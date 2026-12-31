@@ -1,0 +1,49 @@
+### narrow top: L 10 uH, C 1 uF, f0 50.33 kHz, Z0 3.16 ohm; impedance at VIN
+ Q = 10, top expected 31.6 ohm; tops found by position of the grid:
+  from 1kHz     points default: failed | 
+        the impedance of VIN is 31.7 Ω at 50.1 kHz, above 1 Ω
+  from 1kHz     points    1000: failed | 
+        the impedance of VIN is 31.8 Ω at 50.4 kHz, above 1 Ω
+  from 1.003kHz points default: failed | 
+        the impedance of VIN is 31.7 Ω at 50.5 kHz, above 1 Ω
+  from 1.003kHz points    1000: failed | 
+        the impedance of VIN is 31.8 Ω at 50.3 kHz, above 1 Ω
+  from 1.006kHz points default: failed | 
+        the impedance of VIN is 31.6 Ω at 50.6 kHz, above 1 Ω
+  from 1.006kHz points    1000: failed | 
+        the impedance of VIN is 31.8 Ω at 50.3 kHz, above 1 Ω
+ Q = 30, top expected 95.2 ohm; tops found by position of the grid:
+  from 1kHz     points default: failed | 
+        the impedance of VIN is 92.3 Ω at 50.1 kHz, above 1 Ω
+  from 1kHz     points    1000: failed | 
+        the impedance of VIN is 95.2 Ω at 50.4 kHz, above 1 Ω
+  from 1.003kHz points default: failed | 
+        the impedance of VIN is 93 Ω at 50.5 kHz, above 1 Ω
+  from 1.003kHz points    1000: failed | 
+        the impedance of VIN is 95.2 Ω at 50.3 kHz, above 1 Ω
+  from 1.006kHz points default: failed | 
+        the impedance of VIN is 91.3 Ω at 50.6 kHz, above 1 Ω
+  from 1.006kHz points    1000: failed | 
+        the impedance of VIN is 95.2 Ω at 50.3 kHz, above 1 Ω
+ Q = 100, top expected 316.5 ohm; tops found by position of the grid:
+  from 1kHz     points default: failed | 
+        the impedance of VIN is 242 Ω at 50.1 kHz, above 1 Ω
+  from 1kHz     points    1000: failed | 
+        the impedance of VIN is 314 Ω at 50.4 kHz, above 1 Ω
+  from 1.003kHz points default: failed | 
+        the impedance of VIN is 255 Ω at 50.5 kHz, above 1 Ω
+  from 1.003kHz points    1000: failed | 
+        the impedance of VIN is 315 Ω at 50.3 kHz, above 1 Ω
+  from 1.006kHz points default: failed | 
+        the impedance of VIN is 225 Ω at 50.6 kHz, above 1 Ω
+  from 1.006kHz points    1000: failed | 
+        the impedance of VIN is 315 Ω at 50.3 kHz, above 1 Ω
+### a realistic limit between: Q 100, max 250 ohm, the same circuit from three starts
+  from 1kHz: passed | 
+  from 1.003kHz: failed | 
+        the impedance of VIN is 255 Ω at 50.5 kHz, above 250 Ω
+  from 1.006kHz: passed | 
+### harmonics_of U3 (500 kHz): the filter resonates at 480 kHz, the converter runs at 480 kHz (-4 %)
+  harmonics_of U3: passed | 
+  harmonics_of None: failed | 
+        the impedance of VIN is 226 Ω at 480 kHz, above 40 Ω

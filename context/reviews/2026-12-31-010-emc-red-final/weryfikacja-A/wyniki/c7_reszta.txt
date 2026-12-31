@@ -1,0 +1,16 @@
+== Z46: 33 nF klamry bez i z 10 nF odcinającym generatora (razem 7,67 nF), 500 V, 75 impulsów co 10 us
+   33nF failed ['500 V 75 pulses through 33 nF: in VIN 23.4 V to 43.2 V', '-500 V 75 pulses through 33 nF: in VIN 23.4 V to 29.4 V']
+   7.67nF failed ['500 V 75 pulses through 7.67 nF: in VIN 23.4 V to 51.1 V', '-500 V 75 pulses through 7.67 nF: in VIN 23.4 V to 29.4 V']
+== Z66: zapad do 0 V na 1 ms, wejście 24 V bez diody i z diodą, 470 uF, 50 mA; przerwa = dioda idealna w szeregu
+-- bez diody
+    dip failed
+       . the waveform is that of IEC 61000-4-29, and a line that passes is no proof that the product does
+       . in VBUS -4.99 mV to 24 V
+       . not simulated: on VBUS but not in the circuit: J1
+       ! VBUS is -4.99 mV at 1 ms, below 9 V
+-- z diodą (jak wyjęta wtyczka)
+    dip passed
+       . the waveform is that of IEC 61000-4-29, and a line that passes is no proof that the product does
+       . in VIN 23.3 V to 23.4 V
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1

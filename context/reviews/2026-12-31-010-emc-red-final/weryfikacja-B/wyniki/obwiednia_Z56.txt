@@ -1,0 +1,10 @@
+30 MHz: obwiednia 50 MHz/4 ns wyżej o 20.0 dB
+80 MHz: obwiednia 50 MHz/4 ns wyżej o 20.0 dB
+150 MHz: obwiednia 50 MHz/4 ns wyżej o 14.5 dB
+318 MHz: obwiednia 50 MHz/4 ns wyżej o 8.0 dB
+500 MHz: obwiednia 50 MHz/4 ns wyżej o 8.0 dB
+1000 MHz: obwiednia 50 MHz/4 ns wyżej o 8.0 dB
+wypełnienie 0.5: najwyższa linia 30-230 MHz: 5 MHz/1 ns 299.5 mV, 50 MHz/4 ns 1965.3 mV, różnica 16.3 dB
+wypełnienie 0.5: najwyższa linia 230-1000 MHz: 5 MHz/1 ns 40.7 mV, 50 MHz/4 ns 64.9 mV, różnica 4.0 dB
+wypełnienie 0.48: najwyższa linia 30-230 MHz: 5 MHz/1 ns 271.0 mV, 50 MHz/4 ns 1961.4 mV, różnica 17.2 dB
+wypełnienie 0.48: najwyższa linia 230-1000 MHz: 5 MHz/1 ns 40.0 mV, 50 MHz/4 ns 58.7 mV, różnica 3.3 dB

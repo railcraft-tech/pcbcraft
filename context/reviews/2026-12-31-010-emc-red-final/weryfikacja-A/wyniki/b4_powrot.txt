@@ -1,0 +1,125 @@
+== Z23 przelotka masy bez styku z płaszczyznami
+-- przelotka obok: None
+  return-path: failed
+      error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the nearest is 50.00 mm away
+-- przelotka obok: GND
+  return-path: passed
+-- przelotka obok: AGND
+  return-path: passed
+== Z24 GND -> +3V3
+-- przelotka masy None, kondensator False
+  return-path: failed
+      error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the nearest is 50.00 mm away
+-- przelotka masy 0.8, kondensator False
+  return-path: passed
+-- przelotka masy 1.56, kondensator False
+  return-path: failed
+      error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the nearest is 1.56 mm away
+-- przelotka masy None, kondensator True
+  return-path: failed
+      error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the nearest is 1.89 mm away
+-- 100 nF 1 mm obok, jego przelotka masy 1,56 mm od sygnału
+  return-path: failed
+      error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the nearest is 1.56 mm away
+== Z25 wspólna dalsza płaszczyzna
+-- 0,1/0,55/0,11/0,55/0,1
+  return-path: passed
+      uwaga: no signal via changes its reference plane
+-- równe 0,2/0,2/0,2
+  return-path: passed
+      uwaga: no signal via changes its reference plane
+== Z35 siatka próbek; Z36 odległość wobec odstępu
+-- język masy, położenie 0
+  via-stitching: passed
+      uwaga: farthest ground copper is 13.6 mm from a ground via
+-- język masy, obrót o 180
+  via-stitching: warning
+      warning: farthest ground copper, at 24.00,38.10, is 14.6 mm from a ground via, above 14.3 mm at 500 MHz
+-- siatka co 14 mm
+  via-stitching: passed
+      uwaga: farthest ground copper is 9.9 mm from a ground via
+-- siatka co 18 mm
+  via-stitching: warning
+      warning: farthest ground copper, at 0.00,78.00, is 17.5 mm from a ground via, above 14.3 mm at 500 MHz
+-- siatka co 20 mm
+  via-stitching: passed
+      uwaga: farthest ground copper is 14.1 mm from a ground via
+-- siatka co 21 mm
+  via-stitching: warning
+      warning: farthest ground copper, at 0.00,0.00, is 14.8 mm from a ground via, above 14.3 mm at 500 MHz
+== Z37 radio 2,4 GHz a 500 MHz
+-- z product.radio
+  via-stitching: warning
+      warning: farthest ground copper, at 0.00,78.00, is 17.5 mm from a ground via, above 14.3 mm at 500 MHz
+== Z38 płaszczyzny rozłączne w rzucie; Z39 obrót
+-- GND lewa, +3V3 prawa połowa
+  cavity-resonance: passed
+      uwaga: In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+  stackup: passed
+-- pełne
+  cavity-resonance: passed
+      uwaga: In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+-- 60 x 40 mm obrócone o 0
+  cavity-resonance: passed
+      uwaga: In1.Cu and In2.Cu: f10 1191.0 MHz, f01 1786.5 MHz, f11 2147.1 MHz
+-- 60 x 40 mm obrócone o 30
+  cavity-resonance: passed
+      uwaga: In1.Cu and In2.Cu: f10 993.0 MHz, f01 1105.5 MHz, f11 1486.0 MHz
+== Z40 stackup sześciu warstw
+-- S/GND/S/S/+3V3/S
+  stackup: failed
+      error: In2.Cu and In3.Cu are adjacent signal layers
+-- S/GND/S/S/GND/S
+  stackup: warning
+      warning: In2.Cu and In3.Cu are adjacent signal layers between the ground planes on In1.Cu and In4.Cu; route them at right angles
+== Z41 wylewka na 26 %
+-- 26 %
+  stackup: passed
+  return-path: passed
+      uwaga: no signal vias
+  ground-plane: warning
+      warning: ground fill on In2.Cu is 26%, below 60%
+  clock-routing: warning
+      warning: SPI_CLK has 100% of its length on an outer layer, 40.0 mm of it without a whole plane below
+-- 26 % tylko In1; zegar F -> In2 daleko od wylewki
+  stackup: failed
+      error: In2.Cu and B.Cu are adjacent signal layers
+  return-path: passed
+      uwaga: no signal via changes its reference plane
+== Z42 krawędź
+-- zegar 0.55 mm od krawędzi, h 0,2
+  board-edge: failed
+      error: SPI_CLK is 0.55 mm from the board edge, under 0.60 mm, on F.Cu near 50.00,0.65
+-- zegar 0.65 mm od krawędzi, h 0,2
+  board-edge: passed
+== Z43 kwarc w product.frequencies
+-- SYSCK: 25MHz
+  clock-routing: warning
+      warning: SYSCK is 80.0 mm of clock routing, past 57.2 mm
+-- Y1: 25MHz
+  clock-routing: passed
+== Z64 zacisk z jedną przelotką
+-- 2 warstwy, 1,6 mm dielektryka, 1 przelotka w polu
+  esd-path: passed
+-- 2 warstwy, 1,6 mm dielektryka, 2 przelotka w polu
+  esd-path: passed
+-- 2 warstwy, płytka 1,6 mm (1,51 dielektryka), 1 przelotka w polu
+  esd-path: passed
+-- 2 warstwy, płytka 1,6 mm (1,51 dielektryka), 2 przelotka w polu
+  esd-path: passed
+-- 2 warstwy bez stackupu, 1 przelotka w polu
+  esd-path: passed
+-- 2 warstwy bez stackupu, 2 przelotka w polu
+  esd-path: passed
+-- 4 warstwy, 1 przelotka w polu
+  esd-path: passed
+-- 4 warstwy, 2 przelotka w polu
+  esd-path: passed
+== Z65 wysokość do sąsiedniej warstwy, która nie jest płaszczyzną
+-- In1 bez płaszczyzny, masa 1,3 mm niżej, odstęp 0,65
+  crosstalk: passed
+  board-edge: passed
+  stackup: failed
+      error: F.Cu and In1.Cu are adjacent signal layers
+  clock-routing: warning
+      warning: SPI_CLK has 100% of its length on an outer layer, 60.0 mm of it without a whole plane below

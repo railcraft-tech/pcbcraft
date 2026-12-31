@@ -1,0 +1,49 @@
+== Z12
+-- koralik 120R
+  port-protection: passed
+-- koralik 2200R
+  port-protection: passed
+-- cewka 10uH (nie koralik)
+  port-protection: warning
+      warning: J1.1, IN, has only L1 (10uH) before U1: no clamp and no filter
+      uwaga: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+== Z13
+-- R 10 potem C 100n (C przy układzie)
+  port-protection: passed
+-- C 100n potem R 10 (C przy złączu)
+  port-protection: passed
+-- C 100n bez R
+  port-protection: failed
+      error: J1.1, IN, has nothing before U1: no clamp and no filter
+      uwaga: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+-- R 9.1 potem C 100n
+  port-protection: warning
+      warning: J1.1, IN, has only R1 (9.1) before U1: a pulse of 8 kV brings the 100 nF to ground there up to 12 V; a filter has 100 nF or more, and a signal that cannot bear that needs a clamp
+      uwaga: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+-- R 1k potem C 100n
+  port-protection: passed
+== Z14 rezystor do szyny bez kondensatora
+-- R 10k do +3V3, U1 na +3V3, bez C
+  port-protection: passed
+-- R 10 do +3V3, U1 na +3V3, bez C
+  port-protection: passed
+-- R ? do +3V3
+  port-protection: passed
+-- 0R do +3V3
+  port-protection: warning
+      warning: J1.1, IN, has only R1 (0R) before U1: no clamp and no filter
+      uwaga: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+== Z15 nieczytelna wartość C
+-- R 10 + C=GRM155
+  port-protection: passed
+-- R 10 + C=10pF
+  port-protection: warning
+      warning: J1.1, IN, has only R1 (10) before U1: a pulse of 8 kV brings the 10 pF to ground there up to 7.5 kV; a filter has 100 nF or more, and a signal that cannot bear that needs a clamp
+      uwaga: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+== Z16 kolejność
+-- R1=0R, R2=10k
+  port-protection: warning
+      warning: J1.1, IN, has only R1 (0R) before U1: a pulse of 8 kV brings the 100 nF to ground there up to 12 V; a filter has 100 nF or more, and a signal that cannot bear that needs a clamp
+      uwaga: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+-- R1=10k, R2=0R
+  port-protection: passed

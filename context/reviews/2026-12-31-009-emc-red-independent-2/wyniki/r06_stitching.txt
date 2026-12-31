@@ -1,0 +1,21 @@
+lambda/20 at 500 MHz, er 4.4: 14.29 mm
+-- square grid of 14.0 mm = lambda/20.4
+✓ EMCValidator.via-stitching (0.00s)
+exit code 0
+-- square grid of 16.0 mm = lambda/17.9
+✓ EMCValidator.via-stitching (0.00s)
+exit code 0
+-- square grid of 18.0 mm = lambda/15.9
+! EMCValidator.via-stitching (0.00s)
+  farthest ground copper, at 0.30,0.30, is 18.7 mm from a ground via, above 14.3 mm at 500 MHz
+exit code 0
+-- square grid of 20.0 mm = lambda/14.3
+✓ EMCValidator.via-stitching (0.00s)
+exit code 0
+-- square grid of 21.0 mm = lambda/13.6
+! EMCValidator.via-stitching (0.00s)
+  farthest ground copper, at 0.30,0.30, is 26.1 mm from a ground via, above 14.3 mm at 500 MHz
+exit code 0
+### a row of vias: two of them 28 mm apart on a strip of ground 6 mm wide (lambda/10)
+✓ EMCValidator.via-stitching (0.00s)
+exit code 0

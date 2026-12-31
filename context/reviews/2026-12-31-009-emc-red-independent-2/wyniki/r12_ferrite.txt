@@ -1,0 +1,34 @@
+nothing, 8kV, diode 1.0 ohm: port 34.0 V, pin 34.0 V, current into the chip 29.7 A, energy in the chip 14.6 uJ
+bead 120R, 8kV, diode 1.0 ohm: port 1866.0 V, pin 27.0 V, current into the chip 22.3 A, energy in the chip 14.4 uJ
+bead 600R, 8kV, diode 1.0 ohm: port 3597.0 V, pin 23.0 V, current into the chip 18.6 A, energy in the chip 14.7 uJ
+bead 1000R, 8kV, diode 1.0 ohm: port 4019.0 V, pin 23.0 V, current into the chip 18.3 A, energy in the chip 15.0 uJ
+bead 2200R, 8kV, diode 1.0 ohm: port 4483.0 V, pin 21.0 V, current into the chip 16.6 A, energy in the chip 15.3 uJ
+resistor 100 ohm, 8kV, diode 1.0 ohm: port 1963.0 V, pin 24.0 V, current into the chip 19.4 A, energy in the chip 11.0 uJ
+clamp 6.8 V, 12 V at 16 A, 1 nH, 8kV, diode 1.0 ohm: port 24.0 V, pin 23.0 V, current into the chip 18.3 A, energy in the chip 2.3 uJ
+the same clamp and 100 ohm behind it, 8kV, diode 1.0 ohm: port 67.0 V, pin 5.0 V, current into the chip 0.6 A, energy in the chip 0.0 uJ
+nothing, 8kV, diode 5.0 ohm: port 151.0 V, pin 151.0 V, current into the chip 29.3 A, energy in the chip 71.9 uJ
+bead 120R, 8kV, diode 5.0 ohm: port 1912.0 V, pin 114.0 V, current into the chip 21.9 A, energy in the chip 71.3 uJ
+bead 600R, 8kV, diode 5.0 ohm: port 3607.0 V, pin 96.0 V, current into the chip 18.4 A, energy in the chip 72.7 uJ
+bead 1000R, 8kV, diode 5.0 ohm: port 4024.0 V, pin 95.0 V, current into the chip 18.1 A, energy in the chip 74.1 uJ
+bead 2200R, 8kV, diode 5.0 ohm: port 4485.0 V, pin 87.0 V, current into the chip 16.5 A, energy in the chip 75.6 uJ
+resistor 100 ohm, 8kV, diode 5.0 ohm: port 2009.0 V, pin 100.0 V, current into the chip 19.1 A, energy in the chip 54.6 uJ
+clamp 6.8 V, 12 V at 16 A, 1 nH, 8kV, diode 5.0 ohm: port 44.0 V, pin 43.0 V, current into the chip 7.7 A, energy in the chip 1.0 uJ
+the same clamp and 100 ohm behind it, 8kV, diode 5.0 ohm: port 67.0 V, pin 7.0 V, current into the chip 0.6 A, energy in the chip 0.0 uJ
+nothing, 2kV, diode 1.0 ohm: port 12.0 V, pin 12.0 V, current into the chip 7.4 A, energy in the chip 0.9 uJ
+bead 120R, 2kV, diode 1.0 ohm: port 469.0 V, pin 10.0 V, current into the chip 5.6 A, energy in the chip 0.9 uJ
+bead 600R, 2kV, diode 1.0 ohm: port 900.0 V, pin 9.0 V, current into the chip 4.6 A, energy in the chip 0.9 uJ
+bead 1000R, 2kV, diode 1.0 ohm: port 1006.0 V, pin 9.0 V, current into the chip 4.6 A, energy in the chip 0.9 uJ
+bead 2200R, 2kV, diode 1.0 ohm: port 1121.0 V, pin 8.0 V, current into the chip 4.2 A, energy in the chip 1.0 uJ
+resistor 100 ohm, 2kV, diode 1.0 ohm: port 493.0 V, pin 9.0 V, current into the chip 4.8 A, energy in the chip 0.7 uJ
+clamp 6.8 V, 12 V at 16 A, 1 nH, 2kV, diode 1.0 ohm: port 10.0 V, pin 10.0 V, current into the chip 5.5 A, energy in the chip 0.5 uJ
+the same clamp and 100 ohm behind it, 2kV, diode 1.0 ohm: port 25.0 V, pin 4.0 V, current into the chip 0.2 A, energy in the chip 0.0 uJ
+nothing, 2kV, diode 5.0 ohm: port 41.0 V, pin 41.0 V, current into the chip 7.3 A, energy in the chip 4.5 uJ
+bead 120R, 2kV, diode 5.0 ohm: port 480.0 V, pin 32.0 V, current into the chip 5.5 A, energy in the chip 4.4 uJ
+bead 600R, 2kV, diode 5.0 ohm: port 903.0 V, pin 27.0 V, current into the chip 4.6 A, energy in the chip 4.5 uJ
+bead 1000R, 2kV, diode 5.0 ohm: port 1007.0 V, pin 27.0 V, current into the chip 4.5 A, energy in the chip 4.6 uJ
+bead 2200R, 2kV, diode 5.0 ohm: port 1122.0 V, pin 25.0 V, current into the chip 4.1 A, energy in the chip 4.7 uJ
+resistor 100 ohm, 2kV, diode 5.0 ohm: port 504.0 V, pin 28.0 V, current into the chip 4.8 A, energy in the chip 3.4 uJ
+clamp 6.8 V, 12 V at 16 A, 1 nH, 2kV, diode 5.0 ohm: port 16.0 V, pin 16.0 V, current into the chip 2.3 A, energy in the chip 0.3 uJ
+the same clamp and 100 ohm behind it, 2kV, diode 5.0 ohm: port 25.0 V, pin 5.0 V, current into the chip 0.2 A, energy in the chip 0.0 uJ
+The simulation leaves out what the circuit does not say:
+- a ferrite bead known only by its impedance at 100 MHz, and without what it loses under current, 70 to 85 % of its inductance at a fifth of the rated one: FB1

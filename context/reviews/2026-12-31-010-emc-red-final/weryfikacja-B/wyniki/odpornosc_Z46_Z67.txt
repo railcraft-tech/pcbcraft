@@ -1,0 +1,84 @@
+[Z46_domyslnie] e: passed | e 500 V 3 pulses at J1.1
+       uwaga: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       uwaga: 500 V 3 pulses: wyj VOUT 23.3 V to 26.2 V
+       uwaga: 500 V 3 pulses: between the pulses VOUT moves from 23.5 V to 24.3 V, and further in a whole burst
+       uwaga: -500 V 3 pulses: wyj VOUT 22.7 V to 23.9 V
+       uwaga: -500 V 3 pulses: between the pulses VOUT moves from 23.4 V to 23.8 V, and further in a whole burst
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z46_75_100k] e: failed | e 500 V 75 pulses at J1.1
+       error: 500 V 75 pulses: VOUT is 45.2 V at 740 µs, above 36 V
+       uwaga: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       uwaga: 500 V 75 pulses: wyj VOUT 23.3 V to 45.2 V
+       uwaga: 500 V 75 pulses: between the pulses VOUT moves from 23.5 V to 43 V, and further in a whole burst
+       uwaga: -500 V 75 pulses: wyj VOUT 22.7 V to 29.5 V
+       uwaga: -500 V 75 pulses: between the pulses VOUT moves from 23.4 V to 27.9 V, and further in a whole burst
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z46_75_5k] e: passed | e 500 V 75 pulses at J1.1
+       uwaga: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       uwaga: 500 V 75 pulses: wyj VOUT 23.3 V to 30.5 V
+       uwaga: 500 V 75 pulses: between the pulses VOUT moves from 24.6 V to 28.2 V, and further in a whole burst
+       uwaga: -500 V 75 pulses: wyj VOUT 22.9 V to 23.8 V
+       uwaga: -500 V 75 pulses: between the pulses VOUT moves from 23.5 V to 23.4 V, and further in a whole burst
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z46_22uF_5mA] e: passed | e 500 V 75 pulses at J1.1
+       uwaga: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       uwaga: 500 V 75 pulses: wyj VOUT 23.2 V to 29.3 V
+       uwaga: 500 V 75 pulses: between the pulses VOUT moves from 23.3 V to 27 V, and further in a whole burst
+       uwaga: -500 V 75 pulses: wyj VOUT 22.5 V to 29.2 V
+       uwaga: -500 V 75 pulses: between the pulses VOUT moves from 23.3 V to 28.7 V, and further in a whole burst
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z46_2.2uF_100mA] e: passed | e 500 V 75 pulses at J1.1
+       uwaga: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       uwaga: 500 V 75 pulses: wyj VOUT 23.2 V to 28.2 V
+       uwaga: 500 V 75 pulses: between the pulses VOUT moves from 23.2 V to 25.7 V, and further in a whole burst
+       uwaga: -500 V 75 pulses: wyj VOUT 22.4 V to 29.6 V
+       uwaga: -500 V 75 pulses: between the pulses VOUT moves from 23.3 V to 24.5 V, and further in a whole burst
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z46_10uF_50mA] e: passed | e 500 V 75 pulses at J1.1
+       uwaga: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       uwaga: 500 V 75 pulses: wyj VOUT 23.1 V to 29.7 V
+       uwaga: 500 V 75 pulses: between the pulses VOUT moves from 23.2 V to 27.3 V, and further in a whole burst
+       uwaga: -500 V 75 pulses: wyj VOUT 22.4 V to 29.5 V
+       uwaga: -500 V 75 pulses: between the pulses VOUT moves from 23.2 V to 27.1 V, and further in a whole burst
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z46_energia_3] e: passed | e 500 V 3 pulses at J1.1
+       uwaga: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       uwaga: 500 V 3 pulses: e D2 64.2 µJ
+       uwaga: 500 V 3 pulses: this is the energy of 3 pulses, and a whole burst has 75
+       uwaga: -500 V 3 pulses: e D2 28.2 µJ
+       uwaga: -500 V 3 pulses: this is the energy of 3 pulses, and a whole burst has 75
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z46_energia_75] e: failed | e 500 V 75 pulses at J1.1
+       error: 500 V 75 pulses: the energy in D2 is 1.96 mJ, above 1 mJ
+       uwaga: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       uwaga: 500 V 75 pulses: e D2 1.96 mJ
+       uwaga: -500 V 75 pulses: e D2 435 µJ
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z67_None] e: passed | e 500 V 3 pulses at J1.1
+       uwaga: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       uwaga: the pulses come through 100 pF, as into a thin cable; into a thick one it is up to 1 nF, which `coupling` of the event says
+       uwaga: 500 V 3 pulses: p PIN -72.4 mV to 14.9 V
+       uwaga: -500 V 3 pulses: p PIN -14.9 V to 72.4 mV
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: on LINE but not in the circuit: J1
+[Z67_100pF] e: passed | e 500 V 3 pulses through 100 pF at J1.1
+       uwaga: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       uwaga: 500 V 3 pulses through 100 pF: p PIN -72.4 mV to 14.9 V
+       uwaga: -500 V 3 pulses through 100 pF: p PIN -14.9 V to 72.4 mV
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: on LINE but not in the circuit: J1
+[Z67_1nF] e: passed | e 500 V 3 pulses through 1 nF at J1.1
+       uwaga: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       uwaga: 500 V 3 pulses through 1 nF: p PIN -223 mV to 23.9 V
+       uwaga: -500 V 3 pulses through 1 nF: p PIN -23.9 V to 223 mV
+       uwaga: not simulated: no ESR: C1
+       uwaga: not simulated: on LINE but not in the circuit: J1
+[Z66_bez_diody] e: failed | e to 0 V for 1 ms at J1.1
+       error: VIN24 is -2 mV at 301 µs, below 9 V
+       uwaga: the waveform is that of IEC 61000-4-29, and a line that passes is no proof that the product does
+       uwaga: r VIN24 -2 mV to 24 V
+       uwaga: not simulated: on VIN24 but not in the circuit: J1
+[Z66_z_dioda] e: passed | e to 0 V for 1 ms at J1.1
+       uwaga: the waveform is that of IEC 61000-4-29, and a line that passes is no proof that the product does
+       uwaga: r VOUT 23 V to 23.2 V
+       uwaga: not simulated: on VIN24 but not in the circuit: J1

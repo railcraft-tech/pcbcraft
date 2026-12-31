@@ -1,0 +1,84 @@
+== Z07 podział ścieżki
+-- 1 x 12 mm
+  crosstalk: failed
+      error: ADC_IN and SPI_CLK on F.Cu run 12.0 mm with 0.15 mm between the edges, under 0.60 mm, near 26.00,20.18
+-- 3 x 4 mm
+  crosstalk: passed
+-- 90 mm po 4,5 mm
+  crosstalk: passed
+-- 90 mm, tylko jedna sieć w kawałkach
+  crosstalk: passed
+== Z08 warstwa wewnętrzna
+-- In2.Cu 90 mm, odstęp 0,10
+  crosstalk: passed
+== Z09 próg na dwóch warstwach
+-- odstęp 0.39
+  crosstalk: failed
+      error: ADC_IN and SPI_CLK on F.Cu run 90.0 mm with 0.39 mm between the edges, under 0.40 mm, near 50.00,20.30
+-- odstęp 0.41
+  crosstalk: passed
+== Z10 DNP
+-- C1 zamontowany
+  decoupling: passed
+-- C1 DNP
+  decoupling: passed
+-- C1 brak
+  decoupling: failed
+      error: U1 has no decoupling capacitor on +3V3
+-- TVS zamontowany
+  io-filtering: passed
+  esd-path: warning
+      warning: D1 has 1.7 mm of track and via to the ground plane, more than 1.5 mm
+  port-protection: passed
+-- TVS DNP
+  io-filtering: passed
+  esd-path: warning
+      warning: D1 has 1.7 mm of track and via to the ground plane, more than 1.5 mm
+  port-protection: failed
+      error: J1.A6, USB_DP, has nothing before U1: no clamp and no filter
+      error: J1.A7, USB_DM, has nothing before U1: no clamp and no filter
+      uwaga: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+-- TVS brak
+  io-filtering: failed
+      error: J1 has no EMC filter on its nets
+  esd-path: passed
+  port-protection: failed
+      error: J1.A6, USB_DP, has nothing before U1: no clamp and no filter
+      error: J1.A7, USB_DM, has nothing before U1: no clamp and no filter
+      uwaga: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+== Z11 wartość kondensatora
+-- 22 pF
+  decoupling: passed
+-- 100 µF przy pinie, 100 nF 63 mm dalej
+  decoupling: passed
+-- 100 µF sam
+  decoupling: warning
+      warning: +3V3 has no capacitor of 1 µF or less
+== Z17 FB1 = 0R
+-- FB1=0R
+  io-filtering: passed
+  port-protection: passed
+-- R1=0R
+  io-filtering: failed
+      error: J1 has no EMC filter on its nets
+  port-protection: warning
+      warning: J1.A6, LINE_IN, has only R1 (0R) before U1: no clamp and no filter
+      uwaga: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+-- FB1=600R@100MHz
+  io-filtering: passed
+  port-protection: passed
+== Z18 ekran
+-- SHIELD bez niczego
+  port-protection: failed
+      error: the shield of J1 leads nowhere, so its cable has none
+      uwaga: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+-- 1 MΩ
+  port-protection: passed
+-- 4,7 nF DNP
+  port-protection: passed
+-- 1 MΩ DNP
+  port-protection: passed
+== Z19 bez product.ports
+-- bez product.ports
+  port-protection: passed
+      uwaga: no pin was looked at, because product.ports in pcbcraft.yaml does not say what a cable or a hand reaches. By their names these could be J1

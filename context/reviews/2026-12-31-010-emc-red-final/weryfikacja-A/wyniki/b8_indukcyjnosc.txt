@@ -1,0 +1,9 @@
+h 0.2 w 0.2: program nH dla 3/8/18 mm: [1.17, 3.23, 7.34], z tego ścieżka 0.412 nH/mm; własny rachunek 0.422 (pasek cienki), 0.389 (z grubością); przelotka 0.04 nH
+h 0.2 w 0.5: program nH dla 3/8/18 mm: [0.78, 2.1, 4.75], z tego ścieżka 0.265 nH/mm; własny rachunek 0.261 (pasek cienki), 0.249 (z grubością); przelotka 0.04 nH
+h 1.5 w 0.2: program nH dla 3/8/18 mm: [2.76, 6.72, 14.79], z tego ścieżka 0.806 nH/mm; własny rachunek 0.819 (pasek cienki), 0.768 (z grubością); przelotka 0.82 nH
+h 1.5 w 0.5: program nH dla 3/8/18 mm: [2.32, 5.47, 11.88], z tego ścieżka 0.642 nH/mm; własny rachunek 0.636 (pasek cienki), 0.614 (z grubością); przelotka 0.82 nH
+przelotka 1,5 mm, otwór 0,3: odcinek pionowy nad płaszczyzną z odbiciem 0.63 nH, wzór podręcznikowy 0,2h(ln(4h/d)+1): 1.2 nH
+ścieżka w 0,2 nad masą 1,5 mm: 0.82 nH/mm; w 0,5: 0.64 ; nad masą 0,2 mm w 0,2: 0.42
+== impedancja: program (Elmer) wobec metody momentów z efektywną szerokością (t = 35 um)
+para w 0.2 s 0.2: cienki 121.3, z grubością 107.9 om
+para w 0.25 s 0.15: cienki 104.1, z grubością 92.4 om

@@ -1,0 +1,15 @@
+### a) GND | +3V3, a ground via 0.8 mm away, no capacitor on the whole board
+✓ EMCValidator.return-path (0.00s)
+OK (18 tests, 17 assertions, 1 skipped)
+exit code 0
+### b) GND | +3V3, 100 nF from +3V3 to GND beside the signal via, as routing.md asks
+✗ EMCValidator.return-path (0.00s)
+  SPI_CLK via at 20.00,20.00 has no ground via within 1.0 mm; the nearest is 1.56 mm away; a GND via fits at 20.00,19.20, 0.80 mm away
+exit code 1
+### c) GND | +3V3, nothing beside the via: what the finding proposes
+✗ EMCValidator.return-path (0.00s)
+  SPI_CLK via at 20.00,20.00 has no ground via within 1.0 mm; the nearest is 22.36 mm away; a GND via fits at 20.00,19.20, 0.80 mm away
+exit code 1
+### d) GND | GND, a ground via 0.8 mm away: right
+✓ EMCValidator.return-path (0.00s)
+exit code 0

@@ -1,0 +1,98 @@
+== CM5_MINIMA_3 failed 31 | 
+    error /CM5/PCIE_PI.CLK_N via at 119.35,27.58 has no ground via within 1.0 mm; the nearest is 2.17 mm away
+== One-Air-Max warning 120 | 
+    warning /SCL via at 108.96,88.27 has no ground via within 1.0 mm; the nearest is 9.02 mm away
+== RoyalBlue54L-Feather failed 61 | 
+    error /Connectors/SPI.SCK via at 159.36,108.77 has no ground via within 1.0 mm; the nearest is 1.58 mm away
+== RoyalBlue54L-NFC-Antenna warning 2 | all 2 signal vias lack a ground via within 3.2 mm
+    warning /ANT via at 150.05,104.70 has no ground via within 3.2 mm; the board has none
+== StickHub warning 1 | 
+    warning Net-(J1-Pin_1) via at 154.50,108.50 has no ground via within 3.0 mm; the nearest is 3.23 mm away
+== ecc83-pp passed 0 | no signal vias
+== ecc83-pp_v2 passed 0 | no signal vias
+== interf_u warning 74 | 
+    warning /MA16 via at 88.27,48.26 has no ground via within 3.0 mm; the nearest is 35.76 mm away
+== jetson-agx-thor-baseboard failed 562 | 
+    error /Expansion connector/SPI1.SCK via at 131.80,111.00 has no ground via within 1.0 mm; the nearest is 5.79 mm away
+== kit-dev-coldfire-xilinx_5213 failed 110 | all 110 signal vias lack a ground via within 1.0 mm
+    error /QSPI_CLK via at 174.62,106.05 has no ground via within 1.0 mm; the nearest is 7.27 mm away
+== multichannel_mixer warning 5 | 
+    warning vbias via at 105.80,86.80 has no ground via within 3.2 mm; the nearest is 5.40 mm away
+== pic_programmer failed 6 | all 6 signal vias lack a ground via within 3.0 mm
+    error /CLOCK-RB6 via at 196.85,54.61 has no ground via within 3.0 mm; the nearest is 17.65 mm away
+== sonde xilinx warning 2 | all 2 signal vias lack a ground via within 3.0 mm
+    warning Net-(U1A-O) via at 124.46,87.63 has no ground via within 3.0 mm; the nearest is 3.59 mm away
+== tinytapeout-demo failed 250 | 
+    error HK_SCK via at 100.55,65.88 has no ground via within 1.0 mm; the nearest is 5.43 mm away
+== video failed 590 | all 590 signal vias lack a ground via within 1.0 mm
+    error /graphic/CLK10MHz via at 121.92,69.34 has no ground via within 1.0 mm; the nearest is 9.24 mm away
+== vme-wren failed 1303 | 
+    error /fpga/fpga-mgts/BCLK_B1_DBG_P via at 189.08,235.94 has no ground via within 1.0 mm; the nearest is 6.07 mm away
+== CM5_MINIMA_3 warning 2 | 
+    warning U602 pad 5 to C704 is 6.34 mm on +5V, past 5 mm
+== One-Air-Max failed 7 | 
+    error U2 pad 3 to C63 is 9.09 mm on +3V3, past 8 mm
+== RoyalBlue54L-Feather warning 2 | 
+    warning +BATT has no capacitor of 1 µF or less
+== RoyalBlue54L-NFC-Antenna passed 0 | 
+== StickHub passed 0 | 
+== ecc83-pp passed 0 | 
+== ecc83-pp_v2 passed 0 | 
+== interf_u failed 12 | 
+    error U1 pad 20 to C6 is 9.16 mm on VCC, past 8 mm
+== jetson-agx-thor-baseboard failed 69 | 
+    error U1 has no decoupling capacitor on /SoM_IO/I2C0_SDA_1V8
+== kit-dev-coldfire-xilinx_5213 warning 5 | 
+    warning U301 pad 123 to C304 is 5.86 mm on +3.3V, past 5 mm
+== multichannel_mixer passed 0 | 
+== pic_programmer failed 7 | 
+    error U1 pad 8 to C6 is 10.64 mm on /pic_sockets/VCC_PIC, past 10 mm
+== sonde xilinx failed 2 | 
+    error U2 pad 14 to C1 is 15.35 mm on VCC, past 10 mm
+== tinytapeout-demo warning 2 | 
+    warning U2 pad 2 to C58 is 6.15 mm on +3V3, past 5 mm
+== video failed 58 | 
+    error U1 pad 8 to C22 is 21.90 mm on +5V, past 10 mm
+== vme-wren failed 12 | 
+    error IC14 pad AA14 to C137 is 9.49 mm on P3V3, past 8 mm
+== CM5_MINIMA_3 passed 0 | farthest ground copper is 7.2 mm from a ground via
+== One-Air-Max passed 0 | farthest ground copper is 9.8 mm from a ground via
+== RoyalBlue54L-Feather passed 0 | farthest ground copper is 6.3 mm from a ground via
+== RoyalBlue54L-NFC-Antenna passed 0 | no ground zone
+== StickHub passed 0 | farthest ground copper is 12.3 mm from a ground via
+== ecc83-pp passed 0 | ground is poured on one layer only
+== ecc83-pp_v2 passed 0 | ground is poured on one layer only
+== interf_u passed 0 | ground is poured on one layer only
+== jetson-agx-thor-baseboard passed 0 | farthest ground copper is 11.2 mm from a ground via
+== kit-dev-coldfire-xilinx_5213 warning 1 | 
+    warning farthest ground copper, at 149.70,146.30, is 28.4 mm from a ground via, above 14.3 mm at 500 MHz
+== multichannel_mixer warning 1 | 
+    warning farthest ground copper, at 89.96,152.16, is 42.8 mm from a ground via, above 14.3 mm at 500 MHz
+== pic_programmer passed 0 | ground is poured on one layer only
+== sonde xilinx passed 0 | ground is poured on one layer only
+== tinytapeout-demo passed 0 | farthest ground copper is 9.3 mm from a ground via
+== video passed 0 | ground is poured on one layer only
+== vme-wren warning 1 | 
+    warning farthest ground copper, at 73.44,314.77, is 23.6 mm from a ground via, above 14.3 mm at 500 MHz
+== CM5_MINIMA_3 failed 2 | 
+    error /CM5/USB2P.D_P and /CM5/USB2P.D_N differ by 26.1 ps, limit 25 ps
+    warning /USB_C.D_P and /USB_C.D_N differ by 16.3 ps, limit 25 ps
+== One-Air-Max passed 0 | 
+== RoyalBlue54L-Feather passed 0 | 
+== RoyalBlue54L-NFC-Antenna passed 0 | 
+== StickHub passed 0 | 
+== ecc83-pp passed 0 | 
+== ecc83-pp_v2 passed 0 | 
+== interf_u passed 0 | 
+== jetson-agx-thor-baseboard failed 5 | 
+    error /Recovery USB/USB0.D+ and /Recovery USB/USB0.D- differ by 25.9 ps, limit 25 ps
+    error /USB Debug, PD/USBC0_D_P and /USB Debug, PD/USBC0_D_N differ by 44.5 ps, limit 25 ps
+== kit-dev-coldfire-xilinx_5213 passed 0 | 
+== multichannel_mixer passed 0 | 
+== pic_programmer passed 0 | 
+== sonde xilinx passed 0 | 
+== tinytapeout-demo passed 0 | 
+== video passed 0 | 
+== vme-wren failed 2 | 
+    error /PCIE.REFCLK_P and /PCIE.REFCLK_N differ by 7.8 ps, limit 5 ps
+    error /pcie_connector/PCIE_PER_AC_P and /pcie_connector/PCIE_PER_AC_N differ by 6.0 ps, limit 5 ps

@@ -1,0 +1,23 @@
+### one width: 0.2 mm, gap 0.15; h 0.2104, er 4.4, t 35 um
+   pair-impedance passed | USB_DP and USB_DM: 98.0 Ω over 40 mm, from 98 to 98 Ω, wanted 90 Ω ± 10 %
+### 0.35/0.13 alone
+   pair-impedance warning | 
+      warning USB_DP and USB_DM have 71.6 Ω over 40 mm, wanted 90 Ω ± 10 %; mostly 0.40 mm wide and 0.13 mm apart on F.Cu, over In1.Cu
+### 0.11/0.2 alone
+   pair-impedance warning | 
+      warning USB_DP and USB_DM have 131.8 Ω over 40 mm, wanted 90 Ω ± 10 %; mostly 0.12 mm wide and 0.25 mm apart on F.Cu, over In1.Cu
+### half and half
+   pair-impedance warning | 
+      warning USB_DP and USB_DM have 101.7 Ω over 40 mm, wanted 90 Ω ± 10 %; mostly 0.12 mm wide and 0.25 mm apart on F.Cu, over In1.Cu
+### the same, guessed limits replaced by a named pair of 90 ohm
+   pair-impedance failed | 
+      error USB_DP and USB_DM have 101.7 Ω over 40 mm, wanted 90 Ω ± 10 %; mostly 0.12 mm wide and 0.25 mm apart on F.Cu, over In1.Cu
+### skew: both lines 40 mm, and a branch of 6 mm on USB_DP to a test point (it is no delay of the pair)
+   diff-pair-skew failed | 
+      error USB_DP and USB_DM differ by 33.0 ps, limit 25 ps
+### skew: USB_DP longer by 6 mm, and a branch of 6 mm on USB_DM hides it
+ without the branch:
+   diff-pair-skew failed | 
+      error USB_DP and USB_DM differ by 33.0 ps, limit 25 ps
+ with it:
+   diff-pair-skew passed | 

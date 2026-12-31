@@ -1,0 +1,66 @@
+S1a | line | failed | 58.0 dBµV at 5 MHz is 2.0 dB above the limit of 56.0 dBµV | the limit is from: Review experiment | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 58.0 dBµV at 5 MHz is 2.0 dB above the limit of 56.0 dBµV
+S1b | line | passed | the limit is from: Review experiment | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 58.0 dBµV at 5 MHz is 2.0 dB below the limit of 60.0 dBµV | only from 5 MHz to 5.004 MHz was looked at | {'what': 'the level at 5 MHz', 'value': 58.0, 'max': 60.0, 'unit': 'dBµV'}
+S2 | line | passed | the limit is from: Review experiment | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 49.0 dBµV at 1 MHz is 1.0 dB below the limit of 50.0 dBµV | {'what': 'the level at 1 MHz', 'value': 49.0, 'max': 50.0, 'unit': 'dBµV'}
+S3 | line | passed | the limit is from: Review experiment | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 40.0 dBµV at 100 Hz is 10.0 dB below the limit of 50.0 dBµV | only the harmonics of 50Hz were looked at | {'what': 'the level at 100 Hz', 'value': 40.0, 'max': 50.0, 'unit': 'dBµV'}
+S4-100000 | line | passed | the limit is from: Review experiment | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 48.4 dBµV at 50 MHz is 1.6 dB below the limit of 50.0 dBµV | the trace is peak with 100 kHz, and the limit for peak with 120 kHz: how much that can change is counted | {'what': 'the level at 50 MHz', 'value': 48.36, 'max': 50.0, 'unit': 'dBµV'}
+S4-120000 | line | failed | 51.0 dBµV at 50 MHz is 1.0 dB above the limit of 50.0 dBµV | the limit is from: Review experiment | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 51.0 dBµV at 50 MHz is 1.0 dB above the limit of 50.0 dBµV
+L1-12 | crosstalk | failed | ADC and CLK on F.Cu run 12.0 mm with 0.10 mm between the edges, under 0.63 mm, near 16.00,20.15
+L1-4 | crosstalk | passed
+L2-10uH | converter-loop | warning | buck U1 with L1 has no ceramic capacitor between VDD and ground | buck U1 with L1: no place for a snubber
+L2-10uH Shielded | converter-loop | passed
+L2-10uH Unshielded | converter-loop | passed
+L3-C-missing | decoupling | failed | U1 has no decoupling capacitor on VDD
+L3-D-missing | io-filtering | failed | J1 has no EMC filter on its nets
+L3-D-missing | port-protection | failed | J1.1, RAW, has nothing before U1: no clamp and no filter | a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+L3-C-dnp | decoupling | passed
+L3-D-dnp | io-filtering | passed
+L3-D-dnp | port-protection | failed | J1.1, RAW, has nothing before U1: no clamp and no filter | a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+L3-C-fitted | decoupling | passed
+L3-D-fitted | io-filtering | passed
+L3-D-fitted | port-protection | passed
+L4-0R | port-protection | warning | J1.1, RAW, has only R1 (0R) before U1: no clamp and no filter | a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+L4-10R | port-protection | passed
+L4-unknown | port-protection | passed
+L4-parallel-0R=R1 | port-protection | warning | J1.1, RAW, has only R1 (0R) before U1: no clamp and no filter | a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+L4-parallel-0R=R2 | port-protection | passed
+L5-none | return-path | failed | CLK via at 50.00,20.00 has no ground via within 1.0 mm; the board has none
+L5-AGND | return-path | passed
+L5-GND | return-path | passed
+L8-1 | cavity-resonance | passed | In1.Cu and In2.Cu: f10 698.9 MHz, f01 1397.8 MHz, f11 1562.8 MHz
+L8-64 | cavity-resonance | passed | In1.Cu and In2.Cu: f10 698.9 MHz, f01 1397.8 MHz, f11 1562.8 MHz
+L9-30 | diff-pair-skew | passed
+L9-32 | diff-pair-skew | failed | PCIE_P and PCIE_N differ by 11.0 ps, limit 5 ps
+L10-10.4 | via-stitching | passed | farthest ground copper is 13.6 mm from a ground via
+L10-20.6 | via-stitching | warning | farthest ground copper, at 10.00,10.00, is 15.0 mm from a ground via, above 14.3 mm at 500 MHz
+L6-zone | switching-copper | warning | SW copper is 80.0 mm²
+L6-both | switching-copper | failed | SW copper is 108.0 mm²
+S5-reserve=0 | harmonic-limits | failed | own 1000000 Hz level 52.000 limit 50.000 margin -2.000 dB above_limit_screen | This comparison is not a compliance determination. | citation: Review experiment
+S5-reserve=-3 | harmonic-limits | passed | This comparison is not a compliance determination. | citation: Review experiment | own 1000000 Hz level 52.000 limit 50.000 margin -2.000 dB at_or_below_limit_screen
+R1 | exposure-distance | passed | an estimate for free space and far from the antenna; it does not hold for what is worn or held, for a large antenna, or beside metal | U1 at 2.4 GHz: 20 dBm is below 10 W/m² from 2.82 cm on, and 3 cm is kept (1999/519/EC) | {'what': 'where the field of U1 at 2.4 GHz is below 10 W/m²', 'value': 0.0282095, 'max': 0.03, 'unit': 'm'}
+R4-2dBi | radiated-power | passed | added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at | U1 at 2.4 GHz: 17 dBm + 2 dBi - 1 dB = 18 dBm, 2 dB below 20 dBm (EN 300 328 V2.2.2) | {'what': 'the radiated power of U1 at 2.4 GHz', 'value': 18.0, 'max': 20.0, 'unit': 'dBm'}
+R4-5dBi | radiated-power | failed | U1 at 2.4 GHz radiates 21 dBm, above 20 dBm; with this antenna the transmitter may give 16 dBm at most | added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at | U1 at 2.4 GHz: 17 dBm + 5 dBi - 1 dB = 21 dBm, 1 dB above 20 dBm (EN 300 328 V2.2.2)
+R2 | exposure-distance | passed | an estimate for free space and far from the antenna; it does not hold for what is worn or held, for a large antenna, or beside metal | each entry alone; what sends at the same time adds up | U1 at 2.4 GHz: 35 dBm is below 10 W/m² from 15.9 cm on, and 20 cm is kept (1999/519/EC) | U2 at 5 GHz: 35 dBm is below 10 W/m² from 15.9 cm on, and 20 cm is kept (1999/519/EC) | {'what': 'where the field of U1 at 2.4 GHz is below 10 W/m²', 'value': 0.158634, 'max': 0.2, 'unit': 'm'} | {'what': 'where the field of U2 at 5 GHz is below 10 W/m²', 'value': 0.158634, 'max': 0.2, 'unit': 'm'}
+R3-30 | antenna-keep-out | failed | 1 track of CLK in the area of the antenna of U1, on F.Cu | U1: the area of its footprint, on F.Cu, In1.Cu, In2.Cu, B.Cu
+R3-30 | KiCad DRC | CLK | items_not_allowed | 1
+R3-32 | antenna-keep-out | passed | U1: the area of its footprint, on In1.Cu, In2.Cu, B.Cu
+R3-32 | KiCad DRC | CLK | items_not_allowed | 1
+C1-200 | ac | passed | {'what': 'input at FILTERED', 'value': -5.98403, 'max': -3.0, 'unit': 'dB'}
+C1-400 | ac | failed | input at FILTERED is -0.0000337 dB at 1 MHz, above -3 dB
+C3-3 | eft | passed | the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does | 1 kV 3 pulses: load R 552 µJ | 1 kV 3 pulses: this is the energy of 3 pulses, and a whole burst has 75 | -1 kV 3 pulses: load R 552 µJ | -1 kV 3 pulses: this is the energy of 3 pulses, and a whole burst has 75 | not simulated: on GPIO1 but not in the circuit: R2, R3 | {'what': '1 kV 3 pulses: the energy in R', 'value': 0.000551657, 'max': 0.001, 'unit': 'J'} | {'what': '-1 kV 3 pulses: the energy in R', 'value': 0.000551657, 'max': 0.001, 'unit': 'J'}
+C3-75 | eft | failed | 1 kV 75 pulses: the energy in R is 13.8 mJ, above 1 mJ | -1 kV 75 pulses: the energy in R is 13.8 mJ, above 1 mJ | the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does | 1 kV 75 pulses: load R 13.8 mJ | -1 kV 75 pulses: load R 13.8 mJ | not simulated: on GPIO1 but not in the circuit: R2, R3
+C2 | step/1 | 2 Ω | port | max 1008.87 | min 0.0 | Tf 1.479 µs | Td 49.777 µs
+C2 | step/1 | 2 Ω | I(R) | max 483.238 | min -226.886 | Tf 7.037 µs | Td 16.614 µs
+C2 | step/1 | 12 Ω | port | max 999.913 | min 0.0 | Tf 1.467 µs | Td 50.002 µs
+C2 | step/1 | 12 Ω | I(R) | max 82.9689 | min -6.52943 | Tf 2.720 µs | Td 22.052 µs
+C2 | step/1 | 42 Ω | port | max 999.879 | min 0.0 | Tf 1.467 µs | Td 49.993 µs
+C2 | step/1 | 42 Ω | I(R) | max 21.9511 | min -2.51658 | Tf 1.456 µs | Td 14.037 µs
+C4 | step/1 | peak 14.9138 A | rise 0.816 ns | Ip2 8.9792 A | I30 8.00774 A | I60 4.02063 A
+C2 | step/2 | 2 Ω | port | max 1008.85 | min 0.0 | Tf 1.480 µs | Td 49.779 µs
+C2 | step/2 | 2 Ω | I(R) | max 483.239 | min -226.884 | Tf 7.037 µs | Td 16.614 µs
+C2 | step/2 | 12 Ω | port | max 999.898 | min 0.0 | Tf 1.468 µs | Td 50.004 µs
+C2 | step/2 | 12 Ω | I(R) | max 82.968 | min -6.52943 | Tf 2.720 µs | Td 22.053 µs
+C2 | step/2 | 42 Ω | port | max 999.864 | min 0.0 | Tf 1.468 µs | Td 49.995 µs
+C2 | step/2 | 42 Ω | I(R) | max 21.9499 | min -2.51657 | Tf 1.456 µs | Td 14.037 µs
+C4 | step/2 | peak 14.9138 A | rise 0.816 ns | Ip2 8.9792 A | I30 8.00774 A | I60 4.02063 A
+L7-(0.36, 0.36) | pair-impedance | passed | D+ and D-: 90.1 Ω over 72 mm, from 90 to 90 Ω, wanted 90 Ω ± 10 %
+L7-(0.18, 0.57) | pair-impedance | passed | D+ and D-: 95.4 Ω over 72 mm, from 62 to 129 Ω, wanted 90 Ω ± 10 %

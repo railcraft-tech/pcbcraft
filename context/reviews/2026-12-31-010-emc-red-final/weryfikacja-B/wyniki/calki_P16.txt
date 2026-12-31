@@ -1,0 +1,1 @@
+największa różnica: RMS 3.6e-15, energia 1.4e-14

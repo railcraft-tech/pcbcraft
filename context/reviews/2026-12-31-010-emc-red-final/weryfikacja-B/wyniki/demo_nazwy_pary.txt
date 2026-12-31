@@ -1,0 +1,102 @@
+### CM5_MINIMA_3 warstw 6
+    zegary_z_nazwy : 5
+    zegary_pominiete : ['Net-(J701-SUSCLK)', 'PCIE_PI.nCLKREQ']
+    pary : 18
+    wezly_sw : ['M2_LX']
+    plaszczyzny : {'F.Cu': [(1715, 'GND'), (35, 'M2_3V3')], 'In1.Cu': [(2665, 'GND')], 'In2.Cu': [(2312, 'GND')], 'In3.Cu': [(2255, '+5V'), (73, 'M2_3V3')], 'In4.Cu': [(2665, 'GND')], 'B.Cu': [(2123, 'GND'), (3, '+5V')]}
+    pary_rown_5mm : 31
+    bez_odcinka_5mm : 10
+    bez_5mm_a_ponad_10 : 4
+### complex_hierarchy warstw 2
+    plaszczyzny : {'F.Cu': [(7, '-VAA'), (3, 'HT')], 'B.Cu': [(5135, 'GND'), (18, 'HT')]}
+    pary_rown_5mm : 1
+### ecc83-pp warstw 2
+    plaszczyzny : {'F.Cu': [], 'B.Cu': [(1254, 'GND')]}
+### ecc83-pp_v2 warstw 2
+    plaszczyzny : {'F.Cu': [], 'B.Cu': [(1068, 'GND')]}
+### interf_u warstw 2
+    zegary_z_nazwy : 1
+    zegary_pominiete : ['CLKLCA']
+    plaszczyzny : {'F.Cu': [], 'B.Cu': [(5570, 'GND')]}
+    pary_rown_5mm : 1
+### jetson-agx-thor-baseboard warstw 10
+    zegary_z_nazwy : 51
+    zegary_pominiete : ['M2_E_SUSCLK', 'M2_M_SUSCLK', 'Net-(U21-XTALI)', 'PCIe_{C1x1}.~{CLKREQ}', 'PCIe_{C2x1}.~{CLKREQ}', 'PCIe_{C3x2}.~{CLKREQ}', 'PCIe_{C5x4}.~{CLKREQ}', 'SUSCLK', '~{CLKREQ_E}', '~{CLKREQ_M}']
+    pary : 136
+    pary_pominiete : [('Net-(U21-USB2DN_DP3)', 'Net-(U21-USB2DN_DM3)'), ('Net-(U21-USB2DN_DP4)', 'Net-(U21-USB2DN_DM4)'), ('Net-(U21-USB3DN_RXDP3)', 'Net-(U21-USB3DN_RXDM3)')]
+    napiecie_w_sygnale : ['12V_BOOT', '12V_PHASE', '12V_SW', '16V_BOOT', '16V_PHASE', '16V_SW', '1V15_SW', '1V8_SW', '20V_BOOT', '20V_PHASE', '20V_SW', '3V3_BOOT', '3V3_PHASE', '3V3_SW', '5V_BOOT', '5V_PHASE', '5V_SW', '5V_{AON}_BOOT', '5V_{AON}_PHASE', '5V_{AON}_SW', 'CSIA_3V3_ISET', 'CSIA_5V_ISET', 'CSIB_3V3_ISET', 'CSIB_5V_ISET', 'FAN_PWM_5V', 'FAN_TACH_5V', 'GPIO_EXP_IRQ_1V8', 'I2C0_SCL_1V8', 'I2C0_SDA_1V8', 'I2C1_SCL_1V8', 'I2C1_SDA_1V8', 'I2C2_SCL_1V8', 'I2C2_SDA_1V8', 'I2C3_SCL_1V8', 'I2C3_SDA_1V8', 'I2C5_SCL_1V8', 'I2C5_SDA_1V8', 'M2_E_W_DIS_1_1V8', 'M2_E_W_DIS_2_1V8', 'SFP_LEDG_1V8', 'SFP_LEDY_1V8', 'UART3_DEBUG_RX_1V8', 'UART3_DEBUG_TX_1V8', 'USBC0_5V_PEN', 'USBC1_5V_PEN', 'USBC1_FLG_1V8', 'USBC2_ID_1V8', 'USBC2_PEN_1V8', 'VSYNC_CAM0_3V3', 'VSYNC_CAM1_3V3', 'VSYNC_CAM2_3V3', 'VSYNC_CAM3_3V3', '~{PDC_I2C1_IRQ}_1V8', '~{USBC2_INT}_1V8', '~{VDDIN_PWR_BAD}']
+    wezly_sw : ['12V_PHASE', '12V_SW', '16V_PHASE', '16V_SW', '1V15_SW', '1V8_SW', '20V_PHASE', '20V_SW', '3V3_PHASE', '3V3_SW', '5V_PHASE', '5V_SW', '5V_{AON}_PHASE', '5V_{AON}_SW']
+    plaszczyzny : {'F.Cu': [(879, 'VCC_IN'), (795, 'GND')], 'In1.Cu': [(16908, 'GND')], 'In2.Cu': [(13462, '+3V3'), (59, '/Expansion connector/+3V3_FMC')], 'In3.Cu': [(16926, 'GND')], 'In4.Cu': [(7238, '+5V'), (2569, '+1V8')], 'In5.Cu': [(2754, 'VCC'), (105, '+1V8')], 'In6.Cu': [(16926, 'GND')], 'In7.Cu': [], 'In8.Cu': [(16918, 'GND')], 'B.Cu': [(231, '+20V'), (126, 'VCC')]}
+    pary_rown_5mm : 139
+    bez_odcinka_5mm : 56
+    bez_5mm_a_ponad_10 : 22
+### kit-dev-coldfire-xilinx_5213 warstw 4
+    zegary_z_nazwy : 8
+    zegary_pominiete : ['CLKIN{slash}EXTAL', 'CLKMOD0', 'CLKMOD1', 'DSCLK', 'Net-(U102-TCLK{slash}PSTCLK{slash}CLKOUT)', 'TCLK']
+    wezly_sw : ['Net-(ABRT_SW101-Pad1)']
+    plaszczyzny : {'F.Cu': [], 'In1.Cu': [(9198, 'GND')], 'In2.Cu': [(10757, '+3.3V')], 'B.Cu': [(10062, 'GND')]}
+    pary_rown_5mm : 83
+    bez_odcinka_5mm : 18
+    bez_5mm_a_ponad_10 : 2
+### microwave warstw 2
+    plaszczyzny : {'F.Cu': [], 'B.Cu': []}
+### multichannel_mixer warstw 2
+    plaszczyzny : {'F.Cu': [(9698, 'GND'), (595, 'vbias')], 'B.Cu': [(7481, 'GND')]}
+### One-Air-Max warstw 4
+    zegary_z_nazwy : 2
+    zegary_pominiete : ['Net-(U8-OSCI)', 'Net-(U8-OSCO)']
+    pary : 2
+    wezly_sw : ['Net-(U2-SW)', 'Net-(U6-SW)', 'SW1', 'SW2']
+    plaszczyzny : {'F.Cu': [(3313, 'GND'), (796, 'PGND')], 'In1.Cu': [(1554, '+3V3'), (92, '+5VUSB')], 'In2.Cu': [(3913, 'GND'), (1182, 'PGND')], 'B.Cu': [(2751, 'GND'), (569, 'PGND')]}
+    pary_rown_5mm : 17
+    bez_odcinka_5mm : 3
+    bez_5mm_a_ponad_10 : 1
+### pic_programmer warstw 2
+    zegary_z_nazwy : 2
+    plaszczyzny : {'F.Cu': [], 'B.Cu': [(10618, 'GND')]}
+    pary_rown_5mm : 1
+### RoyalBlue54L-Feather warstw 8
+    zegary_z_nazwy : 4
+    zegary_pominiete : ['Net-(J8-SWCLK)', 'SWD_TRG.SWDCLK', 'TRG_SWDCLK_NRF52']
+    pary : 1
+    wezly_sw : ['Net-(U2-SW2)']
+    plaszczyzny : {'F.Cu': [(614, 'GND'), (3, 'VSYS')], 'In1.Cu': [(987, 'GND')], 'In2.Cu': [(766, 'VDD'), (98, '+BATT')], 'In3.Cu': [(987, 'GND')], 'In4.Cu': [(818, 'VDD'), (0, 'Net-(J8-~{RESET})')], 'In5.Cu': [(886, 'GND'), (0, '/nPM1300/NPM1300.INT')], 'In6.Cu': [(987, 'GND')], 'B.Cu': [(734, 'GND'), (22, 'VSYS')]}
+    pary_rown_5mm : 19
+    bez_odcinka_5mm : 10
+    bez_5mm_a_ponad_10 : 5
+### RoyalBlue54L-NFC-Antenna warstw 2
+    plaszczyzny : {'F.Cu': [], 'B.Cu': []}
+### sonde xilinx warstw 2
+    zegary_z_nazwy : 2
+    zegary_pominiete : ['TCK-CCLK']
+    plaszczyzny : {'F.Cu': [], 'B.Cu': [(2109, 'GND')]}
+### StickHub warstw 2
+    pary : 8
+    plaszczyzny : {'F.Cu': [(308, 'GND')], 'B.Cu': [(403, 'GND'), (13, '+5V')]}
+    pary_rown_5mm : 11
+    bez_odcinka_5mm : 6
+### tinytapeout-demo warstw 4
+    zegary_z_nazwy : 8
+    zegary_pominiete : ['SWCLK', 'usrclk2', 'xclk']
+    pary : 1
+    plaszczyzny : {'F.Cu': [(3485, 'GND')], 'In1.Cu': [(7245, 'GND')], 'In2.Cu': [(7244, 'GND')], 'B.Cu': [(4996, 'GND')]}
+    pary_rown_5mm : 92
+    bez_odcinka_5mm : 3
+### video warstw 4
+    zegary_z_nazwy : 12
+    zegary_pominiete : ['BPCLK', 'CCLK', 'CLKCAD', 'CLKCDA', 'VOSC']
+    plaszczyzny : {'F.Cu': [], 'In1.Cu': [(21464, 'GND')], 'In2.Cu': [(19495, '+5V')], 'B.Cu': []}
+    pary_rown_5mm : 367
+    bez_odcinka_5mm : 53
+    bez_5mm_a_ponad_10 : 9
+### vme-wren warstw 12
+    zegary_z_nazwy : 92
+    zegary_pominiete : ['FPGA-PL_CLKSYS_N', 'FPGA-PL_CLKSYS_P', 'FPGA-PS_CLKREF', 'F_IOEXP_FPIO_RCLK', 'F_IOEXP_GPIO_RCLK', 'F_IOEXP_HWBYTE1_RCLK', 'F_IOEXP_HWBYTE2_RCLK', 'F_IOEXP_VME_RCLK', 'F_P0.BUNCHCLK1', 'F_P0.BUNCHCLK2', 'F_P0.TURNCLK1', 'F_P0.TURNCLK2', 'F_WRCLK_SPI_MISO', 'F_WRCLK_SPI_MOSI', 'IOEXP.FPIO_RCLK', 'IOEXP.GPIO_RCLK', 'IOEXP.HWBYTE1_RCLK', 'IOEXP.HWBYTE2_RCLK', 'IOEXP.VME_RCLK', 'I_HWBYTE1_RCLK', 'I_HWBYTE2_RCLK', 'I_IOEXP_RCLK', 'I_IOEXP_RCLK', 'I_IOEXP_RCLK', 'LVDS_BUNCHCLK1_N', 'LVDS_BUNCHCLK1_P', 'LVDS_BUNCHCLK2_N', 'LVDS_BUNCHCLK2_P', 'LVDS_TURNCLK1_N', 'LVDS_TURNCLK1_P', 'LVDS_TURNCLK2_N', 'LVDS_TURNCLK2_P', 'Net-(OSC4-VDD)', 'P3V3_CLK', 'TTL_BUNCHCLK1', 'TTL_BUNCHCLK2', 'TTL_TURNCLK1', 'TTL_TURNCLK2', 'VMEF.SYSCLK', 'VMEF.SYSCLK_DIR', 'VMEPX.SYSCLK']
+    pary : 30
+    napiecie_w_sygnale : ['P3V3_CLK']
+    wezly_sw : ['Net-(IC29-PHASE)', 'Net-(IC29-SW-Pad10)', 'Net-(IC32-SW)', 'Net-(IC40-PH-Pad10)']
+    plaszczyzny : {'F.Cu': [(344, 'CHASSIS'), (260, 'GND')], 'In1.Cu': [(33456, 'GND')], 'In2.Cu': [(211, 'VCC_PSPLL'), (128, '5VREG')], 'In3.Cu': [(33461, 'GND')], 'In4.Cu': [(743, 'P3V3_CLK'), (39, 'PSADC_AGND')], 'In5.Cu': [(31001, 'P3V3'), (1195, 'P1V2')], 'In6.Cu': [(32021, 'P1V8'), (495, 'P2V5')], 'In7.Cu': [(2016, 'CHASSIS'), (577, '5VREG')], 'In8.Cu': [(33461, 'GND')], 'In9.Cu': [(4332, 'P12V'), (3212, 'P5V_VME')], 'In10.Cu': [(33461, 'GND')], 'B.Cu': [(344, 'CHASSIS'), (159, 'GND')]}
+    pary_rown_5mm : 355
+    bez_odcinka_5mm : 59
+    bez_5mm_a_ponad_10 : 6
+RAZEM Z07: par sieci biegnących obok siebie >=5 mm (odstęp <0,6 mm): 1117; bez odcinka >=5 mm: 218 (19.5 %); z nich ponad 10 mm: 49

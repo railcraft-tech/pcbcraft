@@ -1,0 +1,53 @@
+== Z20 zegar nad przerwą, dwie warstwy
+-- pełna masa
+  clock-routing: passed
+  ground-plane: passed
+  return-path: passed
+      uwaga: no signal vias
+-- szczelina 2 x 45 mm w poprzek zegara
+  clock-routing: passed
+  ground-plane: passed
+  return-path: passed
+      uwaga: no signal vias
+-- masa przecięta na dwie części
+  clock-routing: passed
+  ground-plane: passed
+  return-path: passed
+      uwaga: no signal vias
+-- zegar całkiem bez masy pod spodem
+  clock-routing: passed
+  ground-plane: warning
+      warning: ground fill on B.Cu is 50%, below 60%
+  return-path: passed
+      uwaga: no signal vias
+== Z21 cztery warstwy, szczelina w In1
+-- zegar na F.Cu
+  clock-routing: warning
+      warning: SPI_CLK has 100% of its length on an outer layer, 2.0 mm of it without a whole plane below
+  return-path: passed
+      uwaga: no signal vias
+  stackup: passed
+-- SPI_MOSI na F.Cu
+  clock-routing: passed
+  return-path: passed
+      uwaga: no signal vias
+  stackup: passed
+-- para USB na F.Cu
+  clock-routing: passed
+  return-path: passed
+      uwaga: no signal vias
+  stackup: passed
+-- zegar na In2.Cu między dwiema przeciętymi masami
+  clock-routing: passed
+-- 48 % na F.Cu nad szczeliną
+  clock-routing: passed
+== Z22 wyspy masy
+-- 1 części
+  ground-plane: passed
+-- 2 części
+  ground-plane: passed
+-- 3 części
+  ground-plane: passed
+-- 4 części
+  ground-plane: failed
+      error: GND copper forms 4 separate islands

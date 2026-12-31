@@ -1,0 +1,116 @@
+### z26
+  z26_SPI_CLK board-edge: failed error: SPI_CLK is 0.30 mm from the board edge, under 0.60 mm, on F.Cu near 40.00,0.40
+  z26_SPI_CLK return-path: failed error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the nearest is 57.01 mm away
+  z26_SPI_CLK crosstalk: failed error: ADC_IN and SPI_CLK on F.Cu run 28.0 mm with 0.10 mm between the edges, under 0.60 mm, near 34.00,40.15
+  z26_SPI_CLK_3V3 board-edge: passed 
+  z26_SPI_CLK_3V3 return-path: passed no signal vias
+  z26_SPI_CLK_3V3 crosstalk: passed 
+  z26_MCLK_1V8 board-edge: passed 
+  z26_MCLK_1V8 return-path: passed no signal vias
+  z26_MCLK_1V8 crosstalk: passed 
+  z26_SPI_MOSI board-edge: warning warning: SPI_MOSI is 0.30 mm from the board edge, under 0.60 mm, on F.Cu near 40.00,0.40
+  z26_SPI_MOSI return-path: warning warning: SPI_MOSI via at 50.00,40.00 has no ground via within 1.0 mm; the nearest is 57.01 mm away
+  z26_SPI_MOSI crosstalk: warning warning: ADC_IN and SPI_MOSI on F.Cu run 28.0 mm with 0.10 mm between the edges, under 0.60 mm, near 34.00,40.15
+  z26_SPI_MOSI_3V3 board-edge: passed 
+  z26_SPI_MOSI_3V3 return-path: passed no signal vias
+  z26_SPI_MOSI_3V3 crosstalk: passed 
+### z27
+  z27_SPI_CLK clock-routing: warning warning: SPI_CLK is 130.0 mm of clock routing, past 100.0 mm
+  z27_SPICLK clock-routing: passed 
+  z27_DCLK clock-routing: passed 
+  z27_CLKOUT clock-routing: passed 
+  z27_CLK_OUT clock-routing: warning warning: CLK_OUT is 130.0 mm of clock routing, past 100.0 mm
+  z27_SPI1_SCK clock-routing: warning warning: SPI1_SCK is 130.0 mm of clock routing, past 100.0 mm
+  z27_SCLK1 clock-routing: warning warning: SCLK1 is 130.0 mm of clock routing, past 100.0 mm
+  z27_HSE_IN clock-routing: passed 
+  z27_MCO clock-routing: passed 
+  z27_SWCLK clock-routing: passed 
+  z27_I2S_BCK clock-routing: passed 
+  z27_TCK clock-routing: passed 
+  z27_ETH_REFCLK clock-routing: warning warning: ETH_REFCLK is 130.0 mm of clock routing, past 100.0 mm
+  z27_CK_P clock-routing: passed 
+  z27p_USBDP diff-pair-skew: failed error: USB_DP and USB_DM differ by 53.4 ps, limit 25 ps
+  z27p_USBD diff-pair-skew: failed error: USB_D+ and USB_D- differ by 53.4 ps, limit 25 ps
+  z27p_USBP diff-pair-skew: failed error: USB_P and USB_N differ by 53.4 ps, limit 25 ps
+  z27p_USBDP diff-pair-skew: passed 
+  z27p_U1D diff-pair-skew: passed 
+  z27p_ETHTXP diff-pair-skew: passed 
+  z27p_ETHTXP diff-pair-skew: failed error: ETH_TX_P and ETH_TX_N differ by 53.4 ps, limit 50 ps
+  z27p_CANH diff-pair-skew: passed 
+  z27p_CANH diff-pair-skew: passed 
+  z27p_CANP diff-pair-skew: warning warning: CAN_P and CAN_N differ by 53.4 ps, limit 50 ps
+  z27p_RS485A diff-pair-skew: passed 
+  z27p_NetJ1D diff-pair-skew: passed 
+  z27p_USBDP diff-pair-skew: failed error: USB_D_P and USB_D_N differ by 53.4 ps, limit 25 ps
+  z27p_HDMID0 diff-pair-skew: failed error: HDMI_D0+ and HDMI_D0- differ by 53.4 ps, limit 5 ps
+### z28
+  z28_SW switching-copper: failed error: SW copper is 160.0 mm²
+  z28_LX switching-copper: failed error: LX copper is 160.0 mm²
+  z28_VSW switching-copper: passed 
+  z28_PHASE switching-copper: passed 
+  z28_3V3SW switching-copper: passed 
+  z28_SW3V3 switching-copper: passed 
+  z28_BUCKSW switching-copper: failed error: BUCK_SW copper is 160.0 mm²
+  z28_SW1 switching-copper: passed 
+  z28_PH switching-copper: failed error: PH copper is 160.0 mm²
+  z28_NetL1Pad1 switching-copper: passed 
+  z28_NetU1SW switching-copper: failed error: Net-(U1-SW) copper is 160.0 mm²
+  z28_SWITCH switching-copper: passed 
+  z28_VLX switching-copper: passed 
+  nets= ['3V3_SW']  z28n_3V3_SW switching-copper: passed 
+  nets= ['SW']  z28n_3V3_SW switching-copper: passed 
+  nets= ['VSW']  z28n_VSW switching-copper: failed error: VSW copper is 160.0 mm²
+### z29
+  z29 switching-copper: failed error: SW copper is 108.0 mm²
+### z30
+  z30_10uH4x4 converter-loop: warning warning: buck U3 with L1 has no ceramic capacitor between +12V and ground; buck U3 with L1: no place for a snubber
+  z30_10uH4x4 inductor-leakage: failed error: L1 is 5.0 mm from Y1, on the same side
+  z30_10uHShielded4x4 converter-loop: passed 
+  z30_10uHShielded4x4 inductor-leakage: passed 
+  z30_10uHUnshielded4x4 converter-loop: passed 
+  z30_10uHUnshielded4x4 inductor-leakage: passed 
+  z30_10uHUnshielded4x4 converter-loop: passed 
+  z30_10uHUnshielded4x4 inductor-leakage: passed 
+  z30_10uHBournsSRP4020TA converter-loop: warning warning: buck U3 with L1 has no ceramic capacitor between +12V and ground; buck U3 with L1: no place for a snubber
+  z30_10uHBournsSRP4020TA inductor-leakage: failed error: L1 is 5.0 mm from Y1, on the same side
+### z32
+  z32 diff-pair-skew: passed 
+### z33
+  z33_odgal diff-pair-skew: failed error: USB_DP and USB_DM differ by 33.0 ps, limit 25 ps
+  z33_znosi diff-pair-skew: passed 
+### z35
+  z35_a via-stitching: passed farthest ground copper is 12.3 mm from a ground via
+  z35_b via-stitching: warning warning: farthest ground copper, at 38.10,30.87, is 14.5 mm from a ground via, above 14.3 mm at 500 MHz
+  prawdziwa odległość: 14.51
+### z36
+  z36_14 via-stitching: passed farthest ground copper is 9.6 mm from a ground via
+  z36_18 via-stitching: passed farthest ground copper is 12.4 mm from a ground via
+  z36_20 via-stitching: passed farthest ground copper is 13.9 mm from a ground via
+  z36_22 via-stitching: warning warning: farthest ground copper, at 0.20,0.20, is 15.3 mm from a ground via, above 14.3 mm at 500 MHz
+### z37
+  z37 via-stitching: warning warning: farthest ground copper, at 98.20,0.20, is 18.0 mm from a ground via, above 14.3 mm at 500 MHz
+### z38
+  z38 cavity-resonance: passed In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+  z38 stackup: passed 
+### z39
+  z39_0 cavity-resonance: passed In1.Cu and In2.Cu: f10 1191.0 MHz, f01 1786.5 MHz, f11 2147.1 MHz
+  z39_30 cavity-resonance: passed In1.Cu and In2.Cu: f10 993.0 MHz, f01 1105.5 MHz, f11 1486.0 MHz
+### z40
+  z40_GND_3V3 stackup: failed error: In2.Cu and In3.Cu are adjacent signal layers
+  z40_GND_GND stackup: warning warning: In2.Cu and In3.Cu are adjacent signal layers between the ground planes on In1.Cu and In4.Cu; route them at right angles
+  z40_SGSSPS_dolna stackup: passed 
+### z41
+  z41_26proc stackup: passed 
+  z41_26proc return-path: failed error: SPI_CLK via at 80.00,40.00 has no ground via within 1.0 mm; the board has none
+  z41_24proc stackup: failed error: F.Cu and In1.Cu are adjacent signal layers
+  z41_24proc return-path: failed error: SPI_CLK via at 80.00,40.00 has no ground via within 1.0 mm; the board has none
+  z41_dwie13 stackup: passed 
+  z41_dwie13 return-path: failed error: SPI_CLK via at 80.00,40.00 has no ground via within 1.0 mm; the board has none
+### z42
+  z42_0.5 board-edge: failed error: SPI_CLK is 0.50 mm from the board edge, under 0.60 mm, on F.Cu near 40.00,0.60
+  z42_0.7 board-edge: passed 
+  z42_2 board-edge: passed 
+### z43
+  z43_brak clock-routing: passed 
+  z43_net clock-routing: warning warning: SYSCK is 115.0 mm of clock routing, past 57.2 mm
+  z43_Y1 clock-routing: passed 

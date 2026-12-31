@@ -1,0 +1,24 @@
+różnice skończone w=0.2 s=0.2 h=0.2: bez lakieru 109.8, z lakierem jak w programie 100.6 om
+[p12_0.2_0.2_0.2] pair-impedance: warning
+       warning: USB_DP and USB_DM have 103.8 Ω over 60 mm, wanted 90 Ω ± 10 %; mostly 0.20 mm wide and 0.20 mm apart on F.Cu, over In1.Cu
+różnice skończone w=0.15 s=0.15 h=0.1: bez lakieru 92.8, z lakierem jak w programie 83.9 om
+[p12_0.15_0.15_0.1] pair-impedance: passed
+       uwaga: USB_DP and USB_DM: 87.6 Ω over 60 mm, from 88 to 88 Ω, wanted 90 Ω ± 10 %
+różnice skończone w=0.3 s=0.15 h=0.2: bez lakieru 86.9, z lakierem jak w programie 80.0 om
+[p12_0.3_0.15_0.2] pair-impedance: passed
+       uwaga: USB_DP and USB_DM: 82.6 Ω over 60 mm, from 83 to 83 Ω, wanted 90 Ω ± 10 %
+różnice skończone w=0.8 s=0.2 h=1.51: bez lakieru 107.7, z lakierem jak w programie 90.1 om
+[p12_0.8_0.2_1.51] pair-impedance: passed
+       uwaga: USB_DP and USB_DM: 88.6 Ω over 60 mm, from 89 to 89 Ω, wanted 90 Ω ± 10 %
+  fd z lakierem h=0.2 0.12 0.25 127.8
+  fd z lakierem h=0.2 0.65 0.25 59.0
+[z31_0.12_0.65] pair-impedance: passed
+       uwaga: USB_DP and USB_DM: 95.3 Ω over 60 mm, from 60 to 130 Ω, wanted 90 Ω ± 10 %
+  fd z lakierem h=0.2 0.1 0.3 137.8
+  fd z lakierem h=0.2 0.6 0.3 63.4
+[z31_0.1_0.6] pair-impedance: warning
+       warning: USB_DP and USB_DM have 103.9 Ω over 60 mm, wanted 90 Ω ± 10 %; mostly 0.60 mm wide and 0.30 mm apart on F.Cu, over In1.Cu
+  fd z lakierem h=0.2 0.2 0.2 100.6
+  fd z lakierem h=0.2 0.4 0.15 70.4
+[z31_0.2_0.4] pair-impedance: passed
+       uwaga: USB_DP and USB_DM: 88.1 Ω over 60 mm, from 72 to 104 Ω, wanted 90 Ω ± 10 %

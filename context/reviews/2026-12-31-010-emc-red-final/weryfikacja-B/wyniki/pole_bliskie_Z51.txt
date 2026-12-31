@@ -1,0 +1,29 @@
+dipol: odległość od najbliższego punktu przewodu; wartości = najgorszy punkt / wzór pola dalekiego
+  L=0.02 lam, d= 2.0 cm: E 2.37x, H 1.40x, gęstość mocy 1.00x
+  L=0.02 lam, d= 3.0 cm: E 1.41x, H 1.19x, gęstość mocy 1.00x
+  L=0.02 lam, d= 5.0 cm: E 0.93x, H 1.07x, gęstość mocy 1.00x
+  L=0.02 lam, d=10.0 cm: E 0.98x, H 1.02x, gęstość mocy 1.00x
+  L=0.02 lam, d=20.0 cm: E 0.99x, H 1.00x, gęstość mocy 1.00x
+  L=0.25 lam, d= 2.0 cm: E 0.99x, H 1.26x, gęstość mocy 0.82x
+  L=0.25 lam, d= 3.0 cm: E 0.84x, H 1.14x, gęstość mocy 0.90x
+  L=0.25 lam, d= 5.0 cm: E 0.91x, H 1.05x, gęstość mocy 0.96x
+  L=0.25 lam, d=10.0 cm: E 0.98x, H 1.01x, gęstość mocy 0.99x
+  L=0.25 lam, d=20.0 cm: E 0.99x, H 1.00x, gęstość mocy 1.00x
+  L=0.50 lam, d= 2.0 cm: E 0.71x, H 1.00x, gęstość mocy 0.55x
+  L=0.50 lam, d= 3.0 cm: E 0.73x, H 1.00x, gęstość mocy 0.70x
+  L=0.50 lam, d= 5.0 cm: E 0.85x, H 1.00x, gęstość mocy 0.85x
+  L=0.50 lam, d=10.0 cm: E 0.96x, H 1.00x, gęstość mocy 0.96x
+  L=0.50 lam, d=20.0 cm: E 0.99x, H 1.00x, gęstość mocy 0.99x
+jednorodna apertura kołowa D, oś: gęstość rzeczywista / wzór pola dalekiego
+  D=30 cm, d=0.20 m: 0.395
+  D=30 cm, d=0.50 m: 0.841
+  D=30 cm, d=1.00 m: 0.957
+  D=30 cm, d=1.47 m: 0.980
+  D=60 cm, d=0.20 m: 0.017
+  D=60 cm, d=0.50 m: 0.124
+  D=60 cm, d=1.00 m: 0.600
+  D=60 cm, d=5.88 m: 0.985
+Z52: 20 dBm w 20 cm: 0.199 W/m² = 2.0 % limitu; dwa nadajniki 4.0 %; suma=100 % w 4.0 cm, jeden w 2.8 cm
+Z52: 23 dBm w 20 cm: 0.397 W/m² = 4.0 % limitu; dwa nadajniki 7.9 %; suma=100 % w 5.6 cm, jeden w 4.0 cm
+Z52: 35 dBm w 20 cm: 6.291 W/m² = 62.9 % limitu; dwa nadajniki 125.8 %; suma=100 % w 22.4 cm, jeden w 15.9 cm
+Z60: E = 63 uV/m = 36.0 dBuV/m

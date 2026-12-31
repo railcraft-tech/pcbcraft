@@ -1,0 +1,6 @@
+  n01_jedna_13 return-path: failed error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the board has none
+  n01_jedna_13 stackup: failed error: F.Cu and In1.Cu are adjacent signal layers; error: In1.Cu and In2.Cu are adjacent signal layers
+  n01_GND13_3V3_13 return-path: passed no signal via changes its reference plane
+  n01_GND13_3V3_13 stackup: passed 
+  n01_piec_szyn_po_6 return-path: passed no signal via changes its reference plane
+  n01_piec_szyn_po_6 stackup: passed 

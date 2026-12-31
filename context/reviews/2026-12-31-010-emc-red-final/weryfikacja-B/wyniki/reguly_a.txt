@@ -1,0 +1,74 @@
+### z07
+[z07_jeden12] crosstalk: failed
+       error: ADC_IN and SPI_CLK on F.Cu run 12.0 mm with 0.10 mm between the edges, under 0.60 mm, near 26.00,41.15
+[z07_trzy4] crosstalk: passed
+[z07_trzydziesci4] crosstalk: passed
+[z07_mieszana] crosstalk: passed
+### z08
+[z08] crosstalk: passed
+### z09
+[z09_0.39] crosstalk: failed
+       error: ADC_IN and SPI_CLK on F.Cu run 90.0 mm with 0.39 mm between the edges, under 0.40 mm, near 50.00,42.30
+[z09_0.41] crosstalk: passed
+[z09_0.61] crosstalk: passed
+### z10_11
+[z10_jest] decoupling: warning
+       warning: C1 ground pad is 5.52 mm from the nearest ground or +3V3 via
+[z10_dnp] decoupling: warning
+       warning: C1 ground pad is 5.52 mm from the nearest ground or +3V3 via
+[z10_brak] decoupling: failed
+       error: U1 has no decoupling capacitor on +3V3
+[z10_22pF] decoupling: warning
+       warning: C1 ground pad is 5.52 mm from the nearest ground or +3V3 via
+[z10_1pF] decoupling: warning
+       warning: C1 ground pad is 5.52 mm from the nearest ground or +3V3 via
+[z10_100uF] decoupling: warning
+       warning: C1 ground pad is 5.52 mm from the nearest ground or +3V3 via
+       warning: +3V3 has no capacitor of 1 µF or less
+[z11_daleko] decoupling: warning
+       warning: C1 ground pad is 5.52 mm from the nearest ground or +3V3 via
+[z10_tvs_jest] io-filtering: passed
+[z10_tvs_jest] esd-path: passed
+[z10_tvs_jest] port-protection: passed
+[z10_tvs_dnp] io-filtering: passed
+[z10_tvs_dnp] esd-path: passed
+[z10_tvs_dnp] port-protection: failed
+       error: J1.1, USB_DP, has nothing before U1: no clamp and no filter
+       uwaga: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+[z10_tvs_brak] io-filtering: failed
+       error: J1 has no EMC filter on its nets
+[z10_tvs_brak] esd-path: passed
+[z10_tvs_brak] port-protection: failed
+       error: J1.1, USB_DP, has nothing before U1: no clamp and no filter
+       uwaga: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+### z20_21
+[z20_2w_przeciecie] clock-routing: passed
+[z20_2w_przeciecie] ground-plane: passed
+[z20_2w_szczelina] clock-routing: passed
+[z20_2w_szczelina] ground-plane: passed
+[z20_2w_bez_masy] clock-routing: passed
+[z20_2w_bez_masy] ground-plane: failed
+       error: no ground zone on a board with two or more copper layers
+[z20_4w_przeciecie] clock-routing: warning
+       warning: SPI_CLK has 100% of its length on an outer layer, 2.0 mm of it without a whole plane below
+[z21_4w_mosi] clock-routing: passed
+[z21_4w_wewn] clock-routing: passed
+[z21_4w_40proc] clock-routing: passed
+### z22
+[z22_2] ground-plane: passed
+[z22_3] ground-plane: passed
+[z22_4] ground-plane: failed
+       error: GND copper forms 4 separate islands
+### z23_25
+[z23_brak] return-path: failed
+       error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the board has none
+[z23_jest] return-path: passed
+[z23_niedotyka] return-path: failed
+       error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the nearest is 1.90 mm away
+[z23_niedotyka_08] return-path: passed   <- próba wadliwa (przelotka dotykała płaszczyzny); właściwa jest w powrot_Z23_Z41.txt
+[z23_AGND] return-path: passed
+[z24_sama_przelotka] return-path: passed
+[z24_kond] return-path: failed
+       error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the nearest is 1.56 mm away
+[z25] return-path: passed
+       uwaga: no signal via changes its reference plane

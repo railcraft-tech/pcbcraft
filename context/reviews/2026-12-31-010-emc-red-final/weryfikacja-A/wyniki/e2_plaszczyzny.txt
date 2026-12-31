@@ -1,0 +1,20 @@
+Z24: płaszczyzny co 1,1 mm (er 4,4), pole płytki -> |Z| = 1/(wC) (poniżej rezonansu)
+  30x30 mm: C 32 pF, 30 MHz 166.4 om, 100 MHz 49.9 om, f10 2382 MHz
+  50x50 mm: C 89 pF, 30 MHz 59.9 om, 100 MHz 18.0 om, f10 1429 MHz
+  100x80 mm: C 283 pF, 30 MHz 18.7 om, 100 MHz 5.6 om, f10 715 MHz
+  160x100 mm: C 567 pF, 30 MHz 9.4 om, 100 MHz 2.8 om, f10 447 MHz
+  100 nF z 0.8 nH: 30 MHz 0.10, 100 MHz 0.49, 250 MHz 1.25, 500 MHz 2.5 om
+  100 nF z 1.5 nH: 30 MHz 0.23, 100 MHz 0.93, 250 MHz 2.35, 500 MHz 4.7 om
+  100 nF z 2.5 nH: 30 MHz 0.42, 100 MHz 1.55, 250 MHz 3.92, 500 MHz 7.9 om
+Z25: udział prądu w płaszczyźnie: wariant 0,55/0,11 mm: 83.3 % w bliższej
+Z60: E = 1,257e-6*f*L*I/r (przewód krótki, z odbiciem od ziemi pominiętym): 63 uV/m = 36.0 dBuV/m; fala lambda/2 (3 m) najgorszy kierunek 60*I/r = 29.5
+P10: opóźnienie ps/mm
+  mikropasek w 0.2 h 0.2: 5.94 (bez maski); er 4,4 wewnątrz: 7.00; er 4,0: 6.67
+  mikropasek w 0.35 h 0.2: 6.07 (bez maski); er 4,4 wewnątrz: 7.00; er 4,0: 6.67
+  mikropasek w 0.2 h 0.1: 6.10 (bez maski); er 4,4 wewnątrz: 7.00; er 4,0: 6.67
+  mikropasek w 0.2 h 1.5: 5.66 (bez maski); er 4,4 wewnątrz: 7.00; er 4,0: 6.67
+  mikropasek w 0.5 h 1.5: 5.76 (bez maski); er 4,4 wewnątrz: 7.00; er 4,0: 6.67
+P17: tr*c/(2*sqrt(er)) dla 1 ns: 71.5 mm; USB 480: tr 500 ps, 1/6 -> z er 4,4: 11.9 mm, z 5,5 ps/mm: 15.2 mm
+Z32: 1,6 mm przelotki x 7 ps/mm = 11.200000000000001 ps na przejście; pojemność i skrócenie pól pominięte
+Z34: Tbit: [(74.25, 1347.0, 202.0, 539.0), (148.5, 673.0, 101.0, 269.0), (225, 444.0, 67.0, 178.0), (340, 294.0, 44.0, 118.0), (594, 168.0, 25.0, 67.0)] (MHz, Tbit, 0,15 Tbit nadajnik, 0,4 Tbit odbiornik w ps)
+P11: 1,5 mm przy 0,7 nH/mm = 1.05 nH; di/dt: 30 A w 0,8 ns -> 30.0 V/nH (10-90 %); szczytowe pochodne wyżej; 2 A/5 ns x 6 nH = 2.4000000000000004 V

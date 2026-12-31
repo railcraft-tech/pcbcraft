@@ -1,0 +1,39 @@
+### Z12, Z17
+  koralik                            port-protection: passed 
+  koralik_BLM                        port-protection: passed 
+  FB_0R                              port-protection: passed 
+  FB_0R                              io-filtering: passed 
+  R_0R                               port-protection: warning warning: J1.1, IN, has only R1 (0R) before U1: no clamp and no filter
+  R_0R                               io-filtering: failed error: J1 has no EMC filter on its nets
+### Z13
+  R10_C100n                          port-protection: passed 
+  C100n_R10                          port-protection: passed 
+  R4R7_C100n                         port-protection: warning warning: J1.1, IN, has only R1 (4R7) before U1: a pulse of 8 kV brings the 100 nF to ground there up to 12 V; a filter has 100 nF or more, and a signal that cannot bear that needs a clamp
+  R10_C47n                           port-protection: warning warning: J1.1, IN, has only R1 (10) before U1: a pulse of 8 kV brings the 47 nF to ground there up to 25.5 V; a filter has 100 nF or more, and a signal that cannot bear that needs a clamp
+### Z14
+  R10k_do_3V3_bez_C                  port-protection: passed 
+  R33_do_VCCIO_bez_C                 port-protection: passed 
+  R0_do_3V3                          port-protection: warning warning: J1.1, IN, has only R1 (0R) before U1: no clamp and no filter
+  R33_do_A                           port-protection: warning warning: J1.1, IN, has only R1 (33) before U1: no clamp and no filter
+  podciaganie_i_uklad                port-protection: failed error: J1.1, IN, has nothing before U1: no clamp and no filter
+### Z15
+  R100_C_nieczytelny                 port-protection: passed 
+  R100_C10p                          port-protection: warning warning: J1.1, IN, has only R1 (100) before U1: a pulse of 8 kV brings the 10 pF to ground there up to 7.5 kV; a filter has 100 nF or more, and a signal that cannot bear that needs a clamp
+  R100_C_DNPtekst                    port-protection: passed 
+  bezR_C_nieczytelny                 port-protection: failed error: J1.1, IN, has nothing before U1: no clamp and no filter
+### Z16
+  R1_0R_R2_10k                       port-protection: warning warning: J1.1, IN, has only R1 (0R) before U1: a pulse of 8 kV brings the 100 nF to ground there up to 12 V; a filter has 100 nF or more, and a signal that cannot bear that needs a clamp
+  R1_10k_R2_0R                       port-protection: passed 
+### Z18
+  ekran_nic                          port-protection: failed error: the shield of J1 leads nowhere, so its cable has none
+  ekran_1M                           port-protection: passed 
+  ekran_C_DNP                        port-protection: passed 
+  ekran_R0                           port-protection: passed 
+  ekran_uklad                        port-protection: passed 
+### Z19
+  bez_ports                          port-protection: passed no pin was looked at, because product.ports in pcbcraft.yaml does not say what a cable or a hand reaches. By their names these could be J1
+### Z48
+  kabel_2m                           port-protection: passed 
+  kabel_5m                           port-protection: passed J1 has a cable of 5 m, so the generic standards for immunity ask for bursts (IEC 61000-4-4) too, which this check does not look at
+  kabel_30m                          port-protection: passed J1 has a cable of 30 m, so the generic standards for immunity ask for bursts (IEC 61000-4-4) too, which this check does not look at
+  kabel_31m                          port-protection: passed J1 has a cable of 31 m, so the generic standards for immunity ask for bursts (IEC 61000-4-4) and surges (IEC 61000-4-5) too, which this check does not look at

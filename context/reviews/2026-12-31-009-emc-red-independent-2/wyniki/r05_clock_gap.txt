@@ -1,0 +1,42 @@
+### a) two layers, 60 mm clock on F.Cu, slot of 45 mm in the only ground below it
+✓ EMCValidator.ground-plane (0.00s)
+✓ EMCValidator.clock-routing (0.00s)
+✓ EMCValidator.board-edge (0.00s)
+✓ EMCValidator.return-path (0.00s)
+✓ EMCValidator.stackup (0.00s)
+exit code 0
+### b) four layers, the same clock and slot in In1.Cu
+✓ EMCValidator.ground-plane (0.00s)
+! EMCValidator.clock-routing (0.00s)
+  SPI_CLK has 100% of its length on an outer layer, 1.0 mm of it without a whole plane below
+✓ EMCValidator.board-edge (0.00s)
+✓ EMCValidator.return-path (0.00s)
+✓ EMCValidator.stackup (0.00s)
+exit code 0
+### c) four layers, the same but the net is SPI_MOSI (not a clock name)
+✓ EMCValidator.ground-plane (0.00s)
+✓ EMCValidator.clock-routing (0.00s)
+✓ EMCValidator.board-edge (0.00s)
+✓ EMCValidator.return-path (0.00s)
+✓ EMCValidator.stackup (0.00s)
+exit code 0
+### d) six layers, clock 30 mm on F.Cu over the slot and 40 mm on In2.Cu
+✓ EMCValidator.ground-plane (0.00s)
+✓ EMCValidator.clock-routing (0.00s)
+✓ EMCValidator.board-edge (0.00s)
+✓ EMCValidator.return-path (0.00s)
+! EMCValidator.stackup (0.00s)
+  In2.Cu and In3.Cu are adjacent signal layers between the ground planes on In1.Cu and In4.Cu; route them at right angles
+exit code 0
+### e) six layers S/G/S/S/G/S, clock only on In2.Cu, slot in In1.Cu, In3 empty
+✓ EMCValidator.ground-plane (0.00s)
+✓ EMCValidator.clock-routing (0.00s)
+✓ EMCValidator.board-edge (0.00s)
+✓ EMCValidator.return-path (0.00s)
+! EMCValidator.stackup (0.00s)
+  In2.Cu and In3.Cu are adjacent signal layers between the ground planes on In1.Cu and In4.Cu; route them at right angles
+exit code 0
+### f) four layers S/G/P/S, clock on B.Cu above a +3V3 / +5V split
+! EMCValidator.clock-routing (0.00s)
+  SPI_CLK has 100% of its length on an outer layer, 29.0 mm of it without a whole plane below
+exit code 0

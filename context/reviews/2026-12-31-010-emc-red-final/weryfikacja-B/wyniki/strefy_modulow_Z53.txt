@@ -1,0 +1,5 @@
+{'bez strefy': 41, 'wspolna F+B': 31, 'osobne rowne': 2, 'osobne rozne': 2, 'jednostronna': 11}
+osobne rozne ['AVX_M620720', 'Pulse_W3000']
+osobne rowne ['Abracon_PRO-OB-440', 'Abracon_PRO-OB-471']
+jednostronna ['Antenova_SR4G013_GPS', 'Astrocast_AST50127-00', 'Texas_SWRA416_868MHz_915MHz', 'Astrocast_AST50147-00', 'Atmel_ATSAMR21G18-MR210UA_NoRFPads', 'BM78SPPS5xC2', 'Digi_XBee_SMT', 'IQRF_TRx2DA_KON-SIM-01', 'Jadak_Thingmagic_M6e-Nano', 'Laird_BL653', 'TD1208']
+wspolna F+B ['Molex_47948-0001_2.4Ghz', 'CYBLE-21Pin-10x10mm', 'DWM1000', 'DecaWave_DWM1001', 'E18-MS1-PCB', 'E73-2G4M04S', 'ESP-01', 'ESP-07', 'ESP-12E', 'ESP-WROOM-02', 'ESP32-C3-WROOM-02', 'ESP32-C6-MINI-1']

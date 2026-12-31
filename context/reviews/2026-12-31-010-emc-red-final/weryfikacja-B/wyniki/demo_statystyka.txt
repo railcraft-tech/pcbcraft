@@ -1,0 +1,37 @@
+### werdykty reguł
+  CM5_MINIMA_3                 ground-plane:p decoupling:w io-filtering:w switching-copper:p converter-loop:p clock-routing:w via-stitching:p board-edge:p return-path:f crosstalk:w esd-path:w port-protection:p inductor-leakage:p diff-pair-skew:f stackup:p cavity-resonance:p
+  complex_hierarchy            ground-plane:p decoupling:f io-filtering:p switching-copper:p converter-loop:p clock-routing:p via-stitching:p board-edge:w return-path:p crosstalk:w esd-path:p port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  ecc83-pp                     ground-plane:w decoupling:p io-filtering:p switching-copper:p converter-loop:p clock-routing:p via-stitching:p board-edge:w return-path:p crosstalk:p esd-path:p port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  ecc83-pp_v2                  ground-plane:w decoupling:p io-filtering:w switching-copper:p converter-loop:p clock-routing:p via-stitching:p board-edge:w return-path:p crosstalk:w esd-path:p port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  interf_u                     ground-plane:f decoupling:f io-filtering:w switching-copper:p converter-loop:p clock-routing:p via-stitching:p board-edge:w return-path:w crosstalk:w esd-path:p port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  jetson-agx-thor-baseboard    ground-plane:p decoupling:f io-filtering:w switching-copper:p converter-loop:p clock-routing:w via-stitching:p board-edge:p return-path:f crosstalk:w esd-path:w port-protection:p inductor-leakage:p diff-pair-skew:f stackup:p cavity-resonance:p
+  kit-dev-coldfire-xilinx_5213 ground-plane:p decoupling:w io-filtering:w switching-copper:p converter-loop:p clock-routing:w via-stitching:w board-edge:p return-path:f crosstalk:w esd-path:p port-protection:p inductor-leakage:w diff-pair-skew:p stackup:p cavity-resonance:p
+  microwave                    ground-plane:f decoupling:p io-filtering:p switching-copper:p converter-loop:p clock-routing:p via-stitching:p board-edge:w return-path:p crosstalk:p esd-path:p port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  multichannel_mixer           ground-plane:p decoupling:p io-filtering:w switching-copper:p converter-loop:p clock-routing:p via-stitching:w board-edge:w return-path:w crosstalk:w esd-path:p port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  One-Air-Max                  ground-plane:w decoupling:f io-filtering:f switching-copper:p converter-loop:p clock-routing:p via-stitching:p board-edge:p return-path:w crosstalk:w esd-path:w port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  pic_programmer               ground-plane:p decoupling:f io-filtering:w switching-copper:p converter-loop:w clock-routing:w via-stitching:p board-edge:f return-path:f crosstalk:w esd-path:p port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  RoyalBlue54L-Feather         ground-plane:p decoupling:w io-filtering:w switching-copper:p converter-loop:p clock-routing:p via-stitching:p board-edge:w return-path:f crosstalk:w esd-path:p port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  RoyalBlue54L-NFC-Antenna     ground-plane:f decoupling:p io-filtering:w switching-copper:p converter-loop:p clock-routing:p via-stitching:p board-edge:w return-path:w crosstalk:p esd-path:p port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  sonde xilinx                 ground-plane:p decoupling:f io-filtering:w switching-copper:p converter-loop:p clock-routing:p via-stitching:p board-edge:f return-path:w crosstalk:w esd-path:p port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  StickHub                     ground-plane:p decoupling:p io-filtering:p switching-copper:p converter-loop:p clock-routing:p via-stitching:p board-edge:w return-path:w crosstalk:w esd-path:w port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  tinytapeout-demo             ground-plane:f decoupling:w io-filtering:f switching-copper:p converter-loop:p clock-routing:w via-stitching:p board-edge:w return-path:f crosstalk:w esd-path:p port-protection:p inductor-leakage:p diff-pair-skew:p stackup:p cavity-resonance:p
+  video                        ground-plane:p decoupling:f io-filtering:w switching-copper:p converter-loop:p clock-routing:w via-stitching:p board-edge:w return-path:f crosstalk:w esd-path:p port-protection:p inductor-leakage:w diff-pair-skew:p stackup:p cavity-resonance:p
+  vme-wren                     ground-plane:w decoupling:f io-filtering:w switching-copper:w converter-loop:p clock-routing:w via-stitching:w board-edge:p return-path:f crosstalk:w esd-path:w port-protection:p inductor-leakage:p diff-pair-skew:f stackup:p cavity-resonance:p
+   board-edge {'passed': 5, 'warning': 11, 'failed': 2}
+   cavity-resonance {'passed': 18}
+   clock-routing {'warning': 7, 'passed': 11}
+   converter-loop {'passed': 17, 'warning': 1}
+   crosstalk {'warning': 15, 'passed': 3}
+   decoupling {'warning': 4, 'failed': 8, 'passed': 6}
+   diff-pair-skew {'failed': 3, 'passed': 15}
+   esd-path {'warning': 5, 'passed': 13}
+   ground-plane {'passed': 10, 'warning': 4, 'failed': 4}
+   harmonic-limits {'skipped': 18}
+   inductor-leakage {'passed': 16, 'warning': 2}
+   io-filtering {'warning': 12, 'passed': 4, 'failed': 2}
+   pair-impedance {'skipped': 18}
+   port-protection {'passed': 18}
+   return-path {'failed': 8, 'passed': 4, 'warning': 6}
+   stackup {'passed': 18}
+   switching-copper {'passed': 17, 'warning': 1}
+   via-stitching {'passed': 15, 'warning': 3}

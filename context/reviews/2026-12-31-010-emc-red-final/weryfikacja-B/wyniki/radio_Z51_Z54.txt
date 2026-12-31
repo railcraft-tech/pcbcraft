@@ -1,0 +1,97 @@
+### Z53
+[Z53_rowne] antenna-keep-out: failed
+       error: 1 track of CLK in the area of the antenna of U1, on F.Cu
+       uwaga: U1: the area of its footprint, on F.Cu, B.Cu
+[Z53_rowne] antenna-edge: passed
+[Z53_rowne] radiated-power: passed
+       uwaga: added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at
+       uwaga: U1, a, at 2.4 GHz: 17 dBm + 2 dBi - 0 dB = 19 dBm, 1 dB below 20 dBm (x)
+       uwaga: no limit under exposure, so nothing is said about the field at a distance
+      kicad-cli drc: [('items_not_allowed', 'Items not allowed')]
+[Z53_rozne] antenna-keep-out: passed
+       uwaga: U1: the area of its footprint, on B.Cu
+[Z53_rozne] antenna-edge: passed
+[Z53_rozne] radiated-power: passed
+       uwaga: added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at
+       uwaga: U1, a, at 2.4 GHz: 17 dBm + 2 dBi - 0 dB = 19 dBm, 1 dB below 20 dBm (x)
+       uwaga: no limit under exposure, so nothing is said about the field at a distance
+      kicad-cli drc: [('items_not_allowed', 'Items not allowed')]
+[Z53_wspolna] antenna-keep-out: failed
+       error: 1 track of CLK in the area of the antenna of U1, on F.Cu
+       uwaga: U1: the area of its footprint, on F.Cu, B.Cu
+[Z53_wspolna] antenna-edge: passed
+[Z53_wspolna] radiated-power: passed
+       uwaga: added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at
+       uwaga: U1, a, at 2.4 GHz: 17 dBm + 2 dBi - 0 dB = 19 dBm, 1 dB below 20 dBm (x)
+       uwaga: no limit under exposure, so nothing is said about the field at a distance
+      kicad-cli drc: [('items_not_allowed', 'Items not allowed')]
+[Z53_tylko_wlasna] antenna-keep-out: warning
+       warning: U1: its footprint has no rule area for the antenna, one that goes through to the other side of the board, so no copper was looked at. Draw the area of the datasheet into the footprint, or give it under keepOut
+[Z53_tylko_wlasna] radiated-power: passed
+       uwaga: added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at
+       uwaga: U1, a, at 2.4 GHz: 17 dBm + 2 dBi - 0 dB = 19 dBm, 1 dB below 20 dBm (x)
+       uwaga: no limit under exposure, so nothing is said about the field at a distance
+      kicad-cli drc: [('items_not_allowed', 'Items not allowed')]
+### Z52, Z51: narażenie
+[Z52_35] antenna-keep-out: passed
+       uwaga: U1: the area of its footprint, on F.Cu, B.Cu
+[Z52_35] antenna-edge: passed
+[Z52_35] radiated-power: failed
+       error: U1, a, at 2.4 GHz radiates 35 dBm, above 20 dBm; with this antenna the transmitter may give 20 dBm at most
+       error: U1, b, at 2.4 GHz radiates 35 dBm, above 20 dBm; with this antenna the transmitter may give 20 dBm at most
+       uwaga: added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at
+       uwaga: U1, a, at 2.4 GHz: 35 dBm + 0 dBi - 0 dB = 35 dBm, 15 dB above 20 dBm (x)
+       uwaga: U1, b, at 2.4 GHz: 35 dBm + 0 dBi - 0 dB = 35 dBm, 15 dB above 20 dBm (x)
+[Z52_35] exposure-distance: passed
+       uwaga: an estimate for free space and far from the antenna; it does not hold for what is worn or held, for a large antenna, or beside metal
+       uwaga: each entry alone; what sends at the same time adds up
+       uwaga: U1, a, at 2.4 GHz: 35 dBm is below 10 W/m² from 15.9 cm on, and 20 cm is kept (x)
+       uwaga: U1, b, at 2.4 GHz: 35 dBm is below 10 W/m² from 15.9 cm on, and 20 cm is kept (x)
+[Z52_20] antenna-keep-out: passed
+       uwaga: U1: the area of its footprint, on F.Cu, B.Cu
+[Z52_20] antenna-edge: passed
+[Z52_20] radiated-power: passed
+       uwaga: added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at
+       uwaga: U1, a, at 2.4 GHz: 20 dBm + 0 dBi - 0 dB = 20 dBm, 0 dB below 20 dBm (x)
+       uwaga: U1, b, at 2.4 GHz: 20 dBm + 0 dBi - 0 dB = 20 dBm, 0 dB below 20 dBm (x)
+[Z52_20] exposure-distance: passed
+       uwaga: an estimate for free space and far from the antenna; it does not hold for what is worn or held, for a large antenna, or beside metal
+       uwaga: each entry alone; what sends at the same time adds up
+       uwaga: U1, a, at 2.4 GHz: 20 dBm is below 10 W/m² from 2.82 cm on, and 20 cm is kept (x)
+       uwaga: U1, b, at 2.4 GHz: 20 dBm is below 10 W/m² from 2.82 cm on, and 20 cm is kept (x)
+[Z51_1.9cm] antenna-keep-out: passed
+       uwaga: U1: the area of its footprint, on F.Cu, B.Cu
+[Z51_1.9cm] antenna-edge: passed
+[Z51_1.9cm] radiated-power: passed
+       uwaga: added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at
+       uwaga: U1, a, at 2.4 GHz: 18 dBm + 2 dBi - 0 dB = 20 dBm, 0 dB below 20 dBm (x)
+[Z51_1.9cm] exposure-distance: warning
+       warning: U1, a, at 2.4 GHz: 1.9 cm is in the near field, which ends at 1.99 cm or farther, so nothing can be said about it here; that takes a calculation or a measurement of its own
+       uwaga: an estimate for free space and far from the antenna; it does not hold for what is worn or held, for a large antenna, or beside metal
+[Z51_2.1cm] antenna-keep-out: passed
+       uwaga: U1: the area of its footprint, on F.Cu, B.Cu
+[Z51_2.1cm] antenna-edge: passed
+[Z51_2.1cm] radiated-power: passed
+       uwaga: added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at
+       uwaga: U1, a, at 2.4 GHz: 18 dBm + 2 dBi - 0 dB = 20 dBm, 0 dB below 20 dBm (x)
+[Z51_2.1cm] exposure-distance: failed
+       error: U1, a, at 2.4 GHz is below 10 W/m² only from 2.82 cm on, and the distance is 2.1 cm
+       uwaga: an estimate for free space and far from the antenna; it does not hold for what is worn or held, for a large antenna, or beside metal
+       uwaga: U1, a, at 2.4 GHz: 20 dBm is below 10 W/m² from 2.82 cm on, and 2.1 cm is kept (x)
+[Z51_3cm] antenna-keep-out: passed
+       uwaga: U1: the area of its footprint, on F.Cu, B.Cu
+[Z51_3cm] antenna-edge: passed
+[Z51_3cm] radiated-power: passed
+       uwaga: added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at
+       uwaga: U1, a, at 2.4 GHz: 18 dBm + 2 dBi - 0 dB = 20 dBm, 0 dB below 20 dBm (x)
+[Z51_3cm] exposure-distance: passed
+       uwaga: an estimate for free space and far from the antenna; it does not hold for what is worn or held, for a large antenna, or beside metal
+       uwaga: U1, a, at 2.4 GHz: 20 dBm is below 10 W/m² from 2.82 cm on, and 3 cm is kept (x)
+### Z54: 17 dBm na tor, dwa tory, 2 dBi
+[Z54] antenna-keep-out: passed
+       uwaga: U1: the area of its footprint, on F.Cu, B.Cu
+[Z54] antenna-edge: passed
+[Z54] radiated-power: passed
+       uwaga: added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at
+       uwaga: U1, a, at 2.4 GHz: 17 dBm + 2 dBi - 0 dB = 19 dBm, 1 dB below 20 dBm (x)
+       uwaga: no limit under exposure, so nothing is said about the field at a distance

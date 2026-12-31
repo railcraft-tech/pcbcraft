@@ -1,0 +1,16 @@
+płytka 100 x 80 mm, h 1,065 mm; |Z| w miejscu przelotki, Ohm
+   MHz | bez kondensatorów | jeden 100 nF 1 mm obok (1 nH) | jeden 10 mm dalej | 8 rozłożonych na płytce
+     30 |    17.97 |     0.18 |     0.37 |     0.18
+    100 |     4.93 |     0.84 |     1.63 |     0.63
+    250 |     0.90 |     2.56 |     5.88 |     1.63
+    500 |     1.51 |     1.20 |     1.48 |     4.10
+   1000 |     5.37 |     3.43 |     5.21 |     4.93
+płytka 50 x 50 mm, h 1,065 mm; |Z| w miejscu przelotki, Ohm
+   MHz | bez kondensatorów | jeden 100 nF 1 mm obok (1 nH) | jeden 10 mm dalej | 8 rozłożonych na płytce
+     30 |    57.84 |     0.21 |     0.40 |     0.17
+    100 |    16.93 |     0.89 |     1.57 |     0.60
+    250 |     5.78 |     3.01 |     5.57 |     1.52
+    500 |     1.10 |     2.55 |     5.73 |     3.17
+   1000 |     3.15 |     2.76 |     3.02 |     9.65
+sama przelotka GND łączy GND z GND, a nie z +3V3: |Z| zostaje jak w kolumnie „bez kondensatorów”
+Z25: warstwa sygnału 0,11 mm nad GND i 0,55 mm pod GND: udział bliższej płaszczyzny 83 %

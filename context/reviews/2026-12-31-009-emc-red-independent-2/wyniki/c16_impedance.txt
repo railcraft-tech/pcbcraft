@@ -1,0 +1,14 @@
+one line, h 0.21 mm (grid 5 um), er 4.4, t 35 um: own Z, Hammerstad-Jensen Z
+  w 0.2: 67.2 ohm, er_eff 2.98; formula 67.9, 2.99
+  w 0.36: 50.4 ohm, er_eff 3.16; formula 50.9, 3.18
+  w 0.6: 37.0 ohm, er_eff 3.33; formula 37.4, 3.36
+pair, h 0.21 mm: own Zdiff bare, and with mask (er, beside mm, over copper mm) (3.8, 0.025, 0.015)
+  0.2/0.15: bare 102.7 ohm (er_eff 2.58, 5.35 ps/mm), mask 95.7 ohm (er_eff 2.97, 5.74 ps/mm); pcbcraft 98.0
+  0.4/0.13: bare 74.1 ohm (er_eff 2.74, 5.52 ps/mm), mask 70.2 ohm (er_eff 3.06, 5.84 ps/mm); pcbcraft 71.6
+  0.12/0.25: bare 138.2 ohm (er_eff 2.57, 5.34 ps/mm), mask 128.8 ohm (er_eff 2.96, 5.74 ps/mm); pcbcraft 131.8
+
+real	2m38.458s
+user	0m0.105s
+sys	0m0.018s
+
+[exited with code 0]

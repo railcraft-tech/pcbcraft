@@ -1,0 +1,30 @@
+SPI_CLK            {'decoupling': 'passed', 'clock-routing': 'warning', 'board-edge': 'failed', 'return-path': 'failed', 'crosstalk': 'failed'}
+SPI_CLK_3V3        {'decoupling': 'passed', 'clock-routing': 'warning', 'board-edge': 'passed', 'return-path': 'passed', 'crosstalk': 'passed'}
+MCLK_1V8           {'decoupling': 'passed', 'clock-routing': 'warning', 'board-edge': 'passed', 'return-path': 'passed', 'crosstalk': 'passed'}
+I2S_BCLK_1V8       {'decoupling': 'passed', 'clock-routing': 'warning', 'board-edge': 'passed', 'return-path': 'passed', 'crosstalk': 'passed'}
+SPICLK             {'decoupling': 'passed', 'clock-routing': 'passed', 'board-edge': 'warning', 'return-path': 'warning', 'crosstalk': 'warning'}
+DCLK               {'decoupling': 'passed', 'clock-routing': 'passed', 'board-edge': 'warning', 'return-path': 'warning', 'crosstalk': 'warning'}
+PCLK               {'decoupling': 'passed', 'clock-routing': 'passed', 'board-edge': 'warning', 'return-path': 'warning', 'crosstalk': 'warning'}
+HCLK               {'decoupling': 'passed', 'clock-routing': 'passed', 'board-edge': 'warning', 'return-path': 'warning', 'crosstalk': 'warning'}
+SDCLK              {'decoupling': 'passed', 'clock-routing': 'passed', 'board-edge': 'warning', 'return-path': 'warning', 'crosstalk': 'warning'}
+TXC                {'decoupling': 'passed', 'clock-routing': 'passed', 'board-edge': 'warning', 'return-path': 'warning', 'crosstalk': 'warning'}
+RMII_REF_CLK       {'decoupling': 'passed', 'clock-routing': 'warning', 'board-edge': 'failed', 'return-path': 'failed', 'crosstalk': 'failed'}
+RMII_CLK50         {'decoupling': 'passed', 'clock-routing': 'warning', 'board-edge': 'failed', 'return-path': 'failed', 'crosstalk': 'failed'}
+CLKOUT             {'decoupling': 'passed', 'clock-routing': 'passed', 'board-edge': 'warning', 'return-path': 'warning', 'crosstalk': 'warning'}
+CLK_P              {'decoupling': 'passed', 'clock-routing': 'warning', 'board-edge': 'failed', 'return-path': 'failed', 'crosstalk': 'failed'}
+ETH_MDC            {'decoupling': 'passed', 'clock-routing': 'passed', 'board-edge': 'warning', 'return-path': 'warning', 'crosstalk': 'warning'}
+SPI_MOSI           {'decoupling': 'passed', 'clock-routing': 'passed', 'board-edge': 'warning', 'return-path': 'warning', 'crosstalk': 'warning'}
+USB_D_P       USB_D_N        ('failed', None) ['USB_D_P and USB_D_N differ by 53.1 ps, limit 25 ps', 'USB_D_P and USB_D_N have 125.0 Ω over 55 mm, wanted 90 Ω ± 10 %; mostly 0.20 mm wide and 0.15 mm apart on F.Cu']
+USB_DP        USB_DM         ('failed', None) ['USB_DP and USB_DM differ by 53.1 ps, limit 25 ps', 'USB_DP and USB_DM have 125.0 Ω over 55 mm, wanted 90 Ω ± 10 %; mostly 0.20 mm wide and 0.15 mm apart on F.Cu, ']
+USBDP         USBDM          ('passed', None) []
+U1D+          U1D-           ('passed', None) []
+USB_D_+       USB_D_-        ('failed', None) ['USB_D_+ and USB_D_- differ by 53.1 ps, limit 25 ps', 'USB_D_+ and USB_D_- have 125.0 Ω over 55 mm, wanted 90 Ω ± 10 %; mostly 0.20 mm wide and 0.15 mm apart on F.Cu']
+ETH_TXP       ETH_TXN        ('passed', None) []
+ETH_TX_P      ETH_TX_N       ('failed', None) ['ETH_TX_P and ETH_TX_N differ by 53.1 ps, limit 50 ps', 'ETH_TX_P and ETH_TX_N have 125.0 Ω over 55 mm, wanted 100 Ω ± 10 %; mostly 0.20 mm wide and 0.15 mm apart on F']
+TRD0+         TRD0-          ('passed', None) []
+HDMI_CLKP     HDMI_CLKN      ('passed', None) []
+TX0P          TX0N           ('passed', None) []
+Net-(J1-D+)   Net-(J1-D-)    ('passed', None) []
+Net-(J1-D+-PadA6)Net-(J1-D--PadA7) ('passed', None) []
+CANH          CANL           ('passed', None) []
+RS485_A       RS485_B        ('passed', None) []

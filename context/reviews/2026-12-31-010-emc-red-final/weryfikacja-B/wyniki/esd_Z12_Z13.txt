@@ -1,0 +1,47 @@
+  źródło 4 kV na 2 Ohm: szczyt 14.8 A, narastanie 0.38 ns, 30 ns 7.0 A, 60 ns 3.7 A
+  źródło 8 kV na 2 Ohm: szczyt 29.6 A, narastanie 0.38 ns, 30 ns 13.9 A, 60 ns 7.5 A
+  8 kV, układ 1 Ohm | bez ochrony         : szczyt w układ  29.71 A, ładunek  1.27 uC, energia w układzie   23.6 uJ, prąd w pin  29.7 A
+  8 kV, układ 1 Ohm | koralik 120 Ohm     : szczyt w układ  26.10 A, ładunek  1.27 uC, energia w układzie   23.3 uJ, prąd w pin  26.1 A
+  8 kV, układ 1 Ohm | koralik 600 Ohm     : szczyt w układ  22.80 A, ładunek  1.27 uC, energia w układzie   22.9 uJ, prąd w pin  22.8 A
+  8 kV, układ 1 Ohm | koralik 2200 Ohm    : szczyt w układ  19.14 A, ładunek  1.27 uC, energia w układzie   22.7 uJ, prąd w pin  19.1 A
+  8 kV, układ 1 Ohm | R 10 -> C 100n      : szczyt w układ  16.69 A, ładunek  0.88 uC, energia w układzie    6.2 uJ, prąd w pin  28.7 A
+  8 kV, układ 1 Ohm | R 100 -> C 100n     : szczyt w układ  13.58 A, ładunek  0.88 uC, energia w układzie    5.9 uJ, prąd w pin  21.7 A
+  8 kV, układ 1 Ohm | R 1k -> C 100n      : szczyt w układ   4.77 A, ładunek  0.88 uC, energia w układzie    4.8 uJ, prąd w pin   6.3 A
+  8 kV, układ 1 Ohm | C 100n -> R 10      : szczyt w układ   5.81 A, ładunek  0.63 uC, energia w układzie    2.9 uJ, prąd w pin  29.8 A
+  8 kV, układ 1 Ohm | C 100n -> R 100     : szczyt w układ   1.01 A, ładunek  0.12 uC, energia w układzie    0.5 uJ, prąd w pin  29.8 A
+  8 kV, układ 1 Ohm | C 1u (bez R)        : szczyt w układ  17.10 A, ładunek  0.01 uC, energia w układzie    0.2 uJ, prąd w pin  29.8 A
+  8 kV, układ 1 Ohm | TVS 8V/0,5 Ohm      : szczyt w układ  20.20 A, ładunek  0.74 uC, energia w układzie    7.5 uJ, prąd w pin  29.8 A
+  4 kV, układ 1 Ohm | bez ochrony         : szczyt w układ  14.85 A, ładunek  0.64 uC, energia w układzie    7.2 uJ, prąd w pin  14.8 A
+  4 kV, układ 1 Ohm | koralik 120 Ohm     : szczyt w układ  13.04 A, ładunek  0.64 uC, energia w układzie    7.1 uJ, prąd w pin  13.0 A
+  4 kV, układ 1 Ohm | koralik 600 Ohm     : szczyt w układ  11.39 A, ładunek  0.64 uC, energia w układzie    7.0 uJ, prąd w pin  11.4 A
+  4 kV, układ 1 Ohm | koralik 2200 Ohm    : szczyt w układ   9.57 A, ładunek  0.64 uC, energia w układzie    7.0 uJ, prąd w pin   9.6 A
+  4 kV, układ 1 Ohm | R 10 -> C 100n      : szczyt w układ   7.70 A, ładunek  0.25 uC, energia w układzie    1.2 uJ, prąd w pin  14.4 A
+  4 kV, układ 1 Ohm | R 100 -> C 100n     : szczyt w układ   6.24 A, ładunek  0.25 uC, energia w układzie    1.2 uJ, prąd w pin  10.9 A
+  4 kV, układ 1 Ohm | R 1k -> C 100n      : szczyt w układ   2.16 A, ładunek  0.24 uC, energia w układzie    1.1 uJ, prąd w pin   3.2 A
+  4 kV, układ 1 Ohm | C 100n -> R 10      : szczyt w układ   2.76 A, ładunek  0.17 uC, energia w układzie    0.7 uJ, prąd w pin  14.9 A
+  4 kV, układ 1 Ohm | C 100n -> R 100     : szczyt w układ   0.49 A, ładunek  0.03 uC, energia w układzie    0.1 uJ, prąd w pin  14.9 A
+  4 kV, układ 1 Ohm | C 1u (bez R)        : szczyt w układ   7.89 A, ładunek  0.01 uC, energia w układzie    0.1 uJ, prąd w pin  14.9 A
+  4 kV, układ 1 Ohm | TVS 8V/0,5 Ohm      : szczyt w układ  10.66 A, ładunek  0.46 uC, energia w układzie    3.7 uJ, prąd w pin  14.9 A
+  8 kV, układ 3 Ohm | bez ochrony         : szczyt w układ  29.49 A, ładunek  1.27 uC, energia w układzie   58.2 uJ, prąd w pin  29.5 A
+  8 kV, układ 3 Ohm | koralik 120 Ohm     : szczyt w układ  25.93 A, ładunek  1.27 uC, energia w układzie   57.4 uJ, prąd w pin  25.9 A
+  8 kV, układ 3 Ohm | koralik 600 Ohm     : szczyt w układ  22.67 A, ładunek  1.27 uC, energia w układzie   56.4 uJ, prąd w pin  22.7 A
+  8 kV, układ 3 Ohm | koralik 2200 Ohm    : szczyt w układ  19.06 A, ładunek  1.27 uC, energia w układzie   55.8 uJ, prąd w pin  19.1 A
+  8 kV, układ 3 Ohm | R 10 -> C 100n      : szczyt w układ  11.55 A, ładunek  0.87 uC, energia w układzie    6.8 uJ, prąd w pin  28.8 A
+  8 kV, układ 3 Ohm | R 100 -> C 100n     : szczyt w układ   9.85 A, ładunek  0.87 uC, energia w układzie    6.7 uJ, prąd w pin  21.7 A
+  8 kV, układ 3 Ohm | R 1k -> C 100n      : szczyt w układ   4.09 A, ładunek  0.85 uC, energia w układzie    5.7 uJ, prąd w pin   6.3 A
+  8 kV, układ 3 Ohm | C 100n -> R 10      : szczyt w układ   5.14 A, ładunek  0.58 uC, energia w układzie    3.1 uJ, prąd w pin  29.8 A
+  8 kV, układ 3 Ohm | C 100n -> R 100     : szczyt w układ   1.00 A, ładunek  0.11 uC, energia w układzie    0.5 uJ, prąd w pin  29.8 A
+  8 kV, układ 3 Ohm | C 1u (bez R)        : szczyt w układ  11.78 A, ładunek  0.01 uC, energia w układzie    0.2 uJ, prąd w pin  29.8 A
+  8 kV, układ 3 Ohm | TVS 8V/0,5 Ohm      : szczyt w układ  13.60 A, ładunek  0.38 uC, energia w układzie    4.3 uJ, prąd w pin  29.8 A
+  8 kV, układ 5 Ohm | bez ochrony         : szczyt w układ  29.27 A, ładunek  1.27 uC, energia w układzie   92.3 uJ, prąd w pin  29.3 A
+  8 kV, układ 5 Ohm | koralik 120 Ohm     : szczyt w układ  25.77 A, ładunek  1.27 uC, energia w układzie   91.1 uJ, prąd w pin  25.8 A
+  8 kV, układ 5 Ohm | koralik 600 Ohm     : szczyt w układ  22.55 A, ładunek  1.27 uC, energia w układzie   89.5 uJ, prąd w pin  22.5 A
+  8 kV, układ 5 Ohm | koralik 2200 Ohm    : szczyt w układ  18.97 A, ładunek  1.27 uC, energia w układzie   88.5 uJ, prąd w pin  19.0 A
+  8 kV, układ 5 Ohm | R 10 -> C 100n      : szczyt w układ   9.13 A, ładunek  0.82 uC, energia w układzie    6.8 uJ, prąd w pin  28.8 A
+  8 kV, układ 5 Ohm | R 100 -> C 100n     : szczyt w układ   7.87 A, ładunek  0.82 uC, energia w układzie    6.7 uJ, prąd w pin  21.7 A
+  8 kV, układ 5 Ohm | R 1k -> C 100n      : szczyt w układ   3.63 A, ładunek  0.78 uC, energia w układzie    5.8 uJ, prąd w pin   6.3 A
+  8 kV, układ 5 Ohm | C 100n -> R 10      : szczyt w układ   4.70 A, ładunek  0.54 uC, energia w układzie    3.2 uJ, prąd w pin  29.8 A
+  8 kV, układ 5 Ohm | C 100n -> R 100     : szczyt w układ   0.98 A, ładunek  0.11 uC, energia w układzie    0.5 uJ, prąd w pin  29.8 A
+  8 kV, układ 5 Ohm | C 1u (bez R)        : szczyt w układ   9.27 A, ładunek  0.00 uC, energia w układzie    0.1 uJ, prąd w pin  29.8 A
+  8 kV, układ 5 Ohm | TVS 8V/0,5 Ohm      : szczyt w układ  10.55 A, ładunek  0.26 uC, energia w układzie    3.0 uJ, prąd w pin  29.8 A
+  HBM 2 kV: szczyt 1.33 A, ładunek 0.20 uC

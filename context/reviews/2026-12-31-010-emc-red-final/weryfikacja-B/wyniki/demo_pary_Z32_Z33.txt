@@ -1,0 +1,18 @@
+CM5_MINIMA_3: zgłoszeń 2; w sieciach z więcej niż dwoma polami 2; z różną liczbą przelotek 2
+     ('/CM5/USB2P.D_P', '/CM5/USB2P.D_N', 'error', '26.1 ps, limit 25 ps') pól 4 4 przelotek 1 2
+     ('/USB_C.D_P', '/USB_C.D_N', 'warning', '16.3 ps, limit 25 ps') pól 4 4 przelotek 2 3
+     ('/CM5/USB2P.D_P', '/CM5/USB2P.D_N', 'error', '26.1 ps, limit 25 ps') pól 4 4 przelotek 1 2
+     ('/USB_C.D_P', '/USB_C.D_N', 'warning', '16.3 ps, limit 25 ps') pól 4 4 przelotek 2 3
+     par _P/_N z różną liczbą przelotek bez zgłoszenia: 0 []
+jetson-agx-thor-baseboard: zgłoszeń 5; w sieciach z więcej niż dwoma polami 5; z różną liczbą przelotek 5
+     ('/Recovery USB/USB0.D+', '/Recovery USB/USB0.D-', 'error', '25.9 ps, limit 25 ps') pól 5 5 przelotek 5 6
+     ('/USB Debug, PD/USBC0_D_P', '/USB Debug, PD/USBC0_D_N', 'error', '44.5 ps, limit 25 ps') pól 6 6 przelotek 3 1
+     ('/USB Hub/USBC4_D+', '/USB Hub/USBC4_D-', 'error', '25.7 ps, limit 25 ps') pól 5 5 przelotek 5 4
+     ('/SoM_IO2/USB1.D+', '/SoM_IO2/USB1.D-', 'warning', '24.0 ps, limit 25 ps') pól 5 5 przelotek 5 4
+     ('/USB Hub/USBC3_D+', '/USB Hub/USBC3_D-', 'warning', '24.1 ps, limit 25 ps') pól 5 5 przelotek 5 4
+     ('/Recovery USB/USB0.D+', '/Recovery USB/USB0.D-', 'error', '25.9 ps, limit 25 ps') pól 5 5 przelotek 5 6
+     ('/USB Debug, PD/USBC0_D_P', '/USB Debug, PD/USBC0_D_N', 'error', '44.5 ps, limit 25 ps') pól 6 6 przelotek 3 1
+     ('/USB Hub/USBC4_D+', '/USB Hub/USBC4_D-', 'error', '25.7 ps, limit 25 ps') pól 5 5 przelotek 5 4
+     par _P/_N z różną liczbą przelotek bez zgłoszenia: 1 ['/USB DP Alt mode/USBC1_SBU_P']
+vme-wren: zgłoszeń 2; w sieciach z więcej niż dwoma polami 0; z różną liczbą przelotek 0
+     par _P/_N z różną liczbą przelotek bez zgłoszenia: 0 []

@@ -1,0 +1,7 @@
+P05: naruszeń porządku 0 z 9000; znaki quasi-peak minus RMS: [np.float64(-1.0), np.float64(0.0), np.float64(1.0)]
+P06: największa różnica maksimów po częstotliwości 1.424 dB (granica 1.584); największa w jednym punkcie 26.3 dB
+Z04: ton 57 dBuV, 60 kHz za końcem zakresu, RBW 100 kHz: odczyt na końcu 48.36 dBuV
+Z04: ton 57 dBuV, 60 kHz za końcem zakresu, RBW 120 kHz: odczyt na końcu 51.00 dBuV
+Z04 b: ton L, 100 kHz obok, RBW 1 MHz czyta L-0.2 dB; 120 kHz L-17; `failed` gdy L > limit + 18.7 dB
+Z04 b: ton L, 300 kHz obok, RBW 1 MHz czyta L-2.2 dB; 120 kHz L-150; `failed` gdy L > limit + 20.6 dB
+Z04 b: ton L, 500 kHz obok, RBW 1 MHz czyta L-6.0 dB; 120 kHz L-417; `failed` gdy L > limit + 24.4 dB

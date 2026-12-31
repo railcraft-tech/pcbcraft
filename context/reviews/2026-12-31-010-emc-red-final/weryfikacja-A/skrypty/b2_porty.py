@@ -1,0 +1,31 @@
+"""Z12-Z16: port-protection, przypadki obwodowe."""
+from plytka import Board, run, show
+from b1_lib import base, t
+P = "product:\n  ports:\n    J1: {cable: 1.5m}\n"
+def port(parts, chip="LINE"):
+    b = base()
+    b.part("J1", "Connector_JST:JST_XH", "IN", 10, 40, [(1, "IN", 0, 0), (2, "GND", 2.5, 0)])
+    for p in parts: b.two(*p[:4], *p[4:6], **(p[6] if len(p) > 6 else {}))
+    return b.part("U1", "Package_SO:SOIC-8", "MCU", 60, 50, [(1, chip, 0, 0), (3, "GND", 2, 0)])
+def c(name, parts, **kw): t(name, port(parts, **kw), "port-protection", product=P)
+print("== Z12")
+c("koralik 120R", [("FB1", "120R@100MHz", "IN", "LINE", 15, 40, {"fp": "Inductor_SMD:L_0402"})])
+c("koralik 2200R", [("FB1", "2.2k@100MHz", "IN", "LINE", 15, 40, {"fp": "Inductor_SMD:L_0402"})])
+c("cewka 10uH (nie koralik)", [("L1", "10uH", "IN", "LINE", 15, 40)])
+print("== Z13")
+c("R 10 potem C 100n (C przy układzie)", [("R1", "10", "IN", "LINE", 15, 40), ("C1", "100nF", "LINE", "GND", 20, 40)])
+c("C 100n potem R 10 (C przy złączu)", [("R1", "10", "IN", "LINE", 15, 40), ("C1", "100nF", "IN", "GND", 12, 42)])
+c("C 100n bez R", [("C1", "100nF", "IN", "GND", 12, 42)], chip="IN")
+c("R 9.1 potem C 100n", [("R1", "9.1", "IN", "LINE", 15, 40), ("C1", "100nF", "LINE", "GND", 20, 40)])
+c("R 1k potem C 100n", [("R1", "1k", "IN", "LINE", 15, 40), ("C1", "100nF", "LINE", "GND", 20, 40)])
+print("== Z14 rezystor do szyny bez kondensatora")
+c("R 10k do +3V3, U1 na +3V3, bez C", [("R1", "10k", "IN", "+3V3", 15, 40)], chip="+3V3")
+c("R 10 do +3V3, U1 na +3V3, bez C", [("R1", "10", "IN", "+3V3", 15, 40)], chip="+3V3")
+c("R ? do +3V3", [("R1", "R_SPEC", "IN", "+3V3", 15, 40)], chip="+3V3")
+c("0R do +3V3", [("R1", "0R", "IN", "+3V3", 15, 40)], chip="+3V3")
+print("== Z15 nieczytelna wartość C")
+c("R 10 + C=GRM155", [("R1", "10", "IN", "LINE", 15, 40), ("C1", "GRM155R61", "LINE", "GND", 20, 40)])
+c("R 10 + C=10pF", [("R1", "10", "IN", "LINE", 15, 40), ("C1", "10pF", "LINE", "GND", 20, 40)])
+print("== Z16 kolejność")
+c("R1=0R, R2=10k", [("R1", "0R", "IN", "LINE", 15, 40), ("R2", "10k", "IN", "LINE", 15, 42), ("C1", "100nF", "LINE", "GND", 20, 40)])
+c("R1=10k, R2=0R", [("R1", "10k", "IN", "LINE", 15, 40), ("R2", "0R", "IN", "LINE", 15, 42), ("C1", "100nF", "LINE", "GND", 20, 40)])

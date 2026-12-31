@@ -1,0 +1,69 @@
+-- układ: diody + 0.5 om
+bez ochrony: szczyt 29.7754 A, ładunek 1.162418 uC, energia układu 8.3902 uJ, V(PIN) max 19.2434 V
+koralik 120R liniowy: szczyt 23.3829 A, ładunek 1.1637750000000002 uC, energia układu 8.27485 uJ, V(PIN) max 16.0089 V
+koralik 600R liniowy: szczyt 17.8579 A, ładunek 1.170099 uC, energia układu 8.26591 uJ, V(PIN) max 13.2119 V
+koralik 2200R liniowy: szczyt 15.9577 A, ładunek 1.24101 uC, energia układu 8.44784 uJ, V(PIN) max 12.2493 V
+koralik 600R nasycony do 10 %: szczyt 26.2296 A, ładunek 1.163007 uC, energia układu 8.31677 uJ, V(PIN) max 17.4495 V
+R 10 -> C 100n przy układzie: szczyt 18.5123 A, ładunek 0.9372300000000001 uC, energia układu 3.1630909999999997 uJ, V(PIN) max 13.5433 V
+C 100n przy złączu -> R 10: szczyt 3.18912 A, ładunek 0.918035 uC, energia układu 0.92275 uJ, V(PIN) max 5.75956 V
+sam R 10: szczyt 28.9173 A, ładunek 1.162425 uC, energia układu 8.17762 uJ, V(PIN) max 18.8093 V
+R 100 -> C 100n przy układzie: szczyt 14.2756 A, ładunek 0.9363200000000002 uC, energia układu 2.832824 uJ, V(PIN) max 11.397 V
+C 100n przy złączu -> R 100: szczyt 0.348379 A, ładunek 0.35859 uC, energia układu 0.28272070000000005 uJ, V(PIN) max 4.26773 V
+sam R 100: szczyt 22.9607 A, ładunek 1.162425 uC, energia układu 6.68943 uJ, V(PIN) max 15.7953 V
+R 1000 -> C 100n przy układzie: szczyt 3.37634 A, ładunek 0.9349750000000001 uC, energia układu 1.6398899999999998 uJ, V(PIN) max 5.85559 V
+C 100n przy złączu -> R 1000: szczyt 0.0350813 A, ładunek 0.04475735 uC, energia układu 0.031409588 uJ, V(PIN) max 4.05014 V
+sam R 1000: szczyt 7.50338 A, ładunek 1.162425 uC, energia układu 2.7709659999999996 uJ, V(PIN) max 7.96039 V
+TVS 6 V / 12 V@16 A: szczyt 14.7386 A, ładunek 0.7570979999999999 uC, energia układu 3.2107859999999997 uJ, V(PIN) max 11.6317 V
+-- układ: diody + 1.0 om
+bez ochrony: szczyt 29.731 A, ładunek 1.162404 uC, energia układu 15.66384 uJ, V(PIN) max 34.0865 V
+koralik 120R liniowy: szczyt 23.3556 A, ładunek 1.1636760000000002 uC, energia układu 15.434249999999999 uJ, V(PIN) max 27.6729 V
+koralik 600R liniowy: szczyt 17.839 A, ładunek 1.1700059999999999 uC, energia układu 15.409920000000001 uJ, V(PIN) max 22.1218 V
+koralik 2200R liniowy: szczyt 15.9438 A, ładunek 1.24047 uC, energia układu 15.708829999999999 uJ, V(PIN) max 20.2142 V
+koralik 600R nasycony do 10 %: szczyt 26.1953 A, ładunek 1.1629079999999998 uC, energia układu 15.518079999999998 uJ, V(PIN) max 30.5299 V
+R 10 -> C 100n przy układzie: szczyt 14.8323 A, ładunek 0.9377050000000001 uC, energia układu 3.851944 uJ, V(PIN) max 19.0952 V
+C 100n przy złączu -> R 10: szczyt 3.0561 A, ładunek 0.915655 uC, energia układu 1.098247 uJ, V(PIN) max 7.21934 V
+sam R 10: szczyt 28.8757 A, ładunek 1.162425 uC, energia układu 15.24343 uJ, V(PIN) max 33.2261 V
+R 100 -> C 100n przy układzie: szczyt 11.4554 A, ładunek 0.9365 uC, energia układu 3.5321749999999996 uJ, V(PIN) max 15.6948 V
+C 100n przy złączu -> R 100: szczyt 0.346656 A, ładunek 0.35721800000000004 uC, energia układu 0.29463700000000004 uJ, V(PIN) max 4.44006 V
+sam R 100: szczyt 22.9345 A, ładunek 1.162425 uC, energia układu 12.29732 uJ, V(PIN) max 27.2492 V
+R 1000 -> C 100n przy układzie: szczyt 2.76783 A, ładunek 0.9347850000000002 uC, energia układu 2.191466 uJ, V(PIN) max 6.92706 V
+C 100n przy złączu -> R 1000: szczyt 0.0350638 A, ładunek 0.0447356 uC, energia układu 0.031595184 uJ, V(PIN) max 4.06764 V
+sam R 1000: szczyt 7.50057 A, ładunek 1.162425 uC, energia układu 4.546767 uJ, V(PIN) max 11.7093 V
+TVS 6 V / 12 V@16 A: szczyt 9.40922 A, ładunek 0.516032 uC, energia układu 2.5886500000000003 uJ, V(PIN) max 13.6333 V
+-- układ: diody + 5.0 om
+bez ochrony: szczyt 29.3827 A, ładunek 1.162404 uC, energia układu 73.09132000000001 uJ, V(PIN) max 151.267 V
+koralik 120R liniowy: szczyt 23.1393 A, ładunek 1.162905 uC, energia układu 71.97862 uJ, V(PIN) max 120.013 V
+koralik 600R liniowy: szczyt 17.6892 A, ładunek 1.169247 uC, energia układu 71.82054 uJ, V(PIN) max 92.7278 V
+koralik 2200R liniowy: szczyt 15.8335 A, ładunek 1.236216 uC, energia układu 73.04207999999998 uJ, V(PIN) max 83.4372 V
+koralik 600R nasycony do 10 %: szczyt 25.9245 A, ładunek 1.162422 uC, energia układu 72.38723 uJ, V(PIN) max 133.956 V
+R 10 -> C 100n przy układzie: szczyt 5.79206 A, ładunek 0.932735 uC, energia układu 4.707086 uJ, V(PIN) max 33.1537 V
+C 100n przy złączu -> R 10: szczyt 2.27833 A, ładunek 0.8896450000000001 uC, energia układu 2.07876 uJ, V(PIN) max 15.5434 V
+sam R 10: szczyt 28.547 A, ładunek 1.162425 uC, energia układu 71.0484 uJ, V(PIN) max 147.084 V
+R 100 -> C 100n przy układzie: szczyt 4.49251 A, ładunek 0.93227 uC, energia układu 4.568969 uJ, V(PIN) max 26.6429 V
+C 100n przy złączu -> R 100: szczyt 0.333514 A, ładunek 0.34659850000000003 uC, energia układu 0.38324099999999994 uJ, V(PIN) max 5.75992 V
+sam R 100: szczyt 22.7266 A, ładunek 1.162425 uC, energia układu 56.697790000000005 uJ, V(PIN) max 117.947 V
+R 1000 -> C 100n przy układzie: szczyt 1.1493 A, ładunek 0.9314000000000001 uC, energia układu 3.761449 uJ, V(PIN) max 9.87488 V
+C 100n przy złączu -> R 1000: szczyt 0.0349243 A, ładunek 0.04456240000000001 uC, energia układu 0.03306712999999999 uJ, V(PIN) max 4.20709 V
+sam R 1000: szczyt 7.47821 A, ładunek 1.162425 uC, energia układu 18.703899 uJ, V(PIN) max 41.5995 V
+TVS 6 V / 12 V@16 A: szczyt 2.4208 A, ładunek 0.1494922 uC, energia układu 0.87571 uJ, V(PIN) max 16.258 V
+-- układ: diody + 20.0 om
+bez ochrony: szczyt 28.1462 A, ładunek 1.162404 uC, energia układu 276.99638 uJ, V(PIN) max 567.27 V
+koralik 120R liniowy: szczyt 22.3629 A, ładunek 1.162422 uC, energia układu 273.03057 uJ, V(PIN) max 451.569 V
+koralik 600R liniowy: szczyt 17.1494 A, ładunek 1.166241 uC, energia układu 272.23169 uJ, V(PIN) max 347.266 V
+koralik 2200R liniowy: szczyt 15.4328 A, ładunek 1.221552 uC, energia układu 276.67667000000006 uJ, V(PIN) max 312.922 V
+koralik 600R nasycony do 10 %: szczyt 24.957 A, ładunek 1.162422 uC, energia układu 274.50582999999995 uJ, V(PIN) max 503.467 V
+R 10 -> C 100n przy układzie: szczyt 1.66465 A, ładunek 0.84463 uC, energia układu 4.794561 uJ, V(PIN) max 37.4335 V
+C 100n przy złączu -> R 10: szczyt 1.15899 A, ładunek 0.7444200000000001 uC, energia układu 3.268531 uJ, V(PIN) max 27.3085 V
+sam R 10: szczyt 27.3784 A, ładunek 1.162425 uC, energia układu 269.47450000000003 uJ, V(PIN) max 551.91 V
+R 100 -> C 100n przy układzie: szczyt 1.29286 A, ładunek 0.843825 uC, energia układu 4.752643999999999 uJ, V(PIN) max 29.9895 V
+C 100n przy złączu -> R 100: szczyt 0.29185 A, ładunek 0.311748 uC, energia układu 0.6297290000000001 uJ, V(PIN) max 9.92569 V
+sam R 100: szczyt 21.9797 A, ładunek 1.162425 uC, energia układu 216.1795 uJ, V(PIN) max 443.903 V
+R 1000 -> C 100n przy układzie: szczyt 0.355363 A, ładunek 0.8362600000000001 uC, energia układu 4.462546 uJ, V(PIN) max 11.2013 V
+C 100n przy złączu -> R 1000: szczyt 0.0344108 A, ładunek 0.0439246 uC, energia układu 0.03837961 uJ, V(PIN) max 4.7203 V
+sam R 1000: szczyt 7.3955 A, ładunek 1.162425 uC, energia układu 71.023349 uJ, V(PIN) max 152.118 V
+TVS 6 V / 12 V@16 A: szczyt 0.640791 A, ładunek 0.0408834 uC, energia układu 0.24705770000000002 uJ, V(PIN) max 16.9266 V
+P01 zwarcie 4 kV: szczyt 14.9138 A w 0.0000000015 s; 30 ns 8.03117; 60 ns 4.03751; ładunek 0.5812259999999999 uC
+P01 narastanie 10-90 %: 0.816256 ns; 30 ns od 10 %: 8.00774; 60 ns: 4.02063
+HBM 2 kV: szczyt 1.32964 A, ładunek 0.199616 uC, energia 0.293163 uJ
+The simulation leaves out what the circuit does not say:
+- a ferrite bead known only by its impedance at 100 MHz, and without what it loses under current, 70 to 85 % of its inductance at a fifth of the rated one: FB1

@@ -1,0 +1,78 @@
+== Z26 sygnał z napięciem w nazwie
+-- SPI_CLK {'board-edge': 'failed', 'return-path': 'failed', 'crosstalk': 'failed', 'clock-routing': 'warning'}
+-- SPI_CLK_3V3 {'board-edge': 'passed', 'return-path': 'passed', 'crosstalk': 'passed', 'clock-routing': 'warning'}
+-- MCLK_1V8 {'board-edge': 'passed', 'return-path': 'passed', 'crosstalk': 'passed', 'clock-routing': 'warning'}
+-- I2C_SCL_3V3 {'board-edge': 'passed', 'return-path': 'passed', 'crosstalk': 'passed', 'clock-routing': 'passed'}
+-- decoupling, układ zna piny, I2C_SDA_3V3 {'decoupling': ['failed', ['error: U1 has no decoupling capacitor on I2C_SDA_3V3'], []]}
+-- decoupling, układ zna piny, UART_TX_1V8 {'decoupling': ['failed', ['error: U1 has no decoupling capacitor on UART_TX_1V8'], []]}
+-- decoupling, układ zna piny, SPI_CLK {'decoupling': ['passed', [], []]}
+== Z27 nazwy zegarów i par
+   zegar? SCLK warning
+   zegar? SPICLK passed
+   zegar? DCLK passed
+   zegar? CLKOUT passed
+   zegar? CLK_OUT warning
+   zegar? PCLK passed
+   zegar? LCD_PCLK passed
+   zegar? SWCLK passed
+   zegar? HSE_IN passed
+   zegar? CLKIN passed
+   zegar? SPI1_SCK warning
+   zegar? TCK passed
+   zegar? RMII_REF_CLK warning
+   zegar? MDC passed
+   zegar? Net-(U1-XTAL1) warning
+   zegar? /XI passed
+   zegar? OSC32_IN warning
+   para? USB_DP USB_DM failed ['error: USB_DP and USB_DM differ by 52.8 ps, limit 25 ps'] | przesłuch: passed
+   para? USB_D+ USB_D- failed ['error: USB_D+ and USB_D- differ by 52.8 ps, limit 25 ps'] | przesłuch: passed
+   para? USBDP USBDM passed [] | przesłuch: warning
+   para? USB_P USB_N failed ['error: USB_P and USB_N differ by 52.8 ps, limit 25 ps'] | przesłuch: passed
+   para? U1D+ U1D- passed [] | przesłuch: warning
+   para? D+ D- warning ['warning: D+ and D- differ by 52.8 ps, limit 50 ps'] | przesłuch: passed
+   para? /USB/D+ /USB/D- failed ['error: /USB/D+ and /USB/D- differ by 52.8 ps, limit 25 ps'] | przesłuch: passed
+   para? ETH_TXP ETH_TXN passed [] | przesłuch: warning
+   para? ETH_TX_P ETH_TX_N failed ['error: ETH_TX_P and ETH_TX_N differ by 52.8 ps, limit 50 ps'] | przesłuch: passed
+   para? CANH CANL passed [] | przesłuch: warning
+   para? CAN_H CAN_L passed [] | przesłuch: warning
+   para? RS485_A RS485_B passed [] | przesłuch: warning
+   para? Net-(J1-D+) Net-(J1-D-) passed [] | przesłuch: warning
+   para? HDMI_TX0P HDMI_TX0N passed [] | przesłuch: warning
+   para? USB_DP1 USB_DM1 passed [] | przesłuch: warning
+   para? USB1_DP USB1_DN failed ['error: USB1_DP and USB1_DN differ by 52.8 ps, limit 25 ps'] | przesłuch: passed
+   para? TD+ TD- warning ['warning: TD+ and TD- differ by 52.8 ps, limit 50 ps'] | przesłuch: passed
+   para? USB_DP_R USB_DM_R passed [] | przesłuch: warning
+== Z28 węzeł przełączający, 20 x 10 mm
+   SW failed ['error: SW copper is 200.0 mm²'] | z `nets`: failed
+   LX failed ['error: LX copper is 200.0 mm²'] | z `nets`: failed
+   PH failed ['error: PH copper is 200.0 mm²'] | z `nets`: failed
+   SW_NODE failed ['error: SW_NODE copper is 200.0 mm²'] | z `nets`: failed
+   BUCK_SW failed ['error: BUCK_SW copper is 200.0 mm²'] | z `nets`: failed
+   VSW passed [] | z `nets`: failed
+   PHASE passed [] | z `nets`: failed
+   PHASE_A passed [] | z `nets`: failed
+   3V3_SW passed [] | z `nets`: passed
+   SW_3V3 passed [] | z `nets`: passed
+   Net-(L1-Pad1) passed [] | z `nets`: failed
+   Net-(U1-SW) failed ['error: Net-(U1-SW) copper is 200.0 mm²'] | z `nets`: failed
+   SW1 passed [] | z `nets`: passed
+   SWITCH passed [] | z `nets`: passed
+== Z29 ścieżka w strefie
+   strefa 80 mm²: ['warning', ['warning: SW copper is 80.0 mm²']]
+   + 28 mm² ścieżek w środku: ['failed', ['error: SW copper is 108.0 mm²']]
+== Z30 dławik 'Shielded'
+   10uH bez C wejściowego | converter-loop ['warning', ['warning: buck U1 with L1 has no ceramic capacitor between +12V and ground'], ['buck U1 with L1: no place for a snubber']] | inductor-leakage ['failed', ['error: L1 is 6.0 mm from Y1, on the same side']]
+   10uH Shielded bez C wejściowego | converter-loop ['passed', [], []] | inductor-leakage ['passed', []]
+   10uH Unshielded bez C wejściowego | converter-loop ['passed', [], []] | inductor-leakage ['passed', []]
+   10uH C1 | converter-loop ['passed', [], ['buck U1 with L1: 1.0 mm from +12V through C1 (10uF) and back from ground, no place for a snubber']] | inductor-leakage ['failed', ['error: L1 is 6.0 mm from Y1, on the same side']]
+== Z32, Z33, Z34 skew
+   P: F, N: F-B-F, te same długości ['passed', []]
+   USB, odgałęzienie 6 mm do punktu pomiarowego ['failed', ['error: USB_DP and USB_DM differ by 33.0 ps, limit 25 ps']]
+   USB, prawdziwa różnica 6 mm ukryta odgałęzieniem drugiej linii ['passed', []]
+   HDMI różnica 1 mm ['failed', ['error: HDMI_CLK_P and HDMI_CLK_N differ by 5.5 ps, limit 5 ps']]
+== Z37
+   siatka 10 mm, radio 2,4 GHz: ['passed', [], ['farthest ground copper is 7.1 mm from a ground via']]
+== N01 przelotka dokładnie w środku pola zacisku liczona dwa razy
+   przesunięcie 0.0 ['warning: D1 has 0.8 mm of track and via to the ground plane, more than 0.1 mm']
+   przesunięcie 0.01 ['warning: D1 has 1.6 mm of track and via to the ground plane, more than 0.1 mm']
+   przesunięcie 0.1 ['warning: D1 has 1.6 mm of track and via to the ground plane, more than 0.1 mm']

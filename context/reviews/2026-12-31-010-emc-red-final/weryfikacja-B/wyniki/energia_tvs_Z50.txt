@@ -1,0 +1,7 @@
+8/20: czoło 7.98 us, półszczyt 20.00 us, przeregulowanie ujemne -0.33
+8/20 (tylko dodatnia część): Vbr/Vc=1.0: energia/(P_szczyt*T) = 0.90; dla 1 kW i 20 us: 18.1 mJ
+8/20 (tylko dodatnia część): Vbr/Vc=0.8: energia/(P_szczyt*T) = 0.85; dla 1 kW i 20 us: 17.0 mJ
+8/20 (tylko dodatnia część): Vbr/Vc=0.65: energia/(P_szczyt*T) = 0.81; dla 1 kW i 20 us: 16.2 mJ
+10/1000: Vbr/Vc=1.0: energia/(P_szczyt*T) = 1.42; dla 1 kW i 20 us: 28.5 mJ
+10/1000: Vbr/Vc=0.8: energia/(P_szczyt*T) = 1.28; dla 1 kW i 20 us: 25.7 mJ
+10/1000: Vbr/Vc=0.65: energia/(P_szczyt*T) = 1.18; dla 1 kW i 20 us: 23.5 mJ

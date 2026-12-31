@@ -1,0 +1,131 @@
+### a) GND | +3V3, a ground via 0.8 mm away, no capacitor on the whole board
+✓ EMCValidator.return-path (0.00s)
+OK (18 tests, 17 assertions, 1 skipped)
+exit code 0
+### b) GND | +3V3, 100 nF from +3V3 to GND beside the signal via, as routing.md asks
+✗ EMCValidator.return-path (0.00s)
+  SPI_CLK via at 20.00,20.00 has no ground via within 1.0 mm; the nearest is 1.56 mm away; a GND via fits at 20.00,19.20, 0.80 mm away
+exit code 1
+### c) GND | +3V3, nothing beside the via: what the finding proposes
+✗ EMCValidator.return-path (0.00s)
+  SPI_CLK via at 20.00,20.00 has no ground via within 1.0 mm; the nearest is 22.36 mm away; a GND via fits at 20.00,19.20, 0.80 mm away
+exit code 1
+### d) GND | GND, a ground via 0.8 mm away: right
+✓ EMCValidator.return-path (0.00s)
+exit code 0
+### r01c
+  moved 0,0 turned 0:
+      return-path failed
+      SPI_CLK via at .. has no ground via within 1.0 mm; the nearest is 22.36 mm away
+      In1.Cu and In2.Cu: f10 1191.0 MHz, f01 1786.5 MHz, f11 2147.1 MHz
+  moved 100.37,50.73 turned 0:
+      return-path failed
+      SPI_CLK via at .. has no ground via within 1.0 mm; the nearest is 22.36 mm away
+      In1.Cu and In2.Cu: f10 1191.0 MHz, f01 1786.5 MHz, f11 2147.1 MHz
+  moved 101.1,51.9 turned 0:
+      return-path failed
+      SPI_CLK via at .. has no ground via within 1.0 mm; the nearest is 22.36 mm away
+      In1.Cu and In2.Cu: f10 1191.0 MHz, f01 1786.5 MHz, f11 2147.1 MHz
+  moved 120,80 turned 30:
+      return-path failed
+      SPI_CLK via at .. has no ground via within 1.0 mm; the nearest is 22.36 mm away
+      In1.Cu and In2.Cu: f10 993.0 MHz, f01 1105.5 MHz, f11 1486.0 MHz
+  moved 150,90 turned 90:
+      return-path failed
+      SPI_CLK via at .. has no ground via within 1.0 mm; the nearest is 22.36 mm away
+      In1.Cu and In2.Cu: f10 1786.5 MHz, f01 1191.0 MHz, f11 2147.1 MHz
+### r03a40
+  moved 0,0 turned 0:
+      via-stitching warning
+      crosstalk failed
+      ADC_IN and SPI_CLK on F.Cu run 40.0 mm with 0.15 mm between the edges, under 0.63 mm, near ..
+      no ground stitching vias
+      In1.Cu and In2.Cu: f10 1191.0 MHz, f01 1786.5 MHz, f11 2147.1 MHz
+  moved 100.37,50.73 turned 0:
+      via-stitching warning
+      crosstalk failed
+      ADC_IN and SPI_CLK on F.Cu run 40.0 mm with 0.15 mm between the edges, under 0.63 mm, near ..
+      no ground stitching vias
+      In1.Cu and In2.Cu: f10 1191.0 MHz, f01 1786.5 MHz, f11 2147.1 MHz
+  moved 101.1,51.9 turned 0:
+      via-stitching warning
+      crosstalk failed
+      ADC_IN and SPI_CLK on F.Cu run 40.0 mm with 0.15 mm between the edges, under 0.63 mm, near ..
+      no ground stitching vias
+      In1.Cu and In2.Cu: f10 1191.0 MHz, f01 1786.5 MHz, f11 2147.1 MHz
+  moved 120,80 turned 30:
+      via-stitching warning
+      crosstalk failed
+      ADC_IN and SPI_CLK on F.Cu run 40.0 mm with 0.15 mm between the edges, under 0.63 mm, near ..
+      no ground stitching vias
+      In1.Cu and In2.Cu: f10 993.0 MHz, f01 1105.5 MHz, f11 1486.0 MHz
+  moved 150,90 turned 90:
+      via-stitching warning
+      crosstalk failed
+      ADC_IN and SPI_CLK on F.Cu run 40.0 mm with 0.15 mm between the edges, under 0.63 mm, near ..
+      no ground stitching vias
+      In1.Cu and In2.Cu: f10 1786.5 MHz, f01 1191.0 MHz, f11 2147.1 MHz
+### r06_18
+  moved 0,0 turned 0:
+      via-stitching warning
+      farthest ground copper, at .. is 18.7 mm from a ground via, above 14.3 mm at .. MHz
+      In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+  moved 100.37,50.73 turned 0:
+      via-stitching warning
+      farthest ground copper, at .. is 18.7 mm from a ground via, above 14.3 mm at .. MHz
+      In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+  moved 101.1,51.9 turned 0:
+      via-stitching warning
+      farthest ground copper, at .. is 18.7 mm from a ground via, above 14.3 mm at .. MHz
+      In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+  moved 120,80 turned 30:
+      via-stitching warning
+      farthest ground copper, at .. is 18.2 mm from a ground via, above 14.3 mm at .. MHz
+      In1.Cu and In2.Cu: f10 564.4 MHz, f01 599.1 MHz, f11 823.1 MHz
+  moved 150,90 turned 90:
+      via-stitching warning
+      farthest ground copper, at .. is 18.7 mm from a ground via, above 14.3 mm at .. MHz
+      In1.Cu and In2.Cu: f10 893.3 MHz, f01 714.6 MHz, f11 1143.9 MHz
+### r06_20
+  moved 0,0 turned 0:
+      In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+  moved 100.37,50.73 turned 0:
+      In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+  moved 101.1,51.9 turned 0:
+      In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+  moved 120,80 turned 30:
+      In1.Cu and In2.Cu: f10 564.4 MHz, f01 599.1 MHz, f11 823.1 MHz
+  moved 150,90 turned 90:
+      In1.Cu and In2.Cu: f10 893.3 MHz, f01 714.6 MHz, f11 1143.9 MHz
+### r06_21
+  moved 0,0 turned 0:
+      via-stitching warning
+      farthest ground copper, at .. is 26.1 mm from a ground via, above 14.3 mm at .. MHz
+      In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+  moved 100.37,50.73 turned 0:
+      via-stitching warning
+      farthest ground copper, at .. is 26.1 mm from a ground via, above 14.3 mm at .. MHz
+      In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+  moved 101.1,51.9 turned 0:
+      via-stitching warning
+      farthest ground copper, at .. is 26.1 mm from a ground via, above 14.3 mm at .. MHz
+      In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+  moved 120,80 turned 30:
+      via-stitching warning
+      farthest ground copper, at .. is 25.6 mm from a ground via, above 14.3 mm at .. MHz
+      In1.Cu and In2.Cu: f10 564.4 MHz, f01 599.1 MHz, f11 823.1 MHz
+  moved 150,90 turned 90:
+      via-stitching warning
+      farthest ground copper, at .. is 26.1 mm from a ground via, above 14.3 mm at .. MHz
+      In1.Cu and In2.Cu: f10 893.3 MHz, f01 714.6 MHz, f11 1143.9 MHz
+### r06row
+  moved 0,0 turned 0:
+      F.Cu and B.Cu: f10 794.0 MHz, f01 11910.0 MHz, f11 11936.5 MHz
+  moved 100.37,50.73 turned 0:
+      F.Cu and B.Cu: f10 794.0 MHz, f01 11910.0 MHz, f11 11936.5 MHz
+  moved 101.1,51.9 turned 0:
+      F.Cu and B.Cu: f10 794.0 MHz, f01 11910.0 MHz, f11 11936.5 MHz
+  moved 120,80 turned 30:
+      F.Cu and B.Cu: f10 882.9 MHz, f01 1423.6 MHz, f11 1675.1 MHz
+  moved 150,90 turned 90:
+      F.Cu and B.Cu: f10 11910.0 MHz, f01 794.0 MHz, f11 11936.5 MHz

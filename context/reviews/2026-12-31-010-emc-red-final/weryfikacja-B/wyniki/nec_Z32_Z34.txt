@@ -1,0 +1,10 @@
+Z32: droga pionowa 1.6 mm, εr 4.4: 11.2 ps na jedno przejście, dwa przejścia 22.4 ps
+Z32: droga pionowa 1.2 mm, εr 4.4: 8.4 ps na jedno przejście, dwa przejścia 16.8 ps
+Z32: droga pionowa 0.8 mm, εr 4.4: 5.6 ps na jedno przejście, dwa przejścia 11.2 ps
+     z pojemnością pola przelotki (0,3-0,5 pF na 50 Ohm: +7,5-12 ps na przejście): efektywnie do 23.7 ps
+Z34: zegar TMDS 225 MHz (Tbit 444 ps): 0,15 Tbit = 67 ps, 0,4 Tbit = 178 ps
+Z34: zegar TMDS 340 MHz (Tbit 294 ps): 0,15 Tbit = 44 ps, 0,4 Tbit = 118 ps
+Z34: zegar TMDS 600 MHz (Tbit 167 ps): 0,15 Tbit = 25 ps, 0,4 Tbit = 67 ps
+Z34: rozsunięcie 5 ps = 0.9 mm na zewnątrz; sygnał współbieżny wobec różnicowego przy 1,125 GHz: -35 dB
+Z34: rozsunięcie 20 ps = 3.6 mm na zewnątrz; sygnał współbieżny wobec różnicowego przy 1,125 GHz: -23 dB
+Z34: rozsunięcie 66 ps = 12.0 mm na zewnątrz; sygnał współbieżny wobec różnicowego przy 1,125 GHz: -13 dB

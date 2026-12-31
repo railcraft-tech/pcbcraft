@@ -1,0 +1,52 @@
+### 4 layers, h = 0.21 mm, clock beside ADC_IN, edge gap 0.15 mm, 40 mm side by side
+-- pieces of 40 mm in one straight line
+✗ EMCValidator.crosstalk (0.00s)
+  ADC_IN and SPI_CLK on F.Cu run 40.0 mm with 0.15 mm between the edges, under 0.63 mm, near 30.00,15.18
+exit code 1
+-- pieces of 10 mm in one straight line
+✗ EMCValidator.crosstalk (0.00s)
+  ADC_IN and SPI_CLK on F.Cu run 10.0 mm with 0.15 mm between the edges, under 0.63 mm, near 15.00,15.18
+exit code 1
+-- pieces of 5 mm in one straight line
+✗ EMCValidator.crosstalk (0.00s)
+  ADC_IN and SPI_CLK on F.Cu run 5.0 mm with 0.15 mm between the edges, under 0.63 mm, near 12.50,15.18
+exit code 1
+-- pieces of 4.4 mm in one straight line
+✓ EMCValidator.crosstalk (0.00s)
+exit code 0
+-- pieces of 2 mm in one straight line
+✓ EMCValidator.crosstalk (0.00s)
+exit code 0
+-- pieces of 4 mm, each 5 um up or down (a line drawn in steps)
+✓ EMCValidator.crosstalk (0.00s)
+exit code 0
+### 2 layers, h = 1.51 mm, 0.2 mm tracks, 40 mm
+-- gap 0.35
+✗ EMCValidator.crosstalk (0.00s)
+  ADC_IN and SPI_CLK on F.Cu run 40.0 mm with 0.35 mm between the edges, under 0.40 mm, near 30.00,15.28
+exit code 1
+-- gap 0.39
+✗ EMCValidator.crosstalk (0.00s)
+  ADC_IN and SPI_CLK on F.Cu run 40.0 mm with 0.39 mm between the edges, under 0.40 mm, near 30.00,15.29
+exit code 1
+-- gap 0.41
+✓ EMCValidator.crosstalk (0.00s)
+exit code 0
+-- gap 0.6
+✓ EMCValidator.crosstalk (0.00s)
+exit code 0
+-- gap 1.0
+✓ EMCValidator.crosstalk (0.00s)
+exit code 0
+### 4 layers, h = 0.21 mm
+-- gap 0.41
+✗ EMCValidator.crosstalk (0.00s)
+  ADC_IN and SPI_CLK on F.Cu run 40.0 mm with 0.41 mm between the edges, under 0.63 mm, near 30.00,15.30
+exit code 1
+-- gap 0.6
+✗ EMCValidator.crosstalk (0.00s)
+  ADC_IN and SPI_CLK on F.Cu run 40.0 mm with 0.60 mm between the edges, under 0.63 mm, near 30.00,15.40
+exit code 1
+-- gap 0.64
+✓ EMCValidator.crosstalk (0.00s)
+exit code 0

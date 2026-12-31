@@ -1,0 +1,30 @@
+--- royalblue54L_feather
+! EMCValidator.decoupling (0.00s)
+  +BATT has no capacitor of 1 µF or less
+  VSYS has no capacitor of 1 µF or less
+! EMCValidator.io-filtering (0.00s)
+--
+✓ EMCValidator.converter-loop (0.00s)
+  buck U2 with L1: 2.2 mm and about 1.5 nH from VSYS through C2 (10uF) and back from ground, no place for a snubber
+✓ EMCValidator.clock-routing (0.00s)
+✓ EMCValidator.via-stitching (0.00s)
+--
+✓ EMCValidator.esd-path (0.00s)
+✓ EMCValidator.port-protection (0.00s)
+  no pin was looked at, because product.ports in pcbcraft.yaml does not say what a cable or a hand reaches. By their names these could be J1, J2, J3, J4, J5, J6, J8
+✓ EMCValidator.inductor-leakage (0.00s)
+--- dnp
+! EMCValidator.decoupling (0.00s)
+  +BATT has no capacitor of 1 µF or less
+  VSYS has no capacitor of 1 µF or less
+! EMCValidator.io-filtering (0.00s)
+--
+! EMCValidator.converter-loop (0.00s)
+  buck U2 with L1: no place for a snubber
+  buck U2 with L1 has no ceramic capacitor between VSYS and ground
+✓ EMCValidator.clock-routing (0.00s)
+--
+✓ EMCValidator.esd-path (0.00s)
+✓ EMCValidator.port-protection (0.00s)
+  no pin was looked at, because product.ports in pcbcraft.yaml does not say what a cable or a hand reaches. By their names these could be J1, J2, J3, J4, J5, J6, J8
+✓ EMCValidator.inductor-leakage (0.00s)

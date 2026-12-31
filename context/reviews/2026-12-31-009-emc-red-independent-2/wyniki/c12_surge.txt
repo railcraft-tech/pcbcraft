@@ -1,0 +1,6 @@
+level 1 kV, source charged to 1082 V
+generator alone (0.941 ohm)    open:   1000 V, front 1.67*(t90-t30) 1.47 us, half value  50.7 us (virtual), width 50.0 us  | short:  499.1 A, front 1.25*(t90-t10) 7.65 us, Td=1.18*Tw 19.7 us, undershoot -28 %
+lines, 18 uF                   open:   1009 V, front 1.67*(t90-t30) 1.48 us, half value  50.5 us (virtual), width 49.8 us  | short:  483.4 A, front 1.25*(t90-t10) 7.04 us, Td=1.18*Tw 16.6 us, undershoot -47 %
+earth, 9 uF + 10 ohm           open:   1000 V, front 1.67*(t90-t30) 1.47 us, half value  50.7 us (virtual), width 50.0 us  | short:   83.0 A, front 1.25*(t90-t10) 2.72 us, Td=1.18*Tw 25.0 us, undershoot -8 %
+signal, 0.5 uF + 40 ohm        open:   1000 V, front 1.67*(t90-t30) 1.47 us, half value  50.7 us (virtual), width 50.0 us  | short:   22.0 A, front 1.25*(t90-t10) 1.46 us, Td=1.18*Tw 14.0 us, undershoot -11 %
+standard: open 1.2 us +-30 %, 50 us +-20 %; short 8 us +-20 %, 20 us +-20 %; 1 kV: 500 A (2 ohm, 18 uF), 83.3 A (12 ohm), 23.8 A (42 ohm); undershoot up to 30 %

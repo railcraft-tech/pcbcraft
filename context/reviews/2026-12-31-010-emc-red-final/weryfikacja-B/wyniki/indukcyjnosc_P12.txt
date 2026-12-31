@@ -1,0 +1,8 @@
+4w L=3 w=0.2: program 1.183 1.143 0.04058  | wzór ścieżki 1.05 nH + przelotka ~0.08 (JG)
+4w L=10 w=0.2: program 4.064 4.023 0.04058  | wzór ścieżki 3.78 nH + przelotka ~0.08 (JG)
+4w L=10 w=0.5: program 2.636 2.595 0.04058  | wzór ścieżki 2.42 nH + przelotka ~0.08 (JG)
+4w L=20 w=0.3: program 6.88 6.84 0.04058  | wzór ścieżki 6.44 nH + przelotka ~0.08 (JG)
+2w L=3 w=0.2: program 2.779 1.95 0.8289  | wzór ścieżki 2.07 nH + przelotka ~1.21 (JG)
+2w L=10 w=0.2: program 8.362 7.533 0.8289  | wzór ścieżki 7.45 nH + przelotka ~1.21 (JG)
+2w L=10 w=0.5: program 6.768 5.939 0.8289  | wzór ścieżki 5.97 nH + przelotka ~1.21 (JG)
+2w L=20 w=0.3: program 15.05 14.22 0.8289  | wzór ścieżki 13.85 nH + przelotka ~1.21 (JG)

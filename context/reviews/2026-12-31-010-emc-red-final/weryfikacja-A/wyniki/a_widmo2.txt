@@ -1,0 +1,23 @@
+== Z04: ton za końcem zakresu; odczyt na końcu zakresu
+  gauss: RBW 100 kHz 48.33, 120 kHz 50.98, różnica 2.65 dB, granica programu 1.58 dB
+  sync4: RBW 100 kHz 48.87, 120 kHz 50.98, różnica 2.11 dB, granica programu 1.58 dB
+  program, ślad RBW 100k, limit peak 120k: passed
+     the smallest margin: 48.3 dBµV at 230 MHz is 1.7 dB below the limit of 50.0 dBµV
+  program, ślad RBW 120k: failed
+     error: 51.0 dBµV at 230 MHz is 1.0 dB above the limit of 50.0 dBµV
+     the smallest margin: 51.0 dBµV at 230 MHz is 1.0 dB above the limit of 50.0 dBµV
+  ton w środku zakresu: maksimum śladu to sam ton w obu RBW, więc pomyłka dotyczy tylko końców i stopni limitu
+== Z04b: RBW 1 MHz, wymagane 120 kHz, silny ton 500 kHz za końcem zakresu
+  ton 70: odczyt 1 MHz na końcu 64.0, odczyt 120 kHz tam -348; program: failed (bez wyniku) ['error: 64.0 dBµV at 230 MHz is 14.0 dB above the limit of 50.0 dBµV, which decides nothing: measure again there, peak with 120 kHz']
+  ton 75: odczyt 1 MHz na końcu 69.0, odczyt 120 kHz tam -343; program: failed ['error: 69.0 dBµV at 230 MHz is 19.0 dB above the limit of 50.0 dBµV']
+  ton 80: odczyt 1 MHz na końcu 74.0, odczyt 120 kHz tam -338; program: failed ['error: 74.0 dBµV at 230 MHz is 24.0 dB above the limit of 50.0 dBµV']
+== Z05: przemiatanie swept, log, 150 kHz-30 MHz, RBW 9 kHz; prawdziwe f0 wobec wpisanych 500 kHz
+  punktów 401 ['495k:failed', '490k:failed', '485k:passed', '480k:passed', '475k:passed', '456k:passed']
+  punktów 1001 ['495k:failed', '490k:failed', '485k:passed', '480k:passed', '475k:passed', '456k:passed']
+  punktów 2001 ['495k:failed', '490k:passed', '485k:passed', '480k:passed', '475k:passed', '456k:passed']
+  punktów 8001 ['495k:failed', '490k:passed', '485k:passed', '480k:passed', '475k:passed', '456k:passed']
+== Z06: ujemne designMarginDb
+  rezerwa -3 -> passed ['b 1000000 Hz level 52.000 limit 50.000 margin -2.000 dB at_or_below_limit_screen'] []
+  rezerwa 0 -> failed ['citation: x'] ['b 1000000 Hz level 52.000 limit 50.000 margin -2.000 dB above_limit_screen']
+  rezerwa 3 -> failed ['citation: x'] ['b 1000000 Hz level 52.000 limit 50.000 margin -2.000 dB above_limit_screen']
+  SpectrumLimits reserve -3dB: ('failed (bez wyniku)', ['error: l: a reserve is not below 0'], [])

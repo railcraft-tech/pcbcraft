@@ -1,0 +1,167 @@
+    Finished `test` profile [unoptimized] target(s) in 55.84s
+     Running unittests src/lib.rs (/dev/shm/emcrev/target/debug/build/pcbcraft-application/8e083ca2c6a3ae6d/out/pcbcraft_application-8e083ca2c6a3ae6d)
+running 12 tests
+test validate::emc::probe_emc::a_dnp_capacitor ... 
+## A1 C1 100nF fitted
+  Passed decoupling
+  not passed in the whole run: harmonic-limits=Skipped
+## A2 C1 100nF NOT FITTED (DNP)
+  Passed decoupling
+  not passed in the whole run: harmonic-limits=Skipped
+## A3 C1 is 22pF
+  Passed decoupling
+  not passed in the whole run: harmonic-limits=Skipped
+ok
+test validate::emc::probe_emc::b_dnp_clamp ... 
+## B1 USB, only a TVS, fitted, product.ports given
+  Passed io-filtering
+  Passed esd-path
+  Passed port-protection
+  not passed in the whole run: via-stitching=Warning, harmonic-limits=Skipped
+## B2 USB, only a TVS, NOT FITTED, product.ports given
+  Passed io-filtering
+  Passed esd-path
+  Failed port-protection
+      - J1.1, DATA, has nothing before U1: no clamp and no filter
+      note: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+  not passed in the whole run: via-stitching=Warning, port-protection=Failed, harmonic-limits=Skipped
+## B3 USB, only a TVS, NOT FITTED, no product.ports
+  Passed io-filtering
+  Passed esd-path
+  Passed port-protection
+      note: no pin was looked at, because product.ports in pcbcraft.yaml does not say what a cable or a hand reaches. By their names these could be J1
+  not passed in the whole run: via-stitching=Warning, harmonic-limits=Skipped
+ok
+test validate::emc::probe_emc::c_one_filter_for_all_pins ... 
+## C1 USB: a ferrite in VBUS only, D+ and D- bare, no product.ports
+  Passed io-filtering
+  Passed port-protection
+      note: no pin was looked at, because product.ports in pcbcraft.yaml does not say what a cable or a hand reaches. By their names these could be J1
+  not passed in the whole run: harmonic-limits=Skipped
+ok
+test validate::emc::probe_emc::d_crosstalk ... 
+## D1 2 layers, H 1.5, W 0.2, gap 0.41 mm, 90 mm in one piece
+  Passed crosstalk
+  not passed in the whole run: harmonic-limits=Skipped
+## D2 2 layers, gap 0.10 mm, 90 mm in one piece
+  Failed crosstalk
+      - ADC_IN and SPI_CLK on F.Cu run 90.0 mm with 0.10 mm between the edges, under 0.40 mm, near 50.00,38.15
+  not passed in the whole run: crosstalk=Failed, harmonic-limits=Skipped
+## D3 2 layers, gap 0.10 mm, the same 90 mm in pieces of 4.5 mm
+  Passed crosstalk
+  not passed in the whole run: harmonic-limits=Skipped
+## D4 4 layers, H 0.2, gap 0.10 mm, 90 mm on F.Cu
+  Failed crosstalk
+      - ADC_IN and SPI_CLK on F.Cu run 90.0 mm with 0.10 mm between the edges, under 0.60 mm, near 50.00,38.15
+  not passed in the whole run: crosstalk=Failed, harmonic-limits=Skipped
+## D5 4 layers, gap 0.10 mm, 90 mm on In2.Cu
+  Passed crosstalk
+  not passed in the whole run: harmonic-limits=Skipped
+ok
+test validate::emc::probe_emc::e_stackup ... 
+## E1 six layers S/GND/S/S/+3V3/S
+  Failed stackup
+      - In2.Cu and In3.Cu are adjacent signal layers
+  not passed in the whole run: stackup=Failed, harmonic-limits=Skipped
+## E2 six layers S/GND/S/S/GND/S
+  Warning stackup
+      - In2.Cu and In3.Cu are adjacent signal layers between the ground planes on In1.Cu and In4.Cu; route them at right angles
+  not passed in the whole run: via-stitching=Warning, stackup=Warning, harmonic-limits=Skipped
+## E3 S/GND/S/S, 26 % pour of +3V3 on In2, a clock on B.Cu beside it
+  Passed ground-plane
+  Warning clock-routing
+      - SPI_CLK has 100% of its length on an outer layer, 60.0 mm of it without a whole plane below
+  Passed stackup
+  not passed in the whole run: clock-routing=Warning, harmonic-limits=Skipped
+ok
+test validate::emc::probe_emc::f_reference_change ... 
+## F1 S/GND/+3V3/S, a clock through the board, no ground via, no capacitor
+  Failed return-path
+      - SPI_CLK via at 40.00,40.00 has no ground via within 1.0 mm; the board has none
+  not passed in the whole run: return-path=Failed, harmonic-limits=Skipped
+## F2 the same with a ground via beside it, still NO capacitor between GND and +3V3
+  Passed return-path
+  not passed in the whole run: harmonic-limits=Skipped
+ok
+test validate::emc::probe_emc::g_split_plane ... 
+## G1 2 layers, GND cut in two halves with 2 mm between, a clock of 60 mm across the cut
+  Passed ground-plane
+  Passed clock-routing
+  Passed return-path
+      - no signal vias
+  not passed in the whole run: harmonic-limits=Skipped
+## G2 2 layers, 80 mm of a clock with no ground below at all (pour on 62 %)
+  Passed ground-plane
+  Passed clock-routing
+  Passed return-path
+      - no signal vias
+  not passed in the whole run: board-edge=Warning, harmonic-limits=Skipped
+ok
+test validate::emc::probe_emc::h_ports ... 
+## H1 a ferrite bead alone in front of a chip
+  Passed port-protection
+  not passed in the whole run: harmonic-limits=Skipped
+## H2 a 10 uH coil alone
+  Warning port-protection
+      - J1.1, SENSE, has only L1 before U1: no clamp and no filter
+      note: a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+  not passed in the whole run: io-filtering=Failed, port-protection=Warning, harmonic-limits=Skipped
+## H3 10 ohm and 100 nF
+  Passed port-protection
+  not passed in the whole run: io-filtering=Failed, harmonic-limits=Skipped
+## H4 10 ohm into a supply that has NO capacitor on the whole board
+  Passed port-protection
+  not passed in the whole run: decoupling=Failed, io-filtering=Failed, harmonic-limits=Skipped
+## H5 a chip straight on the connector, no product.ports in pcbcraft.yaml
+  Passed port-protection
+      note: no pin was looked at, because product.ports in pcbcraft.yaml does not say what a cable or a hand reaches. By their names these could be J1
+  not passed in the whole run: io-filtering=Warning, harmonic-limits=Skipped
+ok
+test validate::emc::probe_emc::i_switch_node ... 
+## I a switch node of 400 mm2 called SW
+  Failed switching-copper
+      - SW copper is 400.0 mm²
+  not passed in the whole run: switching-copper=Failed, harmonic-limits=Skipped
+## I a switch node of 400 mm2 called PHASE
+  Passed switching-copper
+  not passed in the whole run: harmonic-limits=Skipped
+## I a switch node of 400 mm2 called VSW
+  Passed switching-copper
+  not passed in the whole run: harmonic-limits=Skipped
+## I a switch node of 400 mm2 called SW1
+  Passed switching-copper
+  not passed in the whole run: harmonic-limits=Skipped
+## I a switch node of 400 mm2 called BUCK_SW
+  Failed switching-copper
+      - BUCK_SW copper is 400.0 mm²
+  not passed in the whole run: switching-copper=Failed, harmonic-limits=Skipped
+ok
+test validate::emc::probe_emc::j_stitching ... 
+## J a square grid of ground vias, pitch 14 mm, 500 MHz
+  Passed via-stitching
+      - farthest ground copper is 8.5 mm from a ground via
+  not passed in the whole run: harmonic-limits=Skipped
+## J a square grid of ground vias, pitch 20 mm, 500 MHz
+  Passed via-stitching
+      - farthest ground copper is 14.1 mm from a ground via
+  not passed in the whole run: harmonic-limits=Skipped
+## J a square grid of ground vias, pitch 24 mm, 500 MHz
+  Warning via-stitching
+      - farthest ground copper, at 36.00,36.00, is 17.0 mm from a ground via, above 14.3 mm at 500 MHz
+  not passed in the whole run: via-stitching=Warning, harmonic-limits=Skipped
+ok
+test validate::emc::probe_emc::k_crystal_frequency ... 
+## K1 frequencies: SYSCK (the net)
+  Warning clock-routing
+      - SYSCK is 90.0 mm of clock routing, past 28.6 mm
+  not passed in the whole run: clock-routing=Warning, harmonic-limits=Skipped
+## K2 frequencies: Y1 (the part)
+  Passed clock-routing
+  not passed in the whole run: harmonic-limits=Skipped
+ok
+test validate::emc::probe_emc::l_island_limit ... 
+## L three separate pieces of GND, nothing joins them
+  Passed ground-plane
+  not passed in the whole run: harmonic-limits=Skipped
+ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 907 filtered out; finished in 0.06s

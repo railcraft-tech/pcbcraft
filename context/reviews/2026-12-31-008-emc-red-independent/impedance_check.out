@@ -1,0 +1,5 @@
+linia 0,2 mm: HJ bez grubosci 48.2, z poprawka na grubosc 44.1 om; Elmer z soldermaska 43,7 om
+para 0,15/0,2 mm: bez grubosci 106.9, z poszerzeniem o 0.031 mm 94.9 om
+opoznienie na zewnatrz W 0.2 H 0.2: 5.94 ps/mm (kod 5,5); wewnatrz er 4,4: 7.00 ps/mm (kod 7); L' 0.42 nH/mm (esd-path przyjmuje 0,7)
+opoznienie na zewnatrz W 0.15 H 0.1: 6.03 ps/mm (kod 5,5); wewnatrz er 4,4: 7.00 ps/mm (kod 7); L' 0.35 nH/mm (esd-path przyjmuje 0,7)
+opoznienie na zewnatrz W 0.3 H 1.5: 5.74 ps/mm (kod 5,5); wewnatrz er 4,4: 7.00 ps/mm (kod 7); L' 0.74 nH/mm (esd-path przyjmuje 0,7)

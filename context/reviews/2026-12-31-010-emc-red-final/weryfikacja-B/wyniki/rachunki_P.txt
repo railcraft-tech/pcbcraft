@@ -1,0 +1,28 @@
+P17: tr*c/(2 sqrt er)= [np.float64(71.5), np.float64(35.7)] mm (1 ns, 0,5 ns; er 4,4)
+  USB HS 500 ps/6: er_eff 2.8 -> 14.9 mm
+  USB HS 500 ps/6: er_eff 3.0 -> 14.4 mm
+  USB HS 500 ps/6: er_eff 3.3 -> 13.8 mm
+  USB HS 500 ps/6: er_eff 4.4 -> 11.9 mm
+P14: Q=8kV*150pF= 1.2 uC; na 1 uF 1.2 V
+P13: EIRP 17+2-1= 18 ; S=10 W/m2 odpowiada E= 61.399602476789305 V/m (Z0=120pi), 61.3783349399444
+   r(10 W/m2, 18 dBm)= 2.240758579746584 cm; r(61 V/m)= 2.255437476113037 cm
+P04: 0 dBm/50 = 106.98970004336019 dBuV; 75 om 108.750612633917
+P08: lambda/20 500 MHz er4.4: 14.292044662049022 mm; 125 MHz: 57.16817864819609
+P10: opoznienie: mikropasek er_eff: [(2.7, np.float64(5.48)), (2.9, np.float64(5.68)), (3.1, np.float64(5.87)), (3.3, np.float64(6.06))] ps/mm; wewnatrz er [(3.9, np.float64(6.59)), (4.2, np.float64(6.84)), (4.4, np.float64(7.0)), (4.6, np.float64(7.15))]
+  L mikropasek w 0.2 h 0.2 : 0.42 nH/mm
+  L mikropasek w 0.3 h 0.2 : 0.35 nH/mm
+  L mikropasek w 0.5 h 0.2 : 0.26 nH/mm
+  L mikropasek w 0.2 h 1.5 : 0.82 nH/mm
+  L mikropasek w 0.3 h 1.5 : 0.74 nH/mm
+  L mikropasek w 0.5 h 1.5 : 0.64 nH/mm
+  L mikropasek w 1 h 1.5 : 0.5 nH/mm
+  przelotka h 1.6 d 0.3 JG: 0.81 nH/mm; Rosa -0,75: 0.46
+  przelotka h 0.2 d 0.3 JG: 0.4 nH/mm; Rosa -0,75: 0.05
+  przelotka h 1.6 d 0.2 JG: 0.89 nH/mm; Rosa -0,75: 0.54
+  petla 2 x 1 r=0.15: 2.0 nH, obwod 6 -> 0.33 nH/mm
+  petla 3 x 2 r=0.15: 4.5 nH, obwod 10 -> 0.45 nH/mm
+  petla 5 x 3 r=0.15: 8.64 nH, obwod 16 -> 0.54 nH/mm
+  2 A/5 ns*6 nH= 2.4 V
+P05: detektory - lektura; P06: 1.5836249209524964 0.9151498112135028
+P09 100 80 [np.float64(714.6), np.float64(893.3), np.float64(1143.9)] MHz
+P09 60 40 [np.float64(1191.0), np.float64(1786.5), np.float64(2147.1)] MHz

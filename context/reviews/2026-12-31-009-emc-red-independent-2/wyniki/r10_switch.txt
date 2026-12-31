@@ -1,0 +1,41 @@
+-- SW 160 mm2
+✗ EMCValidator.switching-copper (0.00s)
+  SW copper is 160.0 mm²
+exit code 1
+-- SW_3V3 160 mm2
+✓ EMCValidator.switching-copper (0.00s)
+exit code 0
+-- 3V3_SW 160 mm2
+✓ EMCValidator.switching-copper (0.00s)
+exit code 0
+-- /DCDC/16V_PHASE 160 mm2
+✓ EMCValidator.switching-copper (0.00s)
+exit code 0
+-- Net-(U1-SW) 160 mm2
+✗ EMCValidator.switching-copper (0.00s)
+  Net-(U1-SW) copper is 160.0 mm²
+exit code 1
+-- Net-(L1-Pad1) 160 mm2
+✓ EMCValidator.switching-copper (0.00s)
+exit code 0
+-- SW1 160 mm2
+✓ EMCValidator.switching-copper (0.00s)
+exit code 0
+-- VSW 160 mm2
+✓ EMCValidator.switching-copper (0.00s)
+exit code 0
+-- SW_NODE 160 mm2
+✗ EMCValidator.switching-copper (0.00s)
+  SW_NODE copper is 160.0 mm²
+exit code 1
+-- LX 160 mm2
+✗ EMCValidator.switching-copper (0.00s)
+  LX copper is 160.0 mm²
+exit code 1
+### the same copper once as a zone, once with four tracks inside of it: 70 mm2 of copper
+! EMCValidator.switching-copper (0.00s)
+  SW copper is 70.4 mm²
+exit code 0
+✗ EMCValidator.switching-copper (0.00s)
+  SW copper is 112.4 mm²
+exit code 1

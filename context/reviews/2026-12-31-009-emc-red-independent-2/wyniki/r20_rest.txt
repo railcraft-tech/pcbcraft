@@ -1,0 +1,18 @@
+### six layers, F GND sig GND PWR B; heights 0.1 / 0.55 / 0.11 / 0.55 / 0.1. SPI_CLK F.Cu -> In2.Cu, no ground via near
+   clock-routing passed | 
+   return-path passed | no signal via changes its reference plane
+  own: share of the return current of In2 in In3 (0.11 mm away): 83%, in In1 (0.55 mm away): 17%
+### mean impedance: half too low, half too high
+   pair-impedance passed | USB_DP and USB_DM: 92.8 Ω over 40 mm, from 72 to 114 Ω, wanted 90 Ω ± 10 %
+   pair-impedance warning | 
+      warning USB_DP and USB_DM have 113.9 Ω over 40 mm, wanted 90 Ω ± 10 %; mostly 0.16 mm wide and 0.20 mm apart on F.Cu, over In1.Cu
+### clock with a name of its own: clock-routing.nets, and product.frequencies. PIXDATA0 5 mm from the edge... 0.3 mm from the edge of the board
+   board-edge warning | 
+      warning DCLK is 0.35 mm from the board edge, under 0.63 mm, on F.Cu near 30.00,0.45
+  - clock-routing.nets = [DCLK]
+   clock-routing passed | 
+   board-edge warning | 
+      warning DCLK is 0.35 mm from the board edge, under 0.63 mm, on F.Cu near 30.00,0.45
+  - product.frequencies: DCLK
+   board-edge failed | 
+      error DCLK is 0.35 mm from the board edge, under 0.63 mm, on F.Cu near 30.00,0.45

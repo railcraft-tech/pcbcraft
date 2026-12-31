@@ -1,0 +1,163 @@
+== Z46 wejście 24 V, dioda szeregowa, limit 36 V, 500 V, 33 nF
+-- C=2.2uF, 5mA, 3 (domyślnie)
+    burst warning
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 3 pulses: in VIN 23.4 V to 24.5 V
+       . 500 V 3 pulses: between the pulses VIN moves from 23.7 V to 24.5 V, and further in a whole burst
+       . -500 V 3 pulses: in VIN 23.4 V to 24 V
+       . -500 V 3 pulses: VIN still rises when the calculation ends, 24 V at 30 µs, so that is not its highest value: a longer time shows it
+       . -500 V 3 pulses: between the pulses VIN moves from 23.5 V to 24 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+       ! 500 V 3 pulses: VIN still rises when the calculation ends, 24.5 V at 30 µs, and gets above 36 V if it goes on like this: take a longer time
+-- C=2.2uF, 5mA, 75 co 10us
+    burst failed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 75 pulses: in VIN 23.4 V to 43.2 V
+       . 500 V 75 pulses: between the pulses VIN moves from 23.7 V to 43.2 V, and further in a whole burst
+       . -500 V 75 pulses: in VIN 23.4 V to 29.4 V
+       . -500 V 75 pulses: between the pulses VIN moves from 23.5 V to 28.1 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+       ! 500 V 75 pulses: VIN is 43.2 V at 740 µs, above 36 V
+-- C=2.2uF, 5mA, 75 co 200us (5 kHz)
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 75 pulses: in VIN 23.4 V to 28.7 V
+       . 500 V 75 pulses: between the pulses VIN moves from 24.8 V to 28.3 V, and further in a whole burst
+       . -500 V 75 pulses: in VIN 23.4 V to 24 V
+       . -500 V 75 pulses: between the pulses VIN moves from 23.7 V to 23.6 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+-- C=10uF, 50mA, 3 (domyślnie)
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 3 pulses: in VIN 23.4 V to 23.5 V
+       . 500 V 3 pulses: VIN still rises when the calculation ends, 23.5 V at 30 µs, so that is not its highest value: a longer time shows it
+       . 500 V 3 pulses: between the pulses VIN moves from 23.4 V to 23.5 V, and further in a whole burst
+       . -500 V 3 pulses: in VIN 23.4 V to 23.5 V
+       . -500 V 3 pulses: VIN still rises when the calculation ends, 23.5 V at 30 µs, so that is not its highest value: a longer time shows it
+       . -500 V 3 pulses: between the pulses VIN moves from 23.4 V to 23.5 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+-- C=10uF, 50mA, 75 co 10us
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 75 pulses: in VIN 23.4 V to 27.5 V
+       . 500 V 75 pulses: between the pulses VIN moves from 23.4 V to 27.5 V, and further in a whole burst
+       . -500 V 75 pulses: in VIN 23.4 V to 29.1 V
+       . -500 V 75 pulses: between the pulses VIN moves from 23.4 V to 27.3 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+-- C=10uF, 50mA, 75 co 200us (5 kHz)
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 75 pulses: in VIN 23.4 V to 23.9 V
+       . 500 V 75 pulses: between the pulses VIN moves from 23.8 V to 23.6 V, and further in a whole burst
+       . -500 V 75 pulses: in VIN 23.4 V to 23.7 V
+       . -500 V 75 pulses: between the pulses VIN moves from 23.6 V to 23.5 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+-- C=22uF, 100mA, 3 (domyślnie)
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 3 pulses: in VIN 23.4 V to 23.4 V
+       . 500 V 3 pulses: between the pulses VIN moves from 23.4 V to 23.4 V, and further in a whole burst
+       . -500 V 3 pulses: in VIN 23.4 V to 23.4 V
+       . -500 V 3 pulses: VIN still rises when the calculation ends, 23.4 V at 30 µs, so that is not its highest value: a longer time shows it
+       . -500 V 3 pulses: between the pulses VIN moves from 23.4 V to 23.4 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+-- C=22uF, 100mA, 75 co 10us
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 75 pulses: in VIN 23.4 V to 25.2 V
+       . 500 V 75 pulses: between the pulses VIN moves from 23.4 V to 25.1 V, and further in a whole burst
+       . -500 V 75 pulses: in VIN 23.4 V to 28.8 V
+       . -500 V 75 pulses: between the pulses VIN moves from 23.4 V to 28.1 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+-- C=22uF, 100mA, 75 co 200us (5 kHz)
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 75 pulses: in VIN 23.4 V to 23.6 V
+       . 500 V 75 pulses: between the pulses VIN moves from 23.5 V to 23.5 V, and further in a whole burst
+       . -500 V 75 pulses: in VIN 23.4 V to 23.7 V
+       . -500 V 75 pulses: between the pulses VIN moves from 23.5 V to 23.5 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+-- C=100uF, 100mA, 3 (domyślnie)
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 3 pulses: in VIN 23.4 V to 23.4 V
+       . 500 V 3 pulses: between the pulses VIN moves from 23.4 V to 23.4 V, and further in a whole burst
+       . -500 V 3 pulses: in VIN 23.4 V to 23.4 V
+       . -500 V 3 pulses: VIN still rises when the calculation ends, 23.4 V at 30 µs, so that is not its highest value: a longer time shows it
+       . -500 V 3 pulses: between the pulses VIN moves from 23.4 V to 23.4 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+-- C=100uF, 100mA, 75 co 10us
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 75 pulses: in VIN 23.4 V to 24.1 V
+       . 500 V 75 pulses: between the pulses VIN moves from 23.4 V to 24.1 V, and further in a whole burst
+       . -500 V 75 pulses: in VIN 23.4 V to 26.9 V
+       . -500 V 75 pulses: VIN still rises when the calculation ends, 26.9 V at 750 µs, so that is not its highest value: a longer time shows it
+       . -500 V 75 pulses: between the pulses VIN moves from 23.4 V to 26.9 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+-- C=100uF, 100mA, 75 co 200us (5 kHz)
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 75 pulses: in VIN 23.4 V to 23.6 V
+       . 500 V 75 pulses: between the pulses VIN moves from 23.4 V to 23.5 V, and further in a whole burst
+       . -500 V 75 pulses: in VIN 23.4 V to 23.6 V
+       . -500 V 75 pulses: between the pulses VIN moves from 23.4 V to 23.5 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+== Z46 z TVS 24 V przed diodą (26,7/38,9 V)
+-- {}
+    burst warning
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 3 pulses: e tvs 12 fJ
+       . 500 V 3 pulses: this is the energy of 3 pulses, and a whole burst has 75
+       . 500 V 3 pulses: in VIN 23.4 V to 24.5 V
+       . 500 V 3 pulses: between the pulses VIN moves from 23.7 V to 24.5 V, and further in a whole burst
+       . -500 V 3 pulses: e tvs 1.46 µJ
+       . -500 V 3 pulses: this is the energy of 3 pulses, and a whole burst has 75
+       . -500 V 3 pulses: in VIN 23.4 V to 24.1 V
+       . -500 V 3 pulses: between the pulses VIN moves from 23.7 V to 24.1 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+       ! 500 V 3 pulses: VIN still rises when the calculation ends, 24.5 V at 30 µs, and gets above 36 V if it goes on like this: take a longer time
+-- {'pulses': 75}
+    burst failed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 500 V 75 pulses: e tvs 1.46 mJ
+       . 500 V 75 pulses: in VIN 23.4 V to 30.6 V
+       . 500 V 75 pulses: between the pulses VIN moves from 23.7 V to 30.6 V, and further in a whole burst
+       . -500 V 75 pulses: e tvs 255 µJ
+       . -500 V 75 pulses: in VIN 23.4 V to 26.2 V
+       . -500 V 75 pulses: between the pulses VIN moves from 23.7 V to 26.2 V, and further in a whole burst
+       . not simulated: on VIN but not in the circuit: U1
+       . not simulated: on VBUS but not in the circuit: J1
+       ! 500 V 75 pulses: the energy in tvs is 1.46 mJ, above 1 mJ
+== Z67 wejście sygnałowe: 100 pF a 1 nF, 1 kV, R 100 om, C 1 nF, 10k
+-- 100pF
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 1 kV 3 pulses through 100 pF: in X -805 mV to 68.9 V
+       . -1 kV 3 pulses through 100 pF: in X -68.9 V to 805 mV
+       . not simulated: on SIG but not in the circuit: J1, U1
+-- 300pF
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 1 kV 3 pulses through 300 pF: in X -1.85 V to 127 V
+       . -1 kV 3 pulses through 300 pF: in X -127 V to 1.85 V
+       . not simulated: on SIG but not in the circuit: J1, U1
+-- 1nF
+    burst passed
+       . the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+       . 1 kV 3 pulses through 1 nF: in X -3.04 V to 187 V
+       . -1 kV 3 pulses through 1 nF: in X -187 V to 3.04 V
+       . not simulated: on SIG but not in the circuit: J1, U1

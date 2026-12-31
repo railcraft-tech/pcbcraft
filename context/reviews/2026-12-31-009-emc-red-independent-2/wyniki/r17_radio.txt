@@ -1,0 +1,28 @@
+### keepOut [-9,-15.75]..[9,-9.75] (library: up). Where is a via in it?
+  F.Cu rotated   0 deg: ['up']
+  F.Cu rotated  90 deg: ['left']
+  F.Cu rotated 180 deg: ['down']
+  F.Cu rotated 270 deg: ['right']
+  B.Cu rotated   0 deg: ['down']
+  B.Cu rotated  90 deg: ['right']
+  B.Cu rotated 180 deg: ['up']
+  B.Cu rotated 270 deg: ['left']
+### exposure: own numbers
+  18 dBm: S = 10 W/m2 at 2.24 cm; E = 61 V/m at 2.26 cm; at 20 cm 0.126 W/m2
+  21 dBm: S = 10 W/m2 at 3.17 cm; E = 61 V/m at 3.19 cm; at 20 cm 0.250 W/m2
+  33 dBm: S = 10 W/m2 at 12.60 cm; E = 61 V/m at 12.68 cm; at 20 cm 3.969 W/m2
+### one radio near a limit, 2.4 GHz and 5 GHz together over it
+  own: 8.71/10 + 6.92/9.5 = 1.60
+   antenna-keep-out passed
+      note: U1: the area of keepOut, on F.Cu, In1.Cu, In2.Cu, B.Cu
+   antenna-edge warning
+   radiated-power passed
+      note: added up from product.radio and not measured; power density, unwanted emissions, and which antennas the documents of the module allow are not looked at
+      note: U1, wifi, at 5.5 GHz: 30 dBm + 5 dBi - 0 dB = 35 dBm, 1 dB below 36 dBm (x)
+      note: U1, lte, at 1.9 GHz: 24 dBm + 10 dBi - 0 dB = 34 dBm, 2 dB below 36 dBm (x)
+   exposure-distance passed
+      note: an estimate for free space and far from the antenna; it does not hold for what is worn or held, for a large antenna, or beside metal
+      note: each entry alone; what sends at the same time adds up
+      note: U1, wifi, at 5.5 GHz: 35 dBm is below 10 W/m² from 15.9 cm on, and 17 cm is kept (1999/519/EC)
+      note: U1, lte, at 1.9 GHz: 34 dBm is below 9.5 W/m² from 14.5 cm on, and 17 cm is kept (1999/519/EC)
+      warning the area of the antenna of U1 ends 24.2 mm inside the board; most antennas want to be at its edge or beyond it, see the datasheet

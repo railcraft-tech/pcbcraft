@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Rachunki sprawdzajace liczby z kodu i dokumentacji (niezaleznie od kodu)."""
+from math import pi, sqrt, log10
+c = 299.792458  # mm/ns
+def p(name, value, code): print(f"{name:<72} {value:<22} kod/dok.: {code}")
+lam = lambda mhz, er=1.0: c * 1e3 / mhz / sqrt(er)
+p("lambda/20 przy 500 MHz, er 4,4", f"{lam(500,4.4)/20:.1f} mm", "14,3 mm")
+p("lambda/20 5. harmonicznej 25 MHz, er 4,4", f"{lam(125,4.4)/20:.1f} mm", "57 mm")
+p("lambda/20 przy 2450 MHz, er 4,4", f"{lam(2450,4.4)/20:.1f} mm", "(domyslnie nieuzywane)")
+p("f10 wneki, bok 100 mm, er 4,4", f"{c*1e3/(2*100*sqrt(4.4)):.1f} MHz", "714,6 MHz")
+p("tr*c/(2 sqrt(er)) na 1 ns", f"{c/(2*sqrt(4.4)):.1f} mm", "71,5 mm/ns")
+p("opoznienie wewnatrz, er 4,4", f"{sqrt(4.4)*1e3/c:.2f} ps/mm", "7")
+p("USB 480 Mb/s: 500 ps/6 przy 5,5 ps/mm", f"{500/6/5.5:.1f} mm", "15 mm")
+p("ESD: 150 pF x 8 kV", f"{150e-12*8e3*1e6:.2f} uC", "1,2 uC")
+p("ESD: w 1 uF / w 100 nF", f"{1.2/1:.1f} V / {1.2/.1:.0f} V", "1,2 V / 12 V")
+p("ESD 8 kV: 30 A w 0,8 ns na 1 nH (10-90 %: 24 A)", f"{30*.8/.8:.0f} V", "30-40 V")
+p("burst: 75 impulsow przy 100 kHz", f"{75/100e3*1e3:.2f} ms", "0,75 ms")
+p("dBm -> dBuV, 50 om", f"{10*log10(50)+90:.2f} dB", "107")
+p("korekta pasma 9 kHz / 10 kHz, 1 MHz / 1,2 MHz", f"{20*log10(10/9):.2f} / {20*log10(1.2):.2f} dB", "20 log(B2/B1)")
+p("ekspozycja: 100 mW e.i.r.p., 20 cm", f"{.1/(4*pi*.2**2):.3f} W/m2", "0,2 W/m2")
+p("ekspozycja: odleglosc dla 10 W/m2, 63 / 126 mW", f"{100*sqrt(.063/(4*pi*10)):.2f} / {100*sqrt(.126/(4*pi*10)):.2f} cm", "2,24 / 3,17 cm")
+p("lambda/2pi przy 2,4 GHz", f"{lam(2400)/2/pi:.1f} mm", "20 mm")
+p("FSPL 1 m, 2,45 GHz", f"{20*log10(4*pi*1000/lam(2450)):.1f} dB", "40 dB")
+print("\nRadioIntegration, dwa tory po 17 dBm, antena 2 dBi (EN 300 328 V2.2.2, 5.4.2.2.1.2: Pout = A + G + Y, A = suma torow)")
+print(f"  kod: 17 + 2 = 19,0 dBm; norma bez formowania wiazki {17+10*log10(2)+2:.1f} dBm; z Y = 3 dB {17+10*log10(2)+2+3:.1f} dBm; limit 20 dBm")
+print("\nPrad powrotny miedzy GND i +3V3 (4 warstwy, rdzen 1,065 mm, er 4,4, 50 x 80 mm)")
+cp = 8.854e-12*4.4*50e-3*80e-3/1.065e-3
+for f in (30e6, 100e6, 300e6): print(f"  {f/1e6:.0f} MHz: C plaszczyzn {cp*1e12:.0f} pF -> {1/(2*pi*f*cp):.1f} om; kondensator 100 nF z 1 nH -> {2*pi*f*1e-9 - 1/(2*pi*f*1e-7):.2f} om")
+print("\nOdsprzeganie: |X| kondensatora (idealnego) przy 1 / 10 / 30 MHz")
+for n, v in (("22 pF", 22e-12), ("100 nF", 1e-7)): print(f"  {n}: " + " / ".join(f"{1/(2*pi*f*v):.3g}" for f in (1e6,1e7,3e7)) + " om")
+print("  ladunek 1 nC (np. 0,1 A przez 10 ns): na 22 pF", f"{1e-9/22e-12:.0f} V, na 100 nF {1e-9/1e-7*1e3:.0f} mV")
+print("\nSkos pary: 5 ps =", f"{5/5.5:.2f} mm; HDMI nadajnik 0,15 Tbit przy 225 MHz (2,25 Gb/s) = {0.15/2.25*1e3:.0f} ps, odbiornik 0,4 Tbit = {0.4/2.25*1e3:.0f} ps")
+print(f"\nKabel 1 m, 5 uA pradu wspolbieznego, 100 MHz, 10 m: {20*log10(1.26e-6*100e6*1*5e-6/10*1e6):.0f} dBuV/m (limit klasy B 30 dBuV/m)")

@@ -1,0 +1,77 @@
+### Z24
+[z24_nic] return-path: failed
+       error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the board has none
+[z24_nic] stackup: passed
+
+[z24_przelotka] return-path: passed
+[z24_przelotka] stackup: passed
+
+[z24_kond] return-path: failed
+       error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the nearest is 1.92 mm away
+[z24_kond] stackup: passed
+
+### N02 (sumowanie wylewek)
+[n02_gnd13] return-path: failed
+       error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the board has none
+[n02_gnd13] stackup: failed
+       error: F.Cu and In1.Cu are adjacent signal layers
+
+[n02_gnd13_3v3_13] return-path: failed
+       error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the board has none
+[n02_gnd13_3v3_13] stackup: passed
+
+[n02b_sama_gnd] return-path: failed
+       error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the board has none
+[n02b_sama_gnd] stackup: failed
+       error: F.Cu and In1.Cu are adjacent signal layers
+       error: In1.Cu and In2.Cu are adjacent signal layers
+
+[n02b_gnd_3v3] return-path: passed
+       uwaga: no signal via changes its reference plane
+[n02b_gnd_3v3] stackup: passed
+
+[n02b_piec_szyn] return-path: failed
+       error: SPI_CLK via at 50.00,40.00 has no ground via within 1.0 mm; the board has none
+[n02b_piec_szyn] stackup: failed
+       error: F.Cu and In1.Cu are adjacent signal layers
+       error: In1.Cu and In2.Cu are adjacent signal layers
+
+### N01
+[n01_0] esd-path: passed
+[n01_0.1] esd-path: warning
+       warning: D1 has 1.5 mm of track and via to the ground plane, more than 1.5 mm
+### Z17: 0R zamiast koralika
+[z17_FB1_0R] io-filtering: passed
+[z17_FB1_0R] port-protection: passed
+       uwaga: no pin was looked at, because product.ports in pcbcraft.yaml does not say what a cable or a hand reaches. By their names these could be J1
+[z17_R1_0R] io-filtering: warning
+       warning: J1 has no EMC filter on its nets
+[z17_R1_0R] port-protection: passed
+       uwaga: no pin was looked at, because product.ports in pcbcraft.yaml does not say what a cable or a hand reaches. By their names these could be J1
+[z17_FB1_600] io-filtering: passed
+[z17_FB1_600] port-protection: passed
+       uwaga: no pin was looked at, because product.ports in pcbcraft.yaml does not say what a cable or a hand reaches. By their names these could be J1
+### N02 pięć szyn po 6,5 %
+  pokrycie 24.3 %
+[n02c_7.5] return-path: failed
+       error: SPI_CLK via at 80.00,10.00 has no ground via within 1.0 mm; the board has none
+[n02c_7.5] stackup: failed
+       error: F.Cu and In1.Cu are adjacent signal layers
+       error: In1.Cu and In2.Cu are adjacent signal layers
+  pokrycie 28.4 %
+[n02c_8.6] return-path: passed
+       uwaga: no signal via changes its reference plane
+[n02c_8.6] stackup: passed
+### Z46: ta sama szyna, inny kondensator i dioda
+('1.1uF', ('0.5V', '3A'), 3, '10us') [('e', 'passed', [], ['the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does'])]
+('1.1uF', ('0.5V', '3A'), 75, '10us') [('e', 'failed', ['error: 500 V 75 pulses: VOUT is 61 V at 740 µs, above 36 V'], ['the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does'])]
+('1.1uF', ('0.5V', '3A'), 75, '200us') [('e', 'passed', [], ['the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does'])]
+('1.1uF', ('0.9V', '1A'), 3, '10us') [('e', 'passed', [], ['the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does'])]
+('1.1uF', ('0.9V', '1A'), 75, '10us') [('e', 'failed', ['error: 500 V 75 pulses: VOUT is 60.6 V at 740 µs, above 36 V'], ['the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does'])]
+('1.1uF', ('0.9V', '1A'), 75, '200us') [('e', 'passed', [], ['the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does'])]
+('2.2uF', ('0.5V', '3A'), 3, '10us') [('e', 'passed', [], ['the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does'])]
+('2.2uF', ('0.5V', '3A'), 75, '10us') [('e', 'failed', ['error: 500 V 75 pulses: VOUT is 45.6 V at 740 µs, above 36 V'], ['the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does'])]
+('2.2uF', ('0.5V', '3A'), 75, '200us') [('e', 'passed', [], ['the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does'])]
+('2.2uF', ('0.9V', '1A'), 3, '10us') [('e', 'passed', [], ['the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does'])]
+('2.2uF', ('0.9V', '1A'), 75, '10us') [('e', 'failed', ['error: 500 V 75 pulses: VOUT is 45.2 V at 740 µs, above 36 V'], ['the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does'])]
+('2.2uF', ('0.9V', '1A'), 75, '200us') [('e', 'passed', [], ['the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does'])]

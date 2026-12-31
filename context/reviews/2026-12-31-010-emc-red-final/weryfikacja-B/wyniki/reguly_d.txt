@@ -1,0 +1,8 @@
+Z06 rezerwa 0 : failed error: b 100000000 Hz level 52.000 limit 50.000 margin -2.000 dB above_limit_screen; This comparison is not a compliance determination.; citation: x
+Z06 rezerwa 3 : failed error: b 100000000 Hz level 52.000 limit 50.000 margin -2.000 dB above_limit_screen; This comparison is not a compliance determination.; citation: x
+Z06 rezerwa -3 : passed This comparison is not a compliance determination.; citation: x; b 100000000 Hz level 52.000 limit 50.000 margin -2.000 dB at_or_below_limit_screen
+Z06 rezerwa -1 : failed error: b 100000000 Hz level 52.000 limit 50.000 margin -2.000 dB above_limit_screen; This comparison is not a compliance determination.; citation: x
+[z37b] via-stitching: passed
+       uwaga: farthest ground copper is 6.8 mm from a ground via
+λ/20 przy 2,45 GHz: εr 4,4: 2.92 mm; εeff 3,3: 3.37 mm
+Z27: sieci z CLK/SCK/OSC/XTAL w nazwie 187; nieuznane za zegar (bez CLKREQ, MISO, zasilania) 60 (vme-wren policzone osobno, gdy lista była ucięta)

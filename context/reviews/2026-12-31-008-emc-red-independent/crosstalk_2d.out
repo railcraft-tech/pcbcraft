@@ -1,0 +1,14 @@
+sprawdzian W=0.2 H=0.2: Z0 = 71.0 om, Hammerstad-Jensen 71.0 om
+sprawdzian W=0.2 H=1.5: Z0 = 143.4 om, Hammerstad-Jensen 143.4 om
+sprawdzian W=3 H=1.5: Z0 = 48.7 om, Hammerstad-Jensen 48.7 om
+
+plytka       W    H    odstep krawedzi       regula kodu            Kb      1/(1+(D/H)^2)
+2 warstwy  0.20 1.50   0.41 mm  PASS (limit min(3H,2W)=0,40)    18.70 %    85.8 %
+2 warstwy  0.15 1.50   0.31 mm  PASS (limit 0,30)               20.65 %    91.4 %
+2 warstwy  0.20 1.50   4.50 mm  3H                               1.37 %     9.2 %
+2 warstwy  0.20 0.70   0.41 mm  PASS, plytka 0,8 mm             12.39 %    56.8 %
+4 warstwy  0.20 0.20   0.61 mm  PASS (limit 3H=0,60)             1.71 %     5.7 %
+4 warstwy  0.20 0.20   0.41 mm  WARN/FAIL                        3.07 %     9.7 %
+4 warstwy  0.20 0.10   0.31 mm  PASS (limit 3H=0,30)             1.67 %     3.7 %
+
+3,3 V zegar przy 0,41 mm na 2 warstwach: 617 mV na wejsciu analogowym (linia dluzsza niz pol czasu narastania)

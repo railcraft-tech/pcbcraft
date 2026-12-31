@@ -1,0 +1,19 @@
+zgłoszeń 69 | bez kondensatora 58 na 54 sieciach
+węzeł przetwornicy | sieci 20 | zgłoszeń 20
+    /DCDC/12V_BOOT, /DCDC/12V_PHASE, /DCDC/12V_SW, /DCDC/16V_BOOT, /DCDC/16V_PHASE, /DCDC/16V_SW, /DCDC/1V15_SW, /DCDC/1V8_SW, /DCDC/20V_BOOT, /DCDC/20V_PHASE, /DCDC/20V_SW, /DCDC/3V3_BOOT, /DCDC/3V3_PHASE, /DCDC/3V3_SW, /DCDC/5V_BOOT, /DCDC/5V_PHASE, /DCDC/5V_SW, /DCDC/5V_{AON}_BOOT, /DCDC/5V_{AON}_PHASE, /DCDC/5V_{AON}_SW
+sygnał/ustawienie | sieci 34 | zgłoszeń 38
+    /CSI/CSIA_3V3_ISET, /CSI/CSIA_5V_ISET, /CSI/CSIB_3V3_ISET, /CSI/CSIB_5V_ISET, /CSI/VSYNC_CAM0_3V3, /CSI/VSYNC_CAM1_3V3, /CSI/VSYNC_CAM2_3V3, /CSI/VSYNC_CAM3_3V3, /Peripherals/FAN_PWM_5V, /Peripherals/FAN_TACH_5V, /Peripherals/I2C_CONN1_3V3, /Peripherals/I2C_CONN2_3V3, /SoM_IO/GPIO_EXP_IRQ_1V8, /SoM_IO/I2C0_SCL_1V8, /SoM_IO/I2C0_SDA_1V8, /SoM_IO/I2C2_SCL_1V8, /SoM_IO/I2C2_SDA_1V8, /SoM_IO/I2C3_SCL_1V8, /SoM_IO/I2C3_SDA_1V8, /SoM_IO/I2C5_SCL_1V8, /SoM_IO/I2C5_SDA_1V8, /SoM_IO/M2_E_W_DIS_1_1V8, /SoM_IO/M2_E_W_DIS_2_1V8, /SoM_IO/SFP_LEDG_1V8, /SoM_IO/SFP_LEDY_1V8, /SoM_IO/UART3_DEBUG_RX_1V8, /SoM_IO/UART3_DEBUG_TX_1V8, /SoM_IO/USBC1_FLG_1V8, /SoM_IO/USBC2_ID_1V8, /SoM_IO/USBC2_PEN_1V8, /SoM_IO/~{PDC_I2C1_IRQ}_1V8, /SoM_IO/~{USBC2_INT}_1V8, /USB DP Alt mode/USBC1_5V_PEN, /USB Debug, PD/USBC0_5V_PEN
+inne | sieci 0 | zgłoszeń 0
+    
+pozostałe zgłoszenia:
+    error U11 pad 14 to C236 is 97.92 mm on /DCDC/~{VDDIN_PWR_BAD}, past 10 mm
+    error U11 pad 18 to C286 is 8.55 mm on /DCDC/16V_OUT, past 8 mm
+    error U30 pad 3 to C153 is 26.92 mm on /USB DP Alt mode/USBC1_VBUS, past 10 mm
+    error U30 pad 13 to C123 is 9.62 mm on /USB Debug, PD/USBC0_VBUS, past 8 mm
+    error U46 pad 1 to C161 is 8.12 mm on /CSI/CSIB_5V, past 8 mm
+    error U65 pad 18 to C289 is 8.55 mm on /DCDC/20V_OUT, past 8 mm
+    error U75 pad 14 to C236 is 42.70 mm on /DCDC/~{VDDIN_PWR_BAD}, past 10 mm
+    error U75 pad 18 to C378 is 8.73 mm on /DCDC/5V_{AON}_OUT, past 8 mm
+    error U8 pad 18 to C222 is 8.84 mm on /DCDC/12V_OUT, past 8 mm
+    warning U12 pad 18 to C66 is 7.05 mm on /DCDC/5V_OUT, past 5 mm
+    warning U13 pad 18 to C70 is 6.82 mm on /DCDC/3V3_OUT, past 5 mm

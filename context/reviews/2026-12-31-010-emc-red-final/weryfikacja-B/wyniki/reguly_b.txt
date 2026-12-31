@@ -1,0 +1,40 @@
+### z61
+[z61] ground-plane: passed
+[z61] decoupling: passed
+[z61] io-filtering: passed
+[z61] switching-copper: passed
+[z61] converter-loop: passed
+[z61] clock-routing: passed
+[z61] via-stitching: passed
+       uwaga: farthest ground copper is 6.8 mm from a ground via
+[z61] board-edge: passed
+[z61] return-path: passed
+       uwaga: no signal vias
+[z61] crosstalk: passed
+[z61] esd-path: passed
+[z61] port-protection: passed
+       uwaga: no pin was looked at, because product.ports in pcbcraft.yaml does not say what a cable or a hand reaches
+[z61] inductor-leakage: passed
+[z61] diff-pair-skew: passed
+[z61] pair-impedance: passed
+       uwaga: no pair of USB, HDMI, or Ethernet
+[z61] stackup: passed
+[z61] cavity-resonance: passed
+       uwaga: In1.Cu and In2.Cu: f10 714.6 MHz, f01 893.3 MHz, f11 1143.9 MHz
+[z61] harmonic-limits: skipped
+       uwaga: disabled
+### z64
+[z64_2w_1w_padzie] esd-path: passed
+[z64_2w_1obok] esd-path: warning
+       warning: D1 has 1.6 mm of track and via to the ground plane, more than 1.5 mm
+[z64_2w_2obok] esd-path: passed
+[z64_2w_3] esd-path: passed
+[z64_2w_1mm] esd-path: passed
+[z64_4w_1obok] esd-path: passed
+### z65
+[z65] crosstalk: passed
+[z65] board-edge: passed
+[z65] stackup: failed
+       error: F.Cu and In1.Cu are adjacent signal layers
+[z65_plaszcz] crosstalk: passed
+[z65_plaszcz] stackup: passed

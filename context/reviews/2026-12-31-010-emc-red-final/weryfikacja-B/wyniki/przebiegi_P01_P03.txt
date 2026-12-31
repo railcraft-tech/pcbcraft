@@ -1,0 +1,5 @@
+P01 szczyt 14.921292488003989 A; narastanie 0.8110366604332452 ns; 30 ns: 8.034957921593275 60 ns: 4.035186578074149 ; od t10: 8.011171835960823 4.01774131437722 ; ladunek uC 0.581199422086692 ; max roznica wobec wzoru normy 5.329070518200751e-15
+P02 seria: szczyt 1.0026671638216367 narastanie 5.122105581663778 ns; szerokosc 50% 49.41 ns
+P03/Z45 2 om: jalowo 1009 V 1.48/49.8 us; zwarcie 483.4 A (1000/2=500.0) 7.04/16.6 us; opornosc 2.09 om
+P03/Z45 12 om: jalowo 1000 V 1.47/50.0 us; zwarcie 83.0 A (1000/12=83.3) 2.72/25.0 us; opornosc 12.05 om
+P03/Z45 42 om: jalowo 1000 V 1.47/50.0 us; zwarcie 22.0 A (1000/42=23.8) 1.46/14.0 us; opornosc 45.55 om

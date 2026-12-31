@@ -1,0 +1,4 @@
+czoło napięcia 2 om: 0.00000147856122 s
+czoło napięcia 12 om: 0.00000146700983 s
+czoło napięcia 42 om: 0.0000014669947999999999 s
+P16 trójkąt: skuteczna 1.1547 (dokładnie 1.154701), energia 5.33333 uJ (dokładnie 5.333333), średnia 1.0

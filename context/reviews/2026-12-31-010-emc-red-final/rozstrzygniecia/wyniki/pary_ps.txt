@@ -1,0 +1,16 @@
+### 5.5,7.0 ps/mm
+USB0.D+ suma 25.9 ps; rzad A -23.8 ps; rzad B 1.0 ps
+USB1.D+ suma 24.0 ps; rzad A -2.4 ps; rzad B 18.2 ps
+USBC4_D+ suma 25.7 ps; rzad A 8.4 ps; rzad B 20.0 ps
+USBC3_D+ suma 24.1 ps; rzad A 4.5 ps; rzad B 22.0 ps
+USBC0_D_P suma 44.5 ps; rzad A 32.7 ps; rzad B 7.3 ps
+USB_C.D_P suma 16.3 ps; rzad A -18.1 ps; rzad B -3.0 ps
+USB2P.D_P suma 26.1 ps; rzad A -21.3 ps; rzad B 2.7 ps
+### 5.9,7.0 ps/mm
+USB0.D+ suma 24.9 ps; rzad A -22.7 ps; rzad B 1.5 ps
+USB1.D+ suma 23.2 ps; rzad A -2.6 ps; rzad B 17.0 ps
+USBC4_D+ suma 27.0 ps; rzad A 8.4 ps; rzad B 20.8 ps
+USBC3_D+ suma 25.3 ps; rzad A 4.3 ps; rzad B 23.0 ps
+USBC0_D_P suma 45.2 ps; rzad A 32.5 ps; rzad B 7.8 ps
+USB_C.D_P suma 17.5 ps; rzad A -19.4 ps; rzad B -3.2 ps
+USB2P.D_P suma 28.0 ps; rzad A -22.9 ps; rzad B 2.9 ps

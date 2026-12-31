@@ -1,0 +1,34 @@
+lambda/20 przy 500 MHz, er 4,4                                           14.3 mm                kod/dok.: 14,3 mm
+lambda/20 5. harmonicznej 25 MHz, er 4,4                                 57.2 mm                kod/dok.: 57 mm
+lambda/20 przy 2450 MHz, er 4,4                                          2.9 mm                 kod/dok.: (domyslnie nieuzywane)
+f10 wneki, bok 100 mm, er 4,4                                            714.6 MHz              kod/dok.: 714,6 MHz
+tr*c/(2 sqrt(er)) na 1 ns                                                71.5 mm                kod/dok.: 71,5 mm/ns
+opoznienie wewnatrz, er 4,4                                              7.00 ps/mm             kod/dok.: 7
+USB 480 Mb/s: 500 ps/6 przy 5,5 ps/mm                                    15.2 mm                kod/dok.: 15 mm
+ESD: 150 pF x 8 kV                                                       1.20 uC                kod/dok.: 1,2 uC
+ESD: w 1 uF / w 100 nF                                                   1.2 V / 12 V           kod/dok.: 1,2 V / 12 V
+ESD 8 kV: 30 A w 0,8 ns na 1 nH (10-90 %: 24 A)                          30 V                   kod/dok.: 30-40 V
+burst: 75 impulsow przy 100 kHz                                          0.75 ms                kod/dok.: 0,75 ms
+dBm -> dBuV, 50 om                                                       106.99 dB              kod/dok.: 107
+korekta pasma 9 kHz / 10 kHz, 1 MHz / 1,2 MHz                            0.92 / 1.58 dB         kod/dok.: 20 log(B2/B1)
+ekspozycja: 100 mW e.i.r.p., 20 cm                                       0.199 W/m2             kod/dok.: 0,2 W/m2
+ekspozycja: odleglosc dla 10 W/m2, 63 / 126 mW                           2.24 / 3.17 cm         kod/dok.: 2,24 / 3,17 cm
+lambda/2pi przy 2,4 GHz                                                  19.9 mm                kod/dok.: 20 mm
+FSPL 1 m, 2,45 GHz                                                       40.2 dB                kod/dok.: 40 dB
+
+RadioIntegration, dwa tory po 17 dBm, antena 2 dBi (EN 300 328 V2.2.2, 5.4.2.2.1.2: Pout = A + G + Y, A = suma torow)
+  kod: 17 + 2 = 19,0 dBm; norma bez formowania wiazki 22.0 dBm; z Y = 3 dB 25.0 dBm; limit 20 dBm
+
+Prad powrotny miedzy GND i +3V3 (4 warstwy, rdzen 1,065 mm, er 4,4, 50 x 80 mm)
+  30 MHz: C plaszczyzn 146 pF -> 36.3 om; kondensator 100 nF z 1 nH -> 0.14 om
+  100 MHz: C plaszczyzn 146 pF -> 10.9 om; kondensator 100 nF z 1 nH -> 0.61 om
+  300 MHz: C plaszczyzn 146 pF -> 3.6 om; kondensator 100 nF z 1 nH -> 1.88 om
+
+Odsprzeganie: |X| kondensatora (idealnego) przy 1 / 10 / 30 MHz
+  22 pF: 7.23e+03 / 723 / 241 om
+  100 nF: 1.59 / 0.159 / 0.0531 om
+  ladunek 1 nC (np. 0,1 A przez 10 ns): na 22 pF 45 V, na 100 nF 10 mV
+
+Skos pary: 5 ps = 0.91 mm; HDMI nadajnik 0,15 Tbit przy 225 MHz (2,25 Gb/s) = 67 ps, odbiornik 0,4 Tbit = 178 ps
+
+Kabel 1 m, 5 uA pradu wspolbieznego, 100 MHz, 10 m: 36 dBuV/m (limit klasy B 30 dBuV/m)

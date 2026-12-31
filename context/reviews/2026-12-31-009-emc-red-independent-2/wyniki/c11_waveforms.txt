@@ -1,0 +1,6 @@
+ESD 4 kV: peak 14.92 A at 1.46 ns (standard 15 A +-15 %), rise 10-90 % 0.81 ns (0.8 +-25 %)
+   30 ns after the 10 % point: 8.01 A (standard 8 A +-30 %)
+   60 ns after the 10 % point: 4.02 A (standard 4 A +-30 %)
+   charge to 200 ns 0.581 uC, 150 pF * 4 kV = 0.60 uC; at 8 kV 1.16 uC; peak dI/dt at 8 kV 37.5 A/ns -> V per nH
+burst: peak 1.003 of the level at 10.7 ns, rise 5.12 ns (5 +-30 %), width 49.4 ns (50 +-30 %)
+   0.92/k: the factor stands before pulse/k_EFT, as in IEC 61000-4-4

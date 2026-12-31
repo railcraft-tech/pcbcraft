@@ -1,0 +1,18 @@
+przypadek                                             I szczyt   ladunek czas >0,1 A U na ukladzie
+HBM 2 kV prosto w wyprowadzenie                         1.33 A  0.200 uC      389 ns         5.5 V
+bez niczego                                            29.73 A  1.162 uC      202 ns        34.0 V
+sam ferryt 600 om/100 MHz (idealny, nienasycony)       18.51 A  1.171 uC      201 ns        22.7 V
+cewka 10 uH, 0,1 om (kod: ostrzezenie)                 16.12 A  1.489 uC      352 ns        20.3 V
+10 om + 100 nF za nim, linia w spoczynku 0 V            9.69 A  0.932 uC      532 ns        13.9 V
+10 om + 100 nF za nim, linia w spoczynku 3,3 V         11.00 A  1.096 uC      549 ns        15.2 V
+100 nF przy zlaczu + 10 om, linia 3,3 V                 1.64 A  1.009 uC     2576 ns         5.8 V
+100 nF przy zlaczu + 1 kom, linia 3,3 V                 0.02 A  0.031 uC        0 ns         4.1 V
+TVS (idealny: 8 V + 0,5 om, 1 nH) + 10 om               4.13 A  0.120 uC      202 ns         8.3 V
+
+Rachunek reczny: 150 pF x 8 kV = 1,2 uC; w 100 nF to 12 V; do 3,3+0,7 V kondensator bierze 0,1 uF x 4 V = 0,4 uC od 0 V albo 0,07 uC od 3,3 V.
+Wtedy za rezystorem 10 om: (12-4)/10 = 0,8 A, stala czasowa 10 om x 100 nF = 1 us. HBM 2 kV: 1,33 A, 0,2 uC.
+
+To samo z generatorem jako siecia RC (150 pF/330 om, 0,3 uH w przewodzie; glowica 12 pF/270 om), 8 kV, bez wymuszonego pradu:
+bez niczego                                            37.97 A  1.295 uC
+sam ferryt 600 om                                      25.33 A  1.295 uC
+10 om + 100 nF za nim, linia 3,3 V                     25.56 A  1.229 uC

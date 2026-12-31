@@ -1,0 +1,14 @@
+S4 = [(0.2, 4.4), (1.1, 4.4), (0.2, 4.4)]
+jednolita w 0,2 s 0,2 ['warning', ['warning: USB_DP and USB_DM have 103.8 Ω over 40 mm, wanted 90 Ω ± 10 %; mostly 0.20 mm wide and 0.20 mm apart on F.Cu, over In1.Cu'], []]
+    własny rachunek (pasek cienki, bez maski): w 0.2 s 0.2: Zróżn = 121.3 om
+jednolita w 0,25 s 0,15 ['passed', [], ['USB_DP and USB_DM: 89.0 Ω over 40 mm, from 89 to 89 Ω, wanted 90 Ω ± 10 %']]
+    własny rachunek (pasek cienki, bez maski): w 0.25 s 0.15: Zróżn = 104.1 om
+połowa wąska, połowa szeroka ['warning', ['warning: USB_DP and USB_DM have 109.8 Ω over 40 mm, wanted 90 Ω ± 10 %; mostly 0.10 mm wide and 0.30 mm apart on F.Cu, over In1.Cu'], []]
+    własny rachunek (pasek cienki, bez maski): w 0.1 s 0.3: Zróżn = 172.3 om
+    własny rachunek (pasek cienki, bez maski): w 0.4 s 0.2: Zróżn = 85.2 om
+połowa / połowa, mniejsza różnica ['passed', [], ['USB_DP and USB_DM: 98.8 Ω over 40 mm, from 83 to 115 Ω, wanted 90 Ω ± 10 %']]
+    własny rachunek (pasek cienki, bez maski): w 0.15 s 0.2: Zróżn = 137.4 om
+    własny rachunek (pasek cienki, bez maski): w 0.3 s 0.15: Zróżn = 95.3 om
+4 mm szerokiej wstawki ['passed', [], ['USB_DP and USB_DM: 98.8 Ω over 34 mm, from 61 to 104 Ω, wanted 90 Ω ± 10 %']]
+    własny rachunek (pasek cienki, bez maski): w 0.2 s 0.2: Zróżn = 121.3 om
+    własny rachunek (pasek cienki, bez maski): w 0.6 s 0.2: Zróżn = 66.7 om

@@ -1,0 +1,16 @@
+findings 69 Counter({'error': 67, 'warning': 2})
+'no decoupling capacitor on ...': 58 on 54 nets:
+   /CSI/CSIA_3V3_ISET, /CSI/CSIA_5V_ISET, /CSI/CSIB_3V3_ISET, /CSI/CSIB_5V_ISET, /CSI/VSYNC_CAM0_3V3, /CSI/VSYNC_CAM1_3V3, /CSI/VSYNC_CAM2_3V3, /CSI/VSYNC_CAM3_3V3, /DCDC/12V_BOOT, /DCDC/12V_PHASE, /DCDC/12V_SW, /DCDC/16V_BOOT, /DCDC/16V_PHASE, /DCDC/16V_SW, /DCDC/1V15_SW, /DCDC/1V8_SW, /DCDC/20V_BOOT, /DCDC/20V_PHASE, /DCDC/20V_SW, /DCDC/3V3_BOOT, /DCDC/3V3_PHASE, /DCDC/3V3_SW, /DCDC/5V_BOOT, /DCDC/5V_PHASE, /DCDC/5V_SW, /DCDC/5V_{AON}_BOOT, /DCDC/5V_{AON}_PHASE, /DCDC/5V_{AON}_SW, /Peripherals/FAN_PWM_5V, /Peripherals/FAN_TACH_5V, /Peripherals/I2C_CONN1_3V3, /Peripherals/I2C_CONN2_3V3, /SoM_IO/GPIO_EXP_IRQ_1V8, /SoM_IO/I2C0_SCL_1V8, /SoM_IO/I2C0_SDA_1V8, /SoM_IO/I2C2_SCL_1V8, /SoM_IO/I2C2_SDA_1V8, /SoM_IO/I2C3_SCL_1V8, /SoM_IO/I2C3_SDA_1V8, /SoM_IO/I2C5_SCL_1V8, /SoM_IO/I2C5_SDA_1V8, /SoM_IO/M2_E_W_DIS_1_1V8, /SoM_IO/M2_E_W_DIS_2_1V8, /SoM_IO/SFP_LEDG_1V8, /SoM_IO/SFP_LEDY_1V8, /SoM_IO/UART3_DEBUG_RX_1V8, /SoM_IO/UART3_DEBUG_TX_1V8, /SoM_IO/USBC1_FLG_1V8, /SoM_IO/USBC2_ID_1V8, /SoM_IO/USBC2_PEN_1V8, /SoM_IO/~{PDC_I2C1_IRQ}_1V8, /SoM_IO/~{USBC2_INT}_1V8, /USB DP Alt mode/USBC1_5V_PEN, /USB Debug, PD/USBC0_5V_PEN
+others:
+   error U11 pad 14 to C236 is 97.92 mm on /DCDC/~{VDDIN_PWR_BAD}, past 10 mm
+   error U11 pad 18 to C286 is 8.55 mm on /DCDC/16V_OUT, past 8 mm
+   error U30 pad 3 to C153 is 26.92 mm on /USB DP Alt mode/USBC1_VBUS, past 10 mm
+   error U30 pad 13 to C123 is 9.62 mm on /USB Debug, PD/USBC0_VBUS, past 8 mm
+   error U46 pad 1 to C161 is 8.12 mm on /CSI/CSIB_5V, past 8 mm
+   error U65 pad 18 to C289 is 8.55 mm on /DCDC/20V_OUT, past 8 mm
+   error U75 pad 14 to C236 is 42.70 mm on /DCDC/~{VDDIN_PWR_BAD}, past 10 mm
+   error U75 pad 18 to C378 is 8.73 mm on /DCDC/5V_{AON}_OUT, past 8 mm
+   error U8 pad 18 to C222 is 8.84 mm on /DCDC/12V_OUT, past 8 mm
+   warning U12 pad 18 to C66 is 7.05 mm on /DCDC/5V_OUT, past 5 mm
+   warning U13 pad 18 to C70 is 6.82 mm on /DCDC/3V3_OUT, past 5 mm
+[{'test': 'EMCValidator', 'subtest': 'switching-copper', 'file': 'emc', 'status': 'passed'}, {'test': 'EMCValidator', 'subtest': 'converter-loop', 'file': 'emc', 'status': 'passed', 'notes': ['buck U12 with L1: 0.9 mm and about 0.3 nH from VCC through C48 (C_100n_0402) and back from ground, no place for a snubber', 'buck U13 with L2: 0.9 mm and about 0.3 nH from VCC through C49 (C_100n_0402) and back from ground, no place for a snubber', 'buck U11 with L3: 0.9 mm and about 0.4 nH from VCC through C243 (C_100n_0402) and back from ground, no place for a snubber', 'buck U65 with L4: 0.9 mm and about 0.3 nH from VCC_IN through C278 (C_100n_0402) and back from ground, no place for a snubber', 'buck U69 with L5: 2.5 mm and about 0.5 nH from +5V through C35 (C_22u_16V_0603) and back from ground, no place for a snubber', 'buck U8 with L6: 0.9 mm and about 0.3 nH from VCC through C51 (C_100n_0402) and back from ground, no place for a snubber', 'buck U7 with L7: 2.5 mm and about 0.6 nH from +5V through C32 (C_22u_16V_0603) and back from ground, no place for a snubber', 'buck U75 with L8: 0.8 mm and about 0.3 nH from VCC through C374 (C_100n_0402) and back from ground, no place for a snubber']}]

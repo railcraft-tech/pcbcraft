@@ -1,0 +1,17 @@
+### clamp D1 and capacitor C1 fitted
+✓ EMCValidator.decoupling (0.00s)
+✓ EMCValidator.io-filtering (0.00s)
+! EMCValidator.esd-path (0.00s)
+  D1 has 1.7 mm of track and via to the ground plane, more than 1.5 mm
+✓ EMCValidator.port-protection (0.00s)
+exit code 0
+### the same, D1 and C1 not fitted (DNP in schematic and board)
+✓ EMCValidator.decoupling (0.00s)
+✓ EMCValidator.io-filtering (0.00s)
+! EMCValidator.esd-path (0.00s)
+  D1 has 1.7 mm of track and via to the ground plane, more than 1.5 mm
+✗ EMCValidator.port-protection (0.00s)
+  a pin whose chip is made for it goes into `bare` of this check, such as "J1.4"
+  J1.A6, USB_DP, has nothing before U1: no clamp and no filter
+  J1.A7, USB_DM, has nothing before U1: no clamp and no filter
+exit code 1

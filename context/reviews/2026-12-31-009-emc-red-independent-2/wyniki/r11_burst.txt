@@ -1,0 +1,152 @@
+-- C1 = 2.2 uF, 50% left, load 5mA, burst 500V, default (3 pulses)
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 500 V 3 pulses: converter VIN 23.7 V to 27.2 V
+     note: 500 V 3 pulses: between the pulses VIN moves from 24.2 V to 25.7 V, and further in a whole burst
+     note: -500 V 3 pulses: converter VIN 23.2 V to 24.7 V
+     note: -500 V 3 pulses: VIN still rises when the calculation ends, 24.7 V at 30 µs, so that is not its highest value: a longer time shows it
+     note: -500 V 3 pulses: between the pulses VIN moves from 23.9 V to 24.7 V, and further in a whole burst
+--    the whole burst, pulses: 75
+   failed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 500 V 75 pulses: converter VIN 23.7 V to 61 V
+     note: 500 V 75 pulses: between the pulses VIN moves from 24.2 V to 59 V, and further in a whole burst
+     note: -500 V 75 pulses: converter VIN 23.2 V to 30 V
+     note: -500 V 75 pulses: between the pulses VIN moves from 23.9 V to 27 V, and further in a whole burst
+     finding: 500 V 75 pulses: VIN is 61 V at 740 µs, above 36 V
+-- C1 = 2.2 uF, 50% left, load 5mA, burst 1kV, default (3 pulses)
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 1 kV 3 pulses: converter VIN 23.7 V to 30.8 V
+     note: 1 kV 3 pulses: between the pulses VIN moves from 24.7 V to 27.9 V, and further in a whole burst
+     note: -1 kV 3 pulses: converter VIN 22.6 V to 25.8 V
+     note: -1 kV 3 pulses: VIN still rises when the calculation ends, 25.8 V at 30 µs, so that is not its highest value: a longer time shows it
+     note: -1 kV 3 pulses: between the pulses VIN moves from 24 V to 25.8 V, and further in a whole burst
+--    the whole burst, pulses: 75
+   failed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 1 kV 75 pulses: converter VIN 23.7 V to 101 V
+     note: 1 kV 75 pulses: between the pulses VIN moves from 24.7 V to 97.4 V, and further in a whole burst
+     note: -1 kV 75 pulses: converter VIN 22.6 V to 36 V
+     note: -1 kV 75 pulses: between the pulses VIN moves from 24 V to 33.1 V, and further in a whole burst
+     finding: 1 kV 75 pulses: VIN is 101 V at 740 µs, above 36 V
+-- C1 = 2.2 uF, 50% left, load 50mA, burst 500V, default (3 pulses)
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 500 V 3 pulses: converter VIN 23.6 V to 26.6 V
+     note: 500 V 3 pulses: between the pulses VIN moves from 23.8 V to 24.8 V, and further in a whole burst
+     note: -500 V 3 pulses: converter VIN 22.9 V to 24.6 V
+     note: -500 V 3 pulses: VIN still rises when the calculation ends, 24.6 V at 30 µs, so that is not its highest value: a longer time shows it
+     note: -500 V 3 pulses: between the pulses VIN moves from 23.8 V to 24.6 V, and further in a whole burst
+--    the whole burst, pulses: 75
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 500 V 75 pulses: converter VIN 23.6 V to 36 V
+     note: 500 V 75 pulses: between the pulses VIN moves from 23.8 V to 33.7 V, and further in a whole burst
+     note: -500 V 75 pulses: converter VIN 22.9 V to 30.1 V
+     note: -500 V 75 pulses: between the pulses VIN moves from 23.8 V to 26 V, and further in a whole burst
+-- C1 = 2.2 uF, 50% left, load 50mA, burst 1kV, default (3 pulses)
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 1 kV 3 pulses: converter VIN 23.6 V to 30.1 V
+     note: 1 kV 3 pulses: between the pulses VIN moves from 24.3 V to 26.8 V, and further in a whole burst
+     note: -1 kV 3 pulses: converter VIN 22.2 V to 25.7 V
+     note: -1 kV 3 pulses: VIN still rises when the calculation ends, 25.7 V at 30 µs, so that is not its highest value: a longer time shows it
+     note: -1 kV 3 pulses: between the pulses VIN moves from 24 V to 25.7 V, and further in a whole burst
+--    the whole burst, pulses: 75
+   failed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 1 kV 75 pulses: converter VIN 23.6 V to 75.2 V
+     note: 1 kV 75 pulses: between the pulses VIN moves from 24.3 V to 71 V, and further in a whole burst
+     note: -1 kV 75 pulses: converter VIN 22.2 V to 36.2 V
+     note: -1 kV 75 pulses: between the pulses VIN moves from 24 V to 30.6 V, and further in a whole burst
+     finding: 1 kV 75 pulses: VIN is 75.2 V at 740 µs, above 36 V
+     finding: -1 kV 75 pulses: VIN is 36.2 V at 110 µs, above 36 V
+
+### the same at 5 kHz (every 200 us), as EN 301 489-1 asks except for xDSL
+-- load 0.5mA, burst 500V, 75 pulses every 200 us
+   failed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 500 V 75 pulses: converter VIN 23.7 V to 59 V
+     note: 500 V 75 pulses: between the pulses VIN moves from 26.1 V to 57 V, and further in a whole burst
+     note: -500 V 75 pulses: converter VIN 23.6 V to 25.8 V
+     note: -500 V 75 pulses: between the pulses VIN moves from 24.4 V to 25.7 V, and further in a whole burst
+     finding: 500 V 75 pulses: VIN is 59 V at 14.8 ms, above 36 V
+-- load 0.5mA, burst 500V, 3 pulses every 200 us
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 500 V 3 pulses: converter VIN 23.7 V to 29.6 V
+     note: 500 V 3 pulses: between the pulses VIN moves from 26.1 V to 28.3 V, and further in a whole burst
+     note: -500 V 3 pulses: converter VIN 23.6 V to 24.9 V
+     note: -500 V 3 pulses: between the pulses VIN moves from 24.4 V to 24.8 V, and further in a whole burst
+-- load 0.5mA, burst 1kV, 75 pulses every 200 us
+   failed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 1 kV 75 pulses: converter VIN 23.7 V to 100 V
+     note: 1 kV 75 pulses: between the pulses VIN moves from 28.6 V to 96.3 V, and further in a whole burst
+     note: -1 kV 75 pulses: converter VIN 23.6 V to 29.1 V
+     note: -1 kV 75 pulses: between the pulses VIN moves from 25.1 V to 29 V, and further in a whole burst
+     finding: 1 kV 75 pulses: VIN is 100 V at 14.8 ms, above 36 V
+-- load 0.5mA, burst 1kV, 3 pulses every 200 us
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 1 kV 3 pulses: converter VIN 23.7 V to 35.8 V
+     note: 1 kV 3 pulses: between the pulses VIN moves from 28.6 V to 33.1 V, and further in a whole burst
+     note: -1 kV 3 pulses: converter VIN 23.6 V to 26.2 V
+     note: -1 kV 3 pulses: between the pulses VIN moves from 25.1 V to 26.1 V, and further in a whole burst
+-- load 5mA, burst 500V, 75 pulses every 200 us
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 500 V 75 pulses: converter VIN 23.7 V to 30.6 V
+     note: 500 V 75 pulses: between the pulses VIN moves from 25.4 V to 28.3 V, and further in a whole burst
+     note: -500 V 75 pulses: converter VIN 23.3 V to 24.4 V
+     note: -500 V 75 pulses: between the pulses VIN moves from 23.8 V to 23.7 V, and further in a whole burst
+-- load 5mA, burst 500V, 3 pulses every 200 us
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 500 V 3 pulses: converter VIN 23.7 V to 28.4 V
+     note: 500 V 3 pulses: between the pulses VIN moves from 25.4 V to 26.5 V, and further in a whole burst
+     note: -500 V 3 pulses: converter VIN 23.3 V to 24.4 V
+     note: -500 V 3 pulses: between the pulses VIN moves from 23.8 V to 23.7 V, and further in a whole burst
+-- load 5mA, burst 1kV, 75 pulses every 200 us
+   failed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 1 kV 75 pulses: converter VIN 23.7 V to 51.6 V
+     note: 1 kV 75 pulses: between the pulses VIN moves from 27.9 V to 46.9 V, and further in a whole burst
+     note: -1 kV 75 pulses: converter VIN 23.1 V to 25.3 V
+     finding: 1 kV 75 pulses: VIN is 51.6 V at 14.8 ms, above 36 V
+-- load 5mA, burst 1kV, 3 pulses every 200 us
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 1 kV 3 pulses: converter VIN 23.7 V to 34.5 V
+     note: 1 kV 3 pulses: between the pulses VIN moves from 27.9 V to 31.2 V, and further in a whole burst
+     note: -1 kV 3 pulses: converter VIN 23.1 V to 25.3 V
+-- load 50mA, burst 500V, 75 pulses every 200 us
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 500 V 75 pulses: converter VIN 22.4 V to 26 V
+     note: 500 V 75 pulses: between the pulses VIN moves from 22.5 V to 22.8 V, and further in a whole burst
+     note: -500 V 75 pulses: converter VIN 22.1 V to 24.7 V
+     note: -500 V 75 pulses: between the pulses VIN moves from 22.9 V to 23.2 V, and further in a whole burst
+-- load 50mA, burst 500V, 3 pulses every 200 us
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 500 V 3 pulses: converter VIN 22.4 V to 26 V
+     note: 500 V 3 pulses: between the pulses VIN moves from 22.5 V to 22.8 V, and further in a whole burst
+     note: -500 V 3 pulses: converter VIN 22.1 V to 24.7 V
+     note: -500 V 3 pulses: between the pulses VIN moves from 22.9 V to 23.3 V, and further in a whole burst
+-- load 50mA, burst 1kV, 75 pulses every 200 us
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 1 kV 75 pulses: converter VIN 22 V to 28.3 V
+     note: 1 kV 75 pulses: between the pulses VIN moves from 22 V to 22.4 V, and further in a whole burst
+     note: -1 kV 75 pulses: converter VIN 21.1 V to 25.8 V
+     note: -1 kV 75 pulses: between the pulses VIN moves from 22.2 V to 22.7 V, and further in a whole burst
+-- load 50mA, burst 1kV, 3 pulses every 200 us
+   passed
+     note: the waveform is that of IEC 61000-4-4, and a line that passes is no proof that the product does
+     note: 1 kV 3 pulses: converter VIN 22 V to 28.3 V
+     note: 1 kV 3 pulses: between the pulses VIN moves from 22 V to 22.3 V, and further in a whole burst
+     note: -1 kV 3 pulses: converter VIN 21.1 V to 25.8 V
+     note: -1 kV 3 pulses: between the pulses VIN moves from 22.2 V to 22.9 V, and further in a whole burst
+done

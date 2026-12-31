@@ -1,0 +1,72 @@
+### converter really at 500 kHz, harmonics 12 dB above the limit, harmonics_of U3
+   qp failed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 68.0 dBµV at 1.5 MHz is 12.0 dB above the limit of 56.0 dBµV | only the harmonics of U3 were looked at
+      error 68.0 dBµV at 1.5 MHz is 12.0 dB above the limit of 56.0 dBµV; it fits the 3rd harmonic of U3 (500 kHz)
+      error 68.0 dBµV at 1.0005 MHz is 12.0 dB above the limit of 56.0 dBµV; it fits the 2nd harmonic of U3 (500 kHz)
+      error 68.0 dBµV at 1.9995 MHz is 12.0 dB above the limit of 56.0 dBµV; it fits the 4th harmonic of U3 (500 kHz)
+      error 67.8 dBµV at 501 kHz is 11.8 dB above the limit of 56.0 dBµV; it fits the frequency of U3 (500 kHz)
+      error 67.8 dBµV at 2.499 MHz is 11.8 dB above the limit of 56.0 dBµV; it fits the 5th harmonic of U3 (500 kHz)
+      error 67.8 dBµV at 5.001 MHz is 11.8 dB above the limit of 56.0 dBµV; it fits the 10th harmonic of U3 (500 kHz)
+### converter really at 498 kHz (-0.4 %), the same peaks
+   qp failed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 68.0 dBµV at 996 kHz is 12.0 dB above the limit of 56.0 dBµV | only the harmonics of U3 were looked at
+      error 68.0 dBµV at 996 kHz is 12.0 dB above the limit of 56.0 dBµV; it fits the 2nd harmonic of U3 (500 kHz)
+      error 67.7 dBµV at 496.5 kHz is 11.7 dB above the limit of 56.0 dBµV; it fits the frequency of U3 (500 kHz)
+      error 67.7 dBµV at 1.4955 MHz is 11.7 dB above the limit of 56.0 dBµV; it fits the 3rd harmonic of U3 (500 kHz)
+      error 59.7 dBµV at 1.9995 MHz is 3.7 dB above the limit of 56.0 dBµV; it fits the 4th harmonic of U3 (500 kHz)
+### converter really at 494 kHz (-1.2 %), the same peaks
+   qp failed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 67.1 dBµV at 496.5 kHz is 11.1 dB above the limit of 56.0 dBµV | only the harmonics of U3 were looked at
+      error 67.1 dBµV at 496.5 kHz is 11.1 dB above the limit of 56.0 dBµV; it fits the frequency of U3 (500 kHz)
+      error 58.5 dBµV at 996 kHz is 2.5 dB above the limit of 56.0 dBµV; it fits the 2nd harmonic of U3 (500 kHz)
+### converter really at 490 kHz (-2.0 %), the same peaks
+   qp failed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 61.7 dBµV at 496.5 kHz is 5.7 dB above the limit of 56.0 dBµV | only the harmonics of U3 were looked at
+      error 61.7 dBµV at 496.5 kHz is 5.7 dB above the limit of 56.0 dBµV; it fits the frequency of U3 (500 kHz)
+### converter really at 485 kHz (-3.0 %), the same peaks
+   qp passed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 48.4 dBµV at 496.5 kHz is 7.6 dB below the limit of 56.0 dBµV | only the harmonics of U3 were looked at
+### converter really at 460 kHz (-8.0 %), the same peaks
+   qp passed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 30.5 dBµV at 996 kHz is 25.5 dB below the limit of 56.0 dBµV | only the harmonics of U3 were looked at
+### 485 kHz without harmonics_of
+   qp failed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 68.0 dBµV at 1.455 MHz is 12.0 dB above the limit of 56.0 dBµV
+      error 68.0 dBµV at 1.455 MHz is 12.0 dB above the limit of 56.0 dBµV
+      error 68.0 dBµV at 3.3945 MHz is 12.0 dB above the limit of 56.0 dBµV
+      error 68.0 dBµV at 3.8805 MHz is 12.0 dB above the limit of 56.0 dBµV
+      error 67.8 dBµV at 969 kHz is 11.8 dB above the limit of 56.0 dBµV
+      error 67.8 dBµV at 1.941 MHz is 11.8 dB above the limit of 56.0 dBµV
+      error 67.7 dBµV at 2.9085 MHz is 11.7 dB above the limit of 56.0 dBµV
+
+##### edges of the comparison
+### peak detector 10 dB above a quasi-peak limit (decides nothing)
+   qp failed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 66.0 dBµV at 1.0005 MHz is 10.0 dB above the limit of 56.0 dBµV | the trace is peak with 9 kHz, and the limit for quasi-peak with 9 kHz: what is below the limit holds, and what is above has to be measured again
+      error 66.0 dBµV at 1.0005 MHz is 10.0 dB above the limit of 56.0 dBµV, which decides nothing: measure again there, quasi-peak with 9 kHz; it fits the 2nd harmonic of U3 (500 kHz)
+### peak detector below the average limit (passes both)
+   av passed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 40.0 dBµV at 1.0005 MHz is 6.0 dB below the limit of 46.0 dBµV | the trace is peak with 9 kHz, and the limit for average with 9 kHz: what is below the limit holds, and what is above has to be measured again
+   qp passed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 40.0 dBµV at 1.0005 MHz is 16.0 dB below the limit of 56.0 dBµV | the trace is peak with 9 kHz, and the limit for quasi-peak with 9 kHz: what is below the limit holds, and what is above has to be measured again
+### average trace against quasi-peak limit: below says nothing
+   qp failed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 50.0 dBµV at 1.0005 MHz is 6.0 dB below the limit of 56.0 dBµV | the trace is average with 9 kHz, and the limit for quasi-peak with 9 kHz: it can show what is above the limit, but not that nothing is
+      error a trace of average does not show that anything is below a limit for quasi-peak, which can read more: measure with quasi-peak or peak
+### a line exactly at 500 kHz with 57 dBuV: limit 56 there
+   qp failed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 57.0 dBµV at 500 kHz is 1.0 dB above the limit of 56.0 dBµV
+      error 57.0 dBµV at 500 kHz is 1.0 dB above the limit of 56.0 dBµV; it fits the frequency of U3 (500 kHz)
+### rows in random order
+   (whole test) failed | 
+      error trace: /dev/shm/emcrev3/work/r13h/tests/pcbcraft/traces/a.csv: the frequency goes back from line 2 to line 3; one file is one trace
+### a hole of 100 kHz in the trace, where the peak would be
+   qp failed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 30.5 dBµV at 541.5 kHz is 25.5 dB below the limit of 56.0 dBµV
+      error from 946.5 kHz to 1.05 MHz the points are up to 103.5 kHz apart, and a bandwidth of 9 kHz sees what is between them only up to 4.5 kHz
+### ends at 25 MHz
+   qp failed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 30.5 dBµV at 541.5 kHz is 25.5 dB below the limit of 56.0 dBµV
+      error the limit goes from 24.999 MHz to 30 MHz, and the trace has no points there; it goes from 150 kHz to 24.999 MHz
+### steps of 40 kHz with 9 kHz bandwidth
+   qp failed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 30.5 dBµV at 550 kHz is 25.5 dB below the limit of 56.0 dBµV
+      error from 150 kHz to 29.99 MHz the points are up to 40 kHz apart, and a bandwidth of 9 kHz sees what is between them only up to 4.5 kHz
+      error the limit goes from 29.99 MHz to 30 MHz, and the trace has no points there; it goes from 150 kHz to 29.99 MHz
+### unit dBm: -47 dBm = 60 dBuV above 56
+   (whole test) failed | 
+      error trace: /dev/shm/emcrev3/work/r13l/tests/pcbcraft/traces/a.csv has levels in dBµV, and the test says dBm
+### 1 kHz bandwidth, narrowband 52 dBuV, limit 56 with 9 kHz: 52 + 19 dB may be above
+   qp failed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 52.0 dBµV at 1 MHz is 4.0 dB below the limit of 56.0 dBµV | the trace is quasi-peak with 1 kHz, and the limit for quasi-peak with 9 kHz: how much that can change is counted
+      error 52.0 dBµV at 1 MHz is 4.0 dB below the limit of 56.0 dBµV, which decides nothing: measure again there, quasi-peak with 9 kHz; it fits the 2nd harmonic of U3 (500 kHz)
+### 120 kHz bandwidth, 50 dBuV below 56: higher bandwidth can only read more
+   qp passed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 50.5 dBµV at 550 kHz is 5.5 dB below the limit of 56.0 dBµV | the trace is quasi-peak with 120 kHz, and the limit for quasi-peak with 9 kHz: how much that can change is counted
+### interpolation: 250 kHz limit = 66 - 10*log(250/150)/log(500/150) = 61.76; 62 there
+   qp passed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 61.7 dBµV at 249 kHz is 0.1 dB below the limit of 61.8 dBµV
+### the same with 61.5
+   qp passed | the limit is from: 47 CFR 15.107(a), 2026-12-28 | a line that passes is about this trace, and is no proof that the product passes | the smallest margin: 61.2 dBµV at 249 kHz is 0.6 dB below the limit of 61.8 dBµV

@@ -1,0 +1,173 @@
+[P07_pod] own: passed | own 0.010 dB below the limit at 298 kHz
+       uwaga: the smallest margin: 60.3 dBµV at 298 kHz is 0.010 dB below the limit of 60.3 dBµV
+[P07_nad] own: failed | own 0.010 dB above the limit at 298 kHz
+       error: 60.3 dBµV at 298 kHz is 0.010 dB above the limit of 60.3 dBµV
+       uwaga: the smallest margin: 60.3 dBµV at 298 kHz is 0.010 dB above the limit of 60.3 dBµV
+   limit(300 kHz) z rachunku: 60.18764509659831 dla 298000.0
+[P07_luka] own: failed (bez wyniku) | own 26.0 dB below the limit at 502 kHz
+       error: from 998 kHz to 1.022 MHz the points are up to 24 kHz apart, and a bandwidth of 9 kHz sees what is between them only up to 4.5 kHz; when each point is the highest value of a sweep up to the next one, say "swept": true
+       uwaga: the smallest margin: 30.0 dBµV at 502 kHz is 26.0 dB below the limit of 56.0 dBµV
+[P07_krok_za_duzy] own: failed (bez wyniku) | own 26.0 dB below the limit at 500 kHz
+       error: from 150 kHz to 29.99 MHz the points are up to 10 kHz apart, and a bandwidth of 9 kHz sees what is between them only up to 4.5 kHz; when each point is the highest value of a sweep up to the next one, say "swept": true
+       error: the limit goes from 29.99 MHz to 30 MHz, and the trace has no points there; it goes from 150 kHz to 29.99 MHz
+       uwaga: the smallest margin: 30.0 dBµV at 500 kHz is 26.0 dB below the limit of 56.0 dBµV
+[P06_55.9] own: passed | own 0.1 dB below the limit at 1.002 MHz
+       uwaga: the smallest margin: 55.9 dBµV at 1.002 MHz is 0.1 dB below the limit of 56.0 dBµV
+       uwaga: the trace is peak with 10 kHz, and the limit for peak with 9 kHz: how much that can change is counted
+[P06_56.5] own: failed (bez wyniku) | own 0.5 dB above the limit at 1.002 MHz
+       error: 56.5 dBµV at 1.002 MHz is 0.5 dB above the limit of 56.0 dBµV, which decides nothing: measure again there, peak with 9 kHz
+       uwaga: the smallest margin: 56.5 dBµV at 1.002 MHz is 0.5 dB above the limit of 56.0 dBµV
+       uwaga: the trace is peak with 10 kHz, and the limit for peak with 9 kHz: how much that can change is counted
+[P06_57.0] own: failed | own 1.0 dB above the limit at 1.002 MHz
+       error: 57.0 dBµV at 1.002 MHz is 1.0 dB above the limit of 56.0 dBµV
+       uwaga: the smallest margin: 57.0 dBµV at 1.002 MHz is 1.0 dB above the limit of 56.0 dBµV
+       uwaga: the trace is peak with 10 kHz, and the limit for peak with 9 kHz: how much that can change is counted
+[P04_dBm] own: passed | own 0.0 dB below the limit at 1 MHz
+       uwaga: the smallest margin: 56.0 dBµV at 1 MHz is 0.0 dB below the limit of 56.0 dBµV
+[Z01_szeroko] own: failed | own 2.0 dB above the limit at 5 MHz
+       error: 58.0 dBµV at 5 MHz is 2.0 dB above the limit of 56.0 dBµV
+       uwaga: the smallest margin: 58.0 dBµV at 5 MHz is 2.0 dB above the limit of 56.0 dBµV
+       uwaga: only from 4.996 MHz to 5.004 MHz was looked at
+[Z01_od_granicy] own: passed | own 2.0 dB below the limit at 5 MHz
+       uwaga: the smallest margin: 58.0 dBµV at 5 MHz is 2.0 dB below the limit of 60.0 dBµV
+       uwaga: only from 5 MHz to 5.004 MHz was looked at
+[Z01_do_granicy_60] own: passed | own 2.0 dB below the limit at 5 MHz
+       uwaga: the smallest margin: 58.0 dBµV at 5 MHz is 2.0 dB below the limit of 60.0 dBµV
+       uwaga: only from 4.996 MHz to 5 MHz was looked at
+[Z02_swept] own: passed | own 1.0 dB below the limit at 1 MHz
+       uwaga: the smallest margin: 49.0 dBµV at 1 MHz is 1.0 dB below the limit of 50.0 dBµV
+[Z02_gladka_3dB_dek] own: passed | own 0.9 dB below the limit at 1.05 MHz
+       uwaga: the smallest margin: 49.1 dBµV at 1.05 MHz is 0.9 dB below the limit of 50.0 dBµV
+[Z03] own: passed | own 10.0 dB below the limit at 100 Hz
+       uwaga: the smallest margin: 40.0 dBµV at 100 Hz is 10.0 dB below the limit of 50.0 dBµV
+       uwaga: only the harmonics of 50Hz were looked at
+[Z03_RBW5] own: failed (bez wyniku) | own 10.0 dB below the limit at 100 Hz
+       error: the trace has no point at these harmonics of 50Hz: 1, 3
+       uwaga: the smallest margin: 40.0 dBµV at 100 Hz is 10.0 dB below the limit of 50.0 dBµV
+       uwaga: only the harmonics of 50Hz were looked at
+[Z05_500] own: failed | own 9.0 dB above the limit at 502 kHz
+       error: 65.0 dBµV at 502 kHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 1.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 1.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 2.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 2.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 3.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 3.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 4.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 4.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 5.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 5.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 6.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 6.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 7.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 7.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 8.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 8.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 9.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 9.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 10.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 10.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 11.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 11.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 12.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 12.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 13.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 13.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 14.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 14.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 15.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 15.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 16.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 16.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 17.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 17.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 18.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 18.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 19.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 19.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 20.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 20.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 21.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 21.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 22.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 22.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 23.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 23.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 24.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 24.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 25.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 25.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 26.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 26.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 27.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 27.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 28.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 28.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 29.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 29.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 29.998 MHz is 9.0 dB above the limit of 56.0 dBµV
+       uwaga: the smallest margin: 65.0 dBµV at 502 kHz is 9.0 dB above the limit of 56.0 dBµV
+       uwaga: only the harmonics of 500kHz were looked at
+[Z05_495] own: failed | own 5.3 dB above the limit at 498 kHz
+       error: 61.3 dBµV at 498 kHz is 5.3 dB above the limit of 56.0 dBµV
+       uwaga: the smallest margin: 61.3 dBµV at 498 kHz is 5.3 dB above the limit of 56.0 dBµV
+       uwaga: only the harmonics of 500kHz were looked at
+[Z05_490] own: failed | own 9.0 dB above the limit at 24.502 MHz
+       error: 65.0 dBµV at 24.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       uwaga: the smallest margin: 65.0 dBµV at 24.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       uwaga: only the harmonics of 500kHz were looked at
+[Z05_485] own: failed | own 5.3 dB above the limit at 16.002 MHz
+       error: 61.3 dBµV at 16.002 MHz is 5.3 dB above the limit of 56.0 dBµV
+       uwaga: the smallest margin: 61.3 dBµV at 16.002 MHz is 5.3 dB above the limit of 56.0 dBµV
+       uwaga: only the harmonics of 500kHz were looked at
+[Z05_475] own: failed | own 9.0 dB above the limit at 9.502 MHz
+       error: 65.0 dBµV at 9.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 19.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 28.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       uwaga: the smallest margin: 65.0 dBµV at 9.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       uwaga: only the harmonics of 500kHz were looked at
+[Z04_100] own: passed | own 1.6 dB below the limit at 30 MHz
+       uwaga: the smallest margin: 48.4 dBµV at 30 MHz is 1.6 dB below the limit of 50.0 dBµV
+       uwaga: the trace is peak with 100 kHz, and the limit for peak with 120 kHz: how much that can change is counted
+[Z04_120] own: failed | own 1.0 dB above the limit at 30 MHz
+       error: 51.0 dBµV at 30 MHz is 1.0 dB above the limit of 50.0 dBµV
+       uwaga: the smallest margin: 51.0 dBµV at 30 MHz is 1.0 dB above the limit of 50.0 dBµV
+[Z04_1M_dodatkowo] own: failed | own 27.8 dB above the limit at 30 MHz
+       error: 77.8 dBµV at 30 MHz is 27.8 dB above the limit of 50.0 dBµV
+       uwaga: the smallest margin: 77.8 dBµV at 30 MHz is 27.8 dB above the limit of 50.0 dBµV
+       uwaga: the trace is peak with 1 MHz, and the limit for peak with 120 kHz: how much that can change is counted
+[Z05b_500_harm] own: failed | own 9.0 dB above the limit at 502 kHz
+       error: 65.0 dBµV at 502 kHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 1.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 1.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 2.002 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 2.502 MHz is 9.0 dB above the limit of 56.0 dBµV
+       uwaga: the smallest margin: 65.0 dBµV at 502 kHz is 9.0 dB above the limit of 56.0 dBµV
+       uwaga: only the harmonics of 500kHz were looked at
+[Z05b_500_calosc] own: failed | own 9.0 dB above the limit at 498 kHz
+       error: 65.0 dBµV at 498 kHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 998 kHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 1.498 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 1.998 MHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 2.498 MHz is 9.0 dB above the limit of 56.0 dBµV
+       uwaga: the smallest margin: 65.0 dBµV at 498 kHz is 9.0 dB above the limit of 56.0 dBµV
+[Z05b_490_harm] own: passed | own 16.0 dB below the limit at 502 kHz
+       uwaga: the smallest margin: 40.0 dBµV at 502 kHz is 16.0 dB below the limit of 56.0 dBµV
+       uwaga: only the harmonics of 500kHz were looked at
+[Z05b_490_calosc] own: failed | own 12.0 dB above the limit at 490 kHz
+       error: 68.0 dBµV at 490 kHz is 12.0 dB above the limit of 56.0 dBµV
+       error: 68.0 dBµV at 1.47 MHz is 12.0 dB above the limit of 56.0 dBµV
+       error: 68.0 dBµV at 2.45 MHz is 12.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 978 kHz is 9.0 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 1.958 MHz is 9.0 dB above the limit of 56.0 dBµV
+       uwaga: the smallest margin: 68.0 dBµV at 490 kHz is 12.0 dB above the limit of 56.0 dBµV
+[Z05b_485_harm] own: passed | own 16.0 dB below the limit at 502 kHz
+       uwaga: the smallest margin: 40.0 dBµV at 502 kHz is 16.0 dB below the limit of 56.0 dBµV
+       uwaga: only the harmonics of 500kHz were looked at
+[Z05b_485_calosc] own: failed | own 12.0 dB above the limit at 970 kHz
+       error: 68.0 dBµV at 970 kHz is 12.0 dB above the limit of 56.0 dBµV
+       error: 67.3 dBµV at 486 kHz is 11.3 dB above the limit of 56.0 dBµV
+       error: 67.3 dBµV at 1.454 MHz is 11.3 dB above the limit of 56.0 dBµV
+       error: 67.3 dBµV at 2.426 MHz is 11.3 dB above the limit of 56.0 dBµV
+       error: 65.0 dBµV at 1.938 MHz is 9.0 dB above the limit of 56.0 dBµV
+       uwaga: the smallest margin: 68.0 dBµV at 970 kHz is 12.0 dB above the limit of 56.0 dBµV

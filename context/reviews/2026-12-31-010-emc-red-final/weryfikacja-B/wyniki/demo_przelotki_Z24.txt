@@ -1,0 +1,4 @@
+video                          przelotek F<->B 515 (zegary 10); masa <1 mm, brak kondensatora <3 mm: 0; masa i kondensator 0; kondensator bez masy <1 mm: 16; nic 499
+kit-dev-coldfire-xilinx_5213   przelotek F<->B 83 (zegary 1); masa <1 mm, brak kondensatora <3 mm: 0; masa i kondensator 0; kondensator bez masy <1 mm: 9; nic 74
+One-Air-Max                    przelotek F<->B 65 (zegary 0); masa <1 mm, brak kondensatora <3 mm: 1; masa i kondensator 0; kondensator bez masy <1 mm: 3; nic 61
+tinytapeout-demo               przelotek F<->B 247 (zegary 17); masa <1 mm, brak kondensatora <3 mm: 5; masa i kondensator 2; kondensator bez masy <1 mm: 26; nic 214

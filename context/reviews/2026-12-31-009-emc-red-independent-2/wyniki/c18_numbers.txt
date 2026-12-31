@@ -1,0 +1,17 @@
+dBm -> dBuV at 50 ohm: 106.99  at 75 ohm: 108.75
+RBW 9 kHz -> 120 kHz: impulsive 20log 22.5 dB, noise 10log 11.25 dB
+lambda/20 at 500 MHz, er 4.4: 14.29 mm; in air 30.0
+cavity 60x40 er 4.4 (1,0): 1191.0 MHz
+cavity 60x40 er 4.4 (0,1): 1786.5 MHz
+cavity 60x40 er 4.4 (1,1): 2147.1 MHz
+clock 25 MHz, 5th harmonic, lambda/20 in er 4.4: 57.2 mm (product.md: 57 mm)
+emc-design.md: 'a 5 MHz clock with 1 ns edges is worse than 50 MHz with 4 ns'. 3.3 V, envelope and largest line in a band
+     50 MHz: 5 MHz/1 ns   210.08 mV (2100.76), 50 MHz/4 ns  2100.85 mV (1965.32); difference +20.0 dB for 50 MHz
+    100 MHz: 5 MHz/1 ns   105.04 mV ( 190.04), 50 MHz/4 ns   835.90 mV (1965.32); difference +18.0 dB for 50 MHz
+    150 MHz: 5 MHz/1 ns    70.03 mV (  98.24), 50 MHz/4 ns   371.51 mV ( 353.33); difference +14.5 dB for 50 MHz
+    250 MHz: 5 MHz/1 ns    42.02 mV (  47.77), 50 MHz/4 ns   133.74 mV (   0.00); difference +10.1 dB for 50 MHz
+    350 MHz: 5 MHz/1 ns    27.29 mV (  29.41), 50 MHz/4 ns    68.24 mV (  64.90); difference +8.0 dB for 50 MHz
+    500 MHz: 5 MHz/1 ns    13.37 mV (  15.99), 50 MHz/4 ns    33.44 mV (  24.26); difference +8.0 dB for 50 MHz
+   1000 MHz: 5 MHz/1 ns     3.34 mV (   0.52), 50 MHz/4 ns     8.36 mV (   5.44); difference +8.0 dB for 50 MHz
+  lines of 5 MHz in an RBW of 120 kHz: one at a time, so they do not add up below 1 GHz; in 1 MHz neither
+skew delay of a via through 1.6 mm: about 11.2 ps

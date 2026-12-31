@@ -699,13 +699,16 @@ fn links_of_the_pages_lead_to_the_guide() {
         let page = super::describe(&dir, Some(object), false);
         page.unwrap().deliver(Frontend::Cli).stdout
     };
-    for own in ["kicad", "kicad.md", "../kicad.md#saving-a-schematic"] {
+    for own in ["kicad", "kicad.md"] {
         assert!(page(own).starts_with("# KiCad"), "{own}");
     }
+    assert!(page("../kicad.md#saving-a-schematic").starts_with("### Saving a schematic"));
     // Two pages have this name.
     assert!(page("../geometry.md").contains("## Finding a symbol"));
     assert!(page("geometry").contains("Outline.bounds") || page("geometry").contains("bounds("));
-    assert_eq!(page("Draft.md#applyargs"), page("Draft"));
+    let apply = page("Draft.md#applyargs");
+    assert!(apply.starts_with("### .apply(args)") && apply.contains("Draft.apply("));
+    assert!(super::describe(&dir, Some("Draft.md#unknown"), false).is_err());
     // The page of several names, with the signatures of all of them.
     let run = page("run");
     assert!(run.contains("emit(value)") && run.contains("cwd() -> string"));

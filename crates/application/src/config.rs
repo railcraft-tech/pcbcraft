@@ -372,14 +372,15 @@ mod tests {
 
     #[test]
     fn a_product_says_what_a_cable_reaches_and_what_switches() {
-        let text = "product:\n  ports:\n    J1: { cable: 1.5m }\n    J2: { cable: 2000mm, shielded: true }\n    SW1:\n  frequencies:\n    U3: 500kHz\n    CLK: 25e6\n";
+        let text = "product:\n  ports:\n    J1: { cable: 1.5m }\n    J2: { cable: 2000mm, shielded: true }\n    SW1:\n  frequencies:\n    U3: 500kHz ±20%\n    CLK: 25e6\n";
         let product = parse_config(text).unwrap().product;
         let ports = product.ports.unwrap();
         let cables: Vec<_> = ports.values().map(|port| port.cable).collect();
         assert_eq!(cables, [Some(1.5), Some(2.0), None]);
         assert!(ports["J2"].is_shielded && !ports["J1"].is_shielded);
-        assert_eq!(product.frequencies["U3"], 500e3);
-        assert_eq!(product.frequencies["CLK"], 25e6);
+        let own = ["U3", "CLK"].map(|name| product.frequencies[name]);
+        assert_eq!(own.map(|own| own.hertz), [500e3, 25e6]);
+        assert_eq!(own.map(|own| own.tolerance), [Some(0.2), None]);
         assert_eq!(parse_config("tests: {}\n").unwrap().product.ports, None);
 
         let error = |text: &str| parse_config(text).unwrap_err().to_string();
@@ -395,7 +396,7 @@ mod tests {
 
     #[test]
     fn a_radio_says_what_it_sends_and_what_nobody_knows_stays_open() {
-        let text = "product:\n  radio:\n    - { part: U1, band: 2.4GHz, power: 17dBm, gain: -2.5dBi, loss: 1dB }\n    - { part: U1, name: stub, band: 868MHz, external: true }\n";
+        let text = "product:\n  radio:\n    - { part: U1, band: 2.4GHz, power: 17dBm, chains: 2, gain: -2.5dBi, loss: 1dB }\n    - { part: U1, name: stub, band: 868MHz, external: true }\n";
         let radio = parse_config(text).unwrap().product.radio;
         let numbers = |own: &Radio| (own.band, own.power, own.gain, own.loss);
         assert_eq!(
@@ -403,6 +404,7 @@ mod tests {
             (2.4e9, Some(17.0), Some(-2.5), Some(1.0))
         );
         assert_eq!(numbers(&radio[1]), (868e6, None, None, None));
+        assert_eq!([radio[0].chains, radio[1].chains], [Some(2), None]);
         assert!(radio[1].is_external && !radio[0].is_external);
         assert_eq!(radio[1].name.as_deref(), Some("stub"));
 
@@ -415,6 +417,9 @@ mod tests {
             ("band: 2.4GHz, gain: 2dB", "gain: "),
             ("band: 2.4GHz, loss: -1dB", "loss: has to be 0dB or more"),
             ("band: 0Hz", "band: has to be above 0"),
+            ("band: 2.4GHz, chains: 0", "chains: has to be 1 or more"),
+            ("band: 2.4GHz, chains: 1.5", "1.5"),
+            ("band: 2.4GHz, chains: -2", "-2"),
             ("power: 17dBm", "band"),
             ("band: 2.4GHz, limit: 20dBm", "limit"),
         ] {

@@ -135,7 +135,7 @@ The limits stand in the file of the test, and so does the area when the footprin
     "exposure": [{ "band": "2.4GHz", "max": "10W/m2", "distance": "20cm", "source": "1999/519/EC" }] } }
 ```
 
-- Take power, gain, and loss from the datasheets, or ask the user. **Leave out what you do not know.** The test warns then, and that is the right answer: do not fill in a usual value. `external: true` is an antenna on a cable.
+- Take power, gain, and loss from the datasheets, or ask the user. **Leave out what you do not know.** The test warns then, and that is the right answer: do not fill in a usual value. `external: true` is an antenna on a cable. `chains: 2` is a radio that sends from two outputs at once (MIMO), with the power of one of them. Without it the power has to be the sum.
 - These two limits are for wideband radios at 2.4 GHz in the EU. For another band or market look the limit up, and write where you read it. Do not write one from memory.
 - The area comes from the footprint. When the test finds none, read it in the datasheet. Best is a rule area on all copper layers in the footprint, because KiCad then keeps it free too.
 - A power below the limit does not mean that the antenna is allowed. Tell the user to compare it with the antennas in the documents of the module, and also power settings, channels, and region of the firmware. Never say that the product complies: the manufacturer decides that.

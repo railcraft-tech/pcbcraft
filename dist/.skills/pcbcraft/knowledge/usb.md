@@ -126,7 +126,7 @@ Clamps go to the ground *plane* at the connector, through two vias or more, not 
 
 ## Check it with pcbcraft
 
-- `diff-pair-skew`: fails above 25 ps when the net or its sheet has USB in the name. A plain pair of D+ and D− only warns at 50 ps, so name the nets accordingly. `io-filtering`: fails a USB connector without clamp, choke, or bead nearby. `esd-path`: distance of the clamp, its way to ground, and whether the line passes it before the chip.
+- `diff-pair-skew`: warns above 12.5 ps and fails above 25 ps when the net or its sheet has USB in the name, from the socket to the chip, for each row of a USB-C socket. A plain pair of D+ and D− only warns at 50 ps, so name the nets accordingly. `io-filtering`: fails a USB connector without clamp, choke, or bead nearby. `esd-path`: distance of the clamp, its way to ground, and whether the line passes it before the chip.
 - `net_dump` for the lengths and vias of D+ and D−, and for both CC nets: each has to have its own resistor.
 - `board_net_classes_add` with pair width and gap.
 - `VoltageRating` for VBUS.

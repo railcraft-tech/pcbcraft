@@ -1,15 +1,13 @@
 //! Spatial helpers shared by board validators: a 1 mm cell index, window
-//! shortcuts, and outline and point indexes in [`outline`].
-
-mod outline;
-
-pub(crate) use outline::{PointGrid, Segments};
+//! shortcuts, and the outline and point indexes of `geometry`.
 
 use std::collections::HashMap;
 
 use pcbcraft_domain::geometry::{
     contains, outline_window, window_gap, BoardGeometry, Outline, Point, Source, Window,
 };
+
+pub(crate) use crate::geometry::{PointGrid, Segments};
 
 const CELL_MM: f64 = 1.0;
 

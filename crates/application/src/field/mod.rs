@@ -12,7 +12,7 @@ mod width;
 
 pub use current::{current, CurrentArgs};
 pub use heat::{heat, HeatArgs};
-pub use impedance::{impedance, Depth, ImpedanceArgs, NoAnswer, PairFields, Routed};
+pub use impedance::{impedance, Depth, ImpedanceArgs, NoAnswer, PairFields, Routed, Stretch};
 pub(crate) use inductance::loop_nh;
 #[cfg(test)]
 pub(crate) use inductance::tests::board as inductance_board;

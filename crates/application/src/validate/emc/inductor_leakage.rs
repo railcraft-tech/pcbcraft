@@ -4,9 +4,9 @@ use pcbcraft_domain::geometry::distance;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::classify::{is_power_inductor, is_sensitive_part};
+use super::classify::{is_power_inductor, is_sensitive_part, is_shielded};
 use super::model::{Model, Part};
-use super::{finish, number_schema, object_schema};
+use super::{finish, looked_at, number_schema, object_schema};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
@@ -40,7 +40,10 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         .iter()
         .filter(|part| is_sensitive_part(part))
         .collect();
-    for inductor in model.parts.iter().filter(|part| is_power_inductor(part)) {
+    let leaks = |part: &&Part| is_power_inductor(part) && !is_shielded(part);
+    let inductors = model.parts.iter().filter(leaks);
+    let inductors: Vec<&Part> = inductors.collect();
+    for inductor in &inductors {
         for other in &sensitive {
             let gap = distance(inductor.center, other.center);
             let (status, limit) = if gap + 1e-6 < settings.fail_mm {
@@ -70,7 +73,21 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             );
         }
     }
-    finish("inductor-leakage", findings)
+    let names = |parts: &[&Part], what, none| {
+        looked_at(parts.iter().map(|part| part.reference.as_str()), what, none)
+    };
+    let notes = vec![
+        names(&inductors, "inductors", "no inductor without a shield"),
+        names(
+            &sensitive,
+            "parts that they can disturb",
+            "no crystal, ADC, op-amp, or RF part is recognized",
+        ),
+    ];
+    Line {
+        notes,
+        ..finish("inductor-leakage", findings)
+    }
 }
 
 #[cfg(test)]

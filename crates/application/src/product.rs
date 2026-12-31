@@ -9,6 +9,7 @@ use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::circuit::Unit;
 use pcbcraft_domain::geometry::BoardGeometry;
 use pcbcraft_domain::names::{letters, unknown};
+use pcbcraft_domain::spectrum::Frequency;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -19,8 +20,8 @@ pub struct Product {
     /// The parts that a cable or a hand reaches from outside. `None` when nobody
     /// said which, and then names have to do.
     pub ports: Option<BTreeMap<String, Port>>,
-    /// What switches or oscillates, in hertz: a part or a net.
-    pub frequencies: BTreeMap<String, f64>,
+    /// What switches or oscillates: a part or a net.
+    pub frequencies: BTreeMap<String, Frequency>,
     /// Each way in which a radio transmits: a band, a mode, or an antenna.
     pub radio: Vec<Radio>,
     /// What only a document or a laboratory can show, and the file that shows it,
@@ -43,8 +44,11 @@ pub struct Radio {
     pub name: Option<String>,
     /// In hertz.
     pub band: f64,
-    /// The highest at the output of the transmitter, in dBm.
+    /// The highest at the output of the transmitter, in dBm: of one chain when
+    /// `chains` is there, and else of all together.
     pub power: Option<f64>,
+    /// How many outputs send at the same time, each with its own antenna.
+    pub chains: Option<u32>,
     /// Of the antenna, in dBi.
     pub gain: Option<f64>,
     /// Between the two, in dB.
@@ -54,18 +58,16 @@ pub struct Radio {
 }
 
 impl Product {
-    /// The key `harmonics_of` of a test, in hertz: a name of `frequencies`, or a
-    /// frequency.
-    pub(crate) fn harmonics_of(&self, value: Option<&Value>) -> Result<Option<f64>> {
+    /// The key `harmonics_of` of a test: a name of `frequencies`, or a frequency.
+    pub(crate) fn harmonics_of(&self, value: Option<&Value>) -> Result<Option<Frequency>> {
         let Some(value) = value else {
             return Ok(None);
         };
         let name = value.as_str().unwrap_or_default();
-        if let Some(hertz) = self.frequencies.get(name) {
-            return Ok(Some(*hertz));
+        if let Some(own) = self.frequencies.get(name) {
+            return Ok(Some(*own));
         }
-        let hertz = amount(value, Unit::Hertz).ok().filter(|own| *own > 0.0);
-        hertz.map(Some).with_context(|| {
+        frequency(value).ok().map(Some).with_context(|| {
             format!(
                 "harmonics_of is a frequency or a name under product.frequencies in \
                  pcbcraft.yaml: {}",
@@ -104,6 +106,7 @@ struct WrittenRadio {
     name: Option<String>,
     band: Value,
     power: Option<Value>,
+    chains: Option<u32>,
     gain: Option<Value>,
     loss: Option<Value>,
     #[serde(default)]
@@ -121,9 +124,11 @@ impl WrittenRadio {
             loss.is_none_or(|own| own >= 0.0),
             "loss: has to be 0dB or more"
         );
+        ensure!(self.chains != Some(0), "chains: has to be 1 or more");
         Ok(Radio {
             band: above_zero(&self.band, Unit::Hertz).context("band")?,
             power: number(self.power, Unit::DecibelMilliwatt, "power")?,
+            chains: self.chains,
             gain: number(self.gain, Unit::DecibelIsotropic, "gain")?,
             loss,
             is_external: self.external,
@@ -131,6 +136,39 @@ impl WrittenRadio {
             part: self.part,
         })
     }
+}
+
+/// What a test says that looks only at the harmonics of something. `value` is what
+/// stands behind `harmonics_of`.
+pub(crate) fn harmonics_note(value: &Value, of: &Frequency) -> String {
+    /// Below it is the mains, and not a converter.
+    const CONVERTERS: f64 = 1e3;
+    let name = match value {
+        Value::String(own) => own.clone(),
+        own => own.to_string(),
+    };
+    let own = of.shown();
+    let named = match frequency(value) {
+        Ok(_) => own.clone(),
+        Err(_) => format!("{name} ({own})"),
+    };
+    match of.tolerance {
+        None if of.hertz >= CONVERTERS => format!(
+            "only the harmonics of {named} were looked at, each at exactly its frequency; how far \
+             a converter may be off belongs behind it, such as 500kHz ±20%"
+        ),
+        _ => format!("only the harmonics of {named} were looked at"),
+    }
+}
+
+/// `500kHz`, or `500kHz ±20%`.
+fn frequency(value: &Value) -> Result<Frequency> {
+    let own = match value.as_str() {
+        Some(text) => Frequency::read(text)?,
+        None => amount(value, Unit::Hertz)?.into(),
+    };
+    ensure!(own.hertz > 0.0, "has to be above 0");
+    Ok(own)
 }
 
 fn above_zero(value: &Value, unit: Unit) -> Result<f64> {
@@ -153,8 +191,7 @@ impl Written {
         };
         let ports = self.ports.map(|own| own.into_iter().map(port).collect());
         let frequency = |(name, value): (String, Value)| {
-            let own = above_zero(&value, Unit::Hertz);
-            let own = own.with_context(|| format!("frequencies.{name}"))?;
+            let own = frequency(&value).with_context(|| format!("frequencies.{name}"))?;
             anyhow::Ok((name, own))
         };
         let frequencies = self.frequencies.into_iter().map(frequency);

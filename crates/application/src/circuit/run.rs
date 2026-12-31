@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::{anyhow, ensure, Context, Result};
 use pcbcraft_domain::circuit::Element;
 use pcbcraft_domain::circuit::{
-    Analysis, Netlist, RawPlot, Response, Sample, Sweep, Transient, Unit,
+    Analysis, Netlist, Points, RawPlot, Response, Sample, Sweep, Transient, Unit,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -69,23 +69,20 @@ impl SweepArgs {
         }
     }
 
-    fn sweep(&self) -> Result<Sweep> {
+    pub(crate) fn sweep(&self) -> Result<Sweep> {
         let from = amount(&self.from, Unit::Hertz).context("from")?;
         let to = amount(&self.to, Unit::Hertz).context("to")?;
-        let points_per_decade = self.points.unwrap_or(POINTS_PER_DECADE);
+        let points = self.points.unwrap_or(POINTS_PER_DECADE);
         ensure!(0.0 < from && from < to, "from is above 0 and below to");
         ensure!(
             (to / from).log10() <= 15.0,
             "at most 15 decades from from to to"
         );
-        ensure!(
-            (1..=1000).contains(&points_per_decade),
-            "points is 1 to 1000"
-        );
+        ensure!((1..=1000).contains(&points), "points is 1 to 1000");
         Ok(Sweep {
             from,
             to,
-            points_per_decade,
+            points: Points::PerDecade(points),
         })
     }
 }
@@ -125,10 +122,9 @@ impl Circuit {
         &self,
         simulator: &dyn CircuitSimulator,
         question: Question,
-        args: &SweepArgs,
+        sweep: Sweep,
         limit: Duration,
     ) -> Result<Response> {
-        let sweep = args.sweep()?;
         let ground = &self.model.ground;
         let (analysis, net, against) = match question {
             Question::Impedance { net, against } => {
@@ -169,7 +165,7 @@ impl Circuit {
         limit: Duration,
     ) -> Result<Value> {
         let question = Question::Impedance { net, against };
-        let response = self.response(simulator, question, args, limit)?;
+        let response = self.response(simulator, question, args.sweep()?, limit)?;
         let row = |own: Sample| json!({ "hz": short(own.hertz), "ohm": short(own.size), "degrees": short(own.degrees) });
         Ok(answer(&response, row))
     }
@@ -184,7 +180,7 @@ impl Circuit {
         limit: Duration,
     ) -> Result<Value> {
         let question = Question::Gain { source, net };
-        let response = self.response(simulator, question, args, limit)?;
+        let response = self.response(simulator, question, args.sweep()?, limit)?;
         let row = |own: Sample| json!({ "hz": short(own.hertz), "db": short(decibels(own.size)), "degrees": short(own.degrees) });
         Ok(answer(&response, row))
     }

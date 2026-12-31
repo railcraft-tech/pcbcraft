@@ -41,18 +41,20 @@ A piece of the circuit over frequency, calculated by [ngspice](https://ngspice.s
 | `impedance` | Of a net to the ground, or between two nets: `["VIN", "OUT"]`. The limits are in ohms |
 | `gain`, `source` | How large the voltage of the net `gain` is for a voltage source of `parts`. The limits are in decibels: −20 dB is a tenth |
 | `without` | Compares the circuit with the same one without these parts: a coil or a resistor in the line becomes a piece of wire, and a capacitor, or a resistor to the ground, is gone. The limits are in decibels then, and 0 dB means that the parts change nothing. A capacitor in the line cannot be compared like this, because nothing arrives without it |
-| `harmonics_of` | Looks only at this frequency and its multiples: a name under [`product.frequencies`](../product.md), or a frequency such as `"500kHz"` |
+| `harmonics_of` | Looks only at this frequency and its multiples: a name under [`product.frequencies`](../product.md), or a frequency such as `"500kHz"`. With how far it may be off, such as `"500kHz ±20%"`, each harmonic is looked for in its whole range, and the worst value there counts. Without it only the exact multiples count, and a note says so |
 | `from`, `to` | Between which frequencies. Both are needed |
 | `min`, `max` | One or both, with their unit |
 
-`points` beside `expect` is the number of points in each decade, 200 by default. The peak of a filter that nothing damps is narrow, so fewer of them can miss its top.
+`points` beside `expect` is the number of points in each decade, 200 by default. Around the highest and the lowest value the test then looks again, with points 100 times closer, so the top of a narrow peak is not missed. The exact multiples of `harmonics_of` are calculated at their own frequencies.
+
+**Write how far a converter may be off.** Its oscillator has no crystal: the one of the TPS54331 works anywhere from 456 to 684 kHz by its [datasheet](https://www.ti.com/lit/ds/symlink/tps54331.pdf), which is ±20 %. A filter that is good at exactly 570 kHz may have its resonance at 480 kHz. From the second or third harmonic on such ranges overlap, and everything above counts.
 
 ```text
 ✗ FrequencyResponse.filter noise at VBUS compared -62.9 dB to 10.2 dB
-  noise at VBUS, compared with the circuit without L1, C1, is 10.2 dB at 339 kHz, above 0 dB
+  noise at VBUS, compared with the circuit without L1, C1, is 10.2 dB at 340 kHz, above 0 dB
 ```
 
-This filter weakens 1 MHz to an eighth and makes 339 kHz three times as large. A converter that works there, also only at light load, gets worse with it. A capacitor with a resistance beside it damps the peak.
+This filter weakens 1 MHz to an eighth and makes 340 kHz three times as large. A converter that works there, also only at light load, gets worse with it. A capacitor with a resistance beside it damps the peak.
 
 **It is no measurement of emissions.** It says what these parts do to a voltage of 1 V. How much noise a converter makes, what couples past the filter on the board, and what both wires carry in the same direction is not in it. Every line notes what the circuit leaves out, and the values in use matter as much as in `Simulation`: a ceramic capacitor has 30 to 80 % of its value left under voltage.
 

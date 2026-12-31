@@ -11,7 +11,7 @@ mod transient;
 mod value;
 
 pub use disturbance::{Disturbance, Port, Supply, SurgePath, THIN_CABLE_FARADS};
-pub use netlist::{Analysis, Netlist, Sweep};
+pub use netlist::{Analysis, Netlist, Points, Sweep};
 pub use rawfile::{RawError, RawPlot};
 pub use response::{Response, Sample};
 pub use transient::{with_peaks, Crossing, Signal, Stretch, Summary, Transient};
@@ -41,6 +41,14 @@ use refuse;
 pub enum Element {
     Resistor {
         ohms: f64,
+    },
+    /// A resistor that is no way for a while.
+    Contact {
+        ohms: f64,
+        /// From when to when, in seconds.
+        open: (f64, f64),
+        /// How long it takes to open and to close.
+        edge: f64,
     },
     Capacitor {
         farads: f64,

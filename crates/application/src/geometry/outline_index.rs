@@ -1,4 +1,5 @@
-//! Outline and point indexes so the checks avoid all-pairs loops.
+//! Indexes of outlines and points, so that nobody has to compare everything
+//! with everything.
 
 use std::collections::HashMap;
 

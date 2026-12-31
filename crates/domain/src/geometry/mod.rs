@@ -47,6 +47,7 @@ pub use rim::{Piece, Rim, Spot};
 mod routing;
 mod separation;
 mod snag;
+mod strips;
 mod unroute;
 pub mod ways;
 use separation::{curves, path_box};
@@ -65,6 +66,7 @@ pub use separation::{
     segment_distance, Separation,
 };
 pub use snag::Snag;
+pub use strips::{smallest_rectangle, Strips};
 pub use unroute::{CopperItem, Hold, Locks, Pick, Picked};
 
 use thiserror::Error;

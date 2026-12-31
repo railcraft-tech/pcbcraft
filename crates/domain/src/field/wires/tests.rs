@@ -469,3 +469,51 @@ fn two_ways_side_by_side_are_half_as_long_and_a_shared_one_is_not() {
     assert!((shared - 1.75).abs() < 0.02, "{shared}");
     assert_eq!(far(&[], &[]), None);
 }
+
+#[test]
+fn the_time_of_a_line_has_its_vias_and_not_what_hangs_on_it() {
+    let mut shapes = vec![pad("F.Cu", 0.0, 0.0), pad("F.Cu", 20.0, 0.0)];
+    shapes.push(track("F.Cu", (0.0, 0.0), (5.0, 0.0), 0.2));
+    shapes.extend(via(5.0, 0.0));
+    shapes.push(track("B.Cu", (5.0, 0.0), (15.0, 0.0), 0.2));
+    shapes.extend(via(15.0, 0.0));
+    shapes.push(track("F.Cu", (15.0, 0.0), (20.0, 0.0), 0.2));
+    // To a test point.
+    shapes.push(track("F.Cu", (2.0, 0.0), (2.0, 6.0), 0.2));
+    let own = board(&LAYERS, shapes);
+    let stack = Stack::of(&own, &BoardFacts::default()).unwrap();
+    let wires = Wires::new(&own, &stack, "A");
+    let ends = [terminal("J1", 0, 0.0), terminal("U1", 1, 0.0)];
+    let pace = Pace {
+        outer: 5.0,
+        inner: 7.0,
+    };
+    let height = stack.copper[0].bottom - stack.copper[1].top;
+    let found = wires.picoseconds(&ends[0], &ends[1], pace).unwrap();
+    let expected = 20.0 * 5.0 + 2.0 * height * 7.0;
+    assert!((found - expected).abs() < 0.01, "{found} {expected}");
+}
+
+#[test]
+fn a_way_across_two_tracks_that_touch_has_the_gap_between_their_middles() {
+    let mut shapes = vec![pad("F.Cu", 0.0, 0.0), pad("F.Cu", 0.0, 10.0)];
+    // Two lines 0.1 mm apart, 0.2 mm wide, that touch all along.
+    for (from, to) in [
+        ((0.0, 0.0), (5.0, 0.0)),
+        ((5.0, 0.0), (5.0, 3.0)),
+        ((5.0, 3.0), (5.1, 3.0)),
+        ((5.1, 3.0), (5.1, 0.0)),
+        ((5.1, 0.0), (9.0, 0.0)),
+        ((9.0, 0.0), (0.0, 10.0)),
+    ] {
+        shapes.push(track("F.Cu", from, to, 0.2));
+    }
+    let own = board(&LAYERS, shapes);
+    let stack = Stack::of(&own, &BoardFacts::default()).unwrap();
+    let wires = Wires::new(&own, &stack, "A");
+    let ends = [terminal("J1", 0, 0.0), terminal("U1", 1, 0.0)];
+    let (_, found) = wires.way(&ends[0], &ends[1]).unwrap();
+    // The copper is one piece there, so the way goes across and not around.
+    let expected = 5.0 + 0.1 + 3.9 + 9.0_f64.hypot(10.0);
+    assert!((found - expected).abs() < 0.01, "{found} {expected}");
+}

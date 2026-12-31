@@ -3,11 +3,13 @@
 //! comparison are decibels of the same unit.
 
 mod comparison;
+mod frequency;
 mod level;
 mod limit_line;
 mod table;
 
 pub use comparison::{Comparison, Excess, Gap, Question, Verdict};
+pub use frequency::{Frequency, Harmonics};
 pub use level::{Level, LevelUnit, Quantity};
 pub use limit_line::{smallest, Band, LimitLine, Margin};
 pub use table::{read_table, Columns, Table};
@@ -71,14 +73,39 @@ impl Receiver {
     /// bandwidth lets more through: nothing more of a tone, and in the worst case,
     /// short pulses, as many times more as it is wider.
     pub fn bounds(&self, wanted: &Self) -> Bounds {
-        let wider = 20.0 * (self.bandwidth / wanted.bandwidth).log10();
+        self.bounds_with(wanted, 20.0 * (self.bandwidth / wanted.bandwidth).log10())
+    }
+
+    /// The same beside frequencies about which the limit does not speak, or where
+    /// it is higher. A strong signal there may come in through the side of the
+    /// filter, and there two filters are farther apart than in the middle. It is
+    /// taken to be at most one bandwidth of this receiver away: from there on its
+    /// filter leaves nothing of a signal that is not 24 dB above.
+    pub fn bounds_beside(&self, wanted: &Self) -> Bounds {
+        let own = self.bounds(wanted);
+        let side = SIDE_DECIBELS * ((self.bandwidth / wanted.bandwidth).powi(2) - 1.0);
+        let beside = self.bounds_with(wanted, side);
+        let larger = |one: Option<f64>, other: Option<f64>| Some(one?.max(other?));
+        Bounds {
+            lower: larger(own.lower, beside.lower),
+            higher: larger(own.higher, beside.higher),
+        }
+    }
+
+    /// `more` is by how much this receiver may read more than the other one, or
+    /// below 0 by how much less.
+    fn bounds_with(&self, wanted: &Self, more: f64) -> Bounds {
         let is_never_below = |one: Detector, other: Detector| one.is_never_below(other);
         Bounds {
-            lower: is_never_below(wanted.detector, self.detector).then_some(wider.max(0.0)),
-            higher: is_never_below(self.detector, wanted.detector).then_some((-wider).max(0.0)),
+            lower: is_never_below(wanted.detector, self.detector).then_some(more.max(0.0)),
+            higher: is_never_below(self.detector, wanted.detector).then_some((-more).max(0.0)),
         }
     }
 }
+
+/// What a filter with the shape of a bell takes off one bandwidth away from its
+/// middle, when it takes 6 dB off at half of it.
+const SIDE_DECIBELS: f64 = 24.08;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
@@ -89,6 +116,9 @@ pub struct Point {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Trace {
     points: Vec<Point>,
+    /// By how much each level may be lower than it says, because a factor is not
+    /// the same everywhere on the way that a point speaks for.
+    doubts: Vec<f64>,
     pub receiver: Receiver,
     /// Whether a point is the highest value on the way to its neighbours, as the
     /// peak detector of a sweep gives it, and not only the one at its frequency.
@@ -123,10 +153,44 @@ impl Trace {
             }
         }
         Ok(Self {
+            doubts: vec![0.0; own.len()],
             points: own,
             receiver,
             is_swept,
         })
+    }
+
+    /// Adds the same to every level.
+    pub fn shift(&mut self, decibels: f64) {
+        self.points.iter_mut().for_each(|own| own.level += decibels);
+    }
+
+    /// Adds what a cable or a probe does, `sign` times. Points for which nobody
+    /// knows it are gone afterwards, and their number comes back. A point of a
+    /// sweep gets the most that the curve has on its way.
+    pub fn add(&mut self, curve: &Curve, sign: f64) -> usize {
+        let before = self.points.len();
+        let added: Vec<Option<[f64; 2]>> = (0..before)
+            .map(|index| {
+                curve.at(self.points[index].hertz)?;
+                let [from, to] = self.span(index);
+                let [one, other] = curve.extremes(from, to).map(|own| own * sign);
+                Some([one.min(other), one.max(other)])
+            })
+            .collect();
+        let own = std::mem::take(&mut self.points).into_iter();
+        let own = own.zip(std::mem::take(&mut self.doubts)).zip(added);
+        for ((point, doubt), added) in own {
+            let Some([least, most]) = added else {
+                continue;
+            };
+            self.points.push(Point {
+                level: point.level + most,
+                ..point
+            });
+            self.doubts.push(doubt + most - least);
+        }
+        before - self.points.len()
     }
 
     pub fn points(&self) -> &[Point] {
@@ -185,6 +249,19 @@ impl Curve {
     pub fn range(&self) -> [f64; 2] {
         let last = self.0.len() - 1;
         [self.0[0].hertz, self.0[last].hertz]
+    }
+
+    /// The lowest and the highest value from one frequency to another, as far as
+    /// the curve goes.
+    fn extremes(&self, from: f64, to: f64) -> [f64; 2] {
+        let [first, last] = self.range();
+        let ends = [from, to].map(|end| self.at(end.clamp(first, last)));
+        let inner = self.0.iter();
+        let inner = inner.filter(|own| (from..=to).contains(&own.hertz));
+        let values = ends.into_iter().flatten().chain(inner.map(|own| own.level));
+        values.fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], own| {
+            [low.min(own), high.max(own)]
+        })
     }
 }
 
@@ -279,6 +356,45 @@ mod tests {
         let narrow = peak(100e3).bounds(&peak(120e3));
         assert_eq!(narrow.lower, Some(0.0));
         assert!((narrow.higher.unwrap() - 1.584).abs() < 1e-3, "{narrow:?}");
+    }
+
+    #[test]
+    fn two_filters_are_farther_apart_at_their_sides() {
+        let peak = |bandwidth| receiver(Detector::Peak, bandwidth);
+        let narrow = peak(100e3).bounds_beside(&peak(120e3));
+        assert_eq!(narrow.lower, Some(0.0));
+        assert!((narrow.higher.unwrap() - 7.36).abs() < 0.01, "{narrow:?}");
+        let wide = peak(10e3).bounds_beside(&peak(9e3));
+        assert!((wide.lower.unwrap() - 5.65).abs() < 0.01, "{wide:?}");
+        assert_eq!(wide.higher, Some(0.0));
+        assert_eq!(
+            peak(9e3).bounds_beside(&peak(9e3)),
+            peak(9e3).bounds(&peak(9e3))
+        );
+        // Pulses make more of a difference when one is far narrower.
+        let far = peak(1e3).bounds_beside(&peak(120e3));
+        assert!((far.higher.unwrap() - 41.6).abs() < 0.1, "{far:?}");
+        let average = receiver(Detector::Average, 9e3);
+        assert_eq!(average.bounds_beside(&peak(9e3)).higher, None);
+    }
+
+    #[test]
+    fn a_factor_counts_on_the_whole_way_of_a_sweep() {
+        let point = |(hertz, level)| Point { hertz, level };
+        let curve = Curve::new([(1e6, 0.0), (2e6, 10.0), (4e6, 0.0)].map(point).into());
+        let curve = curve.unwrap();
+        let peak = receiver(Detector::Peak, 9e3);
+        let added = |is_swept, sign| {
+            let points = [(1e6, 50.0), (4e6, 50.0), (9e6, 50.0)].map(point);
+            let mut own = Trace::new(points.into(), peak, is_swept).unwrap();
+            assert_eq!(own.add(&curve, sign), 1);
+            own.shift(1.0);
+            let levels: Vec<f64> = own.points().iter().map(|own| own.level).collect();
+            (levels, own.doubts)
+        };
+        assert_eq!(added(false, 1.0), (vec![51.0, 51.0], vec![0.0, 0.0]));
+        assert_eq!(added(true, 1.0), (vec![61.0, 61.0], vec![10.0, 10.0]));
+        assert_eq!(added(true, -1.0), (vec![51.0, 51.0], vec![10.0, 10.0]));
     }
 
     #[test]

@@ -192,7 +192,9 @@ pub(super) fn described(element: &Element) -> (PartKind, Map<String, Value>) {
         Drive::Pulses { low, high, .. } => json!({ "pulse": [low, high] }),
     };
     let (kind, args) = match element {
-        Element::Resistor { ohms } => (PartKind::Resistor, json!({ "value": ohms })),
+        Element::Resistor { ohms } | Element::Contact { ohms, .. } => {
+            (PartKind::Resistor, json!({ "value": ohms }))
+        }
         Element::Capacitor {
             farads, esr, esl, ..
         } => {

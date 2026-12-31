@@ -10,11 +10,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::classify::prefix_is;
-use super::model::{Model, Pad, Part};
+use super::model::{Model, Pad, Part, LEAST_FARADS};
 use super::nets::{is_ground, is_power};
-use super::{finish, number_schema, object_schema, string_list_schema};
+use super::{finish, looked_at, number_schema, object_schema, string_list_schema};
 use crate::ports::{Finding, TestStatus};
-use crate::validate::validator::Line;
+use crate::validate::validator::{some, Line};
 
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -60,29 +60,51 @@ pub(super) fn schema() -> Value {
 
 pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     let mut findings = unknown_pins(model, &settings.sense_pins);
-    let caps: Vec<&Part> = model
+    let (small, caps): (Vec<&Part>, Vec<&Part>) = model
         .parts
         .iter()
         .filter(|part| prefix_is(&part.reference, &["C"]))
         .filter(|part| part.pads.iter().any(|pad| is_ground(&pad.net)))
-        .collect();
+        .partition(|part| {
+            let farads = model.farads(part);
+            farads.is_some_and(|own| own < LEAST_FARADS * (1.0 - 1e-9))
+        });
     let mut placed: BTreeSet<(&str, &str)> = BTreeSet::new();
     let mut rails_seen: BTreeSet<&str> = BTreeSet::new();
+    let mut chips: Vec<&str> = Vec::new();
     for ic in model
         .parts
         .iter()
         .filter(|part| prefix_is(&part.reference, &["U", "IC"]))
     {
         let supplies = supply_pads(model, ic, &settings.sense_pins);
+        if !supplies.is_empty() {
+            chips.push(&ic.reference);
+        }
         for rail in rails_of(&supplies) {
             rails_seen.insert(rail);
-            let on_rail: Vec<&Part> = caps
-                .iter()
-                .copied()
-                .filter(|cap| cap.pads.iter().any(|pad| pad.net == rail))
-                .collect();
+            let is_on_rail = |cap: &&Part| cap.pads.iter().any(|pad| pad.net == rail);
+            let on_rail: Vec<&Part> = caps.iter().copied().filter(is_on_rail).collect();
+            let fast: Vec<&Part> = {
+                let farads = |cap: &&Part| model.farads(cap);
+                let is_fast = |own| own <= settings.hf_max_uf * 1e-6 * (1.0 + 1e-9);
+                let own = on_rail.iter().copied();
+                own.filter(|cap| farads(cap).is_none_or(is_fast)).collect()
+            };
             if on_rail.is_empty() {
-                let text = format!("{} has no decoupling capacitor on {rail}", ic.reference);
+                let too_small: Vec<String> = small
+                    .iter()
+                    .filter(|cap| is_on_rail(cap))
+                    .map(|cap| format!("{} ({})", cap.reference, model.value(cap)))
+                    .collect();
+                let but = match too_small.is_empty() {
+                    true => String::new(),
+                    false => format!(": {} is far too small for one", some(&too_small, 3)),
+                };
+                let text = format!(
+                    "{} has no decoupling capacitor on {rail}{but}",
+                    ic.reference
+                );
                 findings.push(
                     Finding::new(TestStatus::Failed, text)
                         .part(&ic.reference)
@@ -120,6 +142,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
                     ),
                     None => {
                         placed.insert((cap.reference.as_str(), rail));
+                        findings.extend(far_fast(model, &cluster, cap, &fast, rail, ic, settings));
                     }
                 }
             }
@@ -131,11 +154,20 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             findings.push(finding);
         }
     }
-    finish("decoupling", findings)
+    let note = looked_at(
+        chips,
+        "chips with a supply",
+        "no part called U or IC has a pin at a net that is called like a supply",
+    );
+    Line {
+        notes: vec![note],
+        ..finish("decoupling", findings)
+    }
 }
 
 /// The pads on a rail that take current from it. A pin that the symbol calls an
-/// input only looks at the voltage, like the VBUS pin of a USB controller. A
+/// input only looks at the voltage, like the VBUS pin of a USB controller, and one
+/// for a line in both directions is no supply either, unless it is called so. A
 /// symbol without any supply pin does not know its pins, so it is not asked.
 fn supply_pads<'p>(model: &Model<'_>, ic: &'p Part, sense_pins: &[String]) -> Vec<&'p Pad> {
     let kind = |pad: &Pad| {
@@ -143,16 +175,21 @@ fn supply_pads<'p>(model: &Model<'_>, ic: &'p Part, sense_pins: &[String]) -> Ve
         kind.split('+').next()
     };
     let knows_its_pins = ic.pads.iter().any(|pad| kind(pad) == Some("power_in"));
-    let looks = |pad: &Pad| {
-        knows_its_pins && kind(pad) == Some("input") || sense_pins.contains(&ic.pin(pad))
+    let is_line = |pad: &Pad| match kind(pad) {
+        Some("input") => true,
+        Some("bidirectional" | "tri_state" | "open_collector" | "open_emitter") => {
+            !model.pin_name(ic, pad).is_some_and(is_power)
+        }
+        _ => false,
     };
-    let pads = ic.pads.iter().filter(|pad| is_power(&pad.net));
+    let looks = |pad: &Pad| knows_its_pins && is_line(pad) || sense_pins.contains(&ic.pin(pad));
+    let pads = ic.pads.iter().filter(|pad| model.is_power(&pad.net));
     pads.filter(|pad| !looks(pad)).collect()
 }
 
 /// A pin in the settings that is not on the board is a typo.
 fn unknown_pins(model: &Model<'_>, sense_pins: &[String]) -> Vec<Finding> {
-    let parts = model.parts.iter();
+    let parts = model.places();
     let names = parts.flat_map(|part| part.pads.iter().map(|pad| part.pin(pad)));
     let names: BTreeSet<String> = names.collect();
     let known: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -214,6 +251,43 @@ fn nearest_cap<'p>(
         }
     }
     best
+}
+
+/// A large capacitor stands beside the pins, and the fast one of the rail is
+/// somewhere else on the board.
+fn far_fast(
+    model: &Model<'_>,
+    cluster: &[&Pad],
+    beside: &Part,
+    fast: &[&Part],
+    rail: &str,
+    ic: &Part,
+    settings: &Settings,
+) -> Option<Finding> {
+    if fast.iter().any(|cap| cap.reference == beside.reference) {
+        return None;
+    }
+    let (pad, cap, gap) = nearest_cap(cluster, fast, rail)?;
+    if gap + 1e-6 < settings.missing_mm {
+        return None;
+    }
+    let text = format!(
+        "{} has only {} ({}) beside it on {rail}: the nearest capacitor of {} µF or less is {}, {gap:.1} mm away",
+        pad_label(&ic.reference, pad),
+        beside.reference,
+        model.value(beside),
+        settings.hf_max_uf,
+        cap.reference
+    );
+    Some(
+        Finding::new(TestStatus::Warning, text)
+            .part(&ic.reference)
+            .pad(pad.number.as_deref())
+            .other_part(&cap.reference)
+            .net(rail)
+            .at(pad.at)
+            .measured(gap, settings.missing_mm, "mm"),
+    )
 }
 
 fn pad_label(reference: &str, pad: &Pad) -> String {
@@ -339,6 +413,61 @@ mod tests {
         assert_eq!(line(&lines, "decoupling").status, TestStatus::Passed);
     }
 
+    /// `U1` on `+3V3`, and capacitors with a value as far away from it.
+    fn supplied(caps: &[(&str, &str, f64)], unfitted: &[&str]) -> (TestStatus, String) {
+        let mut board = quiet();
+        board.shapes.push(pad("U1", "+3V3", Point::new(10.0, 10.0)));
+        board.shapes.push(pad("U1", "GND", Point::new(11.0, 10.0)));
+        for (reference, _, away) in caps {
+            let at = |y: f64| Point::new(10.0 + away, y);
+            board.shapes.push(pad(reference, "+3V3", at(10.0)));
+            board.shapes.push(pad(reference, "GND", at(11.0)));
+        }
+        let values = caps.iter();
+        let values = values.map(|(name, value, _)| (name.to_string(), value.to_string()));
+        let design = Design {
+            values: values.collect(),
+            unfitted: unfitted.iter().map(|own| own.to_string()).collect(),
+            ..Design::default()
+        };
+        let lines = run_with_design(&board, &design, &spec_only());
+        let found = line(&lines, "decoupling");
+        (found.status, found.texts().join("; "))
+    }
+
+    #[test]
+    fn a_capacitor_counts_by_its_value_and_only_when_it_is_fitted() {
+        assert_eq!(supplied(&[("C1", "100nF", 3.0)], &[]).0, TestStatus::Passed);
+        assert_eq!(supplied(&[("C1", "10nF", 3.0)], &[]).0, TestStatus::Passed);
+        assert_eq!(
+            supplied(&[("C1", "22pF", 3.0)], &[]),
+            (
+                TestStatus::Failed,
+                "U1 has no decoupling capacitor on +3V3: C1 (22pF) is far too small for one".into()
+            )
+        );
+        assert_eq!(
+            supplied(&[("C1", "100nF", 3.0)], &["C1"]),
+            (
+                TestStatus::Failed,
+                "U1 has no decoupling capacitor on +3V3".into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_large_capacitor_at_the_pins_does_not_hide_a_fast_one_far_away() {
+        let with = |away| supplied(&[("C1", "100uF", 3.0), ("C2", "100nF", away)], &[]);
+        assert_eq!(with(9.0).0, TestStatus::Passed);
+        assert_eq!(
+            with(40.0),
+            (
+                TestStatus::Warning,
+                "U1 has only C1 (100uF) beside it on +3V3: the nearest capacitor of 1 µF or less is C2, 40.0 mm away".into()
+            )
+        );
+    }
+
     #[test]
     fn a_signal_net_is_not_a_decoupling_rail() {
         let mut board = quiet();
@@ -375,6 +504,32 @@ mod tests {
         board.shapes.push(pad("U1", "GND", Point::new(11.0, 10.0)));
         let lines = run(&board, &spec_only());
         assert_eq!(line(&lines, "decoupling").status, TestStatus::Passed);
+    }
+
+    #[test]
+    fn a_line_at_the_level_of_a_rail_needs_no_capacitor() {
+        let mut board = quiet();
+        for (number, net) in [("1", "I2C0_SDA_1V8"), ("2", "CONN_RX_3V3"), ("3", "M2_3V3")] {
+            let at = Point::new(20.0, 20.0);
+            board
+                .shapes
+                .extend(numbered_pad("U1", number, net, at, &["F.Cu"]));
+        }
+        let found = |types: &[(&str, &str)]| {
+            let own = types.iter();
+            let own = own.map(|(pin, kind)| (pin.to_string(), kind.to_string()));
+            let design = Design {
+                pin_types: own.collect(),
+                ..Design::default()
+            };
+            let lines = run_with_design(&board, &design, &spec_only());
+            line(&lines, "decoupling").texts().join("; ")
+        };
+        assert_eq!(found(&[]), "U1 has no decoupling capacitor on M2_3V3");
+        // The pins know it better than the names.
+        let types = [("U1.2", "power_in"), ("U1.3", "bidirectional")];
+        let said = "U1 has no decoupling capacitor on CONN_RX_3V3";
+        assert_eq!(found(&types), said);
     }
 
     #[test]

@@ -1,17 +1,15 @@
 //! Every signal layer next to a plane: no two adjacent signal layers. A pair
-//! between two solid ground planes only warns: each of them has its plane, and
-//! what is left is crosstalk between the two.
+//! between two solid planes only warns: each of them has its plane, and what is
+//! left is crosstalk between the two.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::model::Model;
 use super::{finish, object_schema, pass};
+use crate::geometry::SOLID_FILL;
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
-
-/// Ground pour covering this much of the board is a solid plane.
-const SOLID_FILL: f64 = 0.6;
 
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -42,7 +40,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         return pass(NAME, "no board outline");
     }
     let plane = model.planes(settings.min_plane_fill);
-    let ground = model.ground_planes(settings.min_plane_fill.max(SOLID_FILL));
+    let solid = model.planes(settings.min_plane_fill.max(SOLID_FILL));
     let layers = &model.board.copper_layers;
     let mut findings = Vec::new();
     for index in 0..plane.len().saturating_sub(1) {
@@ -50,13 +48,13 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             continue;
         }
         let pair = format!("{} and {}", layers[index], layers[index + 1]);
-        let shielded = index > 0 && ground[index - 1] && ground.get(index + 2) == Some(&true);
+        let shielded = index > 0 && solid[index - 1] && solid.get(index + 2) == Some(&true);
         let (status, text) = if shielded {
             let (above, below) = (&layers[index - 1], &layers[index + 2]);
             (
                 TestStatus::Warning,
                 format!(
-                    "{pair} are adjacent signal layers between the ground planes on {above} and {below}; route them at right angles"
+                    "{pair} are adjacent signal layers between the planes on {above} and {below}; route them at right angles"
                 ),
             )
         } else {
@@ -115,21 +113,47 @@ mod tests {
     }
 
     #[test]
-    fn a_signal_pair_between_solid_ground_planes_only_warns() {
-        let found = pair_between_planes("GND", 80.0);
-        assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
-        assert_eq!(
-            found.texts(),
-            ["In2.Cu and In3.Cu are adjacent signal layers between the ground planes on In1.Cu and In4.Cu; route them at right angles"]
-        );
-        // A supply plane, and a ground pour over half the board.
-        for (net, height) in [("+3V3", 80.0), ("GND", 40.0)] {
-            let found = pair_between_planes(net, height);
-            assert_eq!(found.status, TestStatus::Failed, "{:?}", found.details);
+    fn a_signal_pair_between_solid_planes_only_warns() {
+        // The usual board of six layers has a supply on the fifth one.
+        for net in ["GND", "+3V3"] {
+            let found = pair_between_planes(net, 80.0);
+            assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
             assert_eq!(
                 found.texts(),
-                ["In2.Cu and In3.Cu are adjacent signal layers"]
+                ["In2.Cu and In3.Cu are adjacent signal layers between the planes on In1.Cu and In4.Cu; route them at right angles"]
             );
         }
+        // A pour over half the board.
+        let found = pair_between_planes("GND", 40.0);
+        assert_eq!(found.status, TestStatus::Failed, "{:?}", found.details);
+        assert_eq!(
+            found.texts(),
+            ["In2.Cu and In3.Cu are adjacent signal layers"]
+        );
+    }
+
+    #[test]
+    fn small_pours_of_several_nets_are_no_plane_together() {
+        let status = |shares: &[(&str, f64)]| {
+            let mut board = bare();
+            board.copper_layers = four_layers();
+            let mut from = 0.0;
+            for (net, share) in shares {
+                let width = share * 100.0;
+                let at = Point::new(from + width / 2.0, 40.0);
+                board.shapes.push(zone(net, "In2.Cu", at, width, 80.0));
+                from += width;
+            }
+            let front = Point::new(50.0, 40.0);
+            board.shapes.push(zone("GND", "In1.Cu", front, 100.0, 80.0));
+            board.shapes.retain(|own| own.layer != "B.Cu");
+            line(&run(&board, &spec_only()), "stackup").status
+        };
+        assert_eq!(status(&[("GND", 0.26)]), TestStatus::Passed);
+        let two = [("GND", 0.13), ("+3V3", 0.13)];
+        assert_eq!(status(&two), TestStatus::Failed);
+        // A plane that is split between supplies is one all the same.
+        let split = ["+5V", "+3V3", "+1V8", "+1V2"].map(|net| (net, 0.2));
+        assert_eq!(status(&split), TestStatus::Passed);
     }
 }

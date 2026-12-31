@@ -131,16 +131,48 @@ impl LimitLine {
         [self.0[0].from, self.0[self.0.len() - 1].to]
     }
 
-    /// Only what lies between two frequencies.
+    /// Only what lies between two frequencies. Of a band that only touches this
+    /// range one point is left: its limit counts there when it is the lower one.
     pub fn between(&self, from: f64, to: f64) -> Result<Self> {
         let bands = self.0.iter().filter_map(|own| own.between(from, to));
-        // A band that only touches the range has nothing in it.
-        let bands: Vec<Band> = bands.filter(|own| own.from < own.to).collect();
+        let bands: Vec<Band> = bands.collect();
+        let (whole, points): (Vec<Band>, Vec<Band>) =
+            bands.iter().partition(|own| own.from < own.to);
         ensure!(
-            !bands.is_empty(),
+            !whole.is_empty(),
             "the limit has nothing between these frequencies"
         );
-        Ok(Self(bands))
+        let is_above =
+            |own: &Band, point: &Band| own.has(point.from) && own.at(point.from) > point.start;
+        let is_lower = |point: &Band| whole.iter().any(|own| is_above(own, point));
+        let is_left = |own: &Band| own.from < own.to || points.contains(own) && is_lower(own);
+        Ok(Self(bands.iter().copied().filter(is_left).collect()))
+    }
+
+    /// Only what lies in one of these ranges, which do not overlap. `None` when
+    /// nothing does.
+    pub(super) fn within(&self, ranges: &[[f64; 2]]) -> Option<Self> {
+        let bands = ranges.iter().flat_map(|[from, to]| {
+            let bands = self.0.iter();
+            bands.filter_map(|own| own.between(*from, *to))
+        });
+        let bands: Vec<Band> = bands.collect();
+        (!bands.is_empty()).then_some(Self(bands))
+    }
+
+    /// Whether there is a frequency at most `reach` away from which on the limit is
+    /// higher, or where it ends.
+    pub(super) fn is_higher_beside(&self, hertz: f64, reach: f64) -> bool {
+        let level = |own: Option<f64>| own.unwrap_or(f64::INFINITY);
+        let edges = self.0.iter().flat_map(|own| [own.from, own.to]);
+        let mut near = edges.filter(|edge| (edge - hertz).abs() <= reach);
+        near.any(|edge| {
+            let below = self.0.iter().find(|own| own.to == edge && own.from < edge);
+            let above = self.0.iter().find(|own| own.from == edge && edge < own.to);
+            let below = level(below.map(|own| own.stop));
+            let above = level(above.map(|own| own.start));
+            hertz <= edge && above > below || hertz >= edge && below > above
+        })
     }
 
     /// The lowest and the highest limit from one frequency to another. `None`
@@ -264,6 +296,33 @@ mod tests {
         assert_eq!(part.bands().len(), 2);
         assert_eq!(part.at(300e3), line().at(300e3));
         assert!(line().between(40e6, 50e6).is_err());
+    }
+
+    #[test]
+    fn a_part_that_begins_at_a_step_keeps_the_lower_limit_there() {
+        let part = line().between(5e6, 30e6).unwrap();
+        assert_eq!((part.at(5e6), part.at(5.1e6)), (Some(56.0), Some(60.0)));
+        assert_eq!(part.range(), [5e6, 30e6]);
+        let before = line().between(1e6, 5e6).unwrap();
+        assert_eq!(before.at(5e6), Some(56.0));
+    }
+
+    #[test]
+    fn what_is_beside_a_limit_is_an_end_or_a_step_up() {
+        let line = line();
+        for (hertz, wanted) in [
+            (150e3, true),
+            (155e3, true),
+            (170e3, false),
+            // The slope ends here, and the limit goes on as high.
+            (500e3, false),
+            (4.995e6, true),
+            // On the high side of the step the limit is lower beside it.
+            (5.005e6, false),
+            (29.995e6, true),
+        ] {
+            assert_eq!(line.is_higher_beside(hertz, 9e3), wanted, "{hertz}");
+        }
     }
 
     #[test]

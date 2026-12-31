@@ -8,18 +8,29 @@ use pcbcraft_domain::geometry::{
     boundary_segments, distance, outline_area, outline_window, BoardFacts, BoardGeometry,
     ClearanceRules, Curve, FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
 };
+use pcbcraft_domain::net::pins::{ConverterPin, ConverterRole};
 use pcbcraft_domain::parts::{parse_quantity, Dimension};
 
 use super::classify;
-use super::nets::{is_ground, is_power, net_has_token, pair_names};
-use crate::geometry::{board_area, covered, PLANE_FILL};
+use super::nets::{
+    has_volts, is_clock_name, is_ground, is_power, is_switch_node, pair_names, Link,
+};
+use crate::geometry::{board_area, plane_layers, PLANE_FILL};
 use crate::product::Product;
 use crate::validate::spatial::{PointGrid, Segments};
+
+/// A smaller capacitor does nothing between a supply and ground: 10 nF have
+/// 1.6 Ω at 10 MHz, and 22 pF have 720 Ω.
+pub(super) const LEAST_FARADS: f64 = 10e-9;
 
 pub(super) struct Model<'a> {
     pub board: &'a BoardGeometry,
     pub facts: &'a BoardFacts,
+    /// What is on the finished board. Every check asks these, so none takes a part
+    /// that nobody fits for a filter or a capacitor.
     pub parts: Vec<Part>,
+    /// The places of parts that are not fitted.
+    pub empty: Vec<Part>,
     /// Bounding box of every Edge.Cuts shape.
     pub outline: Option<Window>,
     /// Closed outer board outlines (not cutouts, not loose strokes).
@@ -32,6 +43,21 @@ pub(super) struct Model<'a> {
     /// Plated through-hole pads. They join layers as a via does.
     plated: Vec<Via>,
     pub design: &'a Design,
+    roles: Roles,
+    /// How far the plane is from the two outer layers.
+    heights: OnceLock<[Option<f64>; 2]>,
+}
+
+/// What the pins at a net say about it, and the product. They know it better than
+/// its name.
+#[derive(Default)]
+struct Roles {
+    /// Between the switches of a converter and its inductor.
+    switched: BTreeSet<String>,
+    /// A chip takes its supply here.
+    fed: BTreeSet<String>,
+    /// Hertz of what the product says a frequency of, a crystal by its two nets.
+    hertz: BTreeMap<String, f64>,
 }
 
 /// What is known about the project apart from its copper. What could not be
@@ -55,7 +81,8 @@ pub struct Design {
 pub(super) struct Part {
     pub reference: String,
     pub footprint: String,
-    /// Value field of the footprint on the board.
+    /// Value field of the footprint on the board, or of the symbol when that is
+    /// empty.
     pub value: String,
     /// Its symbol in the library, such as `Device:D_TVS`; empty when the
     /// schematic does not know the part.
@@ -205,14 +232,16 @@ impl<'a> Model<'a> {
             .values()
             .flat_map(|shapes| plated_pads(shapes))
             .collect();
-        let parts = groups
+        let all = groups
             .into_iter()
-            .map(|(reference, shapes)| part_of(reference, &shapes, &names, design))
-            .collect();
+            .map(|(reference, shapes)| part_of(reference, &shapes, &names, design));
+        let (parts, empty): (Vec<Part>, Vec<Part>) = all.partition(|part| is_there(part, design));
+        let roles = Roles::of(&parts, design);
         Self {
             board,
             facts,
             parts,
+            empty,
             outline,
             boards,
             edges: Segments::new(edges),
@@ -221,6 +250,8 @@ impl<'a> Model<'a> {
             vias,
             plated,
             design,
+            roles,
+            heights: OnceLock::new(),
         }
     }
 
@@ -263,7 +294,27 @@ impl<'a> Model<'a> {
 
     /// A net that is called like a clock, or whose frequency the product names.
     pub fn is_clock(&self, net: &str, words: &[String]) -> bool {
-        net_has_token(net, words) || self.design.product.frequencies.contains_key(net)
+        self.hertz(net).is_some() || is_clock_name(net, words) && !self.is_switched(net)
+    }
+
+    /// The frequency that the product says for a net, or for the crystal at it.
+    pub fn hertz(&self, net: &str) -> Option<f64> {
+        self.roles.hertz.get(net).copied()
+    }
+
+    /// A supply by its name, or by the pins at it when the name leaves it open.
+    pub fn is_power(&self, net: &str) -> bool {
+        !self.is_switched(net) && (is_power(net) || self.roles.fed.contains(net))
+    }
+
+    /// Whether a converter switches this net: by its pin and its inductor.
+    pub fn is_switched(&self, net: &str) -> bool {
+        self.roles.switched.contains(net)
+    }
+
+    /// A net that a converter switches, or that is called so.
+    pub fn is_switch_node(&self, net: &str, words: &[String]) -> bool {
+        self.is_switched(net) || is_switch_node(net, words)
     }
 
     /// `None` when the product names no ports.
@@ -272,8 +323,9 @@ impl<'a> Model<'a> {
         Some(ports.contains_key(&part.reference))
     }
 
-    pub fn is_fitted(&self, part: &Part) -> bool {
-        !self.design.unfitted.contains(&part.reference)
+    /// Parts and the places for one.
+    pub fn places(&self) -> impl Iterator<Item = &Part> {
+        self.parts.iter().chain(&self.empty)
     }
 
     /// Differential pairs by their names, the positive net first. Both halves
@@ -286,6 +338,12 @@ impl<'a> Model<'a> {
             (!is_positive).then_some([*partner, *net])
         });
         pairs.collect()
+    }
+
+    /// Those of them that are USB, HDMI, PCIe, or Ethernet.
+    pub fn fast_pairs(&self) -> impl Iterator<Item = [&str; 2]> {
+        let pairs = self.pairs().into_iter();
+        pairs.filter(|[net, _]| Link::of_net(net).is_some())
     }
 
     /// Everything that joins copper layers: vias and plated pads.
@@ -303,16 +361,57 @@ impl<'a> Model<'a> {
         )
     }
 
-    /// Distance from an outer layer to its neighbour: the setting, then the
-    /// board's stackup, then a guess from the number of layers.
+    /// Distance from an outer layer to its plane: the setting, then the board's
+    /// stackup, then a guess from the number of layers.
     pub fn dielectric_mm(&self, layer: &str, given: Option<f64>) -> f64 {
-        given.or_else(|| self.facts.under_outer(layer)).unwrap_or(
-            if self.board.copper_layers.len() <= 2 {
-                1.6
-            } else {
-                0.2
-            },
-        )
+        let heights = self.heights.get_or_init(|| {
+            ["F.Cu", "B.Cu"].map(|outer| {
+                let to_plane = self.height_above_plane(outer);
+                to_plane.or_else(|| self.facts.under_outer(outer))
+            })
+        });
+        let known = match layer {
+            "F.Cu" => heights[0],
+            "B.Cu" => heights[1],
+            _ => None,
+        };
+        let guess = match self.board.copper_layers.len() <= 2 {
+            true => 1.6,
+            false => 0.2,
+        };
+        given.or(known).unwrap_or(guess)
+    }
+
+    /// From an outer layer to the next one that is a plane, by the stackup. None
+    /// without a stackup or a plane.
+    fn height_above_plane(&self, outer: &str) -> Option<f64> {
+        let mut planes = self.planes(PLANE_FILL);
+        let mut gaps = self.known_gaps();
+        if outer == "B.Cu" {
+            planes.reverse();
+            gaps.reverse();
+        }
+        let next = planes.iter().skip(1).position(|is_plane| *is_plane)?;
+        let mm: f64 = gaps.get(..=next)?.iter().sum();
+        (mm > 0.0).then_some(mm)
+    }
+
+    /// From an inner layer to the planes on both sides, the nearer one first. `None`
+    /// where there is none. The gaps are those of the stackup, or a guess.
+    pub fn planes_beside(&self, layer: &str) -> [Option<f64>; 2] {
+        let mut layers = self.board.copper_layers.iter();
+        let Some(own) = layers.position(|other| other == layer) else {
+            return [None, None];
+        };
+        let (planes, gaps) = (self.planes(PLANE_FILL), self.gaps());
+        let above = (0..own).rev().find(|index| planes[*index]);
+        let below = (own + 1..planes.len()).find(|index| planes[*index]);
+        let up = above.map(|index| gaps[index..own].iter().sum::<f64>());
+        let down = below.map(|index| gaps[own..index].iter().sum::<f64>());
+        match (up, down) {
+            (Some(up), Some(down)) => [Some(up.min(down)), Some(up.max(down))],
+            _ => [up.or(down), None],
+        }
     }
 
     /// How deep the nearest ground plane lies below an outer layer, through the
@@ -333,12 +432,23 @@ impl<'a> Model<'a> {
         self.gaps().iter().sum()
     }
 
-    /// The insulation between each copper layer and the next, front to back.
-    fn gaps(&self) -> Vec<f64> {
+    /// The insulation between each copper layer and the next, front to back, by
+    /// the stackup of the board. Empty without one.
+    pub fn known_gaps(&self) -> Vec<f64> {
         let known = &self.facts.dielectrics;
         let count = self.board.copper_layers.len().saturating_sub(1);
-        if known.len() == count {
-            return known.iter().map(|own| own.thickness_mm).collect();
+        match known.len() == count {
+            true => known.iter().map(|own| own.thickness_mm).collect(),
+            false => Vec::new(),
+        }
+    }
+
+    /// The same with a guess for a board without a stackup.
+    fn gaps(&self) -> Vec<f64> {
+        let known = self.known_gaps();
+        let count = self.board.copper_layers.len().saturating_sub(1);
+        if !known.is_empty() {
+            return known;
         }
         let outer = self.dielectric_mm("F.Cu", None);
         let mut gaps = vec![outer; count];
@@ -350,10 +460,15 @@ impl<'a> Model<'a> {
         gaps
     }
 
-    /// The capacitance by the Value in the schematic, which may name more behind
-    /// it: `1uF 50V`.
+    /// What the schematic says, and the board where that says nothing.
+    pub fn value<'p>(&'p self, part: &'p Part) -> &'p str {
+        let own = self.design.values.get(&part.reference);
+        own.map_or(part.value.as_str(), String::as_str)
+    }
+
+    /// The capacitance by the Value, which may name more behind it: `1uF 50V`.
     pub fn farads(&self, capacitor: &Part) -> Option<f64> {
-        let value = self.design.values.get(&capacitor.reference)?;
+        let value = self.value(capacitor);
         let first = value.split_whitespace().next()?;
         let mut read = [value, first].into_iter().filter_map(|text| {
             let quantity = parse_quantity(text).ok()?;
@@ -362,15 +477,16 @@ impl<'a> Model<'a> {
         read.next()
     }
 
-    /// Whether a ground or power pour covers at least `fill` of the board, for
-    /// each copper layer. All false without a board outline.
+    /// Which copper layers are planes of ground or supplies: one net covers at
+    /// least `fill` of the board, or all together most of it. All false without a
+    /// board outline.
     pub fn planes(&self, fill: f64) -> Vec<bool> {
-        covered(self.board, fill, |net| is_ground(net) || is_power(net))
+        plane_layers(self.board, fill, |net| is_ground(net) || self.is_power(net))
     }
 
     /// [`Self::planes`] for ground pours alone.
     pub fn ground_planes(&self, fill: f64) -> Vec<bool> {
-        covered(self.board, fill, is_ground)
+        plane_layers(self.board, fill, is_ground)
     }
 
     /// Area inside the closed board outline without its cutouts; the bounding
@@ -383,6 +499,59 @@ impl<'a> Model<'a> {
     pub fn thinnest_outer_mm(&self) -> f64 {
         self.dielectric_mm("F.Cu", None)
             .min(self.dielectric_mm("B.Cu", None))
+    }
+}
+
+/// Whether a part is on the finished board. A connector counts in any case: it is
+/// often soldered by hand, and marked as not fitted for the assembler.
+fn is_there(part: &Part, design: &Design) -> bool {
+    let ports = design.product.ports.as_ref();
+    !design.unfitted.contains(&part.reference)
+        || classify::is_connector(part)
+        || ports.is_some_and(|ports| ports.contains_key(&part.reference))
+}
+
+impl Roles {
+    fn of(parts: &[Part], design: &Design) -> Self {
+        let mut roles = Self::default();
+        let coils = parts
+            .iter()
+            .filter(|part| classify::is_power_inductor(part));
+        let at_coil: BTreeSet<&str> = coils
+            .flat_map(|part| part.pads.iter().map(|pad| pad.net.as_str()))
+            .collect();
+        for part in parts {
+            for pad in &part.pads {
+                let pin = part.pin(pad);
+                let role = design.pin_names.get(&pin);
+                let role = role.and_then(|name| ConverterPin::named(name));
+                let is_switch = role.is_some_and(|own| own.role == ConverterRole::Switch);
+                if is_switch && !is_ground(&pad.net) && at_coil.contains(pad.net.as_str()) {
+                    roles.switched.insert(pad.net.clone());
+                }
+                let kind = design.pin_types.get(&pin);
+                let takes_power = kind.is_some_and(|kind| kind.starts_with("power_in"));
+                if takes_power && has_volts(&pad.net) {
+                    roles.fed.insert(pad.net.clone());
+                }
+            }
+        }
+        let frequencies = &design.product.frequencies;
+        let named = frequencies
+            .iter()
+            .map(|(name, own)| (name.clone(), own.hertz));
+        roles.hertz.extend(named);
+        for part in parts.iter().filter(|part| classify::is_crystal(part)) {
+            let Some(own) = frequencies.get(&part.reference) else {
+                continue;
+            };
+            let nets = part.pads.iter().map(|pad| &pad.net);
+            let lines = nets.filter(|net| !net.is_empty() && !is_ground(net) && !is_power(net));
+            roles
+                .hertz
+                .extend(lines.map(|net| (net.clone(), own.hertz)));
+        }
+        roles
     }
 }
 
@@ -424,10 +593,14 @@ fn part_of(
             .map(|footprint| field(footprint).clone())
             .unwrap_or_default()
     };
+    let mut value = text(|footprint| &footprint.value);
+    if value.is_empty() {
+        value = design.values.get(reference).cloned().unwrap_or_default();
+    }
     Part {
         reference: reference.to_string(),
         footprint: text(|footprint| &footprint.name),
-        value: text(|footprint| &footprint.value),
+        value,
         symbol: design.symbols.get(reference).cloned().unwrap_or_default(),
         back: footprint.map(|footprint| footprint.back),
         center,

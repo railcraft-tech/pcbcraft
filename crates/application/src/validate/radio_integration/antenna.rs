@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pcbcraft_domain::footprint::{Footprint, Placed};
 use pcbcraft_domain::geometry::{
-    boundary_gap, outline_window, overlap, polygon, window_gap, BoardFacts, BoardGeometry,
-    ClearanceClass, Edges, NamedArea, Outline, Point, Pour, Shape, Source,
+    boundary_gap, outline_window, overlap, overlap_depth, polygon, window_gap, BoardFacts,
+    BoardGeometry, ClearanceClass, Edges, NamedArea, Outline, Point, Pour, Shape, Source,
 };
 use serde::Deserialize;
 
@@ -165,37 +165,40 @@ fn gap(area: &Outline, edges: &Edges) -> f64 {
 
 /// The rule areas of a footprint that are about its antenna. Many modules also
 /// have one for what lies below them, a test pad for example, and that one is
-/// only on their own side. What goes through to the other side is the antenna.
+/// only on their own side, often right beside that of the antenna. What goes
+/// through to the other side is the antenna, and so is what lies over it.
 fn drawn(part: &str, place: Placed, board: &BoardGeometry) -> Vec<NamedArea> {
     let [own_side, other_side] = match place.on_back {
         true => ["B.Cu", "F.Cu"],
         false => ["F.Cu", "B.Cu"],
     };
-    let areas = || {
-        board.shapes.iter().filter(|shape| {
-            let ClearanceClass::Keepout(forbids) = shape.clearance_class else {
-                return false;
-            };
-            let is_own = shape.reference.as_deref() == Some(part);
-            is_own && shape.source == Source::Keepout && (forbids.pours || forbids.tracks)
-        })
-    };
-    let through = areas().filter(|shape| shape.layer == other_side);
-    let through = through.map(|area| {
-        let on_own_side =
-            |other: &Shape| other.layer == own_side && other.occupied == area.occupied;
-        // An antenna without a module has a feed on its own side, with pads that
-        // the area leaves out there.
-        let is_on_both = areas().any(on_own_side);
-        let layers = board.copper_layers.iter();
-        let layers = layers.filter(|layer| is_on_both || *layer != own_side);
-        NamedArea::new(
-            part.into(),
-            layers.cloned().collect(),
-            area.occupied.clone(),
-        )
+    let areas = board.shapes.iter().filter(|shape| {
+        let ClearanceClass::Keepout(forbids) = shape.clearance_class else {
+            return false;
+        };
+        let is_own = shape.reference.as_deref() == Some(part);
+        is_own && shape.source == Source::Keepout && (forbids.pours || forbids.tracks)
     });
-    through.collect()
+    let (through, others): (Vec<&Shape>, Vec<&Shape>) =
+        areas.partition(|shape| shape.layer == other_side);
+    let is_over = |own: &&Shape| {
+        let mut through = through.iter();
+        through.any(|area| shares_room(&own.occupied, &area.occupied))
+    };
+    let others = others.into_iter().filter(is_over);
+    let area = |shape: &Shape, layers| NamedArea::new(part.into(), layers, shape.occupied.clone());
+    // An antenna without a module has a feed on its own side, with pads that the
+    // area leaves out there. So its own side has only what is drawn on it.
+    let layers = board.copper_layers.iter().filter(|own| *own != own_side);
+    let layers: Vec<String> = layers.cloned().collect();
+    let through = through.iter().map(|own| area(own, layers.clone()));
+    let others = others.map(|own| area(own, vec![own.layer.clone()]));
+    through.chain(others).collect()
+}
+
+/// Two areas that only touch at an edge do not.
+fn shares_room(a: &Outline, b: &Outline) -> bool {
+    overlap(a, b) && overlap_depth(a, b) > 0.01
 }
 
 impl Antenna {
@@ -333,6 +336,7 @@ mod tests {
             name: None,
             band: 2.4e9,
             power: None,
+            chains: None,
             gain: None,
             loss: None,
             is_external: false,
@@ -475,8 +479,47 @@ mod tests {
         assert_eq!(line.details[0].net.as_deref(), Some("SIG"));
         assert_eq!(
             line.notes,
-            ["U1: the area of its footprint, on In1.Cu, In2.Cu, B.Cu"]
+            ["U1: the area of its footprint, on F.Cu, In1.Cu, In2.Cu, B.Cu"]
         );
+        // What is drawn on that side keeps copper away there.
+        board
+            .shapes
+            .push(via_on("GND", Point::new(99.0, 45.0), "F.Cu"));
+        let line = found(&board).keep_out(&board, &BoardFacts::default());
+        assert_eq!(
+            line.texts(),
+            [
+                "1 via of GND in the area of the antenna of U1, on F.Cu",
+                "1 via of SIG in the area of the antenna of U1, on In1.Cu"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_order_of_the_corners_does_not_hide_a_side() {
+        let mut board = board(vec![via_on("SIG", MIDDLE, "F.Cu")]);
+        let corners = [(100.0, 49.0), (92.0, 49.0), (92.0, 31.0), (100.0, 31.0)];
+        for own in &mut board.shapes {
+            if own.source == Source::Keepout && own.layer == "F.Cu" {
+                own.occupied = polygon(&corners.map(|(x, y)| Point::new(x, y)));
+            }
+        }
+        let line = found(&board).keep_out(&board, &BoardFacts::default());
+        assert_eq!(
+            line.texts(),
+            ["1 via of SIG in the area of the antenna of U1, on F.Cu"]
+        );
+    }
+
+    #[test]
+    fn an_area_below_the_module_that_touches_that_of_the_antenna_is_not_part_of_it() {
+        let beside = Point::new(88.0, 40.0);
+        let mut board = board(vec![via_on("SIG", beside, "F.Cu")]);
+        let mut below = area("F.Cu");
+        below.occupied = rectangle(beside, 8.0, 18.0);
+        board.shapes.push(below);
+        let line = found(&board).keep_out(&board, &BoardFacts::default());
+        assert_eq!(line.status, TestStatus::Passed, "{:?}", line.texts());
     }
 
     /// 9 to 13 mm above the middle of a module, as it is drawn.

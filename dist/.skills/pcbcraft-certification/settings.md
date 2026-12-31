@@ -13,7 +13,7 @@ product:
     J2: { cable: 5m }                     # the probe
     SW1:                                  # a button that a finger touches
   frequencies:
-    U3: 1.5MHz                            # buck converter, datasheet, at full load
+    U3: 1.5MHz ±15%                       # buck converter, datasheet, at full load
     /MCU/XTAL: 12MHz
   documents:
     emission, measured:
@@ -33,7 +33,7 @@ product:
     J1: { cable: 2m }
     J5: {}                                # the antenna socket is touched too
   frequencies:
-    U2: 600kHz
+    U2: 600kHz ±20%
   radio:
     - { part: U1, name: rod, band: 2.4GHz, power: 18dBm, gain: 2dBi, loss: 0.5dB, external: true }
     - { part: U1, name: panel, band: 2.4GHz, power: 18dBm, gain: 5dBi, loss: 1dB, external: true }
@@ -53,7 +53,7 @@ product:
     J2: { cable: 100m, shielded: true }   # RS-485
     J3: { cable: 30m }                    # inputs
   frequencies:
-    U4: 400kHz
+    U4: 400kHz ±10%
 ```
 
 ## Each key
@@ -70,13 +70,15 @@ product:
 **`frequencies`**: what switches, by the part or by its net. A converter by the reference of its chip, a clock by the net or by the crystal.
 
 - The frequency in use, not the one of the title of the datasheet. A converter with a resistor for its frequency has the one of this resistor. After a measurement write the measured one.
+- **A converter needs its tolerance:** `U3: 500kHz ±20%`, from the lines "switching frequency" with minimum and maximum in its datasheet. Without it `harmonics_of` looks only at exact multiples, and a filter with its resonance at 480 kHz passes. A clock from a crystal needs none.
 - Many converters go into a mode with pulses at light load, and are then somewhere between some kilohertz and the nominal frequency. Test the filter there too: `FrequencyResponse` without `harmonics_of` covers all frequencies.
 - Do not enter an I²C bus with 400 kHz. The key makes a clock of a net, with its rules about length and edges.
 
 **`radio`**: one entry for each combination of module, band, mode, and antenna that is sold.
 
 - `power` is the highest that the firmware can set, with the tolerance of the module. Wi-Fi and Bluetooth of one module have different ones: two entries.
-- `gain` is the highest in the band, from the datasheet of the antenna. `loss` is the smallest of cable and connectors.
+- **`chains`** is how many outputs send at the same time (MIMO, "2T2R"). `power` is then that of one of them, and the test adds the rest: 3 dB for two. Look whether the datasheet means one output or all. Write `chains: 1` when there is one output, or when only one antenna sends at a time. Without the key `power` has to be the sum.
+- `gain` is the highest in the band, from the datasheet of the antenna. `loss` is the smallest of cable and connectors. Beamforming is one more gain, up to 3 dB with two chains: add it to `gain` when the module does it, and ask its maker when nobody knows.
 - Leave out what you do not know. The test asks for it, and that is better than a number that nobody checked.
 
 **`documents`**: what no test can show. A name without a file is an open point, and `export evidence` lists it. Enter them at the beginning, not when they are there. The usual ones stand in [laboratory.md](laboratory.md#papers).

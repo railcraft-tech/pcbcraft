@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use pcbcraft_domain::footprint::Placed;
 use pcbcraft_domain::geometry::{distance, Point};
-use pcbcraft_domain::net::roles::{is_ground, is_power, net_has_token, Link};
+use pcbcraft_domain::net::roles::{is_clock_name, is_ground, is_power, Link};
 use pcbcraft_domain::stack::has_net;
 
 use super::super::emc::{clock_tokens, is_called_connector, is_external_footprint};
@@ -124,7 +124,7 @@ fn signals(crossing: &Crossing) -> Vec<Finding> {
     let findings = crossing.signals.iter().filter_map(|pin| {
         let (what, limit) = match &pin.own.net {
             net if Link::of_net(net).is_some() => ("a fast pair", FAST_MM),
-            net if net_has_token(net, &clocks) => ("a clock", CLOCK_MM),
+            net if is_clock_name(net, &clocks) => ("a clock", CLOCK_MM),
             _ => return None,
         };
         let (ground, far) = crossing.nearest(pin.own.at)?;

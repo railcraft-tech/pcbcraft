@@ -15,7 +15,7 @@ From this follow the priorities:
 3. Filter at every connector.
 4. Only then shielding.
 
-What matters is the **edge**, not the clock. The spectrum reaches with full strength to 1/(π · t_r): 320 MHz for 1 ns. 5 MHz with 1 ns edges is worse than 50 MHz with 4 ns.
+**The edge decides how high the spectrum reaches, the clock how strong each line is.** The lines get weaker with the frequency, and from 1/(π · t_r) on, 320 MHz for 1 ns, twice as fast. Ten times the clock makes the lines around any frequency ten times as strong, 20 dB. So 50 MHz with edges of 4 ns is stronger than 5 MHz with 1 ns, by 20 dB below 80 MHz and still by 8 dB above 320 MHz. Look at the fastest clocks first, and then at their edges.
 
 **Where slowing the edge helps.** Harmonics of a 10 MHz clock of 3.3 V, in mV:
 

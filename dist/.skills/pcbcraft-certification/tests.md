@@ -26,11 +26,15 @@ Levels stand in [testing](../pcbcraft/knowledge/testing.md#levels-to-expect), fo
 | DC supply with a long cable, or shared with relays and motors | also `burst`; `surge` when it is long or leaves the building | |
 | USB, HDMI, and other fast lines | `EMCValidator`: clamp at the connector, pair, shield. `esd` with the real clamp | A capacitor or a resistor that is good against pulses and kills the signal |
 | Slow line with a cable over 3 m: sensor, button outside, RS-485, CAN | `esd`, `burst`, radio on cables | |
-| Line that leaves the building | also `surge`, with 42 Ω | |
+| Line that leaves the building | also `surge`, with 42 Ω | A symmetric telecommunication line: see below |
 | Button, card slot, edge of a display | `esd` at the pin that is nearest to the finger. The gap in the case decides more | The rest |
 | Antenna socket | The clamp must fit the band: ask the datasheet of the module whether it needs one | `PortImmunity` with a clamp for 100 pF |
 
 **What a laboratory does at a connector.** IEC 61000-4-2:2008, clause 8.3.2 and table 4: into the pins of a connector with a metal shell nobody discharges by contact, only into the shell; pins in a plastic connector get the discharge through the air. So 4 kV at a pin of a USB socket is harder than the laboratory. It stays a good question, because a plug that was charged does the same at home. Say so when such a line fails: it is a risk, and no failed test.
+
+There is a newer edition, IEC 61000-4-2:2025. A standard for products goes on asking for the one that it names, and EN 301 489-1 V2.2.3 for radio equipment names EN 61000-4-2 of 2009, which is that of 2008. Ask the laboratory by which one it tests.
+
+**What `surge` does not have.** A symmetric telecommunication line that goes outdoors, such as that of a telephone, gets a pulse of 10/700 µs (EN 301 489-1 V2.2.3, clause 9.8.2.1), which lasts more than ten times as long as 1.2/50 µs. pcbcraft does not calculate it, so no line that passes says anything about it. Such a port needs protection whose datasheet gives a value for 10/700 µs, and the laboratory.
 
 ## Values from the datasheet
 
@@ -39,9 +43,9 @@ Without them each result is a guess. Get the datasheet with `parts_download_data
 | Key | Take | Trap |
 |---|---|---|
 | `breakdown` of a clamp | The highest V(BR), when you ask how much comes through. The lowest, when you ask whether it conducts at the highest supply | The standoff voltage in the title is neither |
-| `clamp`, `clamp_at` | V(C) at I(PP), both of the same line. For `esd` better the value of a pulse of 100 ns (TLP) at 16 A, when there is one | A datasheet has I(PP) for 10/1000 µs and for 8/20 µs. `surge` is 8/20 |
+| `clamp`, `clamp_at` | V(C) at I(PP), both of the same line. For `esd` better the value of a pulse of 100 ns (TLP) at 16 A, when there is one | A datasheet has I(PP) for 10/1000 µs and for 8/20 µs. `surge` with 2 Ω is 8/20 |
 | `both_ways` | `true` for a part with two arrows. Its symbol often tells the wrong thing, so look at the order code | One that conducts at −0.7 V in a line that goes below ground |
-| `energy` | Curve "peak pulse power against pulse length": the power at 20 µs, times 20 µs | The 600 W of the title are for 1 ms |
+| `energy` | Curve "peak pulse power against pulse length": the power at 20 µs, times 20 µs. When the datasheet gives the power for 8/20 µs itself: that power, times 16 µs | The 600 W of the title are for 1 ms. A pulse of 8/20 µs brings less than power times 20 µs: its current has the charge of 17.5 µs at the peak, and the voltage is lower before and after the peak. The curve is usually for pulses that fall slowly, as 10/1000 µs do. They bring more than power times length, so there 20 µs are on the safe side. Look which pulse the datasheet draws beside the curve |
 | `keeps` | Share of the capacitance at this voltage, from the curve of the exact order code: a 10 µF 0402 at 5 V can have 0.2 left | "X7R" says nothing about the voltage |
 | `esr`, `esl` | From the curve of the impedance. About 5 mΩ and 1 nH for a small ceramic. Electrolytic: from the table | A circuit without ESR rings more than the real one |
 | `value` of a bead | Ohms at 100 MHz, `"600R"`. Under current it has less: ask the curve, and give what is left, with `keeps` or as a smaller `value`. When nobody knows, calculate once more with a tenth of it | A bead is no coil. At the frequency of a converter it is a wire |
@@ -123,7 +127,8 @@ Without them each result is a guess. Get the datasheet with `parts_download_data
 
 - The current through a part counts from its first net to its second.
 - `time` for `esd`: three times R · C of the filter, so that the end of the pulse is in it.
-- 100 pF is a clamp around a thin cable. Around a thick or a shielded one it is up to `1nF`.
+- 100 pF is the least that a clamp has, around a thin cable. For a thick cable, or one that nobody knows, add a second event with `1nF`.
+- A clamp in the laboratory takes the whole cable, and all of its lines jump at once. This event acts on one line.
 - Without a resistor in the line the two diodes take what the clamp leaves over. That is the usual finding here, and 100 Ω to 1 kΩ in a slow line is the usual repair.
 
 **Radio on this line.** Radio fields come in on the same cable, and an input of an amplifier or an ADC makes a wrong value out of them. No test calculates that value. `FrequencyResponse` says how much of the radio arrives: a source at the connector, `gain` at the pin of the chip, from 150 kHz to 1 GHz. The limit is yours: how many millivolts may arrive when 3 V stand at the cable. Use it to compare two filters.
@@ -160,7 +165,7 @@ Without them each result is a guess. Get the datasheet with `parts_download_data
 ```
 
 - `nothing-louder` finds the resonance of the filter. It begins below 150 kHz because a converter at light load works there.
-- `converter` looks at the harmonics of a name from `product.frequencies`.
+- `converter` looks at the harmonics of a name from `product.frequencies`, in the whole range that its tolerance allows.
 - How many decibels you need nobody knows before a measurement: 20 dB is a goal and no limit. With a trace of the first board you know it, from the margin in `SpectrumLimits`.
 - Whether the converter stays stable behind the filter is another question: `filter-damping`.
 
@@ -245,7 +250,8 @@ The current on a cable, with a probe. No standard for a product in a home has th
 
 - A footprint without an area that keeps copper away: draw the area of the datasheet into the footprint, or give `keepOut` here.
 - `distance` is the shortest between a person and the antenna in normal use. For a thing that is held or worn this estimate does not hold.
-- Several radios that send together add up. The test looks at each alone.
+- Closer than half a wavelength (6.2 cm at 2.4 GHz, 17 cm at 868 MHz, 35 cm at 433 MHz) there is no result, only a warning.
+- Several radios that send together share the limit. The test adds up the strongest entry of each part, and warns above 100 %. The entries of one part are antennas and modes to choose from. When one module does send in two of them at once, add up the shares from the notes yourself, and say so.
 
 ## The whole set
 

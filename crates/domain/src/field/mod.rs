@@ -6,6 +6,7 @@
 
 mod bricks;
 mod copper;
+mod crosstalk;
 mod cut;
 pub mod elmer;
 mod flow;
@@ -21,6 +22,7 @@ mod wires;
 
 pub use bricks::{Body, Bricks, Diffusion, Edge, Face, Nodes, Side};
 pub use copper::{cover, is_copper, Barrel, LINES, MANY_LINES};
+pub use crosstalk::SideBySide;
 pub use cut::{length_of, places, widths, Cut, Impedance, Owner, Place, Strip};
 pub use flow::{Flow, FlowAnswer, FlowError, Spot, Terminal};
 pub use heat::{pad_spots, Heat, Warm};
@@ -29,4 +31,4 @@ pub use lines::{lines, Sizes};
 pub use plate::COPPER_SIEMENS;
 pub use stack::{CopperLayer, Slab, Stack, StackError, AIR, MASK_BESIDE_MM, MASK_MM};
 pub use waves::{Scene, WaveError, WaveOptions};
-pub use wires::{AlongError, Branch, Carried, Narrow, Part, Wires};
+pub use wires::{AlongError, Branch, Carried, Narrow, Pace, Part, Wires};

@@ -13,14 +13,17 @@ use serde_json::{json, Value};
 
 use super::classify::{is_tvs, prefix_is};
 use super::model::{pad_gap, shape_center, Model, Pad, Part};
-use super::nets::{is_ground, is_power};
-use super::{finish, number_schema, object_schema};
+use super::nets::is_ground;
+use super::{finish, looked_at, number_schema, object_schema};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
 /// A pulse of 8 kV by IEC 61000-4-2 brings 1.2 µC (150 pF at 8 kV). This much to
 /// ground takes it up with 1.2 V, before a clamp or behind it.
 pub(super) const HOLDS_A_PULSE_FARADS: f64 = 1e-6;
+
+/// The track between a pad and a via right beside it.
+const BESIDE_MM: f64 = 0.5;
 
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -84,7 +87,15 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         findings.extend(ground_finding(model, device, settings));
     }
     findings.extend(branches(model, settings, &connectors, &clamps));
-    finish("esd-path", findings)
+    let note = looked_at(
+        clamps.iter().map(|part| part.reference.as_str()),
+        "clamps",
+        "no part is recognized as a TVS or an ESD clamp",
+    );
+    Line {
+        notes: vec![note],
+        ..finish("esd-path", findings)
+    }
 }
 
 /// The connector a clamp protects and the distance between their pads: the
@@ -110,19 +121,22 @@ fn protected<'a>(device: &Part, connectors: &[&'a Part]) -> Option<(f64, &'a str
 fn ground_finding(model: &Model<'_>, device: &Part, settings: &Settings) -> Option<Finding> {
     let grounds = device.pads.iter().filter(|pad| is_ground(&pad.net));
     let ways = grounds.map(|pad| {
-        let mm = way_to_ground(model, device, pad, settings.via_radius_mm);
-        (mm.unwrap_or(f64::INFINITY), pad)
+        let way = way_to_ground(model, device, pad, settings.via_radius_mm);
+        let (mm, depth) = way.unwrap_or((f64::INFINITY, 0.0));
+        (mm, depth, pad)
     });
-    let (mm, pad) = ways.min_by(|left, right| left.0.total_cmp(&right.0))?;
+    let (mm, depth, pad) = ways.min_by(|left, right| left.0.total_cmp(&right.0))?;
     if mm <= settings.ground_mm + 1e-6 {
         return None;
     }
     let reference = &device.reference;
     let finding = if mm.is_finite() {
-        let text = format!(
-            "{reference} has {mm:.1} mm of track and via to the ground plane, more than {} mm",
+        let mut text = format!(
+            "{reference} has {} mm of track and via to the ground plane, more than {} mm",
+            told_above(mm, settings.ground_mm),
             settings.ground_mm
         );
+        text += &more_vias(mm, depth, settings.ground_mm).unwrap_or_default();
         Finding::new(TestStatus::Warning, text).measured(mm, settings.ground_mm, "mm")
     } else {
         let text = format!(
@@ -135,10 +149,33 @@ fn ground_finding(model: &Model<'_>, device: &Part, settings: &Settings) -> Opti
     Some(finding.net(&pad.net).at(pad.at))
 }
 
-/// The millimetres of track and via between a ground pad and the ground plane.
-/// Ways side by side count as less than one of them. `None` when no copper leads
-/// to a via within `radius`.
-fn way_to_ground(model: &Model<'_>, device: &Part, pad: &Pad, radius: f64) -> Option<f64> {
+/// With one digit, or with as many as it takes to tell it from the limit below it.
+fn told_above(mm: f64, limit: f64) -> String {
+    let texts = (1..=3).map(|digits| format!("{mm:.digits$}"));
+    let mut texts = texts.skip_while(|text| text.parse().is_ok_and(|own: f64| own <= limit));
+    texts.next().unwrap_or_else(|| mm.to_string())
+}
+
+/// How many vias right beside the pad shorten a way of `mm` enough, and to what. On
+/// two layers a via alone is as long as the board is thick, so there it takes a
+/// second one however near the first one is.
+fn more_vias(mm: f64, depth: f64, limit: f64) -> Option<String> {
+    let with = |count: usize| 1.0 / (1.0 / mm + count as f64 / (BESIDE_MM + depth));
+    let count = (1..=3).find(|count| with(*count) <= limit)?;
+    let (vias, make) = match count {
+        1 => ("one more via".to_string(), "makes"),
+        _ => (format!("{count} more vias"), "make"),
+    };
+    Some(format!(
+        "; {vias} right beside the pad {make} it {:.1} mm",
+        with(count)
+    ))
+}
+
+/// The millimetres of track and via between a ground pad and the ground plane, and
+/// how many of them are in a via. Ways side by side count as less than one of
+/// them. `None` when no copper leads to a via within `radius`.
+fn way_to_ground(model: &Model<'_>, device: &Part, pad: &Pad, radius: f64) -> Option<(f64, f64)> {
     let is_net = |shape: &&Shape| shape.net.as_deref() == Some(pad.net.as_str());
     let shapes = || model.board.shapes.iter().filter(is_net);
     let own = shapes().find(|shape| {
@@ -157,6 +194,13 @@ fn way_to_ground(model: &Model<'_>, device: &Part, pad: &Pad, radius: f64) -> Op
         copper_layers: model.board.copper_layers.clone(),
         ..BoardGeometry::default()
     };
+    // A via in the middle of the pad is one way down, together with the pad.
+    let mut places: Vec<Point> = Vec::new();
+    let mut is_new = |at: Point| {
+        let is_new = places.iter().all(|own| distance(*own, at) > 1e-6);
+        places.push(at);
+        is_new
+    };
     let barrels: Vec<(usize, Point)> = small
         .shapes
         .iter()
@@ -165,6 +209,7 @@ fn way_to_ground(model: &Model<'_>, device: &Part, pad: &Pad, radius: f64) -> Op
         .map(|(index, shape)| (index, shape_center(shape)))
         .filter(|(_, at)| distance(*at, pad.at) <= radius)
         .filter(|(_, at)| model.barrels().any(|own| distance(own.at, *at) < 1e-6))
+        .filter(|(_, at)| is_new(*at))
         .collect();
     let mut through_pours = Vec::new();
     for pour in shapes().filter(|shape| shape.is_area_of_net() && shape.layer == own.layer) {
@@ -184,7 +229,8 @@ fn way_to_ground(model: &Model<'_>, device: &Part, pad: &Pad, radius: f64) -> Op
     let depth = model.ground_depth(&own.layer);
     let ends: Vec<(usize, f64)> = barrels.iter().map(|(index, _)| (*index, depth)).collect();
     let stack = Stack::of(&small, model.facts).ok()?;
-    Wires::new(&small, &stack, &pad.net).millimetres(0, &through_pours, &ends)
+    let mm = Wires::new(&small, &stack, &pad.net).millimetres(0, &through_pours, &ends)?;
+    Some((mm, depth))
 }
 
 /// The lines on which something hangs before the clamp. The pulse comes there
@@ -256,7 +302,7 @@ fn is_supply(model: &Model<'_>, net: &str) -> bool {
     };
     let capacitors = model.parts.iter().filter(to_ground);
     let farads: f64 = capacitors.filter_map(|part| model.farads(part)).sum();
-    is_power(net) || farads + 1e-12 >= HOLDS_A_PULSE_FARADS
+    model.is_power(net) || farads + 1e-12 >= HOLDS_A_PULSE_FARADS
 }
 
 fn terminal(model: &Model<'_>, part: &Part, net: &str) -> Terminal {
@@ -278,6 +324,7 @@ fn terminal(model: &Model<'_>, part: &Part, net: &str) -> Terminal {
 mod tests {
     use super::super::model::Design;
     use super::super::test_support::*;
+    use super::told_above;
     use crate::ports::TestStatus;
     use pcbcraft_domain::geometry::{BoardGeometry, FootprintName, Point, Shape};
 
@@ -336,7 +383,7 @@ mod tests {
         assert_eq!(status, TestStatus::Warning);
         assert_eq!(
             texts,
-            ["D1 has 1.8 mm of track and via to the ground plane, more than 1.5 mm"]
+            ["D1 has 1.8 mm of track and via to the ground plane, more than 1.5 mm; one more via right beside the pad makes it 0.5 mm"]
         );
         // Two ways of their own are half as long as one.
         let mut two = clamped();
@@ -345,6 +392,44 @@ mod tests {
             two.shapes.push(via("GND", Point::new(15.0, y)));
         }
         assert_eq!(found(&two).0, TestStatus::Passed);
+    }
+
+    #[test]
+    fn a_via_in_the_middle_of_a_pad_is_one_way_and_not_two() {
+        // The plane is 2 mm deep, so one via is too long and two are not.
+        let texts = |x: f64| {
+            let mut board = clamped();
+            board.shapes.push(via("GND", Point::new(x, 10.0)));
+            let lines = run_with_facts(&board, &stackup(&[2.0, 0.2, 0.2]), &spec_only());
+            line(&lines, "esd-path").texts().join("; ")
+        };
+        let said = "D1 has 2.0 mm of track and via to the ground plane, more than 1.5 mm; one more via right beside the pad makes it 1.1 mm";
+        assert_eq!(texts(15.0), said);
+        assert_eq!(texts(15.1), said);
+    }
+
+    #[test]
+    fn on_two_layers_a_second_via_beside_the_clamp_is_enough_as_the_text_says() {
+        let texts = |vias: usize, ground: f64| {
+            let mut board = clamped();
+            board.copper_layers = bare().copper_layers;
+            board.shapes.retain(|shape| shape.layer != "In1.Cu");
+            // From the edge of the pad to that of a via are 0.5 mm.
+            for y in [11.05, 8.95].into_iter().take(vias) {
+                board.shapes.push(wire("GND", (15.0, 10.0), (15.0, y)));
+                board.shapes.push(via("GND", Point::new(15.0, y)));
+            }
+            let spec = spec_with("esd-path", serde_json::json!({ "groundMm": ground }));
+            let lines = run_with_facts(&board, &stackup(&[1.5]), &spec);
+            line(&lines, "esd-path").texts().join("; ")
+        };
+        let said = "D1 has 2.0 mm of track and via to the ground plane, more than 1.5 mm; one more via right beside the pad makes it 1.0 mm";
+        assert_eq!(texts(1, 1.5), said);
+        assert_eq!(texts(2, 1.5), "");
+        assert!(texts(2, 0.9).starts_with("D1 has 1.0 mm"));
+        assert!(texts(1, 1.99).starts_with("D1 has 2.0 mm"));
+        assert_eq!(told_above(1.52, 1.5), "1.52");
+        assert_eq!(told_above(1.5004, 1.5), "1.5004");
     }
 
     #[test]

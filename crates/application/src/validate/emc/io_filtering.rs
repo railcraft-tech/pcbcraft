@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 
 use super::classify::{is_connector, is_filter};
 use super::model::{pad_gap, Model, Part};
-use super::nets::{is_ground, is_power};
-use super::{finish, number_schema, object_schema};
+use super::nets::is_ground;
+use super::{finish, looked_at, number_schema, object_schema};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
 
@@ -47,10 +47,14 @@ pub(super) fn schema() -> Value {
 pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     let mut findings = Vec::new();
     let filters: Vec<&Part> = model.parts.iter().filter(|part| is_filter(part)).collect();
+    let mut names = Vec::new();
     for connector in model.parts.iter().filter(|part| is_connector(part)) {
         let nets = signal_nets(connector);
         // One that the product does not name as a port stays inside it.
         let is_inside = model.named_port(connector) == Some(false);
+        if !is_inside {
+            names.push(connector.reference.as_str());
+        }
         if !nets.is_empty() && !is_inside {
             let nearest = filters
                 .iter()
@@ -92,7 +96,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             total,
             ground,
             signal,
-        } = pins(connector);
+        } = pins(model, connector);
         if (total as u32) < settings.min_pins {
             continue;
         }
@@ -114,7 +118,14 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             );
         }
     }
-    finish("io-filtering", findings)
+    let none = match model.design.product.ports.is_some() {
+        true => "no port under product.ports is a connector",
+        false => "no part is recognized as a connector",
+    };
+    Line {
+        notes: vec![looked_at(names, "connectors", none)],
+        ..finish("io-filtering", findings)
+    }
 }
 
 fn about(connector: &Part, status: TestStatus, text: String) -> Finding {
@@ -140,13 +151,13 @@ struct Pins {
 }
 
 /// Pins of a connector, counting each pad number once.
-fn pins(part: &Part) -> Pins {
+fn pins(model: &Model<'_>, part: &Part) -> Pins {
     let mut pins = Pins::default();
     for pad in part.pins() {
         pins.total += 1;
         if is_ground(&pad.net) {
             pins.ground += 1;
-        } else if is_signal(&pad.net) && !is_power(&pad.net) {
+        } else if is_signal(&pad.net) && !model.is_power(&pad.net) {
             pins.signal += 1;
         }
     }

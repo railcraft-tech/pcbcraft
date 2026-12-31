@@ -5,7 +5,7 @@ use std::thread;
 
 use anyhow::{bail, ensure, Result};
 use pcbcraft_domain::field::{places, Cut, Impedance, Place, Stack};
-use pcbcraft_domain::geometry::Point;
+use pcbcraft_domain::geometry::{distance, Point};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -20,6 +20,9 @@ const SECTIONS: usize = 8;
 const MOST_SECTIONS: usize = 40;
 /// Cuts to calculate at once. Each keeps two processors busy.
 const AT_ONCE: usize = 4;
+/// Pieces this near to each other are one stretch. At a corner they are nearer
+/// than one step, and with one between them that is in order they are farther.
+const NEXT_MM: f64 = 1.5 * STEP_MM;
 const NO_TIME: &str = "there was no time left for the field";
 /// Of light, in millimetres per picosecond.
 const LIGHT: f64 = 0.299_792_458;
@@ -57,8 +60,8 @@ impl Depth {
 /// Pieces of track with the same cut.
 struct Section {
     cut: Cut,
-    /// The middle of the first piece.
-    place: Place,
+    /// The middle of each piece, and how long it is.
+    pieces: Vec<(Place, f64)>,
     length: f64,
 }
 
@@ -97,9 +100,10 @@ impl Line {
             }
             let section = sections.entry(cut.key()).or_insert(Section {
                 cut,
-                place,
+                pieces: Vec::new(),
                 length: 0.0,
             });
+            section.pieces.push((place, length));
             section.length += length;
         }
         if sections.is_empty() {
@@ -160,6 +164,16 @@ impl Line {
         let usual = &self.sections[0];
         let layer = |index: usize| plate.board.copper_layers[index].clone();
         let planes = usual.cut.references(stack).into_iter().map(layer);
+        let solved = self.parts().0.iter().zip(found);
+        let pieces = solved.flat_map(|(section, own)| {
+            let pieces = section.pieces.iter();
+            pieces.map(|(place, length)| Piece {
+                at: place.at,
+                layer: layer(place.layer),
+                length: *length,
+                ohms: own.ohms,
+            })
+        });
         Routed {
             ohms: self.mean(found, |own| own.ohms),
             lowest,
@@ -167,11 +181,12 @@ impl Line {
             length: self.solved(),
             skipped: length(self.parts().1),
             whole: length(&self.sections) + self.alone + self.wider + self.arcs,
-            at: usual.place.at,
+            at: usual.pieces[0].0.at,
             layer: layer(usual.cut.layer),
             width: usual.cut.width(),
             gap: usual.cut.between().unwrap_or(0.0),
             planes: planes.collect(),
+            pieces: pieces.collect(),
         }
     }
 }
@@ -220,6 +235,7 @@ pub fn impedance(
     let rows = sections.iter().zip(&found).map(|(section, own)| {
         let layer = |index: usize| plate.board.copper_layers[index].as_str();
         let cut = &section.cut;
+        let at = section.pieces[0].0.at;
         let planes = cut.references(&stack);
         let mut row = json!({
             "ohms": short(own.ohms),
@@ -229,7 +245,7 @@ pub fn impedance(
             "planes": planes.iter().map(|index| layer(*index)).collect::<Vec<_>>(),
             "nearestCopperMm": short(cut.gap),
             "epsilonEff": short(own.epsilon),
-            "at": [short(section.place.at.x), short(section.place.at.y)],
+            "at": [short(at.x), short(at.y)],
         });
         if let Some(gap) = cut.between() {
             row["gapMm"] = json!(short(gap));
@@ -302,6 +318,71 @@ pub struct Routed {
     pub width: f64,
     pub gap: f64,
     pub planes: Vec<String>,
+    /// All that was calculated.
+    pieces: Vec<Piece>,
+}
+
+/// A millimetre of a line, or less.
+#[derive(Debug, Clone, PartialEq)]
+struct Piece {
+    at: Point,
+    layer: String,
+    length: f64,
+    ohms: f64,
+}
+
+/// Pieces of a line one behind the other.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stretch {
+    pub ohms: f64,
+    pub length: f64,
+    /// About its middle.
+    pub at: Point,
+    pub layer: String,
+}
+
+impl Routed {
+    /// The longest stretch that is below the two limits all along, or above them.
+    pub fn longest_outside(&self, [low, high]: [f64; 2]) -> Option<Stretch> {
+        let is_low = |own: &&Piece| own.ohms < low;
+        let is_high = |own: &&Piece| own.ohms > high;
+        let low = stretches(self.pieces.iter().filter(is_low).collect());
+        let high = stretches(self.pieces.iter().filter(is_high).collect());
+        let all = low.into_iter().chain(high);
+        all.max_by(|one, other| one.length.total_cmp(&other.length))
+    }
+}
+
+/// The pieces in groups that hang together.
+fn stretches(mut left: Vec<&Piece>) -> Vec<Stretch> {
+    let mut found = Vec::new();
+    while let Some(first) = left.pop() {
+        let mut own = vec![first];
+        let mut done = 0;
+        while let Some(piece) = own.get(done) {
+            let is_next = |other: &&Piece| distance(other.at, piece.at) <= NEXT_MM;
+            let (next, others) = left.into_iter().partition(is_next);
+            left = others;
+            own.extend::<Vec<&Piece>>(next);
+            done += 1;
+        }
+        let length: f64 = own.iter().map(|piece| piece.length).sum();
+        let mean = |of: fn(&Piece) -> f64| {
+            let all = own.iter().map(|piece| of(piece) * piece.length);
+            all.sum::<f64>() / length
+        };
+        let middle = Point::new(mean(|own| own.at.x), mean(|own| own.at.y));
+        let away = |piece: &Piece| distance(piece.at, middle);
+        let nearest = own.iter().min_by(|a, b| away(a).total_cmp(&away(b)));
+        let nearest = nearest.unwrap_or(&first);
+        found.push(Stretch {
+            ohms: mean(|own| own.ohms),
+            length,
+            at: nearest.at,
+            layer: nearest.layer.clone(),
+        });
+    }
+    found
 }
 
 /// Why there is no number.

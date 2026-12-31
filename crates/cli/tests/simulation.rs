@@ -290,6 +290,47 @@ fn ngspice_disturbs_a_port() {
     assert_eq!(five.0, Some(1), "{five:?}");
     assert!(five.1.contains("in moves from"), "{five:?}");
     assert!(five.1.contains("the energy of 5 pulses"), "{five:?}");
+
+    // Behind a diode nothing goes back: 0.3 V for each pulse, and 45 V after 75.
+    let (code, report) = run(&json!({
+        "project": "board.kicad_pro",
+        "port": { "pin": "R2.2", "supply": "24V" },
+        "parts": {
+            "diode": { "kind": "diode", "nets": ["GPIO1", "in"], "forward": "0.5V", "at": "3A" },
+            "bulk": { "kind": "capacitor", "nets": ["in", "GND"], "value": "2.2uF", "esr": "10mΩ", "esl": "1nH" },
+            "load": { "kind": "current", "nets": ["in", "GND"], "value": "5mA" }
+        },
+        "events": { "train": { "kind": "burst", "level": "500V" } },
+        "expect": { "in": { "signal": "in", "max": "36V" } }
+    }));
+    assert_eq!(code, Some(1), "{report}");
+    let found = values(&report);
+    assert!((found[0].1 - 45.6).abs() < 1.0, "{report}");
+    let notes = report["tests"][0]["notes"].to_string();
+    assert!(
+        notes.contains("75 pulses") && !notes.contains("further in a whole"),
+        "{notes}"
+    );
+
+    // A supply that is shorted empties 100 uF, and one that is cut off leaves them
+    // to the load: 1 V in a millisecond.
+    let lowest = |dip: Value| {
+        let (_, report) = run(&json!({
+            "project": "board.kicad_pro",
+            "port": { "pin": "R2.2", "supply": "5V" },
+            "parts": {
+                "bulk": { "kind": "capacitor", "nets": ["GPIO1", "GND"], "value": "100uF", "esr": "10mΩ" },
+                "load": { "kind": "current", "nets": ["GPIO1", "GND"], "value": "100mA" }
+            },
+            "events": { "away": dip },
+            "expect": { "in": { "signal": "GPIO1", "min": "4.9V" } }
+        }));
+        values(&report)[0].1
+    };
+    let shorted = lowest(json!({ "kind": "dip", "for": "1ms" }));
+    let open = lowest(json!({ "kind": "dip", "for": "1ms", "open": true }));
+    assert!(shorted.abs() < 0.05, "{shorted}");
+    assert!((open - 4.0).abs() < 0.05, "{open}");
 }
 
 /// Run with `make test-spice`. The filter is that of a review, which calculated
@@ -344,7 +385,7 @@ fn ngspice_finds_the_resonance_of_a_filter() {
             assert!((found - value).abs() < 0.05, "{own}");
             assert_eq!(own["unit"], "dB", "{own}");
         }
-        let has_peak = report.to_string().contains(" at 339 kHz");
+        let has_peak = report.to_string().contains(" at 340 kHz");
         assert_eq!(has_peak, !damping, "{report}");
     }
 

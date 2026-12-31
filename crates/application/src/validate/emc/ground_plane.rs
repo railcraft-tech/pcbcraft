@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pcbcraft_domain::geometry::{joined_copper, Point};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -9,10 +10,12 @@ use super::model::{Model, Zone};
 use super::nets::is_ground;
 use super::{finish, object_schema};
 use crate::ports::{Finding, TestStatus};
-use crate::validate::validator::Line;
+use crate::validate::validator::{some, Line};
 
 /// Same-layer pours closer than this are one piece of copper.
 const TOUCH_MM: f64 = 1e-3;
+/// How many of the smaller pieces a note names.
+const NAMED: usize = 4;
 
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -109,8 +112,13 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             format!("ground zones use {}", names.join(", ")),
         ));
     }
+    let mut notes = Vec::new();
     for net in nets {
-        let islands = island_count(model, &ground, net);
+        let pieces = pieces(model, &ground, net);
+        let islands = pieces.len() as u32;
+        if islands > 1 {
+            notes.push(told(model, net, &pieces));
+        }
         if islands > settings.max_islands {
             findings.push(
                 Finding::new(
@@ -122,18 +130,73 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             );
         }
     }
-    finish(NAME, findings)
+    Line {
+        notes,
+        ..finish(NAME, findings)
+    }
+}
+
+/// How many pieces there are, and where all but the largest one are. Tracks and
+/// pads tie a piece to the others too, but as a plane it stays one of its own.
+fn told(model: &Model<'_>, net: &str, pieces: &[Vec<&Zone>]) -> String {
+    let copper = joined_copper(model.board, net, true);
+    let has = |group: &[usize], piece: &[&Zone]| {
+        let mut own = group.iter().map(|index| &model.board.shapes[*index]);
+        own.any(|shape| std::ptr::eq(&shape.occupied, piece[0].outline))
+    };
+    let main = copper.iter().find(|group| has(group, &pieces[0]));
+    let (tied, loose): (Vec<_>, Vec<_>) = pieces[1..]
+        .iter()
+        .partition(|piece| main.is_some_and(|main| has(main, piece)));
+    let mut text = format!("{net} copper is {} pieces", pieces.len());
+    for (what, own) in [
+        ("nothing joins these to the largest", loose),
+        ("only tracks or pads join these", tied),
+    ] {
+        let places: Vec<String> = own.into_iter().map(|piece| place(piece)).collect();
+        if !places.is_empty() {
+            text += &format!("; {what}: {}", some(&places, NAMED));
+        }
+    }
+    text
+}
+
+fn place(piece: &[&Zone]) -> String {
+    let layers: BTreeSet<&str> = piece.iter().map(|zone| zone.layer.as_str()).collect();
+    let layers: Vec<&str> = layers.into_iter().collect();
+    let at = somewhere_in(piece[0]);
+    format!(
+        "{:.1} mm² on {} near {:.2},{:.2}",
+        area(piece),
+        layers.join(" and "),
+        at.x,
+        at.y
+    )
+}
+
+fn area(piece: &[&Zone]) -> f64 {
+    piece.iter().map(|zone| zone.area).sum()
+}
+
+/// A place on the copper of a pour, whose middle may be a hole.
+fn somewhere_in(zone: &Zone) -> Point {
+    let middle = zone.window.center();
+    let crossings = zone.segments().crossings(middle.y);
+    let spans = crossings.as_chunks().0.iter();
+    let widest = spans.max_by(|[a, b], [c, d]| (b - a).total_cmp(&(d - c)));
+    widest.map_or(middle, |[from, to]| Point::new((from + to) / 2.0, middle.y))
 }
 
 /// Pours of `net` joined into connected copper: same-layer pours that overlap
 /// or touch, and pours on different layers that share a via or a plated pad of
-/// the net.
-fn island_count(model: &Model<'_>, ground: &[&Zone], net: &str) -> u32 {
-    let zones: Vec<&Zone> = ground
+/// the net. The largest piece comes first, and in each piece its largest pour.
+fn pieces<'z, 'a>(model: &Model<'_>, ground: &[&'z Zone<'a>], net: &str) -> Vec<Vec<&'z Zone<'a>>> {
+    let mut zones: Vec<&Zone> = ground
         .iter()
         .copied()
         .filter(|zone| zone.net == net)
         .collect();
+    zones.sort_by(|one, other| other.area.total_cmp(&one.area));
     let mut parent: Vec<usize> = (0..zones.len()).collect();
     fn find(parent: &mut [usize], mut index: usize) -> usize {
         while parent[index] != index {
@@ -176,17 +239,23 @@ fn island_count(model: &Model<'_>, ground: &[&Zone], net: &str) -> u32 {
             }
         }
     }
-    let roots: BTreeSet<usize> = (0..zones.len())
-        .map(|index| find(&mut parent, index))
-        .collect();
-    roots.len() as u32
+    let mut pieces: BTreeMap<usize, Vec<&Zone>> = BTreeMap::new();
+    for (index, zone) in zones.iter().enumerate() {
+        pieces
+            .entry(find(&mut parent, index))
+            .or_default()
+            .push(zone);
+    }
+    let mut pieces: Vec<Vec<&Zone>> = pieces.into_values().collect();
+    pieces.sort_by(|one, other| area(other).total_cmp(&area(one)));
+    pieces
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::test_support::*;
     use crate::ports::TestStatus;
-    use pcbcraft_domain::geometry::{BoardFacts, EmptyZone, Point, Source};
+    use pcbcraft_domain::geometry::{polygon, BoardFacts, BoardGeometry, EmptyZone, Point, Source};
 
     /// Four layers, each with a full ground pour, plus ground vias.
     fn stitched(vias: bool) -> pcbcraft_domain::geometry::BoardGeometry {
@@ -267,6 +336,50 @@ mod tests {
             "{:?}",
             found.details
         );
+    }
+
+    #[test]
+    fn a_few_pieces_of_ground_pass_and_a_note_says_where_the_smaller_ones_are() {
+        let mut board = bare();
+        // An L, whose middle has no copper, and a square. The rest is on the back.
+        let bent = [
+            (10.0, 10.0),
+            (30.0, 10.0),
+            (30.0, 14.0),
+            (14.0, 14.0),
+            (14.0, 30.0),
+            (10.0, 30.0),
+        ];
+        let bent = bent.map(|(x, y)| Point::new(x, y));
+        board
+            .shapes
+            .push(zone_outline("GND", "F.Cu", polygon(&bent)));
+        board
+            .shapes
+            .push(zone("GND", "F.Cu", Point::new(70.0, 50.0), 5.0, 5.0));
+        let found = |board: &BoardGeometry| {
+            let lines = run(board, &spec_only());
+            let found = line(&lines, "ground-plane");
+            assert_eq!(found.status, TestStatus::Passed, "{:?}", found.details);
+            found.notes.join("; ")
+        };
+        assert_eq!(
+            found(&board),
+            "GND copper is 3 pieces; nothing joins these to the largest: 144.0 mm² on F.Cu near 12.00,20.00, 25.0 mm² on F.Cu near 70.00,50.00"
+        );
+        // A via in the first, and a track from the second to the via.
+        let at = Point::new(12.0, 12.0);
+        board
+            .shapes
+            .extend(through_via("GND", at, &board.copper_layers.clone()));
+        board.shapes.push(hole("GND", at));
+        let to = Point::new(70.0, 50.0);
+        board.shapes.push(segment_track("GND", "F.Cu", at, to, 0.3));
+        assert_eq!(
+            found(&board),
+            "GND copper is 2 pieces; only tracks or pads join these: 25.0 mm² on F.Cu near 70.00,50.00"
+        );
+        assert_eq!(found(&bare()), "");
     }
 
     #[test]

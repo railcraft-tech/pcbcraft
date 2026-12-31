@@ -185,7 +185,7 @@ pub(super) fn schema() -> Value {
         ]
     });
     object_schema(json!({
-        "designMarginDb": { "type": "number" },
+        "designMarginDb": { "type": "number", "minimum": 0 },
         "limitColumn": { "type": "string", "enum": ["peak", "quasiPeak", "average"] },
         "citation": { "type": "string" },
         "spectrum": {

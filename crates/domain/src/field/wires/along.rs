@@ -7,7 +7,7 @@ use std::ops::Range;
 use thiserror::Error;
 
 use super::super::Terminal;
-use super::{BoardGeometry, Form, Point, Way, Wires, TOUCH_MM};
+use super::{BoardGeometry, Form, Inner, Point, Way, Wires, TOUCH_MM};
 
 /// How far a cut may move to a place where the line is only a track.
 const REACH_MM: f64 = 2.0;
@@ -71,16 +71,52 @@ impl Wires<'_> {
 
     /// The shortest way from the middle of a pad to one of another terminal.
     pub(super) fn way(&self, from: &Terminal, to: &Terminal) -> Option<(Vec<Step>, f64)> {
-        let mut near: Vec<Vec<(usize, usize, f64)>> = vec![Vec::new(); self.nodes];
+        self.least(from, to, length)
+    }
+
+    /// The way on which the wires together have the least of something.
+    pub(super) fn least(
+        &self,
+        from: &Terminal,
+        to: &Terminal,
+        of: impl Fn(&Way) -> f64,
+    ) -> Option<(Vec<Step>, f64)> {
+        // A node with a jump is two: this one, and one behind it on the other piece.
+        let far_sides: BTreeMap<(usize, usize), usize> = self
+            .jumps
+            .iter()
+            .enumerate()
+            .map(|(index, jump)| ((jump.node, jump.piece), self.nodes + index))
+            .collect();
+        let node_on = |node: usize, way: &Way| match way {
+            Way::Track { piece, .. } | Way::Inside { piece, .. } => {
+                far_sides.get(&(node, *piece)).copied().unwrap_or(node)
+            }
+            Way::Wall { .. } => node,
+        };
+        let count = self.nodes + self.jumps.len();
+        let mut near: Vec<Vec<(usize, Option<usize>, f64)>> = vec![Vec::new(); count];
+        let mut join = |[one, other]: [usize; 2], wire: Option<usize>, much: f64| {
+            near[one].push((other, wire, much));
+            near[other].push((one, wire, much));
+        };
         for (index, wire) in self.wires.iter().enumerate() {
-            let mm = length(&wire.way);
-            near[wire.ends[0]].push((wire.ends[1], index, mm));
-            near[wire.ends[1]].push((wire.ends[0], index, mm));
+            let ends = wire.ends.map(|node| node_on(node, &wire.way));
+            join(ends, Some(index), of(&wire.way));
+        }
+        for (index, jump) in self.jumps.iter().enumerate() {
+            let way = Way::Inside {
+                piece: jump.piece,
+                mm: jump.mm,
+                inner: Inner::Shared,
+            };
+            join([jump.node, self.nodes + index], None, of(&way));
         }
         let goals: BTreeSet<usize> = self.pads(&to.shapes).iter().map(|own| own.0).collect();
-        let mut far = vec![f64::INFINITY; self.nodes];
-        let mut before = vec![usize::MAX; self.nodes];
-        // Micrometres, because a heap needs an order.
+        let mut far = vec![f64::INFINITY; count];
+        // Where the way comes from, and through which wire.
+        let mut before: Vec<Option<(usize, Option<usize>)>> = vec![None; count];
+        // Millionths, because a heap needs an order.
         let mut open = BinaryHeap::new();
         for (node, _) in self.pads(&from.shapes) {
             far[node] = 0.0;
@@ -92,11 +128,11 @@ impl Wires<'_> {
                 end = Some(node);
                 break;
             }
-            for (other, wire, mm) in &near[node] {
-                let next = far[node] + mm;
+            for (other, wire, much) in &near[node] {
+                let next = far[node] + much;
                 if next + 1e-6 < far[*other] {
                     far[*other] = next;
-                    before[*other] = *wire;
+                    before[*other] = Some((node, *wire));
                     open.push(Reverse(((next * 1e6) as u64, *other)));
                 }
             }
@@ -104,16 +140,16 @@ impl Wires<'_> {
         let end = end?;
         let mut steps = Vec::new();
         let mut node = end;
-        while before[node] != usize::MAX {
-            let wire = before[node];
-            let [first, second] = self.wires[wire].ends;
-            let is_back = node == first;
-            node = if is_back { second } else { first };
-            steps.push(Step {
-                wire,
-                is_back,
-                start: far[node],
-            });
+        while let Some((last, wire)) = before[node] {
+            if let Some(wire) = wire {
+                let own = &self.wires[wire];
+                steps.push(Step {
+                    wire,
+                    is_back: node == node_on(own.ends[0], &own.way),
+                    start: far[last],
+                });
+            }
+            node = last;
         }
         steps.reverse();
         Some((steps, far[end]))

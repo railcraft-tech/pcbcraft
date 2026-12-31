@@ -24,7 +24,7 @@ use super::{cover, is_copper, Barrel, Stack, LINES};
 
 pub use along::{AlongError, Part};
 pub use carried::{Carried, Narrow};
-pub use lengths::Branch;
+pub use lengths::{Branch, Pace};
 pub(super) use strands::{Form as StrandForm, Strand};
 
 /// Copper that is this close touches, and a wire is not shorter.
@@ -40,6 +40,18 @@ pub struct Wires<'a> {
     pieces: Vec<Piece<'a>>,
     nodes: usize,
     wires: Vec<Wire>,
+    jumps: Vec<Jump>,
+}
+
+/// Two tracks that touch with their sides, for example where a line turns in a
+/// narrow bow. One node stands for both places, which is right for a current and
+/// too short for a length.
+struct Jump {
+    node: usize,
+    /// The piece on the far side of it.
+    piece: usize,
+    /// From one middle line to the other.
+    mm: f64,
 }
 
 /// One shape of the net.
@@ -111,7 +123,7 @@ enum Inner {
     /// From something that touches it to the middle of a square. The square
     /// stands for a round contact that is so many times wider.
     Contact { times: f64 },
-    /// One place in two pours.
+    /// One place in two pours, or in two tracks that touch.
     Shared,
     /// Between two things that touch it, when the squares lose the copper there.
     Neck { from: Point, to: Point },
@@ -239,6 +251,7 @@ impl<'a> Wires<'a> {
             pieces: Vec::new(),
             nodes: 0,
             wires: Vec::new(),
+            jumps: Vec::new(),
         };
         for (index, shape) in board.shapes.iter().enumerate() {
             let layer = stack.layer(&shape.layer);
@@ -336,6 +349,14 @@ impl<'a> Wires<'a> {
         }
         for [one, other] in contacts(a, b) {
             let node = self.node();
+            let mm = away(one.at, other.at);
+            if mm > TOUCH_MM {
+                self.jumps.push(Jump {
+                    node,
+                    piece: second,
+                    mm,
+                });
+            }
             self.pieces[first].marks.push(Mark { node, ..one });
             self.pieces[second].marks.push(Mark { node, ..other });
         }

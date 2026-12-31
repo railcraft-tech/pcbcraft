@@ -42,19 +42,19 @@ What each check does and how to repair it: [emc](../emc/SKILL.md). This is its w
 
 | Check | A real problem when | Usual false alarm |
 |---|---|---|
-| `port-protection` | A line of a port goes to a chip without a clamp | A clamp that nobody can recognise, such as a chip with protection inside. Read its datasheet, then name the pin in `bare`. When the symbol of a TVS is a plain diode, repair the symbol |
+| `port-protection` | A line of a port goes to a chip without a clamp, or only through a ferrite | A clamp that nobody can recognise, such as a chip with protection inside. Read its datasheet, then name the pin in `bare`. A button that only a finger reaches, with 1 kΩ and then 100 nF at the chip: cheap to turn around, and no reason to stop an order. When the symbol of a TVS is a plain diode, repair the symbol |
 | "no pin was looked at" | Always: the question is open | |
 | `esd-path` | The way to the ground is long, or a part hangs before the clamp | A clamp of a line that never leaves the case |
 | `io-filtering` | An outside cable has neither bead nor clamp | A connector inside the case, while `product.ports` is not filled in |
 | `ground-plane`, `stackup` | Nearly always. It is the reason for many of the others | Two grounds that are separate on purpose, with a reason that somebody wrote down |
-| `return-path` | A clock, or a pair of a fast bus | A via of a slow line, such as a button |
+| `return-path` | A clock, or a pair of a fast bus, also where a capacitor is asked for | A via of a slow line, such as a button |
 | `clock-routing` | Near a connector with an outside cable | The connector it passes is inside the case, or the net is only fast for a moment, such as the bus of a display. Then C |
 | `decoupling` | A digital chip or a radio has no capacitor of 100 nF or less near its pin | A linear regulator that has only its 1 to 10 µF, as its datasheet asks: a small ceramic of this size is good up to some megahertz, and nothing switches there |
 | `converter-loop` | The converter carries more than some 100 mA | The chip has its capacitor inside. Read the datasheet |
 | `switching-copper` | The area is more than the coil and the pins need | A net called `SW` that is a switch for a finger |
 | `pair-impedance` | USB with 480 Mbit/s and faster, Ethernet, HDMI | USB with 12 Mbit/s: `ignore`. A stackup that nobody entered |
-| `diff-pair-skew` | Above its limit on a fast pair with a cable: the difference becomes noise on the cable | A pair inside the case, just above the limit |
-| `crosstalk` | One of the two leads outside, the other is a clock | Two slow lines |
+| `diff-pair-skew` | Above its limit on a fast pair with a cable: the difference becomes noise on the cable | A pair inside the case, just above the limit. A way that the line does not name (`judged by all their track`) |
+| `crosstalk` | One of the two leads outside, the other is a clock, from about 1 % on | Two slow lines, or two of the same bus |
 | `board-edge` | A clock at the edge | Slow lines. Ground along the edge is still cheap |
 | `inductor-leakage` | A crystal or an analog input beside an open coil | A shielded coil whose name does not say so |
 | `cavity-resonance` | Never by itself | Its frequency next to a harmonic of a clock is a hint where to hold the probe |
@@ -108,6 +108,9 @@ A line fails at a pin that the laboratory does not discharge into: see [tests](t
 | Copper in the area of the antenna | The antenna is off its frequency: less range, and unwanted emissions can rise. The papers of the module assume a free area | Draw the area on all layers, and fill the zones again |
 | Too much radiated power | A better antenna, or a loss that is smaller than thought | Less power in the firmware, and a user cannot change it |
 | Too close for exposure | An estimate for free space | A distance in the manual, less power, or an assessment by somebody who does this |
+| "closer than half a wavelength" | No result: the estimate does not hold there | More distance, or the standard for low power, or for what is held or worn: [compliance-eu](../pcbcraft/knowledge/compliance-eu.md) |
+| Two parts together take more than 100 % | Each keeps the limit alone. Together they do not, when they send at the same time | Ask the user whether they do. More distance, less power, or a firmware that lets only one send |
+| "without `chains`" | The power counts as that of all outputs together | Look in the datasheet whether it means one output, and write `chains` |
 | It asks for a gain or a power | An open point | The datasheet of the antenna, and the setting of the firmware |
 | All passes | The sum is right. It is no measurement, and it does not say that the papers of the module cover this antenna | [Papers](laboratory.md#papers) |
 

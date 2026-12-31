@@ -4,7 +4,23 @@
 /// Tokens that turn a rail-looking name into a control or sense signal.
 const QUALIFIERS: &[&str] = &[
     "EN", "ENABLE", "SHDN", "PG", "PGOOD", "POK", "PWRGD", "DET", "DETECT", "SENSE", "SNS", "FB",
-    "MON", "CTRL", "CTL", "ADC", "FLT", "FAULT", "ALERT", "OK", "SEL",
+    "MON", "CTRL", "CTL", "ADC", "FLT", "FAULT", "ALERT", "OK", "SEL", "GOOD", "BAD", "VALID",
+];
+
+/// Pins that are never a supply, although a voltage stands beside them, as in
+/// `SDA_1V8` and `12V_BOOT`. `VDD_PWM` and `+5V_MODE` are supplies all the same.
+const PINS: &[&str] = &[
+    "BOOT", "BST", "PHASE", "PH", "LX", "VLX", "VSW", "MODE", "ISET", "ILIM", "COMP", "GATE",
+    "PEN", "FLG", "FLAG", "TACH", "PWM", "SDA", "SCL", "MOSI", "MISO", "RST", "RESET", "IRQ",
+];
+
+/// Lines whose level is the voltage behind them: `UART_TX_3V3`. Before them it is
+/// the supply of what they name: `3V3_TX`.
+const LINES: &[&str] = &[
+    "CLK", "CLOCK", "SCK", "TCK", "TMS", "TDI", "TDO", "SWDIO", "TX", "RX", "TXD", "RXD", "RTS",
+    "CTS", "CS", "NCS", "SS", "INT", "ID", "DIS", "DATA", "ADDR", "CMD", "GPIO", "SYNC", "HSYNC",
+    "VSYNC", "WAKE", "STAT", "STATUS", "BUSY", "READY", "RDY", "REQ", "ACK", "TRIG", "BTN", "KEY",
+    "DP", "DM", "DN",
 ];
 
 /// The net's own name, without the sheets it lies on: `/3V3 buck/BOOT` is
@@ -60,7 +76,42 @@ pub fn is_power(net: &str) -> bool {
     if tokens.iter().any(|token| is_qualifier(token)) {
         return false;
     }
-    leaf(net).trim_start().starts_with('+') || tokens.iter().any(|token| is_rail_token(token))
+    leaf(net).trim_start().starts_with('+')
+        || tokens.iter().any(|token| is_rail_word(token))
+        || volts_place(&tokens).is_some_and(|place| !tokens[..place].iter().any(|own| is_line(own)))
+}
+
+/// Whether a name has the voltage of a supply in it. That of `CONN_RX_3V3` may as
+/// well be the level of a line, so [`is_power`] says no, and the pins at the net
+/// know better.
+pub fn has_volts(net: &str) -> bool {
+    let tokens = rail_tokens(net);
+    !is_ground(net) && !tokens.iter().any(|own| is_qualifier(own)) && volts_place(&tokens).is_some()
+}
+
+/// Which token is the voltage of a supply. None when another one is a pin that
+/// is no supply.
+fn volts_place(tokens: &[String]) -> Option<usize> {
+    let is_pin = |token: &String| has_word(token, |word| PINS.contains(&word));
+    match tokens.iter().any(is_pin) {
+        true => None,
+        false => tokens.iter().position(|token| is_volts_token(token)),
+    }
+}
+
+fn is_line(token: &str) -> bool {
+    has_word(token, |word| LINES.contains(&word) || word.ends_with("CLK"))
+}
+
+/// Whether one of the words of a token is wanted, without its number. A dot
+/// stands between a bus and its line: `SPI1.SCK`.
+fn has_word(token: &str, is_wanted: impl Fn(&str) -> bool) -> bool {
+    let mut words = token.split('.');
+    words.any(|word| is_wanted(without_number(word)))
+}
+
+fn without_number(word: &str) -> &str {
+    word.trim_end_matches(|ch: char| ch.is_ascii_digit())
 }
 
 /// The volts that the name of a rail says: 3.3 of `+3V3`, 5 of `/USB_5V`, and -12
@@ -80,8 +131,7 @@ pub fn rail_volts(net: &str) -> Option<f64> {
 }
 
 fn is_qualifier(token: &str) -> bool {
-    let word = token.trim_end_matches(|ch: char| ch.is_ascii_digit());
-    QUALIFIERS.contains(&word)
+    QUALIFIERS.contains(&without_number(token))
 }
 
 /// `AVDD` → `VDD`, `DVCC` → `VCC`, `PVIN` → `VIN`.
@@ -92,7 +142,8 @@ fn strip_domain(token: &str) -> &str {
     }
 }
 
-fn is_rail_token(token: &str) -> bool {
+/// `3V3`, and `PP3V3`, `V5V`, `P3V3`, `N12V`.
+fn is_volts_token(token: &str) -> bool {
     if is_voltage(token) {
         return true;
     }
@@ -103,9 +154,11 @@ fn is_rail_token(token: &str) -> bool {
     }
     // `V5V`, and `P3V3` as opposed to `N12V`.
     let bare = token.strip_prefix(['V', 'P', 'N']);
-    if bare.is_some_and(is_voltage) {
-        return true;
-    }
+    bare.is_some_and(is_voltage)
+}
+
+/// `VCC`, `AVDD`, `VBUS`: a supply without its voltage.
+fn is_rail_word(token: &str) -> bool {
     let bare = strip_domain(token);
     if ["VCC", "VDD", "VEE"]
         .iter()
@@ -183,10 +236,72 @@ fn matches_token(part: &str, token: &str) -> bool {
             && part.as_bytes()[token.len()].is_ascii_digit())
 }
 
+/// Words that make a request, a choice, or a direction out of a clock.
+const NO_CLOCK: &[&str] = &["REQ", "EN", "ENABLE", "OE", "SEL", "DIR", "DET"];
+
+/// Whether a net is called like a clock: with one of these tokens, or named by
+/// them as it is. Of `CLK` and `CLOCK` a word may as well only begin or end with
+/// them (`SPICLK`, `CLKOUT`), and it may end with `SCK`. `CLKREQ` and a supply such as
+/// `3V3_CLK` are none.
+pub fn is_clock_name(net: &str, tokens: &[String]) -> bool {
+    if is_named(net, tokens) {
+        return true;
+    }
+    if is_ground(net) || is_power(net) {
+        return false;
+    }
+    let words = word_tokens(net);
+    if words
+        .iter()
+        .any(|word| NO_CLOCK.contains(&without_number(word)))
+    {
+        return false;
+    }
+    let tokens: Vec<String> = tokens.iter().map(|own| own.to_ascii_uppercase()).collect();
+    words.iter().any(|word| {
+        tokens.iter().any(|token| {
+            matches_token(word, token) || is_clock_word(without_number(word), token.as_str())
+        })
+    })
+}
+
+/// A word that has the token of a clock in it, without its number.
+fn is_clock_word(word: &str, token: &str) -> bool {
+    match token {
+        "CLK" | "CLOCK" => {
+            let parts = word.split_once(token);
+            parts.is_some_and(|(front, behind)| {
+                (front.is_empty() || behind.is_empty()) && !NO_CLOCK.contains(&behind)
+            })
+        }
+        "SCK" => word.ends_with(token),
+        "XTAL" | "OSC" => {
+            let behind = word.strip_prefix(token);
+            behind.is_some_and(|own| matches!(own, "I" | "O" | "IN" | "OUT" | "P" | "N"))
+                || word == "EXTAL" && token == "XTAL"
+        }
+        _ => false,
+    }
+}
+
+/// Whether a list of words names just this net, with its sheet or without.
+fn is_named(net: &str, names: &[String]) -> bool {
+    let is_own = |name: &String| {
+        [net, leaf(net)]
+            .iter()
+            .any(|own| name.eq_ignore_ascii_case(own))
+    };
+    names.iter().any(is_own)
+}
+
 /// Like [`net_has_token`] for converter switch nodes. `SW1`, `SW2` are push
 /// buttons by reference designator, so `SW` matches only as a whole token;
-/// nets that name a button never match.
+/// nets that name a button never match. A net named as it is always does, also
+/// when it looks like a supply: `3V3_SW`.
 pub fn is_switch_node(net: &str, tokens: &[String]) -> bool {
+    if is_named(net, tokens) {
+        return true;
+    }
     let parts = word_tokens(net);
     // `VBAT_SW` is a rail behind a switch.
     if is_power(net) {
@@ -212,9 +327,21 @@ pub fn is_switch_node(net: &str, tokens: &[String]) -> bool {
     })
 }
 
+/// A line on which a small voltage is measured.
 pub fn is_sensitive_net(net: &str) -> bool {
     let name = leaf(net).to_ascii_uppercase();
-    name.contains("ADC") || name.contains("SENSE") || name.contains("AIN") || name.contains("ISEN")
+    // `AIN3` is an input of a converter, and `SPI_MAIN` is none.
+    let is_input = |word: &String| {
+        let number = word.strip_prefix("AIN");
+        number.is_some_and(|rest| {
+            rest.chars()
+                .all(|own| own.is_ascii_digit() || "PN".contains(own))
+        })
+    };
+    ["ADC", "SENSE", "ISEN"]
+        .iter()
+        .any(|own| name.contains(own))
+        || word_tokens(net).iter().any(is_input)
 }
 
 pub fn is_outer(layer: &str) -> bool {
@@ -225,11 +352,14 @@ pub fn is_outer(layer: &str) -> bool {
 /// battery or speaker terminal.
 const DIFF_TOKENS: &[&str] = &[
     "D", "DP", "DM", "DIFF", "LVDS", "CAN", "RS485", "RS422", "MIC", "USB", "ETH", "TX", "RX",
-    "TD", "RD", "TXD", "RXD", "HDMI", "MIPI", "PCIE", "SATA", "CLK", "DATA",
+    "TD", "RD", "TXD", "RXD", "HDMI", "MIPI", "PCIE", "SATA", "CLK", "DATA", "MDI", "TRD", "DQS",
+    "LANE",
 ];
 
 /// `SBU` is the side band of USB-C.
-const SLOW_PAIRS: &[&str] = &["CAN", "CANH", "RS485", "RS422", "MIC", "AUDIO", "SBU"];
+const SLOW_PAIRS: &[&str] = &[
+    "CAN", "CANH", "CANL", "RS485", "RS422", "MIC", "AUDIO", "SBU",
+];
 
 /// What a fast pair carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,30 +431,86 @@ pub fn are_pair(left: &str, right: &str) -> bool {
 
 /// `(group, is_positive, partner)` for a differential-pair net name. The
 /// partner of `USB_DP` can be `USB_DM` or `USB_DN`; of these two it names the
-/// first, so whoever looks for pairs starts from the negative one.
+/// first, so whoever looks for pairs starts from the negative one. Whether there
+/// is a net with the name of the partner is for the caller to see.
 pub fn pair_names(name: &str) -> Option<(String, bool, String)> {
     const PAIRS: &[(&str, &str)] = &[("_P", "_N"), ("_DP", "_DM"), ("_DP", "_DN"), ("_D+", "_D-")];
-    for (positive, negative) in PAIRS {
-        if let Some(prefix) = name.strip_suffix(positive) {
-            return Some((prefix.to_string(), true, format!("{prefix}{negative}")));
-        }
-        if let Some(prefix) = name.strip_suffix(negative) {
-            return Some((prefix.to_string(), false, format!("{prefix}{positive}")));
-        }
+    /// Endings that make a pair only behind a word such as `USB`, `TX`, or `CLK`.
+    const GLUED: &[(&str, &str)] = &[
+        ("+", "-"),
+        ("P", "N"),
+        ("DP", "DM"),
+        ("DP", "DN"),
+        ("_P", "_N"),
+        ("_DP", "_DM"),
+        ("_DP", "_DN"),
+    ];
+    if let Some((front, is_positive, other)) = ending(name, PAIRS).next() {
+        return Some((front.into(), is_positive, format!("{front}{other}")));
     }
-    let (prefix, positive) = match (name.strip_suffix('+'), name.strip_suffix('-')) {
-        (Some(prefix), _) => (prefix, true),
-        (_, Some(prefix)) => (prefix, false),
-        _ => return None,
+    // KiCad calls a net after a pin, `Net-(J1-D+)`, and a number may stand last,
+    // as in `LANE_P0`.
+    let core = without_number(name.strip_suffix(')').unwrap_or(name));
+    let tail = &name[core.len()..];
+    let whole = |(front, is_positive, other): (&str, bool, &str)| {
+        let own = format!("{front}{tail}");
+        Some((own, is_positive, format!("{front}{other}{tail}")))
     };
-    let differential = word_tokens(prefix)
-        .iter()
-        .any(|part| DIFF_TOKENS.iter().any(|token| matches_token(part, token)));
-    if !differential {
-        return None;
+    // `DP` and `DM` alone are the pair of USB.
+    let is_own_word = |front: &str, other: &str| {
+        other.starts_with('D') && !front.ends_with(|ch: char| ch.is_ascii_alphanumeric())
+    };
+    let mut glued = ending(core, GLUED);
+    if let Some(own) =
+        glued.find(|(front, _, other)| is_differential(front) || is_own_word(front, other))
+    {
+        return whole(own);
     }
-    let partner = if positive { "-" } else { "+" };
-    Some((prefix.to_string(), positive, format!("{prefix}{partner}")))
+    // `CANH`, `CAN1_L`, `RS485_A`: the halves of a bus.
+    for (bus, halves) in [
+        (&["CAN"][..], [("H", "L"), ("_H", "_L")]),
+        (&["RS485", "RS422"][..], [("A", "B"), ("_A", "_B")]),
+    ] {
+        let is_bus = |front: &str| {
+            let words = word_tokens(front);
+            words
+                .iter()
+                .any(|word| bus.iter().any(|own| matches_token(word, own)))
+        };
+        if let Some(own) = ending(core, &halves).find(|(front, ..)| is_bus(front)) {
+            return whole(own);
+        }
+    }
+    None
+}
+
+/// What stands before one of these endings, whether it is the first of its two,
+/// and the other one.
+fn ending<'n>(
+    name: &'n str,
+    pairs: &'n [(&'static str, &'static str)],
+) -> impl Iterator<Item = (&'n str, bool, &'static str)> {
+    pairs.iter().flat_map(move |(positive, negative)| {
+        let first = name
+            .strip_suffix(positive)
+            .map(|own| (own, true, *negative));
+        let second = name
+            .strip_suffix(negative)
+            .map(|own| (own, false, *positive));
+        first.into_iter().chain(second)
+    })
+}
+
+/// Whether a name that lost its ending is that of a pair: `USB`, `ETH_TX`, `SSTX`,
+/// `SPICLK`. Not the `BAT` of `BAT+`.
+fn is_differential(front: &str) -> bool {
+    let words = word_tokens(front);
+    let is_one = |word: &String| DIFF_TOKENS.iter().any(|token| matches_token(word, token));
+    let is_last = |word: &String| {
+        let bare = without_number(word);
+        ["TX", "RX", "CLK"].iter().any(|own| bare.ends_with(own))
+    };
+    words.iter().any(is_one) || words.last().is_some_and(is_last)
 }
 
 #[cfg(test)]
@@ -380,6 +566,7 @@ mod tests {
             "VBUS_DET",
             "VIN_SENSE",
             "VDD_EN",
+            "~{VDDIN_PWR_BAD}",
             "SPI_MOSI",
             "SW1",
             "GND",
@@ -391,6 +578,93 @@ mod tests {
         ] {
             assert!(!is_power(name), "{name} should not be a rail");
         }
+    }
+
+    #[test]
+    fn a_line_with_a_voltage_in_its_name_is_no_supply() {
+        for name in [
+            "/SoM_IO/I2C0_SDA_1V8",
+            "SPI_CLK_3V3",
+            "SPI1.SCK_3V3",
+            "UART3_DEBUG_TX_1V8",
+            "VSYNC_CAM1_3V3",
+            "~{USBC2_INT}_1V8",
+            "/DCDC/12V_BOOT",
+            "5V_{AON}_PHASE",
+            "12V_MODE1",
+            "CSIA_5V_ISET",
+            "USBC1_5V_PEN",
+            "FAN_PWM_5V",
+        ] {
+            assert!(!is_power(name), "{name} should be a line");
+        }
+        // What stands behind the voltage is what it feeds.
+        for name in [
+            "P3V3_CLK",
+            "3V3_TX",
+            "0V85_INT",
+            "3V3_SW",
+            "12V_OUT",
+            "12V_VDRV",
+            "VCC_INT",
+            "VDD_CLK",
+            "VDDA_PWM",
+            "+3V3_SDA",
+            "I2C_CONN1_3V3",
+            "Net-(IC30-1V8)",
+        ] {
+            assert!(is_power(name), "{name} should be a supply");
+        }
+    }
+
+    #[test]
+    fn a_voltage_behind_the_name_of_a_line_is_left_to_the_pins() {
+        assert!(has_volts("CONN_RX_3V3") && !is_power("CONN_RX_3V3"));
+        for name in ["I2C0_SDA_1V8", "5V_EN", "SPI_CLK", "0V", "VCC"] {
+            assert!(!has_volts(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_clock_is_known_by_the_end_of_a_word_too() {
+        let words = tokens(&["CLK", "CLOCK", "SCK", "TCK", "XTAL", "OSC"]);
+        for name in [
+            "SPI_CLK",
+            "SPI_CLK_3V3",
+            "SPICLK",
+            "DCLK",
+            "SWCLK",
+            "/IO/F_IOEXP_RCLK",
+            "CLKOUT",
+            "CLK10MHz",
+            "LVDS_BUNCHCLK1_N",
+            "PCIe_{C1x1}.CLK+",
+            "SPI2.SCK",
+            "TC_JTAG_TCK",
+            "EXTAL",
+            "Net-(U21-XTALI)",
+            "Net-(U8-OSCO)",
+            "usrclk2",
+        ] {
+            assert!(is_clock_name(name, &words), "{name} should be a clock");
+        }
+        for name in [
+            "BLACK",
+            "PCIe_{C1x1}.~{CLKREQ}",
+            "PCIE_PI.nCLKREQ",
+            "CLK_EN",
+            "VMEF.SYSCLK_DIR",
+            "P3V3_CLK",
+            "Net-(OSC4-VDD)",
+            "VOSC",
+            "STOCK",
+            "GND_CLK",
+        ] {
+            assert!(!is_clock_name(name, &words), "{name} should be no clock");
+        }
+        // A list names what the rules do not know.
+        assert!(is_clock_name("/MCU/PIXEL", &tokens(&["pixel"])));
+        assert!(is_clock_name("CLK_EN", &tokens(&["CLK_EN"])));
     }
 
     #[test]
@@ -448,6 +722,48 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_node_named_as_it_is_counts_like_a_supply_or_not() {
+        assert!(!is_switch_node("/DCDC/3V3_SW", &tokens(&["SW"])));
+        assert!(is_switch_node("/DCDC/3V3_SW", &tokens(&["3V3_SW"])));
+        assert!(is_switch_node("/DCDC/3V3_SW", &tokens(&["/DCDC/3V3_SW"])));
+    }
+
+    #[test]
+    fn halves_of_a_pair_without_an_underscore() {
+        for (one, other) in [
+            ("USBDP", "USBDM"),
+            ("USBDP", "USBDN"),
+            ("DP", "DM"),
+            ("/PHY/ETH_TXP", "/PHY/ETH_TXN"),
+            ("SSTXP1", "SSTXN1"),
+            ("USB_DP1", "USB_DM1"),
+            ("PCIE_LANE_P0", "PCIE_LANE_N0"),
+            ("MDI0P", "MDI0N"),
+            ("REFCLKP", "REFCLKN"),
+            ("Net-(J1-D+)", "Net-(J1-D-)"),
+            ("CANH", "CANL"),
+            ("/bus/CAN1_H", "/bus/CAN1_L"),
+            ("RS485_A", "RS485_B"),
+        ] {
+            assert!(
+                are_pair(one, other) && are_pair(other, one),
+                "{one} {other}"
+            );
+        }
+        for (one, other) in [
+            ("BAT+", "BAT-"),
+            ("LEDP", "LEDN"),
+            ("SWH", "SWL"),
+            ("PORT_A", "PORT_B"),
+            ("USB_DP1", "USB_DM2"),
+            ("SCAN_H", "SCAN_L"),
+        ] {
+            assert!(!are_pair(one, other), "{one} {other}");
+        }
+        assert!(is_slow_pair("CANL") && is_slow_pair("CANH"));
+    }
+
+    #[test]
     fn the_negative_half_of_usb_ends_in_m_or_n() {
         for negative in ["/USB_DM", "/USB_DN"] {
             let own = pair_names(negative);
@@ -497,6 +813,16 @@ mod tests {
         );
         for name in ["BAT+", "BAT-", "VOUT+", "SPK-", "+5V"] {
             assert_eq!(pair_names(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_analog_input_is_a_word_and_not_a_part_of_one() {
+        for net in ["AIN3", "/adc/AIN0P", "ADC1_IN4", "VSENSE", "CS_ISEN"] {
+            assert!(is_sensitive_net(net), "{net}");
+        }
+        for net in ["F_SPI_MAIN_CS_N", "MAINS_OK", "GAIN_SEL", "DRAIN"] {
+            assert!(!is_sensitive_net(net), "{net}");
         }
     }
 }

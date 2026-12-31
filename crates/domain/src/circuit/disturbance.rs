@@ -7,14 +7,15 @@ use super::{Drive, Element, Part};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Disturbance {
-    /// The supply goes to another voltage for a while and comes back.
-    Dip { to: f64, time: f64 },
+    /// The supply goes to another voltage for a while and comes back. Without one
+    /// a contact opens, and nothing flows back into the supply.
+    Dip { to: Option<f64>, time: f64 },
     /// The contact discharge of a charged person. A minus sign turns it around.
     Discharge { volts: f64 },
     /// What a lightning stroke nearby leaves on a long cable.
     Surge { volts: f64, path: SurgePath },
-    /// The first pulses of a burst, as a relay or a motor makes them on a line
-    /// beside the cable.
+    /// The pulses of a burst, as a relay or a motor makes them on a line beside the
+    /// cable.
     Burst {
         volts: f64,
         pulses: u32,
@@ -185,20 +186,28 @@ impl Disturbance {
             start: None,
         };
         if let Some(Supply { volts, ohms }) = port.supply {
-            let drive = match self {
-                Self::Dip { to, time } => Drive::Points(vec![
+            let away = |to: f64, time: f64| {
+                Drive::Points(vec![
                     (0.0, volts),
-                    (DIP_EDGE, *to),
-                    (*time, *to),
+                    (DIP_EDGE, to),
+                    (time, to),
                     (time + DIP_EDGE, volts),
-                ]),
+                ])
+            };
+            let drive = match self {
+                Self::Dip { to: Some(to), time } => away(*to, *time),
                 _ => Drive::Constant(volts),
             };
             add("supply", ["*supply", back], Element::Voltage(drive));
             // The generator of a pulse is kept out of the supply by a coil, so
             // that all of it goes into the product.
             let line = match self {
-                Self::Dip { .. } => resistor(ohms),
+                Self::Dip { to: Some(_), .. } => resistor(ohms),
+                Self::Dip { to: None, time } => Element::Contact {
+                    ohms,
+                    open: (0.0, *time),
+                    edge: DIP_EDGE,
+                },
                 _ => coil(1.5e-3, ohms),
             };
             add("feed", ["*supply", net], line);
@@ -377,8 +386,20 @@ mod tests {
                 ohms: 0.1,
             }),
         };
+        let open = Disturbance::Dip {
+            to: None,
+            time: 2e-3,
+        };
+        let parts = open.parts(&port);
+        assert_eq!(parts[0].element, Element::Voltage(Drive::Constant(24.0)));
+        let contact = Element::Contact {
+            ohms: 0.1,
+            open: (0.0, 2e-3),
+            edge: DIP_EDGE,
+        };
+        assert_eq!(parts[1].element, contact);
         let dip = Disturbance::Dip {
-            to: 0.0,
+            to: Some(0.0),
             time: 2e-3,
         };
         let parts = dip.parts(&port);

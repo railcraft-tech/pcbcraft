@@ -79,17 +79,35 @@ impl Response {
         Ok(Self(ratios?))
     }
 
-    /// Only the frequencies that are a multiple of this one. Between two samples
-    /// a curve is a straight line on logarithmic scales.
-    pub fn harmonics_of(&self, hertz: f64) -> Self {
-        let (Some(first), Some(last)) = (self.0.first(), self.0.last()) else {
+    /// Only what lies in one of these ranges, with their ends. Between two samples a
+    /// curve is a straight line on logarithmic scales.
+    pub fn within(&self, ranges: &[[f64; 2]]) -> Self {
+        if self.0.is_empty() {
             return self.clone();
-        };
-        // The ends are asked for in numbers that a rounding error moves.
-        let count = (last.hertz * (1.0 + 1e-9) / hertz).floor() as u32;
-        let multiples = (1..=count).map(|number| hertz * f64::from(number));
-        let multiples = multiples.filter(|own| *own >= first.hertz * (1.0 - 1e-9));
-        Self(multiples.map(|own| self.at(own)).collect())
+        }
+        let samples = ranges.iter().flat_map(|[from, to]| {
+            let inner = self.0.iter().copied();
+            let inner = inner.filter(|own| *from < own.hertz && own.hertz < *to);
+            let last = (from < to).then(|| self.at(*to));
+            std::iter::once(self.at(*from)).chain(inner).chain(last)
+        });
+        Self(samples.collect())
+    }
+
+    /// The same answer with more samples. Where both have one the new one counts.
+    pub fn with(&self, more: &Self) -> Self {
+        let is_new = |own: &&Sample| more.0.iter().all(|other| other.hertz != own.hertz);
+        let mut all: Vec<Sample> = self.0.iter().filter(is_new).copied().collect();
+        all.extend(&more.0);
+        all.sort_by(|one, other| one.hertz.total_cmp(&other.hertz));
+        Self(all)
+    }
+
+    /// From the sample before a frequency to the one after it.
+    pub fn around(&self, hertz: f64) -> [f64; 2] {
+        let before = self.0.iter().rev().find(|own| own.hertz < hertz);
+        let after = self.0.iter().find(|own| own.hertz > hertz);
+        [before, after].map(|own| own.map_or(hertz, |own| own.hertz))
     }
 
     fn at(&self, hertz: f64) -> Sample {
@@ -152,16 +170,43 @@ mod tests {
     }
 
     #[test]
-    fn harmonics_lie_between_the_samples() {
-        let own = slope(2.0).harmonics_of(300.0);
-        let found: Vec<_> = own.samples().iter().map(|own| own.hertz).collect();
-        assert_eq!(found, [300.0, 600.0, 900.0]);
-        for own in own.samples() {
-            assert!((own.size - own.hertz * 2.0).abs() < 1e-6, "{own:?}");
-        }
-        let ends: Vec<_> = slope(1.0).harmonics_of(500.0).samples().to_vec();
-        assert_eq!(ends.last().unwrap().hertz, 1000.0);
-        assert!(slope(1.0).harmonics_of(2000.0).samples().is_empty());
+    fn a_part_of_an_answer_has_its_ends() {
+        let part = |ranges: &[[f64; 2]]| -> Vec<_> {
+            let own = slope(2.0).within(ranges);
+            let own = own.samples().iter();
+            own.map(|own| (own.hertz, own.size.round())).collect()
+        };
+        let found = part(&[[30.0, 300.0], [900.0, 900.0]]);
+        let wanted = [
+            (30.0, 60.0),
+            (100.0, 200.0),
+            (300.0, 600.0),
+            (900.0, 1800.0),
+        ];
+        assert_eq!(found, wanted);
+        assert_eq!(part(&[[10.0, 100.0]]), [(10.0, 20.0), (100.0, 200.0)]);
+        assert_eq!(slope(1.0).around(100.0), [10.0, 1000.0]);
+        assert_eq!(slope(1.0).around(50.0), [10.0, 100.0]);
+        assert_eq!(slope(1.0).around(1000.0), [100.0, 1000.0]);
+    }
+
+    #[test]
+    fn more_samples_find_their_places() {
+        let more = [50.0, 100.0].map(|hertz| Sample {
+            hertz,
+            size: 7.0,
+            degrees: 0.0,
+        });
+        let all = slope(1.0).with(&Response(more.into()));
+        let all: Vec<_> = all
+            .samples()
+            .iter()
+            .map(|own| (own.hertz, own.size))
+            .collect();
+        assert_eq!(
+            all,
+            [(10.0, 10.0), (50.0, 7.0), (100.0, 7.0), (1000.0, 1000.0)]
+        );
     }
 
     #[test]

@@ -137,7 +137,7 @@ Digital isolators need a supply on both sides. The gap below is free on all laye
 
 ## Check it with pcbcraft
 
-- `io-filtering`, `esd-path`, `clock-routing`, `crosstalk`, `diff-pair-skew` (CAN and RS-485 only warn; Ethernet fails above 50 ps when the net or sheet name has ETH or RJ45).
+- `io-filtering`, `esd-path`, `clock-routing`, `crosstalk`, `diff-pair-skew` (CAN and RS-485 are only named, because picoseconds do not matter to them; Ethernet fails above 50 ps when the net or sheet name has ETH or RJ45).
 - `ParallelPassives` finds two pull-ups or terminations on the same nets. `TimeConstant` for reset. `Divider` for levels.
 - [plane-gaps](../scripts/plane-gaps.rhai) for clocks and pairs. `net_dump` for stubs and lengths. `geometry_get_distance_between` for crystal and chip.
 - `ERCValidator` for open inputs, as far as the symbols have correct pin types.

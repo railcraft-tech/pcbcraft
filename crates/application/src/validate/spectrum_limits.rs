@@ -8,8 +8,9 @@ use anyhow::{ensure, Context, Result};
 use pcbcraft_domain::chart::{self, Chart, Course, Panel, Scale};
 use pcbcraft_domain::circuit::Unit;
 use pcbcraft_domain::spectrum::{
-    harmonic_at, read_table, shown_hertz, Band, Columns, Comparison, Curve, Detector, Excess, Gap,
-    Level, LevelUnit, LimitLine, Margin, Point, Question, Receiver, Source, Table, Trace, Verdict,
+    harmonic_at, read_table, shown_hertz, Band, Columns, Comparison, Curve, Detector, Excess,
+    Frequency, Gap, Level, LevelUnit, LimitLine, Margin, Point, Question, Receiver, Source, Table,
+    Trace, Verdict,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -19,7 +20,7 @@ use super::scheduler::TestContext;
 use super::validator::{some, spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::arguments::amount;
 use crate::ports::{self, Finding, Held, NoResult, TestStatus, TextFiles};
-use crate::product::Product;
+use crate::product::{harmonics_note, Product};
 
 pub struct SpectrumLimits;
 
@@ -120,9 +121,9 @@ struct Measured {
 struct Asked {
     reserve: f64,
     range: [Option<f64>; 2],
-    harmonics_of: Option<f64>,
+    harmonics_of: Option<Frequency>,
     /// As it stands in the file, for a person.
-    harmonics_name: String,
+    harmonics_name: Value,
     sources: Vec<Source>,
 }
 
@@ -294,14 +295,11 @@ impl Spec {
                 read(&self.to, Unit::Hertz, "to")?,
             ],
             harmonics_of: product.harmonics_of(self.harmonics_of.as_ref())?,
-            harmonics_name: match &self.harmonics_of {
-                Some(Value::String(own)) => own.clone(),
-                own => own.as_ref().map_or(String::new(), Value::to_string),
-            },
+            harmonics_name: self.harmonics_of.clone().unwrap_or_default(),
             sources: sources
-                .map(|(name, hertz)| Source {
+                .map(|(name, own)| Source {
                     name: name.clone(),
-                    hertz: *hertz,
+                    hertz: own.hertz,
                 })
                 .collect(),
         })
@@ -352,24 +350,23 @@ impl TraceArgs {
             let level = unit.to_decibels(own.level, ohms)?;
             Ok(Point { level, ..own })
         });
-        let mut points: Vec<Point> = levels.collect::<Result<_>>()?;
+        let points: Vec<Point> = levels.collect::<Result<_>>()?;
+        let mut trace = Trace::new(points, self.receiver.read()?, self.swept)?;
         let mut notes = Vec::new();
         for (name, factor) in &self.factors {
-            let before = points.len();
-            let ends = factor.add_to(&mut points, files);
-            let ends = ends.with_context(|| format!("factor {name}"))?;
-            if let (Some([from, to]), true) = (ends, points.len() < before) {
+            let lost = factor.add_to(&mut trace, files);
+            let lost = lost.with_context(|| format!("factor {name}"))?;
+            if let Some((count, [from, to])) = lost {
                 notes.push(format!(
-                    "the factor {name} goes from {} to {}, so points outside of it do not count: {}",
+                    "the factor {name} goes from {} to {}, so points outside of it do not count: {count}",
                     shown_hertz(from),
                     shown_hertz(to),
-                    before - points.len()
                 ));
             }
+            ensure!(!trace.points().is_empty(), "no point has all factors");
         }
-        ensure!(!points.is_empty(), "no point has all factors");
         Ok(Measured {
-            trace: Trace::new(points, self.receiver.read()?, self.swept)?,
+            trace,
             unit: gives.unwrap_or(unit),
             ohms,
             notes,
@@ -378,24 +375,24 @@ impl TraceArgs {
 }
 
 impl Factor {
-    /// Adds it to each point, and takes away the points for which nobody knows it.
-    /// The ends of a table come back.
-    fn add_to(&self, points: &mut Vec<Point>, files: &dyn TextFiles) -> Result<Option<[f64; 2]>> {
+    /// Adds it to each point. How many are lost because nobody knows it for them comes
+    /// back, with the ends of the table.
+    fn add_to(
+        &self,
+        trace: &mut Trace,
+        files: &dyn TextFiles,
+    ) -> Result<Option<(usize, [f64; 2])>> {
         match self {
             Self::Decibels(text) => {
                 let own = amount(&Value::from(text.as_str()), Unit::Decibel)?;
-                points.iter_mut().for_each(|point| point.level += own);
+                trace.shift(own);
                 Ok(None)
             }
             Self::Table { table, subtract } => {
                 let curve = Curve::new(table.read(files)?.points)?;
                 let sign = if *subtract { -1.0 } else { 1.0 };
-                points.retain_mut(|point| {
-                    let own = curve.at(point.hertz);
-                    point.level += sign * own.unwrap_or(0.0);
-                    own.is_some()
-                });
-                Ok(Some(curve.range()))
+                let lost = trace.add(&curve, sign);
+                Ok((lost > 0).then(|| (lost, curve.range())))
             }
         }
     }
@@ -482,9 +479,8 @@ impl LimitArgs {
             let [from, to] = range.map(shown_hertz);
             notes.push(format!("only from {from} to {to} was looked at"));
         }
-        if asked.harmonics_of.is_some() {
-            let own = &asked.harmonics_name;
-            notes.push(format!("only the harmonics of {own} were looked at"));
+        if let Some(of) = &asked.harmonics_of {
+            notes.push(harmonics_note(&asked.harmonics_name, of));
         }
         notes.extend(measured.notes.iter().cloned());
         let closest = found.smallest.filter(|_| found.is_below());
@@ -609,7 +605,7 @@ impl Limit {
             let numbers: Vec<String> = found.missing.iter().map(u32::to_string).collect();
             findings.push(no_result(format!(
                 "the trace has no point at these harmonics of {}: {}",
-                asked.harmonics_name,
+                asked.harmonics_name.as_str().unwrap_or("this frequency"),
                 some(&numbers, NAMED)
             )));
         }
@@ -752,7 +748,7 @@ mod tests {
         assert_eq!(problems(spec.clone()), Vec::<String>::new());
         let spec: Spec = serde_json::from_value(spec)?;
         let product = Product {
-            frequencies: [("U3".to_string(), 5e5)].into(),
+            frequencies: [("U3".to_string(), 5e5.into())].into(),
             ..Product::default()
         };
         let asked = spec.asked(&product)?;
@@ -985,7 +981,7 @@ mod tests {
         let more = json!({ "harmonics_of": "U4", "frequencies": ["U3", "U5"] });
         let spec: Spec = serde_json::from_value(spec(json!({}), "peak", more)).unwrap();
         let product = Product {
-            frequencies: [("U3".to_string(), 5e5)].into(),
+            frequencies: [("U3".to_string(), 5e5.into())].into(),
             ..Product::default()
         };
         let wrong = spec.unknown_frequencies(&product);

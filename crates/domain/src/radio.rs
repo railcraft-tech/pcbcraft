@@ -1,7 +1,7 @@
 //! What a transmitter sends out, and what is left of it at a distance. All of it
 //! is for one antenna in free space, far enough from it.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 
 /// Metres per second.
 const LIGHT: f64 = 299_792_458.0;
@@ -19,10 +19,17 @@ pub fn watts(dbm: f64) -> f64 {
     10_f64.powf((dbm - 30.0) / 10.0)
 }
 
-/// Closer than this, in metres, energy goes back and forth between the antenna
-/// and its field, and nothing here is right. For a large antenna it is farther.
+/// What several outputs of the same power have more together than one alone, in dB.
+pub fn chains_db(chains: u32) -> f64 {
+    10.0 * f64::from(chains).log10()
+}
+
+/// Closer than this, in metres, energy goes back and forth between a small antenna
+/// and its field, and the field can be more than twice as strong as calculated
+/// here. OET Bulletin 65 of the FCC puts the border at half a wavelength. For a
+/// large antenna it is farther.
 pub fn near_field_ends(hertz: f64) -> f64 {
-    LIGHT / hertz / TAU
+    LIGHT / hertz / 2.0
 }
 
 /// How strong a wave is, in one of the two ways that limits are written.
@@ -42,6 +49,13 @@ impl Strength {
             Self::PowerDensity(own) => (watts / (4.0 * PI * own)).sqrt(),
             Self::ElectricField(own) => (FREE_SPACE * watts).sqrt() / own,
         }
+    }
+
+    /// How much of this limit a transmitter takes at a distance in metres, as a
+    /// share of the power: half of a field is a quarter. So the shares of what
+    /// sends at the same time add up (1999/519/EC, annex IV).
+    pub fn share_at(self, radiated_dbm: f64, metres: f64) -> f64 {
+        (self.reached_at(radiated_dbm) / metres).powi(2)
     }
 }
 
@@ -78,8 +92,40 @@ mod tests {
     }
 
     #[test]
+    fn two_chains_send_twice_the_power_of_one() {
+        assert_eq!(chains_db(1), 0.0);
+        assert!(close(watts(17.0 + chains_db(2)), 2.0 * watts(17.0)));
+        assert!(close(chains_db(4), 6.0206));
+    }
+
+    #[test]
+    fn a_share_counts_power_in_both_ways_to_write_a_limit() {
+        // 100 mW are 0.199 W/m² and 8.66 V/m at 20 cm.
+        let density = Strength::PowerDensity(10.0).share_at(20.0, 0.2);
+        assert!(close(density, 0.01989));
+        let field = Strength::ElectricField(2.0 * 8.6603).share_at(20.0, 0.2);
+        assert!(close(field, 0.25));
+    }
+
+    #[test]
     fn the_near_field_is_larger_at_a_lower_frequency() {
-        assert!(close(near_field_ends(2.4e9), 0.01988));
-        assert!(close(near_field_ends(868e6), 0.05497));
+        assert!(close(near_field_ends(2.4e9), 0.06246));
+        assert!(close(near_field_ends(868e6), 0.17269));
+    }
+
+    /// The fields of a very short antenna are known exactly. Its gain is 1.5.
+    #[test]
+    fn a_small_antenna_is_stronger_than_calculated_only_in_the_near_field() {
+        // The electric field beside that of the wave alone, in the direction in
+        // which it is highest.
+        let ratio = |metres: f64| {
+            let x = 2.0 * PI * metres * 2.4e9 / LIGHT;
+            let across = ((1.0 - 1.0 / (x * x)).powi(2) + 1.0 / (x * x)).sqrt();
+            let along = 2.0 / x * (1.0 + 1.0 / (x * x)).sqrt();
+            across.max(along)
+        };
+        let border = near_field_ends(2.4e9);
+        assert!(ratio(border) <= 1.0 && ratio(2.0 * border) <= 1.0);
+        assert!(ratio(0.02) > 2.0);
     }
 }

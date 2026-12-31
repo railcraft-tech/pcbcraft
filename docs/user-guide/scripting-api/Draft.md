@@ -104,7 +104,7 @@ let via = d.stitch(#{ from: "R1.2", diameter: 0.6, drill: 0.3, width: 0.25 });
 
 The via then goes into copper that the pad is connected with, the pours as they would be filled now, or gets a track to that copper. When the pad is not connected with the largest part of its net, a place where the via reaches that part comes first, also when it is farther away. `joins` is how many pads the via connects with the pad, 0 when it reaches nothing new. `near` moves the search to another point, for example to one side of the pad. Without it the search begins in the middle of the pad.
 
-With `beside` the call looks for the vias itself: every via of a signal that goes to a layer with another plane beside it and has no via of ground near by gets one, as far as there is room. That is the rule of the test `EMCValidator.return-path`.
+With `beside` the call looks for the vias itself: every via of a signal that goes to a layer with another plane beside it and has no via of ground near by gets one, as far as there is room. That is the rule of the test `EMCValidator.return-path`, with one difference: between a plane of ground and one of a supply the test asks for a capacitor. This call lays a via of ground there too, but it does not stand for the capacitor, and the test goes on naming the place.
 
 ```rhai
 let d = board().draft();
@@ -231,7 +231,7 @@ let done = d.autoroute(#{ nets: ["SIG"], return_vias: 1.0, time: 20 });
 
 Between two layers beside the same plane no via of ground is needed, and none is laid. Vias of supplies and of ground itself get none either. The ground is the net with the most copper in pours, and its vias are as large as its net class says. While the router works, `push` moves none of them.
 
-`returnVias` in the answer has the `net`, how many `vias` came, and `missing`: vias of these nets that have none and get none, for example those that were there before, with `net`, `at`, and `nearestMm`. A net can stay open that would find a way without this wish. The rule is that of the test `EMCValidator.return-path`.
+`returnVias` in the answer has the `net`, how many `vias` came, and `missing`: vias of these nets that have none and get none, for example those that were there before, with `net`, `at`, and `nearestMm`. A net can stay open that would find a way without this wish. The rule is that of the test `EMCValidator.return-path`. Between ground and a supply the test asks for a capacitor beside the via, and that is yours to place.
 
 ### .autoroute(args)
 

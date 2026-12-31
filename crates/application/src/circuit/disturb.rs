@@ -11,8 +11,10 @@ use super::{Circuit, Given, TransientArgs};
 
 /// Less than any generator gives, and more than the number of a level.
 const LEAST_VOLTS: f64 = 10.0;
-/// How many pulses of a burst are calculated when nobody says so.
-const PULSES: u32 = 3;
+/// Of a whole burst: 15 ms at 5 kHz, or 0.75 ms at 100 kHz. A capacitor behind a
+/// diode goes on up with each of them, and only then a clamp begins to conduct, so
+/// the first ones say nothing about the rest.
+pub(crate) const WHOLE_BURST: u32 = 75;
 /// Through which a burst can come: a clamp around a cable has 100 pF to 1 nF, and
 /// a network in a supply 33 nF.
 const COUPLING: std::ops::RangeInclusive<f64> = 10e-12..=100e-9;
@@ -40,6 +42,9 @@ enum EventKind {
     /// The supply goes to another voltage for a while.
     Dip {
         to: Option<Value>,
+        /// It is cut off instead, as when a contact opens.
+        #[serde(default)]
+        open: bool,
         #[serde(rename = "for")]
         lasts: Value,
     },
@@ -100,12 +105,17 @@ impl EventKind {
             Ok(own)
         };
         Ok(match self {
-            Self::Dip { to, lasts } => {
+            Self::Dip { to, open, lasts } => {
                 let to = to.as_ref().map(|to| amount(to, Unit::Volt));
+                let to = to.transpose().context("to")?;
+                ensure!(
+                    !open || to.is_none(),
+                    "a supply that is open has no voltage in `to`"
+                );
                 let time = above_zero(lasts, Unit::Second, "for")?;
                 ensure!(time >= 1e-5, "a dip lasts 10 us or longer");
                 Disturbance::Dip {
-                    to: to.transpose().context("to")?.unwrap_or(0.0),
+                    to: (!open).then_some(to.unwrap_or(0.0)),
                     time,
                 }
             }
@@ -135,7 +145,7 @@ impl EventKind {
                 let every = every.as_ref();
                 let every = every.map(|every| above_zero(every, Unit::Second, "every"));
                 let period = every.transpose()?.unwrap_or(PERIOD);
-                let pulses = pulses.unwrap_or(PULSES);
+                let pulses = pulses.unwrap_or(WHOLE_BURST);
                 ensure!(
                     (1..=MOST_PULSES).contains(&pulses),
                     "pulses is 1 to {MOST_PULSES}"

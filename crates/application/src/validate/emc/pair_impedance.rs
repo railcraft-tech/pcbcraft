@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use pcbcraft_domain::field::Stack;
-use pcbcraft_domain::geometry::{BoardFacts, BoardGeometry};
+use pcbcraft_domain::geometry::{BoardFacts, BoardGeometry, Point};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -17,7 +17,7 @@ use super::classify::link_of_connector;
 use super::model::Model;
 use super::nets::{is_ground, is_power, is_slow_pair, pair_names, Link};
 use super::{object_schema, pass, string_list_schema, Answer, Solver, DETAIL_CAP};
-use crate::field::{Depth, NoAnswer, PairFields, Plate, Routed};
+use crate::field::{Depth, NoAnswer, PairFields, Plate, Routed, Stretch};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::{some, Line};
 
@@ -93,6 +93,8 @@ struct Question {
     nets: [String; 2],
     ohms: f64,
     percent: f64,
+    /// A stretch of this length matters by itself.
+    from_mm: f64,
     /// By the test, not by us.
     is_named: bool,
 }
@@ -113,6 +115,13 @@ impl Question {
         (low..=high).contains(&ohms)
     }
 
+    /// The longest stretch that is off, when it is long enough to matter or could
+    /// be with `more` of the line.
+    fn stretch(&self, own: &Routed, more: f64) -> Option<Stretch> {
+        let longest = own.longest_outside(self.limits())?;
+        (longest.length + more + 1e-6 >= self.from_mm).then_some(longest)
+    }
+
     fn wanted(&self) -> String {
         format!("wanted {} Ω ± {} %", self.ohms, self.percent)
     }
@@ -124,18 +133,25 @@ impl std::fmt::Display for Question {
     }
 }
 
-/// The impedance that a link is made for, and from which length it matters: as
-/// long as a signal goes in a sixth of the time that its edge takes. That is
-/// 500 ps for USB with 480 Mbit/s, and less than 100 ps for the faster two. The
-/// edges of Ethernet are slower, but the makers of its chips ask for 100 Ω from
-/// an inch on.
-fn target(link: Link) -> Option<(f64, f64)> {
+/// The impedance that a link is made for.
+fn target(link: Link) -> Option<f64> {
     match link {
-        Link::Usb => Some((90.0, 15.0)),
-        Link::SuperSpeed => Some((90.0, 3.0)),
-        Link::Hdmi => Some((100.0, 3.0)),
-        Link::Ethernet => Some((100.0, 25.0)),
+        Link::Usb | Link::SuperSpeed => Some(90.0),
+        Link::Hdmi | Link::Ethernet => Some(100.0),
         Link::Pcie => None,
+    }
+}
+
+/// From which length the impedance matters: as long as a signal goes in a sixth
+/// of the time that its edge takes. That is 500 ps for USB with 480 Mbit/s, and
+/// less than 100 ps for the faster ones. The edges of Ethernet are slower, but
+/// the makers of its chips ask for 100 Ω from an inch on. A pair that only the
+/// test knows gets the same, because nothing says how fast it is.
+fn matters_from(link: Option<Link>) -> f64 {
+    match link {
+        Some(Link::Usb) => 15.0,
+        Some(Link::SuperSpeed | Link::Hdmi | Link::Pcie) => 3.0,
+        Some(Link::Ethernet) | None => 25.0,
     }
 }
 
@@ -170,6 +186,7 @@ fn questions(model: &Model<'_>, settings: &Settings) -> (Vec<Question>, Vec<Stri
         nets: pair.nets.clone(),
         ohms: pair.ohms,
         percent: pair.tolerance_percent.unwrap_or(settings.tolerance_percent),
+        from_mm: matters_from(Link::of_net(&pair.nets[0])),
         is_named: true,
     });
     let mut questions: Vec<Question> = named.collect();
@@ -189,15 +206,17 @@ fn questions(model: &Model<'_>, settings: &Settings) -> (Vec<Question>, Vec<Stri
             let nets = settings.pairs.iter().flat_map(|own| &own.nets);
             nets.chain(&settings.ignore).any(|own| own == net)
         };
-        let (Some((ohms, from_mm)), false) = (target(link), pair.iter().any(is_told)) else {
+        let (Some(ohms), false) = (target(link), pair.iter().any(is_told)) else {
             continue;
         };
+        let from_mm = matters_from(Some(link));
         let length = |net: &str| lengths.get(net).copied().unwrap_or(0.0);
         let length = length(pair[0]).max(length(pair[1]));
         let question = Question {
             nets: pair.map(String::from),
             ohms,
             percent: settings.tolerance_percent,
+            from_mm,
             is_named: false,
         };
         if length < from_mm {
@@ -287,7 +306,9 @@ fn judge(
                     for (question, mut own) in questions.iter().zip(found) {
                         // Nobody is told off for a part of a line.
                         let is_part = |own: &Routed| {
-                            own.skipped > 0.0 && (!question.accepts(own.ohms) || !says_enough(own))
+                            let is_open = || question.stretch(own, own.skipped).is_some();
+                            own.skipped > 0.0
+                                && (!question.accepts(own.ohms) || !says_enough(own) || is_open())
                         };
                         if own.as_ref().is_ok_and(is_part) {
                             let all = fields.of(&[question.nets()], Depth::MOST);
@@ -355,7 +376,21 @@ fn told(question: &Question, found: Result<Routed, NoAnswer>, facts: &BoardFacts
             "{question} have {numbers}, {wanted}, and nothing is known about the rest: the two are not beside each other there, or it is an arc or a pad"
         ));
     }
+    let [low, high] = question.limits();
+    let passed = |ohms: f64| if ohms > high { high } else { low };
     if question.accepts(own.ohms) {
+        if let Some(stretch) = question.stretch(&own, 0.0) {
+            let Point { x, y } = stretch.at;
+            let text = format!(
+                "{question} have {numbers} in the mean, {wanted}, but {:.0} mm of it in a row have {:.1} Ω, on {} near {x:.2},{y:.2}",
+                stretch.length, stretch.ohms, stretch.layer
+            );
+            let own = about(TestStatus::Warning, text)
+                .on(&stretch.layer)
+                .at(stretch.at)
+                .measured(stretch.ohms, passed(stretch.ohms), "Ω");
+            return Told::Finding(Box::new(own));
+        }
         let Routed {
             lowest, highest, ..
         } = own;
@@ -387,12 +422,11 @@ fn told(question: &Question, found: Result<Routed, NoAnswer>, facts: &BoardFacts
             zones.join(", ")
         );
     }
-    let [low, high] = question.limits();
-    let limit = if own.ohms > high { high } else { low };
-    let own = about(status, text)
-        .on(&own.layer)
-        .at(own.at)
-        .measured(own.ohms, limit, "Ω");
+    let own =
+        about(status, text)
+            .on(&own.layer)
+            .at(own.at)
+            .measured(own.ohms, passed(own.ohms), "Ω");
     Told::Finding(Box::new(own))
 }
 
@@ -491,6 +525,59 @@ mod tests {
         let strict = json!({ "tolerancePercent": 5 });
         let own = ask(&usb(30.0), Ok(&Pairs::of(95.0)), strict);
         assert_eq!(own.status, TestStatus::Warning, "{own:?}");
+    }
+
+    /// Pieces of a pair one behind the other, as wide as `wide` says and each this
+    /// long. The narrow ones have 130 Ω, and the wide ones 60 Ω.
+    fn in_pieces(wide: &[bool], length: f64, settings: Value) -> Line {
+        struct ByWidth;
+        impl FieldSolver for ByWidth {
+            fn solve(&self, question: &Diffusion, limit: Duration) -> Result<Vec<f64>> {
+                let on_track = question.faces.iter().filter(|face| face.edge == 0);
+                let left = on_track.map(|face| question.bricks.middle(face.brick)[0]);
+                let is_wide = left.fold(0.0, f64::min) < -0.15;
+                Pairs::of(if is_wide { 60.0 } else { 130.0 }).solve(question, limit)
+            }
+        }
+        let mut board = bare();
+        for (index, is_wide) in wide.iter().enumerate() {
+            let (width, apart) = if *is_wide { (0.4, 0.6) } else { (0.2, 0.4) };
+            for (net, y) in [("/USB_DP", 22.0), ("/USB_DM", 22.0 + apart)] {
+                let from = 20.3 + index as f64 * length;
+                let [from, to] = [from, from + length].map(|x| Point::new(x, y));
+                board
+                    .shapes
+                    .push(segment_track(net, "F.Cu", from, to, width));
+            }
+        }
+        ask(&board, Ok(&ByWidth), settings)
+    }
+
+    #[test]
+    fn a_mean_that_is_right_does_not_hide_a_long_stretch_that_is_not() {
+        let own = in_pieces(&[false, true], 17.0, json!({}));
+        assert_eq!(own.status, TestStatus::Warning, "{own:?}");
+        let text = own.texts()[0];
+        assert!(
+            text.contains(" Ω over 34 mm in the mean, wanted 90 Ω ± 10 %, but 1"),
+            "{text}"
+        );
+        assert!(text.contains(" mm of it in a row have "), "{text}");
+        let found = &own.details[0];
+        let limits = [(Some(130.0), Some(99.0)), (Some(60.0), Some(81.0))];
+        let rounded = (found.value.map(f64::round), found.limit);
+        assert!(limits.contains(&rounded), "{found:?}");
+        // Also one that the test names does not fail for a stretch.
+        let own = in_pieces(&[false, true], 17.0, named(95.0));
+        assert_eq!(own.status, TestStatus::Warning, "{own:?}");
+    }
+
+    #[test]
+    fn stretches_that_are_shorter_than_a_line_that_matters_even_out() {
+        let wide = [false, true, false, true];
+        let own = in_pieces(&wide, 10.0, json!({}));
+        assert_eq!(own.status, TestStatus::Passed, "{own:?}");
+        assert!(own.notes[0].contains("from 60 to 130 Ω"), "{own:?}");
     }
 
     #[test]

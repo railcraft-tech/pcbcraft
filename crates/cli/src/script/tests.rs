@@ -2999,6 +2999,8 @@ fn ngspice_does_not_give_up_on_a_pulse() {
             c.inductor("way", ["foot", "GND"], #{ value: henries, resistance: 0 });
             let what = #{ kind: level[0], level: level[1], turned: turned };
             if supply != () { what.supply = supply; }
+            // A whole burst takes some seconds, so only a few circuits get one.
+            if level[0] == "burst" && (henries > 0.1e-9 || turned) { what.pulses = 3; }
             if both { c.resistor("leak", ["VIN", "GND"], "1M"); }
             let look = c.disturb(["VIN", "GND"], what);
             try { c.transient(#{ time: look.time, step: look.step }); }

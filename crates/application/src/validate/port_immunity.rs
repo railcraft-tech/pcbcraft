@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use super::over_time::{clamp_notes, expect_schema, named, Expected};
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
-use crate::circuit::disturb::{EventArgs, SupplyArgs};
+use crate::circuit::disturb::{EventArgs, SupplyArgs, WHOLE_BURST};
 use crate::circuit::spec::{with_circuit, CircuitSpec};
 use crate::circuit::{Circuit, TEST_LIMIT};
 use crate::ports::{CircuitSimulator, Finding, Held};
@@ -25,9 +25,6 @@ pub struct PortImmunity;
 /// A value that moves by less than this share between the first and the last
 /// pulse of a burst does not grow with the burst.
 const DRIFT: f64 = 0.01;
-
-/// 15 ms at 5 kHz, or 0.75 ms at 100 kHz.
-const WHOLE_BURST: u32 = 75;
 
 #[derive(Debug, Deserialize)]
 struct Spec {
@@ -150,7 +147,7 @@ impl ValidatorInterface for PortImmunity {
                         "required": ["kind"],
                         "properties": { "kind": { "enum": ["dip", "esd", "surge", "burst"] } },
                         "allOf": [
-                            event("dip", &["for"], json!({ "to": amount, "for": amount })),
+                            event("dip", &["for"], json!({ "to": amount, "for": amount, "open": { "type": "boolean" } })),
                             event("esd", &["level"], json!({ "level": amount })),
                             event("surge", &["level"], json!({ "level": amount, "ohms": amount })),
                             event("burst", &["level"], json!({
@@ -387,7 +384,10 @@ impl Event {
 fn told(what: &Disturbance) -> String {
     let volts = |own: f64| labelled(own, "V");
     match what {
-        Disturbance::Dip { to, time } => format!("to {} for {}", volts(*to), labelled(*time, "s")),
+        Disturbance::Dip { to, time } => {
+            let to = to.map_or("open".to_string(), |to| format!("to {}", volts(to)));
+            format!("{to} for {}", labelled(*time, "s"))
+        }
         Disturbance::Discharge { volts: own } => volts(*own),
         Disturbance::Surge { volts: own, path } => {
             let way = match path {
@@ -423,15 +423,15 @@ fn coupling_note(what: &Disturbance, supply: &SupplyArgs) -> Option<String> {
     })
 }
 
-/// What the first pulses of a burst do not show of a whole one: a signal that moves
-/// on from pulse to pulse goes further, and a part takes the energy of each.
+/// Whether a signal moves on from pulse to pulse, and what a few pulses do not show
+/// of a whole burst: there it goes further, and a part takes the energy of each.
 fn drift(what: &Disturbance, expected: &Expected, result: &Transient) -> Result<Option<String>> {
     let Disturbance::Burst { pulses, period, .. } = what else {
         return Ok(None);
     };
+    let is_whole = *pulses >= WHOLE_BURST;
     let count = |own: u32| format!("{own} pulse{}", if own == 1 { "" } else { "s" });
     let Some((signal, unit)) = expected.measured()? else {
-        let is_whole = *pulses >= WHOLE_BURST;
         return Ok((!is_whole).then(|| {
             let calculated = count(*pulses);
             format!("this is the energy of {calculated}, and a whole burst has {WHOLE_BURST}")
@@ -450,8 +450,13 @@ fn drift(what: &Disturbance, expected: &Expected, result: &Transient) -> Result<
         return Ok(None);
     }
     let [one, end] = [one, end].map(|own| labelled(own, unit.symbol()));
+    let further = if is_whole {
+        ""
+    } else {
+        ", and further in a whole burst"
+    };
     Ok(Some(format!(
-        "between the pulses {signal} moves from {one} to {end}, and further in a whole burst"
+        "between the pulses {signal} moves from {one} to {end}{further}"
     )))
 }
 
@@ -473,6 +478,7 @@ mod tests {
         };
         for right in [
             json!({ "kind": "dip", "for": "10ms" }),
+            json!({ "kind": "dip", "for": "10ms", "open": true }),
             json!({ "kind": "surge", "level": "1kV", "ohms": "12Ω" }),
             json!({ "kind": "burst", "level": "1kV", "every": "200us", "pulses": 5 }),
             json!({ "kind": "burst", "level": "1kV", "coupling": "1nF" }),
@@ -505,6 +511,10 @@ mod tests {
             ),
             (json!({ "kind": "dip", "for": "1us" }), "10 us or longer"),
             (
+                json!({ "kind": "dip", "for": "1ms", "to": "5V", "open": true }),
+                "has no voltage in `to`",
+            ),
+            (
                 json!({ "kind": "esd", "level": "4kV", "time": "50ns" }),
                 "time is 200 ns or longer",
             ),
@@ -528,8 +538,10 @@ mod tests {
         assert_eq!(told(&surge.turned().unwrap()), "-1 kV between the lines");
         let dip = read(json!({ "kind": "dip", "for": "2ms" })).unwrap();
         assert_eq!(told(&dip), "to 0 V for 2 ms");
+        let dip = read(json!({ "kind": "dip", "for": "2ms", "open": true })).unwrap();
+        assert_eq!(told(&dip), "open for 2 ms");
         let burst = read(json!({ "kind": "burst", "level": "1kV", "coupling": "1nF" })).unwrap();
-        assert_eq!(told(&burst), "1 kV 3 pulses through 1 nF");
+        assert_eq!(told(&burst), "1 kV 75 pulses through 1 nF");
         let on_a_signal = |what| coupling_note(what, &SupplyArgs::default());
         assert_eq!(on_a_signal(&burst), None);
         let burst = read(json!({ "kind": "burst", "level": "1kV" })).unwrap();

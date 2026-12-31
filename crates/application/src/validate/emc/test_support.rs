@@ -196,6 +196,15 @@ pub fn via_on(net: &str, at: Point, layer: &str) -> Shape {
 }
 
 /// One via copied onto every layer it spans, as the KiCad parser emits it.
+/// The drilled hole of a via, which joins its layers.
+pub fn hole(net: &str, at: Point) -> Shape {
+    let own = Outline::Circle {
+        center: at,
+        radius: 0.15,
+    };
+    shape(Source::Hole, "drill", None, Some(net), own, None)
+}
+
 pub fn through_via(net: &str, at: Point, layers: &[String]) -> Vec<Shape> {
     layers.iter().map(|layer| via_on(net, at, layer)).collect()
 }

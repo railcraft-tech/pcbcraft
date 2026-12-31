@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result};
 use pcbcraft_domain::chart::{self, Chart, Level, Panel, Scale};
-use pcbcraft_domain::circuit::{Response, Unit};
+use pcbcraft_domain::circuit::{Points, Response, Sample, Sweep, Unit};
 use pcbcraft_domain::net::NetGraph;
+use pcbcraft_domain::spectrum::Harmonics;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -19,15 +20,16 @@ use crate::circuit::arguments::amount;
 use crate::circuit::spec::{with_circuit, CircuitSpec, Named};
 use crate::circuit::{decibels, Circuit, Question, SweepArgs, TEST_LIMIT};
 use crate::ports::CircuitSimulator;
-use crate::product::Product;
+use crate::product::{harmonics_note, Product};
 
 pub struct FrequencyResponse;
 
 /// In each decade. The peak of a filter that nothing damps is narrow.
 const POINTS: u32 = 200;
 
-/// More of them are a mistake in a unit.
-const MOST_HARMONICS: f64 = 1e4;
+/// Between the two points beside the highest or the lowest one. A resonance with a
+/// quality of 150 is 6 dB higher than the points of a decade show.
+const CLOSE_POINTS: u32 = 101;
 
 #[derive(Debug, Deserialize)]
 struct Spec {
@@ -171,7 +173,7 @@ impl ValidatorInterface for FrequencyResponse {
                 run: Box::new(move |ctx| {
                     let line = expected.line(&name, &circuit, points, ctx.product, ctx.simulator);
                     let mut line = line.with_context(|| name)?;
-                    line.notes = notes;
+                    line.notes.extend(notes);
                     Ok(line)
                 }),
             }
@@ -216,17 +218,23 @@ impl Expected {
         product: &Product,
         simulator: &dyn CircuitSimulator,
     ) -> Result<Line> {
-        let sweep = SweepArgs::new(self.from.clone(), self.to.clone(), points);
-        let ask =
-            |circuit: &Circuit| circuit.response(simulator, self.question()?, &sweep, TEST_LIMIT);
-        let mut response = ask(circuit)?;
-        if !self.without.is_empty() {
-            let other = circuit.without(&self.without).context("without")?;
-            response = response.compared_with(&ask(&other)?)?;
-        }
-        let harmonics = product.harmonics_of(self.harmonics_of.as_ref())?;
-        let harmonics = harmonics.map(|hertz| self.at_harmonics(&response, hertz));
-        let harmonics = harmonics.transpose()?;
+        let sweep = SweepArgs::new(self.from.clone(), self.to.clone(), points).sweep()?;
+        let other = match self.without.is_empty() {
+            true => None,
+            false => Some(circuit.without(&self.without).context("without")?),
+        };
+        let ask = |sweep: Sweep| -> Result<Response> {
+            let ask = |own: &Circuit| own.response(simulator, self.question()?, sweep, TEST_LIMIT);
+            let response = ask(circuit)?;
+            Ok(match &other {
+                Some(other) => response.compared_with(&ask(other)?)?,
+                None => response,
+            })
+        };
+        let of = product.harmonics_of(self.harmonics_of.as_ref())?;
+        let places = of.map(|own| own.harmonics(sweep.from, sweep.to));
+        let places = places.transpose().context("harmonics_of")?;
+        let (response, harmonics) = self.answers(sweep, places.as_deref(), &ask)?;
         let judged = harmonics.as_ref().unwrap_or(&response);
         let ends = judged.smallest().zip(judged.largest());
         let (smallest, largest) = ends.context("the simulator gave no points")?;
@@ -238,10 +246,60 @@ impl Expected {
         let name = format!("{name} {short}");
         let line = self.limits.line(&name, &sentence, self.unit(), extremes)?;
         let chart = self.chart(&line.name, &short, &response, harmonics.as_ref())?;
+        let note = self.harmonics_of.as_ref().zip(of);
+        let note = note.map(|(value, of)| harmonics_note(value, &of));
         Ok(Line {
             charts: chart.into_iter().collect(),
+            notes: note.into_iter().chain(line.notes).collect(),
             ..line
         })
+    }
+
+    /// The whole answer, and the part of it that counts when only harmonics do.
+    fn answers(
+        &self,
+        sweep: Sweep,
+        places: Option<&[Harmonics]>,
+        ask: &dyn Fn(Sweep) -> Result<Response>,
+    ) -> Result<(Response, Option<Response>)> {
+        let mut response = ask(sweep)?;
+        if let Some([first, .., last] | [first @ last]) = places {
+            if first.is_exact() && last.is_exact() {
+                let count = last.numbers[1] - first.numbers[0] + 1;
+                let harmonics = ask(Sweep {
+                    from: first.from,
+                    to: last.to,
+                    points: Points::Even(count),
+                })?;
+                return Ok((response, Some(harmonics)));
+            }
+        }
+        let ranges: Option<Vec<[f64; 2]>> =
+            places.map(|own| own.iter().map(|own| [own.from, own.to]).collect());
+        let part = |whole: &Response| ranges.as_ref().map(|own| whole.within(own));
+        // The top of a resonance is between two points, and so is the bottom.
+        type End = fn(&Response) -> Option<Sample>;
+        let ends: [(bool, End); 2] = [
+            (self.limits.max.is_some(), Response::largest),
+            (self.limits.min.is_some(), Response::smallest),
+        ];
+        for (_, end) in ends.into_iter().filter(|(is_limited, _)| *is_limited) {
+            let Some(own) = end(part(&response).as_ref().unwrap_or(&response)) else {
+                continue;
+            };
+            let [mut from, mut to] = response.around(own.hertz);
+            let range = ranges.iter().flatten();
+            let mut range = range.filter(|[from, to]| (*from..=*to).contains(&own.hertz));
+            if let Some(range) = range.next() {
+                (from, to) = (from.max(range[0]), to.min(range[1]));
+            }
+            if from < to {
+                let points = Points::Even(CLOSE_POINTS);
+                response = response.with(&ask(Sweep { from, to, points })?);
+            }
+        }
+        let harmonics = part(&response);
+        Ok((response, harmonics))
     }
 
     fn is_ratio(&self) -> bool {
@@ -341,20 +399,6 @@ impl Expected {
         }
         (short, sentence)
     }
-
-    fn at_harmonics(&self, response: &Response, hertz: f64) -> Result<Response> {
-        let last = response.samples().last().map_or(0.0, |own| own.hertz);
-        ensure!(
-            last / hertz <= MOST_HARMONICS,
-            "harmonics_of: up to {last:e} Hz there are more than {MOST_HARMONICS} harmonics of {hertz:e} Hz"
-        );
-        let own = response.harmonics_of(hertz);
-        ensure!(
-            !own.samples().is_empty(),
-            "harmonics_of: no harmonic of {hertz:e} Hz lies between from and to"
-        );
-        Ok(own)
-    }
 }
 
 #[cfg(test)]
@@ -367,28 +411,66 @@ mod tests {
     use super::*;
     use crate::ports::TestStatus;
 
-    /// The voltage of the first net is 1, 10, and 2 at 1, 10, and 100 kHz, and
-    /// always 1 when nothing but wire is in the way.
-    struct Peak;
-    impl CircuitSimulator for Peak {
+    /// The voltage of a net over frequency, and always 1 when nothing but wire is in
+    /// the way.
+    struct Shape(fn(f64) -> f64);
+    impl CircuitSimulator for Shape {
         fn run(&self, netlist: &str, _: Duration) -> Result<RawPlot> {
             let is_wire = netlist.contains(" 1e-3\n");
-            let sizes = if is_wire { [1.0; 3] } else { [1.0, 10.0, 2.0] };
+            let asked = netlist.lines().find_map(|own| own.strip_prefix(".ac "));
+            let asked: Vec<&str> = asked.unwrap().split(' ').collect();
+            let number = |index: usize| asked[index].parse::<f64>().unwrap();
+            let (count, from, to) = (number(1), number(2), number(3));
+            let hertz: Vec<f64> = match asked[0] {
+                "dec" => {
+                    let last = ((to / from).log10() * count).round() as i32;
+                    let own = (0..=last).map(|own| from * 10f64.powf(f64::from(own) / count));
+                    own.collect()
+                }
+                _ => {
+                    let step = (to - from) / (count - 1.0).max(1.0);
+                    let own = (0..count as i32).map(|own| from + step * f64::from(own));
+                    own.collect()
+                }
+            };
+            let sizes = hertz
+                .iter()
+                .map(|own| if is_wire { 1.0 } else { self.0(*own) });
+            let sizes: Vec<f64> = sizes.collect();
             let nets = (1..=3).map(|net| format!("v(n{net})"));
             Ok(RawPlot {
                 names: std::iter::once("frequency".to_string())
                     .chain(nets)
                     .collect(),
-                real: std::iter::once(vec![1e3, 1e4, 1e5])
-                    .chain((0..3).map(|_| sizes.to_vec()))
+                imaginary: vec![vec![0.0; hertz.len()]; 4],
+                real: std::iter::once(hertz)
+                    .chain((0..3).map(|_| sizes.clone()))
                     .collect(),
-                imaginary: vec![vec![0.0; 3]; 4],
                 ..RawPlot::default()
             })
         }
     }
 
+    /// 1, 10, and 2 at 1, 10, and 100 kHz, straight on logarithmic scales.
+    fn peak(hertz: f64) -> f64 {
+        match hertz <= 1e4 {
+            true => hertz / 1e3,
+            false => 10.0 * (1e4 / hertz).powf(5f64.log10()),
+        }
+    }
+
+    /// 1 at low frequencies, and 100 at the resonance.
+    fn resonance(hertz: f64) -> f64 {
+        const QUALITY: f64 = 100.0;
+        let own = hertz / 33.33e3;
+        1.0 / (1.0 - own * own).hypot(own / QUALITY)
+    }
+
     fn lines(expect: Value, product: &Product) -> Result<Vec<Line>> {
+        lines_of(expect, product, Shape(peak))
+    }
+
+    fn lines_of(expect: Value, product: &Product, simulator: Shape) -> Result<Vec<Line>> {
         let spec = json!({
             "project": "board.kicad_pro",
             "parts": {
@@ -402,7 +484,7 @@ mod tests {
         let circuit = spec.circuit.circuit(&NetGraph::default())?;
         let expect = spec.expect.iter();
         expect
-            .map(|(name, own)| own.line(name, &circuit, POINTS, product, &Peak))
+            .map(|(name, own)| own.line(name, &circuit, POINTS, product, &simulator))
             .collect()
     }
 
@@ -441,7 +523,7 @@ mod tests {
 
     #[test]
     fn only_the_harmonics_of_a_converter_count() {
-        let frequencies = [("U3".to_string(), 5e4)].into();
+        let frequencies = [("U3".to_string(), 5e4.into())].into();
         let product = Product {
             frequencies,
             ..Product::default()
@@ -471,6 +553,44 @@ mod tests {
             let err = format!("{:#}", lines(expect(of), &product).unwrap_err());
             assert!(err.contains(wanted), "{err}");
         }
+    }
+
+    #[test]
+    fn the_top_of_a_narrow_resonance_is_found() {
+        let expect = json!({ "a": {
+            "gain": "OUT", "source": "noise", "from": "1kHz", "to": "100kHz", "max": "39dB"
+        } });
+        let own = lines_of(expect, &Product::default(), Shape(resonance)).unwrap();
+        // The points of a decade only come to 38.3 dB.
+        assert_eq!(own[0].status, TestStatus::Failed, "{own:?}");
+        assert!(own[0].name.ends_with(" to 40 dB"), "{own:?}");
+        let points = &own[0].charts[0].panels[0].lines[0].points;
+        let highest = points.iter().map(|own| own.1).fold(f64::MIN, f64::max);
+        assert!((highest - 40.0).abs() < 0.01, "{highest}");
+    }
+
+    #[test]
+    fn a_converter_that_is_off_meets_a_resonance() {
+        let line = |of: &str| {
+            let expect = json!({ "a": {
+                "gain": "OUT", "source": "noise", "harmonics_of": of,
+                "from": "10kHz", "to": "100kHz", "max": "20dB"
+            } });
+            let own = lines_of(expect, &Product::default(), Shape(resonance)).unwrap();
+            own.into_iter().next().unwrap()
+        };
+        let exact = line("30kHz");
+        assert_eq!(exact.status, TestStatus::Passed, "{exact:?}");
+        assert!(exact.notes[0].contains("each at exactly"), "{exact:?}");
+        // 30 kHz and 12 % are 33.6 kHz.
+        let wide = line("30kHz ±12%");
+        assert_eq!(wide.status, TestStatus::Failed, "{wide:?}");
+        assert!(wide.name.ends_with(" to 40 dB"), "{wide:?}");
+        let note = "only the harmonics of 30 kHz ±12 % were looked at";
+        assert_eq!(wide.notes[0], note);
+        // It comes near, and is judged up to there and no farther.
+        let near = line("30kHz ±5%");
+        assert_eq!(near.status, TestStatus::Passed, "{near:?}");
     }
 
     #[test]

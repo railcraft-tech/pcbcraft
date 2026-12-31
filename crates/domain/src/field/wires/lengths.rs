@@ -13,7 +13,35 @@ pub struct Branch {
     pub at: Option<Point>,
 }
 
+/// How long a signal takes, in picoseconds for a millimetre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pace {
+    /// On an outer layer, partly in air.
+    pub outer: f64,
+    /// Between two planes, and down a via.
+    pub inner: f64,
+}
+
 impl Wires<'_> {
+    /// The picoseconds from one terminal to another on the fastest way, vias and
+    /// the copper of the pads included. What hangs on the line counts for nothing.
+    /// `None` when no copper joins the two.
+    pub fn picoseconds(&self, from: &Terminal, to: &Terminal, pace: Pace) -> Option<f64> {
+        let copper = &self.stack.copper;
+        let on = |piece: usize| match self.pieces[piece].layer {
+            layer if layer == 0 || layer + 1 == copper.len() => pace.outer,
+            _ => pace.inner,
+        };
+        let own = self.least(from, to, |way| match *way {
+            Way::Track { piece, from, to } => (to - from) * on(piece),
+            Way::Inside { piece, mm, .. } => mm * on(piece),
+            Way::Wall { layer, .. } => {
+                (copper[layer].bottom - copper[layer + 1].top).max(0.0) * pace.inner
+            }
+        });
+        own.map(|(_, picoseconds)| picoseconds)
+    }
+
     /// Where the way to a third terminal leaves the line from one to another.
     /// `None` when no copper joins them.
     pub fn branch(&self, from: &Terminal, to: &Terminal, other: &Terminal) -> Option<Branch> {

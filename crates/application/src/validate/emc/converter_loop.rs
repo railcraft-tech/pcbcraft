@@ -58,9 +58,8 @@ pub(super) fn schema() -> Value {
 pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     let copper = Copper::on(model);
     let mut found = Vec::new();
-    let fitted = || model.parts.iter().filter(|part| model.is_fitted(part));
-    for coil in fitted().filter(|part| is_power_inductor(part)) {
-        for part in fitted().filter(|part| !is_connector(part)) {
+    for coil in model.parts.iter().filter(|part| is_power_inductor(part)) {
+        for part in model.parts.iter().filter(|part| !is_connector(part)) {
             match loops(model, coil, part) {
                 Known::Nothing => {}
                 Known::Unsure(note) => found.push(Err(note)),
@@ -73,7 +72,11 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
         Ok(own) => judge(model, &copper, own, settings),
         Err(note) => (note.clone(), None),
     });
-    let (notes, findings): (Vec<String>, Vec<Option<Finding>>) = lines.into_iter().unzip();
+    let (mut notes, findings): (Vec<String>, Vec<Option<Finding>>) = lines.into_iter().unzip();
+    if notes.is_empty() {
+        let none = "no converter was recognized: no inductor at a pin called SW, LX, PH, or PHASE";
+        notes.push(none.into());
+    }
     let findings = findings.into_iter().flatten().collect();
     Line {
         notes,
@@ -250,7 +253,7 @@ fn loops<'p>(model: &'p Model<'_>, coil: &'p Part, part: &'p Part) -> Known<'p> 
     if is_ground(far) {
         return unsure("its inductor goes to ground");
     }
-    let mut others = model.parts.iter().filter(|part| model.is_fitted(part));
+    let mut others = model.parts.iter();
     let is_transistor = |other: &&Part| {
         prefix_is(&other.reference, &["Q", "T", "M"])
             && other.pads.iter().any(|pad| pad.net == near)
@@ -314,7 +317,7 @@ fn diode<'p>(
     switch: &str,
     is_wanted: impl Fn(&str) -> bool,
 ) -> Option<&'p Part> {
-    let mut parts = model.parts.iter().filter(|part| model.is_fitted(part));
+    let mut parts = model.parts.iter();
     parts.find(|part| {
         prefix_is(&part.reference, &["D"])
             && !is_tvs(part)
@@ -323,11 +326,10 @@ fn diode<'p>(
     })
 }
 
-/// The fitted capacitors between a net and ground.
+/// The capacitors between a net and ground.
 fn capacitors<'p>(model: &'p Model<'_>, net: &'p str) -> impl Iterator<Item = &'p Part> {
     model.parts.iter().filter(move |part| {
         prefix_is(&part.reference, &["C"])
-            && model.is_fitted(part)
             && part.pads.iter().any(|pad| pad.net == net)
             && part.pads.iter().any(|pad| is_ground(&pad.net))
     })
@@ -402,7 +404,7 @@ fn judge(
 /// A resistor and a capacitor in series from the switch node to ground.
 fn snubber(model: &Model<'_>, switch: &str) -> String {
     let across = |prefix: &'static str, from: &str| -> Vec<(&Part, &str)> {
-        let parts = model.parts.iter();
+        let parts = model.places();
         let parts = parts.filter(|part| prefix_is(&part.reference, &[prefix]));
         parts
             .filter(|part| part.pads.iter().any(|pad| pad.net == from))
@@ -415,9 +417,13 @@ fn snubber(model: &Model<'_>, switch: &str) -> String {
             let mut others = across(second, between).into_iter();
             if let Some((other, _)) = others.find(|(_, net)| is_ground(net)) {
                 let names = format!("({}, {})", one.reference, other.reference);
-                return match model.is_fitted(one) && model.is_fitted(other) {
-                    true => format!("a snubber {names}"),
-                    false => format!("a place for a snubber {names}"),
+                let is_empty = |own: &Part| {
+                    let mut empty = model.empty.iter();
+                    empty.any(|part| part.reference == own.reference)
+                };
+                return match is_empty(one) || is_empty(other) {
+                    false => format!("a snubber {names}"),
+                    true => format!("a place for a snubber {names}"),
                 };
             }
         }
@@ -611,12 +617,12 @@ mod tests {
         let near = buck().capacitor("C1", "100nF", "+12V", (20.0, 21.0));
         assert_eq!(
             near.notes(),
-            ["buck U1 with L1: 1.0 mm from +12V through C1 and back from ground, no place for a snubber"]
+            ["buck U1 with L1: 1.0 mm from +12V through C1 (100nF) and back from ground, no place for a snubber"]
         );
         let far = buck().capacitor("C1", "100nF", "+12V", (20.0, 25.0));
         assert_eq!(
             far.warning(),
-            "buck U1 with L1: 9.0 mm from +12V through C1 and back from ground, more than 6 mm"
+            "buck U1 with L1: 9.0 mm from +12V through C1 (100nF) and back from ground, more than 6 mm"
         );
         let line = far.run_with(json!({ "maxMm": 10 }));
         assert_eq!(line.status, TestStatus::Passed, "{:?}", line.details);
@@ -637,7 +643,7 @@ mod tests {
         own.board.shapes.extend(tracks);
         assert_eq!(
             own.notes(),
-            ["buck U1 with L1: 1.0 mm and about 1.0 nH from +12V through C1 and back from ground, no place for a snubber"]
+            ["buck U1 with L1: 1.0 mm and about 1.0 nH from +12V through C1 (100nF) and back from ground, no place for a snubber"]
         );
     }
 
@@ -656,7 +662,7 @@ mod tests {
         let farther = || buck().capacitor("C1", "22uF", "+12V", (20.0, 22.4));
         assert_eq!(
             farther().warning(),
-            "buck U1 with L1: 3.8 mm from +12V through C1 and back from ground, and none of up to 1 µF is near"
+            "buck U1 with L1: 3.8 mm from +12V through C1 (22uF) and back from ground, and none of up to 1 µF is near"
         );
         let small = farther().capacitor("C2", "100nF", "+12V", (20.0, 23.2));
         assert_eq!(small.run_with(json!({})).status, TestStatus::Passed);
@@ -711,7 +717,7 @@ mod tests {
         let line = boost.run_with(json!({}));
         assert_eq!(
             line.texts(),
-            ["boost U1 with L1: 6.5 mm from +9V through C1 and back from ground, more than 6 mm"]
+            ["boost U1 with L1: 6.5 mm from +9V through C1 (100nF) and back from ground, more than 6 mm"]
         );
         assert_eq!(line.details[0].pad, None, "the pad is one of the diode");
         // A clamp without a capacitor behind it is no output.
@@ -845,7 +851,8 @@ mod tests {
                 "L1",
                 &[("", "+3V3", (20.0, 14.0)), ("", "/VDDA", (22.0, 14.0))],
             );
-        assert!(own.notes().is_empty());
+        let notes = own.notes();
+        assert!(notes[0].starts_with("no converter"), "{notes:?}");
     }
 
     #[test]

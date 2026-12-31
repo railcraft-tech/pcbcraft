@@ -1,33 +1,66 @@
 //! Which copper layers are planes: how much of the board their pours cover, as
 //! they were filled last, and drawn shapes with a net.
 
+use std::collections::BTreeMap;
+
 use pcbcraft_domain::geometry::{
     outline_area, outline_window, BoardGeometry, Edges, Source, Window,
 };
 
+/// Pours that cover this much of the board are a solid plane.
+pub(crate) const SOLID_FILL: f64 = 0.6;
+
 /// For each copper layer whether the pours of the nets that count cover at
-/// least `fill` of the board. All false without a board outline.
+/// least `fill` of the board. All false without a board outline. That is a layer
+/// to look for a plane on: whether one is at a place, only its copper says.
 pub(crate) fn covered(
     board: &BoardGeometry,
     fill: f64,
     counts: impl Fn(&str) -> bool,
 ) -> Vec<bool> {
+    let shares = shares(board, counts).into_iter();
+    let all = shares.map(|own| own.into_values().sum::<f64>());
+    all.map(|share| share + 1e-9 >= fill).collect()
+}
+
+/// For each copper layer whether it is a plane as a whole: one net covers `fill`
+/// of the board, or all that count cover [`SOLID_FILL`] together. Small pours of
+/// many supplies are none.
+pub(crate) fn plane_layers(
+    board: &BoardGeometry,
+    fill: f64,
+    counts: impl Fn(&str) -> bool,
+) -> Vec<bool> {
+    let shares = shares(board, counts).into_iter();
+    let is_plane = |own: BTreeMap<&str, f64>| {
+        let all: f64 = own.values().sum();
+        let largest = own.into_values().fold(0.0, f64::max);
+        largest + 1e-9 >= fill || all + 1e-9 >= SOLID_FILL.max(fill)
+    };
+    shares.map(is_plane).collect()
+}
+
+/// For each copper layer which share of the board each net covers. Nothing
+/// without a board outline.
+fn shares(board: &BoardGeometry, counts: impl Fn(&str) -> bool) -> Vec<BTreeMap<&str, f64>> {
     let area = board_area(board).filter(|area| *area > 1e-6);
     let pours = board.shapes.iter().filter(|shape| {
         let net = shape.net.as_deref();
         shape.is_area_of_net() && net.is_some_and(&counts)
     });
-    let pours: Vec<(&str, f64)> = pours
-        .map(|shape| (shape.layer.as_str(), outline_area(&shape.occupied)))
-        .collect();
-    let layers = board.copper_layers.iter();
-    layers
-        .map(|layer| {
-            let own = pours.iter().filter(|pour| pour.0 == layer);
-            let filled: f64 = own.map(|pour| pour.1).sum();
-            area.is_some_and(|area| filled / area + 1e-9 >= fill)
-        })
-        .collect()
+    let mut found = vec![BTreeMap::new(); board.copper_layers.len()];
+    let Some(area) = area else {
+        return found;
+    };
+    for pour in pours {
+        let mut layers = board.copper_layers.iter();
+        let own = layers.position(|layer| *layer == pour.layer);
+        let Some((own, net)) = own.zip(pour.net.as_deref()) else {
+            continue;
+        };
+        *found[own].entry(net).or_default() += outline_area(&pour.occupied) / area;
+    }
+    found
 }
 
 /// Area inside the closed board outline without its cutouts; the bounding box

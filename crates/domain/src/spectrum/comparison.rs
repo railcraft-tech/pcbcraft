@@ -3,10 +3,7 @@
 
 use anyhow::{ensure, Result};
 
-use super::{smallest, Bounds, LimitLine, Margin, Receiver, Trace};
-
-/// More of them are a mistake in a unit.
-const MOST_HARMONICS: f64 = 1e4;
+use super::{shown_hertz, smallest, Bounds, Frequency, LimitLine, Margin, Receiver, Trace};
 
 /// What is left over when numbers are rounded.
 const ROUNDING: f64 = 1e-6;
@@ -18,8 +15,8 @@ pub struct Question {
     pub wanted: Receiver,
     /// How far below the limit a level has to be, in decibels.
     pub reserve: f64,
-    /// Looks only at this frequency and its multiples.
-    pub harmonics_of: Option<f64>,
+    /// Looks only at this frequency and its multiples, wherever they can be.
+    pub harmonics_of: Option<Frequency>,
 }
 
 /// What a trace says about a limit at one place, the worst last.
@@ -63,7 +60,8 @@ pub struct Comparison {
     /// The smallest margin first.
     pub excesses: Vec<Excess>,
     pub gaps: Vec<Gap>,
-    /// The harmonics that the trace does not have, by their number.
+    /// The harmonics that the trace does not have, by their number. Where one can be
+    /// in a range, a gap says what is missing.
     pub missing: Vec<u32>,
     pub bounds: Bounds,
 }
@@ -73,7 +71,11 @@ struct Judged {
     margin: Margin,
     /// Above this one it is above, wherever in its span the signal is.
     highest_limit: f64,
+    /// By how much the level may be lower.
+    doubt: f64,
     reach: f64,
+    /// Points of one place that lie beside each other are one peak.
+    place: usize,
 }
 
 impl Comparison {
@@ -86,20 +88,23 @@ impl Comparison {
             question.wanted.detector.name()
         );
         ensure!(question.reserve >= 0.0, "a reserve is not below 0");
-        let (judged, missing) = match question.harmonics_of {
-            Some(hertz) => harmonics(trace, line, hertz)?,
-            None => (whole(trace, line), Vec::new()),
+        let (judged, missing, gaps) = match &question.harmonics_of {
+            Some(of) => harmonics(trace, line, of)?,
+            None => (whole(trace, line), Vec::new(), gaps(trace, line, false)),
         };
-        let gaps = match question.harmonics_of {
-            Some(_) => Vec::new(),
-            None => gaps(trace, line),
-        };
+        let beside = trace.receiver.bounds_beside(&question.wanted);
         let mut excesses: Vec<Excess> = Vec::new();
-        let mut goes_on = false;
+        // The place of the last one, while the peak goes on.
+        let mut goes_on = None;
         for own in &judged {
+            let reach = own.reach + trace.receiver.bandwidth / 2.0;
+            let bounds = match line.is_higher_beside(own.margin.point.hertz, reach) {
+                true => beside,
+                false => bounds,
+            };
             let verdict = verdict(own, bounds, question.reserve);
             if verdict == Verdict::Below {
-                goes_on = false;
+                goes_on = None;
                 continue;
             }
             let found = Excess {
@@ -107,9 +112,8 @@ impl Comparison {
                 margin: own.margin,
                 reach: own.reach,
             };
-            // Harmonics are not beside each other.
             match excesses.last_mut() {
-                Some(last) if goes_on && question.harmonics_of.is_none() => {
+                Some(last) if goes_on == Some(own.place) => {
                     let is_closer = own.margin.decibels < last.margin.decibels;
                     if verdict > last.verdict || verdict == last.verdict && is_closer {
                         *last = found;
@@ -117,7 +121,7 @@ impl Comparison {
                 }
                 _ => excesses.push(found),
             }
-            goes_on = true;
+            goes_on = Some(own.place);
         }
         excesses.sort_by(|one, other| one.margin.decibels.total_cmp(&other.margin.decibels));
         Ok(Self {
@@ -147,7 +151,7 @@ fn verdict(own: &Judged, bounds: Bounds, reserve: f64) -> Verdict {
     let level = own.margin.point.level;
     let is_above = bounds
         .lower
-        .is_some_and(|lower| level - lower > own.highest_limit + ROUNDING);
+        .is_some_and(|lower| level - own.doubt - lower > own.highest_limit + ROUNDING);
     let room = bounds.higher.map(|higher| own.margin.decibels - higher);
     match room {
         _ if is_above => Verdict::Above,
@@ -174,52 +178,77 @@ fn whole(trace: &Trace, line: &LimitLine) -> Vec<Judged> {
                 // At a step the lower limit is the one that counts.
                 false => low,
             },
+            doubt: trace.doubts[index],
             reach: trace.reach(index),
+            place: 0,
         })
     });
     judged.collect()
 }
 
-/// The highest point beside each harmonic, and the harmonics that have none.
-fn harmonics(trace: &Trace, line: &LimitLine, hertz: f64) -> Result<(Vec<Judged>, Vec<u32>)> {
-    let [first, last] = line.range();
+/// The points beside each harmonic, the harmonics that have none, and where the
+/// trace has a gap in the range of one.
+fn harmonics(
+    trace: &Trace,
+    line: &LimitLine,
+    of: &Frequency,
+) -> Result<(Vec<Judged>, Vec<u32>, Vec<Gap>)> {
+    let bandwidth = trace.receiver.bandwidth;
     ensure!(
-        hertz > 0.0 && last / hertz <= MOST_HARMONICS,
-        "up to {last:e} Hz there are more than {MOST_HARMONICS} harmonics of {hertz:e} Hz"
+        bandwidth <= of.hertz * (1.0 + ROUNDING),
+        "a bandwidth of {} does not tell one harmonic of {} from the next; without harmonics_of \
+         the whole limit is looked at",
+        shown_hertz(bandwidth),
+        of.shown()
     );
-    let numbers = (first / hertz * (1.0 - 1e-9)).ceil().max(1.0) as u32
-        ..=(last / hertz * (1.0 + 1e-9)).floor() as u32;
+    let [first, last] = line.range();
     let mut judged = Vec::new();
     let mut missing = Vec::new();
-    for number in numbers {
-        let own = (hertz * f64::from(number)).clamp(first, last);
-        let Some(limit) = line.at(own) else {
+    let mut ranges = Vec::new();
+    for (place, own) in of.harmonics(first, last)?.into_iter().enumerate() {
+        if line.extremes(own.from, own.to).is_none() {
             continue;
-        };
-        let near = trace.points().iter().enumerate();
-        let near = near.filter(|(index, point)| {
-            (point.hertz - own).abs() <= trace.reach(*index) * (1.0 + ROUNDING)
-        });
-        let highest = near.max_by(|(_, one), (_, other)| one.level.total_cmp(&other.level));
-        match highest {
-            Some((index, point)) => judged.push(Judged {
-                margin: Margin::new(*point, limit),
-                highest_limit: limit,
+        }
+        let before = judged.len();
+        for (index, point) in trace.points().iter().enumerate() {
+            let away = (own.from - point.hertz).max(point.hertz - own.to);
+            if away > trace.reach(index) * (1.0 + ROUNDING) {
+                continue;
+            }
+            let [from, to] = trace.span(index);
+            let [from, to] = [from, to].map(|end| end.clamp(own.from, own.to));
+            let Some([low, high]) = line.extremes(from, to) else {
+                continue;
+            };
+            judged.push(Judged {
+                margin: Margin::new(*point, low),
+                // At a step the lower limit is the one that counts.
+                highest_limit: if from < to { high } else { low },
+                doubt: trace.doubts[index],
                 reach: trace.reach(index),
-            }),
-            None => missing.push(number),
+                place,
+            });
+        }
+        match own.is_exact() {
+            true if judged.len() == before => missing.push(own.numbers[0]),
+            true => {}
+            false => ranges.push([own.from, own.to]),
         }
     }
     ensure!(
-        !judged.is_empty() || !missing.is_empty(),
-        "no harmonic of {hertz:e} Hz has a limit"
+        !judged.is_empty() || !missing.is_empty() || !ranges.is_empty(),
+        "no harmonic of {} has a limit",
+        of.shown()
     );
-    Ok((judged, missing))
+    let ranges = line.within(&ranges);
+    let gaps = ranges.map(|own| gaps(trace, &own, true));
+    Ok((judged, missing, gaps.unwrap_or_default()))
 }
 
 /// Where the line has a limit and the trace has nothing to say. A tone between two
-/// points that are half a bandwidth apart is still seen by both.
-fn gaps(trace: &Trace, line: &LimitLine) -> Vec<Gap> {
+/// points that are half a bandwidth apart is still seen by both. With `is_seen_beside`
+/// a point that is not in a narrow band speaks for it when its filter reaches it.
+fn gaps(trace: &Trace, line: &LimitLine, is_seen_beside: bool) -> Vec<Gap> {
     let points = trace.points();
     let half = trace.receiver.bandwidth / 2.0 * (1.0 + ROUNDING);
     // Between which points there is something missing, with how far apart they are.
@@ -272,8 +301,18 @@ fn gaps(trace: &Trace, line: &LimitLine) -> Vec<Gap> {
         }
     }
     // A narrow band can lie between two points that are close enough otherwise.
-    let spans: Vec<[f64; 2]> = (0..points.len()).map(|index| trace.span(index)).collect();
-    for band in line.bands() {
+    let spans = points.iter().enumerate().map(|(index, point)| {
+        let [from, to] = trace.span(index);
+        let reach = if is_seen_beside {
+            trace.reach(index)
+        } else {
+            0.0
+        };
+        [from.min(point.hertz - reach), to.max(point.hertz + reach)]
+    });
+    let spans: Vec<[f64; 2]> = spans.collect();
+    // Of a band that ends where the line begins there is only a point.
+    for band in line.bands().iter().filter(|own| own.from < own.to) {
         let has_point = spans.iter().any(|[from, to]| band.touches(*from, *to));
         let is_known = |own: &Gap| own.from < band.to && band.from < own.to;
         if !has_point && !found.iter().any(is_known) {
@@ -378,10 +417,10 @@ mod tests {
         assert!(wide(56.0).is_below());
         assert_eq!(verdicts(&wide(56.5)), [Verdict::Open]);
         assert_eq!(verdicts(&wide(57.0)), [Verdict::Above]);
-        // 100 kHz read up to 1.6 dB less than 120 kHz.
+        // 10 kHz read up to 1.6 dB less than 12 kHz.
         let narrow = |level| {
-            let own = trace(peak(100e3), 4e3, &[(1.04e6, level)]);
-            compared(&own, peak(120e3), 0.0)
+            let own = trace(peak(10e3), 4e3, &[(1.04e6, level)]);
+            compared(&own, peak(12e3), 0.0)
         };
         assert!(narrow(54.4).is_below());
         assert_eq!(verdicts(&narrow(55.0)), [Verdict::Open]);
@@ -529,16 +568,81 @@ mod tests {
         let question = Question {
             wanted: average,
             reserve: 0.0,
-            harmonics_of: Some(50.0),
+            harmonics_of: Some(50.0.into()),
         };
         let found = Comparison::new(&own, &flat(100.0, 260.0), &question).unwrap();
         assert_eq!(verdicts(&found), [Verdict::Above]);
         assert_eq!(found.excesses[0].margin.point.hertz, 150.2);
         assert_eq!(found.missing, [5]);
         let question = Question {
-            harmonics_of: Some(1e-3),
+            harmonics_of: Some(1e-3.into()),
             ..question
         };
         assert!(Comparison::new(&own, &flat(100.0, 260.0), &question).is_err());
+        // With 5 Hz the harmonics of 4 Hz are not to be told apart.
+        let question = Question {
+            harmonics_of: Some(4.0.into()),
+            ..question
+        };
+        let err = Comparison::new(&own, &flat(100.0, 260.0), &question).unwrap_err();
+        assert!(err.to_string().contains("tell one harmonic"), "{err}");
+    }
+
+    #[test]
+    fn a_converter_that_is_off_is_found_when_its_frequency_says_how_far() {
+        let peak = receiver(Detector::Peak, 9e3);
+        // Its second harmonic is at 1.04 MHz and not at 1 MHz.
+        let own = trace(peak, 4e3, &[(1.04e6, 68.0), (1.08e6, 57.0)]);
+        let found = |of: &str, from, to| {
+            let question = Question {
+                wanted: peak,
+                reserve: 0.0,
+                harmonics_of: Some(Frequency::read(of).unwrap()),
+            };
+            Comparison::new(&own, &flat(from, to), &question).unwrap()
+        };
+        assert!(found("500kHz", 1e6, 1.1e6).is_below());
+        let near = found("500kHz ±5%", 1e6, 1.1e6);
+        assert_eq!(verdicts(&near), [Verdict::Above], "{near:?}");
+        assert_eq!(near.excesses[0].margin.decibels, -12.0);
+        let far = found("500kHz ±20%", 1e6, 1.1e6);
+        assert_eq!(verdicts(&far), [Verdict::Above; 2]);
+        assert_eq!((far.gaps.len(), far.missing.len()), (0, 0));
+        // Where it can be and nobody looked.
+        let gap = found("500kHz ±20%", 0.95e6, 1.1e6);
+        assert_eq!((gap.gaps[0].from, gap.gaps[0].to), (0.95e6, 1e6));
+        // A range that is narrower than the filter, beside two points.
+        let crystal = found("521kHz ±0.005%", 1e6, 1.1e6);
+        assert_eq!((crystal.gaps.len(), verdicts(&crystal).len()), (0, 1));
+    }
+
+    #[test]
+    fn beside_the_end_of_a_limit_another_bandwidth_leaves_more_open() {
+        let peak = |bandwidth| receiver(Detector::Peak, bandwidth);
+        let at = |hertz, level| {
+            let own = trace(peak(8e3), 4e3, &[(hertz, level)]);
+            verdicts(&compared(&own, peak(9e3), 0.0))
+        };
+        // 1 dB less in the middle, and up to 5 dB at the end.
+        assert_eq!(at(1.04e6, 53.0), []);
+        assert_eq!(at(1.004e6, 53.0), [Verdict::Open]);
+        assert_eq!(at(1.004e6, 50.0), []);
+    }
+
+    #[test]
+    fn a_factor_that_changes_on_the_way_of_a_sweep_leaves_open_what_is_above() {
+        let peak = receiver(Detector::Peak, 9e3);
+        let point = |(hertz, level)| Point { hertz, level };
+        let curve = [(1e6, 0.0), (1.05e6, 6.0), (1.1e6, 0.0)].map(point);
+        let curve = super::super::Curve::new(curve.into()).unwrap();
+        let verdict = |level| {
+            let points = [(1e6, level), (1.1e6, level)].map(point);
+            let mut own = Trace::new(points.into(), peak, true).unwrap();
+            own.add(&curve, 1.0);
+            verdicts(&compared(&own, peak, 0.0))
+        };
+        assert_eq!(verdict(49.0), []);
+        assert_eq!(verdict(52.0), [Verdict::Open]);
+        assert_eq!(verdict(57.0), [Verdict::Above]);
     }
 }

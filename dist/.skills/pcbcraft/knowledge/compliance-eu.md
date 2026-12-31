@@ -60,12 +60,14 @@ A board sold only for installation by other *manufacturers* is a component. A bo
 | EMC, general, residential | EN 61000-6-1:2007, EN 61000-6-3:2007+A1:2011 | Cited under EMC |
 | Safety | EN 62368-1 | 2014 edition cited under low voltage, none under RED |
 | Exposure to fields | EN 62311, EN 62479 | Not cited under RED; still the usual evidence |
+| Exposure, held in the hand or worn on the body, 30 MHz to 6 GHz | EN 50566:2017+A1:2023+A2:2025 | Cited; without A2 until 2028-03-07 |
+| Exposure, used at the ear, 300 MHz to 6 GHz | EN 50360:2017+A1:2023 | Cited |
 | Cybersecurity | EN 18031-1, -2, -3:2024 | Cited with restrictions |
 | RoHS documents | EN IEC 63000:2018 | Cited |
 
 A standard that is not cited may be used for EMC and safety: explain in the file why it is suitable. That alone does not require a notified body there.
 
-2.4 GHz in short: at most 100 mW (20 dBm) radiated power *including antenna gain*, 10 dBm per MHz for Wi-Fi. A better antenna therefore requires less power from the transmitter.
+2.4 GHz in short: at most 100 mW (20 dBm) radiated power of all transmit chains together, *including antenna gain* and beamforming, 10 dBm per MHz for Wi-Fi. A better antenna therefore requires less power from the transmitter.
 
 ## What a certified module covers
 
@@ -81,7 +83,7 @@ A standard that is not cited may be used for EMC and safety: explain in the file
 - **"The module is CE" does not make the device CE.** FCC approval has no meaning in the EU.
 - Other antenna, cable, or a changed matching network: radio tests again.
 
-**Exposure, the usual calculation:** power density = radiated power / (4π · r²). 100 mW at 20 cm is 0.2 W/m², and the reference value for the public above 2 GHz is 10 W/m². Two pages with the assumption "installed at least 20 cm from people" are enough for a fixed device. For a device held in the hand or worn on the body that does not hold: look for the standard for body-worn devices.
+**Exposure, the usual calculation:** power density = radiated power / (4π · r²). 100 mW at 20 cm is 0.2 W/m², and the reference value for the public above 2 GHz is 10 W/m². Two pages with the assumption "installed at least 20 cm from people" are enough for a fixed device. For a device held in the hand or worn on the body that does not hold: EN 50566 is the standard for it, and EN 50360 for one that is used at the ear. Both ask what the body takes in and not for the field, so they need a laboratory or a report that covers this use. Two transmitters that send at the same time share the limit.
 
 ## Cybersecurity
 

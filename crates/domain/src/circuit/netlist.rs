@@ -14,6 +14,9 @@ const THERMAL_VOLTAGE: f64 = 0.025_865;
 /// A resistor of 0 Ω would divide by zero.
 const LEAST_OHMS: f64 = 1e-6;
 
+/// Of an open contact. A net with no way at all has no voltage.
+const OPEN_SIEMENS: f64 = 1e-9;
+
 /// More accuracy than usual for what is large, and less for what is small: a
 /// current counts from 1 nA on, and a charge from 10 pC on. By itself ngspice wants
 /// a thousandth of both. A number cannot hold that beside the 100 A of a surge,
@@ -45,7 +48,16 @@ pub enum Analysis {
 pub struct Sweep {
     pub from: f64,
     pub to: f64,
-    pub points_per_decade: u32,
+    pub points: Points,
+}
+
+/// How far apart the points of a sweep are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Points {
+    /// So many in each decade.
+    PerDecade(u32),
+    /// So many in all, each as far from the next in hertz.
+    Even(u32),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -169,15 +181,12 @@ fn line(text: &mut String, args: std::fmt::Arguments) {
 }
 
 fn write_sweep(text: &mut String, sweep: &Sweep) {
-    let Sweep {
-        from,
-        to,
-        points_per_decade,
-    } = sweep;
-    line(
-        text,
-        format_args!(".ac dec {points_per_decade} {from:e} {to:e}"),
-    );
+    let Sweep { from, to, points } = sweep;
+    let (kind, count) = match points {
+        Points::PerDecade(count) => ("dec", count),
+        Points::Even(count) => ("lin", count),
+    };
+    line(text, format_args!(".ac {kind} {count} {from:e} {to:e}"));
 }
 
 fn write_part(
@@ -207,6 +216,27 @@ fn write_part(
             line(
                 text,
                 format_args!("r{k} {m} {b} {:e}", ohms.max(LEAST_OHMS)),
+            );
+        }
+        Element::Contact {
+            ohms,
+            open: (from, to),
+            edge,
+        } => {
+            let course = [
+                (*from, 1.0),
+                (from + edge, 0.0),
+                (*to, 0.0),
+                (to + edge, 1.0),
+            ];
+            let is_closed = driven(&Drive::Points(course.into()), source);
+            let siemens = 1.0 / ohms.max(LEAST_OHMS);
+            line(text, format_args!("vs{k} x{k} 0 {is_closed}"));
+            line(
+                text,
+                format_args!(
+                    "b{k} {m} {b} I = (v(x{k}) * {siemens:e} + {OPEN_SIEMENS:e}) * v({m},{b})"
+                ),
             );
         }
         Element::Capacitor {
@@ -470,7 +500,7 @@ mod tests {
         let sweep = Sweep {
             from: 1e3,
             to: 1e6,
-            points_per_decade: 10,
+            points: Points::PerDecade(10),
         };
         let analysis = Analysis::Impedance {
             into: "A".into(),
@@ -507,7 +537,7 @@ mod tests {
         let sweep = Sweep {
             from: 1.0,
             to: 10.0,
-            points_per_decade: 1,
+            points: Points::PerDecade(1),
         };
         let analysis = Analysis::Gain { source: 1, sweep };
         let text = Netlist::new(&own, &analysis).unwrap().text;

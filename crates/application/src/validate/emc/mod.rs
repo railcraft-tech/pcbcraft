@@ -31,6 +31,7 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::geometry::{BoardFacts, BoardGeometry};
+use pcbcraft_domain::names::natural;
 use pcbcraft_domain::net::roles as nets;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -40,7 +41,9 @@ pub(super) use classify::{is_called_connector, is_external_footprint};
 pub(super) use clock_routing::clock_tokens;
 
 use super::scheduler::TestContext;
-use super::validator::{checks_schema, ready_jobs, spec_schema, Job, Line, ValidatorInterface};
+use super::validator::{
+    checks_schema, ready_jobs, some, spec_schema, Job, Line, ValidatorInterface,
+};
 use crate::ports::{FieldSolver, Finding, ProgramMissing, TestStatus};
 use crate::product::{parts_of, unknown_name, unknown_parts, Product};
 use model::{Design, Model};
@@ -398,6 +401,21 @@ fn finish(name: &str, findings: Vec<Finding>) -> Line {
     Line::from_findings(name, findings, DETAIL_CAP)
 }
 
+/// How many names stand in a note.
+const NAMED: usize = 5;
+
+/// What a check looked at, as `clocks: SCK, XIN and 3 more`, so that a line that
+/// passes does not hide what was not recognized. `none` is said of nothing.
+fn looked_at<'a>(names: impl IntoIterator<Item = &'a str>, what: &str, none: &str) -> String {
+    let mut names: Vec<String> = names.into_iter().map(str::to_string).collect();
+    names.sort_by_key(|name| natural(name));
+    names.dedup();
+    match names.is_empty() {
+        true => none.into(),
+        false => format!("{what}: {}", some(&names, NAMED)),
+    }
+}
+
 fn pass(name: &str, detail: &str) -> Line {
     Line::passed(name, vec![detail.into()])
 }
@@ -445,14 +463,15 @@ mod tests {
     use super::super::validator::compiled;
     use super::test_support::*;
     use super::*;
-    use pcbcraft_domain::geometry::Source;
+    use pcbcraft_domain::geometry::{Point, Source};
 
     #[test]
-    fn a_quiet_two_layer_board_passes_and_skips_harmonic_limits() {
+    fn a_quiet_two_layer_board_passes_what_can_be_judged() {
         let lines = run(&quiet(), &spec_only());
         assert_eq!(lines.len(), CHECKS.len());
         for found in &lines {
-            if found.name == "harmonic-limits" {
+            // The one has no limits, and the other no ports.
+            if ["harmonic-limits", "port-protection"].contains(&found.name.as_str()) {
                 assert_eq!(found.status, TestStatus::Skipped);
             } else {
                 assert_eq!(
@@ -467,6 +486,43 @@ mod tests {
         assert_eq!(
             line(&lines, "cavity-resonance").texts()[0],
             "no two neighbouring planes"
+        );
+    }
+
+    #[test]
+    fn a_line_that_passes_says_what_it_looked_at() {
+        let notes = |board: &BoardGeometry, check: &str| {
+            let lines = run(board, &spec_only());
+            line(&lines, check).notes.join("; ")
+        };
+        let mut board = quiet();
+        for (check, none) in [
+            ("decoupling", "no part called U or IC"),
+            ("io-filtering", "no part is recognized as a connector"),
+            ("switching-copper", "no switch node was recognized"),
+            ("converter-loop", "no converter was recognized"),
+            ("clock-routing", "no net is called like a clock"),
+            ("esd-path", "no part is recognized as a TVS"),
+            ("inductor-leakage", "no inductor without a shield"),
+            ("diff-pair-skew", "no two nets are called like the halves"),
+        ] {
+            let said = notes(&board, check);
+            assert!(said.starts_with(none), "{check}: {said}");
+        }
+        for (row, net) in ["SCK", "CLK10", "CLK2", "USB_DP", "USB_DM", "CANH", "CANL"]
+            .iter()
+            .enumerate()
+        {
+            let at = Point::new(20.0, 20.0 + 3.0 * row as f64);
+            board.shapes.push(track(net, "F.Cu", at, 10.0, 0.2));
+        }
+        assert_eq!(
+            notes(&board, "clock-routing"),
+            "clocks: CLK2, CLK10, SCK; fast pairs, looked at only for gaps of the plane: USB_DP"
+        );
+        assert_eq!(
+            notes(&board, "diff-pair-skew"),
+            "pairs: USB_DP; too slow for skew to matter: CANH; without a way from part to part, judged by all their track: USB_DP"
         );
     }
 

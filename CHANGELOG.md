@@ -2,6 +2,65 @@
 
 What changes for whoever uses pcbcraft, newest first. There are no numbered releases yet, so a section is the day on which something came to `main`. Why something is as it is stands in [context/plans](context/plans).
 
+## 2026-12-31
+
+Built after [plan 022](context/plans/022-what-the-emc-checks-overlook.md).
+
+### Added
+
+- `EMCValidator`: each line that depends on the names of nets and parts says what it looked at, such as `clocks: SCK, XIN and 3 more`, or that it recognized nothing.
+- `EMCValidator`, `switching-copper`: a switch node is known by the pin of its converter and the inductor at it, whatever the net is called. `nets` can name a net as it is, such as `3V3_SW`.
+- `product.frequencies` with a crystal makes clocks of its two nets.
+- `product.frequencies` and `harmonics_of` take how far a frequency may be off: `500kHz ±20%`. `FrequencyResponse` and `SpectrumLimits` then judge the worst value in the whole range of each harmonic. Without it a note says that only the exact multiples were looked at.
+- `EMCValidator`, `board-edge`: a clock or a fast pair nearer to the edge than `fastMm` (2.3 mm) warns, also on a thin dielectric, where three times the height are 0.6 mm.
+- `EMCValidator`, `ground-plane`: when the ground is in more than one piece, a note says how many there are and where the smaller ones are, also below `maxIslands`.
+- `EMCValidator`, `pair-impedance` warns when the mean of a pair is right and a long stretch of it is not.
+- `EMCValidator`, `esd-path` says how many more vias beside a clamp are enough.
+- `PortImmunity` and `c.disturb`: a `dip` with `open: true` cuts the supply off, so that nothing flows back into it.
+- `product.radio` takes `chains`, the number of outputs that send at the same time. `power` is then that of one of them, and `RadioIntegration` adds the others: 3 dB for two. Without the key a note says that `power` has to be the sum.
+- `RadioIntegration`, `exposure-distance` says how much of its limit each radio takes, adds that up for radios of different parts, and warns when together they take more than 100 %.
+
+### Changed
+
+- `EMCValidator`, `port-protection` is `skipped` without `product.ports`, no longer passed.
+- `EMCValidator` knows more clocks by their names: words that end or begin with `CLK`, such as `SPICLK` and `CLKOUT`, and `TCK`, `EXTAL`, `XTALI`. `CLKREQ`, `CLK_EN`, and `CLK_SEL` are no clocks any more. The default of `nets` in `clock-routing` is shorter, because `CLK` covers `SCLK`, `MCLK`, and the like.
+- `EMCValidator` knows more pairs: `ETH_TXP`, `USBDM`, `LANE_P0`, `Net-(J1-D+)`, `CANH`, `RS485_A`. `diff-pair-skew` only names CAN, RS-485, audio, and SBU, and judges them no more: picoseconds do not matter to them.
+
+- `EMCValidator`, `return-path` looks at the planes at the place of each via, and at their nets. Between a plane of ground and one of a supply it asks for a capacitor of 10 nF or more within `capacitorMm` (5 mm), because no via can lead the current there. The farther of two planes does not count.
+- `EMCValidator`, `clock-routing` finds gaps of the plane on two-layer boards, on inner layers, and for fast pairs such as USB and PCIe. `outerFraction` is 0 by default, so a gap counts wherever the clock runs. The clearance around a via is no gap any more, and a narrow slot is one.
+- `EMCValidator`, `stackup` only warns about two signal layers between two solid planes also when one plane is a supply.
+- `EMCValidator`, `crosstalk` looks at every layer, not only at the outer ones, and adds up all pieces in which two nets run side by side. Each line says about how much of an edge of 1 ns gets over, the most first. `minPercent` (1) leaves out what hardly matters, and a note counts it.
+- `EMCValidator`, `diff-pair-skew` follows a pair from pad to pad with its vias, and says from where to where. A branch to a test point counts no more. A USB-C socket is judged for both ways to plug in. HDMI warns above 5 ps and fails above 25 ps, before it failed above 5 ps.
+- `EMCValidator`: the height of a line is that to the next layer that is a plane, not to the next layer. On a board without a plane right below, `board-edge` and `crosstalk` ask for more distance.
+
+- `EMCValidator`, `port-protection`: a ferrite or a choke alone warns, because it takes nothing off a discharge. So do 100 nF behind the resistor, beside the chip: before the resistor, on the side of the connector, they are a filter. A capacitor whose value cannot be read is named. A resistor to a supply counts only when that supply has 100 nF.
+- `EMCValidator`, `port-protection`: the shield of a connector needs ground itself or 1 nF or more. A resistor of 1 MΩ or a clamp alone warns. The notes about long cables also name radio frequency on the cable (IEC 61000-4-6), and surges at a supply or a cable outdoors.
+- `EMCValidator`, `decoupling` counts only capacitors of 10 nF or more, and warns when a large one stands at the pins and the nearest of up to `hfMaxUf` is `missingMm` or more away.
+
+- `PortImmunity` and `c.disturb` calculate a whole burst of 75 pulses, before it was 3. A capacitor behind a diode goes up with each pulse: 2.2 µF at 24 V came to 27 V, and with all pulses to 46 V. It takes a second or a few, and `pulses` still asks for fewer.
+- `FrequencyResponse` looks again with close points around the highest and the lowest value, so it finds the top of a narrow peak, and calculates exact harmonics at their own frequencies.
+- `SpectrumLimits`: a trace with another bandwidth than the limit leaves more open within a bandwidth of an end or a step of the limit. `harmonics_of` refuses a bandwidth that is wider than the frequency itself.
+- `EMCValidator`, `harmonic-limits` takes no `designMarginDb` below 0.
+- `RadioIntegration`, `exposure-distance` gives no result closer than half a wavelength, before it was a sixth. That is 6.2 cm at 2.4 GHz and 35 cm at 433 MHz. The field of a small antenna can be stronger there than the estimate.
+
+- `EMCValidator`, `via-stitching` names the limit and the frequency also when it passes, and a note says what a band of `product.radio` above it would ask for.
+- `EMCValidator`, `cavity-resonance` calculates with the area that two planes have in common, and names its size. It says when that area is far from a rectangle and the numbers are rough.
+
+### Fixed
+
+- `SpectrumLimits` with `from` at a step of the limit forgot that the lower limit counts there. With `swept` it took a factor only at the point itself, and not on the way to its neighbours.
+- A line with a voltage in its name, such as `I2C0_SDA_1V8` or `12V_BOOT`, was taken for a supply. So `decoupling` asked for a capacitor at it, and `board-edge`, `return-path`, and `crosstalk` left it out.
+- `EMCValidator` took parts that are not fitted for filters, clamps, and decoupling capacitors, and a ferrite of 0 Ω for a filter.
+- `EMCValidator`, `esd-path` counted a via in the middle of the pad of a clamp twice, so the way to ground seemed half as long.
+- `EMCValidator`, `port-protection` depended on the names of two resistors that lie side by side.
+- `EMCValidator`, `crosstalk` took a net with `MAIN` in its name for an analog input (`AIN`).
+- `RadioIntegration`, `antenna-keep-out` looked at one side of the board only when the area of the antenna was drawn differently on the two sides, or with its corners in another order.
+- The guides and skills said some things wrongly: the shape of the current of a surge with 12 and 42 Ω, the energy that a clamp takes in a pulse of 8/20 µs, and that a slow clock with fast edges is worse than a fast clock with slow ones. They also name the standards for what is worn or used at the ear, and what a burst, a surge, and a single sweep do not show.
+- `EMCValidator`, `switching-copper` counted a track in a pour of its own net twice.
+- `EMCValidator`, `via-stitching` looked at the ground in steps of 2 mm, so it missed corners by up to 2 mm, and a board that was turned around could have another answer.
+- `EMCValidator`, `cavity-resonance` gave a board that is turned by 30° other frequencies, and planes beside each other a cavity.
+- An inductor called "Unshielded" was taken for a shielded one, and `converter-loop` did not look at shielded ones at all.
+
 ## 2026-12-30
 
 Built after [plan 019](context/plans/019-what-was-left-open.md), [plan 020](context/plans/020-emc-before-the-board-is-ordered.md), and [plan 021](context/plans/021-a-review-for-ce.md).

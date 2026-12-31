@@ -3,6 +3,7 @@
 
 use pcbcraft_domain::electrical::is_bead_value;
 use pcbcraft_domain::names::letters;
+use pcbcraft_domain::parts::schematic_ohms;
 
 use super::model::Part;
 use super::nets::Link;
@@ -81,19 +82,38 @@ pub(super) fn link_of_connector(part: &Part) -> Option<Link> {
 }
 
 pub(super) fn is_filter(part: &Part) -> bool {
-    const WORDS: &[&str] = &["FERRITE", "BEAD", "CHOKE", "COMMONMODE", "COMMON_MODE"];
-    prefix_is(&part.reference, &["FB"])
-        || is_tvs(part)
+    is_tvs(part) || is_bead(part) || is_choke(part)
+}
+
+/// A ferrite bead. In its place there is often a jumper at first, and that is
+/// none. In a symbol only the word bead says it: `L_Ferrite` is a coil with a
+/// ferrite core.
+pub(super) fn is_bead(part: &Part) -> bool {
+    const WORDS: &[&str] = &["FERRITE", "BEAD"];
+    let is_called_so = prefix_is(&part.reference, &["FB"])
         || named(part, WORDS)
         || contains_word(&part.value, WORDS)
         || is_bead_value(&part.value)
-        || is_drawn_as_filter(part)
+        || contains_word(split_name(&part.symbol).1, &["BEAD"]);
+    is_called_so && !is_jumper(part)
 }
 
-/// Not by the word ferrite: `L_Ferrite` is a coil with a ferrite core.
-fn is_drawn_as_filter(part: &Part) -> bool {
-    const WORDS: &[&str] = &["BEAD", "COMMONMODE", "COMMON_MODE"];
-    contains_word(split_name(&part.symbol).1, WORDS)
+/// Two or more coils on one core.
+pub(super) fn is_choke(part: &Part) -> bool {
+    const WORDS: &[&str] = &["COMMONMODE", "COMMON_MODE"];
+    let is_called_so = named(part, WORDS)
+        || named(part, &["CHOKE"])
+        || contains_word(&part.value, WORDS)
+        || contains_word(&part.value, &["CHOKE"])
+        || contains_word(split_name(&part.symbol).1, WORDS);
+    is_called_so && !is_jumper(part)
+}
+
+/// Below this a part is a piece of wire.
+const JUMPER_OHMS: f64 = 1.0;
+
+fn is_jumper(part: &Part) -> bool {
+    schematic_ohms(&part.value).is_some_and(|ohms| ohms < JUMPER_OHMS)
 }
 
 /// A TVS usually sits in a plain `SOT-23-6` or `D_SMA`, so its value and its
@@ -126,12 +146,36 @@ pub(super) fn is_zener(part: &Part) -> bool {
 }
 
 pub(super) fn is_power_inductor(part: &Part) -> bool {
-    const WORDS: &[&str] = &["FERRITE", "BEAD", "SHIELD"];
+    const WORDS: &[&str] = &["FERRITE", "BEAD"];
     prefix_is(&part.reference, &["L"])
         && !named(part, WORDS)
         && !contains_word(&part.value, WORDS)
         && !is_bead_value(&part.value)
-        && !is_drawn_as_filter(part)
+        && !contains_word(
+            split_name(&part.symbol).1,
+            &["BEAD", "COMMONMODE", "COMMON_MODE"],
+        )
+}
+
+/// A coil whose field stays inside. That can only be known when somebody wrote it
+/// down: no footprint of KiCad says it.
+pub(super) fn is_shielded(part: &Part) -> bool {
+    const NONE: &[&str] = &["UNSHIELD", "NON-SHIELD", "NON_SHIELD", "NONSHIELD"];
+    [
+        split_name(&part.footprint).1,
+        &part.value,
+        split_name(&part.symbol).1,
+    ]
+    .iter()
+    .any(|text| contains_word(text, &["SHIELD"]) && !contains_word(text, NONE))
+}
+
+/// A crystal, a resonator, or an oscillator.
+pub(super) fn is_crystal(part: &Part) -> bool {
+    const WORDS: &[&str] = &["CRYSTAL", "RESONATOR", "OSCILLATOR"];
+    prefix_is(&part.reference, &["Y"])
+        || named(part, WORDS)
+        || contains_word(split_name(&part.symbol).1, WORDS)
 }
 
 pub(super) fn is_sensitive_part(part: &Part) -> bool {
@@ -225,5 +269,31 @@ mod tests {
         assert!(is_filter(&bead) && !is_power_inductor(&bead));
         let coil = part("L1", "Inductor_SMD:L_1210", "10uH");
         assert!(!is_filter(&coil) && is_power_inductor(&coil));
+    }
+
+    #[test]
+    fn a_jumper_in_the_place_of_a_bead_is_no_filter() {
+        for value in ["0R", "0", "0.1R"] {
+            assert!(!is_filter(&part("FB1", "Inductor_SMD:L_0603", value)));
+        }
+        for value in ["", "600R", "BLM18PG121SN1"] {
+            assert!(is_filter(&part("FB1", "Inductor_SMD:L_0603", value)));
+        }
+        assert!(is_filter(&part("D1", "Diode_SMD:D_TVS", "0")));
+    }
+
+    #[test]
+    fn a_shield_is_only_one_when_the_name_does_not_deny_it() {
+        let coil = |footprint: &str| part("L1", footprint, "10uH");
+        for (footprint, own) in [
+            ("Coils:L_7x7_Shielded", true),
+            ("Coils:L_7x7_Unshielded", false),
+            ("Coils:L_7x7", false),
+            ("shielded:L_7x7", false),
+        ] {
+            assert_eq!(is_shielded(&coil(footprint)), own, "{footprint}");
+            // It switches all the same.
+            assert!(is_power_inductor(&coil(footprint)));
+        }
     }
 }

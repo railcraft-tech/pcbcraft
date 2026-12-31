@@ -19,6 +19,7 @@ mod narrow;
 mod nearest;
 mod net_colors;
 mod occupied;
+mod outline_index;
 mod own_rules;
 mod place;
 mod planes;
@@ -61,15 +62,16 @@ pub(crate) use narrow::is_too_narrow;
 pub use nearest::{nearest_json, NearestOptions};
 pub use net_colors::NetColors;
 pub use occupied::{occupied_json, OccupiedOptions};
+pub(crate) use outline_index::{PointGrid, Segments};
 pub(crate) use own_rules::read_own_rules;
 pub use own_rules::KIND as OWN_RULES;
 pub use place::PlaceOptions;
-pub(crate) use planes::{board_area, covered};
+pub(crate) use planes::{board_area, covered, plane_layers, SOLID_FILL};
 pub use pours::Refilled;
 pub use prints::{texts, TextFilter, TextLook, TextOptions};
 pub use returns::BesideOptions;
 pub(crate) use returns::{
-    ground_net, ground_points, is_signal, lonely, Lonely, Planes, NEAR_MM, PLANE_FILL,
+    ground_net, is_signal, Barrel, Need, Planes, SignalVia, NEAR_MM, PLANE_FILL,
 };
 pub use route::{Avoid, Costs, Cuts, ImproveOptions, Pitch, RouteEnd, RouteOptions};
 pub use shapes::{

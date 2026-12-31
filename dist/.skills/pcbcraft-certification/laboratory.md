@@ -27,6 +27,8 @@ They are cheap, and they decide more than any calculation. Each trace becomes a 
 
 Write the frequencies that you find into `product.frequencies`, and the values into the tests. Keep the measured unit as a reference.
 
+**Measure long enough.** One sweep is at each frequency only for a moment, and misses what comes and goes: a converter at light load, a motor, a radio, a display that wakes up. Keep the highest value of many sweeps (`max hold`) until no line grows any more, for at least one whole round of what the product does, and once in each mode. Ask for this time when the user brings a trace, because the file does not say it.
+
 ## The plan
 
 Write it as a file of the project, and let the user decide each line. The laboratory gets it with the request for an offer.
@@ -71,7 +73,7 @@ Name each one in the answer to the user. For each the board is only half of the 
 | Whether the firmware comes back | Firmware, and a test at home |
 | Unwanted emissions of the radio, and blocking | Reports of the module, and a short check of the product |
 | The adapter | Its declaration, and a measurement together with it |
-| Exposure for what is held or worn | An assessment by the standard for that |
+| Exposure for what is held, worn, or used at the ear | An assessment by the standard for that, in the EU EN 50566 or EN 50360 |
 | Safety, cybersecurity, RoHS, batteries | Papers. No test of pcbcraft touches them |
 
 ## Papers

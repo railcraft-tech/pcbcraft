@@ -911,7 +911,7 @@ pub fn format_test_list(
 #[cfg(test)]
 mod tests {
     use super::{absolutize, format_test_list, keep_grouped, keep_named};
-    use crate::commands::args::{InitTypeArgs, OutputFormat, RunArgs, SingleRunArgs, TestsDir};
+    use crate::commands::args::{InitTypeArgs, RunArgs, SingleRunArgs, TestsDir};
     use crate::commands::output::scratch;
     use crate::commands::output::Frontend;
     use pcbcraft_application::validate::{known_types, order, LoadedTest};

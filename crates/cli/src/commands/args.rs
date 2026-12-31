@@ -427,7 +427,7 @@ pub struct InitTypeArgs {
     pub group: Option<String>,
 }
 
-#[derive(Debug, Args, Deserialize)]
+#[derive(Debug, Args, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct SingleRunArgs {
     /// Validator type.

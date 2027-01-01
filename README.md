@@ -65,7 +65,10 @@ These [KiCad demo projects](https://gitlab.com/kicad/code/kicad/-/tree/10.0.9/de
 
 ## Geometry views
 
-Explore the RoyalBlue54L Feather with [`pcbcraft geometry dump`](docs/user-guide/geometry.md). Compare the power traces on the front with the copper pours on the second inner layer. Read the legend below each power view to identify the nets.
+Geometry is a pcbcraft's flag feature. Internal geometry let's pcbcraft compute components placement and routing in miliseconds without bloating the AI context.
+The AI can write a script to try multiple things at once, perform complex computations and get a detailed feedback.
+
+Geometry also allows to visualize how the pcbcraft sees the board, with it AI agent can show you all the details and explain its work in a visual way easily.
 
 <table>
   <tr>

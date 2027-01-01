@@ -213,3 +213,5 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 - **54.** A baseline keeps a missing fact. Otherwise a board with one unknown rating could never have a baseline that is complete.
 - **71.** Both tests judge a part with the same code now, `Headroom::judged`.
 - **83.** The three false alarms on the programming board are gone, and so is the rule that would have turned these diodes wrongly.
+- **33.** `almost` takes the neighbours that the search has found around the point already. Collecting them a second time was the mistake. Of 231 places on the decoder that were said to lack 20 µm or less, 220 lacked more than 30 µm.
+- **77, 94.** Saved tracks keep the ends of the board file, which are exact. What has none there takes them from its shape, when the shape is no wider than its pen: an oblong cutout is no line. `segments` is for closed outlines on Edge.Cuts only. `BoardGeometry::only` is the one way to leave out shapes of a board, because its lists of tracks, vias, and texts have to be numbered anew each time.

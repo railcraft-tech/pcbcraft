@@ -220,6 +220,11 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 - **98.** "As large as before" is half a millimetre for each edge, seen from the place of the part, and for both sizes. The edges count because a footprint whose place is at pin 1 would take the text to somewhere else.
 - **Left open, seen on the way:** drawings that somebody added to a footprint on the board are lost with a new footprint, without a word.
 - **45.** Not the charge as an expression of the voltage, as the plan said: ngspice gave up on a pulse with it. Now an ordinary capacitor counts the charge, and a source gives the voltage at that charge. So `start` works together with a curve, which the plan had refused. Over frequency a curve is refused when no source gives a voltage, because the capacitor would count in full. A calculation without ngspice gave 35.8 V where pcbcraft gives 35.7 V.
+- **90.** A via where more than two things meet is a branch, and not only one in a pour. With the narrower rule 68 ends of other parts on the decoder still lost their via. Now 41 of 90 do, and there only one layer is left at the via.
+- **34.** `stayed` lists errors only. Warnings from before stay in `total`.
+- **74.** `stillOpen` is about the whole board, and not only about the nets of the draft.
+- **79.** A draft with nothing new ends with an error. So does one whose board got the same copper after the draft was made.
+- **67.** A length is below a limit when more than one nanometre is missing. With plain rounding two vias with a distance of 0.199999 mm became a false alarm, because the file rounds both places. On 29 boards with 30,214 findings nothing else changed but the gap of the journal, which is found now.
 - **45, left open.** `pdn`, `emi-filter`, `filter-damping`, and `port-events` still take half of the value. For a surge in `port-events` that is too little, unless the script gets a curve.
 - **68, 97.** Two diodes are as good as the net they lead into. That net needs 1 µF or a clamp, which takes up 1.2 µC of a pulse of 8 kV with 1.2 V. The same holds for a BAV99 now.
 - **93.** The note names clamps only, and not capacitors, whose voltage the line has already. The shares in `PortImmunity` count charge in both directions, so together they can be more than 100 %.

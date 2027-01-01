@@ -14,6 +14,9 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `keeps` takes the share of a ceramic capacitor at several voltages, such as `{"0V": 1, "12V": 0.5, "25V": 0.2}`, in `Simulation`, `PortImmunity`, `FrequencyResponse`, and scripts. One number for all voltages made the peak of a hot plug too low. A note says when the voltage goes beyond the last one.
 - `PortImmunity` says which share of a pulse each diode takes.
 - `kicad update-pcb` lists in `padSettings` what somebody had set on the pads of a part that gets a footprint, such as a solid connection to a zone, and whether it was kept. `--reset-pads` takes the pads as the library has them.
+- Scripts: `d.summary()`, `d.verify()`, and `apply` list with `alreadyThere` the new tracks and vias that the board has already.
+- Scripts: `d.verify()` and `apply` name with `stayed` the errors that were there before the draft, and `d.summary()` and `apply` name with `stillOpen` the nets that were.
+- Scripts: `unroute` names the pads of other parts that its tracks led to (`alsoAt`), and the tracks that stopped beside a pad and went too (`looseNear`).
 - Scripts: a `Shape` of a closed board outline or cutout has `segments`, its lines and arcs with their ends. `ends` is there for every line and arc that somebody drew, on any layer.
 - `board summary --overview` returns the outline, layers, and counts. Use `--limit` and `--offset` to page through footprints and nets. MCP accepts the same options through `board_summary`.
 - `tests run` and `tests single-run` accept `--summary` for JSON counts and a sample of findings, and `--report-json FILE` to save the complete report from that run. MCP uses `summary` and `report_json`.
@@ -34,6 +37,10 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `kicad update-pcb`: with another footprint of the same size, a text that was moved or changed on the board stays as it is. Otherwise `notes` names it.
 - `b.texts()` also lists texts without an id, with `textId: ()`. `set_text` says what is wrong with such a text, and `kicad update-pcb --refresh` gives it an id.
 - `find_free` with `almost` names everything in the way of a place. It left out what lay on one side of the point, so places looked nearly free that were not.
+- `apply` leaves out a track or via that the board has already, before it refused the whole draft.
+- `unroute` of a part leaves the vias that a neighbour needs to reach a plane.
+- `JLCPCBDFM` and `panel make` judge a gap at a limit alike wherever it is on the board. A gap of exactly 0.005 mm was found on a panel and not on its board.
+- `panel make` with tabs no longer says that a part is "closer than 0 mm to a V-cut".
 - The board of a draft (`d.as_board()`) keeps the `id` of tracks and vias, and new tracks have `ends`.
 - Schematic drafts: `all_sheets` also fills in the title blocks of sheets that later steps make.
 - Schematic drafts: a text on the empty main sheet no longer pushes the boxes of new sheets off the paper. The paper grows, as it does without the text.

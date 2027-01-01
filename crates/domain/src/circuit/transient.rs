@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use super::netlist::{current_of, voltage_of};
-use super::{refuse, Circuit, Element, Fallible, RawPlot};
+use super::{refuse, Circuit, Diode, Disturbance, Element, Fallible, RawPlot};
 use crate::chart::Scale;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -328,6 +328,38 @@ impl Transient {
         beyond.collect()
     }
 
+    /// The share of the charge of a pulse that goes through each diode, the largest
+    /// first. Charge that flows back counts as well, because a burst brings none
+    /// that stays. Empty when nothing comes in at the port.
+    pub fn shares_of_diodes(&self, port: &str) -> Vec<(&str, &Diode, f64)> {
+        let charge = |current: &[f64]| -> f64 {
+            let steps = self.time.windows(2).zip(current.windows(2));
+            steps
+                .map(|(time, own)| (time[1] - time[0]) * (own[0].abs() + own[1].abs()) / 2.0)
+                .sum()
+        };
+        let parts = || self.circuit.parts().iter().zip(&self.currents);
+        let mut pulse = vec![0.0; self.time.len()];
+        for (part, current) in parts().filter(|(part, _)| Disturbance::is_generator(&part.name)) {
+            // A current goes into the first end of a part.
+            let sign = match part.nets.iter().position(|net| net == port) {
+                Some(0) => -1.0,
+                Some(_) => 1.0,
+                None => continue,
+            };
+            let sums = pulse.iter_mut().zip(current);
+            sums.for_each(|(sum, own)| *sum += sign * own);
+        }
+        let all = charge(&pulse);
+        let shares = parts().filter_map(|(part, current)| match &part.element {
+            Element::Diode(diode) if all > 0.0 => Some((&*part.name, diode, charge(current) / all)),
+            _ => None,
+        });
+        let mut shares: Vec<_> = shares.collect();
+        shares.sort_by(|one, other| other.2.total_cmp(&one.2));
+        shares
+    }
+
     /// At most about `count` points of a curve. The highest and the lowest of
     /// each stretch are among them, so no peak gets lost.
     pub fn points(
@@ -398,7 +430,7 @@ fn peaks_of(values: &[f64], parts: impl Iterator<Item = Range<usize>>) -> Vec<us
 #[cfg(test)]
 mod tests {
     use super::super::tests::{circuit, part, resistor};
-    use super::super::{Breakdown, Diode, Drive};
+    use super::super::{Breakdown, Drive};
     use super::*;
 
     /// 2 Ω at a voltage of 0, 10, 0, and -10 V at 0, 1, 2, and 3 s.
@@ -467,6 +499,49 @@ mod tests {
             assert_eq!(result.beyond_the_datasheet(), [("D1", 5.0, 4.0)]);
             assert_eq!(clamp(forward, 5.0).beyond_the_datasheet(), []);
         }
+    }
+
+    #[test]
+    fn the_charge_of_a_pulse_is_divided_among_the_diodes() {
+        let diode = |breakdown: Option<f64>| {
+            Element::Diode(Diode {
+                forward: Some((0.9, 1.0)),
+                breakdown: breakdown.map(|volts| Breakdown {
+                    volts,
+                    ohms: None,
+                    known_to: None,
+                }),
+                capacitance: None,
+            })
+        };
+        let pulse = Element::Current(Drive::Constant(0.0));
+        let own = circuit(vec![
+            part("event discharge", ["GND", "A"], pulse),
+            part("event generator", ["A", "GND"], resistor(330.0)),
+            part("event feed", ["event supply", "A"], resistor(1.0)),
+            part("clamp", ["GND", "A"], diode(Some(24.0))),
+            part("bridge", ["A", "GND"], diode(None)),
+        ]);
+        let names = [
+            "time", "v(n2)", "v(n3)", "i(vi1)", "i(vi2)", "i(vi3)", "i(vi4)", "i(vi5)",
+        ];
+        let flat = |own: f64| vec![own, own];
+        let result = |amperes: [f64; 5]| {
+            let mut real = vec![vec![0.0, 1.0], flat(1.0), flat(1.0)];
+            real.extend(amperes.map(flat));
+            let plot = RawPlot {
+                names: names.map(String::from).into(),
+                real,
+                ..RawPlot::default()
+            };
+            Transient::new(own.clone(), plot, 1.0).unwrap()
+        };
+        // 10 A less the 2 A that stay in the generator. The supply is no pulse.
+        let some = result([10.0, 2.0, 5.0, -0.4, 6.0]);
+        let shares = some.shares_of_diodes("A");
+        let shares: Vec<_> = shares.iter().map(|(name, _, own)| (*name, *own)).collect();
+        assert_eq!(shares, [("bridge", 0.75), ("clamp", 0.05)]);
+        assert!(result([0.0; 5]).shares_of_diodes("A").is_empty());
     }
 
     #[test]

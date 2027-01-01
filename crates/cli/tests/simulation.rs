@@ -209,6 +209,22 @@ fn ngspice_disturbs_a_port() {
         "events": { "touch": { "kind": "esd", "level": "4kV" } },
         "expect": { "pin": { "signal": "pin", "max": "1V" } }
     });
+    // A chip that clamps at a lower voltage takes the pulse, and the clamp nothing.
+    let notes = |spec: &Value| run(spec).1["tests"][0]["notes"].to_string();
+    let alone = notes(&spec);
+    assert!(
+        alone.contains("4 kV: of the charge that comes in, tvs takes 100 %"),
+        "{alone}"
+    );
+    let mut chip = spec.clone();
+    chip["parts"]["chip"] = json!({ "kind": "diode", "nets": ["GND", "GPIO1"], "forward": 0.9, "at": 1, "breakdown": 3, "clamp": 4, "clamp_at": 20 });
+    let beside = notes(&chip);
+    assert!(
+        beside.contains("4 kV: of the charge that comes in, chip takes "),
+        "{beside}"
+    );
+    assert!(beside.contains("tvs takes less than 1 %"), "{beside}");
+
     let mut peaks = Vec::new();
     for henries in ["0.5nH", "2nH", "5nH"] {
         spec["parts"]["loop"]["value"] = henries.into();

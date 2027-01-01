@@ -145,6 +145,29 @@ fn the_title_block_is_filled_in() {
     assert!(error.contains("all_sheets is for rev"), "{error}");
 }
 
+#[test]
+fn a_sheet_that_comes_later_gets_what_all_sheets_say() {
+    let mut draft = supplied();
+    for own in [
+        json!({"name": "/", "rev": "A", "company": "Lab", "all_sheets": true}),
+        json!({"name": "/", "rev": "B", "all_sheets": true}),
+        json!({"name": "Sensors"}),
+        json!({"name": "Motor", "rev": "C"}),
+    ] {
+        let mut own = own;
+        own["kind"] = json!("sheet");
+        step(&mut draft, own);
+    }
+    let sheets = draft.as_basis().sheets();
+    let of = |name: &str| {
+        let mut sheets = sheets.as_array().unwrap().iter();
+        let own = sheets.find(|own| own["sheet"] == name).unwrap();
+        (own["rev"].clone(), own["company"].clone())
+    };
+    assert_eq!(of("/Sensors/"), (json!("B"), json!("Lab")));
+    assert_eq!(of("/Motor/"), (json!("C"), json!("Lab")));
+}
+
 /// A supply on the main sheet, joined with a load on another one.
 fn with_port() -> Draft {
     let mut own = draft();

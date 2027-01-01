@@ -512,7 +512,8 @@ impl Plan {
         Ok(())
     }
 
-    /// Says how pins are connected. Their lines are drawn anew.
+    /// Says how pins are connected. Their lines are drawn anew, and those of the boxes
+    /// between their sheets.
     pub fn set_style(&mut self, ends: &[End], style: LineStyle) {
         for end in ends {
             let sheet = self.schematic.pages[end.page].sheet;
@@ -526,6 +527,34 @@ impl Plan {
             }
             self.cut_line(end);
         }
+        let nets: BTreeSet<usize> = ends.iter().map(|end| self.net_of[end]).collect();
+        for net in nets {
+            if self.style_across(net) == Some(style) {
+                let ports = self.nets[net].ends.iter().filter(|end| end.is_port);
+                for port in ports.cloned().collect::<Vec<_>>() {
+                    self.cut_line(&port);
+                }
+            }
+        }
+    }
+
+    /// How pins of a net on more than one sheet are to be connected, when somebody
+    /// wants the same for all of them. It goes for the boxes between these sheets too.
+    pub(super) fn style_across(&self, net: usize) -> Option<LineStyle> {
+        let pins = self.nets[net].ends.iter().filter(|end| !end.is_port);
+        let mut styled = pins.filter_map(|end| {
+            let style = self.styles.get(end)?;
+            Some((self.schematic.pages[end.page].sheet, *style))
+        });
+        let (first, style) = styled.next()?;
+        let mut is_across = false;
+        for (sheet, own) in styled {
+            if own != style {
+                return None;
+            }
+            is_across |= sheet != first;
+        }
+        is_across.then_some(style)
     }
 
     /// Takes the line at a pin away. The pin stays on its net.

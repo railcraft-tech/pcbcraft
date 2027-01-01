@@ -1149,7 +1149,7 @@ impl Work<'_> {
         let loose = ends.iter().filter(|(end, _)| self.plan.loose.contains(end));
         let styled = |style: LineStyle| {
             let own = ends.iter();
-            let own = own.filter(|(end, _)| self.plan.styles.get(end) == Some(&style));
+            let own = own.filter(|(end, _)| self.style_of(end) == Some(style));
             own.map(|(_, item)| *item).collect()
         };
         Wish {
@@ -1162,6 +1162,16 @@ impl Work<'_> {
             apart: styled(LineStyle::Label),
             lined: styled(LineStyle::Line),
         }
+    }
+
+    /// How somebody wants a pin to be connected.
+    fn style_of(&self, end: &End) -> Option<LineStyle> {
+        let own = self.plan.styles.get(end).copied();
+        if own.is_some() || !end.is_port {
+            return own;
+        }
+        let net = self.ports.get(end).or_else(|| self.plan.net_of.get(end))?;
+        self.plan.style_across(*net)
     }
 
     /// Puts everything on the sheets.
@@ -1237,19 +1247,21 @@ impl Work<'_> {
     }
 
     fn places(&mut self, sheet: usize, page: usize, blocks: &[Block]) -> Vec<Option<Spot>> {
-        let is_new = self.plan.boxes.contains_key(&page);
-        let own = &mut self.schematic.sheets[sheet];
         let path = self.plan.path(page);
-        let is_empty = drawn(own, path).is_empty();
+        let before = self.plan.original.sheets.get(sheet);
+        let was_empty = before.is_none_or(|own| drawn(own, path).is_empty());
+        let own = &mut self.schematic.sheets[sheet];
         if self.plan.papers.contains(&sheet) {
             return own.pack(path, blocks);
         }
-        if is_empty && (is_new || own.pack(path, blocks).contains(&None)) {
-            own.choose_paper(blocks);
-        }
-        if is_new && !is_empty {
-            // Parts with a fixed place do not tell how much paper they need.
+        if self.plan.boxes.contains_key(&page) {
             own.paper = USUAL_PAPER;
+        }
+        // Somebody chose the paper for what was there before, and nobody for a text
+        // or a part that comes with the blocks.
+        let is_free = was_empty || drawn(own, path).is_empty();
+        if is_free && own.pack(path, blocks).contains(&None) {
+            own.choose_paper(path, blocks);
         }
         own.pack(path, blocks)
     }

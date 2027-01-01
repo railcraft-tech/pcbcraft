@@ -190,7 +190,7 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 
 | Stage | What | Done |
 |---|---|---|
-| 1 | Wrong answers: 33, 37, 39, 43, 45, 46, 54, 66, 68, 77, 83, 88, 93, 94, 95, 97, 98 | |
+| 1 | Wrong answers: 33, 37, 39, 43, 45, 46, 54, 66, 68, 77, 83, 88, 93, 94, 95, 97, 98 | 2027-01-01 |
 | 2 | Answers that leave something out: 34, 35, 36, 38, 44, 50, 51, 52, 55, 57, 58, 59, 63, 67, 70, 71, 72, 73, 74, 76, 79, 80, 81, 86, 89, 90, 91, 100, 101 | |
 | 3 | New ways: 47, 49, 60, 62, 69, 75, 78, 85, 87, 92, 99 | |
 | 4 | All suites, a run of both boards before and after, a review of the code | |

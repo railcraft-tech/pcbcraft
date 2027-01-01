@@ -56,6 +56,7 @@ For anything that asks the board more than one question, start with `let b = boa
 | Whether new copper fits | `b.check(#{ net: "GND", via: [20, 20] })`, `b.check(#{ net: "SIG", layer: "F.Cu", track: [[20, 20], [22, 20]] })` |
 | A free place for a via near a point, or what is in the way of one | `b.find_free(#{ near: [20, 20], net: "GND" })`: `free`, or `almost` with `inTheWay` and `missingMm` |
 | A place for a part of the board, with its pads | `b.find_place("R1", #{ near: [20, 20], rotation: [0, 90] })`, on a draft `d.find_place(...)` |
+| A place for a part on a dense board, from which its nets can be reached | `d.find_place("R1", #{ over_tracks: true, reach: true, radius: 3 })`: `mustMoveMm` of each place, `crosses`, and `ways` say which tracks and vias have to move, and how far. Without a place, `almost` names the parts that close it |
 | Better places for many parts at once | `d.arrange(#{ parts: ["C1", "R4"], within: 3 })` on a draft, see below |
 | Whether a pad can be left at all, and what closes it | `b.escape("U1", 5)`, `b.escape("U1")` for all pads |
 | How close parts and pins come to a case or a display, in space, also for a draft | `b.clearance_3d(#{ step: "case.step", at: [0, 0, -1.6], parts: ["J17"], pin_length: 2 })`, between parts `b.clearance_3d(#{ parts: ["J17"], to: ["DS1"] })`, on a draft `d.as_board().clearance_3d(...)` |

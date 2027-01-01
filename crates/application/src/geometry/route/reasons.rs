@@ -29,7 +29,8 @@ const ASIDE_MM: (f64, f64) = (1.0, 0.05);
 
 const NO_TIME: &str = "the time was over before the search for what is in the way; \
                        route of this net alone on the result says it";
-const NO_WAY: &str = "no way was found, not even one through copper of other nets: the edge of \
+pub(super) const NO_WAY: &str =
+    "no way was found, not even one through copper of other nets: the edge of \
                       the board closes it in, or the layers and vias that this run may use";
 
 /// Why a net is still open: the cheapest way through copper of others.
@@ -37,6 +38,15 @@ pub(super) struct Reason {
     pub laid: Laid,
     /// Its corners, or more points of it.
     pub way: Vec<Point>,
+}
+
+/// The cheapest way through copper of others, as an answer has it.
+pub(super) struct Cheapest {
+    /// All that is in the way is tracks and vias that can be moved.
+    pub movable: bool,
+    pub violations: Vec<Value>,
+    pub ends: Value,
+    pub reason: Reason,
 }
 
 /// What is left of the time for a search, so that some remains for the reasons.
@@ -95,35 +105,52 @@ impl Draft {
                 router.get_or_insert_with(|| Router::new(Site::new(self.copper(&job, grid))));
             let mut groups = groups.clone();
             groups.swap(0, index);
-            let Some((way, laid)) = router.in_the_way(&own.net, &groups) else {
+            let Some(found) = self.cheapest(router, &own.net, &groups) else {
                 answer["why"] = json!(NO_WAY);
                 continue;
             };
             let answer = answer.as_object_mut().expect("it was made above");
             answer.remove("why");
-            let worst = router.worst(&laid);
-            let pieces = worst.iter().map(|own| {
-                let other = own.measure.other?;
-                router.site.copper.piece_of(other)
-            });
-            let pieces: Vec<Option<Piece>> = pieces.collect();
-            // Without anything in the way nothing is there to be moved.
-            let movable = !pieces.is_empty() && pieces.iter().all(Option::is_some);
-            answer.insert("movable".into(), json!(movable));
-            let violations = self.told(&worst, &pieces, &laid);
-            answer.insert("violations".into(), json!(violations));
-            let scene = &router.site.copper.scene;
-            let points = way.steps.iter().map(|(_, cell)| scene.grid().point(*cell));
-            let points: Vec<Point> = points.collect();
-            let ends = [way.steps.first(), way.steps.last()].into_iter().flatten();
-            let ends = ends.map(|(layer, cell)| {
-                let layer = scene.layers().nth(*layer).map(|layer| layer.1);
-                json!({"at": point_json(scene.grid().point(*cell)), "layer": layer})
-            });
-            answer.insert("ends".into(), ends.collect());
-            first.get_or_insert(Reason { laid, way: points });
+            answer.insert("movable".into(), json!(found.movable));
+            answer.insert("violations".into(), json!(found.violations));
+            answer.insert("ends".into(), found.ends);
+            first.get_or_insert(found.reason);
         }
         Ok((answers, first))
+    }
+
+    /// The cheapest way from the first group of a net to any other, through
+    /// copper of others where it has to.
+    pub(super) fn cheapest(
+        &self,
+        router: &mut Router,
+        net: &str,
+        groups: &[Group],
+    ) -> Option<Cheapest> {
+        let (way, laid) = router.in_the_way(net, groups)?;
+        let worst = router.worst(&laid);
+        let pieces = worst.iter().map(|own| {
+            let other = own.measure.other?;
+            router.site.copper.piece_of(other)
+        });
+        let pieces: Vec<Option<Piece>> = pieces.collect();
+        let scene = &router.site.copper.scene;
+        let points = way.steps.iter().map(|(_, cell)| scene.grid().point(*cell));
+        let ends = [way.steps.first(), way.steps.last()].into_iter().flatten();
+        let ends = ends.map(|(layer, cell)| {
+            let layer = scene.layers().nth(*layer).map(|layer| layer.1);
+            json!({"at": point_json(scene.grid().point(*cell)), "layer": layer})
+        });
+        Some(Cheapest {
+            // Without anything in the way nothing is there to be moved.
+            movable: !pieces.is_empty() && pieces.iter().all(Option::is_some),
+            violations: self.told(&worst, &pieces, &laid),
+            ends: ends.collect(),
+            reason: Reason {
+                way: points.collect(),
+                laid,
+            },
+        })
     }
 
     /// In an attempt, name the first rule that is broken as what stopped it.

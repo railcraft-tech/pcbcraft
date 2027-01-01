@@ -1,7 +1,7 @@
 //! `find_place` of a board and of a draft: where a part fits with its own pads.
 
 use pcbcraft_application::geometry::{
-    point_from_json, Draft as Model, Face, FreeOptions, PlaceOptions,
+    point_from_json, Draft as Model, Face, FreeOptions, PlaceOptions, RouteOptions,
 };
 use rhai::{Dynamic, Map};
 use serde::Deserialize;
@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::api::Registrar;
 use super::board::{dynamic, thrown, Board};
 use super::draft::Draft;
+use super::routing::RouteArgs;
 use super::Fallible;
 
 #[derive(Deserialize)]
@@ -24,6 +25,26 @@ struct FindPlaceArgs {
     count: usize,
     rotation: Option<Rotations>,
     side: Option<Face>,
+    #[serde(default)]
+    over_tracks: bool,
+    reach: Option<Reach>,
+}
+
+/// `true`, or how to route from each place, with keys of `route`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Reach {
+    Usual(bool),
+    With(Box<RouteArgs>),
+}
+
+impl Reach {
+    fn options(self) -> anyhow::Result<Option<RouteOptions>> {
+        match self {
+            Self::Usual(asked) => Ok(asked.then(RouteOptions::default)),
+            Self::With(args) => args.for_ways().map(Some),
+        }
+    }
 }
 
 /// `90` or `[0, 90]`.
@@ -109,6 +130,8 @@ fn find((board, model): (&Board, &Model), reference: &str, args: Map) -> anyhow:
             .map(Rotations::all)
             .unwrap_or_default(),
         back: args.side.map(Face::is_back),
+        over_tracks: args.over_tracks,
+        ways: args.reach.map(Reach::options).transpose()?.flatten(),
     };
     let mut value = model.find_place(reference, &options)?;
     value["customRules"] = board.loaded().custom_rules().into();

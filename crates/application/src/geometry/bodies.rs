@@ -320,6 +320,8 @@ mod tests {
             },
             rotations: Vec::new(),
             back: None,
+            over_tracks: false,
+            ways: None,
         };
         for without in [&["R2"][..], &["R1"], &["R1", "R2"]] {
             let mut draft = draft(without);
@@ -348,6 +350,8 @@ mod tests {
             },
             rotations: vec![90.0],
             back: None,
+            over_tracks: false,
+            ways: None,
         };
         let found = draft(&["R1"]).find_place("R2", &options).unwrap();
         assert_eq!(found["places"], json!([]), "{found}");

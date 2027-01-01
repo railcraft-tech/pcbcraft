@@ -933,7 +933,8 @@ pub(super) fn missing<'a>(
     let Some(other) = other.filter(|other| other.source != Source::Edge) else {
         return short;
     };
-    if measure.gap > 0.0 {
+    // What overlaps can have a gap of a little more than nothing.
+    if measure.gap > SLACK {
         return short;
     }
     let depths = pieces.map(|piece| overlap_depth(piece, &other.occupied));

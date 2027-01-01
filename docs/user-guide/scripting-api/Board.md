@@ -138,8 +138,30 @@ d.items()
 | `rotation` | One rotation in degrees, or a list of them, of which the first that fits a place is taken. Without it, the one it has |
 | `side` | `"front"` or `"back"`. Without it, the one it is on |
 | `radius`, `step`, `count` | How far to look (5 mm), the distance between tried places (0.1 mm), and how many places at most (5) |
+| `over_tracks` | `true`: tracks and vias close no place, unless they are locked or in a group. The answer says which of them have to go |
+| `reach` | `true`: say of each place whether tracks get from there to the nets of the part. Or how to route them, with keys of [`route`](Draft.md#routenet): `reach: #{ via_in_pad: true }` |
 
-The answer has `places`, nearest first, each with `at`, `rotation`, `side`, and `distanceMm`. When there is none, `violations` and `overlaps` say what is in the way at `near`. The tracks of the part itself stay where they are and so can be in its way: take them away in a draft with `d.unroute(#{ part: "R1" })`, and ask `d.find_place`. It says nothing about whether the part can be connected there.
+The answer has `places`, nearest first, each with `at`, `rotation`, `side`, and `distanceMm`. When there is none, `violations` and `overlaps` say what is in the way at `near`, and `almost` lists the three places where least is missing, with `missingMm` and `inTheWay`: the parts that would have to move, and how far. The tracks of the part itself stay where they are and so can be in its way: take them away in a draft with `d.unroute(#{ part: "R1" })`, and ask `d.find_place`, or take `over_tracks`.
+
+On a dense board a free place is worth nothing when no track gets there, and the best place is often one where a track has to move a little. So ask for both together:
+
+```rhai
+let d = board().draft();
+let found = d.find_place("R1", #{ over_tracks: true, reach: true, radius: 3, rotation: [0, 90] });
+for place in found.places {
+    print(`${place.at}: ${place.mustMoveMm} mm to move`);
+    for track in place.crosses { print(`  a ${track.source} of ${track.net} by ${track.missingMm} mm`); }
+    for way in place.ways.filter(|way| !way.ok) { print(`  ${way.net}: ${way.violations}`); }
+}
+```
+
+| Key of a place | Meaning |
+|---|---|
+| `crosses` | With `over_tracks`: the tracks and vias that have to go or move, each once, as in `violations`, with `id` or `draft` and `missingMm` |
+| `ways` | With `reach`: for each net of the part the cheapest way from its pads to the rest of the net, with `net`, `pads`, `ok`, `lengthMm`, and `vias`. When it is not `ok`, `violations` and `movable` say what is in it, as in `missing` of [`route`](Draft.md#routenet), or `why` says that there is none. A net without another pad is left out |
+| `mustMoveMm` | All that is missing in `crosses` and `ways` together, each thing once |
+
+With these two keys the places come in another order: the one with the least `mustMoveMm` first, where a millimetre farther away counts as 0.02 mm, and last those with something in a way that nobody can move. With `reach` only the nearest places are looked at, or those with the least in `crosses`, four times as many as `count`, because each costs a search for each net. That takes some tenths of a second for a place on a large board. Each way is looked for alone, so two of them may want the same gap.
 
 ### .escape(reference, pad)
 

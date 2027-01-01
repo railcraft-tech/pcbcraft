@@ -1832,6 +1832,11 @@ fn a_place_for_a_part_is_one_that_a_move_takes() {
         let d = board().draft();
         d.unroute(#{ part: "R1" });
         let found = d.find_place("R1", #{ near: [20, 17], rotation: [0, 90], count: 2 });
+        let told = d.find_place("R1", #{ over_tracks: true, reach: #{ width: 0.25, diameter: 0.6, drill: 0.3 }, count: 1 });
+        let place = told.places[0];
+        if place.ways.is_empty() || place.crosses.len() != 0 { throw place.to_json(); }
+        try { d.find_place("R1", #{ reach: #{ net: "SIG" } }); throw "a net is no way"; }
+        catch (err) { if !`${err}`.contains("without net") { throw err; } }
         emit([found.places.len(), 2]);
         for place in found.places {
             let trial = d;

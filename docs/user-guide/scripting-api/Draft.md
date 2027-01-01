@@ -59,7 +59,7 @@ Or return the draft from the function: `d = add_vias(d);`.
 |---|---|
 | `ok` | No rule is broken |
 | `added`, `id` | Whether the change is in the draft now, and its number, or `()` |
-| `violations` | What is in the way: `rule`, `gapMm`, `requiredMm`, `at`, and the object with its `net`, `ref`, and `pad`. `id` is that of a track or via of the board, as `unroute(#{ ids })` takes it, and `draft` the number of a change of this draft |
+| `violations` | What is in the way: `rule`, `gapMm`, `requiredMm`, `at`, and the object with its `net`, `ref`, and `pad`. `id` is that of a track or via of the board, as `unroute(#{ ids })` takes it, and `draft` the number of a change of this draft. For a part that is moved also `missingMm`, how much farther away the object would have to be |
 | `cutsPours` | Pours of other nets it goes through. KiCad refills them around it |
 | `narrowGaps` | Gaps to a track, via, or pad of the same net that are too narrow to be etched: `gapMm`, `requiredMm`, `at`, and the object. No rule of KiCad is about them, so `ok` does not count them. Make the two meet, or keep them apart. The width asked for is the least clearance of the board, or 0.1 mm without one |
 | `customRules` | The project has [custom rules](../geometry.md#custom-rules) in a `.kicad_dru` file. The check follows them, and a violation of one has its name in `customRule` |

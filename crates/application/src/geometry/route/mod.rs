@@ -13,6 +13,7 @@ mod improve;
 mod lay;
 mod pieces;
 mod plan;
+mod reach;
 mod reasons;
 mod returns;
 mod router;
@@ -34,6 +35,7 @@ use serde_json::{json, Value};
 
 pub use self::cuts::Cuts;
 pub use self::improve::ImproveOptions;
+pub(super) use self::reach::Ways;
 pub use self::wishes::{Avoid, Costs, Pitch};
 
 use self::copper::{Copper, Scene, Tools};

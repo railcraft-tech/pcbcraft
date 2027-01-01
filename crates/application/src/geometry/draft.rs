@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 use super::areas::zone_json;
 use super::attempt::{Attempt, Block};
 use super::check::{
-    caught, check_among, close, least_gap, measure_json, near, place, reach, violations_json,
-    Candidate, Measure, Owners, Placed,
+    caught, check_among, close, least_gap, measure_json, missing, near, place, reach,
+    violations_json, violations_with, Candidate, Measure, Owners, Placed,
 };
 use super::dump::round_mm;
 use super::own_rules::Own;
@@ -705,6 +705,16 @@ impl Draft {
     }
 
     pub(super) fn check_part(&self, reference: &str) -> Checked {
+        self.check_part_with(reference, &|_| true)
+    }
+
+    /// [`Self::check_part`] with some of what may be in the way, as indexes of
+    /// shapes. None stands for a rule that is about no other thing.
+    pub(super) fn check_part_with(
+        &self,
+        reference: &str,
+        counts: &dyn Fn(Option<usize>) -> bool,
+    ) -> Checked {
         let board = &*self.board;
         let owners = self.owners(None);
         let shapes: Vec<&Shape> = self.part_shapes(reference).collect();
@@ -746,13 +756,21 @@ impl Draft {
         let caught = areas.flat_map(|area| caught(board, area, &among));
         by_pad.entry("").or_default().extend(caught);
         let told = |pad: &str, measures: Vec<Measure>| {
-            let mut places = violations_json(board, measures, owners);
-            for place in places.iter_mut().filter(|_| !pad.is_empty()) {
-                place["ownPad"] = json!(pad);
-            }
-            places
+            violations_with(board, measures, owners, |measure, place| {
+                if !pad.is_empty() {
+                    place["ownPad"] = json!(pad);
+                }
+                if let Some(other) = measure.other.map(|index| &board.shapes[index]) {
+                    let own = shapes.iter().filter(|own| {
+                        own.pad.as_deref().unwrap_or_default() == pad && is_beside(own, other)
+                    });
+                    let missing = missing(measure, Some(other), own.map(|own| &own.occupied));
+                    place["missingMm"] = json!(round_mm(missing));
+                }
+            })
         };
-        for (pad, measures) in by_pad {
+        for (pad, mut measures) in by_pad {
+            measures.retain(|measure| counts(measure.other));
             check.violations.extend(told(pad, measures.clone()));
             check.measures.extend(measures);
         }
@@ -1394,6 +1412,14 @@ pub(super) fn yard_overlap(one: &Shape, other: &Shape) -> f64 {
     let yards = yards.filter(|shape| shape.source == Source::Courtyard);
     let lines: f64 = yards.filter_map(|yard| yard.width).sum();
     lines / 2.0 + YARD_TOUCH
+}
+
+/// Whether two shapes are on one layer, or one of them is a hole.
+fn is_beside(own: &Shape, other: &Shape) -> bool {
+    own.layer == other.layer
+        || [own, other]
+            .iter()
+            .any(|shape| shape.source == Source::Hole)
 }
 
 /// The rule about courtyards that a shape would break beside another one if it

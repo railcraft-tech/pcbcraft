@@ -24,6 +24,9 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - Scripts: `unroute` names the pads of other parts that its tracks led to (`alsoAt`), and the tracks that stopped beside a pad and went too (`looseNear`).
 - Scripts: `covers` of a text also names the part that will stand on it (`what: "body"`), and what is nearer than the silkscreen clearance of the board, with `gapMm`. The lines of its own part count for a text that was moved.
 - Scripts: `move`, `move_all`, and `d.summary()` name with `overlaps` the parts that a part lies on without breaking a rule, because a footprint has no courtyard.
+- Scripts: `find_place` takes `over_tracks: true`, so that tracks and vias close no place, and `reach: true`, which says of each place whether tracks get from there to the nets of the part. The answer names what has to move, and how far, and begins with the place where that is least.
+- Scripts: when nothing fits, `find_place` lists with `almost` the places where least is missing, and the parts that close them.
+- Scripts: the `violations` of a part that is moved have `missingMm`, how much farther away each thing would have to be.
 - Scripts: `route` and `autoroute` say for each thing in the way of an open net how much is missing (`missingMm`), and for a via where it would be out of the way (`moveTo`). When no reason is known, `why` says it.
 - Scripts: `hints` of `route`, `autoroute`, and `improve` names what the board does and the run was not allowed to do, such as vias in pads or smaller vias than the net class has. On a dense board these settings decided more than the time.
 - Scripts and `geometry check`: an entry of `violations` has the `id` of the track or via of the board.
@@ -53,7 +56,7 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `kicad update-pcb --refresh` keeps how pads join a zone, their clearances, margins, and teardrops, where the library says nothing about them. They were lost without a word.
 - `kicad update-pcb`: with another footprint of the same size, a text that was moved or changed on the board stays as it is. Otherwise `notes` names it.
 - `b.texts()` also lists texts without an id, with `textId: ()`. `set_text` says what is wrong with such a text, and `kicad update-pcb --refresh` gives it an id.
-- `find_free` with `almost` names everything in the way of a place. It left out what lay on one side of the point, so places looked nearly free that were not.
+- `find_free` with `almost` names everything in the way of a place. It left out what lay on one side of the point, so places looked nearly free that were not. `missingMm` was also too small for some things that the via would lie on: only the clearance, without the way out of them.
 - `apply` leaves out a track or via that the board has already, before it refused the whole draft.
 - `unroute` of a part leaves the vias that a neighbour needs to reach a plane.
 - `JLCPCBDFM` and `panel make` judge a gap at a limit alike wherever it is on the board. A gap of exactly 0.005 mm was found on a panel and not on its board.

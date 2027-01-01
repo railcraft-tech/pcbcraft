@@ -22,7 +22,7 @@ pub(super) enum Movable {
 }
 
 /// What stays where it is.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Stay {
     nets: BTreeSet<String>,
     /// The vias of this net, because signals need them where they are.

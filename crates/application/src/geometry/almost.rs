@@ -9,14 +9,11 @@ use serde_json::{json, Value};
 use super::check::{close, in_the_way, reach, Measure, Owners, Placed};
 use super::draft::point_json;
 use super::dump::round_mm;
-use super::free::places_around;
+use super::free::{pick, places_around, FARTHER};
 
 /// Rows and columns that are tried at most from the middle to the side. All
 /// that is wrong with a place is measured, which takes longer than to say no.
-const SIDE: f64 = 25.0;
-/// What is missing counts more than how far away the place is: a millimetre
-/// farther is worth as much as this.
-const FARTHER: f64 = 0.02;
+pub(super) const SIDE: f64 = 25.0;
 
 /// A place that breaks some rules.
 struct Almost {
@@ -39,6 +36,15 @@ impl Almost {
             "missingMm": round_mm(self.missing),
             "inTheWay": in_the_way(board, via, self.broken, Owners::default()),
         })
+    }
+}
+
+/// Whether nothing that moves away helps: the place is outside of the board, or
+/// a rule closes it altogether.
+pub(super) fn is_hopeless(board: &BoardGeometry, measure: &Measure) -> bool {
+    match measure.other.map(|index| &board.shapes[index]) {
+        Some(other) => other.source == Source::Edge && measure.gap <= 0.0,
+        None => true,
     }
 }
 
@@ -66,11 +72,7 @@ pub(super) fn almost_json(
         let mut measures = via.measures(board, &among, rules, Owners::default());
         measures.extend(via.bad_joints(board, &among, rules, Owners::default()));
         measures.retain(Measure::broken);
-        let is_hopeless = |own: &Measure| match own.other.map(|index| &board.shapes[index]) {
-            Some(other) => other.source == Source::Edge && own.gap <= 0.0,
-            None => true,
-        };
-        if measures.is_empty() || measures.iter().any(is_hopeless) {
+        if measures.is_empty() || measures.iter().any(|own| is_hopeless(board, own)) {
             continue;
         }
         let missing = measures.iter().map(|own| via.missing(board, own));
@@ -82,16 +84,7 @@ pub(super) fn almost_json(
         });
     }
     found.sort_by(|one, other| one.price().total_cmp(&other.price()));
-    let mut chosen: Vec<Almost> = Vec::new();
-    for own in found {
-        if chosen.len() == count {
-            break;
-        }
-        // Two answers closer than the via itself would be the same answer.
-        if chosen.iter().all(|have| distance(have.at, own.at) >= apart) {
-            chosen.push(own);
-        }
-    }
+    let chosen = pick(found, |own| own.at, (apart, count), |_| true);
     let told = chosen.into_iter().map(|own| own.json(board, &mut via));
     Ok(told.collect())
 }

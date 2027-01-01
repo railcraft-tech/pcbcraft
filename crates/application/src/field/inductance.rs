@@ -112,7 +112,8 @@ pub fn inductance(
 }
 
 /// Around a loop: from some pads through a part and back to other pads of a net.
-/// `None` when no copper joins them, or when nobody can say.
+/// Returns an error when the estimate is unavailable, including when no copper
+/// joins the pads or the model exceeds the EMC solver's piece limit.
 pub(crate) fn loop_nh(plate: Plate, from: &[usize], through: &str, to: &[usize]) -> Result<f64> {
     // At most 4,096 pieces in the dense solver for an EMC report. Its
     // matrices and temporary copies grow quadratically with that count.

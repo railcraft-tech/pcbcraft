@@ -187,8 +187,7 @@ impl CommandOutput {
     }
 }
 
-/// MCP refuses a text reply longer than this. A model reads every byte of it,
-/// and a whole-board dump is megabytes.
+/// The combined budget for MCP's answer and notes. The answer gets first use.
 pub const MCP_TEXT_BYTES: usize = 256 << 10;
 const MCP_NOTE_BYTES: usize = 16 << 10;
 
@@ -218,9 +217,16 @@ fn limit_notes(notes: &mut String, limit: usize) {
         return;
     }
     const NOTICE: &str = "\nAdditional notes omitted.\n";
-    let end = notes.floor_char_boundary(limit.saturating_sub(NOTICE.len()));
-    notes.truncate(end);
-    notes.push_str(&NOTICE[..NOTICE.len().min(limit)]);
+    if limit < NOTICE.len() {
+        let tail = notes.ceil_char_boundary(notes.len() - limit);
+        notes.drain(..tail);
+        return;
+    }
+    // Keep the first context and the last diagnostics.
+    let remaining = limit - NOTICE.len();
+    let head = notes.floor_char_boundary(remaining / 2);
+    let tail = notes.ceil_char_boundary(notes.len() - (remaining - head));
+    notes.replace_range(head..tail, NOTICE);
 }
 
 /// Emitted and MCP images are shrunk to at most this many pixels on the longer side.
@@ -501,9 +507,6 @@ impl Outcome {
             images: Vec::new(),
             text_refused: false,
         };
-        if frontend == Frontend::Mcp {
-            limit_notes(&mut output.stderr, MCP_NOTE_BYTES);
-        }
         output.take(self.product, frontend);
         // An agent keeps answers from many calls and has to know how old each
         // is. In a terminal only the warning is worth a line.
@@ -515,12 +518,11 @@ impl Outcome {
             }
         }
         if frontend == Frontend::Mcp {
-            if output.stdout.len() + output.stderr.len() > MCP_TEXT_BYTES
-                && !output.stdout.is_empty()
-            {
+            if output.stdout.len() > MCP_TEXT_BYTES {
                 output.text_limit();
             }
-            limit_notes(&mut output.stderr, MCP_TEXT_BYTES - output.stdout.len());
+            let notes_budget = MCP_NOTE_BYTES.min(MCP_TEXT_BYTES - output.stdout.len());
+            limit_notes(&mut output.stderr, notes_budget);
         }
         output
     }
@@ -732,8 +734,30 @@ mod tests {
             .deliver(Frontend::Mcp);
         assert_eq!(response.code, 0);
         assert_eq!(response.stdout, "42\n");
-        assert!(response.stderr.ends_with("Additional notes omitted.\n"));
+        assert!(response.stderr.contains("Additional notes omitted."));
+        assert!(response.stderr.len() <= MCP_NOTE_BYTES);
         assert!(response.stdout.len() + response.stderr.len() < MCP_TEXT_BYTES);
+    }
+
+    #[test]
+    fn mcp_keeps_an_answer_that_fits_and_shortens_its_notes() {
+        let answer = "x".repeat(250_000);
+        let notes = "żółć\n".repeat(1600) + "last note\n";
+        assert!(notes.len() <= MCP_NOTE_BYTES);
+        assert!(answer.len() + notes.len() > MCP_TEXT_BYTES);
+        let response = Outcome::status(0, answer.clone(), notes).deliver(Frontend::Mcp);
+        assert_eq!(response.code, 0);
+        assert_eq!(response.stdout, answer);
+        assert!(response.stderr.starts_with("żółć\n"));
+        assert!(response.stderr.contains("Additional notes omitted."));
+        assert!(response.stderr.ends_with("last note\n"));
+        assert!(response.stdout.len() + response.stderr.len() <= MCP_TEXT_BYTES);
+
+        let response =
+            Outcome::status(0, "x".repeat(MCP_TEXT_BYTES), "note\n").deliver(Frontend::Mcp);
+        assert_eq!(response.code, 0);
+        assert_eq!(response.stdout.len(), MCP_TEXT_BYTES);
+        assert!(response.stderr.is_empty());
     }
 
     #[test]

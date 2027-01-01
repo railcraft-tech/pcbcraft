@@ -93,13 +93,18 @@ fn tool_error(tool: &Tool, outcome: &Outcome, position: Position) -> Box<EvalAlt
         Product::Text(text)
         | Product::Data {
             text: Some(text), ..
-        } => text.trim_end(),
-        _ => "",
+        } => text.trim_end().to_owned(),
+        Product::Data { value, .. } => value.to_string(),
+        _ => String::new(),
     };
     let notes = outcome.notes.trim_end();
     let notes = notes.strip_prefix("pcbcraft: ").unwrap_or(notes);
-    let message = if notes.is_empty() { output } else { notes };
-    thrown(tool.name, outcome.code, message, output, position)
+    let message = if notes.is_empty() {
+        output.as_str()
+    } else {
+        notes
+    };
+    thrown(tool.name, outcome.code, message, &output, position)
 }
 
 /// A `ToolError` map, thrown by a tool or by a method that answers like one.

@@ -434,6 +434,10 @@ fn a_short_test_report_keeps_the_exit_code_and_saves_the_full_json() {
     assert_eq!(short["summary"], full["summary"]);
     assert_eq!(short["ok"], false);
     assert_eq!(
+        short["reportJson"],
+        board.0.join("report.json").to_str().unwrap()
+    );
+    assert_eq!(
         short["findingCount"],
         full["findings"].as_array().unwrap().len()
     );
@@ -449,6 +453,66 @@ fn a_short_test_report_keeps_the_exit_code_and_saves_the_full_json() {
     let exists = board.run(&args, spec);
     assert!(!exists.status.success());
     assert_eq!(std::fs::read(board.0.join("report.json")).unwrap(), saved);
+}
+
+#[test]
+fn failure_to_save_json_keeps_the_test_results_and_junit() {
+    let board = Board::new("report-write-failure");
+    let tests = board.0.join("tests/pcbcraft");
+    std::fs::create_dir_all(&tests).unwrap();
+    std::fs::write(
+        tests.join("dfm.json"),
+        r#"{"type":"JLCPCBDFM","spec":{"project":"../../board.kicad_pro"}}"#,
+    )
+    .unwrap();
+    let output = board.run(
+        &[
+            "tests",
+            "run",
+            "--summary",
+            "--report-json",
+            "known.json",
+            "--save-baseline",
+            "known.json",
+            "--junit-xml",
+            "report.xml",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let short: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(short["ok"], true);
+    assert_eq!(short["summary"]["failed"], 0);
+    assert!(short.get("reportJson").is_none());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("cannot create"),
+        "{output:?}"
+    );
+    let junit = std::fs::read_to_string(board.0.join("report.xml")).unwrap();
+    assert!(
+        junit.contains("<testcase") && junit.contains("failures=\"0\""),
+        "{junit}"
+    );
+    let baseline: Value =
+        serde_json::from_slice(&std::fs::read(board.0.join("known.json")).unwrap()).unwrap();
+    assert_eq!(baseline["version"], 1);
+
+    let caught = board.json(&[
+        "script",
+        "run",
+        "-e",
+        r#"let report = ();
+try {
+    tests_single_run(#{ type_name: "JLCPCBDFM", spec: #{ project: "board.kicad_pro" },
+                        summary: true, save_baseline: "script-baseline.json",
+                        report_json: "script-baseline.json" });
+} catch (error) {
+    report = parse_json(error.output);
+}
+report"#,
+    ]);
+    assert_eq!(caught["ok"], true);
+    assert!(caught.get("reportJson").is_none());
 }
 
 #[test]

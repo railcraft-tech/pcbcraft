@@ -392,17 +392,27 @@ fn execute(
             }
         }
         // Correcting a file comes first: until then nobody knows what it finds.
-        let code = match (totals.broken.is_empty(), totals.failed) {
+        let mut code = match (totals.broken.is_empty(), totals.failed) {
             (false, _) => 2,
             (true, 0) => 0,
             (true, _) => 1,
         };
         let data = (format == OutputFormat::Json || report_path.is_some())
             .then(|| RunReport::new(lines, &totals, counts));
-        if let (Some(path), Some(data)) = (&report_path, &data) {
-            write_json_report(path, data)?;
-            stderr.push_str(&wrote(path));
-        }
+        let saved_report = report_path
+            .as_deref()
+            .zip(data.as_ref())
+            .and_then(|(path, data)| match write_json_report(path, data) {
+                Ok(()) => {
+                    stderr.push_str(&wrote(path));
+                    Some(path)
+                }
+                Err(err) => {
+                    stderr.push_str(&format!("pcbcraft: {err:#}\n"));
+                    code = code.max(1);
+                    None
+                }
+            });
         if let Some(data) = data.filter(|_| format == OutputFormat::Json) {
             if totals.failed > 0 {
                 stderr.push_str(&format!(
@@ -414,8 +424,10 @@ fn execute(
                 stderr.push_str(&format!(
                     "{} test files could not run, see {}\n",
                     totals.broken.len(),
-                    if output.short {
+                    if output.short && saved_report.is_some() {
                         "brokenCount and the full report"
+                    } else if output.short {
+                        "brokenCount"
                     } else {
                         "broken"
                     }
@@ -425,7 +437,7 @@ fn execute(
                 notes: stderr,
                 code,
                 ..if output.short {
-                    Outcome::json(report_summary(&data, report_path.as_deref()))?
+                    Outcome::json(report_summary(&data, saved_report))?
                 } else {
                     Outcome::serialized(&data)?
                 }
@@ -457,7 +469,7 @@ fn report_summary(data: &RunReport, path: Option<&Path>) -> serde_json::Value {
             }
         }
     }
-    serde_json::json!({
+    let mut summary = serde_json::json!({
         "ok": data.ok,
         "summary": data.summary,
         "baseline": data.baseline,
@@ -466,13 +478,17 @@ fn report_summary(data: &RunReport, path: Option<&Path>) -> serde_json::Value {
         "findingCount": data.findings.len(),
         "omittedFindings": data.findings.len() - sample.len(),
         "findings": sample,
-        "reportJson": path,
-    })
+    });
+    if let Some(path) = path {
+        summary["reportJson"] = serde_json::json!(path);
+    }
+    summary
 }
 
 fn write_json_report(path: &Path, report: &RunReport) -> Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create report directory {}", parent.display()))?;
     }
     let file =
         fs::File::create_new(path).with_context(|| format!("cannot create {}", path.display()))?;

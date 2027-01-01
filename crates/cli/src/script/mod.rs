@@ -132,7 +132,12 @@ fn run_here(cwd: &Path, request: Request, cancel: Option<Arc<AtomicBool>>) -> Ou
     let code = match outcome.and_then(|value| session.emit(value)) {
         Ok(()) => 0,
         Err(err) => {
-            session.note(&error_text(&err, &request.source, &request.limits));
+            let error = error_text(&err, &request.source, &request.limits);
+            if request.frontend == Frontend::Mcp {
+                // The runtime error has priority over the notes of earlier tools.
+                return session.finish(1).after(&error);
+            }
+            session.note(&error);
             1
         }
     };

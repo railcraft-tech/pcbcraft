@@ -286,7 +286,7 @@ let answer = d.improve(#{ within: 0.5, stay: ["C1"], time: 20 });
 | `before`, `after` | How good the draft was and is: `missing`, the connections that are still to be made on the whole board, `lengthMm` of all tracks, and `vias`. Fewer missing ones count first, then length and vias, a via as 1.5 mm |
 | `steps` | What it did, in this order: `net`, `did` (`route`, `clear`, or `move`), and `open`, the nets that were open after it. `clear` has `at` and `radiusMm`, `move` has `ref`, `from`, and `to` |
 | `parts` | The parts that are somewhere else now, with `at`, `rotation`, `side`, and `movedMm` |
-| `moved`, `dropped`, `shorter` | As for [`route`](#routeargs) with `push` |
+| `moved`, `dropped`, `shorter` | As for [`route`](#routenet) with `push` |
 | `narrower` | The nets among them that are not as wide as before somewhere |
 | `lengthMm`, `vias`, `widthsMm`, `ids` | What is new, with the length for each width |
 | `tried`, `outOfTime` | How many steps were tried, and whether there was more to try |

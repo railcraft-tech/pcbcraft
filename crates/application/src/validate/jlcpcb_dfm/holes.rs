@@ -4,12 +4,12 @@ use std::collections::{HashMap, HashSet};
 
 use pcbcraft_domain::fab::Limits;
 use pcbcraft_domain::geometry::{
-    boundary_gap, contains, distance, filled_separation, outline_window, window_gap, BoardGeometry,
-    Outline, PadForm, Point, Shape, Source, Window,
+    boundary_gap, contains, distance, filled_separation, is_below, outline_window, window_gap,
+    BoardGeometry, Outline, PadForm, Point, Shape, Source, Window,
 };
 
 use super::copper::Copper;
-use super::{is_outer, same_pad, shape_name, Band, Check, Site, CONTACT, SEARCH};
+use super::{is_contact, is_outer, same_pad, shape_name, Band, Check, Site, SEARCH};
 use crate::validate::spatial::board_box;
 
 /// A via pad and its drill share a centre within this distance.
@@ -454,7 +454,7 @@ pub(super) fn castellated<'h, 'a>(
             continue;
         }
         let cut = !contains(&outer.occupied, hole.center)
-            || boundary_gap(&hole.shape.occupied, &outer.occupied).distance < CONTACT;
+            || is_contact(boundary_gap(&hole.shape.occupied, &outer.occupied).distance);
         if !cut {
             continue;
         }
@@ -519,7 +519,7 @@ pub(super) fn hole_spacing_line(holes: &[Hole<'_>], via: bool, minimum: f64) -> 
             if via && !hole.via && !other.via {
                 continue;
             }
-            if window_gap(*window, *other_window) + 1e-6 >= minimum {
+            if !is_below(window_gap(*window, *other_window), minimum) {
                 continue;
             }
             let gap = filled_separation(&hole.shape.occupied, &other.shape.occupied);

@@ -163,6 +163,31 @@ fn smd_pads_closer_than_0_15_mm_fail() {
 }
 
 #[test]
+fn a_gap_at_a_limit_is_judged_alike_everywhere_on_the_board() {
+    let findings = |x: f64, gap: f64| {
+        let middle = Point::new(x, 50.0);
+        let beside = Point::new(x + 0.25 + gap + 0.3, 50.0);
+        let via = Outline::Circle {
+            center: beside,
+            radius: 0.3,
+        };
+        let board = two_layer(vec![
+            pad("R1", "1", "SIG", middle),
+            shape(Source::Via, "F.Cu", Some("GND"), via),
+        ]);
+        line(&board, &spec(), "different-net-spacing").details.len()
+    };
+    for step in 0..200 {
+        let x = 100.0 + 0.73 * f64::from(step);
+        // What is nearer touches, and a short is for the DRC.
+        assert_eq!(findings(x, 0.004_998), 0, "{x}");
+        assert_eq!(findings(x, 0.005), 1, "{x}");
+        assert_eq!(findings(x, 0.099_998), 1, "{x}");
+        assert_eq!(findings(x, 0.1), 0, "{x}");
+    }
+}
+
+#[test]
 fn a_two_layer_one_ounce_board_uses_a_0_10_mm_track_floor() {
     let floors = floors(&two_layer(Vec::new()), &spec()).unwrap();
     assert!((floors.track_width_mm - 0.10).abs() < 1e-9);

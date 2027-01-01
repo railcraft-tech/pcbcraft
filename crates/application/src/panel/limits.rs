@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use pcbcraft_domain::fab::FabProfile;
-use pcbcraft_domain::geometry::{outline_window, Source, Window};
+use pcbcraft_domain::geometry::{is_below, outline_window, Source, Window};
 use pcbcraft_domain::panel::{Cut, Layout, Side};
 use serde_json::{json, Value};
 
@@ -61,13 +61,15 @@ fn broken_by(fab: &FabProfile, layout: &Layout, source: &PanelSource) -> (Vec<Va
     let wishes = layout.wishes;
     match wishes.cut {
         Cut::Tabs => {
-            if let Some(least) = limits.gap_mm.filter(|least| wishes.gap_mm < least - 1e-9) {
+            let gap_mm = limits.gap_mm;
+            if let Some(least) = gap_mm.filter(|least| is_below(wishes.gap_mm, *least)) {
                 breaks.push(format!(
                     "the gap of {} mm is under {least} mm",
                     hundredths(wishes.gap_mm)
                 ));
             }
-            if let Some(least) = limits.tab_mm.filter(|least| wishes.tab_mm < least - 1e-9) {
+            let tab_mm = limits.tab_mm;
+            if let Some(least) = tab_mm.filter(|least| is_below(wishes.tab_mm, *least)) {
                 breaks.push(format!(
                     "a tab of {} mm is under {least} mm, the least for one with holes",
                     hundredths(wishes.tab_mm)
@@ -77,7 +79,7 @@ fn broken_by(fab: &FabProfile, layout: &Layout, source: &PanelSource) -> (Vec<Va
         Cut::VCut => {
             let (width, height) = (layout.window.width(), layout.window.height());
             if let Some((least, most)) = limits.v_cut_side_mm {
-                if width.min(height) < least - 1e-9 || width.max(height) > most + 1e-9 {
+                if is_below(width.min(height), least) || is_below(most, width.max(height)) {
                     breaks.push(format!(
                         "a panel with V-cuts has {least} to {most} mm on each side, and this one is {} x {} mm",
                         hundredths(width),
@@ -86,13 +88,14 @@ fn broken_by(fab: &FabProfile, layout: &Layout, source: &PanelSource) -> (Vec<Va
                 }
             }
             let thickness = source.make.thickness_mm.zip(limits.v_cut_thickness_mm);
-            if let Some((own, least)) = thickness.filter(|(own, least)| own < least) {
+            if let Some((own, least)) = thickness.filter(|(own, least)| is_below(*own, *least)) {
                 breaks.push(format!(
                     "a board of {own} mm is too thin for V-cuts, which need {least} mm"
                 ));
             }
             let step = layout.board.width().min(layout.board.height());
-            if let Some(least) = limits.v_cut_spacing_mm.filter(|least| step < *least) {
+            let spacing_mm = limits.v_cut_spacing_mm;
+            if let Some(least) = spacing_mm.filter(|least| is_below(step, *least)) {
                 breaks.push(format!(
                     "two V-cuts are {} mm apart, and {least} mm is the least",
                     hundredths(step)
@@ -103,13 +106,10 @@ fn broken_by(fab: &FabProfile, layout: &Layout, source: &PanelSource) -> (Vec<Va
         }
     }
     let to_part = limits.v_cut_to_part_mm.filter(|_| wishes.cut == Cut::VCut);
-    let (over, near) = parts(layout, source, to_part.unwrap_or(0.0));
-    if !near.is_empty() {
-        breaks.push(format!(
-            "closer than {} mm to a V-cut: {}",
-            to_part.unwrap_or(0.0),
-            listed(&near)
-        ));
+    let (over, near) = parts(layout, source, to_part);
+    if let Some(least) = to_part.filter(|_| !near.is_empty()) {
+        let near = listed(&near);
+        breaks.push(format!("closer than {least} mm to a V-cut: {near}"));
     }
     (over, breaks)
 }
@@ -147,7 +147,7 @@ fn copper(layout: &Layout, source: &PanelSource, least: f64) -> Option<String> {
         let mut is_near = false;
         for side in &held {
             let gap = -past(layout.board, *side, own);
-            if gap < least - 1e-6 {
+            if is_below(gap, least) {
                 nearest = nearest.min(gap);
                 sides.insert(side.as_str());
                 is_near = true;
@@ -165,8 +165,8 @@ fn copper(layout: &Layout, source: &PanelSource, least: f64) -> Option<String> {
 }
 
 /// Parts that reach over an edge with something beside it, and names of parts
-/// that are closer than `least` to one.
-fn parts(layout: &Layout, source: &PanelSource, least: f64) -> (Vec<Value>, Vec<String>) {
+/// that are closer than `least` to one, when there is such a limit.
+fn parts(layout: &Layout, source: &PanelSource, least: Option<f64>) -> (Vec<Value>, Vec<String>) {
     let held = held(layout);
     let (mut over, mut near) = (Vec::new(), Vec::new());
     for (part, shapes) in body_shapes(&source.geometry) {
@@ -177,14 +177,14 @@ fn parts(layout: &Layout, source: &PanelSource, least: f64) -> (Vec<Value>, Vec<
                 past(layout.board, *side, own)
             });
             let reach = reach.fold(f64::NEG_INFINITY, f64::max);
-            if reach > OVER_MM {
+            if is_below(OVER_MM, reach) {
                 over.push(json!({
                     "part": part,
                     "side": side.as_str(),
                     "mm": hundredths(reach),
                 }));
             } else {
-                is_near |= -reach < least - 1e-6;
+                is_near |= least.is_some_and(|least| is_below(-reach, least));
             }
         }
         if is_near {

@@ -2,7 +2,9 @@
 
 use super::{Copy, Cut, Names, PanelError, Rails, Side, Wishes};
 use super::{BITE_PITCH_MM, FIDUCIAL_MASK_MM, MOST_KINDS};
-use crate::geometry::{outline_window, rectangle, round_rect, Outline, Piece, Point, Rim, Window};
+use crate::geometry::{
+    is_below, outline_window, rectangle, round_rect, whole_nm, Outline, Piece, Point, Rim, Window,
+};
 
 /// Inner corners of a frame, as a cutter of 2 mm leaves them.
 const CORNER_MM: f64 = 1.0;
@@ -54,11 +56,13 @@ impl Layout {
         if wishes.rails != Rails::None && !is_length(wishes.rail_mm) {
             return Err(PanelError::BadLength("the width of the rails"));
         }
-        let is_wide = wishes.tab_mm.is_finite() && wishes.tab_mm >= 2.0 * BITE_PITCH_MM - 1e-9;
+        let is_wide = wishes.tab_mm.is_finite() && !is_below(wishes.tab_mm, 2.0 * BITE_PITCH_MM);
         if wishes.cut == Cut::Tabs && !is_wide {
             let tab_mm = wishes.tab_mm;
             return Err(PanelError::NarrowTab { tab_mm });
         }
+        // When a copy is moved by whole nanometres, everything in it is rounded as
+        // on the board.
         let board = outline_window(outline);
         let board = Window {
             x_min: whole_nm(board.x_min),
@@ -344,8 +348,8 @@ impl Layout {
             Rails::LeftRight => [Side::Left, Side::Right],
         };
         let (from, to) = sides[0].span(self.window);
-        let is_long = to - from >= 2.0 * FIDUCIAL_IN_MM + FIDUCIAL_MASK_MM;
-        (self.wishes.marks && is_long).then_some(sides)
+        let is_short = is_below(to - from, 2.0 * FIDUCIAL_IN_MM + FIDUCIAL_MASK_MM);
+        (self.wishes.marks && !is_short).then_some(sides)
     }
 
     /// A place in the rail on a side, so far from the edge of the panel and so
@@ -363,8 +367,9 @@ impl Layout {
     /// Three of them, so that a panel that lies the wrong way around is noticed.
     /// None when the rail is too narrow for them.
     pub fn fiducials(&self) -> Vec<Point> {
-        let has_room = self.wishes.rail_mm >= FIDUCIAL_EDGE_MM + FIDUCIAL_MASK_MM / 2.0 - 1e-9;
-        let Some([one, other]) = self.marked().filter(|_| has_room) else {
+        let least = FIDUCIAL_EDGE_MM + FIDUCIAL_MASK_MM / 2.0;
+        let is_narrow = is_below(self.wishes.rail_mm, least);
+        let Some([one, other]) = self.marked().filter(|_| !is_narrow) else {
             return Vec::new();
         };
         [(one, true), (one, false), (other, true)]
@@ -374,8 +379,8 @@ impl Layout {
 
     /// One at each corner, in the middle of the rail.
     pub fn tooling(&self) -> Vec<Point> {
-        let has_room = self.wishes.rail_mm >= super::TOOLING_MM + 1.0;
-        let sides = self.marked().filter(|_| has_room);
+        let is_narrow = is_below(self.wishes.rail_mm, super::TOOLING_MM + 1.0);
+        let sides = self.marked().filter(|_| !is_narrow);
         let sides = sides.into_iter().flatten();
         let ends = sides.flat_map(|side| [(side, true), (side, false)]);
         ends.map(|(side, is_start)| {
@@ -436,12 +441,6 @@ fn in_rows(sizes: &[(f64, f64)], rail: f64) -> ((f64, f64), Vec<Point>) {
     let ways = ways.into_iter().map(placed);
     let best = ways.min_by(|one, other| area(one).total_cmp(&area(other)));
     best.unwrap_or_default()
-}
-
-/// KiCad counts in nanometres. When a copy is moved by whole ones, everything in
-/// it is rounded as on the board.
-fn whole_nm(mm: f64) -> f64 {
-    (mm * 1e6).round() / 1e6
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

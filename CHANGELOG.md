@@ -11,6 +11,7 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `pcbcraft --version`, the JSON of `tests run`, a saved baseline, and the record of `export evidence` say which build it is: `0.1.0 (a03e14b)`. When another build than the one of the baseline finds something new or gone, a note says so.
 - `ResistorPower` and `VoltageRating` take `headrooms`, a headroom for single parts: `{"C103": 1.3}`. The part is still judged, and its line says so.
 - `components show` says with `fetchedAt` of which day the stock and the price of the card are.
+- `kicad update-pcb` lists in `padSettings` what somebody had set on the pads of a part that gets a footprint, such as a solid connection to a zone, and whether it was kept. `--reset-pads` takes the pads as the library has them.
 - Scripts: a `Shape` of a closed board outline or cutout has `segments`, its lines and arcs with their ends. `ends` is there for every line and arc that somebody drew, on any layer.
 - `board summary --overview` returns the outline, layers, and counts. Use `--limit` and `--offset` to page through footprints and nets. MCP accepts the same options through `board_summary`.
 - `tests run` and `tests single-run` accept `--summary` for JSON counts and a sample of findings, and `--report-json FILE` to save the complete report from that run. MCP uses `summary` and `report_json`.
@@ -23,6 +24,9 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `CplRotation` knows the plus and the minus of more parts: pins called `+` and `-`, and pad 1 of KiCad's `D_…`, `LED_…`, and `CP_…`. It no longer asks to turn an LED or an electrolytic capacitor that lies right.
 - `CatalogValue` reads a value with more in it than the number, such as `1uF 50V`, and names everything that is wrong with a part, not only the first thing.
 - A part without a tolerance or a rating in the catalog is a test without a result, and a baseline keeps it, because the next run misses the same fact.
+- `kicad update-pcb --refresh` keeps how pads join a zone, their clearances, margins, and teardrops, where the library says nothing about them. They were lost without a word.
+- `kicad update-pcb`: with another footprint of the same size, a text that was moved or changed on the board stays as it is. Otherwise `notes` names it.
+- `b.texts()` also lists texts without an id, with `textId: ()`. `set_text` says what is wrong with such a text, and `kicad update-pcb --refresh` gives it an id.
 - `find_free` with `almost` names everything in the way of a place. It left out what lay on one side of the point, so places looked nearly free that were not.
 - The board of a draft (`d.as_board()`) keeps the `id` of tracks and vias, and new tracks have `ends`.
 - Schematic drafts: `all_sheets` also fills in the title blocks of sheets that later steps make.

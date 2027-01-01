@@ -193,7 +193,8 @@ impl<'a> Search<'a> {
         self.there(draft.clone(), spot.at, self.rotations[spot.turned])
     }
 
-    /// Whoever moves the part there gives these numbers.
+    /// Each place with each rotation, in the numbers of the answer: whoever moves
+    /// the part there gives these.
     fn spots<'b>(&'b self, places: &'b [Point]) -> impl Iterator<Item = (Spot, &'b Body<'a>)> {
         let places = places.iter();
         places.flat_map(|at| {

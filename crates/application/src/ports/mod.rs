@@ -34,6 +34,7 @@ mod text_files;
 mod waiting_changes;
 
 pub use board::BoardSource;
+pub(crate) use board_editor::point_in_nanometres;
 pub use board_editor::{
     BoardEditor, Copper, DocumentKind, Edit, Form, FoundKicad, Motion, OpenBoard, OpenDocument,
     Original, Part,

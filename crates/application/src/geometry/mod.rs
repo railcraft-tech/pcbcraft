@@ -1,6 +1,7 @@
 //! Windowed geometry reports. The board parser stays in the KiCad adapter.
 
 mod almost;
+mod already_there;
 mod areas;
 mod arrange;
 mod attempt;

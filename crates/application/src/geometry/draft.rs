@@ -891,6 +891,12 @@ impl Draft {
                 opens.push(net);
             }
         }
+        // What KiCad's fill connects is connected, whatever the estimate says.
+        let mut still_open = self.open_nets();
+        still_open.retain(|net| {
+            let known = opens.contains(&net.as_str()) || until_filled.contains(&net.as_str());
+            !known && pad_groups(&self.board, net, true).len() > 1
+        });
         let total = |key: &str| -> f64 { nets.iter().filter_map(|net| net[key].as_f64()).sum() };
         let every = |key: &str| -> Vec<&Value> {
             let lists = nets.iter().chain(&parts).map(|value| &value[key]);
@@ -910,12 +916,14 @@ impl Draft {
             "looseEnds": every("looseEnds"),
             "freeVias": every("freeVias"),
             "opens": opens,
+            "stillOpen": still_open,
             "untilFilled": until_filled,
             "pours": pours,
             "cutOff": cut_off,
             "starved": self.starved_json(),
             "zones": self.zones_json(),
             "prints": self.prints_json(),
+            "alreadyThere": self.already_there(),
             "narrower": narrower,
             "viasWithoutGround": self.without_ground(),
             "nets": nets,
@@ -935,7 +943,9 @@ impl Draft {
         let mut measured = Vec::new();
         let mut loose = Vec::new();
         let mut free = Vec::new();
-        for item in &self.items {
+        let items = self.items.iter().flat_map(|item| self.new_of(item));
+        let items: Vec<DraftItem> = items.collect();
+        for item in &items {
             match &item.change {
                 Change::Track {
                     net: own,
@@ -1545,6 +1555,7 @@ pub(super) mod tests {
             ("bus", 1, [at(-5.0, 0.0), at(5.0, 0.0)]),
             ("stub", stub, [at(-4.0, 5.0), at(-4.0, 7.0)]),
         ] {
+            board.shapes[shape].width = Some(0.25);
             board.copper.push(CopperItem {
                 id: id.into(),
                 shapes: shape..shape + 1,

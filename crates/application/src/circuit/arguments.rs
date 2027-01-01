@@ -123,6 +123,32 @@ pub(super) fn kind_of(reference: &str, value: &str) -> Option<PartKind> {
     })
 }
 
+/// What a part of the schematic is whose value does not say what it does, when
+/// somebody else says it.
+pub(super) fn kind_by(reference: &str, known: Option<&Map<String, Value>>) -> Result<PartKind> {
+    let is_said = |keys: &[&str]| {
+        let value = |key: &&str| known.and_then(|own| own.get(*key));
+        keys.iter().filter_map(value).any(|own| !own.is_null())
+    };
+    match letters(reference).as_str() {
+        "F" if is_said(&["value"]) => Ok(PartKind::Resistor),
+        "F" => bail!(
+            "the value of a fuse is its rating. Say with value what it has as a resistor: its \
+             cold resistance by the datasheet"
+        ),
+        "D" | "LED" if is_said(&["forward", "breakdown"]) => Ok(PartKind::Diode),
+        "D" | "LED" => bail!(
+            "the value of a diode does not say what it does. Say it by its datasheet: forward and \
+             at, and for a clamp breakdown, clamp, and clamp_at"
+        ),
+        _ => bail!(
+            "only R, C, L, and FB have a value that says what they do, and a fuse and a diode can \
+             be told. Describe on the nets of {reference} what it does there: load or current for \
+             what a chip takes, diode, or mosfet"
+        ),
+    }
+}
+
 /// The value in the field of a symbol.
 pub(super) fn written(kind: PartKind, text: &str) -> Result<f64> {
     if kind == PartKind::Bead {

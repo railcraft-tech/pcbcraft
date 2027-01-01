@@ -10,6 +10,6 @@ pub use network::{
 };
 pub use pole::{is_diode, Pole};
 pub use value::{
-    band, format_si, is_bead_value, is_ceramic_capacitor, passive_kind, value_within, Kind,
-    Tolerance,
+    band, format_si, is_bead_value, is_ceramic_capacitor, is_small_case, passive_kind,
+    value_within, Kind, Tolerance,
 };

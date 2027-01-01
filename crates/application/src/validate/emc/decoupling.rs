@@ -1,9 +1,10 @@
 //! A decoupling capacitor next to every power pin (or tight group of power
 //! pins) of each IC, a ground or rail via next to that capacitor on boards
-//! with planes, and at least one high-frequency capacitor per rail.
+//! with planes, and at least one fast capacitor per rail.
 
 use std::collections::BTreeSet;
 
+use pcbcraft_domain::electrical::is_small_case;
 use pcbcraft_domain::geometry::{distance, Point};
 use pcbcraft_domain::names::unknown;
 use serde::Deserialize;
@@ -25,7 +26,8 @@ pub(super) struct Settings {
     via_mm: f64,
     /// Power pads of one rail closer than this share a capacitor.
     cluster_mm: f64,
-    /// A rail needs at least one capacitor of this value or less.
+    /// A rail needs at least one fast capacitor: of this value or less, or in a
+    /// case of 0402 or smaller.
     hf_max_uf: f64,
     /// Pins that only look at a rail, such as `U1.36`, when the symbol does
     /// not say so.
@@ -86,10 +88,9 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             let is_on_rail = |cap: &&Part| cap.pads.iter().any(|pad| pad.net == rail);
             let on_rail: Vec<&Part> = caps.iter().copied().filter(is_on_rail).collect();
             let fast: Vec<&Part> = {
-                let farads = |cap: &&Part| model.farads(cap);
-                let is_fast = |own| own <= settings.hf_max_uf * 1e-6 * (1.0 + 1e-9);
                 let own = on_rail.iter().copied();
-                own.filter(|cap| farads(cap).is_none_or(is_fast)).collect()
+                own.filter(|cap| is_fast(model, cap, settings.hf_max_uf).unwrap_or(true))
+                    .collect()
             };
             if on_rail.is_empty() {
                 let too_small: Vec<String> = small
@@ -253,6 +254,16 @@ fn nearest_cap<'p>(
     best
 }
 
+/// Whether a capacitor is good for high frequencies. `None` when neither its
+/// case nor its value says it.
+fn is_fast(model: &Model<'_>, capacitor: &Part, hf_max_uf: f64) -> Option<bool> {
+    if is_small_case(&capacitor.footprint) {
+        return Some(true);
+    }
+    let farads = model.farads(capacitor)?;
+    Some(farads <= hf_max_uf * 1e-6 * (1.0 + 1e-9))
+}
+
 /// A large capacitor stands beside the pins, and the fast one of the rail is
 /// somewhere else on the board.
 fn far_fast(
@@ -272,7 +283,7 @@ fn far_fast(
         return None;
     }
     let text = format!(
-        "{} has only {} ({}) beside it on {rail}: the nearest capacitor of {} µF or less is {}, {gap:.1} mm away",
+        "{} has only {} ({}) beside it on {rail}: the nearest one of {} µF or less, or in 0402 or smaller, is {}, {gap:.1} mm away",
         pad_label(&ic.reference, pad),
         beside.reference,
         model.value(beside),
@@ -366,18 +377,20 @@ fn via_findings(
 }
 
 /// Warns when the schematic gives values for the rail's capacitors and none
-/// is small enough to decouple high frequencies.
+/// of them is fast.
 fn hf_finding(model: &Model<'_>, caps: &[&Part], rail: &str, hf_max_uf: f64) -> Option<Finding> {
-    let values: Vec<f64> = caps
+    let is_on_rail = |cap: &&&Part| cap.pads.iter().any(|pad| pad.net == rail);
+    let on_rail: Vec<&Part> = caps.iter().filter(is_on_rail).copied().collect();
+    let has_fast = on_rail
         .iter()
-        .filter(|cap| cap.pads.iter().any(|pad| pad.net == rail))
-        .filter_map(|cap| model.farads(cap))
-        .collect();
-    let smallest_uf = values.into_iter().min_by(f64::total_cmp)? * 1e6;
-    if smallest_uf <= hf_max_uf * (1.0 + 1e-9) {
+        .any(|cap| is_fast(model, cap, hf_max_uf) == Some(true));
+    let values = on_rail.iter().filter_map(|cap| model.farads(cap));
+    let smallest_uf = values.min_by(f64::total_cmp)? * 1e6;
+    if has_fast {
         return None;
     }
-    let text = format!("{rail} has no capacitor of {hf_max_uf} µF or less");
+    let text =
+        format!("{rail} has no capacitor of {hf_max_uf} µF or less, and none in 0402 or smaller");
     Some(
         Finding::new(TestStatus::Warning, text)
             .net(rail)
@@ -390,7 +403,7 @@ mod tests {
     use super::super::model::Design;
     use super::super::test_support::*;
     use crate::ports::TestStatus;
-    use pcbcraft_domain::geometry::{BoardGeometry, Point};
+    use pcbcraft_domain::geometry::{BoardGeometry, FootprintName, Point};
     use serde_json::json;
 
     #[test]
@@ -463,7 +476,7 @@ mod tests {
             with(40.0),
             (
                 TestStatus::Warning,
-                "U1 has only C1 (100uF) beside it on +3V3: the nearest capacitor of 1 µF or less is C2, 40.0 mm away".into()
+                "U1 has only C1 (100uF) beside it on +3V3: the nearest one of 1 µF or less, or in 0402 or smaller, is C2, 40.0 mm away".into()
             )
         );
     }
@@ -624,7 +637,21 @@ mod tests {
         let lines = run_with_values(&board, &[("C1", "10uF")], &spec_only());
         let found = line(&lines, "decoupling");
         assert_eq!(found.status, TestStatus::Warning, "{:?}", found.details);
-        assert_eq!(found.texts(), vec!["+3V3 has no capacitor of 1 µF or less"]);
+        assert_eq!(
+            found.texts(),
+            vec!["+3V3 has no capacitor of 1 µF or less, and none in 0402 or smaller"]
+        );
+        // The case makes a capacitor fast, and not a small value.
+        for (case, expected) in [
+            ("Capacitor_SMD:C_0402_1005Metric", TestStatus::Passed),
+            ("Capacitor_SMD:C_0603_1608Metric", TestStatus::Warning),
+        ] {
+            let mut board = board.clone();
+            board.footprints.push(FootprintName::named("C1", case));
+            let lines = run_with_values(&board, &[("C1", "4.7uF")], &spec_only());
+            let found = line(&lines, "decoupling");
+            assert_eq!(found.status, expected, "{case}: {:?}", found.details);
+        }
         // The voltage behind the value changes nothing.
         let lines = run_with_values(&board, &[("C1", "10uF 10V")], &spec_only());
         assert_eq!(line(&lines, "decoupling").status, TestStatus::Warning);

@@ -236,5 +236,10 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 - **59.** A footprint that is only a text keeps its box.
 - **81.** The pages and the skill say to verify once.
 - **45, left open.** `pdn`, `emi-filter`, `filter-damping`, and `port-events` still take half of the value. For a surge in `port-events` that is too little, unless the script gets a curve.
+- **58.** The case is read from the name of the footprint: 0402, 0201, and 01005. 0603 stays with the value: a larger case adds more inductance, and the entry was about 0402.
+- **70.** `board-edge` has the same rule now, because it failed slow clocks in the same way. `crosstalk` has not: a slow clock has fast edges, and the line beside it is measured. The note about clocks that are known only by their names stands once, and not in each line.
+- **73.** It is a status of its own, `off`, and no mark on a skipped line. So it cannot be counted by mistake, and every place that reads a status had to decide. JUnit leaves it out, because its readers count each case.
+- **100.** A part counts as being there by its name, also by a longer one such as `U4 leads`. That is how people name the pieces of a part that they describe by hand.
+- **86.** The circuit says that a fuse neither gets warm nor opens. A diode with other pin names than A and K, or plus and minus, is refused: a diode the wrong way round would give a wrong answer without a word.
 - **68, 97.** Two diodes are as good as the net they lead into. That net needs 1 µF or a clamp, which takes up 1.2 µC of a pulse of 8 kV with 1.2 V. The same holds for a BAV99 now.
 - **93.** The note names clamps only, and not capacitors, whose voltage the line has already. The shares in `PortImmunity` count charge in both directions, so together they can be more than 100 %.

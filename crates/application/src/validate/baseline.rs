@@ -126,7 +126,7 @@ impl Comparison {
         if !self.types.iter().any(|name| name == group) {
             self.types.push(group.to_string());
         }
-        if matches!(line.status, TestStatus::Passed | TestStatus::Skipped) {
+        if !matches!(line.status, TestStatus::Failed | TestStatus::Warning) {
             return;
         }
         if line.details.is_empty() {

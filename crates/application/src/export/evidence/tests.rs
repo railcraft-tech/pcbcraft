@@ -69,12 +69,16 @@ fn evidence() -> Evidence {
             notes: vec!["disabled".into()],
             ..line("EMCValidator", "emc", "esd-path", TestStatus::Skipped)
         },
+        TestLine {
+            notes: vec!["off by default".into()],
+            ..line("EMCValidator", "emc", "harmonic-limits", TestStatus::Off)
+        },
         line("VoltageRating", "caps", "C1 3.3V", TestStatus::Passed),
         line("NetNames", "nets", "/A", TestStatus::Passed),
         line("NetNames", "nets", "/B", TestStatus::Passed),
     ];
     let totals = RunTotals {
-        tests: lines.len(),
+        tests: lines.len() - 1,
         failed: 2,
         warnings: 1,
         skipped: 1,
@@ -159,6 +163,10 @@ fn nothing_that_a_run_ends_with_is_left_out() {
         ("Warnings", "SPI_CLK via far from ground"),
         ("Skipped", "**EMCValidator.esd-path** in emc: disabled\n"),
         (
+            "Nobody asked for",
+            "**EMCValidator.harmonic-limits** in emc: off by default\n",
+        ),
+        (
             "In order",
             "| Simulation.level | plug | V(a\\|b): 0 V, at most 25 V |",
         ),
@@ -224,7 +232,7 @@ fn a_test_without_a_result_is_no_failure_of_the_board() {
 fn what_nobody_measured_is_no_number() {
     let data = serde_json::to_value(evidence()).unwrap();
     let tests = data["run"]["tests"].as_array().unwrap();
-    assert_eq!(tests.len(), 8);
+    assert_eq!(tests.len(), 9);
     // A measured zero is a value.
     assert_eq!(tests[0]["held"][0]["value"], 0.0);
     let of = |file: &str| tests.iter().find(|own| own["file"] == file).unwrap();

@@ -52,12 +52,13 @@ impl Default for Line {
 pub(super) const WARNING_MARK: &str = "warning: ";
 
 /// The more severe of two statuses: Failed beats Warning beats Passed.
-/// Skipped only survives when both sides are skipped.
+/// Skipped and off only survive when both sides are.
 pub fn worse(left: TestStatus, right: TestStatus) -> TestStatus {
     match (left, right) {
         (TestStatus::Failed, _) | (_, TestStatus::Failed) => TestStatus::Failed,
         (TestStatus::Warning, _) | (_, TestStatus::Warning) => TestStatus::Warning,
         (TestStatus::Skipped, TestStatus::Skipped) => TestStatus::Skipped,
+        (TestStatus::Off, TestStatus::Off) => TestStatus::Off,
         _ => TestStatus::Passed,
     }
 }
@@ -129,7 +130,7 @@ pub(super) fn severity_rank(status: TestStatus) -> u8 {
         TestStatus::Failed => 0,
         TestStatus::Warning => 1,
         TestStatus::Passed => 2,
-        TestStatus::Skipped => 3,
+        TestStatus::Skipped | TestStatus::Off => 3,
     }
 }
 

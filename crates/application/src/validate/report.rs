@@ -108,7 +108,7 @@ impl FindingSeverity {
         match status {
             TestStatus::Failed => Some(Self::Error),
             TestStatus::Warning => Some(Self::Warning),
-            TestStatus::Passed | TestStatus::Skipped => None,
+            TestStatus::Passed | TestStatus::Skipped | TestStatus::Off => None,
         }
     }
 }

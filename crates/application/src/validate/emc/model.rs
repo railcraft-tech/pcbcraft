@@ -10,14 +10,21 @@ use pcbcraft_domain::geometry::{
     ClearanceRules, Curve, FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
 };
 use pcbcraft_domain::net::pins::{ConverterPin, ConverterRole};
+use pcbcraft_domain::spectrum::shown_hertz;
 
-use super::classify;
 use super::nets::{
     has_volts, is_clock_name, is_ground, is_power, is_switch_node, pair_names, Link,
 };
+use super::{classify, NAMED};
 use crate::geometry::{board_area, plane_layers, PLANE_FILL};
+use crate::ports::{Finding, TestStatus};
 use crate::product::Product;
 use crate::validate::spatial::{PointGrid, Segments};
+use crate::validate::validator::some;
+
+/// The harmonics of a slower clock are weak from 30 MHz on, where what a board
+/// radiates is measured: the thirtieth and above.
+const SLOW_HERTZ: f64 = 1e6;
 
 /// A smaller capacitor does nothing between a supply and ground: 10 nF have
 /// 1.6 Ω at 10 MHz, and 22 pF have 720 Ω.
@@ -295,6 +302,39 @@ impl<'a> Model<'a> {
     /// A net that is called like a clock, or whose frequency the product names.
     pub fn is_clock(&self, net: &str, words: &[String]) -> bool {
         self.hertz(net).is_some() || is_clock_name(net, words) && !self.is_switched(net)
+    }
+
+    /// The frequency of a clock that is known to be too slow to leave the board
+    /// with much of its harmonics.
+    pub fn slow_hertz(&self, net: &str) -> Option<f64> {
+        self.hertz(net).filter(|own| *own < SLOW_HERTZ)
+    }
+
+    /// The net, and how slow it is when that is why it is judged mildly.
+    pub fn told_net(&self, net: &str) -> String {
+        match self.slow_hertz(net) {
+            Some(hertz) => format!("{net} ({})", shown_hertz(hertz)),
+            None => net.to_string(),
+        }
+    }
+
+    /// Which findings fail for a clock that is only called so, and where to say
+    /// how slow it is.
+    pub fn named_clocks(&self, findings: &[Finding]) -> Option<String> {
+        let failed = findings
+            .iter()
+            .filter(|own| own.status == Some(TestStatus::Failed));
+        let nets = failed.filter_map(|own| own.net.as_deref());
+        let nets: BTreeSet<&str> = nets.filter(|net| self.hertz(net).is_none()).collect();
+        if nets.is_empty() {
+            return None;
+        }
+        let nets: Vec<String> = nets.into_iter().map(str::to_string).collect();
+        Some(format!(
+            "taken for fast clocks by their names: {}. One below {} only warns when product.frequencies names it",
+            some(&nets, NAMED),
+            shown_hertz(SLOW_HERTZ)
+        ))
     }
 
     /// The frequency that the product says for a net, or for the crystal at it.

@@ -96,15 +96,16 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             at,
             ..
         } = own;
+        let is_slow = model.slow_hertz(net).is_some();
         let (status, why) = match (own.is_fast, model.is_clock(net, &clock)) {
-            (false, true) => (TestStatus::Failed, ""),
-            (false, false) => (TestStatus::Warning, ""),
+            (false, true) if !is_slow => (TestStatus::Failed, ""),
+            (false, _) => (TestStatus::Warning, ""),
             (true, true) => (TestStatus::Warning, " for a clock"),
             (true, false) => (TestStatus::Warning, " for a fast pair"),
         };
         let text = format!(
-            "{net} is {gap:.2} mm from the board edge, under {limit:.2} mm{why}, on {layer} near {:.2},{:.2}",
-            at.x, at.y
+            "{} is {gap:.2} mm from the board edge, under {limit:.2} mm{why}, on {layer} near {:.2},{:.2}",
+            model.told_net(net), at.x, at.y
         );
         findings.push(
             Finding::new(status, text)
@@ -129,7 +130,10 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             );
         }
     }
-    finish(NAME, findings)
+    Line {
+        notes: model.named_clocks(&findings).into_iter().collect(),
+        ..finish(NAME, findings)
+    }
 }
 
 /// Where a track comes near the edge.

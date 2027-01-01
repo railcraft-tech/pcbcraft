@@ -60,6 +60,15 @@ pub fn is_ceramic_capacitor(reference: &str, footprint: &str) -> bool {
         && !WORDS.iter().any(|word| name.contains(word))
 }
 
+/// A case of 0402 or smaller, in inches. The inductance of a capacitor comes
+/// from its case, and hardly from its capacitance.
+pub fn is_small_case(footprint: &str) -> bool {
+    // The metric name of 01005 is 0402, and that of 0201 is 0603.
+    const CASES: &[&str] = &["0402", "0201", "01005"];
+    let name = footprint.rsplit(':').next().unwrap_or_default();
+    CASES.iter().any(|case| name.contains(case))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Tolerance {
     /// Fraction of the nominal, so `0.01` is ±1%.
@@ -136,6 +145,10 @@ mod tests {
         assert!(!is_ceramic_capacitor("C12", "Capacitor_SMD:CP_Elec_4x5.3"));
         assert!(!is_ceramic_capacitor("C12", "easyeda:CASE-B_3528"));
         assert!(!is_ceramic_capacitor("CN1", "Connector_USB:USB_C"));
+        assert!(is_small_case("Capacitor_SMD:C_0402_1005Metric"));
+        assert!(is_small_case("Capacitor_SMD:C_0201_0603Metric"));
+        assert!(!is_small_case("Capacitor_SMD:C_0603_1608Metric"));
+        assert!(!is_small_case(""));
         assert!(!is_ceramic_capacitor(
             "R1",
             "Resistor_SMD:R_0402_1005Metric"

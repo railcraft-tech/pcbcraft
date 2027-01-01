@@ -11,7 +11,11 @@ pub enum TestStatus {
     Passed,
     Failed,
     Warning,
+    /// Somebody turned it off.
     Skipped,
+    /// It is off until somebody asks for it, and nobody did. It counts as no
+    /// test, but a run still says that nobody looked.
+    Off,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

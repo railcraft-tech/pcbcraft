@@ -122,8 +122,13 @@ pub(super) fn part_pins(plan: &Plan, net: usize) -> Vec<String> {
 pub struct PartOnNets {
     pub value: String,
     pub is_fitted: bool,
-    /// One for each pin.
-    pub nets: Vec<String>,
+    pub pins: Vec<PinOnNet>,
+}
+
+pub struct PinOnNet {
+    /// In the symbol, such as `K`.
+    pub name: String,
+    pub net: String,
 }
 
 impl PartOnNets {
@@ -346,7 +351,7 @@ impl Sheets {
         let units = self.plan.part(reference)?;
         let symbol = units[0].symbol;
         let value = symbol.value().to_string();
-        let mut nets = Vec::new();
+        let mut ends = Vec::new();
         for found in &units {
             let unit = found.symbol.unit_on(&self.schematic.pages[found.page].path);
             for own in found.symbol.pins_of(unit) {
@@ -356,13 +361,16 @@ impl Sheets {
                 let net = net.filter(|net| self.plan.is_used(*net));
                 let net = net.map(|net| self.plan.net_name(net));
                 let number = &own.pin.number;
-                nets.push(net.with_context(|| format!("pin {number} is not connected"))?);
+                ends.push(PinOnNet {
+                    name: own.pin.name.clone(),
+                    net: net.with_context(|| format!("pin {number} is not connected"))?,
+                });
             }
         }
         Ok(PartOnNets {
             is_fitted: self.is_found_fitted(&units[0]),
             value,
-            nets,
+            pins: ends,
         })
     }
 

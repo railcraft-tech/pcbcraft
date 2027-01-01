@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::circuit as domain;
 use pcbcraft_domain::circuit::{NetParts, Part};
+use pcbcraft_domain::electrical::Pole;
 use pcbcraft_domain::names::{natural, unknown};
 use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
@@ -28,7 +29,7 @@ use serde_json::{json, Map, Value};
 
 pub use arguments::PartKind;
 
-use crate::schematic::{Basis, PartOnNets};
+use crate::schematic::{Basis, PartOnNets, PinOnNet};
 
 /// The net that voltages are counted from when nobody names one.
 pub const GROUND: &str = "GND";
@@ -92,6 +93,20 @@ impl Ends {
     }
 }
 
+/// The nets of a diode, from where it conducts to where.
+fn anode_first([one, other]: [PinOnNet; 2]) -> Result<[String; 2]> {
+    match [&one, &other].map(|pin| Pole::of_name(&pin.name)) {
+        [Some(Pole::Plus), Some(Pole::Minus)] => Ok([one.net, other.net]),
+        [Some(Pole::Minus), Some(Pole::Plus)] => Ok([other.net, one.net]),
+        _ => bail!(
+            "its pins are called '{}' and '{}' in the schematic, so nobody knows which one is the \
+             anode. Call them A and K there, or describe it by hand, from the anode to the cathode",
+            one.name,
+            other.name
+        ),
+    }
+}
+
 impl Circuit {
     pub fn empty(ground: Option<&str>) -> Result<Self> {
         Self::on(NetParts::new(), ground)
@@ -104,9 +119,8 @@ impl Circuit {
         })
     }
 
-    /// The resistors, capacitors, inductors, and beads called `references`, with
-    /// the nets and values that they have in the schematic, and what is known
-    /// better.
+    /// The parts called `references`, with the nets and values that they have in
+    /// the schematic, and what is known better.
     pub fn from_schematic(
         basis: &Basis,
         references: &[String],
@@ -146,14 +160,18 @@ impl Circuit {
             let part = part.with_context(|| format!("there is no part {reference}"))?;
             let ends = graph.nets.iter().flat_map(|net| {
                 let own = net.pins.iter().filter(|pin| pin.reference == reference);
-                own.map(|pin| (natural(&pin.number), &net.name))
+                own.map(|pin| (natural(&pin.number), &pin.name, &net.name))
             });
             let mut ends: Vec<_> = ends.collect();
             ends.sort();
+            let pins = ends.into_iter().map(|(_, name, net)| PinOnNet {
+                name: name.clone(),
+                net: net.clone(),
+            });
             Ok(PartOnNets {
                 is_fitted: PartOnNets::is_fitted(&part.value, part.dnp),
                 value: part.value.clone(),
-                nets: ends.into_iter().map(|(_, net)| net.clone()).collect(),
+                pins: pins.collect(),
             })
         };
         let parts = parts.iter().map(|(name, known)| (&**name, Some(known)));
@@ -186,27 +204,33 @@ impl Circuit {
         let value = known.and_then(|own| own.get("value"));
         let value = value.filter(|own| !own.is_null());
         let says = value.and_then(Value::as_str).unwrap_or(&part.value);
-        let Some(kind) = arguments::kind_of(reference, says) else {
-            bail!(
-                "only R, C, L, and FB have a value that says what they do. Describe on the nets of \
-                 {reference} what it does there: load or current for what a chip takes, diode, or \
-                 mosfet"
-            );
+        let kind = match arguments::kind_of(reference, says) {
+            Some(kind) => kind,
+            None => arguments::kind_by(reference, known)?,
         };
-        let [one, other] = <[String; 2]>::try_from(part.nets).map_err(|nets| {
-            anyhow::anyhow!("it has {} pins, and a part here has two ends", nets.len())
+        let pins = <[PinOnNet; 2]>::try_from(part.pins).map_err(|pins| {
+            anyhow::anyhow!("it has {} pins, and a part here has two ends", pins.len())
         })?;
         if !part.is_fitted {
             self.model.skip(reference);
             return Ok(());
         }
+        // The value of a diode says nothing, so all of it is known from elsewhere.
+        if let (PartKind::Diode, Some(known)) = (kind, known) {
+            let ends = match known.get("both_ways") == Some(&Value::Bool(true)) {
+                true => pins.map(|pin| pin.net),
+                false => anode_first(pins)?,
+            };
+            return self.put(kind, reference, Ends::from(ends), known.clone(), false);
+        }
+        let ends = Ends::from(pins.map(|pin| pin.net));
         let value = match value {
             Some(value) => value.clone(),
             // 100nF is 1e-7, not 1.0000000000000001e-7.
             None => json!(run::short(arguments::written(kind, &part.value)?)),
         };
         let args = Map::from_iter([("value".to_string(), value)]);
-        self.put(kind, reference, Ends::from([one, other]), args, true)?;
+        self.put(kind, reference, ends, args, true)?;
         match known {
             Some(known) => self.set(reference, known.clone()),
             None => Ok(()),

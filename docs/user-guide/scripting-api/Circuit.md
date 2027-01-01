@@ -39,6 +39,17 @@ The value of a part of the schematic is read from its field, where more may foll
 
 A resistor, a capacitor, an inductor, and a bead can have `keeps` beside the `value`: the share of it that is left in use, above 0 and up to 1. A part of the schematic then still follows its value there, which another `value` would hide: `c.set("L1", #{ keeps: 0.7 })`.
 
+#### A fuse and a diode of the schematic
+
+Their value does not say what they do: that of a fuse is its rating, and that of a diode is often a part number. So they are taken from the schematic only when somebody says it, in `real` of [`s.circuit`](Schematic.md#circuitreferences-args) or under `schematic` in the file of a test:
+
+| Part | What it needs |
+|---|---|
+| A fuse, `F1` | `value`, its cold resistance by the datasheet: `#{ value: "0.3Ω" }`. It stays that resistor: it neither gets warm nor opens, and a note says so |
+| A diode, `D1` | The keys of [a diode](#diodename-nets-args): `#{ forward: "0.5V", at: "1A" }`. The names of its pins in the schematic, such as `A` and `K`, say which way it conducts. With `both_ways` that does not matter |
+
+They keep the nets that the schematic gives them, and a change there is not missed.
+
 ### .resistor(name, nets, value)
 
 `value` in ohms.
@@ -186,7 +197,10 @@ capacitance as written, without what is lost under voltage: C3
 no ESR: C3
 no winding resistance: cable
 on +3V3 but not in the circuit: U1, U2
+on +3V3 but in the circuit only on other nets: D4
 ```
+
+The last line is about a part that you described by hand behind something else, such as the inductance of its own pins. It is recognized by its name: `D4`, or a longer one such as `D4 leads`. Compare the nets that you gave it with those in the schematic.
 
 ### .netlist(args)
 

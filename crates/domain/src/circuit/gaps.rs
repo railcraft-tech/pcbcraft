@@ -1,6 +1,7 @@
 //! What a circuit does not know. A result is only as good as that.
 
 use super::{Circuit, Element, Part};
+use crate::names::letters;
 
 impl Circuit {
     /// Each thing that is left out, as a line for a person.
@@ -51,6 +52,10 @@ impl Circuit {
                 if diode.breakdown.is_some_and(|own| own.ohms.is_none()))
             },
         );
+        say(
+            "a fuse as its cold resistance, which neither gets warm nor opens",
+            &|part| letters(&part.name) == "F" && matches!(part.element, Element::Resistor { .. }),
+        );
         let gate = |part: &Part| match &part.element {
             Element::Mosfet(own) => Some(own.gate.is_some()),
             _ => None,
@@ -87,14 +92,28 @@ impl Circuit {
             if let ([only], true) = (&ends[..], others.is_empty()) {
                 gaps.push(format!("nothing but {only} is on {net}"));
             }
-            if !others.is_empty() {
-                gaps.push(format!(
-                    "on {net} but not in the circuit: {}",
-                    listed(&others)
-                ));
+            let (elsewhere, missing): (Vec<&str>, Vec<&str>) =
+                others.into_iter().partition(|name| self.models(name));
+            for (what, names) in [
+                ("but not in the circuit", missing),
+                ("but in the circuit only on other nets", elsewhere),
+            ] {
+                if !names.is_empty() {
+                    gaps.push(format!("on {net} {what}: {}", listed(&names)));
+                }
             }
         }
         gaps
+    }
+
+    /// Whether a part of the circuit stands for one of the schematic. Somebody who
+    /// describes it by hand gives it that name, or a longer one for each piece of
+    /// it: `U4 leads`.
+    fn models(&self, reference: &str) -> bool {
+        self.parts().iter().any(|part| {
+            let rest = part.name.strip_prefix(reference);
+            rest.is_some_and(|rest| !rest.starts_with(|own: char| own.is_alphanumeric()))
+        })
     }
 }
 
@@ -118,7 +137,10 @@ mod tests {
         let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
         let nets = NetParts::from([
             ("GND".to_string(), names(&["C1", "C2", "U1", "U9"])),
-            ("VIN".to_string(), names(&["C1", "C2", "C3", "U1"])),
+            (
+                "VIN".to_string(),
+                names(&["C1", "C2", "C3", "D1", "D10", "U1", "U4"]),
+            ),
         ]);
         let mut own = Circuit::new("GND", nets).unwrap();
         let mut c1 = part("C1", ["VIN", "GND"], capacitor(1e-5));
@@ -130,6 +152,11 @@ mod tests {
             resistance: Some(0.4),
         };
         own.add(part("FB1", ["plug", "OUT"], bead)).unwrap();
+        // Behind the inductance of their own pins.
+        own.add(part("D1", ["plug", "GND"], resistor(1.0))).unwrap();
+        own.add(part("U4 leads", ["plug", "GND"], resistor(1.0)))
+            .unwrap();
+        own.add(part("F1", ["plug", "GND"], resistor(0.1))).unwrap();
         own.skip("C3");
         assert_eq!(
             own.gaps(),
@@ -138,8 +165,10 @@ mod tests {
                 "no ESR: C1",
                 "a ferrite bead known only by its impedance at 100 MHz, and without what it loses \
                  under current, 70 to 85 % of its inductance at a fifth of the rated one: FB1",
+                "a fuse as its cold resistance, which neither gets warm nor opens: F1",
                 "not fitted, so left out: C3",
-                "on VIN but not in the circuit: C2, U1",
+                "on VIN but not in the circuit: C2, D10, U1",
+                "on VIN but in the circuit only on other nets: D1, U4",
                 "nothing but FB1 is on OUT",
             ]
         );

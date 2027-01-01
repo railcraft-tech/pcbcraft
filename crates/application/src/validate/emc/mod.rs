@@ -279,7 +279,11 @@ fn evaluate(
             None => (check.default_enabled, &Value::Null),
         };
         if !enabled || skip(check.name) {
-            answers.push((check.name, skipped(check.name).into()));
+            let line = match check.default_enabled {
+                true => not_run(check.name, TestStatus::Skipped, "disabled"),
+                false => not_run(check.name, TestStatus::Off, "off by default"),
+            };
+            answers.push((check.name, line.into()));
             continue;
         }
         let answer =
@@ -432,12 +436,12 @@ fn pass(name: &str, detail: &str) -> Line {
     Line::passed(name, vec![detail.into()])
 }
 
-fn skipped(name: &str) -> Line {
+fn not_run(name: &str, status: TestStatus, why: &str) -> Line {
     Line {
         name: name.into(),
         subtest: true,
-        status: TestStatus::Skipped,
-        details: vec!["disabled".into()],
+        status,
+        details: vec![why.into()],
         assertions: 0,
         ..Line::default()
     }
@@ -482,18 +486,14 @@ mod tests {
         let lines = run(&quiet(), &spec_only());
         assert_eq!(lines.len(), CHECKS.len());
         for found in &lines {
-            // The one has no limits, and the other no ports.
-            if ["harmonic-limits", "port-protection"].contains(&found.name.as_str()) {
-                assert_eq!(found.status, TestStatus::Skipped);
-            } else {
-                assert_eq!(
-                    found.status,
-                    TestStatus::Passed,
-                    "{} {:?}",
-                    found.name,
-                    found.details
-                );
-            }
+            let expected = match found.name.as_str() {
+                // Nobody gave it limits.
+                "harmonic-limits" => TestStatus::Off,
+                // Nobody named the ports.
+                "port-protection" => TestStatus::Skipped,
+                _ => TestStatus::Passed,
+            };
+            assert_eq!(found.status, expected, "{} {:?}", found.name, found.details);
         }
         assert_eq!(
             line(&lines, "cavity-resonance").texts()[0],
@@ -550,6 +550,11 @@ mod tests {
             }),
         );
         assert_eq!(line(&lines, "ground-plane").status, TestStatus::Skipped);
+        // `tests init type` writes down what is off anyway.
+        let harmonics = json!({ "harmonic-limits": { "enabled": false, "settings": {} } });
+        let spec = json!({ "project": "board.kicad_pro", "checks": harmonics });
+        let status = line(&run(&board, &spec), "harmonic-limits").status;
+        assert_eq!(status, TestStatus::Off);
         let lines = run(&board, &spec_only());
         assert_eq!(line(&lines, "ground-plane").status, TestStatus::Failed);
     }

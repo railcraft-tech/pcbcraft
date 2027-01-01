@@ -26,5 +26,5 @@ pub use apply::{apply, resolve, status, Desk, Proposal};
 pub use draft::{Basis, Draft, Drawn, Sheets};
 pub use libraries::Libraries;
 pub use picture::{Show, View};
-pub use read::PartOnNets;
+pub use read::{PartOnNets, PinOnNet};
 pub use steps::Step;

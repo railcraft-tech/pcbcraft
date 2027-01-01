@@ -230,6 +230,11 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 - **88, drawings.** They are counted by layer, as far as the library of the old footprint is there. Without it nobody knows what was added.
 - **57.** Only `body-to-edge` leaves them out. For the distance between parts, and for a panel, they still count by their drawings.
 - **76.** The number is that of the place where the least is missing, each thing for itself.
+- **35.** `find_place` and `arrange` search on a copy of the draft where parts without a courtyard have one. So both keep away with the checks that are there. A frame around other parts is left out, because nothing would fit in it. On the decoder ten parts have no courtyard, and two of them reach into that of a neighbour by 0.04 to 0.12 mm.
+- **80.** The body is the drawing on the fabrication layer or the silkscreen, and not the courtyard: that of a test point would hide its own name.
+- **91.** The box of a text was wider than its letters. With 0.15 mm of clearance some 50 texts of the programming board were too near by it, where KiCad finds nothing. So the letters were measured in a Gerber file of KiCad: now it is 10, all at round corners or between lines. The hole of a via counts only when the text lies on it, because solder mask is around it. A `silk_clearance` in the `.kicad_dru` is not read. The profile of a fabricator sets both.
+- **59.** A footprint that is only a text keeps its box.
+- **81.** The pages and the skill say to verify once.
 - **45, left open.** `pdn`, `emi-filter`, `filter-damping`, and `port-events` still take half of the value. For a surge in `port-events` that is too little, unless the script gets a curve.
 - **68, 97.** Two diodes are as good as the net they lead into. That net needs 1 µF or a clamp, which takes up 1.2 µC of a pulse of 8 kV with 1.2 V. The same holds for a BAV99 now.
 - **93.** The note names clamps only, and not capacitors, whose voltage the line has already. The shares in `PortImmunity` count charge in both directions, so together they can be more than 100 %.

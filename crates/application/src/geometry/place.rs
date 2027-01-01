@@ -25,9 +25,9 @@ pub struct PlaceOptions {
 }
 
 impl Draft {
-    /// The places nearest to a point where a part breaks no rule, with the
-    /// draft as it is. Nothing is moved. When there is none, `violations` are
-    /// those at the point itself.
+    /// The places nearest to a point where a part breaks no rule and lies on no
+    /// other, with the draft as it is. Nothing is moved. When there is none,
+    /// `violations` and `overlaps` are those at the point itself.
     pub fn find_place(
         &self,
         reference: &str,
@@ -49,7 +49,8 @@ impl Draft {
             return Err(GeometryError::BadLength(format!("rotation {wrong}")));
         }
         let back = options.back.unwrap_or(now.back);
-        let mut trial = self.clone();
+        let around = self.with_yards(&[reference]);
+        let mut trial = around.clone();
         let mut place = |at: Point, rotation: f64| {
             trial.place_part(reference, Placement { at, rotation, back });
             trial.clone()
@@ -73,7 +74,7 @@ impl Draft {
             }
             let mut turned = rotations.iter().zip(&there);
             let fits = turned.find(|(rotation, body)| {
-                body.may_fit(self, at) && breaks(at, **rotation).violations.is_empty()
+                body.may_fit(&around, at) && breaks(at, **rotation).violations.is_empty()
             });
             found.extend(fits.map(|(rotation, _)| (at, *rotation)));
         }
@@ -94,7 +95,16 @@ impl Draft {
             "places": places.collect::<Vec<_>>(),
         });
         if found.is_empty() {
-            answer["violations"] = json!(breaks(near, rotations[0]).violations);
+            let mut there = self.clone();
+            let rotation = rotations[0];
+            let to = Placement {
+                at: near,
+                rotation,
+                back,
+            };
+            there.place_part(reference, to);
+            answer["violations"] = json!(there.check_part(reference).violations);
+            answer["overlaps"] = json!(there.overlaps(reference));
         }
         let pads = self.part_shapes(reference);
         let pads = pads.filter(|shape| shape.source == Source::Pad);

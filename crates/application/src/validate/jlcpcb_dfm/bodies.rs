@@ -1,12 +1,13 @@
 //! Component bodies: distance to the board edge and to each other.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use pcbcraft_domain::footprint::Footprint;
 use pcbcraft_domain::geometry::{
-    filled_separation, outline_window, window_gap, BoardGeometry, FootprintName, Outline, Shape,
-    Window,
+    filled_separation, outline_window, window_gap, BoardGeometry, FootprintName, Outline, Window,
 };
+
+use crate::geometry::body_shapes;
 
 use super::edge::{BoardEdge, Gap};
 use super::{is_contact, references_of, Band, Check, Site, Spec, CONTACT};
@@ -167,31 +168,6 @@ fn bodies(board: &BoardGeometry) -> Vec<Body> {
             }
         })
         .collect()
-}
-
-/// What shows the body of each part: the drawings on its fabrication layer, or
-/// else its courtyard. Every part here has at least one.
-pub(crate) fn body_shapes(board: &BoardGeometry) -> BTreeMap<String, Vec<&Shape>> {
-    // Sorted by reference, so the report lists pairs in the same order every run.
-    let mut groups: BTreeMap<String, Vec<&Shape>> = BTreeMap::new();
-    for shape in &board.shapes {
-        let Some(reference) = shape.reference.clone() else {
-            continue;
-        };
-        // A text is as long as its words, whatever the size of the part.
-        if shape.text_height_mm.is_some() {
-            continue;
-        }
-        if shape.layer.ends_with(".Fab") || shape.layer.contains("CrtYd") {
-            groups.entry(reference).or_default().push(shape);
-        }
-    }
-    for shapes in groups.values_mut() {
-        if shapes.iter().any(|shape| shape.layer.ends_with(".Fab")) {
-            shapes.retain(|shape| shape.layer.ends_with(".Fab"));
-        }
-    }
-    groups
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

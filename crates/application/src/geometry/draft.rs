@@ -460,6 +460,7 @@ impl Draft {
                 "looseTracks": self.loose(&one.reference, &one.attached),
                 "stuck": self.stuck(&one.reference, one.to),
                 "coversPrint": self.prints_below(&one.reference),
+                "overlaps": self.overlaps(&one.reference),
                 "id": null,
             }));
         }
@@ -859,6 +860,7 @@ impl Draft {
                     value["cutsPours"] = json!(found.pours);
                     value["stuck"] = json!(self.stuck(reference, *to));
                     value["coversPrint"] = json!(self.prints_below(reference));
+                    value["overlaps"] = json!(self.overlaps(reference));
                     parts.push(value);
                 }
                 Change::Zone(pour) => {

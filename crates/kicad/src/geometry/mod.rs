@@ -241,6 +241,7 @@ pub fn read_clearance_rules(text: &str) -> Result<ClearanceRules> {
         },
         no_plated_hole_in_yard: severity(&value, "pth_inside_courtyard") == Some("error"),
         no_plain_hole_in_yard: severity(&value, "npth_inside_courtyard") == Some("error"),
+        min_silk_clearance: number("min_silk_clearance", 0.0),
         min_hole_to_hole: least(Minimum::HoleToHole, 0.0),
         min_track_width: least(Minimum::TrackWidth, 0.0),
         min_via_diameter: least(Minimum::ViaDiameter, 0.0),

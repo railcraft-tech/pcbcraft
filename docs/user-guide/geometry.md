@@ -48,7 +48,7 @@ These commands do not look for openings of the solder mask, such as a logo, unde
 
 ### Finding a symbol
 
-`pcbcraft geometry find-symbol J1` returns that footprint only: `footprint`, `value`, the anchor `at`, `rotation` in degrees as pcbnew shows it, `side` (`front` or `back`), the `courtyard` window, and the `window` around all its shapes. `pads` has one row per pad number: `pad`, `net`, `layers`, the centre `at`, and the `size` of its copper's bounding box. `--outlines` adds every shape under `layers`; a shape has `source`, `ref`, `pad`, `net`, `width`, the occupied outline, and its clearance.
+`pcbcraft geometry find-symbol J1` returns that footprint only: `footprint`, `value`, the anchor `at`, `rotation` in degrees as pcbnew shows it, `side` (`front` or `back`), the `courtyard` window, and the `window` around the part, without its texts. `pads` has one row per pad number: `pad`, `net`, `layers`, the centre `at`, and the `size` of its copper's bounding box. `--outlines` adds every shape under `layers`; a shape has `source`, `ref`, `pad`, `net`, `width`, the occupied outline, and its clearance.
 
 ### Distance between two symbols
 

@@ -210,8 +210,10 @@ impl Draft {
         if !(options.step.is_finite() && options.step > 0.0) {
             return Err(GeometryError::BadLength(format!("step {}", options.step)));
         }
-        let parts = self.crew(&options.parts)?;
-        let site = Site::new(self, &parts);
+        let moving = options.parts.iter().map(|own| own.reference.as_str());
+        let around = self.with_yards(&moving.collect::<Vec<_>>());
+        let parts = around.crew(&options.parts)?;
+        let site = Site::new(&around, &parts);
         let (poses, gaps) = site.poses();
         let pieces = self.pieces(&parts, poses, &options.parts)?;
         let wishes = self.wishes(&parts, &options.wishes)?;

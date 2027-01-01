@@ -4,15 +4,17 @@
 use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
-    filled_separation, is_print_layer, outline_window, BoardGeometry, Change, GeometryError,
-    NewPrint, Outline, Placement, Point, Print, PrintChange, Restyle, Shape, Source, Text,
+    filled_separation, is_below, is_print_layer, outline_window, BoardGeometry, Change,
+    GeometryError, NewPrint, Outline, Placement, Point, Print, PrintChange, Restyle, Shape, Source,
+    Text,
 };
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::schematic::Align;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::check::near;
+use super::bodies::body_boxes;
+use super::check::close;
 use super::draft::{point_json, Draft};
 use super::dump::{point_from_json, round_mm};
 use super::shapes::window_json;
@@ -457,24 +459,36 @@ impl Draft {
         }
     }
 
-    /// What a changed text or a new line is printed on. The lines of its own
-    /// part are where the footprint wants them.
+    /// What a changed text or a new line is printed on or too near to, and the
+    /// parts that hide it. A text that stays where the footprint has it may be
+    /// near the lines of the same footprint.
     fn covered_by(&self, id: u32, change: &PrintChange) -> Vec<Value> {
         let shapes = self.print_shapes(id, change).1;
         let outlines = shapes.iter();
         let outlines = outlines.map(|(shape, _)| (shape.layer.as_str(), &shape.occupied));
+        let outlines: Vec<(&str, &Outline)> = outlines.collect();
+        let is_at_home = match change {
+            PrintChange::Restyle { look, .. } => {
+                look.at.is_none() && look.rotation.is_none() && look.height.is_none()
+            }
+            _ => false,
+        };
         let prints = self.board.prints.iter();
         let own = prints.filter(|print| is_among(print, ids_of(change)));
         let own: Vec<&Print> = own.collect();
         let first = self.base.shapes.len();
-        covered(&self.board, outlines, |index, other| {
+        let is_own = |index: usize, other: &Shape| {
             let is_line = other.source == Source::Graphic && other.text_height_mm.is_none();
             (index >= first && self.owners[index - first] == id)
                 || own.iter().any(|own| {
-                    own.shapes.contains(&index)
-                        || (is_line && own.part.is_some() && own.part == other.reference)
+                    let is_of_part = own.part.is_some() && own.part == other.reference;
+                    own.shapes.contains(&index) || (is_at_home && is_line && is_of_part)
                 })
-        })
+        };
+        let least = self.rules().min_silk_clearance;
+        let mut found = covered(&self.board, outlines.iter().copied(), least, is_own);
+        found.extend(hidden_by(&self.board, &outlines));
+        found
     }
 
     /// Texts and lines of other parts, or of none, that a part lies on.
@@ -527,23 +541,29 @@ fn at_home(print: &Print, look: Restyle, now: Placement, home: Placement) -> Res
     }
 }
 
-/// What lies where the outlines are printed, each with its layer: openings of
-/// pads, holes, and other things that are printed. `is_own` says which shapes
-/// do not count.
+/// What lies where the outlines are printed, each with its layer, or nearer
+/// than `least`: openings of pads, holes, and other things that are printed.
+/// Beside the hole of a via there is solder mask, so only the hole itself
+/// counts. `is_own` says which shapes do not.
 fn covered<'a>(
     board: &BoardGeometry,
     outlines: impl IntoIterator<Item = (&'a str, &'a Outline)>,
+    least: f64,
     is_own: impl Fn(usize, &Shape) -> bool,
 ) -> Vec<Value> {
     let mut found: Vec<Value> = Vec::new();
     for (layer, outline) in outlines {
-        for index in near(board, outline_window(outline), 0.0) {
-            let other = &board.shapes[index];
-            if is_own(index, other) || !shares_face(layer, other) {
+        let window = outline_window(outline);
+        for (index, other) in board.shapes.iter().enumerate() {
+            let is_via = other.source == Source::Hole && other.pad_form.is_none();
+            let least = if is_via { 0.0 } else { least };
+            let opening = other.mask_expansion_mm.max(0.0);
+            let is_near = close(board, index, window, least + opening);
+            if !is_near || is_own(index, other) || !shares_face(layer, other) {
                 continue;
             }
-            let gap = filled_separation(outline, &other.occupied).distance;
-            if gap > other.mask_expansion_mm.max(0.0) {
+            let gap = filled_separation(outline, &other.occupied).distance - opening;
+            if gap > 0.0 && !is_below(gap, least) {
                 continue;
             }
             let entry = json!({
@@ -556,6 +576,7 @@ fn covered<'a>(
                 "pad": other.pad,
                 "text": text_at(board, index),
                 "at": point_json(outline_window(&other.occupied).center()),
+                "gapMm": round_mm(gap.max(0.0)),
             });
             if !found.contains(&entry) {
                 found.push(entry);
@@ -565,6 +586,36 @@ fn covered<'a>(
     found
 }
 
+/// The parts that stand on what is printed on the silkscreen, so that nobody
+/// can read it once they are on the board.
+fn hidden_by(board: &BoardGeometry, outlines: &[(&str, &Outline)]) -> Vec<Value> {
+    let faces = [("F.SilkS", false), ("B.SilkS", true)];
+    let printed = outlines.iter().filter_map(|(layer, outline)| {
+        let (_, is_back) = faces.iter().find(|(own, _)| own == layer)?;
+        Some((*is_back, *outline))
+    });
+    let printed: Vec<(bool, &Outline)> = printed.collect();
+    let bodies = match printed.is_empty() {
+        true => Vec::new(),
+        false => body_boxes(board),
+    };
+    let on_it = bodies.into_iter().filter(|(_, is_back, body)| {
+        let mut printed = printed.iter().filter(|own| own.0 == *is_back);
+        printed.any(|(_, outline)| filled_separation(outline, body).distance <= 0.0)
+    });
+    let told = on_it.map(|(reference, _, body)| {
+        json!({
+            "what": "body",
+            "ref": reference,
+            "pad": null,
+            "text": null,
+            "at": point_json(outline_window(&body).center()),
+            "gapMm": 0.0,
+        })
+    });
+    told.collect()
+}
+
 /// The texts and lines of the silkscreen that a part would lie on, without
 /// those of the parts in `ignore`.
 pub(super) fn prints_under<'a>(
@@ -572,7 +623,7 @@ pub(super) fn prints_under<'a>(
     part: impl IntoIterator<Item = (&'a str, &'a Outline)>,
     ignore: &[String],
 ) -> Vec<Value> {
-    covered(board, part, |_, other| {
+    covered(board, part, 0.0, |_, other| {
         let own = other.reference.as_ref();
         other.source != Source::Graphic || own.is_some_and(|own| ignore.contains(own))
     })
@@ -652,6 +703,7 @@ mod tests {
     use super::super::free::{free_json, Fit, FreeOptions};
     use super::super::samples;
     use super::*;
+    use pcbcraft_domain::geometry::ClearanceRules;
 
     fn text(words: &str, field: Option<&str>, at: Point) -> Text {
         Text {
@@ -859,6 +911,121 @@ mod tests {
                 .len(),
             3
         );
+    }
+
+    /// What `covers` names of a text at a place, each with its gap.
+    fn names(answer: &Value) -> Vec<(String, f64)> {
+        let covers = answer["covers"].as_array().unwrap().iter();
+        let names = covers.map(|own| {
+            let what = own["what"].as_str().unwrap();
+            let of = own["ref"].as_str().or(own["text"].as_str());
+            let name = format!("{what} {}", of.unwrap_or("-"));
+            (name, own["gapMm"].as_f64().unwrap())
+        });
+        names.collect()
+    }
+
+    /// The draft of these tests, where R1 is drawn as a box below its pads, and
+    /// the board asks for a distance between the prints.
+    fn with_drawing(layer: &str, least: f64) -> Draft {
+        let plain = draft();
+        let mut board = BoardGeometry::clone(plain.board());
+        let home = plain.home("R1").at;
+        let box_of = [
+            (-1.0, -0.6),
+            (1.0, -0.6),
+            (1.0, 0.6),
+            (-1.0, 0.6),
+            (-1.0, -0.6),
+        ];
+        let points = box_of.map(|(x, y)| Point::new(home.x + x, home.y + 3.0 + y));
+        let lines = NewPrint::Line {
+            layer: layer.into(),
+            width: 0.1,
+            points: points.to_vec(),
+        };
+        for mut line in lines.shapes() {
+            line.reference = Some("R1".into());
+            board.shapes.push(line);
+        }
+        board.windows = Default::default();
+        let mut rules = ClearanceRules::clone(plain.rules());
+        rules.min_silk_clearance = least;
+        Draft::new(Arc::new(board), Arc::new(rules))
+    }
+
+    #[test]
+    fn a_text_says_which_part_hides_it() {
+        let mut draft = with_drawing("F.Fab", 0.0);
+        let under = Point::new(draft.home("R1").at.x, draft.home("R1").at.y + 3.0);
+        let small = TextOptions {
+            height: Some(0.5),
+            ..TextOptions::default()
+        };
+        let answer = draft.print_text("A", under, &small).unwrap();
+        assert_eq!(names(&answer), [("body R1".into(), 0.0)], "{answer}");
+        // On the other side nothing stands on it, and a note is not printed.
+        for layer in ["B.SilkS", "Cmts.User"] {
+            let other = TextOptions {
+                layer: Some(layer.into()),
+                ..small.clone()
+            };
+            let answer = draft.print_text("A", under, &other).unwrap();
+            assert_eq!(names(&answer), [], "{layer} {answer}");
+        }
+        // The part goes, and its body with it.
+        let to = MoveTo::at(Point::new(6.0, 7.0));
+        draft.move_part("R1", to, true).unwrap();
+        let answer = draft.print_text("A", under, &small).unwrap();
+        assert!(
+            names(&answer).iter().all(|own| own.0 != "body R1"),
+            "{answer}"
+        );
+    }
+
+    #[test]
+    fn a_text_says_what_is_nearer_than_the_board_allows() {
+        let beside = Point::new(0.0, -7.15);
+        let gap = |least: f64| {
+            let mut draft = with_drawing("F.Fab", least);
+            // So that only the line is near.
+            draft.erase(&["note".into()]).unwrap();
+            let answer = draft.print_text("x", beside, &TextOptions::default());
+            names(&answer.unwrap())
+        };
+        assert_eq!(gap(0.0), []);
+        let near = gap(0.5);
+        let [(name, mm)] = &near[..] else {
+            panic!("{near:?}");
+        };
+        assert!(name == "line -" && *mm > 0.0 && *mm < 0.5, "{near:?}");
+        assert_eq!(gap(*mm), [], "what is just as far is far enough");
+    }
+
+    #[test]
+    fn a_text_that_was_moved_counts_the_lines_of_its_own_part() {
+        let mut draft = with_drawing("F.SilkS", 0.0);
+        let home = draft.home("R1").at;
+        let edge = at(home.x, home.y + 3.6);
+        let moved = draft.restyle("R1.Reference", edge).unwrap();
+        let found: Vec<String> = names(&moved).into_iter().map(|own| own.0).collect();
+        assert!(found.contains(&"line R1".into()), "{moved}");
+        draft.undo().unwrap();
+        // Where the footprint has it, its lines are as they are meant.
+        let bolder = Restyle {
+            stroke: Some(0.2),
+            ..Restyle::default()
+        };
+        let mut board = BoardGeometry::clone(&draft.as_board());
+        let text = board.prints[0].text.as_mut().unwrap();
+        text.at = Point::new(home.x, home.y + 3.6);
+        let shape = board.prints[0].shape().unwrap();
+        let index = board.prints[0].shapes.start;
+        board.shapes[index] = shape;
+        let mut draft = Draft::new(Arc::new(board), Arc::clone(draft.rules()));
+        let stays = draft.restyle("R1.Reference", bolder).unwrap();
+        let found: Vec<String> = names(&stays).into_iter().map(|own| own.0).collect();
+        assert!(!found.contains(&"line R1".into()), "{stays}");
     }
 
     #[test]

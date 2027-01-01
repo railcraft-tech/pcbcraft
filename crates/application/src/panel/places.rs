@@ -16,7 +16,7 @@ use pcbcraft_domain::panel::{Block, Edges, Foot, Layout, Panel, PanelError, Plac
 use super::blockers::{name_of, Blockers, InTheWay};
 use super::hundredths;
 use super::limits::listed;
-use crate::validate::body_shapes;
+use crate::geometry::body_shapes;
 
 /// One tab for each side, and one more for every so many millimetres.
 const EVERY_MM: f64 = 55.0;

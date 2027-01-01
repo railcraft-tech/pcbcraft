@@ -19,6 +19,8 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - Scripts: `d.summary()`, `d.verify()`, and `apply` list with `alreadyThere` the new tracks and vias that the board has already.
 - Scripts: `d.verify()` and `apply` name with `stayed` the errors that were there before the draft, and `d.summary()` and `apply` name with `stillOpen` the nets that were.
 - Scripts: `unroute` names the pads of other parts that its tracks led to (`alsoAt`), and the tracks that stopped beside a pad and went too (`looseNear`).
+- Scripts: `covers` of a text also names the part that will stand on it (`what: "body"`), and what is nearer than the silkscreen clearance of the board, with `gapMm`. The lines of its own part count for a text that was moved.
+- Scripts: `move`, `move_all`, and `d.summary()` name with `overlaps` the parts that a part lies on without breaking a rule, because a footprint has no courtyard.
 - Scripts: a `Shape` of a closed board outline or cutout has `segments`, its lines and arcs with their ends. `ends` is there for every line and arc that somebody drew, on any layer.
 - `board summary --overview` returns the outline, layers, and counts. Use `--limit` and `--offset` to page through footprints and nets. MCP accepts the same options through `board_summary`.
 - `tests run` and `tests single-run` accept `--summary` for JSON counts and a sample of findings, and `--report-json FILE` to save the complete report from that run. MCP uses `summary` and `report_json`.
@@ -43,6 +45,9 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `unroute` of a part leaves the vias that a neighbour needs to reach a plane.
 - `JLCPCBDFM` and `panel make` judge a gap at a limit alike wherever it is on the board. A gap of exactly 0.005 mm was found on a panel and not on its board.
 - `JLCPCBDFM`, `body-to-edge` leaves out what has no body: a pad for a wire, a test point, a jumper.
+- The box of a text is as large as its letters, before it had up to 0.15 mm to spare. `JLCPCBDFM`, `silk-to-pad` finds fewer texts beside pads that are far enough. Findings about texts have another place, so save your baseline again.
+- Scripts: `find_place` and `arrange` keep away from parts without a courtyard.
+- `geometry find-symbol`: `window` is as large as the part, without its texts.
 - A board that is named by itself, with `--board` or as the file, finds its schematic: that of the project that was named too, or the one beside it. It was "project has no schematic".
 - `panel make` says of each thing in the way of a tab how much is missing, such as `0.05 mm too near`, and when it replaces another panel, that the exports of that one are old.
 - `panel make` with tabs no longer says that a part is "closer than 0 mm to a V-cut".

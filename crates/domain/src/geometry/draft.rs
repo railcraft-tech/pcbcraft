@@ -166,7 +166,7 @@ impl Shape {
     }
 
     /// An area that is no copper. A keepout forbids what [`NO_ROOM`] says.
-    pub(super) fn area(source: Source, layer: &str, outline: Outline) -> Self {
+    pub fn area(source: Source, layer: &str, outline: Outline) -> Self {
         let mut area = Self::copper(source, layer, "", 0.0, outline);
         (area.net, area.width) = (None, None);
         area.clearance_class = match source {

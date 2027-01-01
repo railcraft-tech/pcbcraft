@@ -117,7 +117,7 @@ With `size` it looks for a box, the courtyard of a part that has no pads yet. Tr
 
 ### .find_place(reference, args)
 
-The nearest places where a part of the board fits as it is, with its own pads, their nets, and its courtyard. Everything counts, also tracks and vias, by the same rules as [`d.move`](Draft.md#movereference-args), so the draft takes the part at each of these places. Nothing is moved.
+The nearest places where a part of the board fits as it is, with its own pads, their nets, and its courtyard. Everything counts, also tracks and vias, by the same rules as [`d.move`](Draft.md#movereference-args), so the draft takes the part at each of these places. It also keeps away from parts without a courtyard, which break no rule ([`overlaps`](Draft.md#movereference-args)). Nothing is moved.
 
 ```rhai
 let b = board();
@@ -139,7 +139,7 @@ d.items()
 | `side` | `"front"` or `"back"`. Without it, the one it is on |
 | `radius`, `step`, `count` | How far to look (5 mm), the distance between tried places (0.1 mm), and how many places at most (5) |
 
-The answer has `places`, nearest first, each with `at`, `rotation`, `side`, and `distanceMm`. When there is none, `violations` says what is in the way at `near`. The tracks of the part itself stay where they are and so can be in its way: take them away in a draft with `d.unroute(#{ part: "R1" })`, and ask `d.find_place`. It says nothing about whether the part can be connected there.
+The answer has `places`, nearest first, each with `at`, `rotation`, `side`, and `distanceMm`. When there is none, `violations` and `overlaps` say what is in the way at `near`. The tracks of the part itself stay where they are and so can be in its way: take them away in a draft with `d.unroute(#{ part: "R1" })`, and ask `d.find_place`. It says nothing about whether the part can be connected there.
 
 ### .escape(reference, pad)
 

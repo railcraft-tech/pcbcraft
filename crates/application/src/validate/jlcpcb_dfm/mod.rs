@@ -33,7 +33,6 @@ use crate::ports::{Finding, TestStatus};
 use copper::{clearance_line, Copper, EdgeBands, Hit};
 use holes::{holes, Owners};
 
-pub(crate) use bodies::body_shapes;
 pub use smallest::{smallest, Smallest};
 
 const SEARCH: f64 = 0.5;

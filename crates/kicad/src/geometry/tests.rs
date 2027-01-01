@@ -181,11 +181,12 @@ fn holes_are_kept_out_of_courtyards_only_where_that_is_an_error() {
 fn the_least_connection_width_counts_unless_the_project_ignores_it() {
     let project = |severity: &str| {
         format!(
-            r#"{{"board": {{"design_settings": {{"rules": {{"min_clearance": 0.1, "min_connection": 0.12}}, "rule_severities": {{"connection_width": "{severity}"}}}}}}}}"#
+            r#"{{"board": {{"design_settings": {{"rules": {{"min_clearance": 0.1, "min_connection": 0.12, "min_silk_clearance": 0.15}}, "rule_severities": {{"connection_width": "{severity}"}}}}}}}}"#
         )
     };
     let least = |severity: &str| {
         let rules = read_clearance_rules(&project(severity)).unwrap();
+        assert_eq!(rules.min_silk_clearance, 0.15);
         rules.min_connection
     };
     assert_eq!(least("warning"), 0.12);
@@ -841,7 +842,11 @@ fn a_text_is_as_high_and_as_wide_as_its_letters() {
     assert!((8.6..8.83).contains(&tall.y_min), "{tall:?}");
     assert!((11.0..11.4).contains(&tall.y_max), "{tall:?}");
     assert!((5.8..7.5).contains(&tall.width()), "{tall:?}");
-    assert!((tall.x_min + tall.x_max - 20.0).abs() < 1e-6, "{tall:?}");
+    // Beside the last letter there is a little more room than beside the first.
+    assert!(
+        (19.9..20.0).contains(&(tall.x_min + tall.x_max)),
+        "{tall:?}"
+    );
     let left = of("(font (size 1 1)) (justify left bottom)");
     assert!(left.x_min > 9.9 && left.x_max > 12.0, "{left:?}");
     assert!(left.y_max < 10.1, "{left:?}");

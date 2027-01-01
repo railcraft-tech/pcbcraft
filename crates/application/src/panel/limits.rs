@@ -8,8 +8,8 @@ use pcbcraft_domain::panel::{Cut, Layout, Side};
 use serde_json::{json, Value};
 
 use super::{hundredths, Read};
+use crate::geometry::body_shapes;
 use crate::ports::PanelSource;
-use crate::validate::body_shapes;
 
 /// The pages of no fabricator allow less.
 const COPPER_TO_V_CUT_MM: f64 = 0.4;

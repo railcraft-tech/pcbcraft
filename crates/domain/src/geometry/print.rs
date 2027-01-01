@@ -7,7 +7,7 @@ use super::{
     footprint_motion, map_outline, opposite_layer, rectangle, rotate_point, stadium, BoardGeometry,
     Outline, Placement, Point, Shape, Source,
 };
-use crate::schematic::{mm, units, Align, Style};
+use crate::schematic::{mm, strokes, units, Align, Style};
 
 /// A text or a line of the board file. Of a footprint only the texts are
 /// listed, because its lines are the business of its library.
@@ -140,6 +140,26 @@ impl Print {
 impl Text {
     /// The box around the letters.
     pub fn outline(&self) -> Outline {
+        let letters = self.measured().unwrap_or_else(|| self.estimated());
+        map_outline(&letters, |point| {
+            let turned = rotate_point(point, Point::new(0.0, 0.0), -self.drawn_rotation());
+            Point::new(turned.x + self.at.x, turned.y + self.at.y)
+        })
+    }
+
+    /// The box of a text whose letters are known, around its anchor.
+    fn measured(&self) -> Option<Outline> {
+        let pen = self.stroke.unwrap_or(self.height / 8.0);
+        let ends = strokes(&self.words, pen / self.height, self.across, self.down)?;
+        let [left, right] = [ends[0], ends[1]].map(|own| own * self.width);
+        let [top, bottom] = [ends[2], ends[3]].map(|own| own * self.height);
+        let side = if self.is_mirrored { -1.0 } else { 1.0 };
+        let middle = Point::new((left + right) / 2.0 * side, (top + bottom) / 2.0);
+        Some(rectangle(middle, right - left + pen, bottom - top + pen))
+    }
+
+    /// The box of any other text. It is somewhat too wide.
+    fn estimated(&self) -> Outline {
         let style = Style {
             size: units(self.height),
             ..Style::aligned(self.across, self.down)
@@ -155,15 +175,11 @@ impl Text {
             (mm(ink.min.x + ink.max.x) / 2.0 + self.height * 0.1) * across,
             mm(ink.min.y + ink.max.y) / 2.0 + self.height / 21.0,
         );
-        let letters = rectangle(
+        rectangle(
             middle,
             mm(ink.max.x - ink.min.x) * across.abs() + pen,
             mm(ink.max.y - ink.min.y) + pen,
-        );
-        map_outline(&letters, |point| {
-            let turned = rotate_point(point, Point::new(0.0, 0.0), -self.drawn_rotation());
-            Point::new(turned.x + self.at.x, turned.y + self.at.y)
-        })
+        )
     }
 
     fn drawn_rotation(&self) -> f64 {
@@ -352,9 +368,13 @@ mod tests {
         };
         let own = outline_window(&middle.outline());
         assert!((own.x_min + own.x_max - 24.0).abs() < 1e-4, "{own:?}");
-        assert!((0.86..1.1).contains(&(own.x_max - 12.0)), "{own:?}");
-        assert!((0.507..0.53).contains(&(own.y_max - 10.0)), "{own:?}");
-        assert!((0.593..0.62).contains(&(10.0 - own.y_min)), "{own:?}");
+        assert!((own.x_max - 12.86).abs() < 1e-3, "{own:?}");
+        assert!((own.y_max - 10.507).abs() < 1e-3, "{own:?}");
+        assert!((own.y_min - 9.407).abs() < 1e-3, "{own:?}");
+        // With a letter that nobody measured the box has room to spare.
+        let words = "HH\u{e9}".into();
+        let other = outline_window(&Text { words, ..middle }.outline());
+        assert!(other.y_max > own.y_max && other.width() > own.width());
     }
 
     #[test]
@@ -402,7 +422,9 @@ mod tests {
             outline_window(&narrow.outline()),
             outline_window(&large.outline()),
         );
-        assert!(large.x_max - large.x_min > 1.9 * (small.x_max - small.x_min));
+        // The pen stays as thick as it was.
+        let letters = |own: Window| own.width() - 0.15;
+        assert!((letters(large) - 2.0 * letters(small)).abs() < 1e-9);
     }
 
     #[test]

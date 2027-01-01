@@ -1067,7 +1067,7 @@ fn a_pad_for_a_wire_has_no_body_at_the_edge() {
         // What has no pads at all can still be a part.
         part("Q7", false),
     ] {
-        assert_eq!(status(&[soldered.clone()]), TestStatus::Failed);
+        assert_eq!(status(std::slice::from_ref(&soldered)), TestStatus::Failed);
         // Another part with the same reference.
         assert_eq!(status(&[wire.clone(), soldered]), TestStatus::Failed);
     }

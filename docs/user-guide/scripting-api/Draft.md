@@ -397,7 +397,12 @@ Print a text on the board, for example the name of a signal beside its test poin
 | `height`, `stroke` | Of the letters, in mm. 1 and 0.15 without them |
 | `align` | `"left"`, `"center"`, or `"right"`. The middle without it |
 
-A text breaks no rule, so it is always added. `covers` in the answer lists what it would be printed on: pads, holes, and other texts and lines, each with `what`, `ref`, `pad`, `text`, and `at`. A fabricator cuts the print off where a pad is, and two texts on each other cannot be read. So look for a place where `covers` is empty:
+A text breaks no rule, so it is always added. `covers` in the answer lists what it would be printed on or too near to, each with `what`, `ref`, `pad`, `text`, `at`, and `gapMm`:
+
+- `pad`, `hole`, `text`, or `line`: a fabricator cuts the print off where a pad is, and two texts on each other cannot be read. `gapMm` is 0 when the text lies on it. Otherwise it is nearer than the clearance of the silkscreen in the board setup (`min_silk_clearance`), which `verify` would report.
+- `body`: the part `ref` on the same side stands on the text, so nobody can read it once the board is assembled. Its body is the box around its drawing on the fabrication layer, or else on the silkscreen.
+
+So look for a place where `covers` is empty. A try takes some milliseconds and `verify` some seconds, so call `verify` once, when everything is in its place:
 
 ```rhai
 let b = board();
@@ -411,6 +416,8 @@ for dy in [-3, 3, -5, 5] {
 d.items()
 ```
 
+The size of a text is that of its letters, and a letter counts as a box. So a gap at a round corner of a letter is a little wider than `gapMm` says. Around a text with letters beyond ASCII, or with a bar over some of them, the box has room to spare.
+
 On a board that is open in KiCad, `apply` changes texts and lines there. Only an older [bridge](../kicad.md#the-kicad-bridge) that `PCBCRAFT_KICAD_BRIDGE` names, before version 0.2, cannot do that.
 
 ### .line(args)
@@ -419,7 +426,7 @@ Print straight lines through two or more points: `#{ points, layer, width }`. Th
 
 ### .set_text(which, args)
 
-Change a text of the board: `#{ at, rotation, height, stroke, hidden }`. What is left out stays as it is. `which` is `"R1.Reference"`, or a `textId` of [`b.texts`](Board.md#textsfilter). The place and the rotation are those on the board, not those in the footprint. The answer has `covers` too.
+Change a text of the board: `#{ at, rotation, height, stroke, hidden }`. What is left out stays as it is. `which` is `"R1.Reference"`, or a `textId` of [`b.texts`](Board.md#textsfilter). The place and the rotation are those on the board, not those in the footprint. The answer has `covers` too. The lines of its own part count as soon as the text gets another place, rotation, or height.
 
 ```rhai
 let d = board().draft();
@@ -439,7 +446,7 @@ Take texts and lines away that belong to no part, by one id or a list of them. T
 
 Move a footprint: `#{ at, rotation, side, locked, force }`. What is left out stays as it is. The rotation is in degrees, as KiCad shows it. `side` is `"front"` or `"back"`. A part that changes it is turned over about its own position, as with the flip command of KiCad.
 
-Its pads and holes are checked like copper, and its courtyard may touch others but not overlap them (`courtyard-overlap`). When the project makes KiCad's checks "PTH inside courtyard" and "NPTH inside courtyard" errors, no hole of a part may be in the courtyard of another one either (`hole-in-courtyard`). `ownPad` in a violation is the pad of the moved part. A rule area in the footprint, such as the keepout of an antenna, goes with the part and to the other side with it. What it forbids and what lies there already is a violation `keepout`, with the track, via, or pad that is in it. `looseTracks` lists the tracks and vias that no longer reach their pad: they stay where they are. `coversPrint` lists the texts and lines of others that the part would lie on, as in [`text`](#textwords-args). They break no rule. `stuck` is `()`, or says why KiCad's API cannot make this move: see [Moving parts](../kicad.md#moving-parts). The move stays in the draft, to plan with it, but `apply` refuses it. Then the user has to move the part by hand.
+Its pads and holes are checked like copper, and its courtyard may touch others but not overlap them (`courtyard-overlap`). When the project makes KiCad's checks "PTH inside courtyard" and "NPTH inside courtyard" errors, no hole of a part may be in the courtyard of another one either (`hole-in-courtyard`). `ownPad` in a violation is the pad of the moved part. A rule area in the footprint, such as the keepout of an antenna, goes with the part and to the other side with it. What it forbids and what lies there already is a violation `keepout`, with the track, via, or pad that is in it. `looseTracks` lists the tracks and vias that no longer reach their pad: they stay where they are. `coversPrint` lists the texts and lines of others that the part would lie on, as in [`text`](#textwords-args). They break no rule. `overlaps` lists the parts, with `ref` and `at`, that it lies on without breaking a rule, because one of the two has no courtyard in its footprint. KiCad's DRC says nothing about them either. In place of the courtyard the box around its pads and its drawing counts. An overlap of some tenths of a millimetre can be fine, because a courtyard has room to spare. `stuck` is `()`, or says why KiCad's API cannot make this move: see [Moving parts](../kicad.md#moving-parts). The move stays in the draft, to plan with it, but `apply` refuses it. Then the user has to move the part by hand.
 
 Moves are checked one after another. So first move the part that is in the way, and then the one that takes its place. A later move of the same part replaces the earlier one.
 
@@ -477,7 +484,7 @@ Each entry has `ref` and the keys of `move`. The moves of `items()` can be given
 
 ### .arrange(args)
 
-Better places for several parts together. It moves and turns the named parts, makes them change places, and keeps what shortens their connections and meets your wishes. All other parts stay. The result passes the check of `move_all`, and one `undo()` takes it back.
+Better places for several parts together. It moves and turns the named parts, makes them change places, and keeps what shortens their connections and meets your wishes. All other parts stay. The result passes the check of `move_all`, no part lies on one without a courtyard (`overlaps` of `move`), and one `undo()` takes it back.
 
 ```rhai
 let d = board().draft();

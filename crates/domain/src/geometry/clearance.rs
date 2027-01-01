@@ -75,6 +75,9 @@ pub struct ClearanceRules {
     pub min_via_diameter: f64,
     pub min_via_drill: f64,
     pub min_via_annular_width: f64,
+    /// From a text or a line of the silkscreen to others, and to an opening of
+    /// the solder mask.
+    pub min_silk_clearance: f64,
     /// So many bridges have to tie a pad to its pour. Zero does not count them.
     pub min_bridges: usize,
     /// How wide the connection of two pieces of copper has to be. Zero does

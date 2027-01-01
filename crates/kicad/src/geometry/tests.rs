@@ -505,6 +505,78 @@ fn two_straight_edge_lines_do_not_close_a_board() {
 }
 
 #[test]
+fn a_line_that_somebody_drew_has_its_ends_and_an_area_has_none() {
+    // The bend at 30 is tighter than half its width. The slot at 40 is as round
+    // at its ends as a line, and so is the rectangle at 50.
+    let board = parsed(
+        r#"(kicad_pcb (layers (0 "F.Cu" signal))
+          (gr_line (start 0 0) (end 3 4) (stroke (width 0.1)) (layer "Dwgs.User"))
+          (gr_line (start 10 0) (end 10 2) (stroke (width 0)) (layer "Dwgs.User"))
+          (gr_arc (start 20 0) (mid 21 1) (end 20 2) (stroke (width 0.2)) (layer "F.SilkS"))
+          (gr_arc (start 30 0) (mid 30.05 0.05) (end 30 0.1) (stroke (width 0.2)) (layer "F.SilkS"))
+          (gr_line (start 40 0) (end 43 0) (stroke (width 0.1)) (layer "Edge.Cuts"))
+          (gr_arc (start 43 0) (mid 44 1) (end 43 2) (stroke (width 0.1)) (layer "Edge.Cuts"))
+          (gr_line (start 43 2) (end 40 2) (stroke (width 0.1)) (layer "Edge.Cuts"))
+          (gr_arc (start 40 2) (mid 39 1) (end 40 0) (stroke (width 0.1)) (layer "Edge.Cuts"))
+          (gr_rect (start 50 0) (end 52 1) (radius 0.5) (stroke (width 0.1)) (fill yes) (layer "F.SilkS"))
+          (gr_circle (center 60 0) (end 61 0) (stroke (width 0.1)) (fill yes) (layer "F.SilkS"))
+          (gr_line (start 70 0) (end 75 0) (stroke (width 0.1)) (layer "Edge.Cuts"))
+          (gr_arc (start 75 0) (mid 76 1) (end 75 2) (stroke (width 0.1)) (layer "Edge.Cuts"))
+          (gr_text "A" (at 80 0) (layer "F.SilkS")))"#,
+        0.5,
+    );
+    let rounded = |point: Point| [point.x, point.y].map(|mm| (mm * 1e6).round() / 1e6);
+    let ends = |source: Source| -> Vec<_> {
+        let shapes = of(&board, source).into_iter();
+        shapes
+            .map(|shape| shape.line_ends().map(|ends| ends.map(rounded)))
+            .collect()
+    };
+    assert_eq!(
+        ends(Source::Graphic),
+        [
+            Some([[0.0, 0.0], [3.0, 4.0]]),
+            Some([[10.0, 0.0], [10.0, 2.0]]),
+            Some([[20.0, 0.0], [20.0, 2.0]]),
+            Some([[30.0, 0.0], [30.0, 0.1]]),
+            None,
+            None,
+            None,
+        ]
+    );
+    assert_eq!(
+        ends(Source::Edge),
+        [
+            None,
+            Some([[70.0, 0.0], [75.0, 0.0]]),
+            Some([[75.0, 0.0], [75.0, 2.0]]),
+        ]
+    );
+    let edges = of(&board, Source::Edge);
+    let slot = edges[0].edge_pieces().unwrap();
+    let slot: Vec<_> = slot
+        .iter()
+        .map(|piece| {
+            (
+                rounded(piece.from),
+                rounded(piece.to),
+                piece.mid.map(rounded),
+            )
+        })
+        .collect();
+    assert_eq!(
+        slot,
+        [
+            ([40.0, 0.0], [43.0, 0.0], None),
+            ([43.0, 0.0], [43.0, 2.0], Some([44.0, 1.0])),
+            ([43.0, 2.0], [40.0, 2.0], None),
+            ([40.0, 2.0], [40.0, 0.0], Some([39.0, 1.0])),
+        ]
+    );
+    assert_eq!(edges[1].edge_pieces(), None);
+}
+
+#[test]
 fn a_keepout_on_several_layers_lands_on_each_of_them() {
     let board = parsed(
         r#"(kicad_pcb (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "B.Cu" signal))

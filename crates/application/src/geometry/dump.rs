@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 
 use pcbcraft_domain::geometry::{
     clip_outline, format_points, sample_outline, union_window, BoardGeometry, Curve, GeometryError,
-    Outline, PathOutline, Point, Shape, Source, Window,
+    Outline, PathOutline, Piece, Point, Shape, Source, Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Map, Value};
 
+use super::draft::point_json;
 use super::shapes::{pad_rows, window_json};
 
 #[derive(Debug, Clone)]
@@ -271,6 +272,23 @@ pub(super) fn outline_json(
             .insert("points".into(), json!(points));
     }
     Ok(value)
+}
+
+/// The lines and arcs of a closed outline, like the `segments` of
+/// [`outline_json`], and each says where it begins.
+pub fn segments_json(pieces: &[Piece]) -> Value {
+    let pieces = pieces.iter().map(|piece| {
+        let mut value = json!({
+            "kind": if piece.mid.is_some() { "arc" } else { "line" },
+            "from": point_json(piece.from),
+            "to": point_json(piece.to),
+        });
+        if let Some(mid) = piece.mid {
+            value["mid"] = point_json(mid);
+        }
+        value
+    });
+    pieces.collect()
 }
 
 /// The outline that [`outline_json`] printed: `circle` or `filled`. `points`

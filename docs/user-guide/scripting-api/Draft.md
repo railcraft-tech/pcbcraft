@@ -719,7 +719,7 @@ This is the only check that knows every rule in `.kicad_dru`, also those under `
 
 ### .as_board()
 
-The board with the draft on it as a [`Board`](Board.md), to ask it anything a `Board` answers: `d.as_board().find_free(#{ near: [20, 20], net: "GND" })` finds a place that the draft leaves free, or says what is in the way of one. It does not follow later changes of the draft. `unrouted` and `draft` do not work on it.
+The board with the draft on it as a [`Board`](Board.md), to ask it anything a `Board` answers: `d.as_board().find_free(#{ near: [20, 20], net: "GND" })` finds a place that the draft leaves free, or says what is in the way of one. Tracks and vias of the board keep their ids on it. It does not follow later changes of the draft. `unrouted` and `draft` do not work on it.
 
 ### .apply(args)
 

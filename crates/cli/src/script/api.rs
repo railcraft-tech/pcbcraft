@@ -198,6 +198,7 @@ pub static EXPOSED: &[Exposed] = &[
             "net",
             "id",
             "ends",
+            "segments",
             "width",
             "blocks",
             "clearanceMm",

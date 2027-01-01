@@ -42,15 +42,27 @@ The net name, or `()`.
 
 ### .id
 
-KiCad's id of a track, a via, a text, or a line of the board, or `()`. All shapes of a via have the same one. [`d.unroute(#{ ids: [...] })`](Draft.md#unroutewhat) takes away exactly these tracks and vias, and [`d.erase`](Draft.md#eraseids) these texts and lines. What a draft adds has no id.
+KiCad's id of a track, a via, a text, or a line of the board, or `()`. All shapes of a via have the same one. It is the same on [`d.as_board()`](Draft.md#as_board). [`d.unroute(#{ ids: [...] })`](Draft.md#unroutewhat) takes away exactly these tracks and vias, and [`d.erase`](Draft.md#eraseids) these texts and lines. What a draft adds has no id.
 
 ### .ends
 
-Where the centreline of a track starts and ends, as two [`Point`](Point.md)s, or `()`.
+Where a line starts and ends, as two [`Point`](Point.md)s, or `()`. Tracks have them, also those that a draft adds, and so do the lines and arcs that somebody drew, on any layer: a `graphic`, or an `edge` of an outline that is not closed. An area has none.
 
 ```rhai
 for track in board().shapes(#{ source: "track", net: "SIG" }) {
     print(`${track.id} on ${track.layer} from ${track.ends[0]} to ${track.ends[1]}`);
+}
+```
+
+### .segments
+
+The pieces of a closed outline of the board or of a cutout, one after the other, or `()`. Each is `#{ kind: "line", from, to }` or `#{ kind: "arc", from, to, mid }`, where an arc runs through `mid`. KiCad has them as lines and arcs on `Edge.Cuts`, and they are one shape here. A circle comes as two arcs.
+
+```rhai
+for edge in board().shapes(#{ source: "edge" }) {
+    for piece in edge.segments ?? [] {
+        print(`${piece.kind} from ${piece.from} to ${piece.to}`);
+    }
 }
 ```
 

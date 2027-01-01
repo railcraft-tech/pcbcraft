@@ -13,6 +13,7 @@ mod facts;
 mod frame;
 mod islands;
 pub mod maze;
+mod nanometre;
 mod necks;
 mod offset;
 mod own_rules;
@@ -35,6 +36,7 @@ pub use draft::{footprint_motion, joined_copper, map_outline, opposite_layer, Ch
 pub use edge_grid::EdgeGrid;
 pub use facts::{BoardFacts, Dielectric, EmptyZone, USUAL_THICKNESS_MM};
 pub use islands::{Cells, Each, Islands};
+pub use nanometre::{is_below, whole_nm};
 pub use necks::{distances, necks, Neck};
 use offset::offset_path;
 pub use offset::outline_area;

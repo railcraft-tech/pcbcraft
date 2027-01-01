@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use pcbcraft_domain::fab;
 use pcbcraft_domain::geometry::{
-    polygon, rectangle, BoardGeometry, ClearanceClass, FootprintName, Outline, Shape, Source,
+    polygon, rectangle, whole_nm, BoardGeometry, ClearanceClass, FootprintName, Outline, Shape,
+    Source,
 };
 use pcbcraft_domain::panel::{Make, Places, Side};
 use pcbcraft_domain::validate::ViolationItem;
@@ -302,6 +303,24 @@ fn holes_go_into_the_board_as_far_as_copper_lets_them() {
     assert_eq!(of(0.4).unwrap().0["tabs"]["holesIntoBoardMm"], 0.2);
     let error = of(0.15).unwrap_err().to_string();
     assert!(error.contains("a track on F.Cu"), "{error}");
+}
+
+#[test]
+fn copper_at_the_limit_of_a_hole_closes_no_place_on_any_board() {
+    for step in 0..50 {
+        let height = whole_nm(40.0 + 0.37 * f64::from(step));
+        let holds = |gap: f64| {
+            let end = whole_nm(height - gap);
+            let track = rectangle(Point::new(20.0, end - 0.1), 38.0, 0.2);
+            let track = shape(Source::Track, "F.Cu", None, track);
+            let files = fake(board(40.0, height, vec![track]));
+            let row = wishes(1, 2, Cut::Tabs, Rails::Frame);
+            asked(&files, row, on(&[Side::Top, Side::Bottom]))
+        };
+        let (answer, _) = holds(0.2).unwrap();
+        assert_eq!(answer["tabs"]["holesIntoBoardMm"], 0.0, "{height}");
+        assert!(holds(0.199_998).is_err(), "{height}");
+    }
 }
 
 #[test]

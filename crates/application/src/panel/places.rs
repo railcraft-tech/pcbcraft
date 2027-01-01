@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use pcbcraft_domain::electrical::is_ceramic_capacitor;
 use pcbcraft_domain::fab::FabProfile;
 use pcbcraft_domain::geometry::{
-    filled_separation, outline_window, overlap_depth, rectangle, window_gap, BoardGeometry,
-    ClearanceRules, EdgeGrid, Outline, Point, Rim, Shape, Source, Window,
+    filled_separation, is_below, outline_window, overlap_depth, rectangle, whole_nm, window_gap,
+    BoardGeometry, ClearanceRules, EdgeGrid, Outline, Point, Rim, Shape, Source, Window,
 };
 use pcbcraft_domain::panel::BITE_MM;
 use pcbcraft_domain::panel::{Block, Edges, Foot, Layout, Panel, PanelError, Places, Side, Tab};
@@ -120,7 +120,7 @@ impl Near {
     }
 
     pub fn is_too_near(&self) -> bool {
-        self.mm < self.wanted_mm()
+        is_below(self.mm, self.wanted_mm())
     }
 
     /// What cracks first comes first, and then what is nearest.
@@ -536,7 +536,7 @@ impl<'a> Finder<'a> {
             y_max: ends[0].y.max(ends[1].y),
         };
         let tab_outline = rectangle(tab.center(), tab.width(), tab.height());
-        if depth > DEEPEST_MM {
+        if is_below(DEEPEST_MM, depth) {
             let why = "an edge far behind the side of the board";
             return Err(BTreeSet::from([why.to_string()]));
         }
@@ -562,12 +562,16 @@ impl<'a> Finder<'a> {
                 continue;
             }
             match &own.kind {
-                Kind::Copper if gap < self.hole_to_copper => copper.push(own.shape),
-                Kind::Copper => spot.into = spot.into.min(gap - self.hole_to_copper),
-                Kind::Hole if gap < self.hole_to_hole + BITE_MM / 2.0 => copper.push(own.shape),
+                Kind::Copper if is_below(gap, self.hole_to_copper) => copper.push(own.shape),
+                Kind::Copper => {
+                    spot.into = spot.into.min(whole_nm(gap - self.hole_to_copper));
+                }
+                Kind::Hole if is_below(gap, self.hole_to_hole + BITE_MM / 2.0) => {
+                    copper.push(own.shape);
+                }
                 Kind::Hole => {}
                 Kind::Body { part, is_ceramic } => {
-                    if overlap_depth(&tab_outline, &own.shape.occupied) > OVER_MM {
+                    if is_below(OVER_MM, overlap_depth(&tab_outline, &own.shape.occupied)) {
                         bodies.insert(part.clone());
                     }
                     let of_part = near.entry(part).or_insert_with(|| Near {

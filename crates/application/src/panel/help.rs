@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use pcbcraft_domain::geometry::is_below;
 use pcbcraft_domain::panel::{Layout, Side, Wishes, BITE_PITCH_MM};
 
 use super::hundredths;
@@ -104,7 +105,7 @@ impl Finder<'_> {
     /// `--tab-width 4 (tabs at left=104.5, right=104.5, but jlcpcb asks for 5 mm)`
     fn told(&self, flag: &str, placed: &Placed) -> String {
         let least = self.fab.panel.and_then(|panel| panel.tab_mm);
-        let least = least.filter(|least| self.layout.wishes.tab_mm < least - 1e-9);
+        let least = least.filter(|least| is_below(self.layout.wishes.tab_mm, *least));
         let but = least.map_or(String::new(), |least| {
             format!(", but {} asks for {least} mm", self.fab.name)
         });
@@ -124,11 +125,10 @@ fn at(placed: &Placed) -> String {
 
 /// The widest first.
 fn narrower(wanted: f64) -> Vec<f64> {
-    let steps = (wanted / STEP_MM - 1e-9).floor() as i64;
+    let steps = (wanted / STEP_MM).ceil() as i64;
     let widths = (1..=steps).rev().map(|step| step as f64 * STEP_MM);
-    let widths = widths.filter(|width| *width < wanted - 1e-9);
     widths
-        .take_while(|width| *width >= NARROWEST_MM - 1e-9)
+        .filter(|width| is_below(*width, wanted) && !is_below(*width, NARROWEST_MM))
         .collect()
 }
 

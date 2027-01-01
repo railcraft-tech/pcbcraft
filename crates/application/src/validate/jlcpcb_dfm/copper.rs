@@ -7,8 +7,10 @@ use pcbcraft_domain::geometry::{
     window_gap, BoardGeometry, PadForm, Point, Shape, Source,
 };
 
-use super::{is_outer, pair_name, parts_of, same_pad, shape_name, Band, Check, Site};
-use super::{CONTACT, SEARCH};
+use super::{
+    is_contact, is_outer, pair_name, parts_of, same_pad, shape_name, Band, Check, Site, CONTACT,
+    SEARCH,
+};
 use crate::validate::spatial::{cells, interior, segment_window, span, Grid};
 
 /// Zones wider than this are compared edge by edge instead of through the cells.
@@ -94,7 +96,7 @@ impl<'a> Copper<'a> {
                 hits.push(hit(self.items[zone], shape, distance, at));
             }
         }
-        hits.retain(|hit| hit.distance >= CONTACT || !hit.same_net);
+        hits.retain(|hit| !is_contact(hit.distance) || !hit.same_net);
         hits
     }
 
@@ -103,7 +105,7 @@ impl<'a> Copper<'a> {
     /// meet through a short piece between them, or that lie in a pour.
     fn filled(&self, left: usize, right: usize, distance: f64, at: Point) -> bool {
         let a = self.items[left];
-        if distance < CONTACT || a.net.is_none() || a.net != self.items[right].net {
+        if is_contact(distance) || a.net.is_none() || a.net != self.items[right].net {
             return false;
         }
         let here = segment_window(at, at);
@@ -171,7 +173,7 @@ impl ZoneEdges {
         }
         let inside = contains(&zone.occupied, interior(&other.occupied))
             || contains(&other.occupied, interior(&zone.occupied));
-        if inside && best > CONTACT {
+        if inside && !is_contact(best) {
             (0.0, at)
         } else {
             (best, at)

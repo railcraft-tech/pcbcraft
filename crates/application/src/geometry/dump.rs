@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use pcbcraft_domain::geometry::{
-    clip_outline, format_points, sample_outline, union_window, BoardGeometry, Curve, GeometryError,
-    Outline, PathOutline, Piece, Point, Shape, Source, Window,
+    clip_outline, format_points, sample_outline, union_window, whole_nm, BoardGeometry, Curve,
+    GeometryError, Outline, PathOutline, Piece, Point, Shape, Source, Window,
 };
 use pcbcraft_domain::names::unknown;
 use serde_json::{json, Map, Value};
@@ -35,7 +35,7 @@ impl Default for DumpOptions {
 
 /// Output is rounded to a nanometre, which hides float noise like 59.70000000022958.
 pub fn round_mm(value: f64) -> f64 {
-    let rounded = (value * 1e6).round() / 1e6;
+    let rounded = whole_nm(value);
     if rounded == 0.0 {
         0.0
     } else {

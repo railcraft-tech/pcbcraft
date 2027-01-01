@@ -21,7 +21,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use pcbcraft_domain::fab::{self, Limits};
 use pcbcraft_domain::footprint::Footprint;
-use pcbcraft_domain::geometry::{BoardGeometry, Point, Shape, Window};
+use pcbcraft_domain::geometry::{is_below, BoardGeometry, Point, Shape, Window};
 use pcbcraft_domain::names::unknown;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -37,6 +37,7 @@ pub(crate) use bodies::body_shapes;
 pub use smallest::{smallest, Smallest};
 
 const SEARCH: f64 = 0.5;
+/// Copper that is nearer than this touches.
 const CONTACT: f64 = 0.005;
 const OZ_MM: f64 = 0.035;
 /// JLCPCB recommends this between tracks of one net.
@@ -150,9 +151,9 @@ impl Band {
     }
 
     fn status(&self, value: f64) -> TestStatus {
-        if self.fail_below.is_some_and(|limit| value + 1e-6 < limit) {
+        if self.fail_below.is_some_and(|limit| is_below(value, limit)) {
             TestStatus::Failed
-        } else if self.warn_below.is_some_and(|limit| value + 1e-6 < limit) {
+        } else if self.warn_below.is_some_and(|limit| is_below(value, limit)) {
             TestStatus::Warning
         } else {
             TestStatus::Passed
@@ -424,7 +425,7 @@ fn checks(board: &BoardGeometry, parts: &[Footprint], spec: &Spec) -> Result<Vec
         clearance_line(
             "different-net-spacing",
             &hits,
-            |hit| !hit.same_net && hit.distance >= CONTACT,
+            |hit| !hit.same_net && !is_contact(hit.distance),
             |hit| hit.distance,
             |hit| {
                 spacing(
@@ -438,7 +439,7 @@ fn checks(board: &BoardGeometry, parts: &[Footprint], spec: &Spec) -> Result<Vec
         clearance_line(
             "same-net-spacing",
             &hits,
-            |hit| hit.same_net && !hit.is_drilled && hit.distance >= CONTACT,
+            |hit| hit.same_net && !hit.is_drilled && !is_contact(hit.distance),
             |hit| hit.distance,
             |hit| match spec.same_net_spacing_mm {
                 Some(minimum) => {
@@ -455,7 +456,7 @@ fn checks(board: &BoardGeometry, parts: &[Footprint], spec: &Spec) -> Result<Vec
         clearance_line(
             "same-net-via-spacing",
             &hits,
-            |hit| hit.same_net && hit.is_drilled && hit.distance >= CONTACT,
+            |hit| hit.same_net && hit.is_drilled && !is_contact(hit.distance),
             |hit| hit.distance,
             |hit| {
                 let floor = if hit.inner {
@@ -469,14 +470,14 @@ fn checks(board: &BoardGeometry, parts: &[Footprint], spec: &Spec) -> Result<Vec
         clearance_line(
             "smd-pad-to-track",
             &hits,
-            |hit| !hit.same_net && hit.smd_to_track && hit.distance >= CONTACT,
+            |hit| !hit.same_net && hit.smd_to_track && !is_contact(hit.distance),
             |hit| hit.distance,
             |_| Band::fail("SMD pad to track", pad_track_min),
         ),
         clearance_line(
             "smd-pad-spacing",
             &hits,
-            |hit| !hit.same_net && hit.smd_to_smd && hit.distance >= CONTACT,
+            |hit| !hit.same_net && hit.smd_to_smd && !is_contact(hit.distance),
             |hit| hit.distance,
             |_| {
                 Band::fail(
@@ -488,14 +489,14 @@ fn checks(board: &BoardGeometry, parts: &[Footprint], spec: &Spec) -> Result<Vec
         clearance_line(
             "mask-bridge",
             &hits,
-            |hit| !hit.same_net && hit.smd_to_smd && hit.mask_gap >= CONTACT,
+            |hit| !hit.same_net && hit.smd_to_smd && !is_contact(hit.mask_gap),
             |hit| hit.mask_gap,
             |_| Band::fail("solder-mask bridge", mask_bridge),
         ),
         clearance_line(
             "mask-to-trace",
             &hits,
-            |hit| !hit.same_net && hit.smd_to_track && hit.mask_gap >= CONTACT,
+            |hit| !hit.same_net && hit.smd_to_track && !is_contact(hit.mask_gap),
             |hit| hit.mask_gap,
             |_| Band::fail("solder-mask opening to trace", mask_trace),
         ),
@@ -590,6 +591,10 @@ fn checks(board: &BoardGeometry, parts: &[Footprint], spec: &Spec) -> Result<Vec
     lines.push(bodies::body_spacing_line(board));
     lines.push(assembly::assembly_size_check(board, parts));
     Ok(lines)
+}
+
+fn is_contact(gap: f64) -> bool {
+    is_below(gap, CONTACT)
 }
 
 fn pair_name(a: &Shape, b: &Shape) -> String {

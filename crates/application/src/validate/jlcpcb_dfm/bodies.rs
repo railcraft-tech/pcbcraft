@@ -8,7 +8,7 @@ use pcbcraft_domain::geometry::{
 };
 
 use super::edge::{BoardEdge, Gap};
-use super::{Band, Check, Site, Spec, CONTACT};
+use super::{is_contact, Band, Check, Site, Spec, CONTACT};
 
 const BODY_EDGE_MM: f64 = 2.5;
 
@@ -105,7 +105,7 @@ pub(super) fn body_spacing_line(board: &BoardGeometry) -> Check {
                     best = best.min(filled_separation(left, right).distance);
                 }
             }
-            if best < CONTACT {
+            if is_contact(best) {
                 let site = Band::fail("", CONTACT).site(0.0, &[], || {
                     format!("{} overlaps {}", body.reference, other.reference)
                 });

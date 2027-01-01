@@ -262,6 +262,7 @@ fn evaluate(
     facts: &BoardFacts,
     design: &Design,
     spec: &Value,
+    skip: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<(&'static str, Answer)>> {
     let spec: Spec = serde_json::from_value(spec.clone()).context("spec EMCValidator")?;
     for name in spec.checks.keys() {
@@ -276,7 +277,7 @@ fn evaluate(
             Some(config) => (config.enabled, &config.settings),
             None => (check.default_enabled, &Value::Null),
         };
-        if !enabled {
+        if !enabled || skip(check.name) {
             answers.push((check.name, skipped(check.name).into()));
             continue;
         }
@@ -339,6 +340,16 @@ impl ValidatorInterface for EMCValidator {
     }
 
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {
+        self.run_skipping(file_name, spec, ctx, &|_| false)
+    }
+
+    fn run_skipping(
+        &self,
+        file_name: &str,
+        spec: &Value,
+        ctx: &TestContext<'_>,
+        skip: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Job>> {
         let parsed: Spec = serde_json::from_value(spec.clone()).context("spec EMCValidator")?;
         let project = Path::new(&parsed.project);
         let board = ctx.boards.load(project)?;
@@ -374,7 +385,7 @@ impl ValidatorInterface for EMCValidator {
                 }
             }
         }
-        let answers = evaluate(&board, &facts, &design, spec)?.into_iter();
+        let answers = evaluate(&board, &facts, &design, spec, skip)?.into_iter();
         let jobs = answers.flat_map(|(name, answer)| match answer {
             Answer::Now(line) => ready_jobs(file_name, vec![line]),
             Answer::Later(work) => {
@@ -550,7 +561,7 @@ mod tests {
         });
         let error = |spec: &Value| {
             let (board, facts, design) = (quiet(), BoardFacts::default(), Design::default());
-            let answers = evaluate(&board, &facts, &design, spec);
+            let answers = evaluate(&board, &facts, &design, spec, &|_| false);
             format!("{:#}", answers.err().expect("an error"))
         };
         let own = error(&unknown);

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -168,7 +169,11 @@ fn run_result(cwd: &Path, args: &RunArgs, color: bool) -> Result<Outcome> {
             is_whole_run: args.name.is_none() && args.group.is_none(),
         },
         (args.baseline.as_deref(), args.save_baseline.as_deref()),
-        args.format,
+        ReportOutput {
+            format: args.format,
+            short: args.summary,
+            path: args.report_json.as_deref(),
+        },
     )
 }
 
@@ -209,7 +214,11 @@ fn single_run_result(cwd: &Path, args: &SingleRunArgs, color: bool) -> Result<Ou
             is_whole_run: false,
         },
         (args.baseline.as_deref(), args.save_baseline.as_deref()),
-        args.format,
+        ReportOutput {
+            format: args.format,
+            short: args.summary,
+            path: args.report_json.as_deref(),
+        },
     )
 }
 
@@ -278,6 +287,12 @@ struct Settings<'a> {
     is_whole_run: bool,
 }
 
+struct ReportOutput<'a> {
+    format: OutputFormat,
+    short: bool,
+    path: Option<&'a Path>,
+}
+
 fn execute(
     cwd: &Path,
     junit: Option<&Path>,
@@ -285,8 +300,22 @@ fn execute(
     color: bool,
     settings: Settings,
     (baseline, save): (Option<&Path>, Option<&Path>),
-    format: OutputFormat,
+    output: ReportOutput<'_>,
 ) -> Result<Outcome> {
+    let format = if output.short {
+        OutputFormat::Json
+    } else {
+        output.format
+    };
+    let report_path = output.path.map(|path| place(cwd, path));
+    if let Some(path) = &report_path {
+        anyhow::ensure!(path != Path::new("-"), "report_json requires a file path");
+        anyhow::ensure!(
+            !path.try_exists()?,
+            "report already exists: {}",
+            path.display()
+        );
+    }
     // Read first: a missing baseline should not cost a whole run.
     let known = match baseline.map(|path| read_baseline(&place(cwd, path))) {
         Some(Err(err)) => return Ok(Outcome::error(2, format!("pcbcraft: {err:#}\n"))),
@@ -296,7 +325,8 @@ fn execute(
     let files = project_files(cwd, &tests);
     let mut comparison = Comparison::new(known.as_ref());
     let mut stdout = Vec::new();
-    let mut printer = Capture::new(ConsolePrinter::new(&mut stdout, color));
+    let console = (format != OutputFormat::Json).then(|| ConsolePrinter::new(&mut stdout, color));
+    let mut printer = Capture::with_outputs(console, junit.is_some());
     let totals = run_all(
         cwd,
         (tests, broken),
@@ -319,6 +349,9 @@ fn execute(
         });
     }
     let (report, lines) = printer.finish();
+    if totals.is_blocked() && format == OutputFormat::Json {
+        ConsolePrinter::new(&mut stdout, color).broken_files(&totals.broken);
+    }
     let mut stdout = utf8(stdout);
     let output = if totals.is_blocked() {
         blocked(stdout, format)
@@ -359,12 +392,28 @@ fn execute(
             }
         }
         // Correcting a file comes first: until then nobody knows what it finds.
-        let code = match (totals.broken.is_empty(), totals.failed) {
+        let mut code = match (totals.broken.is_empty(), totals.failed) {
             (false, _) => 2,
             (true, 0) => 0,
             (true, _) => 1,
         };
-        if format == OutputFormat::Json {
+        let data = (format == OutputFormat::Json || report_path.is_some())
+            .then(|| RunReport::new(lines, &totals, counts));
+        let saved_report = report_path
+            .as_deref()
+            .zip(data.as_ref())
+            .and_then(|(path, data)| match write_json_report(path, data) {
+                Ok(()) => {
+                    stderr.push_str(&wrote(path));
+                    Some(path)
+                }
+                Err(err) => {
+                    stderr.push_str(&format!("pcbcraft: {err:#}\n"));
+                    code = code.max(1);
+                    None
+                }
+            });
+        if let Some(data) = data.filter(|_| format == OutputFormat::Json) {
             if totals.failed > 0 {
                 stderr.push_str(&format!(
                     "{} of {} tests failed\n",
@@ -373,15 +422,25 @@ fn execute(
             }
             if !totals.broken.is_empty() {
                 stderr.push_str(&format!(
-                    "{} test files could not run, see broken\n",
-                    totals.broken.len()
+                    "{} test files could not run, see {}\n",
+                    totals.broken.len(),
+                    if output.short && saved_report.is_some() {
+                        "brokenCount and the full report"
+                    } else if output.short {
+                        "brokenCount"
+                    } else {
+                        "broken"
+                    }
                 ));
             }
-            let data = RunReport::new(lines, &totals, counts);
             Outcome {
                 notes: stderr,
                 code,
-                ..Outcome::serialized(&data)?
+                ..if output.short {
+                    Outcome::json(report_summary(&data, saved_report))?
+                } else {
+                    Outcome::serialized(&data)?
+                }
             }
         } else {
             Outcome::status(code, stdout, stderr)
@@ -390,6 +449,61 @@ fn execute(
     Ok(attach_junit(cwd, junit, &report, output).about(files))
 }
 
+fn report_summary(data: &RunReport, path: Option<&Path>) -> serde_json::Value {
+    let mut sample = Vec::new();
+    use pcbcraft_application::validate::FindingSeverity::{Error, Warning};
+    for severity in [Error, Warning] {
+        for finding in data
+            .findings
+            .iter()
+            .filter(|finding| finding.severity == severity)
+        {
+            if sample.len() == 5 {
+                break;
+            }
+            if let Ok(value) = serde_json::to_value(finding) {
+                if value.to_string().len() > 2048 {
+                    continue;
+                }
+                sample.push(value);
+            }
+        }
+    }
+    let mut summary = serde_json::json!({
+        "ok": data.ok,
+        "summary": data.summary,
+        "baseline": data.baseline,
+        "brokenCount": data.broken.len(),
+        "missingPrograms": data.missing.iter().map(|own| own.program).collect::<Vec<_>>(),
+        "findingCount": data.findings.len(),
+        "omittedFindings": data.findings.len() - sample.len(),
+        "findings": sample,
+    });
+    if let Some(path) = path {
+        summary["reportJson"] = serde_json::json!(path);
+    }
+    summary
+}
+
+fn write_json_report(path: &Path, report: &RunReport) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create report directory {}", parent.display()))?;
+    }
+    let file =
+        fs::File::create_new(path).with_context(|| format!("cannot create {}", path.display()))?;
+    let result = (|| -> Result<()> {
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut writer, report)?;
+        writer.write_all(b"\n")?;
+        writer.flush()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result.with_context(|| format!("cannot write {}", path.display()))
+}
 /// Runs tests with everything that they can ask on this computer.
 pub fn run_all(
     cwd: &Path,
@@ -813,7 +927,7 @@ pub fn format_test_list(
 #[cfg(test)]
 mod tests {
     use super::{absolutize, format_test_list, keep_grouped, keep_named};
-    use crate::commands::args::{InitTypeArgs, OutputFormat, RunArgs, SingleRunArgs, TestsDir};
+    use crate::commands::args::{InitTypeArgs, RunArgs, SingleRunArgs, TestsDir};
     use crate::commands::output::scratch;
     use crate::commands::output::Frontend;
     use pcbcraft_application::validate::{known_types, order, LoadedTest};
@@ -1019,9 +1133,7 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: None,
             stdin_json: None,
-            baseline: None,
-            save_baseline: None,
-            format: OutputFormat::Human,
+            ..Default::default()
         };
         let output = super::single_run(Path::new("."), &missing, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2);
@@ -1031,9 +1143,7 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: None,
             stdin_json: None,
-            baseline: None,
-            save_baseline: None,
-            format: OutputFormat::Human,
+            ..Default::default()
         };
         super::read_piped_spec(&mut empty, Some(" \n".into())).unwrap();
         let output = super::single_run(Path::new("."), &empty, false).deliver(Frontend::Cli);
@@ -1044,9 +1154,7 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: None,
             stdin_json: Some("[1]".into()),
-            baseline: None,
-            save_baseline: None,
-            format: OutputFormat::Human,
+            ..Default::default()
         };
         let output = super::single_run(Path::new("."), &array, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -1056,9 +1164,7 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: None,
             stdin_json: Some("{".into()),
-            baseline: None,
-            save_baseline: None,
-            format: OutputFormat::Human,
+            ..Default::default()
         };
         let output = super::single_run(Path::new("."), &broken, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -1068,9 +1174,7 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: Some(json!({"project": "a.kicad_pro"})),
             stdin_json: Some(r#"{"project":"a.kicad_pro"}"#.into()),
-            baseline: None,
-            save_baseline: None,
-            format: OutputFormat::Human,
+            ..Default::default()
         };
         let output = super::single_run(Path::new("."), &both, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -1083,9 +1187,7 @@ DRCValidator
             type_name: "CplRotation".into(),
             spec: Some(json!({"project": "board.kicad_pro", "local": "own.yaml"})),
             stdin_json: None,
-            baseline: None,
-            save_baseline: None,
-            format: OutputFormat::Human,
+            ..Default::default()
         };
         let loaded = super::load_single(Path::new("/boards/radio"), &relative).unwrap();
         assert_eq!(loaded.name, "CplRotation");
@@ -1097,9 +1199,7 @@ DRCValidator
             type_name: "ERCValidator".into(),
             spec: Some(json!({"project": "/abs/board.kicad_pro"})),
             stdin_json: None,
-            baseline: None,
-            save_baseline: None,
-            format: OutputFormat::Human,
+            ..Default::default()
         };
         let loaded = super::load_single(Path::new("/boards/radio"), &absolute).unwrap();
         assert_eq!(loaded.spec, json!({"project": "/abs/board.kicad_pro"}));
@@ -1111,9 +1211,7 @@ DRCValidator
             type_name: "Nope".into(),
             spec: Some(json!({"project": "a.kicad_pro"})),
             stdin_json: None,
-            baseline: None,
-            save_baseline: None,
-            format: OutputFormat::Human,
+            ..Default::default()
         };
         let output = super::single_run(Path::new("."), &args, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -1322,9 +1420,7 @@ DRCValidator
             name: Some("erc-test".into()),
             group: Some("quick".into()),
             junit_xml: None,
-            baseline: None,
-            save_baseline: None,
-            format: OutputFormat::Human,
+            ..Default::default()
         };
         let output = super::run(&cwd, &both, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -1335,9 +1431,7 @@ DRCValidator
             name: None,
             group: Some("fab".into()),
             junit_xml: Some(cwd.join("report.xml")),
-            baseline: None,
-            save_baseline: None,
-            format: OutputFormat::Human,
+            ..Default::default()
         };
         let output = super::run(&cwd, &missing_group, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);
@@ -1370,9 +1464,7 @@ DRCValidator
             name: None,
             group: Some("quick".into()),
             junit_xml: None,
-            baseline: None,
-            save_baseline: None,
-            format: OutputFormat::Human,
+            ..Default::default()
         };
         let output = super::run(&cwd, &quick, false).deliver(Frontend::Cli);
         assert_eq!(output.code, 2, "{}", output.stderr);

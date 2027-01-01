@@ -1,0 +1,25 @@
+phase	median_ms	samples_ms
+SIG/500	3.233	3.272,3.232,3.233,3.242,3.223
+SIG/1000	12.330	13.164,12.440,12.306,12.288,12.330
+SIG/2000	48.942	49.622,49.040,48.465,48.847,48.942
+SIG/4000	192.770	193.633,192.574,192.770,192.678,192.813
+SIG/8000	768.393	768.393,769.305,769.954,766.835,766.636
+Jetson/load_cached/disk	142.852	142.852
+Jetson/load_cached/memo	0.058	0.087,0.062,0.058,0.057,0.057
+Jetson/load/first	1433.081	1433.081
+Jetson/facts/first	580.387	580.387
+Jetson/footprints/first	935.297	935.297
+Jetson/tracks/first	617.499	617.499
+Jetson/load/repeat	0.003	0.020,0.004,0.003,0.003,0.003
+Jetson/facts/repeat	0.003	0.003,0.003,0.003,0.026,0.003
+Jetson/footprints/repeat	0.003	0.004,0.006,0.003,0.003,0.003
+Jetson/tracks/repeat	0.003	0.003,0.003,0.003,0.003,0.003
+Jetson/load_graph/hit	152.191	123.115,124.003,152.191,152.526,155.172
+# /CSI/CAM0.CSI2_CLK+ pins=2 pieces=111 vias=2 joins=1
+Jetson/direct_connections//CSI/CAM0.CSI2_CLK+	0.758	0.786,0.758,0.729
+# GND pins=1229 pieces=1125 vias=1405 joins=261
+Jetson/direct_connections/GND	2675.931	2801.869,2482.207,2675.931
+# CM5 JSON bytes before LF compact=10633822 pretty=35746024
+CM5/dump_json+drop	192.693	197.575,197.828,192.693,189.901,183.975
+CM5/pretty+drop	70.920	65.485,69.162,70.920,71.020,71.742
+CM5/compact+drop	29.546	31.781,30.081,29.055,29.546,29.140

@@ -106,7 +106,7 @@ transformations:
 
 Coordinates are millimetres in the board file. Y grows downward, as in pcbnew. pcbcraft reads the saved board: changes in an open pcbnew count after a save. Each MCP answer names the file and when it was saved, and says when KiCad has it open. In that case ask the user to save before you rely on positions, and do not write the board file: the next save in KiCad replaces it.
 
-- `pcbcraft board summary` (MCP `board_summary`) lists the outline, every footprint with its position, rotation, side, and courtyard, and every net with its pad count. Call it first; the other tools take these names, and a wrong name is answered with the closest ones.
+- For orientation use `pcbcraft board summary --overview` (MCP `board_summary` with `overview: true`) for outline, layers and counts. Use `limit` and `offset` to page through footprint references and net names. If you already know the reference or net, query it directly.
 - `pcbcraft board rules --net /USB_P` (MCP `board_rules`) prints the clearance, track width, via, and differential pair sizes that hold for that net, and which net class each comes from. Call it before routing a net.
 - `pcbcraft board unrouted` lists what is left to route, with both ends of each missing connection. It runs a DRC.
 - `pcbcraft geometry check --net GND --via 20.5,17`, or `--layer F.Cu --track 10,20 --track 15,20`, says whether new copper of that net may go there and what forbids it. Use it before placing a via or a track; `is-occupied` does not know the net. `pcbcraft geometry find-free --near 20,17 --net GND` gives the nearest legal places for a via, or in `almost` what is in the way and how much is missing, and `--size 2.4x1.2 --side front` for a part.
@@ -134,7 +134,7 @@ Parts, connections, groups, and sub-sheets go into the schematic in the same way
 
 `DRCValidator` uses the same `spec`. Paths are relative to the JSON file. Exit code 2 means that a test file could not run, because of an unknown key or a net that the design does not have. The others ran. The message has the closest names. Exit code 1 means a test failed.
 
-`pcbcraft tests single-run ERCValidator` reads the spec object from stdin and does not write a file. `project` is relative to the current directory. The MCP tool is `tests_single_run`. Pass the object as `spec`. There is no stdin on the tool.
+`pcbcraft tests single-run ERCValidator` reads the spec object from stdin and does not write a file. `project` is relative to the current directory. The MCP tool is `tests_single_run`. Both test tools accept `summary: true` for a short JSON result. Set `report_json` to a new path when you need the full report from the same run. Pass the object as `spec`. There is no stdin on the tool.
 
 These types are not created by `tests init defaults`. `tests init type` writes one of them. `Attributes` checks mounting holes and fiducials: `in_bom` and `in_pos_files` must be no, and the LCSC and PCBWay fields must be empty. `Enumeration` checks that every placed symbol, including a power symbol, has a numbered reference. `R?`, `#PWR?`, and a prefix with no digit each fail on their own line. `NetNames` checks that every schematic net has a name. Each net is its own subtest. KiCad's automatic `Net-(…)` fails. An `unconnected-(…)` pin is left out. `RoutingAngles` checks track bends. Up to `max` passes, up to `minError` warns, and a sharper bend fails. Those default to `45deg` and `90deg`. `nets` sets `min`, `max`, and `minError` for one net. One subtest per net, so a skip is `RoutingAngles.GND`. Each one is its own file:
 
@@ -188,7 +188,7 @@ Rails are objects with string `min` and `max`, both required, for example `"3.3V
 
 ## Scripts
 
-`pcbcraft script run FILE` (or `-e SOURCE`, or `-` for stdin) runs a Rhai script in which every command is a function with its MCP name and arguments. The MCP tools are `script_run` and `script_api`. Use a script when an answer needs a loop over parts, nets, or points, more than a few dependent calls, or a picture with marks drawn on the board. See the pcbcraft-scripting skill, and call `script_api` before writing one.
+`pcbcraft script run FILE` (or `-e SOURCE`, or `-` for stdin) runs a Rhai script in which every command is a function with its MCP name and arguments. The MCP tools are `script_run` and `script_api`. Use a script when an answer needs a loop over parts, nets, or points, more than a few dependent calls, or a picture with marks drawn on the board. See the pcbcraft-scripting skill, and use `script_api` for unfamiliar functions and arguments.
 
 ## Simulation
 

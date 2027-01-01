@@ -46,7 +46,9 @@ pub fn run_with(
     spec: &Value,
     solver: Solver<'_>,
 ) -> Vec<Line> {
-    let answers = evaluate(board, facts, design, spec).unwrap().into_iter();
+    let answers = evaluate(board, facts, design, spec, &|_| false)
+        .unwrap()
+        .into_iter();
     let lines = answers.map(|(_, answer)| match answer {
         Answer::Now(line) => line,
         Answer::Later(work) => work(board, facts, solver),

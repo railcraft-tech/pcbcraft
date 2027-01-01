@@ -684,7 +684,18 @@ pub fn describe(cwd: &Path, object: Option<&str>, json: bool) -> Result<Outcome>
     };
     let link = Link::of(object);
     let guide = link.page();
+    let section = |text| {
+        guide::section(text, link.anchor.expect("section requested"))
+            .with_context(|| format!("no section in '{object}'"))
+    };
     if let Some(tool) = script_tools().find(|tool| tool.name == link.name) {
+        if let Some(anchor) = link.anchor {
+            ensure!(!json, "'{object}' selects a Markdown section");
+            let text = tool_page(tool);
+            let (body, _) = guide::section(&text, anchor)
+                .with_context(|| format!("no section in '{object}'"))?;
+            return Ok(Outcome::text(body));
+        }
         return if json {
             Outcome::json(tool_json(tool))
         } else {
@@ -700,13 +711,30 @@ pub fn describe(cwd: &Path, object: Option<&str>, json: bool) -> Result<Outcome>
         let page = guide.or(link.is(&INDEX).then_some(&INDEX));
         let page = page.with_context(|| unknown(object))?;
         ensure!(!json, "{} is a page of text, so it has no json", page.file);
-        return Ok(Outcome::text(page.text));
+        return Ok(Outcome::text(if link.anchor.is_some() {
+            section(page.text)?.0
+        } else {
+            page.text
+        }));
     };
+    ensure!(
+        !json || link.anchor.is_none(),
+        "'{object}' selects a Markdown section"
+    );
     if json {
         return entries_json(cwd, &own);
     }
-    let mut text = first.page.text.to_string();
+    let (page, heading) = if link.anchor.is_some() {
+        let (page, title) = section(first.page.text)?;
+        (page, Some(title))
+    } else {
+        (first.page.text, None)
+    };
+    let mut text = page.to_string();
     if first.kind == Kind::Tools {
+        if heading.is_some() {
+            return Ok(Outcome::text(text));
+        }
         text.push_str("\n## Tool arguments\n");
         for tool in script_tools() {
             text.push('\n');
@@ -718,6 +746,17 @@ pub fn describe(cwd: &Path, object: Option<&str>, json: bool) -> Result<Outcome>
     let found: Vec<String> = own
         .iter()
         .flat_map(|entry| signatures_of(entry, &signatures))
+        .filter(|signature| {
+            heading.is_none_or(|title| {
+                let member = title.split('(').next().unwrap_or(title);
+                let name = signature.split(['(', ' ']).next().unwrap_or(signature);
+                if member.starts_with('.') {
+                    name.strip_suffix(member).is_some()
+                } else {
+                    name == member
+                }
+            })
+        })
         .collect();
     if !found.is_empty() {
         text.push_str("\n## Signatures\n\n```text\n");

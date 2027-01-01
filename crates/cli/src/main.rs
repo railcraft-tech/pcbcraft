@@ -209,7 +209,7 @@ enum BoardKind {
     /// Clearance, widths, and via sizes for one net, and the class each comes from.
     Rules(commands::geometry::NetRulesArgs),
     /// The connections KiCad still reports as missing, with both ends.
-    Unrouted(commands::geometry::SummaryArgs),
+    Unrouted(commands::geometry::UnroutedArgs),
     /// Apply a fabrication profile so KiCad DRC uses the fab floors.
     Setup {
         #[command(subcommand)]

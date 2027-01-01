@@ -26,6 +26,10 @@ pub fn into_script(session: &Session, product: Product) -> Result<Dynamic, Strin
         Product::Data { value, .. } => {
             rhai::serde::to_dynamic(*value).map_err(|err| err.to_string())
         }
+        Product::InlineJson { value, name } => into_script(
+            session,
+            Product::inline_json_file(&value, name).map_err(|err| err.to_string())?,
+        ),
         Product::File { artifact, target } => {
             session.charge(artifact.bytes.len())?;
             if let Target::Given(_) = target {

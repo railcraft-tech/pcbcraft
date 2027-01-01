@@ -19,7 +19,7 @@ description: >
 
 One `script_run` call replaces a chain of tool calls. The script runs in `cwd`, calls any pcbcraft tool as a function, computes, and returns only the answer, so large intermediate data such as a full geometry dump or the BOM never passes through your context. Images the script returns come back as image content you can see, and the user sees them too.
 
-Before writing a script, call `script_api` once to see every name a script can use. Call `script_api` with `object` set to a name for its page, for example `Image`, `tools`, or a tool name such as `export_2d`. Nothing outside that list exists.
+Use `script_api` when you need to discover an unfamiliar function. Omit `object` for the index, or pass a tool name such as `export_2d` or a section link such as `Board.md#padreference-number`.
 
 On the command line these are `pcbcraft script run FILE --output-dir DIR`, which writes pictures and files into DIR (without it emitted ones go into `.pcbcraft/output`), and `pcbcraft script api NAME`.
 
@@ -44,7 +44,7 @@ Projects can name scripts under `scripts` in `pcbcraft.yaml`. `script_list` list
 
 ## Work on the board object
 
-For anything that asks the board more than one question, start with `let b = board();` and use its methods. It is one state of the board for the whole run, and it takes and returns script values: points as `[x, y]`, windows as maps, one name or a list.
+For anything that asks the board more than one question, start with `let b = board();` and use its methods. When you need shapes for many nets or parts, fetch them once and group by `net` or `ref` inside the script. It is one state of the board for the whole run, and it takes and returns script values: points as `[x, y]`, windows as maps, one name or a list.
 
 | You want | Write |
 |---|---|

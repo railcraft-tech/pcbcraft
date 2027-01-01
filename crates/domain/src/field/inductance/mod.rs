@@ -138,6 +138,11 @@ pub enum Goal<'q> {
 }
 
 impl<'a> Ways<'a> {
+    /// Number of pieces before removing those that cannot carry current.
+    pub fn piece_count(&self) -> usize {
+        self.pieces.len()
+    }
+
     pub fn new(board: &'a BoardGeometry, stack: &'a Stack, area: &WayArea) -> Self {
         let pours = plane_pours(board, stack, area);
         let whole: Vec<usize> = pours.iter().map(|(_, index)| *index).collect();

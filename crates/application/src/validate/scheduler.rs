@@ -237,7 +237,11 @@ pub fn run_tests_skipping(
         let mut jobs: Vec<(super::validator::Job, &str, Duration)> = Vec::new();
         for test in &tests[index..end] {
             let prepared = Instant::now();
-            let batch = ctx.for_test(test, |ctx| validator.run(&test.name, &test.spec, ctx));
+            let batch = ctx.for_test(test, |ctx| {
+                validator.run_skipping(&test.name, &test.spec, ctx, &|name| {
+                    skips.would_match(&group, name, true)
+                })
+            });
             let batch = match batch {
                 Ok(batch) => batch,
                 Err(err) => vec![failed_job(&test.name, &err)],

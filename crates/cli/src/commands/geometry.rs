@@ -8,9 +8,10 @@ use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Subcommand};
 use pcbcraft_application::board::rules::{self, NetRules};
 use pcbcraft_application::geometry::{
-    board_summary, check_json, distance_between, distance_json, dump_json, find_symbol, free_json,
-    occupied_json, parse_point, render_distance, unrouted_json, verify, Candidate, DistanceOptions,
-    DistanceReport, Draft, DumpOptions, Fit, FreeOptions, Guides, OccupiedOptions,
+    board_overview, board_summary, board_summary_page, check_json, distance_between, distance_json,
+    dump_json, find_symbol, free_json, occupied_json, parse_point, render_distance, unrouted_json,
+    verify, Candidate, DistanceOptions, DistanceReport, Draft, DumpOptions, Fit, FreeOptions,
+    Guides, OccupiedOptions,
 };
 use pcbcraft_application::ports::{DraftFindings, NetClassStore};
 use pcbcraft_domain::geometry::{
@@ -391,7 +392,7 @@ fn fit(args: &FindFreeArgs) -> Result<Fit> {
 }
 
 /// `board unrouted`: what KiCad still reports as not connected.
-pub fn unrouted(cwd: &Path, args: &SummaryArgs) -> Outcome {
+pub fn unrouted(cwd: &Path, args: &UnroutedArgs) -> Outcome {
     Outcome::from_result((|| {
         let project = resolve_in(cwd, args.input.as_deref(), None, args.board.as_deref())?;
         let board = project.board.context("project has no board")?;
@@ -421,7 +422,30 @@ pub struct NetRulesArgs {
 
 #[derive(Args, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct UnroutedArgs {
+    #[arg(long)]
+    #[serde(default)]
+    board: Option<PathBuf>,
+    /// A .kicad_pro, .kicad_sch, or .kicad_pcb file.
+    #[serde(default)]
+    input: Option<PathBuf>,
+}
+
+#[derive(Args, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SummaryArgs {
+    /// Return the outline, layers and counts without listing footprints and nets.
+    #[arg(long, conflicts_with = "limit")]
+    #[serde(default)]
+    overview: bool,
+    /// List at most this many footprints and nets each.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
+    #[serde(default)]
+    limit: Option<u32>,
+    /// Start at this zero-based position in each list.
+    #[arg(long, requires = "limit")]
+    #[serde(default)]
+    offset: Option<usize>,
     #[arg(long)]
     #[serde(default)]
     board: Option<PathBuf>,
@@ -434,9 +458,27 @@ pub struct SummaryArgs {
 /// which file was read, when it was saved, and whether KiCad has it open.
 pub fn summary(cwd: &Path, args: &SummaryArgs) -> Outcome {
     Outcome::from_result((|| {
+        anyhow::ensure!(
+            !args.overview || args.limit.is_none(),
+            "overview and limit are mutually exclusive"
+        );
+        anyhow::ensure!(
+            args.offset.is_none() || args.limit.is_some(),
+            "offset requires limit"
+        );
+        anyhow::ensure!(
+            args.limit.is_none_or(|limit| (1..=100).contains(&limit)),
+            "limit must be between 1 and 100"
+        );
         let Loaded { board, saved, .. } =
             Loaded::open(cwd, args.input.as_deref(), args.board.as_deref())?;
-        let mut value = board_summary(&board);
+        let mut value = if args.overview {
+            board_overview(&board)
+        } else if let Some(limit) = args.limit {
+            board_summary_page(&board, args.offset.unwrap_or(0), limit as usize)
+        } else {
+            board_summary(&board)
+        };
         value["board"] = serde_json::json!(saved.path.display().to_string());
         if let Some(age) = saved.saved.and_then(|saved| saved.elapsed().ok()) {
             value["savedSecondsAgo"] = serde_json::json!(age.as_secs());
@@ -667,6 +709,7 @@ pub(crate) fn dump(
     }
     let value = dump_json(&loaded.board, window, &options)?;
     match target {
+        Some(Target::Inline) => Ok(Outcome::inline_json(value, JSON_NAME)),
         Some(target) => {
             let text = serde_json::to_string_pretty(&value)?;
             Ok(Outcome::file(

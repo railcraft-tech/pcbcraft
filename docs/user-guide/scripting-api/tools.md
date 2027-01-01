@@ -122,7 +122,7 @@ Returns an `Artifact` (PDF): the A4 drawing. See [exporting.md](../exporting.md)
 
 ## export_2d
 
-Returns an [`Image`](Image.md) of the orthographic 3D view, framed in board millimetres. It needs `kicad-cli`. See [geometry.md](../geometry.md#export-2d).
+Returns an [`Image`](Image.md) of the orthographic 3D view, framed in board millimetres. It needs `kicad-cli`. See [geometry.md](../geometry.md#png-export).
 
 ## export_evidence
 
@@ -204,11 +204,11 @@ Returns data: each net named `name` with `trackWidthsMm`, `routed` (`totalMm`, `
 
 ## geometry_dump
 
-`net: ["GND"]` keeps only those nets and the board outline. `mark` draws marks on a PNG, but a script draws on the returned [`Image`](Image.md) instead. Returns data: `#{ unit, window, layers }`, where `layers` maps a layer name to its shapes. Each shape has `source`, `ref`, `pad`, `net`, and an [`Outline`](Outline.md) in `occupied` and `clearance`. With `format: "png"` it returns an [`Image`](Image.md) instead, and with `output` set it returns the JSON as an [`Artifact`](Artifact.md) besides writing it. See [geometry.md](../geometry.md#geometry-dump).
+`net: ["GND"]` keeps only those nets and the board outline. `mark` draws marks on a PNG, but a script draws on the returned [`Image`](Image.md) instead. Returns data: `#{ unit, window, layers }`, where `layers` maps a layer name to its shapes. Each shape has `source`, `ref`, `pad`, `net`, and an [`Outline`](Outline.md) in `occupied` and `clearance`. With `format: "png"` it returns an [`Image`](Image.md) instead, and with `output` set it returns the JSON as an [`Artifact`](Artifact.md) besides writing it. See [geometry.md](../geometry.md#dumping-the-whole-board).
 
 ## geometry_is_occupied
 
-Returns data: whether the point is blocked, and how far the free space reaches in each direction. See [geometry.md](../geometry.md#geometry-is-occupied).
+Returns data: whether the point is blocked, and how far the free space reaches in each direction. See [geometry.md](../geometry.md#checking-for-free-space-at-given-coordinates).
 
 ## geometry_find_symbol
 
@@ -224,7 +224,7 @@ Returns data: `free`, the places that fit, nearest first, each with `at` and `di
 
 ## geometry_get_distance_between
 
-Returns data: the gaps, the centre distance, and the neighbours, because scripts default to `format: "json"`. See [geometry.md](../geometry.md#geometry-get-distance-between).
+Returns data: the gaps, the centre distance, and the neighbours, because scripts default to `format: "json"`. See [geometry.md](../geometry.md#distance-between-two-symbols).
 
 ## spice_run
 

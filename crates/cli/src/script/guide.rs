@@ -86,15 +86,20 @@ fn name_of(file: &str) -> &str {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Link<'a> {
     pub name: &'a str,
+    pub anchor: Option<&'a str>,
     /// It leads from a page of the script API to the guide.
     pub is_to_guide: bool,
 }
 
 impl<'a> Link<'a> {
     pub fn of(asked: &'a str) -> Self {
-        let file = asked.split('#').next().unwrap_or(asked).trim();
+        let (file, anchor) = asked
+            .split_once('#')
+            .map_or((asked, None), |(file, anchor)| (file, Some(anchor)));
+        let file = file.trim();
         Self {
             name: name_of(file),
+            anchor,
             is_to_guide: file.starts_with("../"),
         }
     }
@@ -106,4 +111,62 @@ impl<'a> Link<'a> {
     pub fn page(&self) -> Option<&'static Page> {
         GUIDE.iter().find(|page| self.is(page))
     }
+}
+
+/// A Markdown heading and everything in its section, including subsections.
+pub fn section<'a>(text: &'a str, anchor: &str) -> Option<(&'a str, &'a str)> {
+    let mut start = None;
+    let mut offset = 0;
+    let mut fence = None;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let marker = trimmed.as_bytes().first().copied();
+        if matches!(marker, Some(b'`' | b'~')) {
+            let len = trimmed
+                .bytes()
+                .take_while(|byte| Some(*byte) == marker)
+                .count();
+            if len >= 3 {
+                match fence {
+                    None => fence = Some((marker, len)),
+                    Some((own, n))
+                        if own == marker && len >= n && trimmed[len..].trim().is_empty() =>
+                    {
+                        fence = None
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if fence.is_none() && line.starts_with('#') {
+            let depth = line.bytes().take_while(|&byte| byte == b'#').count();
+            if let Some(heading) = line[depth..].strip_prefix(' ') {
+                let heading = heading.trim().trim_end_matches('#').trim_end();
+                if let Some((from, level, title)) = start {
+                    if depth <= level {
+                        return Some((&text[from..offset], title));
+                    }
+                } else {
+                    let slug: String = heading
+                        .chars()
+                        .filter_map(|ch| {
+                            if ch.is_alphanumeric() || matches!(ch, '-' | '_') {
+                                Some(ch)
+                            } else if ch.is_whitespace() {
+                                Some('-')
+                            } else {
+                                None
+                            }
+                        })
+                        .flat_map(char::to_lowercase)
+                        .collect();
+                    if slug == anchor {
+                        start = Some((offset, depth, heading));
+                    }
+                }
+            }
+        }
+        offset += line.len();
+    }
+    start.map(|(from, _, title)| (&text[from..], title))
 }

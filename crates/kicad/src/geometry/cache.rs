@@ -67,7 +67,9 @@ fn load_from_disk(
             }
         }
     }
-    let hash = file_hash(board_path, rules)?;
+    let bytes =
+        fs::read(board_path).with_context(|| format!("cannot read {}", board_path.display()))?;
+    let hash = board_hash(&bytes, rules);
     let record = hash_record(&hash, stamp.as_deref());
     if matches!(&stored, Some((seen, _)) if *seen == hash) {
         if let Some(geometry) = read_cache(&cache_path)? {
@@ -76,7 +78,7 @@ fn load_from_disk(
             return Ok(geometry);
         }
     }
-    let text = fs::read_to_string(board_path)
+    let text = std::str::from_utf8(&bytes)
         .with_context(|| format!("cannot read {}", board_path.display()))?;
     let mut geometry = parse_board(&text)?;
     apply_clearance(&mut geometry, rules);
@@ -211,12 +213,11 @@ fn rules_digest(rules: &ClearanceRules) -> String {
 }
 
 /// The cache holds clearance halos, so the key covers the board and the rules.
-fn file_hash(path: &Path, rules: &ClearanceRules) -> Result<String> {
-    let bytes = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+fn board_hash(bytes: &[u8], rules: &ClearanceRules) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(&bytes);
+    hasher.update(bytes);
     hasher.update(format!("\n{}", halo_rules(rules)).as_bytes());
-    Ok(format!("{:x}", hasher.finalize()))
+    format!("{:x}", hasher.finalize())
 }
 
 #[cfg(test)]
@@ -270,7 +271,7 @@ mod tests {
         assert!(cache_path.is_file());
         let stored_hash = fs::read_to_string(&hash_path).unwrap();
         let first_line = stored_hash.lines().next().unwrap();
-        assert_eq!(first_line, file_hash(&board, &rules()).unwrap());
+        assert_eq!(first_line, board_hash(&fs::read(&board).unwrap(), &rules()));
 
         // Swap in a cache without the graphics. It is used while the hash matches.
         let mut trimmed = first.clone();

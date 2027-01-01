@@ -13,6 +13,14 @@ use super::dump::round_mm;
 use super::shapes::window_json;
 
 pub fn board_summary(board: &BoardGeometry) -> Value {
+    summary(board, 0, usize::MAX)
+}
+
+pub fn board_summary_page(board: &BoardGeometry, offset: usize, limit: usize) -> Value {
+    summary(board, offset, limit)
+}
+
+fn summary(board: &BoardGeometry, offset: usize, limit: usize) -> Value {
     let mut courtyards: BTreeMap<&str, Window> = BTreeMap::new();
     let mut pads_of: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut net_pads: BTreeMap<&str, BTreeSet<(&str, &str)>> = BTreeMap::new();
@@ -50,8 +58,11 @@ pub fn board_summary(board: &BoardGeometry) -> Value {
     }
     let mut footprints: Vec<_> = board.footprints.iter().collect();
     footprints.sort_by_key(|footprint| natural(&footprint.reference));
+    let footprint_count = footprints.len();
     let footprints: Vec<Value> = footprints
         .into_iter()
+        .skip(offset)
+        .take(limit)
         .map(|footprint| {
             let mut entry = json!({
                 "ref": footprint.reference,
@@ -68,8 +79,11 @@ pub fn board_summary(board: &BoardGeometry) -> Value {
             entry
         })
         .collect();
+    let net_count = net_pads.len();
     let nets: Vec<Value> = net_pads
         .iter()
+        .skip(offset)
+        .take(limit)
         .map(|(net, pads)| {
             json!({
                 "name": net,
@@ -78,13 +92,54 @@ pub fn board_summary(board: &BoardGeometry) -> Value {
             })
         })
         .collect();
-    json!({
+    let mut value = json!({
         "unit": "mm",
         "outline": outline.map(window_json),
         "copperLayers": board.copper_layers,
         "footprints": footprints,
         "nets": nets,
+    });
+    if limit < usize::MAX {
+        value["footprintCount"] = json!(footprint_count);
+        value["netCount"] = json!(net_count);
+        let next = offset.saturating_add(limit);
+        if next < footprint_count.max(net_count) {
+            value["nextOffset"] = json!(next);
+        }
+    }
+    value
+}
+
+/// The fields needed to identify the board and decide what to query next.
+pub fn board_overview(board: &BoardGeometry) -> Value {
+    let nets: BTreeSet<_> = board
+        .shapes
+        .iter()
+        .filter(|shape| {
+            shape.source == Source::Pad && shape.reference.is_some() && shape.pad.is_some()
+        })
+        .filter_map(|shape| shape.net.as_deref())
+        .collect();
+    json!({
+        "unit": "mm",
+        "outline": board_outline(board),
+        "copperLayers": board.copper_layers,
+        "footprintCount": board.footprints.len(),
+        "netCount": nets.len(),
     })
+}
+
+pub fn board_outline(board: &BoardGeometry) -> Option<Value> {
+    board
+        .shapes
+        .iter()
+        .filter(|shape| shape.source == Source::Edge)
+        .map(|shape| outline_window(&shape.occupied))
+        .reduce(|mut window, other| {
+            grow(&mut window, other);
+            window
+        })
+        .map(window_json)
 }
 
 fn grow(window: &mut Window, other: Window) {

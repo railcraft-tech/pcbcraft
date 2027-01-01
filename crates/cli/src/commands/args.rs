@@ -355,6 +355,12 @@ pub struct RunArgs {
     /// Save the findings of this run as a baseline.
     #[arg(long, value_name = "FILE")]
     pub save_baseline: Option<PathBuf>,
+    /// Print JSON counts and a short sample of findings.
+    #[arg(long)]
+    pub summary: bool,
+    /// Save a full JSON report to a new file.
+    #[arg(long, value_name = "FILE")]
+    pub report_json: Option<PathBuf>,
     /// human prints a report, json every finding as data.
     #[arg(long, value_parser = OutputFormat::parser(TESTS_FORMATS), default_value = "human")]
     #[serde(deserialize_with = "tests_format")]
@@ -421,7 +427,7 @@ pub struct InitTypeArgs {
     pub group: Option<String>,
 }
 
-#[derive(Debug, Args, Deserialize)]
+#[derive(Debug, Args, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct SingleRunArgs {
     /// Validator type.
@@ -444,6 +450,14 @@ pub struct SingleRunArgs {
     #[arg(long, value_name = "FILE")]
     #[serde(default)]
     pub save_baseline: Option<PathBuf>,
+    /// Print JSON counts and a short sample of findings.
+    #[arg(long)]
+    #[serde(default)]
+    pub summary: bool,
+    /// Save a full JSON report to a new file.
+    #[arg(long, value_name = "FILE")]
+    #[serde(default)]
+    pub report_json: Option<PathBuf>,
     /// human prints a report, json every finding as data.
     #[arg(long, value_parser = OutputFormat::parser(TESTS_FORMATS), default_value = "human")]
     #[serde(default, deserialize_with = "tests_format")]

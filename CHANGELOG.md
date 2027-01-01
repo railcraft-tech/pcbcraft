@@ -2,6 +2,20 @@
 
 What changes for whoever uses pcbcraft, newest first. There are no numbered releases yet, so a section is the day on which something came to `main`. Why something is as it is stands in [context/plans](context/plans).
 
+## 2027-01-01
+
+### Added
+
+- `board summary --overview` returns the outline, layers, and counts. Use `--limit` and `--offset` to page through footprints and nets. MCP accepts the same options through `board_summary`.
+- `tests run` and `tests single-run` accept `--summary` for JSON counts and a sample of findings, and `--report-json FILE` to save the complete report from that run. MCP uses `summary` and `report_json`.
+- `script api` and MCP `script_api` accept section links such as `Board.md#padreference-number`.
+
+### Changed
+
+- `EMCValidator` estimates inductance for `converter-loop` when `estimateInductance: true` is set in the check settings. The check still judges loop length and nearby capacitance. Older baselines with estimates continue to match their findings.
+- MCP gives the answer priority within its 256 KiB text limit and shortens long notes. Inline JSON from `geometry_dump` uses compact output.
+- Repeated net queries reuse the parsed graph, and `net dump` uses a per-layer point index to find copper contacts.
+
 ## 2026-12-31
 
 Built after [plan 022](context/plans/022-what-the-emc-checks-overlook.md).

@@ -186,6 +186,17 @@ pub trait ValidatorInterface: Sync {
         None
     }
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>>;
+
+    /// Lets validators with fixed subtest names avoid work the scheduler will skip.
+    fn run_skipping(
+        &self,
+        file_name: &str,
+        spec: &Value,
+        ctx: &TestContext<'_>,
+        _skip: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<Job>> {
+        self.run(file_name, spec, ctx)
+    }
 }
 
 pub fn project_schema() -> Value {

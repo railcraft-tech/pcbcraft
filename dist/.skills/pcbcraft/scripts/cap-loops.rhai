@@ -57,10 +57,17 @@ if ARGS.nets != () {
 }
 
 let vias = #{};
+let pads_by_ref = #{};
+for pad in b.shapes(#{source: "pad", layer: outer}) {
+    let reference = pad.ref;
+    if reference == () || !reference.starts_with("C") { continue; }
+    if reference in pads_by_ref { pads_by_ref[reference].push(pad); }
+    else { pads_by_ref[reference] = [pad]; }
+}
 let pairs = #{};
 for part in b.parts {
     if part.pads != 2 || !part.ref.starts_with("C") { continue; }
-    let pads = pads_of(b.shapes(#{ ref: part.ref, source: "pad", layer: outer }));
+    let pads = pads_of(pads_by_ref[part.ref] ?? []);
     if pads.len() != 2 || pads[0].net == pads[1].net { continue; }
     let wanted = ARGS.nets ?? nets;
     if !(pads[0].net in wanted && pads[1].net in wanted) { continue; }

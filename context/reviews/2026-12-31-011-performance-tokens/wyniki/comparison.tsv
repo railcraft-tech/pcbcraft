@@ -1,0 +1,4 @@
+run	wall_ms	user_ms	system_ms	HWM_KiB	status	json_sha256
+omit-nH	3741	3143	563	1466484	0	0b4abb43db4b5b6a181c244f939179613927d16b1b289ba36b1c7b2a85548c77
+with-nH	107758	172072	2485	5199692	0	d572462ef0d90f8ba62c04b65aced4e188639aa2a6d2229ac12278c448180df8
+# Identical parsed JSON after removing 8 nH estimates.

@@ -125,6 +125,23 @@ fn script_with(cwd: &Path, source: &str, limits: Limits) -> Outcome {
     )
 }
 
+#[test]
+fn a_failing_script_keeps_its_error_after_many_tool_notes() {
+    let dir = board_with_a_thin_via();
+    let response = script(
+        &dir,
+        r#"for attempt in 0..500 {
+    tests_single_run(#{ type_name: "JLCPCBDFM", spec: #{ project: "board.kicad_pro" } });
+}
+throw "BOOM";"#,
+    )
+    .deliver(Frontend::Mcp);
+    assert_eq!(response.code, 1, "{}", response.stderr);
+    assert!(response.stderr.contains("Additional notes omitted."));
+    assert!(response.stderr.contains("BOOM"));
+    assert!(response.stderr.contains("line 4"));
+}
+
 fn emitted(outcome: Outcome) -> Vec<Product> {
     assert_eq!(outcome.code, 0, "{}", outcome.notes);
     match outcome.product {
@@ -233,7 +250,7 @@ fn only_plain_values_and_allowlisted_types_reach_a_script() {
         Product::Text("report".into()),
         Product::Data {
             value: Box::new(json!({"a": [1, 2.5, "s", null, true, {"b": []}]})),
-            text: String::new(),
+            text: Some(String::new()),
             compact: None,
         },
         Product::File {
@@ -699,13 +716,16 @@ fn links_of_the_pages_lead_to_the_guide() {
         let page = super::describe(&dir, Some(object), false);
         page.unwrap().deliver(Frontend::Cli).stdout
     };
-    for own in ["kicad", "kicad.md", "../kicad.md#saving-a-schematic"] {
+    for own in ["kicad", "kicad.md"] {
         assert!(page(own).starts_with("# KiCad"), "{own}");
     }
+    assert!(page("../kicad.md#saving-a-schematic").starts_with("### Saving a schematic"));
     // Two pages have this name.
     assert!(page("../geometry.md").contains("## Finding a symbol"));
     assert!(page("geometry").contains("Outline.bounds") || page("geometry").contains("bounds("));
-    assert_eq!(page("Draft.md#applyargs"), page("Draft"));
+    let apply = page("Draft.md#applyargs");
+    assert!(apply.starts_with("### .apply(args)") && apply.contains("Draft.apply("));
+    assert!(super::describe(&dir, Some("Draft.md#unknown"), false).is_err());
     // The page of several names, with the signatures of all of them.
     let run = page("run");
     assert!(run.contains("emit(value)") && run.contains("cwd() -> string"));
@@ -736,6 +756,53 @@ fn links_of_the_pages_lead_to_the_guide() {
             }
         }
     }
+}
+
+#[test]
+fn section_links_in_the_guide_and_skills_match_headings() {
+    fn check(folder: &Path) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                check(&path);
+                continue;
+            }
+            if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for link in text
+                .split("](")
+                .skip(1)
+                .filter_map(|rest| rest.split_once(')').map(|(link, _)| link))
+            {
+                let Some((file, anchor)) = link.split_once('#') else {
+                    continue;
+                };
+                if link.contains("://") || anchor.chars().any(char::is_whitespace) {
+                    continue;
+                }
+                let target = if file.is_empty() {
+                    path.clone()
+                } else if file.ends_with(".md") {
+                    folder.join(file)
+                } else {
+                    continue;
+                };
+                let contents = std::fs::read_to_string(&target)
+                    .unwrap_or_else(|err| panic!("{} links to {link}: {err}", path.display()));
+                assert!(
+                    super::guide::section(&contents, anchor).is_some(),
+                    "{} links to {link}",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    check(Path::new(PAGES).parent().unwrap());
+    check(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/.skills"));
 }
 
 #[test]

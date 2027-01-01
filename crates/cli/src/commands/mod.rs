@@ -114,11 +114,14 @@ fn registry() -> Vec<Tool> {
     vec![
         tool! {
             name: "board_summary",
-            description: "What is on the board, in one small reply: the outline window, the copper layers, every footprint (ref, value, footprint, side, anchor at, rotation in degrees, courtyard window, pad count), and every net with its pad count and whether it has copper. Also the board file, how many seconds ago it was saved, and whether KiCad has it open (unsaved edits in pcbnew are not in the file). Millimetres in board coordinates, Y downward. Call it first; the other geometry tools take these names.",
+            description: "Read the saved board's outline, copper layers and file status. For orientation use overview: true. For footprint references and net names use limit and follow nextOffset while the board stays unchanged. Without either option returns the full lists. Unsaved KiCad edits are not included. Millimetres in board coordinates, Y downward.",
             input_schema: schema(
                 json!({
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
-                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}
+                    "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."},
+                    "overview": {"type": "boolean", "description": "Return counts instead of the footprint and net lists. Cannot be combined with limit."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Maximum entries per list on this page."},
+                    "offset": {"type": "integer", "minimum": 0, "description": "Zero-based start for both lists. Requires limit."}
                 }),
                 &[],
             ),
@@ -134,7 +137,7 @@ fn registry() -> Vec<Tool> {
                 }),
                 &[],
             ),
-            run: |cwd, args: geometry::SummaryArgs| geometry::unrouted(cwd, &args),
+            run: |cwd, args: geometry::UnroutedArgs| geometry::unrouted(cwd, &args),
         },
         tool! {
             name: "board_rules",
@@ -505,6 +508,8 @@ fn registry() -> Vec<Tool> {
                     "junit_xml": {"type": "string", "description": "Write a JUnit XML report to this path. Relative to cwd. The console output stays."},
                     "baseline": {"type": "string", "description": "Report only findings that are not in this baseline file, relative to cwd, and count the new, known, and gone ones. Known failures do not fail the run. Use it after an edit to see what the edit broke."},
                     "save_baseline": {"type": "string", "description": "Save the findings of this run to this file, relative to cwd, for a later baseline. Test types that did not run keep their entries."},
+                    "summary": {"type": "boolean", "description": "Return JSON counts and a short sample of findings. Takes precedence over format."},
+                    "report_json": {"type": "string", "description": "Save the full JSON report to a new file, relative to cwd, during this run. Combine with summary for large reports."},
                     "format": format_property(TESTS_FORMATS, "human prints a report that cuts long lists. json gives every finding as data: test, subtest, severity, message, and where known net, ref, at [x, y] in mm, value, limit, and unit. Defaults to human.")
                 }),
                 &[],
@@ -540,7 +545,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "tests_single_run",
-            description: "Run one test type from a spec object. Does not write a file. Exit code 1 is a failure and 2 is a schema or setup error.",
+            description: "Run one test type from a spec object. Exit code 1 is a failure and 2 is a schema or setup error.",
             input_schema: schema(
                 json!({
                     "type_name": {"type": "string", "description": "Validator type, for example ERCValidator."},
@@ -551,6 +556,8 @@ fn registry() -> Vec<Tool> {
                     },
                     "baseline": {"type": "string", "description": "Report only findings that are not in this baseline file, relative to cwd, and count the new, known, and gone ones. Known failures do not fail the run. Use it after an edit to see what the edit broke."},
                     "save_baseline": {"type": "string", "description": "Save the findings of this run to this file, relative to cwd, for a later baseline. Test types that did not run keep their entries."},
+                    "summary": {"type": "boolean", "description": "Return JSON counts and a short sample of findings. Takes precedence over format."},
+                    "report_json": {"type": "string", "description": "Save the full JSON report to a new file, relative to cwd, during this run. Combine with summary for large reports."},
                     "format": format_property(TESTS_FORMATS, "human prints a report that cuts long lists. json gives every finding as data: test, subtest, severity, message, and where known net, ref, at [x, y] in mm, value, limit, and unit. Defaults to human.")
                 }),
                 &["type_name", "spec"],

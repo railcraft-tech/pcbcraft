@@ -1,0 +1,40 @@
+{
+  "python": "3.14.10",
+  "system": "Linux",
+  "arch": "x86_64",
+  "tiktoken": "0.14.0",
+  "encoding": "o200k_base",
+  "git": "c7b0c0fab67052bc12cbd52a3755e1a48080eed5",
+  "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22) (Arch Linux rust 1:1.101.0-1)",
+  "kicad-cli": "10.0.9",
+  "two-resistors": {
+    "files": 2,
+    "pcb_bytes": 3270,
+    "all_bytes": 3591,
+    "files_sha256": "f8c8d300e493e6c6fd0b46eac7c6d6549a2ea8b3293a246beb0f6256e17a66b9"
+  },
+  "stickhub": {
+    "files": 3,
+    "pcb_bytes": 1063630,
+    "all_bytes": 1447637,
+    "files_sha256": "190c1003de303c626bfc9b2fb133580b45120e5e02d4725033df0701009f1818"
+  },
+  "cm5_minima": {
+    "files": 10,
+    "pcb_bytes": 3382011,
+    "all_bytes": 4275805,
+    "files_sha256": "244ba6b9abfe06e49c67ee3aecff264de2a8d222d704aaf3216e07518f899479"
+  },
+  "video": {
+    "files": 10,
+    "pcb_bytes": 5818113,
+    "all_bytes": 7751298,
+    "files_sha256": "5ab70e866369f8b270a241fe808cf1e217c0bcc5e2d87acc8dbbe9c296d4ed8c"
+  },
+  "jetson-agx-thor-baseboard": {
+    "files": 20,
+    "pcb_bytes": 84806775,
+    "all_bytes": 96829821,
+    "files_sha256": "24a60800086817dea0c903cd24d4c99b302650836e9ae2cd690fe5ae2d6e4db2"
+  }
+}

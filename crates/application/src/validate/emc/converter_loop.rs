@@ -19,7 +19,6 @@ use super::{finish, number_schema, object_schema, tokens};
 use crate::field::{loop_nh, Plate};
 use crate::ports::{Finding, TestStatus};
 use crate::validate::validator::Line;
-use crate::workers::{processors, side_by_side};
 
 /// Less cannot hold the voltage: 1 A for 10 ns takes 1 V from 10 nF.
 const LEAST_FARADS: f64 = 10e-9;
@@ -35,6 +34,8 @@ pub(super) struct Settings {
     /// The largest capacitor that counts as a small one, as for `decoupling`: one
     /// of 1 µF is as small as one of 100 nF, and has as little inductance.
     small_uf: f64,
+    /// Estimate loop inductance for the report. The findings depend on distance.
+    estimate_inductance: bool,
 }
 
 impl Default for Settings {
@@ -43,6 +44,7 @@ impl Default for Settings {
             max_mm: 6.0,
             near_mm: 3.0,
             small_uf: 1.0,
+            estimate_inductance: false,
         }
     }
 }
@@ -51,7 +53,8 @@ pub(super) fn schema() -> Value {
     object_schema(json!({
         "maxMm": number_schema(),
         "nearMm": number_schema(),
-        "smallUf": { "type": "number", "exclusiveMinimum": 0 }
+        "smallUf": { "type": "number", "exclusiveMinimum": 0 },
+        "estimateInductance": { "type": "boolean" }
     }))
 }
 
@@ -67,12 +70,13 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             }
         }
     }
-    // The inductance of a loop takes up to a second.
-    let lines = side_by_side(&found, processors(), |own| match own {
+    let judge_loop = |own: &Result<Loop<'_>, String>| match own {
         Ok(own) => judge(model, &copper, own, settings),
         Err(note) => (note.clone(), None),
-    });
-    let (mut notes, findings): (Vec<String>, Vec<Option<Finding>>) = lines.into_iter().unzip();
+    };
+    // Each estimate can allocate a dense matrix. Build one at a time.
+    let lines = found.iter().map(judge_loop);
+    let (mut notes, findings): (Vec<String>, Vec<Option<Finding>>) = lines.unzip();
     if notes.is_empty() {
         let none = "no converter was recognized: no inductor at a pin called SW, LX, PH, or PHASE";
         notes.push(none.into());
@@ -383,9 +387,15 @@ fn judge(
         true => nearest.reference.clone(),
         false => format!("{} ({})", nearest.reference, nearest.value),
     };
-    let nh = copper.nh(model, own, nearest);
-    let nh = nh.map_or(String::new(), |nh| format!(" and about {nh:.1} nH"));
-    let way = format!("{mm:.1} mm{nh} from {net} through {through} and back from ground");
+    let way = format!("{mm:.1} mm from {net} through {through} and back from ground");
+    let note = if settings.estimate_inductance && own.diode.is_none() {
+        Some(match copper.nh(model, own, nearest) {
+            Ok(nh) => format!("{name}: {mm:.1} mm and about {nh:.1} nH from {net} through {through} and back from ground, {snubber}"),
+            Err(err) => format!("{name}: {way}, {snubber}. Inductance unavailable: {err}"),
+        })
+    } else {
+        None
+    };
     let (text, limit) = if *mm > settings.max_mm + 1e-6 {
         let limit = settings.max_mm;
         (format!("{name}: {way}, more than {limit} mm"), limit)
@@ -394,11 +404,17 @@ fn judge(
         let text = format!("{name}: {way}, and none of up to {small} µF is near");
         (text, settings.near_mm)
     } else {
-        return (format!("{name}: {way}, {snubber}"), None);
+        return (
+            note.unwrap_or_else(|| format!("{name}: {way}, {snubber}")),
+            None,
+        );
     };
     let finding = warning(text).other_part(&nearest.reference);
     let finding = finding.measured(*mm, limit, "mm");
-    (format!("{name}: {snubber}"), Some(finding))
+    (
+        note.unwrap_or_else(|| format!("{name}: {snubber}")),
+        Some(finding),
+    )
 }
 
 /// A resistor and a capacitor in series from the switch node to ground.
@@ -472,10 +488,7 @@ impl<'a> Copper<'a> {
     /// The inductance of the loop, by its tracks, vias, and pours. It is said and
     /// not judged: before the board is routed there is none. A loop with a diode
     /// has two ways, and nobody can say it with one number.
-    fn nh(&self, model: &Model<'_>, own: &Loop<'_>, capacitor: &Part) -> Option<f64> {
-        if own.diode.is_some() {
-            return None;
-        }
+    fn nh(&self, model: &Model<'_>, own: &Loop<'_>, capacitor: &Part) -> anyhow::Result<f64> {
         let plate = Plate {
             board: model.board,
             facts: model.facts,
@@ -642,7 +655,7 @@ mod tests {
         });
         own.board.shapes.extend(tracks);
         assert_eq!(
-            own.notes(),
+            own.run_with(json!({"estimateInductance": true})).notes,
             ["buck U1 with L1: 1.0 mm and about 1.0 nH from +12V through C1 (100nF) and back from ground, no place for a snubber"]
         );
     }

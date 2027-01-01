@@ -13,6 +13,9 @@ pub struct ProgramMissing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoResult {
     Missing(ProgramMissing),
+    /// A fact is missing that somebody can write down, and the text of the finding
+    /// says which.
+    NoData,
     /// Something else went wrong, and the text of the finding says what.
     Error,
 }
@@ -21,8 +24,14 @@ impl NoResult {
     pub fn missing(&self) -> Option<&ProgramMissing> {
         match self {
             Self::Missing(program) => Some(program),
-            Self::Error => None,
+            Self::NoData | Self::Error => None,
         }
+    }
+
+    /// Whether the next run has no result either, as long as nobody changes the
+    /// project. Another program or a supplier may be there by then.
+    pub fn is_lasting(&self) -> bool {
+        matches!(self, Self::NoData)
     }
 }
 

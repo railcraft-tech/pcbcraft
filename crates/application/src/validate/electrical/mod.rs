@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use pcbcraft_domain::circuit::{read_written, Unit};
 use pcbcraft_domain::electrical::{
     band, divider_span, format_si, parallel_resistance, passive_kind, series_capacitance,
     series_resistance, tau_span, value_within, worst_delta, worst_power, Kind, Span, Tolerance,
@@ -11,14 +12,14 @@ use pcbcraft_domain::electrical::{
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::net::{Component, NetGraph};
 use pcbcraft_domain::parts::{
-    attribute_quantity, fallback_numbers, parse_quantity, schematic_ohms, tolerance_window,
-    Dimension, PartRecord, Supplier,
+    attribute_quantity, fallback_numbers, parse_quantity, tolerance_window, Dimension, PartRecord,
+    Supplier,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::validator::Line;
-use crate::ports::{NetGraphSource, PartCards};
+use crate::ports::{Finding, NetGraphSource, NoResult, PartCards};
 
 mod catalog_value;
 mod divider;
@@ -91,12 +92,13 @@ struct Facts {
     reference: String,
     kind: Kind,
     nets: Vec<String>,
-    schematic: Option<f64>,
+    /// By its Value, or why that says nothing.
+    schematic: Result<f64, String>,
     nominal: Option<f64>,
     tolerance: Option<Tolerance>,
     power: Option<f64>,
     voltage: Option<f64>,
-    issue: Option<String>,
+    issue: Option<Finding>,
     /// What the catalog says about the spare parts, by number, or the mistake
     /// in their field.
     spares: Result<Vec<(String, Facts)>, String>,
@@ -136,47 +138,62 @@ fn catalog(
 /// The value has to fit the card of the part and those of its spare parts: one
 /// with another value would be ordered without anybody noticing.
 fn catalog_line(part: &Facts) -> Line {
-    let mut problems: Vec<String> = value_problem(part).into_iter().collect();
+    let mut problems: Vec<Finding> = value_problem(part).into_iter().collect();
     match &part.spares {
-        Err(mistake) => problems.push(mistake.clone()),
+        Err(mistake) => problems.push(mistake.as_str().into()),
         Ok(spares) => problems.extend(spares.iter().filter_map(|(name, spare)| {
-            value_problem(spare).map(|problem| format!("spare part {name}: {problem}"))
+            let mut problem = value_problem(spare)?;
+            problem.text = format!("spare part {name}: {}", problem.text);
+            Some(problem)
         })),
     }
     match problems.is_empty() {
         true => Line::passed(&part.reference, Vec::new()),
-        false => failed(&part.reference, &problems.join("; ")),
+        false => all_failed(&part.reference, problems),
     }
 }
 
-fn value_problem(part: &Facts) -> Option<String> {
+/// A fact that somebody has to write down before the test can judge the part.
+fn unknown_fact(text: String) -> Finding {
+    Finding::from(text).no_result(NoResult::NoData)
+}
+
+fn value_problem(part: &Facts) -> Option<Finding> {
     if let Some(issue) = &part.issue {
         return Some(issue.clone());
     }
     let reference = &part.reference;
-    let Some(schematic) = part.schematic else {
-        return Some(format!("{reference} value cannot be read"));
+    let schematic = match &part.schematic {
+        Ok(value) => *value,
+        Err(why) => return Some(format!("{reference} value cannot be read: {why}").into()),
     };
     let Some(nominal) = part.nominal else {
-        return Some(format!(
-            "{reference} has no catalog {}",
-            part.kind.value_key()
-        ));
+        return Some(no_catalog_value(part));
     };
     let Some(tolerance) = part.tolerance else {
-        return Some(format!("{reference} has no tolerance"));
+        return Some(no_tolerance(part));
     };
     if value_within(schematic, nominal, tolerance) {
         return None;
     }
     let dimension = part.kind.dimension();
     let (low, high) = band(nominal, tolerance);
-    Some(format!(
+    let text = format!(
         "schematic {} is outside {}-{}",
         format_si(schematic, dimension),
         format_si(low, dimension),
         format_si(high, dimension)
-    ))
+    );
+    Some(text.into())
+}
+
+fn no_catalog_value(part: &Facts) -> Finding {
+    let (reference, key) = (&part.reference, part.kind.value_key());
+    unknown_fact(format!("{reference} has no catalog {key}"))
+}
+
+fn no_tolerance(part: &Facts) -> Finding {
+    unknown_fact(format!("{} has no tolerance", part.reference))
 }
 
 fn power(
@@ -203,7 +220,7 @@ fn power(
         let value = match ready(part) {
             Ok(value) => value,
             Err(issue) => {
-                lines.push(failed(&part.reference, &issue));
+                lines.push(failed(&part.reference, *issue));
                 continue;
             }
         };
@@ -219,10 +236,8 @@ fn power(
             continue;
         }
         let Some(rating) = part.power else {
-            lines.push(failed(
-                &part.reference,
-                &format!("{} has no power rating", part.reference),
-            ));
+            let text = format!("{} has no power rating", part.reference);
+            lines.push(failed(&part.reference, unknown_fact(text)));
             continue;
         };
         let used = worst_power(left, right, value.nominal, value.tolerance);
@@ -233,7 +248,7 @@ fn power(
         } else {
             lines.push(failed(
                 &name,
-                &format!(
+                format!(
                     "{} at headroom {} exceeds the {} rating",
                     format_si(used, Dimension::Watt),
                     trim_number(spec.power_headroom),
@@ -280,14 +295,12 @@ fn voltage(
             continue;
         }
         if let Some(issue) = &part.issue {
-            lines.push(failed(&part.reference, issue));
+            lines.push(failed(&part.reference, issue.clone()));
             continue;
         }
         let Some(rating) = part.voltage else {
-            lines.push(failed(
-                &part.reference,
-                &format!("{} has no voltage rating", part.reference),
-            ));
+            let text = format!("{} has no voltage rating", part.reference);
+            lines.push(failed(&part.reference, unknown_fact(text)));
             continue;
         };
         let applied = worst_delta(left, right);
@@ -298,7 +311,7 @@ fn voltage(
         } else {
             lines.push(failed(
                 &name,
-                &format!(
+                format!(
                     "{} at headroom {} exceeds the {} rating",
                     format_si(applied, Dimension::Volt),
                     trim_number(spec.voltage_headroom),
@@ -346,7 +359,7 @@ fn divider(
         let (a, b) = match ready_pair(left, right) {
             Ok(values) => values,
             Err(issue) => {
-                lines.push(failed(&join(&[&left.reference, &right.reference]), &issue));
+                lines.push(failed(&join(&[&left.reference, &right.reference]), *issue));
                 continue;
             }
         };
@@ -423,7 +436,7 @@ fn time_constant(
         let (r, c) = match ready_pair(resistor, capacitor) {
             Ok(values) => values,
             Err(issue) => {
-                lines.push(failed(&key, &issue));
+                lines.push(failed(&key, *issue));
                 continue;
             }
         };
@@ -482,7 +495,7 @@ fn parallel(
         {
             Ok(values) => values,
             Err(issue) => {
-                lines.push(failed(&key, &issue));
+                lines.push(failed(&key, *issue));
                 continue;
             }
         };
@@ -538,7 +551,7 @@ fn series(
             let (a, b) = match ready_pair(part, other) {
                 Ok(values) => values,
                 Err(issue) => {
-                    lines.push(failed(&key, &issue));
+                    lines.push(failed(&key, *issue));
                     continue;
                 }
             };
@@ -563,7 +576,7 @@ fn series(
     }
     for key in spec.expect.keys() {
         if !seen.contains(key) {
-            lines.push(failed(key, &format!("no network named {key}")));
+            lines.push(failed(key, format!("no network named {key}")));
         }
     }
     if lines.is_empty() {
@@ -576,16 +589,13 @@ fn series(
     Ok(lines)
 }
 
-fn schematic_value(kind: Kind, value: &str) -> Option<f64> {
-    if kind == Kind::Resistor {
-        if let Some(ohms) = schematic_ohms(value) {
-            return Some(ohms);
-        }
-    }
-    parse_quantity(value)
-        .ok()
-        .filter(|quantity| quantity.dimension == kind.dimension())
-        .map(|quantity| quantity.si)
+fn schematic_value(kind: Kind, value: &str) -> Result<f64, String> {
+    let unit = match kind {
+        Kind::Resistor => Unit::Ohm,
+        Kind::Capacitor => Unit::Farad,
+        Kind::Inductor => Unit::Henry,
+    };
+    read_written(value, unit).map_err(|why| why.to_string())
 }
 
 fn load_board(project: &str, graph: &dyn NetGraphSource, cards: &dyn PartCards) -> Result<Board> {
@@ -635,14 +645,15 @@ fn facts_for(
         spares: Ok(Vec::new()),
     };
     let Some(lcsc) = component.lcsc.as_deref().filter(|value| !value.is_empty()) else {
-        fact.issue = Some(format!("{} has no LCSC part number", component.reference));
+        let text = format!("{} has no LCSC part number", component.reference);
+        fact.issue = Some(unknown_fact(text));
         return Ok(fact);
     };
     let Some(card) = cards.card(project, Supplier::Lcsc, lcsc)? else {
-        fact.issue = Some(format!(
+        fact.issue = Some(unknown_fact(format!(
             "{} ({lcsc}) is not in the component database; run pcbcraft components sync",
             component.reference
-        ));
+        )));
         return Ok(fact);
     };
     fill_card(&mut fact, &card);
@@ -686,27 +697,24 @@ struct Ready {
     tolerance: Tolerance,
 }
 
-fn ready(part: &Facts) -> Result<Ready, String> {
+fn ready(part: &Facts) -> Result<Ready, Box<Finding>> {
     if let Some(issue) = &part.issue {
-        return Err(issue.clone());
+        return Err(Box::new(issue.clone()));
     }
     let Some(nominal) = part.nominal else {
-        return Err(format!(
-            "{} has no catalog {}",
-            part.reference,
-            part.kind.value_key()
-        ));
+        return Err(Box::new(no_catalog_value(part)));
     };
     let Some(tolerance) = part.tolerance else {
-        return Err(format!("{} has no tolerance", part.reference));
+        return Err(Box::new(no_tolerance(part)));
     };
     if matches!(tolerance, Tolerance::Relative(fraction) if fraction >= 1.0) {
-        return Err(format!("{} tolerance must be below 100%", part.reference));
+        let text = format!("{} tolerance must be below 100%", part.reference);
+        return Err(Box::new(text.into()));
     }
     Ok(Ready { nominal, tolerance })
 }
 
-fn ready_pair(left: &Facts, right: &Facts) -> Result<(Ready, Ready), String> {
+fn ready_pair(left: &Facts, right: &Facts) -> Result<(Ready, Ready), Box<Finding>> {
     Ok((ready(left)?, ready(right)?))
 }
 
@@ -871,7 +879,7 @@ fn expect_line(name: &str, key: &str, span: Span, expect: &BTreeMap<String, Span
     if span.min + 1e-12 >= window.min && span.max - 1e-12 <= window.max {
         Line::passed(name, Vec::new())
     } else {
-        failed(name, &format!("{key} is outside the expected window"))
+        failed(name, format!("{key} is outside the expected window"))
     }
 }
 
@@ -898,7 +906,7 @@ fn missing_expect(expect: &BTreeMap<String, Span>, seen: &BTreeSet<String>) -> V
     expect
         .keys()
         .filter(|key| !seen.contains(key.as_str()))
-        .map(|key| failed(key, &format!("no network named {key}")))
+        .map(|key| failed(key, format!("no network named {key}")))
         .collect()
 }
 
@@ -942,12 +950,16 @@ fn failed_file(name: &str, detail: &str) -> Line {
     }
 }
 
-fn failed(name: &str, detail: &str) -> Line {
+fn failed(name: &str, detail: impl Into<Finding>) -> Line {
+    all_failed(name, vec![detail.into()])
+}
+
+fn all_failed(name: &str, details: Vec<Finding>) -> Line {
     Line {
         name: name.to_string(),
         subtest: true,
         status: crate::ports::TestStatus::Failed,
-        details: vec![detail.into()],
+        details,
         assertions: 1,
         ..Line::default()
     }
@@ -1057,7 +1069,7 @@ mod tests {
     use super::super::scheduler::TestContext;
     use super::super::validator::find;
     use super::*;
-    use crate::ports::{Fabrication, PartStock, SchematicSymbols, UsedParts};
+    use crate::ports::{Fabrication, PartStock, SchematicSymbols, TestStatus, UsedParts};
     use pcbcraft_domain::drawing::Side;
     use pcbcraft_domain::net::{copper_net, Component, Pin};
     use pcbcraft_domain::parts::{ElecParam, PartRecord, Supplier};
@@ -1331,6 +1343,46 @@ mod tests {
         .unwrap();
         assert_eq!(lines[0].status, crate::ports::TestStatus::Failed);
         assert!(lines[0].texts()[0].contains("4.7kohm"));
+    }
+
+    #[test]
+    fn catalog_value_reads_a_value_with_a_rating_and_says_all_that_is_wrong() {
+        let line = |value: &str, tolerance: &str| {
+            let mut graph = between("R1", "+3V3", "GND", "1", "2");
+            graph.components[0].value = value.into();
+            let mut own = card("C10", "10k", "1%", "0.1W", "50V");
+            if tolerance.is_empty() {
+                own.parameters.retain(|one| one.name != "Tolerance");
+            }
+            let spec = json!({"project": "board.kicad_pro"});
+            let cards = FixedCards(vec![own]);
+            let lines = run("CatalogValue", "values", &spec, &FixedGraph(graph), &cards);
+            lines.unwrap().remove(0)
+        };
+        assert_eq!(line("10k 1%", "1%").status, TestStatus::Passed);
+        let unreadable = line("see BOM", "1%");
+        assert!(unreadable.texts()[0].starts_with("R1 value cannot be read: "));
+        assert!(unreadable.details[0].no_result.is_none());
+        let unknown = line("10k", "");
+        assert_eq!(unknown.texts(), ["R1 has no tolerance"]);
+        assert_eq!(unknown.details[0].no_result, Some(NoResult::NoData));
+    }
+
+    #[test]
+    fn a_resistor_without_a_rating_has_no_result() {
+        let spec = json!({
+            "project": "board.kicad_pro",
+            "rails": {
+                "+3V3": { "min": "3.0V", "max": "4.2V" },
+                "GND": { "min": "0V", "max": "0V" }
+            }
+        });
+        let graph = FixedGraph(between("R1", "+3V3", "GND", "1", "2"));
+        let cards = FixedCards(vec![card("C10", "10k", "1%", "", "")]);
+        let lines = run("ResistorPower", "power", &spec, &graph, &cards).unwrap();
+        assert_eq!(lines[0].texts(), ["R1 has no power rating"]);
+        assert_eq!(lines[0].status, TestStatus::Failed);
+        assert_eq!(lines[0].details[0].no_result, Some(NoResult::NoData));
     }
 
     #[test]

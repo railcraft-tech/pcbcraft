@@ -217,8 +217,8 @@ fn programs() -> Vec<ProgramState> {
     let mut all = vec![
         ProgramState {
             name: "pcbcraft".into(),
-            version: Some(env!("CARGO_PKG_VERSION").into()),
-            // The version alone does not tell one build from the next.
+            version: Some(crate::VERSION.into()),
+            // A build with changes that are not committed has no number of its own.
             sha256: own.ok().map(|own| sha256_hex(&own)),
             missing: None,
         },

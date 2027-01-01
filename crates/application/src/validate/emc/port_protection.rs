@@ -5,9 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use pcbcraft_domain::chart::labelled;
+use pcbcraft_domain::circuit::{read_written, Unit};
 use pcbcraft_domain::geometry::BoardGeometry;
 use pcbcraft_domain::names::{is_unconnected, natural, unknown};
-use pcbcraft_domain::parts::schematic_ohms;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -297,7 +297,7 @@ impl<'a> Way<'a> {
             return None;
         }
         let mut own = self.clone();
-        let ohms = schematic_ohms(model.value(part));
+        let ohms = read_written(model.value(part), Unit::Ohm).ok();
         let limits =
             prefix_is(&part.reference, &["R", "RN"]) && ohms.is_none_or(|own| own >= FILTER_OHMS);
         own.has_resistor |= limits;
@@ -493,9 +493,9 @@ fn is_bond(model: &Model<'_>, part: &Part) -> bool {
         let farads = model.farads(part);
         return farads.is_some_and(|own| own + 1e-15 >= BONDS_FARADS);
     }
-    let ohms = schematic_ohms(model.value(part));
     if prefix_is(&part.reference, &["R", "RN", "L", "FB"]) {
-        return ohms.is_some_and(|own| own <= BONDS_OHMS);
+        let ohms = read_written(model.value(part), Unit::Ohm);
+        return ohms.is_ok_and(|own| own <= BONDS_OHMS);
     }
     !prefix_is(&part.reference, &["D", "RV"]) && !is_filter(part)
 }

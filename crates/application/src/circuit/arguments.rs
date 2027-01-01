@@ -6,7 +6,6 @@ use pcbcraft_domain::circuit::{
 };
 use pcbcraft_domain::electrical::{is_bead_value, passive_kind, Kind};
 use pcbcraft_domain::names::{letters, unknown};
-use pcbcraft_domain::parts::schematic_ohms;
 use serde_json::{json, Map, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +111,7 @@ pub(super) fn kind_of(reference: &str, value: &str) -> Option<PartKind> {
     let is_bead = letters(reference) == "FB" || is_bead_value(value);
     Some(match passive_kind(reference) {
         // In the place of a bead that nobody needs.
-        _ if is_bead && schematic_ohms(value) == Some(0.0) => PartKind::Resistor,
+        _ if is_bead && read_written(value, Unit::Ohm) == Ok(0.0) => PartKind::Resistor,
         _ if is_bead => PartKind::Bead,
         Some(Kind::Resistor) => PartKind::Resistor,
         Some(Kind::Capacitor) => PartKind::Capacitor,

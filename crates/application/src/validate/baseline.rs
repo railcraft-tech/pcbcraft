@@ -29,6 +29,9 @@ pub(super) const BARE: &str = "(no detail)";
 #[serde(deny_unknown_fields)]
 pub struct Baseline {
     version: u32,
+    /// The build of pcbcraft that found them. Older files do not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    program: Option<String>,
     findings: BTreeMap<String, Vec<String>>,
 }
 
@@ -45,6 +48,7 @@ impl Default for Baseline {
     fn default() -> Self {
         Self {
             version: VERSION,
+            program: None,
             findings: BTreeMap::new(),
         }
     }
@@ -60,6 +64,21 @@ impl Baseline {
             );
         }
         Ok(baseline)
+    }
+
+    /// That another build of pcbcraft than the one that runs made it. A check that
+    /// became stricter looks like a board that got worse.
+    pub fn other_program(&self, running: &str) -> Option<String> {
+        let saved_by = match self.program.as_deref() {
+            Some(own) if own == running => return None,
+            Some(own) => format!("The baseline is from pcbcraft {own}"),
+            None => "The baseline does not say which pcbcraft made it".to_string(),
+        };
+        Some(format!(
+            "{saved_by}, and this is {running}. What is new or gone can come from the program \
+             and not from the board. To tell one from the other, save a baseline of the board \
+             as it was before with this program"
+        ))
     }
 
     pub fn to_json(&self) -> Result<String> {
@@ -114,13 +133,12 @@ impl Comparison {
             line.details.push(BARE.into());
         }
         let key = format!("{group}.{}", stable_label(&line.name, line.subtest));
-        let has_result = |finding: &&Finding| finding.no_result.is_none();
-        if !line.details.iter().all(|finding| has_result(&finding)) {
+        if !line.details.iter().all(Finding::is_comparable) {
             // A whole file stands for all the lines that it would have.
             let whole = if line.subtest { &key } else { group };
             self.unsure.push(whole.to_string());
         }
-        let details = line.details.iter().filter(has_result);
+        let details = line.details.iter().filter(|own| own.is_comparable());
         let details: Vec<String> = details
             .map(|finding| remembered(&finding.text).to_string())
             .collect();
@@ -136,7 +154,7 @@ impl Comparison {
         let before = line.details.len();
         let own = line.status;
         line.details.retain(|finding| {
-            if finding.no_result.is_some() {
+            if !finding.is_comparable() {
                 return true;
             }
             let text = remembered(&finding.text);
@@ -150,7 +168,8 @@ impl Comparison {
             !is_known
         });
         self.counts.known += before - line.details.len();
-        self.counts.new += line.details.iter().filter(has_result).count();
+        let details = line.details.iter();
+        self.counts.new += details.filter(|own| own.is_comparable()).count();
         line.status = line
             .details
             .iter()
@@ -187,11 +206,22 @@ impl Comparison {
         })
     }
 
-    /// The baseline to save: everything this run found, and what `previous`
-    /// holds for tests that did not run or had no result.
-    pub fn into_baseline(self, previous: Option<Baseline>) -> Baseline {
-        let mut findings = previous.unwrap_or_default().findings;
+    /// Tests whose result no baseline can keep.
+    pub fn left_out(&self) -> usize {
+        self.unsure.len()
+    }
+
+    /// The baseline to save: everything that `program` found in this run, and what
+    /// `previous` holds for tests that did not run or had no result.
+    pub fn into_baseline(self, previous: Option<Baseline>, program: &str) -> Baseline {
+        let previous = previous.unwrap_or_default();
+        let mut findings = previous.findings;
         findings.retain(|key, _| !self.is_settled(key));
+        // As long as something of another program is in it, it is from there.
+        let program = match findings.is_empty() {
+            true => Some(program.to_string()),
+            false => previous.program,
+        };
         for (key, mut details) in self.found {
             let before = findings.remove(&key).into_iter().flatten();
             let kept: Vec<String> = before.filter(|text| !details.contains(text)).collect();
@@ -200,6 +230,7 @@ impl Comparison {
             findings.insert(key, details);
         }
         Baseline {
+            program,
             findings,
             ..Baseline::default()
         }
@@ -221,7 +252,7 @@ fn without_converter_estimate(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ports::ProgramMissing;
+    use crate::ports::{NoResult, ProgramMissing};
     use serde_json::json;
 
     fn line(name: &str, findings: &[(TestStatus, &str)]) -> Line {
@@ -237,13 +268,15 @@ mod tests {
 
     use TestStatus::{Failed, Passed, Warning};
 
+    const OWN: &str = "0.2.0 (abc)";
+
     fn saved(lines: &mut [Line]) -> Baseline {
         let mut run = Comparison::new(None);
         for line in lines {
             run.apply("DFM", line);
         }
         assert_eq!(run.counts(), None);
-        run.into_baseline(None)
+        run.into_baseline(None, OWN)
     }
 
     #[test]
@@ -337,12 +370,15 @@ mod tests {
         let mut run = Comparison::new(Some(&known));
         run.apply("DFM", &mut line("N1", &[(Failed, "a")]));
         assert_eq!(run.counts().unwrap().gone, 1);
-        assert_eq!(run.into_baseline(Some(known.clone())).findings.len(), 1);
+        assert_eq!(
+            run.into_baseline(Some(known.clone()), OWN).findings.len(),
+            1
+        );
 
         let mut other = Comparison::new(Some(&known));
         other.apply("EMC", &mut line("x", &[(Failed, "z")]));
         assert_eq!(other.counts().unwrap().gone, 0);
-        assert_eq!(other.into_baseline(Some(known)).findings.len(), 3);
+        assert_eq!(other.into_baseline(Some(known), OWN).findings.len(), 3);
     }
 
     fn without_a_program(name: &str, subtest: bool, status: TestStatus) -> Line {
@@ -361,7 +397,7 @@ mod tests {
     #[test]
     fn a_test_without_a_result_is_neither_saved_nor_known() {
         let empty = saved(&mut [without_a_program("hold", false, Failed)]);
-        assert_eq!(empty, Baseline::default());
+        assert_eq!(empty.findings, BTreeMap::new());
         // An older version saved the reason as if it were a finding.
         let text = "there is no program ngspice; install it";
         let older = json!({"version": 1, "findings": {"DFM.hold": [text], "DFM.peak": ["a"]}});
@@ -372,7 +408,48 @@ mod tests {
         assert_eq!((own.status, own.details.len()), (Failed, 1));
         assert_eq!(run.counts(), Some(BaselineCounts::default()));
         // What the file would have found stays saved.
-        assert_eq!(run.into_baseline(Some(older.clone())), older);
+        assert_eq!(run.into_baseline(Some(older.clone()), OWN), older);
+    }
+
+    /// Only the next run can find a program or a supplier again. A fact that nobody
+    /// wrote down is as missing then as it is now.
+    #[test]
+    fn a_fact_that_nobody_wrote_down_is_known_to_a_baseline() {
+        let without_a_rating = || {
+            let own = Finding::new(Failed, "R1 has no power rating").no_result(NoResult::NoData);
+            Line::from_findings("R1", vec![own], 1)
+        };
+        let known = saved(&mut [without_a_rating()]);
+        assert_eq!(known.findings["DFM.R1"], ["R1 has no power rating"]);
+        let mut run = Comparison::new(Some(&known));
+        let mut next = without_a_rating();
+        run.apply("DFM", &mut next);
+        assert_eq!((next.status, run.left_out()), (Passed, 0));
+        assert_eq!(run.counts().unwrap().known, 1);
+    }
+
+    #[test]
+    fn a_baseline_of_another_build_says_so() {
+        let known = saved(&mut [line("gap", &[(Failed, "a")])]);
+        assert_eq!(known.other_program(OWN), None);
+        let note = known.other_program("0.3.0 (def)").unwrap();
+        assert!(note.contains(OWN) && note.contains("0.3.0 (def)"), "{note}");
+        let older = Baseline::parse(r#"{"version": 1, "findings": {}}"#).unwrap();
+        let note = older.other_program(OWN).unwrap();
+        assert!(note.contains("does not say"), "{note}");
+    }
+
+    #[test]
+    fn a_baseline_is_of_this_build_only_when_nothing_older_is_left_in_it() {
+        let known = saved(&mut [line("gap", &[(Failed, "a")])]);
+        let next = |group: &str| {
+            let mut run = Comparison::new(Some(&known));
+            run.apply(group, &mut line("gap", &[(Failed, "b")]));
+            run.into_baseline(Some(known.clone()), "0.3.0 (def)")
+                .program
+        };
+        assert_eq!(next("EMC").as_deref(), Some(OWN));
+        assert_eq!(next("DFM").as_deref(), Some("0.3.0 (def)"));
     }
 
     #[test]
@@ -388,7 +465,7 @@ mod tests {
         assert_eq!(own.status, Warning);
         assert_eq!((own.details.len(), run.counts().unwrap().gone), (2, 1));
         assert_eq!(run.counts().unwrap().new, 1);
-        let next = run.into_baseline(Some(known));
+        let next = run.into_baseline(Some(known), OWN);
         assert_eq!(next.findings.len(), 1, "{next:?}");
         assert_eq!(next.findings["DFM.pair"], ["160 ohms", "no stackup"]);
     }

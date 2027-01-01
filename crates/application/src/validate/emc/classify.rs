@@ -1,9 +1,9 @@
 //! Part roles guessed from the reference prefix and from the names of the
 //! footprint, the value, and the symbol.
 
+use pcbcraft_domain::circuit::{read_written, Unit};
 use pcbcraft_domain::electrical::is_bead_value;
 use pcbcraft_domain::names::letters;
-use pcbcraft_domain::parts::schematic_ohms;
 
 use super::model::Part;
 use super::nets::Link;
@@ -113,7 +113,7 @@ pub(super) fn is_choke(part: &Part) -> bool {
 const JUMPER_OHMS: f64 = 1.0;
 
 fn is_jumper(part: &Part) -> bool {
-    schematic_ohms(&part.value).is_some_and(|ohms| ohms < JUMPER_OHMS)
+    read_written(&part.value, Unit::Ohm).is_ok_and(|ohms| ohms < JUMPER_OHMS)
 }
 
 /// A TVS usually sits in a plain `SOT-23-6` or `D_SMA`, so its value and its

@@ -21,6 +21,10 @@ mod printer;
 mod script;
 mod show_part;
 
+/// The version with the commit that it was built from, such as `0.1.0 (a03e14b)`.
+/// There are many builds of one version.
+pub const VERSION: &str = env!("PCBCRAFT_VERSION");
+
 const CPL_HELP: &str = "\
 Corrects rotation and offset from the rotation database and corrections.yaml, then writes the five JLCPCB columns.
 Running it again on an already corrected file mirrors the bottom a second time.
@@ -29,7 +33,7 @@ Running it again on an already corrected file mirrors the bottom a second time.
 #[derive(Parser)]
 #[command(
     name = "pcbcraft",
-    version,
+    version = VERSION,
     about = "KiCad board export, checks, and ordering"
 )]
 struct Cli {

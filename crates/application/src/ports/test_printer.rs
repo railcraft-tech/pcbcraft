@@ -56,7 +56,7 @@ impl TestLine {
             .find_map(|finding| finding.no_result.as_ref())
     }
 
-    /// It failed because something went wrong, and not because of the design.
+    /// It failed because nobody knows, and not because of the design.
     pub fn is_error(&self) -> bool {
         self.status == TestStatus::Failed && self.no_result().is_some()
     }

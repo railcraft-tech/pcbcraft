@@ -12,6 +12,7 @@ use std::f64::consts::TAU;
 use super::correct::Placement;
 use super::placement::format_number;
 use crate::easyeda::{self, LibraryFootprint, PinNames};
+use crate::electrical::{is_diode, Pole};
 use crate::footprint::{Drawing, Footprint, PadKind};
 use crate::geometry::{rotate_point, Point, Window};
 
@@ -117,9 +118,9 @@ impl Placement {
 }
 
 /// `names` are those of the pins in the schematic.
-pub fn fit(footprint: &Footprint, names: &PinNames, part: &LibraryFootprint, laid: Laid) -> Fit {
+pub fn fit(footprint: &Footprint, names: &PinNames, own: &LibraryFootprint, laid: Laid) -> Fit {
     let board = Sketch::of_footprint(footprint, names);
-    let part = Sketch::of_part(part);
+    let part = Sketch::of_part(own);
     let ways = ways(&board, &part, laid);
     let Some(first) = ways.first() else {
         if is_mirrored(&board, &part, laid) {
@@ -130,7 +131,13 @@ pub fn fit(footprint: &Footprint, names: &PinNames, part: &LibraryFootprint, lai
         return Fit::No(missed.map(|pin| pin.number.clone()).collect());
     };
     if board.lands.len() == 2 && part.lands.len() == 2 {
-        return of_two(&board, &ways, first);
+        let pins = names.values().chain(own.pin_names.values());
+        let pins = pins.map(String::as_str);
+        let mark = match is_diode(&footprint.reference, &footprint.id, pins) {
+            true => Pole::Minus,
+            false => Pole::Plus,
+        };
+        return of_two(&board, mark, &ways, first);
     }
     if let Some(way) = ways.iter().find(|way| way.numbers.are_same()) {
         let is_on_pads = first.by == 0 && !first.misses;
@@ -160,9 +167,10 @@ fn is_mirrored(board: &Sketch, part: &Sketch, laid: Laid) -> bool {
 }
 
 /// Two pads fit in two ways. Numbers do not help: which end of a diode is the
-/// first differs from one library to the next.
-fn of_two(board: &Sketch, ways: &[Way], first: &Way) -> Fit {
-    match (board.marked_end(), first.part.marked_end()) {
+/// first differs from one library to the next. `mark` is the end that a silkscreen
+/// shows on such a part.
+fn of_two(board: &Sketch, mark: Pole, ways: &[Way], first: &Way) -> Fit {
+    match (board.marked_end(mark), first.part.marked_end(mark)) {
         (Some(own), Some(other)) if own.x * other.x + own.y * other.y < 0.0 => {
             let mut ways = ways.iter();
             let other = ways.find(|way| way.by == (first.by + 180) % 360);
@@ -240,8 +248,7 @@ fn ways(board: &Sketch, part: &Sketch, laid: Laid) -> Vec<Way> {
 #[derive(Clone)]
 struct Land {
     number: String,
-    /// Whether the silkscreen marks the pin, as its name says.
-    is_marked: Option<bool>,
+    pole: Option<Pole>,
     window: Window,
 }
 
@@ -281,16 +288,23 @@ impl Sketch {
         let pads = own.pads.iter();
         let pads = pads.filter(|pad| pad.has_copper() && pad.kind != PadKind::Hole);
         let silk = own.drawings.iter().filter(|own| own.layer == "F.SilkS");
+        let is_same_both_ways = names.values().any(|name| name == "A1");
+        let pole = |number: &str| {
+            let name = names.get(number);
+            let named = name.and_then(|name| Pole::of_name(name));
+            let by_rule = || Pole::of_pad(&own.id, number).filter(|_| !is_same_both_ways);
+            named.or_else(by_rule)
+        };
         Self {
             lands: pads
                 .map(|pad| Land {
                     number: pad.number.to_uppercase(),
-                    is_marked: names.get(&pad.number).and_then(|name| is_marked(name)),
+                    pole: pole(&pad.number),
                     window: pad.window(),
                 })
                 .collect(),
             ink: silk.flat_map(ink_of).collect(),
-            is_same_both_ways: names.values().any(|name| name == "A1"),
+            is_same_both_ways,
         }
     }
 
@@ -315,10 +329,10 @@ impl Sketch {
             lands: pads
                 .map(|pad| Land {
                     number: pad.number.to_uppercase(),
-                    is_marked: own
+                    pole: own
                         .pin_names
                         .get(&pad.number)
-                        .and_then(|name| is_marked(name)),
+                        .and_then(|name| Pole::of_name(name)),
                     window: Window::around(pad.bounds().map(point).into_iter()),
                 })
                 .collect(),
@@ -407,19 +421,21 @@ impl Sketch {
         Point::new(sum(|way| way.x) / count, sum(|way| way.y) / count)
     }
 
-    /// The way from the middle to the one of two pads that a silkscreen marks: the
-    /// cathode of a diode, and the plus of a capacitor. Where the pins have no
-    /// such names, it is where the drawing has more ink.
-    fn marked_end(&self) -> Option<Point> {
+    /// The way from the middle to the one of two pads that is the `mark`. Where
+    /// nothing says which pad is the plus, it is where the drawing has more ink.
+    fn marked_end(&self, mark: Pole) -> Option<Point> {
         let [first, second] = &self.lands[..] else {
             return None;
         };
         let (from, to) = (first.window.center(), second.window.center());
         let half = Point::new((to.x - from.x) / 2.0, (to.y - from.y) / 2.0);
-        match (first.is_marked, second.is_marked) {
-            (Some(true), Some(false)) => return Some(Point::new(-half.x, -half.y)),
-            (Some(false), Some(true)) => return Some(half),
-            _ => {}
+        if let (Some(one), Some(other)) = (first.pole, second.pole) {
+            if one != other {
+                return Some(match one == mark {
+                    true => Point::new(-half.x, -half.y),
+                    false => half,
+                });
+            }
         }
         let middle = Point::new(from.x + half.x, from.y + half.y);
         let length = half.x.hypot(half.y);
@@ -428,15 +444,6 @@ impl Sketch {
         let sum: f64 = self.ink.iter().map(|(at, len)| along(at) * len).sum();
         let ink = sum / total;
         (ink.abs() > MARK_MM).then(|| Point::new(half.x * ink, half.y * ink))
-    }
-}
-
-/// From the name of the pin.
-fn is_marked(name: &str) -> Option<bool> {
-    match name.to_uppercase().as_str() {
-        "K" | "C" | "CATHODE" | "+" => Some(true),
-        "A" | "ANODE" | "-" => Some(false),
-        _ => None,
     }
 }
 
@@ -678,6 +685,32 @@ mod tests {
         assert_eq!(fit(&board, &names, &part, laid(0.0)), Fit::Good);
         let told = fit(&board, &names, &part, laid(180.0));
         assert_eq!(told, turned(180, Reason::Mark));
+    }
+
+    #[test]
+    fn a_diode_whose_pins_are_plus_and_minus_has_its_cathode_at_the_minus() {
+        let mut board = footprint("D5", &TWO);
+        board.id = "LED_SMD:LED_0805_2012Metric".into();
+        board.drawings = vec![bar(-1.7)];
+        let names = PinNames::from([("1".into(), "K".into()), ("2".into(), "A".into())]);
+        // Pin 1 is the plus and lies on the right, as EasyEDA has the LED C2296.
+        let swapped = [("2", -1.0, 0.0), ("1", 1.0, 0.0)];
+        let part = part(&swapped, &[], &[("1", "+"), ("2", "-")]);
+        for names in [names, PinNames::new()] {
+            assert_eq!(fit(&board, &names, &part, laid(0.0)), Fit::Good);
+            let told = fit(&board, &names, &part, laid(180.0));
+            assert_eq!(told, turned(180, Reason::Mark));
+        }
+    }
+
+    #[test]
+    fn a_capacitor_that_is_hatched_at_its_minus_has_the_plus_at_pad_1() {
+        let mut board = footprint("C1", &TWO);
+        board.id = "Capacitor_THT:CP_Radial_D5.0mm_P2.50mm".into();
+        board.drawings = vec![bar(1.2), bar(1.3), bar(1.4)];
+        let part = part(&TWO, &[], &[("1", "+"), ("2", "-")]);
+        assert_eq!(lies(&board, &part, 0.0), Fit::Good);
+        assert_eq!(lies(&board, &part, 180.0), turned(180, Reason::Mark));
     }
 
     #[test]

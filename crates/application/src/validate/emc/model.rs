@@ -4,12 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
+use pcbcraft_domain::circuit::{read_written, Unit};
 use pcbcraft_domain::geometry::{
     boundary_segments, distance, outline_area, outline_window, BoardFacts, BoardGeometry,
     ClearanceRules, Curve, FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
 };
 use pcbcraft_domain::net::pins::{ConverterPin, ConverterRole};
-use pcbcraft_domain::parts::{parse_quantity, Dimension};
 
 use super::classify;
 use super::nets::{
@@ -468,13 +468,7 @@ impl<'a> Model<'a> {
 
     /// The capacitance by the Value, which may name more behind it: `1uF 50V`.
     pub fn farads(&self, capacitor: &Part) -> Option<f64> {
-        let value = self.value(capacitor);
-        let first = value.split_whitespace().next()?;
-        let mut read = [value, first].into_iter().filter_map(|text| {
-            let quantity = parse_quantity(text).ok()?;
-            (quantity.dimension == Dimension::Farad).then_some(quantity.si)
-        });
-        read.next()
+        read_written(self.value(capacitor), Unit::Farad).ok()
     }
 
     /// Which copper layers are planes of ground or supplies: one net covers at

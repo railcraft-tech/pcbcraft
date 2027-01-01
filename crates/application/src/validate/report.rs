@@ -10,6 +10,9 @@ use crate::ports::{BrokenFile, Finding, Held, TestLine, TestStatus, Unanswered};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RunReport {
+    /// The build of pcbcraft that ran the tests.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     /// No test failed, and every file ran. Warnings do not fail a run.
     pub ok: bool,
     pub summary: Summary,
@@ -113,6 +116,7 @@ impl FindingSeverity {
 impl RunReport {
     pub fn new(lines: Vec<TestLine>, totals: &RunTotals, baseline: Option<BaselineCounts>) -> Self {
         let mut report = Self {
+            program: None,
             ok: totals.is_ok(),
             summary: Summary {
                 tests: totals.tests,

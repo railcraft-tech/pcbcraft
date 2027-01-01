@@ -368,6 +368,11 @@ fn execute(
                 "Baseline: {} new, {} known, {} gone\n",
                 counts.new, counts.known, counts.gone
             ));
+            let has_changed = counts.new + counts.gone > 0;
+            let other = known.as_ref().filter(|_| has_changed);
+            if let Some(note) = other.and_then(|own| own.other_program(crate::VERSION)) {
+                stderr.push_str(&format!("{note}\n"));
+            }
         }
         if let (Some(_), false) = (save, totals.broken.is_empty()) {
             stderr.push_str("the baseline was not saved, because not every test file ran\n");
@@ -378,16 +383,18 @@ fn execute(
                 true => Some(read_baseline(&path)?),
                 false => None,
             };
-            let text = comparison.into_baseline(previous).to_json()?;
+            let left_out = comparison.left_out();
+            let text = comparison
+                .into_baseline(previous, crate::VERSION)
+                .to_json()?;
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
             }
             fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?;
             stderr.push_str(&wrote(&path));
-            if totals.without_result > 0 {
+            if left_out > 0 {
                 stderr.push_str(&format!(
-                    "not in it, because they have no result: {} of the tests\n",
-                    totals.without_result
+                    "not in it, because they have no result: {left_out} of the tests\n"
                 ));
             }
         }
@@ -397,8 +404,10 @@ fn execute(
             (true, 0) => 0,
             (true, _) => 1,
         };
-        let data = (format == OutputFormat::Json || report_path.is_some())
-            .then(|| RunReport::new(lines, &totals, counts));
+        let data = (format == OutputFormat::Json || report_path.is_some()).then(|| RunReport {
+            program: Some(crate::VERSION.into()),
+            ..RunReport::new(lines, &totals, counts)
+        });
         let saved_report = report_path
             .as_deref()
             .zip(data.as_ref())
@@ -470,6 +479,7 @@ fn report_summary(data: &RunReport, path: Option<&Path>) -> serde_json::Value {
         }
     }
     let mut summary = serde_json::json!({
+        "program": data.program,
         "ok": data.ok,
         "summary": data.summary,
         "baseline": data.baseline,

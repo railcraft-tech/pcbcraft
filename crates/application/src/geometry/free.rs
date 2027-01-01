@@ -140,7 +140,8 @@ pub fn free_json(
             let almost = options.almost.unwrap_or(usual);
             if almost > 0 && banned.is_none() {
                 let where_to = (around, options.radius, options.step);
-                told["almost"] = json!(almost_json(board, rules, where_to, placed, almost)?);
+                let almost = almost_json(board, rules, where_to, placed, &among, almost)?;
+                told["almost"] = json!(almost);
             }
         }
         Fit::Part {

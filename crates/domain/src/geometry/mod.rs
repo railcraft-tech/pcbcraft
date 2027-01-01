@@ -245,6 +245,31 @@ impl Shape {
         is_copper && self.net.is_some() && matches!(self.source, Source::Zone | Source::Graphic)
     }
 
+    /// The ends of a track, or of a line or an arc that somebody drew. An area
+    /// has none, also when it looks like a wide line, such as an oblong cutout.
+    pub fn line_ends(&self) -> Option<[Point; 2]> {
+        let is_drawn = matches!(
+            self.source,
+            Source::Track | Source::Graphic | Source::Edge | Source::Courtyard
+        );
+        let (from, to, radius) = match &self.occupied {
+            _ if !is_drawn => return None,
+            Outline::Circle { center, radius } => (*center, *center, *radius),
+            Outline::Path(path) => match stadium_axis(path) {
+                Some(axis) => axis,
+                None => arc_axis(path).map(|(from, _, to, radius)| (from, to, radius))?,
+            },
+        };
+        let pen = self.width.unwrap_or_default().max(THINNEST_PEN_MM);
+        (2.0 * radius <= pen + 1e-6).then_some([from, to])
+    }
+
+    /// The lines and arcs around the board or a cutout, when they are closed.
+    pub fn edge_pieces(&self) -> Option<Vec<Piece>> {
+        let is_closed = self.source == Source::Edge && self.line_ends().is_none();
+        is_closed.then(|| Rim::of(&self.occupied).pieces().to_vec())
+    }
+
     /// How far copper of another net keeps away that asks for `clearance`.
     pub fn gap_to(&self, clearance: f64) -> f64 {
         if self.own_clearance_mm.is_some() {
@@ -874,6 +899,10 @@ pub fn ray_hits(outline: &Outline, origin: Point, direction: Point) -> Vec<f64> 
     }
 }
 
+/// What has no width, or less than this, is drawn with this one: an arc, and the
+/// lines of an outline that is not closed.
+pub const THINNEST_PEN_MM: f64 = 0.05;
+
 /// The ends of the middle line of a straight track, or of anything else that
 /// [`stadium`] made.
 pub fn middle_line(outline: &Outline) -> Option<(Point, Point)> {
@@ -893,14 +922,7 @@ pub fn centre_line(outline: &Outline) -> Option<Vec<Point>> {
     let Outline::Path(path) = outline else {
         return None;
     };
-    // One side, an end, the other side backwards, and the other end.
-    let [Curve::Arc { to: a, mid: one }, Curve::Arc { to: b, .. }, Curve::Arc { to: c, mid: other }, Curve::Arc { .. }] =
-        path.segments[..]
-    else {
-        return None;
-    };
-    let middle = |a: Point, b: Point| scale(add(a, b), 0.5);
-    let (from, over, to) = (middle(path.start, c), middle(one, other), middle(a, b));
+    let (from, over, to, _) = arc_axis(path)?;
     let (center, radius) = circle_through(from, over, to)?;
     let sweep = signed_sweep(from, over, to, center);
     let step = 2.0 * (1.0 - FLAT_MM / radius.max(2.0 * FLAT_MM)).acos();
@@ -914,6 +936,25 @@ pub fn centre_line(outline: &Outline) -> Option<Vec<Point>> {
         )
     };
     Some((0..=count).map(at).collect())
+}
+
+/// The middle line of an arc with round ends, as its first point, one on the
+/// way, and its last, and half its width.
+fn arc_axis(path: &PathOutline) -> Option<(Point, Point, Point, f64)> {
+    // One side, an end, the other side backwards, and the other end.
+    let [Curve::Arc { to: a, mid: one }, Curve::Arc { to: b, mid: tip }, Curve::Arc { to: c, mid: other }, Curve::Arc { mid: tail, .. }] =
+        path.segments[..]
+    else {
+        return None;
+    };
+    // From the middle of a round end, its corner and its tip are as far away and
+    // at a right angle. The other corner does not help: in a bend that is tighter
+    // than half the width it lies somewhere else.
+    let radius = distance(a, tip) / std::f64::consts::SQRT_2;
+    let inside = |side: Point, other: Point| add(side, scale(norm(sub(other, side)), radius));
+    let (from, over, to) = (inside(path.start, c), inside(one, other), inside(a, b));
+    let is_end = |middle: Point, tip: Point| (distance(middle, tip) - radius).abs() < 1e-6;
+    (is_end(from, tail) && is_end(to, tip)).then_some((from, over, to, radius))
 }
 
 /// The middle line and the radius of an outline that [`stadium`] made.

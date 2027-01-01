@@ -2,6 +2,7 @@
 
 use pcbcraft_domain::geometry::{
     contains, stadium, ClearanceClass, Curve, Outline, PathOutline, Point, Shape, Source,
+    THINNEST_PEN_MM,
 };
 
 use super::make_shape;
@@ -131,7 +132,7 @@ pub(super) fn chain_edge(lines: Vec<EdgeSeg>) -> Vec<Shape> {
                     true,
                     ClearanceClass::Edge,
                     false,
-                    stroke(seg, 0.05),
+                    stroke(seg, THINNEST_PEN_MM),
                 ));
             }
         }

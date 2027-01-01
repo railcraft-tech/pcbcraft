@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use pcbcraft_domain::geometry::{
     is_print_layer, offset_outline, polygon, rotate_point, round_rect, stadium, ClearanceClass,
-    Curve, Outline, Point, Print, Shape, Source, Text,
+    Curve, Outline, Point, Print, Shape, Source, Text, THINNEST_PEN_MM,
 };
 use pcbcraft_domain::schematic::Align;
 
@@ -183,7 +183,7 @@ fn draw(
                 edge_lines.push((start, end, Some(mid)));
                 return;
             }
-            let width = width.max(0.05);
+            let width = width.max(THINNEST_PEN_MM);
             arc_copper(start, mid, end, width).unwrap_or_else(|| stadium(start, end, width))
         }
         "fp_text" | "gr_text" => {
@@ -279,7 +279,8 @@ pub(super) fn border(outline: &Outline, width: f64) -> Vec<Outline> {
         }
     };
     let pieces = pieces.into_iter();
-    pieces.map(|piece| stroke(piece, width.max(0.05))).collect()
+    let width = width.max(THINNEST_PEN_MM);
+    pieces.map(|piece| stroke(piece, width)).collect()
 }
 
 fn push_border(
@@ -466,7 +467,7 @@ fn courtyard_stroke(layer: &str, reference: Option<&str>, seg: EdgeSeg, width: f
         true,
         ClearanceClass::None,
         false,
-        stroke(seg, width.max(0.05)),
+        stroke(seg, width.max(THINNEST_PEN_MM)),
     )
 }
 

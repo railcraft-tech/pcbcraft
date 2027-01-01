@@ -52,8 +52,8 @@ pub(crate) use draft::UNLOCK;
 pub use draft::{point_json, Draft, DraftItem, Face, MoveTo};
 pub use draft_marks::DraftPicture;
 pub use dump::{
-    dump_json, dump_view, find_symbol, outline_from_json, point_from_json, round_mm, symbol_view,
-    view_json, DumpOptions, DumpView,
+    dump_json, dump_view, find_symbol, outline_from_json, point_from_json, round_mm, segments_json,
+    symbol_view, view_json, DumpOptions, DumpView,
 };
 pub use escape::{escape_pad, escape_part, EscapeOptions};
 pub use free::{free_json, Fit, FreeOptions};

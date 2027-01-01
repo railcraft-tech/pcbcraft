@@ -84,8 +84,7 @@ impl Fills {
         let fills = self.fills.iter().enumerate();
         let fills: Vec<(usize, &Fill)> = fills.filter(|(_, fill)| wanted(fill)).collect();
         let pools: BTreeSet<Pool> = fills.iter().map(|(_, fill)| fill.name(board)).collect();
-        let mut drawn = board.clone();
-        drawn.shapes.retain(|shape| {
+        let mut drawn = board.only(|shape| {
             let net = shape.net.as_deref().unwrap_or_default();
             shape.source != Source::Zone || !pools.contains(&(net, shape.layer.as_str()))
         });
@@ -101,7 +100,6 @@ impl Fills {
                 Shape::copper(Source::Zone, &fill.layer, net, pour.min_width_mm, outline)
             }));
         }
-        drawn.windows = Default::default();
         drawn
     }
 }

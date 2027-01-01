@@ -51,7 +51,7 @@ For anything that asks the board more than one question, start with `let b = boa
 | Parts, nets, layers, the board's box | `b.parts`, `b.nets`, `b.layers`, `b.outline` |
 | One part with its pads | `b.part("U1")` |
 | One pad, or every pad of a net | `b.pad("U1", 24).at`, `b.pads("GND")` |
-| Tracks, vias, pours, or pads by filter | `b.shapes(#{ net: "GND", layer: "F.Cu", source: "via" })` |
+| Tracks, vias, pours, pads, or drawn lines by filter | `b.shapes(#{ net: "GND", layer: "F.Cu", source: "via" })`. A track and a drawn line have `.ends`, the outline of the board has `.segments` |
 | Clearance, track width, and via size of a net | `b.rules("GND")` |
 | Whether new copper fits | `b.check(#{ net: "GND", via: [20, 20] })`, `b.check(#{ net: "SIG", layer: "F.Cu", track: [[20, 20], [22, 20]] })` |
 | A free place for a via near a point, or what is in the way of one | `b.find_free(#{ near: [20, 20], net: "GND" })`: `free`, or `almost` with `inTheWay` and `missingMm` |

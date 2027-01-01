@@ -1941,6 +1941,45 @@ fn a_moved_part_is_seen_by_every_question() {
 }
 
 #[test]
+fn tracks_and_drawn_lines_say_where_they_end_on_a_draft_too() {
+    let dir = board();
+    let path = dir.join("board.kicad_pcb");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (text, end) = text.split_at(text.rfind(')').unwrap());
+    let line = r#"(gr_line (start 12 13) (end 12 15.5) (stroke (width 0.15)) (layer "Dwgs.User") (uuid "line"))"#;
+    std::fs::write(&path, format!("{text}{line}{end}")).unwrap();
+    assert_pairs(
+        &dir,
+        r#"
+        let b = board();
+        let d = b.draft();
+        let gnd = b.shapes(#{ net: "GND", source: "track" })[0];
+        emit([gnd.ends, [[24.825, 20.0], [26.0, 22.0]]]);
+        // All that comes after the old track moves to another place in the list.
+        d.unroute("SIG");
+        d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, angle: "free", points: [[19.175, 20], [19.175, 17], [23.175, 17]] });
+        let now = d.as_board();
+        let same = now.shapes(#{ net: "GND", source: "track" })[0];
+        emit([[same.id, same.ends], [gnd.id, gnd.ends]]);
+        let via = |board| board.shapes(#{ net: "GND", source: "via" }).map(|one| one.id);
+        emit([via.call(now), via.call(b)]);
+        emit([now.nearest("GND", [26, 22], #{ source: "via" })[0].id, via.call(b)[0]]);
+        let added = now.shapes(#{ net: "SIG", source: "track" });
+        emit([added.map(|one| one.id), [(), ()]]);
+        emit([added.map(|one| one.ends), [[[19.175, 20.0], [19.175, 17.0]], [[19.175, 17.0], [23.175, 17.0]]]]);
+        for board in [b, now] {
+            let line = board.shapes(#{ source: "graphic", layer: "Dwgs.User" })[0];
+            emit([[line.id, line.ends, line.segments], ["line", [[12.0, 13.0], [12.0, 15.5]], ()]]);
+        }
+        let edge = b.shapes(#{ source: "edge" })[0];
+        emit([[edge.ends, edge.segments.len()], [(), 4]]);
+        emit([edge.segments[0], #{ kind: "line", from: [10.0, 10.0], to: [40.0, 10.0] }]);
+        "#,
+        10,
+    );
+}
+
+#[test]
 fn a_removed_track_makes_room_for_another_way() {
     let dir = board();
     assert_pairs(

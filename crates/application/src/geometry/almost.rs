@@ -6,7 +6,7 @@ use pcbcraft_domain::geometry::{
 };
 use serde_json::{json, Value};
 
-use super::check::{close, in_the_way, near, reach, Measure, Owners, Placed};
+use super::check::{close, in_the_way, reach, Measure, Owners, Placed};
 use super::draft::point_json;
 use super::dump::round_mm;
 use super::free::places_around;
@@ -44,19 +44,18 @@ impl Almost {
 
 /// The `count` places around a point at which least is missing for the via.
 /// Places that a rule closes altogether, or that lie outside of the board, are
-/// not nearly free.
+/// not nearly free. `around_all` is what may be in the way of any of them.
 pub(super) fn almost_json(
     board: &BoardGeometry,
     rules: &ClearanceRules,
     (around, radius, step): (Point, f64, f64),
     mut via: Placed<'_>,
+    around_all: &[usize],
     count: usize,
 ) -> Result<Vec<Value>, GeometryError> {
-    let window = via.window();
-    let apart = window.width();
+    let apart = via.window().width();
     let reach = reach(board, rules);
     let mut found: Vec<Almost> = Vec::new();
-    let around_all = near(board, window.grown(radius), reach);
     for at in places_around(around, radius, step.max(radius / SIDE))? {
         via.move_via(at);
         let window = via.window();
@@ -102,28 +101,77 @@ mod tests {
     use pcbcraft_domain::geometry::stadium;
 
     use super::super::check::tests::{board, rules, shape};
+    use super::super::check::{check_json, Candidate};
+    use super::super::dump::point_from_json;
     use super::super::free::{free_json, Fit, FreeOptions};
     use super::*;
+
+    /// The board with tracks of SCL on both sides of SDA, 1.1 mm beside it.
+    fn three_tracks() -> BoardGeometry {
+        let mut board = board();
+        for y in [-1.1, 1.1] {
+            let scl = stadium(Point::new(-9.0, y), Point::new(9.0, y), 0.25);
+            let scl = shape(Source::Track, "F.Cu", Some("SCL"), scl);
+            board.shapes.push(scl);
+        }
+        board
+    }
+
+    fn via_of_gnd() -> Fit {
+        Fit::Via {
+            net: "GND".into(),
+            diameter: None,
+            drill: None,
+        }
+    }
 
     /// The answer for a via of GND between SDA and a track of SCL beside it, up
     /// to `radius` around the middle between them.
     fn between_tracks(radius: f64, almost: Option<usize>) -> Value {
-        let mut board = board();
-        let scl = stadium(Point::new(-9.0, 1.1), Point::new(9.0, 1.1), 0.25);
-        let scl = shape(Source::Track, "F.Cu", Some("SCL"), scl);
-        board.shapes.push(scl);
-        let fit = Fit::Via {
-            net: "GND".into(),
-            diameter: None,
-            drill: None,
-        };
         let options = FreeOptions {
             radius,
             step: 0.1,
             count: 3,
             almost,
         };
-        free_json(&board, &rules(), Point::new(0.0, 0.55), &fit, &options).unwrap()
+        let middle = Point::new(0.0, 0.55);
+        free_json(&three_tracks(), &rules(), middle, &via_of_gnd(), &options).unwrap()
+    }
+
+    #[test]
+    fn a_nearly_free_place_names_all_that_a_check_of_it_finds() {
+        let board = three_tracks();
+        let options = FreeOptions {
+            radius: 1.2,
+            step: 0.1,
+            count: 3,
+            almost: Some(9),
+        };
+        let middle = Point::new(0.0, 0.0);
+        let found = free_json(&board, &rules(), middle, &via_of_gnd(), &options).unwrap();
+        let places = found["almost"].as_array().unwrap();
+        assert!(places
+            .iter()
+            .any(|place| place["at"][1].as_f64() < Some(0.0)));
+        for place in places {
+            let via = Candidate::Via {
+                at: point_from_json(&place["at"]).unwrap(),
+                diameter: None,
+                drill: None,
+            };
+            let check = check_json(&board, &rules(), "GND", &via).unwrap();
+            let nets = |list: &Value| {
+                let objects = list.as_array().unwrap().iter();
+                let mut nets: Vec<_> = objects.map(|own| own["net"].to_string()).collect();
+                nets.sort();
+                nets
+            };
+            assert_eq!(
+                nets(&place["inTheWay"]),
+                nets(&check["violations"]),
+                "{place}"
+            );
+        }
     }
 
     #[test]
@@ -167,11 +215,6 @@ mod tests {
 
     #[test]
     fn a_place_outside_of_the_board_is_not_nearly_free() {
-        let fit = Fit::Via {
-            net: "GND".into(),
-            diameter: None,
-            drill: None,
-        };
         let options = FreeOptions {
             radius: 1.0,
             step: 0.1,
@@ -179,7 +222,7 @@ mod tests {
             almost: None,
         };
         let corner = Point::new(10.5, 10.5);
-        let found = free_json(&board(), &rules(), corner, &fit, &options).unwrap();
+        let found = free_json(&board(), &rules(), corner, &via_of_gnd(), &options).unwrap();
         for place in found["almost"].as_array().unwrap() {
             assert!(place["at"][0].as_f64().unwrap() < 10.0, "{found}");
         }

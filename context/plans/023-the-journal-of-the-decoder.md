@@ -204,3 +204,12 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 
 ## Decisions on the way
 
+
+- **39.** A footprint is known as one of EasyEDA by the sizes in its name, `_L1.0-W0.6`. No footprint of KiCad's libraries has them. Files of `--corrections` count as the project's own, so their rules still hold. The report names a part only when the common rule would have turned or moved it. On the decoder `CplRotation` failed for U102 and Q608 without the two lines that somebody had written against this rule, and passes now with them or without.
+- **43.** The reader was there already: `circuit::read_written`, for the values of a simulation. Two others went.
+- **44.** Only `components show` needs the moment, so the port gives it there, as a `StoredCard`. A card of a supplier has none.
+- **51.** The paper also grows when the draft took away everything that was on the sheet, as before.
+- **52.** A style goes for the boxes when the named pins are on two sheets or more and all have the same style. For a pin on one sheet it stays there, because a line to a box can lead to many others.
+- **54.** A baseline keeps a missing fact. Otherwise a board with one unknown rating could never have a baseline that is complete.
+- **71.** Both tests judge a part with the same code now, `Headroom::judged`.
+- **83.** The three false alarms on the programming board are gone, and so is the rule that would have turned these diodes wrongly.

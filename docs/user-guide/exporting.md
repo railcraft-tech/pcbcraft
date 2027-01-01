@@ -23,7 +23,7 @@ pcbcraft export cpl board.kicad_pro
 ```
 
 `bom` is the JLCPCB bill (`Designator`, `Comment`, `Footprint`, `LCSC Part #`). A comment that contains a comma is replaced with the footprint name. The LCSC number is read from the symbol field `LCSC`, `LCSC Part #`, `LCSC Part Number`, or `LCSC Part`, the first one that is filled. 
-`pos` is the raw KiCad position file, measured from the drill/place origin when the board plots its gerbers from there, so the two line up. `cpl` is the five-column file JLCPCB wants (`Designator`, `Mid X`, `Mid Y`, `Layer`, `Rotation`). It applies the rotation database, then `corrections.yaml`, which wins. Pass the project, or a fresh position file. A second run on an already corrected CPL mirrors the bottom again. `--dry-run` prints the moves and writes nothing. The report has the parts that a rule has turned or moved, and a count of the others: `--verbose` names all of them, and the footprints that no rule is for.
+`pos` is the raw KiCad position file, measured from the drill/place origin when the board plots its gerbers from there, so the two line up. `cpl` is the five-column file JLCPCB wants (`Designator`, `Mid X`, `Mid Y`, `Layer`, `Rotation`). It applies the [rotation database](#the-rotation-database), then `corrections.yaml`, which wins. Pass the project, or a fresh position file. A second run on an already corrected CPL mirrors the bottom again. `--dry-run` prints the moves and writes nothing. The report has the parts that a rule has turned or moved, and a count of the others: `--verbose` names all of them, and the footprints that no rule is for.
 
 Defaults: `board-bom.csv`, `board-pos.csv`, `board-cpl.csv`.
 
@@ -68,6 +68,12 @@ A part has the same footprint and the same reference in every variant, because t
 A sheet can be left out as a whole, or be there in one variant only. That holds for all parts on it and on the sheets below.
 
 A script can [make variants](scripting-api/SchematicDraft.md#variantname), and a test can [look at one](tests.md#one-variant).
+
+### The rotation database
+
+The footprints of KiCad's libraries often lie in another way than the drawings of EasyEDA, which JLCPCB places. A file that many projects share says by how much to turn them. pcbcraft downloads it once; `--update` downloads it again, `--db` takes another file, and `--corrections` lays more files of this form over it.
+
+Most of its rules are for the names of footprints, such as `^DFN-`. A footprint from EasyEDA has such a name too, with the sizes of the package in it: `DFN-3L_L1.0-W0.6-P0.65-BR`. It lies right already, so these rules leave it out, and the report names the parts. A rule for an LCSC number, a file of `--corrections`, and `corrections.yaml` still hold for it.
 
 ### corrections.yaml
 

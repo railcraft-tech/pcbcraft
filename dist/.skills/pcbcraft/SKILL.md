@@ -100,7 +100,7 @@ transformations:
     x: 1.24
 ```
 
-`--dry-run` prints the moves without writing. The report has the parts that a rule has turned; `--verbose` has all. `--db` uses another rotation database CSV, `--corrections` lays more CSVs of that format over it, and `--update` downloads it again.
+`--dry-run` prints the moves without writing. The report has the parts that a rule has turned; `--verbose` has all. A footprint with EasyEDA's name, such as `DFN-3L_L1.0-W0.6-P0.65-BR`, needs no turn: the common rules by footprint leave it out, and the report says so. `--db` uses another rotation database CSV, `--corrections` lays more CSVs of that format over it, and `--update` downloads it again.
 
 ## Geometry
 

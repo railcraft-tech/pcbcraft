@@ -4,11 +4,16 @@
 //! `library.py`) and keeps it in SQLite. Here it stays a CSV. Matching follows
 //! `match_correction`: the exact LCSC number first, then the designator, the
 //! value, and the footprint. Within one field the longest match wins.
+//!
+//! One thing is not as in the plugin. The rules of the common file say how the
+//! footprints of KiCad's libraries lie against the drawings of EasyEDA. A footprint
+//! that is such a drawing lies right, and a rule that fits its name turns it wrongly.
 
 use anyhow::{anyhow, bail, Context, Result};
 use fancy_regex::Regex;
 
 use super::{delimiter, header_key, strip_bom};
+use crate::easyeda::is_package_name;
 use crate::parts::lcsc_number;
 
 /// The same URL kicad-jlcpcb-tools uses.
@@ -57,6 +62,14 @@ struct PatternRule {
     offset_x: f64,
     offset_y: f64,
     regex: Regex,
+    /// It is from a file that somebody laid over the common one, and is meant as it is.
+    is_own: bool,
+}
+
+impl PatternRule {
+    fn has_effect(&self) -> bool {
+        self.rotation.rem_euclid(360) != 0 || self.offset_x != 0.0 || self.offset_y != 0.0
+    }
 }
 
 struct LcscRule {
@@ -121,8 +134,25 @@ impl Database {
             upsert_lcsc(&mut self.lcsc, rule);
         }
         for rule in extra.patterns {
+            let rule = PatternRule {
+                is_own: true,
+                ..rule
+            };
             upsert_pattern(&mut self.patterns, rule);
         }
+    }
+
+    /// The common rule that would turn or move a footprint of EasyEDA, and does not.
+    pub fn spared_from(&self, package: &str) -> Result<Option<&str>> {
+        let package = footprint_item(package);
+        if !is_package_name(package) {
+            return Ok(None);
+        }
+        let common = self.patterns.iter().filter(|rule| !rule.is_own);
+        let rule = longest(common, package)?;
+        Ok(rule
+            .filter(|rule| rule.has_effect())
+            .map(|rule| rule.key.as_str()))
     }
 
     pub fn lookup(
@@ -146,12 +176,16 @@ impl Database {
         }
 
         let package = footprint_item(package);
+        let only_own = is_package_name(package);
         for (field, text) in [
             (MatchField::Reference, reference.trim()),
             (MatchField::Value, value.trim()),
             (MatchField::Footprint, package),
         ] {
-            if let Some(rule) = longest(&self.patterns, text)? {
+            let is_spared = field == MatchField::Footprint && only_own;
+            let rules = self.patterns.iter();
+            let rules = rules.filter(|rule| rule.is_own || !is_spared);
+            if let Some(rule) = longest(rules, text)? {
                 return Ok(Some(Hit {
                     key: rule.key.clone(),
                     field,
@@ -197,6 +231,7 @@ impl Database {
                 offset_x,
                 offset_y,
                 regex,
+                is_own: false,
             },
         );
         Ok(())
@@ -256,7 +291,10 @@ fn field(record: &csv::StringRecord, idx: Option<usize>) -> &str {
     idx.and_then(|idx| record.get(idx)).unwrap_or("")
 }
 
-fn longest<'a>(rules: &'a [PatternRule], text: &str) -> Result<Option<&'a PatternRule>> {
+fn longest<'a>(
+    rules: impl Iterator<Item = &'a PatternRule>,
+    text: &str,
+) -> Result<Option<&'a PatternRule>> {
     let mut best: Option<&PatternRule> = None;
     let mut best_len = 0usize;
     for rule in rules {
@@ -410,6 +448,23 @@ mod tests {
             .unwrap();
         assert_eq!(hit.field, MatchField::Value);
         assert_eq!(hit.rotation, 15);
+    }
+
+    #[test]
+    fn a_common_rule_by_footprint_leaves_a_drawing_of_easyeda_as_it_is() {
+        let name = "DFN-3L_L1.0-W0.6-P0.65-BR";
+        let hit = |db: &Database, lcsc: &str| db.lookup("Q1", "X", name, lcsc).unwrap();
+        let mut db = load("pattern,rotation\n^DFN-,270\n^SOT-,0\nC99999,45\n");
+        assert_eq!(rotation(&db, "DFN-8-1EP_3x3mm_P0.5mm"), 270);
+        assert_eq!(hit(&db, ""), None);
+        assert_eq!(db.spared_from(name).unwrap(), Some("^DFN-"));
+        assert_eq!(hit(&db, "C99999").unwrap().rotation, 45);
+        // Nothing happens to these anyway.
+        for other in ["DFN-8-1EP_3x3mm_P0.5mm", "SOT-23-3_L2.9-W1.3-P1.90"] {
+            assert_eq!(db.spared_from(other).unwrap(), None, "{other}");
+        }
+        db.overlay(load("pattern,rotation\n^DFN-3L_,90\n"));
+        assert_eq!(hit(&db, "").unwrap().rotation, 90);
     }
 
     #[test]

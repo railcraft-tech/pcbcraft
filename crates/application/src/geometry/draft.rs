@@ -916,6 +916,7 @@ impl Draft {
             "starved": self.starved_json(),
             "zones": self.zones_json(),
             "prints": self.prints_json(),
+            "alreadyThere": self.already_there(),
             "narrower": narrower,
             "viasWithoutGround": self.without_ground(),
             "nets": nets,
@@ -935,7 +936,9 @@ impl Draft {
         let mut measured = Vec::new();
         let mut loose = Vec::new();
         let mut free = Vec::new();
-        for item in &self.items {
+        let items = self.items.iter().flat_map(|item| self.new_of(item));
+        let items: Vec<DraftItem> = items.collect();
+        for item in &items {
             match &item.change {
                 Change::Track {
                     net: own,
@@ -1545,6 +1548,7 @@ pub(super) mod tests {
             ("bus", 1, [at(-5.0, 0.0), at(5.0, 0.0)]),
             ("stub", stub, [at(-4.0, 5.0), at(-4.0, 7.0)]),
         ] {
+            board.shapes[shape].width = Some(0.25);
             board.copper.push(CopperItem {
                 id: id.into(),
                 shapes: shape..shape + 1,

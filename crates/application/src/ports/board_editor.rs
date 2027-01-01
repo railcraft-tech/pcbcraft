@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use pcbcraft_domain::geometry::{NewPrint, Pour, Restyle};
+use pcbcraft_domain::geometry::{NewPrint, Point, Pour, Restyle};
 use serde::{Deserialize, Serialize};
 
 /// Boards that are open in a running KiCad.
@@ -164,6 +164,55 @@ pub enum Form {
         diameter: i64,
         drill: i64,
     },
+}
+
+impl Form {
+    /// From millimetres.
+    pub fn track(layer: &str, width: f64, ends: [Point; 2]) -> Self {
+        Self::Track {
+            layer: layer.into(),
+            width: nanometres(width),
+            ends: ends.map(point_in_nanometres),
+        }
+    }
+
+    /// From millimetres.
+    pub fn via(at: Point, diameter: f64, drill: f64) -> Self {
+        Self::Via {
+            at: point_in_nanometres(at),
+            diameter: nanometres(diameter),
+            drill: nanometres(drill),
+        }
+    }
+
+    /// A via has its centre twice.
+    pub fn ends(&self) -> [[i64; 2]; 2] {
+        match self {
+            Self::Track { ends, .. } => *ends,
+            Self::Via { at, .. } => [*at; 2],
+        }
+    }
+
+    /// Whether it is a track without a length.
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Track { ends: [from, to], .. } if from == to)
+    }
+
+    /// The same for both directions of a track, to compare two of them.
+    pub fn either_way(mut self) -> Self {
+        if let Self::Track { ends, .. } = &mut self {
+            ends.sort_unstable();
+        }
+        self
+    }
+}
+
+pub(crate) fn point_in_nanometres(at: Point) -> [i64; 2] {
+    [at.x, at.y].map(nanometres)
+}
+
+fn nanometres(mm: f64) -> i64 {
+    (mm * 1e6).round() as i64
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

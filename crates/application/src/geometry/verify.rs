@@ -33,11 +33,12 @@ pub fn verify(
     draft: &Draft,
     before: Option<&DraftFindings>,
 ) -> Result<(DraftFindings, Value)> {
-    let items: Vec<&DraftItem> = draft.items();
     let own = draft.own_rules();
-    if items.is_empty() && own.is_empty() {
+    if draft.is_empty() && own.is_empty() {
         bail!("the draft has no changes to check");
     }
+    let items = draft.new_items();
+    let items: Vec<&DraftItem> = items.iter().collect();
     let (before, after) = match before {
         Some(before) => (Ok(before.clone()), checker.drc_with(board, &items, &own)),
         // Two runs of several seconds each, on two copies.
@@ -52,9 +53,11 @@ pub fn verify(
     };
     let (before, after) = (before?, after?);
     let mut answer = difference(&before.violations, &after);
-    let kept = draft.summary(None)?["ok"] == true;
+    let mut summary = draft.summary(None)?;
+    let kept = summary["ok"] == true;
     let changed = changed_nets(&items, &after);
     answer["keepsRules"] = json!(kept);
+    answer["alreadyThere"] = summary["alreadyThere"].take();
     let stuck = draft.stuck_json();
     answer["ok"] = json!(kept && changed.is_empty() && stuck.is_empty() && answer["ok"] == true);
     answer["stuck"] = json!(stuck);

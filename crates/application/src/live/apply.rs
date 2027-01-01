@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use pcbcraft_domain::geometry::{Change, Locks, NewPrint, Point, Pour, PrintChange, Restyle};
+use pcbcraft_domain::geometry::{Change, Locks, NewPrint, Pour, PrintChange, Restyle};
 use pcbcraft_domain::names::unknown;
 use pcbcraft_domain::validate::Violation;
 use serde_json::{json, Value};
@@ -13,7 +13,10 @@ use uuid::Uuid;
 
 use super::{described, listed, Desk, OnErrors};
 use crate::geometry::{difference, is_too_narrow, Draft, UNLOCK};
-use crate::ports::{Added, Copper, DraftFindings, Edit, Form, Motion, Moved, Part, WaitingChange};
+use crate::ports::{
+    point_in_nanometres, Added, Copper, DraftFindings, Edit, Form, Motion, Moved, Part,
+    WaitingChange,
+};
 
 /// A draft on its way into KiCad.
 #[derive(Debug)]
@@ -72,6 +75,7 @@ pub fn apply(desk: &mut Desk, proposal: &Proposal) -> Result<Value> {
         "items": items_json(&steps),
         "violations": broken,
         "opens": summary["opens"],
+        "alreadyThere": summary["alreadyThere"],
     });
     if let Some(text) = own_rules {
         answer["rules"] = json!(text);
@@ -340,9 +344,13 @@ impl Step {
 
 /// Everything KiCad has to do, each with the number of its change.
 fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
-    let nm = |mm: f64| (mm * 1e6).round() as i64;
-    let point = |at: &Point| [nm(at.x), nm(at.y)];
-    let items = draft.items();
+    // What is there already may not become a step: to take the change back would
+    // remove it from the board.
+    let items = draft.new_items();
+    ensure!(
+        !items.is_empty(),
+        "everything that the draft adds is on the board already"
+    );
     let mut changes = items.iter().map(|item| &item.change);
     let needs_parts = |change| matches!(change, &Change::Move { .. } | &Change::Print(_));
     let parts = if changes.any(needs_parts) {
@@ -351,7 +359,7 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
         Vec::new()
     };
     let mut steps = Vec::new();
-    for item in items {
+    for item in &items {
         let free = draft.stands_alone(item);
         let mut add = |net: &str, form: Form| {
             let id = Uuid::new_v4().to_string();
@@ -367,13 +375,8 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
                 points,
             } => {
                 for pair in points.windows(2) {
-                    let ends = [point(&pair[0]), point(&pair[1])];
-                    if ends[0] != ends[1] {
-                        let form = Form::Track {
-                            layer: layer.clone(),
-                            width: nm(*width),
-                            ends,
-                        };
+                    let form = Form::track(layer, *width, [pair[0], pair[1]]);
+                    if !form.is_empty() {
                         add(net, form);
                     }
                 }
@@ -383,14 +386,7 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
                 at,
                 diameter,
                 drill,
-            } => {
-                let form = Form::Via {
-                    at: point(at),
-                    diameter: nm(*diameter),
-                    drill: nm(*drill),
-                };
-                add(net, form);
-            }
+            } => add(net, Form::via(*at, *diameter, *drill)),
             Change::Move { reference, to } => {
                 let locks = Locks::new(draft.moves_locked(reference));
                 let part = movable(&parts, reference, locks)
@@ -409,7 +405,7 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
                 }
                 let motion = Motion {
                     id: part.id.clone(),
-                    at: point(&to.at),
+                    at: point_in_nanometres(to.at),
                     rotation: to.rotation,
                     flip: to.back != part.back,
                 };
@@ -454,7 +450,7 @@ fn steps(desk: &mut Desk, draft: &Draft) -> Result<Vec<(u32, Step)>> {
             Change::Keepout { .. } => {}
         }
     }
-    let mut items = draft.items().into_iter();
+    let mut items = items.iter();
     ensure!(
         !steps.is_empty() || !items.all(|item| matches!(item.change, Change::Keepout { .. })),
         "the draft has only temporary keepouts, which are not for the board"
@@ -617,7 +613,8 @@ fn print_name(print: &NewPrint) -> &'static str {
 }
 
 /// KiCad makes a new net for a name it does not know, and takes the same track
-/// twice, both without a word.
+/// twice, both without a word. What was on the board when the draft was made is
+/// not among the steps, see [`Draft::new_items`].
 fn check_names(desk: &mut Desk, steps: &[(u32, Step)]) -> Result<()> {
     let copper: Vec<(u32, &Copper)> = steps
         .iter()
@@ -640,28 +637,25 @@ fn check_names(desk: &mut Desk, steps: &[(u32, Step)]) -> Result<()> {
     let there = desk.open.copper()?.into_iter();
     let there: HashSet<(String, Form)> = there
         .filter(|one| !removed.contains(&one.id))
-        .map(place)
+        .map(|one| (one.net, one.form.either_way()))
         .collect();
+    let mut twice = Vec::new();
     for (change, piece) in copper {
         if !nets.contains(&piece.net.as_str()) {
             let message = unknown("net", &piece.net, &nets);
             bail!("change {change}: KiCad has other nets than the file: {message}");
         }
-        if there.contains(&place(piece.clone())) {
-            let piece = described(piece);
-            bail!("change {change}: the {piece} is on the board already");
+        if there.contains(&(piece.net.clone(), piece.form.clone().either_way())) {
+            twice.push(format!("the {} (change {change})", described(piece)));
         }
     }
+    ensure!(
+        twice.is_empty(),
+        "since the draft was made, the board got what the draft adds: {}. Make the draft again \
+         on the board as it is now",
+        listed(&twice)
+    );
     Ok(())
-}
-
-/// What makes two tracks or vias the same, whatever end comes first.
-fn place(copper: Copper) -> (String, Form) {
-    let mut form = copper.form;
-    if let Form::Track { ends, .. } = &mut form {
-        ends.sort_unstable();
-    }
-    (copper.net, form)
 }
 
 /// The broken rules of a summary, each with the number of its change.

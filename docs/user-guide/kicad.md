@@ -96,8 +96,9 @@ A draft can hold new tracks, vias, moved parts, and removed tracks together. So 
 | `items` | Each change with its number, `kind`, `net` or `ref`, and the `ids` of its tracks and vias, or of its part, in KiCad. Removed tracks have their `nets` and their number, `removed` |
 | `violations` | The rules of pcbcraft that the draft breaks |
 | `opens` | Nets that the draft leaves in more pieces than on the board, also with the pours filled again. The DRC then finds a connection missing |
+| `stillOpen` | The other nets that are in several pieces. They were so before, and the DRC counts them in `unrouted` |
 | `alreadyThere` | New tracks and vias that are on the board already, with the same net, layer, width, and ends. They are left out, so the change does not have them: taking it back leaves them on the board. Each has `change`, `kind`, `net`, and its place. When the draft has nothing else, `apply` ends with an error |
-| `drc` | What KiCad's DRC reports more or less than before: `errors`, `appeared`, `gone`, `unrouted`, and `total`, as in [`verify`](scripting-api/Draft.md#verify). `netChanged` lists new copper that took another net when the zones were filled |
+| `drc` | What KiCad's DRC reports more or less than before: `errors`, `appeared`, `gone`, `stayed`, `unrouted`, and `total`, as in [`verify`](scripting-api/Draft.md#verify). `stayed` names the errors that the board had before. `netChanged` lists new copper that took another net when the zones were filled |
 
 An error (exit code 1) means that nothing was changed. The DRC takes seconds, 10 to 20 on a large board.
 

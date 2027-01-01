@@ -891,6 +891,12 @@ impl Draft {
                 opens.push(net);
             }
         }
+        // What KiCad's fill connects is connected, whatever the estimate says.
+        let mut still_open = self.open_nets();
+        still_open.retain(|net| {
+            let known = opens.contains(&net.as_str()) || until_filled.contains(&net.as_str());
+            !known && pad_groups(&self.board, net, true).len() > 1
+        });
         let total = |key: &str| -> f64 { nets.iter().filter_map(|net| net[key].as_f64()).sum() };
         let every = |key: &str| -> Vec<&Value> {
             let lists = nets.iter().chain(&parts).map(|value| &value[key]);
@@ -910,6 +916,7 @@ impl Draft {
             "looseEnds": every("looseEnds"),
             "freeVias": every("freeVias"),
             "opens": opens,
+            "stillOpen": still_open,
             "untilFilled": until_filled,
             "pours": pours,
             "cutOff": cut_off,

@@ -272,7 +272,7 @@ fn middle([a, b]: [Point; 2]) -> Point {
 
 #[cfg(test)]
 mod tests {
-    use pcbcraft_domain::geometry::rectangle;
+    use pcbcraft_domain::geometry::{rectangle, CopperItem};
 
     use super::super::draft::tests::{at, draft, track};
     use super::*;
@@ -398,6 +398,31 @@ mod tests {
         assert_eq!(summary["nets"][0]["net"], "SDA");
         assert_eq!(summary["nets"][0]["joined"]["groups"], 2);
         assert!(draft.window(None, false).unwrap().unwrap().width() > 10.0);
+    }
+
+    #[test]
+    fn what_was_open_before_is_named_apart_from_what_the_draft_opens() {
+        let listed = |draft: &Draft| {
+            let mut summary = draft.summary(None).unwrap();
+            ["opens", "stillOpen"].map(|key| summary[key].take())
+        };
+        let mut joined = draft();
+        assert_eq!(listed(&joined), [json!([]), json!(["GND", "SDA"])]);
+        let way = [(-4.0, 5.0), (-4.0, 0.0), (1.0, 0.0), (1.0, 5.0)];
+        joined.add("SDA", &track("F.Cu", &way), true).unwrap();
+        assert_eq!(listed(&joined), [json!([]), json!(["GND"])]);
+        // Saved, the new track is one of the file, which can be taken away.
+        let mut board = (*joined.as_board()).clone();
+        board.copper.push(CopperItem {
+            id: "way".into(),
+            shapes: joined.base.shapes.len()..board.shapes.len(),
+            ends: [at(-4.0, 5.0), at(1.0, 5.0)],
+            length_mm: 15.0,
+            hold: None,
+        });
+        let mut later = Draft::new(Arc::new(board), Arc::clone(joined.rules()));
+        later.unroute(Pick::Net("SDA"), Locks::Keep).unwrap();
+        assert_eq!(listed(&later), [json!(["SDA"]), json!(["GND"])]);
     }
 
     #[test]

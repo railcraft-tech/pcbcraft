@@ -240,7 +240,7 @@ impl Draft {
     }
 
     /// The nets that are in several pieces now.
-    fn open_nets(&self) -> BTreeSet<String> {
+    pub(super) fn open_nets(&self) -> BTreeSet<String> {
         let nets = self.board().shapes.iter();
         let nets: BTreeSet<&String> = nets.filter_map(|shape| shape.net.as_ref()).collect();
         let open = nets.into_iter().filter(|net| self.groups(net).len() > 1);

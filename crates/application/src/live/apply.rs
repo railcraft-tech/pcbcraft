@@ -75,6 +75,7 @@ pub fn apply(desk: &mut Desk, proposal: &Proposal) -> Result<Value> {
         "items": items_json(&steps),
         "violations": broken,
         "opens": summary["opens"],
+        "stillOpen": summary["stillOpen"],
         "alreadyThere": summary["alreadyThere"],
     });
     if let Some(text) = own_rules {

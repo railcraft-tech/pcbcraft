@@ -58,7 +58,7 @@ d.track(#{ net: "SIG", layer: "F.Cu", width: 0.25, points: [[20, 27.825], [23.17
 emit(d.summary().opens);                                // [], or the nets that are not connected again yet
 ```
 
-- Before `apply`, `opens` in the summary is empty. A net in it lost a connection, which makes the DRC worse, so everything would be taken back. A net in `untilFilled` is fine: its pour connects it when KiCad fills it again.
+- Before `apply`, `opens` in the summary is empty. A net in it lost a connection, which makes the DRC worse, so everything would be taken back. A net in `untilFilled` is fine: its pour connects it when KiCad fills it again. `stillOpen` has the nets that were open before the draft. Before you call the board finished, it is empty too, and so is `stayed` of `verify` and of `drc` in the answer of `apply`: the errors that were there before.
 - `alsoAt` in the answer of `unroute` names the pads of other parts that lost a track with it. The vias that they share with the part and a pour stay.
 - A new track or via that the board has already is left out, and `alreadyThere` in the summary and in the answer of `apply` lists it. So a script can draw a whole way again when only a part of it is new.
 - After a move, `d.route(net)` connects each net that `opens` names, and says what is in the way when it cannot. `d.as_board().escape("U1")` says before that whether every pad of a part can still be left.

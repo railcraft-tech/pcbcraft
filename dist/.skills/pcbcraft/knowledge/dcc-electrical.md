@@ -150,7 +150,7 @@ Lowest voltage 7 V, highest 27 V. Sudden reversal, motor stalled, output shorted
 
 ## Check it with pcbcraft
 
-- `VoltageRating` with the track rail at `"0V"` to `"27V"`. Its default asks for twice the voltage; for electrolytics set the setting voltageHeadroom to 1.3. `ResistorPower` for LED and charging resistors.
+- `VoltageRating` with the track rail at `"0V"` to `"27V"`. Its default asks for twice the voltage; for electrolytics 1.3 is enough, in the setting headrooms by reference: `{"C103": 1.3}`. `ResistorPower` for LED and charging resistors.
 - `Divider` for back-EMF and voltage measurement, `TimeConstant` for the DCC input.
 - [cap-loops](../scripts/cap-loops.rhai) with the motor bridge as its chip: way to its capacitors, vias in its pad. `net_dump` for the motor and track nets.
 - Not measured: timing, inrush, heat of the bridge.

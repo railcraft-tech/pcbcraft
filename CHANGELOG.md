@@ -9,6 +9,8 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 ### Added
 
 - `pcbcraft --version`, the JSON of `tests run`, a saved baseline, and the record of `export evidence` say which build it is: `0.1.0 (a03e14b)`. When another build than the one of the baseline finds something new or gone, a note says so.
+- `ResistorPower` and `VoltageRating` take `headrooms`, a headroom for single parts: `{"C103": 1.3}`. The part is still judged, and its line says so.
+- `components show` says with `fetchedAt` of which day the stock and the price of the card are.
 - `board summary --overview` returns the outline, layers, and counts. Use `--limit` and `--offset` to page through footprints and nets. MCP accepts the same options through `board_summary`.
 - `tests run` and `tests single-run` accept `--summary` for JSON counts and a sample of findings, and `--report-json FILE` to save the complete report from that run. MCP uses `summary` and `report_json`.
 - `script api` and MCP `script_api` accept section links such as `Board.md#padreference-number`.
@@ -20,6 +22,9 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `CplRotation` knows the plus and the minus of more parts: pins called `+` and `-`, and pad 1 of KiCad's `D_…`, `LED_…`, and `CP_…`. It no longer asks to turn an LED or an electrolytic capacitor that lies right.
 - `CatalogValue` reads a value with more in it than the number, such as `1uF 50V`, and names everything that is wrong with a part, not only the first thing.
 - A part without a tolerance or a rating in the catalog is a test without a result, and a baseline keeps it, because the next run misses the same fact.
+- Schematic drafts: `all_sheets` also fills in the title blocks of sheets that later steps make.
+- Schematic drafts: a text on the empty main sheet no longer pushes the boxes of new sheets off the paper. The paper grows, as it does without the text.
+- Schematic drafts: `style` for pins on two sheets or more goes for the boxes between them too, and not only for the lines at the pins.
 - MCP gives the answer priority within its 256 KiB text limit and shortens long notes. Inline JSON from `geometry_dump` uses compact output.
 - Repeated net queries reuse the parsed graph, and `net dump` uses a per-layer point index to find copper contacts.
 

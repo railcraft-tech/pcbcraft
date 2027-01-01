@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 
 use super::super::scheduler::TestContext;
 use super::super::validator::{ready_jobs, spec_schema, Job, ValidatorInterface};
-use super::{unknown_nets, voltage, with_rails};
+use super::{unknown_rated, voltage, with_headroom};
 
 pub struct VoltageRating;
 
@@ -21,14 +21,11 @@ impl ValidatorInterface for VoltageRating {
     }
 
     fn schema(&self) -> Value {
-        spec_schema(
-            with_rails(json!({ "voltageHeadroom": { "type": "number", "minimum": 1 } })),
-            &["project", "rails"],
-        )
+        spec_schema(with_headroom("voltageHeadroom"), &["project", "rails"])
     }
 
     fn unknown_names(&self, spec: &Value, ctx: &TestContext<'_>) -> Vec<String> {
-        unknown_nets(spec, &["rails"], ctx.graph)
+        unknown_rated(spec, ctx.graph)
     }
 
     fn run(&self, file_name: &str, spec: &Value, ctx: &TestContext<'_>) -> Result<Vec<Job>> {

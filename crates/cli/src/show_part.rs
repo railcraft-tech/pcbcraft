@@ -1,14 +1,23 @@
-//! JSON view of one card from the local component database.
+//! JSON view of a card, from the catalog or from the local component database.
 
+use pcbcraft_application::ports::StoredCard;
 use pcbcraft_domain::parts::PartRecord;
 use serde_json::{json, Value};
 
-/// One card as an object, or several as an array.
-pub fn cards_json(records: &[PartRecord]) -> Value {
-    match records {
-        [one] => record_json(one),
-        many => list_json(many),
+/// One card of the database as an object, or several as an array. Each says when it
+/// was fetched, because its stock and its price are of that day.
+pub fn cards_json(stored: &[StoredCard]) -> Value {
+    let mut cards: Vec<Value> = stored.iter().map(stored_json).collect();
+    match cards.len() {
+        1 => cards.remove(0),
+        _ => Value::Array(cards),
     }
+}
+
+fn stored_json(stored: &StoredCard) -> Value {
+    let mut card = record_json(&stored.card);
+    card["fetchedAt"] = json!(stored.fetched_at);
+    card
 }
 
 /// Search results are always an array, including when one part matched.
@@ -44,7 +53,7 @@ mod tests {
 
     #[test]
     fn one_card_is_a_json_object_with_every_parameter() {
-        let value = cards_json(&[PartRecord {
+        let card = PartRecord {
             supplier: Supplier::Lcsc,
             part_id: "C123".into(),
             mpn: "RC0603".into(),
@@ -68,7 +77,13 @@ mod tests {
                     si: None,
                 },
             ],
-        }]);
+        };
+        assert!(list_json(std::slice::from_ref(&card))[0]
+            .get("fetchedAt")
+            .is_none());
+        let fetched_at = "2026-12-24T10:11:12Z".to_string();
+        let value = cards_json(&[StoredCard { card, fetched_at }]);
+        assert_eq!(value["fetchedAt"], "2026-12-24T10:11:12Z");
         assert_eq!(value["supplier"], "lcsc");
         assert_eq!(value["part"], "C123");
         assert_eq!(value["parameters"][0]["name"], "Resistance");

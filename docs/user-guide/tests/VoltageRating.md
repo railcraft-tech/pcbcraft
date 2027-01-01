@@ -17,10 +17,13 @@ Run `pcbcraft components sync` first. `DNP` parts are skipped.
       "+3V3": { "min": "3.0V", "max": "3.6V" },
       "GND": { "min": "0V", "max": "0V" }
     },
-    "voltageHeadroom": 2
+    "voltageHeadroom": 2,
+    "headrooms": { "C103": 1.5 }
   }
 }
 ```
+
+`headrooms` is for single parts, by reference: an electrolytic capacitor needs less than twice its voltage, and a ceramic one that loses most of its value more. The part is still judged, and its line says which headroom it has. A reference that the design does not have is a mistake in the file.
 
 The line starts with the reference, so a skip is `VoltageRating.C21`. No rated part between the declared rails fails the file.
 

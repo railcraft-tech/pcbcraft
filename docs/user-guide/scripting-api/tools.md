@@ -188,7 +188,7 @@ Returns text: the database path and counts. It writes `.pcbcraft/components.sqli
 
 ## components_show
 
-Returns data: one catalog card, or an array of cards. See [parts.md](../parts.md).
+Returns data: one catalog card, or an array of cards, each with the moment `fetchedAt` its stock and price are of. See [parts.md](../parts.md#parts-of-the-project).
 
 ## footprint_compare
 

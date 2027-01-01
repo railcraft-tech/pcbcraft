@@ -40,7 +40,7 @@ pub use board_editor::{
 };
 pub use board_updater::{BoardUpdater, Definition, FoundFootprint, UpdatedBoard};
 pub use circuit_simulator::CircuitSimulator;
-pub use component_store::{ComponentStore, Usage};
+pub use component_store::{ComponentStore, StoredCard, Usage};
 pub use draft_checker::{DraftChecker, DraftFindings};
 pub use drawing_renderer::DrawingRenderer;
 pub use easyeda::{CadDocument, EasyedaCad, FootprintStore, SavedFootprint};

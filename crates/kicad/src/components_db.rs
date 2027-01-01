@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use pcbcraft_application::ports::{ComponentStore, Usage};
+use pcbcraft_application::ports::{ComponentStore, StoredCard, Usage};
 use pcbcraft_domain::parts::{ElecParam, PartRecord, Supplier};
 use rusqlite::{params, Connection};
 
@@ -128,7 +128,7 @@ impl ComponentStore for SqliteComponents {
         Ok(Some(record))
     }
 
-    fn find(&self, part_id: &str) -> Result<Vec<PartRecord>> {
+    fn find(&self, part_id: &str) -> Result<Vec<StoredCard>> {
         if !self.path.exists() {
             anyhow::bail!(
                 "components database is missing ({}); run pcbcraft components sync",
@@ -136,14 +136,20 @@ impl ComponentStore for SqliteComponents {
             );
         }
         let sql = self.open()?;
-        let mut stmt =
-            sql.prepare("SELECT supplier FROM parts WHERE part_id = ?1 ORDER BY supplier")?;
-        let suppliers = stmt.query_map(params![part_id], |row| row.get::<_, String>(0))?;
+        // SQLite keeps the moment in UTC and does not say so.
+        let mut stmt = sql.prepare(
+            "SELECT supplier, strftime('%Y-%m-%dT%H:%M:%SZ', fetched_at)
+             FROM parts WHERE part_id = ?1 ORDER BY supplier",
+        )?;
+        let rows = stmt.query_map(params![part_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
         let mut found = Vec::new();
-        for supplier in suppliers {
-            let supplier = parse_supplier(&supplier?)?;
-            if let Some(record) = self.card(supplier, part_id)? {
-                found.push(record);
+        for row in rows {
+            let (supplier, fetched_at) = row?;
+            let supplier = parse_supplier(&supplier)?;
+            if let Some(card) = self.card(supplier, part_id)? {
+                found.push(StoredCard { card, fetched_at });
             }
         }
         Ok(found)
@@ -314,7 +320,9 @@ mod tests {
         assert_eq!(card.parameters[0].si, Some(10_000.0));
         let found = store.find("C1").unwrap();
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].parameters[0].name, "Resistance");
+        assert_eq!(found[0].card.parameters[0].name, "Resistance");
+        let moment = &found[0].fetched_at;
+        assert!(moment.len() == 20 && moment.ends_with('Z'), "{moment}");
         assert!(store.find("C999").unwrap().is_empty());
         store.replace(&[], &[], true).unwrap();
         assert!(store.part_ids().unwrap().is_empty());

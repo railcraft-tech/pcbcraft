@@ -61,7 +61,7 @@ Without `-` the standard input is not read, because a program that calls pcbcraf
 
 `pcbcraft components sync board.kicad_pro` reads the part numbers on the schematic, [spare parts](#spare-parts) included, and writes their catalog cards, with the electrical parameters, to `.pcbcraft/components.sqlite3`. The catalog and electrical [tests](tests.md) read them there, without the network. Run it again when a part number changed. A card that is already there is kept, so after a changed part only the new number is fetched. `--refresh` fetches every number again. A number that could not be fetched is named, and the others are stored.
 
-`pcbcraft components show C12345` prints one stored card as JSON. The MCP tools are `components_sync` and `components_show`.
+`pcbcraft components show C12345` prints one stored card as JSON, with the moment when it was fetched: `"fetchedAt": "2026-12-24T10:11:12Z"`. What the part can do does not change, but its stock and its price are of that day. `pcbcraft parts search C12345` asks for those of now, and `--refresh` renews the cards. The MCP tools are `components_sync` and `components_show`.
 
 ## Spare parts
 

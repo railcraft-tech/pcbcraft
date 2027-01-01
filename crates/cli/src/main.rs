@@ -312,7 +312,8 @@ enum PartsKind {
 enum ComponentsKind {
     /// Fetch LCSC and PCBWay cards for parts on the schematic.
     Sync(SyncArgs),
-    /// Print one catalog card from the local database as JSON.
+    /// Print one catalog card from the local database as JSON. Its stock and price are
+    /// of the day `fetchedAt`; `parts search` has those of now.
     Show(ShowArgs),
 }
 

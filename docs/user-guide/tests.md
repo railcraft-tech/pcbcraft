@@ -125,8 +125,8 @@ In a [script](scripting-api/tools.md#tests_run) this is what `tests_run()` retur
 - [`PartAvailability`](tests/PartAvailability.md) — stock below `defaultMinimum` fails. `part` maps a catalog number to its own minimum, and `ownStock` names what you have at JLCPCB. A spare part that has enough makes it a warning.
 - [`CplRotation`](tests/CplRotation.md) — the pins of every part come to lie on their pads when JLCPCB places it as the CPL says. A wrong angle fails, with the rule that repairs it.
 - [`CatalogValue`](tests/CatalogValue.md) — schematic R, C, and L values against the LCSC card, inside the catalog tolerance.
-- [`ResistorPower`](tests/ResistorPower.md) — a resistor between two declared rails against its power rating. `powerHeadroom` defaults to 2.
-- [`VoltageRating`](tests/VoltageRating.md) — a capacitor, resistor, or inductor between two rails against its voltage rating. `voltageHeadroom` defaults to 2.
+- [`ResistorPower`](tests/ResistorPower.md) — a resistor between two declared rails against its power rating. `powerHeadroom` defaults to 2, and `headrooms` has another one for single parts.
+- [`VoltageRating`](tests/VoltageRating.md) — a capacitor, resistor, or inductor between two rails against its voltage rating. `voltageHeadroom` defaults to 2, and `headrooms` has another one for single parts.
 - [`Divider`](tests/Divider.md) — the output of two resistors between two rails. `expect` maps the output net to a voltage window.
 - [`TimeConstant`](tests/TimeConstant.md) — τ of one resistor and one capacitor on the same two nets. `expect` uses times such as `1ms`.
 - [`ParallelPassives`](tests/ParallelPassives.md) — the equivalent of resistors that share both nets.

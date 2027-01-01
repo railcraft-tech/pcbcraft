@@ -664,7 +664,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "components_show",
-            description: "Print one catalog card from the local database as JSON.",
+            description: "Print one catalog card from the local database as JSON. Its stock and price are of the day `fetchedAt`; parts_search has those of now.",
             input_schema: schema(
                 json!({
                     "part": {"type": "string", "description": "LCSC or PCBWay catalog number, for example C12345."},

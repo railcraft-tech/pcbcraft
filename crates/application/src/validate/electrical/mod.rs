@@ -54,6 +54,8 @@ struct PowerSpec {
     rails: BTreeMap<String, Bound>,
     #[serde(default = "two", rename = "powerHeadroom")]
     power_headroom: f64,
+    #[serde(default)]
+    headrooms: BTreeMap<String, f64>,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +64,43 @@ struct VoltageSpec {
     rails: BTreeMap<String, Bound>,
     #[serde(default = "two", rename = "voltageHeadroom")]
     voltage_headroom: f64,
+    #[serde(default)]
+    headrooms: BTreeMap<String, f64>,
+}
+
+/// How many times what it gets a part has to stand.
+struct Headroom {
+    usual: f64,
+    /// For single parts, by reference.
+    own: BTreeMap<String, f64>,
+}
+
+impl Headroom {
+    /// One part against its rating.
+    fn judged(&self, part: &Facts, used: f64, rating: f64, dimension: Dimension) -> Line {
+        let own = self.own.get(&part.reference);
+        let headroom = own.copied().unwrap_or(self.usual);
+        let name = format!("{} {}", part.reference, format_si(used, dimension));
+        let mut line = if used <= rating / headroom + 1e-12 {
+            Line::passed(&name, Vec::new())
+        } else {
+            let text = format!(
+                "{} at headroom {} exceeds the {} rating",
+                format_si(used, dimension),
+                trim_number(headroom),
+                format_si(rating, dimension)
+            );
+            failed(&name, text)
+        };
+        if own.is_some() {
+            line.notes.push(format!(
+                "its own headroom is {}, and that of the others {}",
+                trim_number(headroom),
+                trim_number(self.usual)
+            ));
+        }
+        line
+    }
 }
 
 #[derive(Deserialize)]
@@ -207,6 +246,10 @@ fn power(
         Ok(rails) => rails,
         Err(message) => return Ok(vec![failed_file(file_name, &message)]),
     };
+    let headroom = Headroom {
+        usual: spec.power_headroom,
+        own: spec.headrooms,
+    };
     let board = load_board(&spec.project, graph, cards)?;
     let mut lines = Vec::new();
     for part in board
@@ -241,21 +284,7 @@ fn power(
             continue;
         };
         let used = worst_power(left, right, value.nominal, value.tolerance);
-        let allowed = rating / spec.power_headroom;
-        let name = format!("{} {}", part.reference, format_si(used, Dimension::Watt));
-        if used <= allowed + 1e-12 {
-            lines.push(Line::passed(&name, Vec::new()));
-        } else {
-            lines.push(failed(
-                &name,
-                format!(
-                    "{} at headroom {} exceeds the {} rating",
-                    format_si(used, Dimension::Watt),
-                    trim_number(spec.power_headroom),
-                    format_si(rating, Dimension::Watt)
-                ),
-            ));
-        }
+        lines.push(headroom.judged(part, used, rating, Dimension::Watt));
     }
     if lines.is_empty() {
         return Ok(vec![failed_file(
@@ -276,6 +305,10 @@ fn voltage(
     let rails = match parse_rails(&spec.rails) {
         Ok(rails) => rails,
         Err(message) => return Ok(vec![failed_file(file_name, &message)]),
+    };
+    let headroom = Headroom {
+        usual: spec.voltage_headroom,
+        own: spec.headrooms,
     };
     let board = load_board(&spec.project, graph, cards)?;
     let mut lines = Vec::new();
@@ -304,21 +337,7 @@ fn voltage(
             continue;
         };
         let applied = worst_delta(left, right);
-        let name = format!("{} {}", part.reference, format_si(applied, Dimension::Volt));
-        let allowed = rating / spec.voltage_headroom;
-        if applied <= allowed + 1e-12 {
-            lines.push(Line::passed(&name, Vec::new()));
-        } else {
-            lines.push(failed(
-                &name,
-                format!(
-                    "{} at headroom {} exceeds the {} rating",
-                    format_si(applied, Dimension::Volt),
-                    trim_number(spec.voltage_headroom),
-                    format_si(rating, Dimension::Volt)
-                ),
-            ));
-        }
+        lines.push(headroom.judged(part, applied, rating, Dimension::Volt));
     }
     if lines.is_empty() {
         return Ok(vec![failed_file(
@@ -892,13 +911,31 @@ fn unknown_nets(spec: &Value, maps: &[&str], graph: &dyn NetGraphSource) -> Vec<
         return Vec::new();
     };
     let nets: Vec<&str> = graph.nets.iter().map(|net| net.name.as_str()).collect();
-    let names = maps.iter().flat_map(|map| {
-        let own = spec[*map].as_object().into_iter().flatten();
-        own.map(move |(name, _)| (map, name))
-    });
-    let wrong = names.filter(|(_, name)| !nets.contains(&name.as_str()));
+    let wrong = maps
+        .iter()
+        .flat_map(|map| unknown_keys(spec, map, "net", &nets));
+    wrong.collect()
+}
+
+/// What a test of ratings names and the design does not have: rails, and parts with a
+/// headroom of their own.
+fn unknown_rated(spec: &Value, graph: &dyn NetGraphSource) -> Vec<String> {
+    let mut wrong = unknown_nets(spec, &["rails"], graph);
+    let project = spec["project"].as_str().unwrap_or_default();
+    if let Ok(graph) = graph.load(Path::new(project)) {
+        let parts = graph.components.iter();
+        let parts: Vec<&str> = parts.map(|part| part.reference.as_str()).collect();
+        wrong.extend(unknown_keys(spec, "headrooms", "part", &parts));
+    }
     wrong
-        .map(|(map, name)| format!("{map}: {}", unknown("net", name, &nets)))
+}
+
+/// The keys of one map in the spec that are none of `known`, with the closest ones.
+fn unknown_keys(spec: &Value, map: &str, kind: &str, known: &[&str]) -> Vec<String> {
+    let keys = spec[map].as_object().into_iter().flatten();
+    let wrong = keys.filter(|(name, _)| !known.contains(&name.as_str()));
+    wrong
+        .map(|(name, _)| format!("{map}: {}", unknown(kind, name, known)))
         .collect()
 }
 
@@ -1016,6 +1053,15 @@ fn dimension_name(dimension: Dimension) -> &'static str {
         Dimension::Ampere => "current",
         Dimension::Percent => "percent",
     }
+}
+
+/// Rails, the headroom under `key`, and the headrooms of single parts.
+fn with_headroom(key: &str) -> Value {
+    let factor = json!({ "type": "number", "minimum": 1 });
+    with_rails(json!({
+        key: factor,
+        "headrooms": { "type": "object", "additionalProperties": factor }
+    }))
 }
 
 fn with_rails(mut extra: Value) -> Value {
@@ -1520,6 +1566,46 @@ mod tests {
         .unwrap();
         assert_eq!(lines[0].status, crate::ports::TestStatus::Failed);
         assert!(lines[0].name.starts_with("R1 "));
+    }
+
+    #[test]
+    fn one_part_can_have_a_headroom_of_its_own() {
+        let run_with = |own: Value| {
+            let spec = json!({
+                "project": "board.kicad_pro",
+                "rails": {
+                    "+3V3": { "min": "3.0V", "max": "3.3V" },
+                    "GND": { "min": "0V", "max": "0V" }
+                },
+                "headrooms": own
+            });
+            let graph = FixedGraph(between("R1", "+3V3", "GND", "1", "2"));
+            let cards = FixedCards(vec![card("C10", "10k", "1%", "0.0015W", "5V")]);
+            let wrong = with_context(&graph, &cards, |ctx| {
+                find("ResistorPower").unwrap().unknown_names(&spec, ctx)
+            });
+            let line = |name: &str| {
+                let lines = run(name, "file", &spec, &graph, &cards);
+                lines.unwrap().remove(0)
+            };
+            (line("ResistorPower"), line("VoltageRating"), wrong)
+        };
+        let (power, voltage, _) = run_with(json!({}));
+        assert_eq!(power.status, TestStatus::Failed);
+        assert!(power.texts()[0].contains("at headroom 2 exceeds"));
+        assert!(power.notes.is_empty());
+        assert_eq!(voltage.status, TestStatus::Failed);
+
+        let (power, voltage, wrong) = run_with(json!({"R1": 1.25}));
+        for line in [power, voltage] {
+            assert_eq!(line.status, TestStatus::Passed, "{line:?}");
+            let note = "its own headroom is 1.25, and that of the others 2";
+            assert_eq!(line.notes, [note]);
+        }
+        assert_eq!(wrong, Vec::<String>::new());
+
+        let (_, _, wrong) = run_with(json!({"R2": 1.25}));
+        assert_eq!(wrong, ["headrooms: no part 'R2'; known: 'R1'"]);
     }
 
     #[test]

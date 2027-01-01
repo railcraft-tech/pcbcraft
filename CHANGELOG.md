@@ -24,6 +24,9 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - Scripts: `unroute` names the pads of other parts that its tracks led to (`alsoAt`), and the tracks that stopped beside a pad and went too (`looseNear`).
 - Scripts: `covers` of a text also names the part that will stand on it (`what: "body"`), and what is nearer than the silkscreen clearance of the board, with `gapMm`. The lines of its own part count for a text that was moved.
 - Scripts: `move`, `move_all`, and `d.summary()` name with `overlaps` the parts that a part lies on without breaking a rule, because a footprint has no courtyard.
+- Scripts: `route` and `autoroute` say for each thing in the way of an open net how much is missing (`missingMm`), and for a via where it would be out of the way (`moveTo`). When no reason is known, `why` says it.
+- Scripts: `hints` of `route`, `autoroute`, and `improve` names what the board does and the run was not allowed to do, such as vias in pads or smaller vias than the net class has. On a dense board these settings decided more than the time.
+- Scripts and `geometry check`: an entry of `violations` has the `id` of the track or via of the board.
 - Scripts: a `Shape` of a closed board outline or cutout has `segments`, its lines and arcs with their ends. `ends` is there for every line and arc that somebody drew, on any layer.
 - `board summary --overview` returns the outline, layers, and counts. Use `--limit` and `--offset` to page through footprints and nets. MCP accepts the same options through `board_summary`.
 - `tests run` and `tests single-run` accept `--summary` for JSON counts and a sample of findings, and `--report-json FILE` to save the complete report from that run. MCP uses `summary` and `report_json`.
@@ -61,6 +64,8 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `spice run` names in `messages` the lines that do nothing there, such as `.meas`, and how to write them. Before, the answer came without their number and without a word.
 - The script `hot-plug` takes what is behind the net, `more=["F1","FB1"]`, and `clamps`, and says with `behind` how high each of the next nets goes. Before, it only knew the net itself, which a chip behind a fuse or a clamp never sees like that.
 - The script `emi-filter` warns in `notes` when `net` looks like the side of the cable, because a connector is on it and none on the other side.
+- Scripts: `autoroute` keeps a tenth of its time to say what is in the way of each net that stays open. Before, a run that used all of its time named only the pads.
+- Scripts: `improve` lists in `violations` the rules that the draft breaks, and is not `ok` with them.
 - Scripts: `find_place` and `arrange` keep away from parts without a courtyard.
 - `geometry find-symbol`: `window` is as large as the part, without its texts.
 - A board that is named by itself, with `--board` or as the file, finds its schematic: that of the project that was named too, or the one beside it. It was "project has no schematic".

@@ -59,7 +59,7 @@ Or return the draft from the function: `d = add_vias(d);`.
 |---|---|
 | `ok` | No rule is broken |
 | `added`, `id` | Whether the change is in the draft now, and its number, or `()` |
-| `violations` | What is in the way: `rule`, `gapMm`, `requiredMm`, `at`, and the object with its `net`, `ref`, and `pad`. `draft` is the number of a change of this draft that is in the way |
+| `violations` | What is in the way: `rule`, `gapMm`, `requiredMm`, `at`, and the object with its `net`, `ref`, and `pad`. `id` is that of a track or via of the board, as `unroute(#{ ids })` takes it, and `draft` the number of a change of this draft |
 | `cutsPours` | Pours of other nets it goes through. KiCad refills them around it |
 | `narrowGaps` | Gaps to a track, via, or pad of the same net that are too narrow to be etched: `gapMm`, `requiredMm`, `at`, and the object. No rule of KiCad is about them, so `ok` does not count them. Make the two meet, or keep them apart. The width asked for is the least clearance of the board, or 0.1 mm without one |
 | `customRules` | The project has [custom rules](../geometry.md#custom-rules) in a `.kicad_dru` file. The check follows them, and a violation of one has its name in `customRule` |
@@ -164,13 +164,15 @@ The answer has `ok`, how many pieces it `connected`, `lengthMm`, `vias`, `widths
 | Key | Meaning |
 |---|---|
 | `pads` | The pads in that part |
-| `violations` | What is in the way: each object once that the cheapest way through copper of others would come too close to, with the worst gap |
+| `violations` | What is in the way: each object once that the cheapest way through copper of others would come too close to, with the worst gap. `missingMm` says how much farther away it would have to be. `moveTo` is there for up to three vias: `at`, the nearest legal place where the via is out of the way, and `distanceMm`. Its tracks have to follow |
 | `movable` | All of it is tracks and vias that `push: true` could move. When not, a part has to move, or the net needs another layer, a narrower track, or a smaller via |
 | `ends` | Where that way begins and ends |
+| `why` | In place of these three, when nothing is known: the time was over, or there is no way even through copper of others |
+
+`hints` is there when the net stays open and the board does something that the run was not allowed to do: many of its vias are in solder pads while `via_in_pad` is off, or most vias or tracks of the net class are smaller than the sizes that were tried. For other sizes start the draft with [`rules`](Board.md#draftitems). This is often the reason for an open net, and no search finds it.
 
 The route keeps to the [custom rules](../geometry.md#custom-rules) too: the layers and vias that they allow, their widths, and their clearances. When there are any, `forbidden` lists the layers and vias that they close to this net, and `unreadRules` the rules about it that pcbcraft cannot follow. Look there first when no way was found. It goes around a courtyard or an area in which a rule forbids tracks or vias, and stays in the one area outside of which a rule forbids them. Two things are not planned: a rule that allows a net in several areas only, and a width or a clearance that holds only for tracks in a courtyard or an area. A way that breaks such a rule is turned down in the end.
 
-When the time is over, the entries after the first may name only the pads.
 
 Without `push`, nothing of other nets is touched, but a new track may cut their pours. `cutOff` in the summary says so.
 
@@ -263,8 +265,9 @@ let answer = d.autoroute(#{ keep: ["VCC"], time: 20 });
 - The answer has `connected`, the names of the nets that are whole, `open`, one entry with `net`, `connected`, `missing`, and maybe `forbidden` and `unreadRules` for each of the others, and `moved`, `dropped`, `shorter`, `lengthMm`, `vias`, `ids`, and `outOfTime` as above.
 - `crowded`, when nets stay open after such a plan, names the places that several nets still want: `at`, `layer` or `vias: true`, and `nets`, the worst first. There something has to move, or a net needs another layer.
 - A net that was whole before is whole after it, also when a new track cuts its pour or the thermal bridges of a pad. A connection for which that cannot be done is not made. For that a net in `keep` may get a track more, but none of its own is moved. With `push: false` nobody looks after the pours of others.
+- `hints`, when nets stay open, says what the board does and this run did not, as for `route`. Read it before you give the run more time.
 - It takes 300 seconds at most, or `time`. On a board that is nearly full it uses all of it, because it goes on trying other orders. The script needs a time limit that is longer (`--timeout`, or `timeout` of `script_run`).
-- When the time was over, `missing` names only pads. `d.route(net)` on the result says what is in the way.
+- A tenth of the time is kept for `missing` of the open nets, which says what is in the way of each. An entry that got none says so in `why`: then ask `d.route(net)` on the result.
 - The same draft gives the same result, unless the time runs out.
 
 ### .improve(args)
@@ -295,7 +298,9 @@ let answer = d.improve(#{ within: 0.5, stay: ["C1"], time: 20 });
 
 | Key | Meaning |
 |---|---|
-| `ok` | None of the nets is open any more. `open` names the others |
+| `ok` | None of the nets is open any more, and the draft breaks no rule. `open` names the other nets. What is in their way says `d.route(net)` on the result |
+| `violations` | The rules that the draft breaks, also those that it broke before, each with the number of the `change` |
+| `hints` | What the board does and this run did not, when nets stay open, as for `route` |
 | `before`, `after` | How good the draft was and is: `missing`, the connections that are still to be made on the whole board, `lengthMm` of all tracks, and `vias`. Fewer missing ones count first, then length and vias, a via as 1.5 mm |
 | `steps` | What it did, in this order: `net`, `did` (`route`, `clear`, or `move`), and `open`, the nets that were open after it. `clear` has `at` and `radiusMm`, `move` has `ref`, `from`, and `to` |
 | `parts` | The parts that are somewhere else now, with `at`, `rotation`, `side`, and `movedMm` |

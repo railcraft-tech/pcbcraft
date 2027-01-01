@@ -789,6 +789,17 @@ impl Draft {
         found.collect()
     }
 
+    /// The rules that it breaks, each with the number of the change that does.
+    pub(super) fn violations(&self) -> Vec<Value> {
+        let items = self.new_items();
+        let found = items.iter().flat_map(|item| {
+            let mut found = self.check_item(item);
+            found.name(item.id);
+            found.violations
+        });
+        found.collect()
+    }
+
     /// Every rule between one change and the rest of the board and the draft.
     pub(super) fn check_item(&self, item: &DraftItem) -> Checked {
         let board = &*self.board;

@@ -477,11 +477,15 @@ impl Draft {
         let moved = answer["moved"].as_array().into_iter().flatten();
         let narrower = moved.filter_map(|net| self.narrower(net.as_str()?));
         answer["narrower"] = narrower.collect();
-        answer["ok"] = json!(open.is_empty());
+        let violations = self.violations();
+        answer["ok"] = json!(open.is_empty() && violations.is_empty());
+        answer["violations"] = json!(violations);
         answer["before"] = before.json();
         answer["after"] = end.score.json();
         answer["steps"] = json!(steps);
         answer["parts"] = json!(parts);
+        let still: Vec<&String> = open.iter().collect();
+        self.add_hints(&mut answer, &still, &options.route);
         answer["open"] = json!(open);
         answer["tried"] = json!(run.tried);
         answer["outOfTime"] = json!(!in_time);
@@ -601,7 +605,7 @@ impl Draft {
         let Some(reason) = reason else {
             return Ok(Vec::new());
         };
-        let measures = reason.broken.iter().flat_map(|own| &own.1);
+        let measures = reason.laid.iter().flat_map(|own| &own.1);
         let mut measures: Vec<&Measure> = measures.collect();
         // What cannot be moved out of the way first.
         let is_part = |own: &Measure| {
@@ -723,7 +727,7 @@ impl Draft {
         Some(taken)
     }
 
-    fn is_a_via(&self, piece: Piece) -> bool {
+    pub(super) fn is_a_via(&self, piece: Piece) -> bool {
         let shapes = self.shapes_of(piece).into_iter();
         let mut shapes = shapes.map(|index| &self.board().shapes[index]);
         shapes.any(|shape| shape.source == Source::Via)

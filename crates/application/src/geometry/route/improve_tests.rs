@@ -4,6 +4,7 @@ use pcbcraft_domain::geometry::{rectangle, Point, Shape, Source};
 use serde_json::{json, Value};
 
 use super::super::check::tests::shape;
+use super::super::check::Candidate;
 use super::super::draft::Draft;
 use super::tests::{assert_sound, push, route, Table, NO_HURRY};
 use super::ImproveOptions;
@@ -83,6 +84,30 @@ fn only_parts_that_may_move_do() {
         ..options()
     };
     assert!(gate("C1").draft().improve(&unknown, NO_HURRY).is_err());
+}
+
+#[test]
+fn a_draft_that_breaks_a_rule_is_not_improved_enough() {
+    let mut draft = Table::new(&["F.Cu"])
+        .pad("U1", "SDA", 0.0, 0.0)
+        .pad("U2", "VCC", 3.0, 0.0)
+        .draft();
+    let track = Candidate::Track {
+        points: vec![Point::new(0.0, 0.0), Point::new(3.0, 0.0)],
+        layer: "F.Cu".into(),
+        width: None,
+    };
+    draft.add("SDA", &track, true).unwrap();
+    let answer = improve(&mut draft, &options());
+    assert_eq!(
+        (&answer["ok"], &answer["open"]),
+        (&json!(false), &json!([]))
+    );
+    let violation = &answer["violations"][0];
+    assert_eq!(
+        (&violation["ref"], &violation["change"]),
+        (&json!("U2"), &json!(1))
+    );
 }
 
 #[test]

@@ -37,7 +37,7 @@ What a disturbance at a connector does to the circuit behind it: a supply that g
 | Key | Meaning |
 |---|---|
 | `port` | `pin` is the pin where the disturbance comes in, `J1.1`, and `return` the one where the current goes back, by default the ground. `supply` is the voltage that feeds the port, with `supply_ohms` for source and cable, 0.1 Ω by default. Leave it out for a line of signals |
-| `project`, `ground`, `schematic`, `parts` | The circuit behind the port, as in [`Simulation`](Simulation.md). A clamp is a `diode` with `breakdown`, `clamp`, and `clamp_at` from its datasheet, and `both_ways` when it works in both directions |
+| `project`, `ground`, `schematic`, `parts` | The circuit behind the port, as in [`Simulation`](Simulation.md). A clamp is a `diode` with `breakdown`, `clamp`, and `clamp_at` from its datasheet, and `both_ways` when it works in both directions. A ceramic capacitor needs [its shares at several voltages](../scripting-api/Circuit.md#keeps) as `keeps`, from 0 V to beyond the voltage of the clamp: with the share at the working voltage the peak of a surge is too low |
 | `events` | What happens, each with a name without spaces. Each is a line of its own |
 | `expect` | The limits, as in [`Simulation`](Simulation.md), with `events` for those that a limit is for. Without it a limit is for all. The time counts from the beginning of the event |
 

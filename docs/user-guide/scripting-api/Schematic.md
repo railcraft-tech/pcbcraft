@@ -175,7 +175,7 @@ A [`Circuit`](Circuit.md) from resistors, capacitors, inductors, and ferrite bea
 | Argument | Meaning |
 |---|---|
 | `ground` | Another ground than `GND`, such as `"GND_ISO"` |
-| `real` | What parts are in use, by reference, with the keys that they have in a [`Circuit`](Circuit.md#parts): `#{ C1: #{ value: "4uF", esr: "4mΩ" } }`. A bead whose value is a part number needs it: `#{ FB1: #{ value: "600R", resistance: "0.4Ω" } }` |
+| `real` | What parts are in use, by reference, with the keys that they have in a [`Circuit`](Circuit.md#parts): `#{ C1: #{ keeps: 0.4, esr: "4mΩ" } }`. A bead whose value is a part number needs it: `#{ FB1: #{ value: "600R", resistance: "0.4Ω" } }` |
 
 ## Changing it
 

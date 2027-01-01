@@ -34,8 +34,11 @@ fn passive(name) {
 // on half of its value, which is what voltage may leave of it. An electrolytic
 // gets 0.3 ohms, and a coil 20 mΩ. When neither the symbol nor the footprint
 // says which capacitor it is, one from 47 uF on is taken for an electrolytic and
-// is in `guessed`. `esl` is for each capacitor, or ().
-fn in_use(s, refs, ground, real, esl) {
+// is in `guessed`. `esl` is for each capacitor, or (). `volts` is for a circuit that
+// begins without a voltage: then a ceramic has all of its value at 0 V, half of it
+// at these volts, and a quarter at twice as many. () for one that stands at its
+// voltage.
+fn in_use(s, refs, ground, real, esl, volts) {
     let beads = #{};
     for name in refs { if name.starts_with("FB") && real[name] != () { beads[name] = real[name]; } }
     let c = s.circuit(refs, #{ ground: ground, real: beads });
@@ -58,8 +61,17 @@ fn in_use(s, refs, ground, real, esl) {
             if own.esl == () && esl != () { own.esl = esl; }
         }
         if own.value == () {
+            own.value = part.value;
             let loses = part.kind == "capacitor" && part.value >= 1e-6 && !big;
-            own.value = if loses { part.value / 2.0 } else { part.value };
+            if loses && own.keeps == () {
+                if volts == () {
+                    own.value = part.value / 2.0;
+                } else {
+                    own.keeps = #{ "0V": 1 };
+                    own.keeps[`${volts}V`] = 0.5;
+                    own.keeps[`${2.0 * volts}V`] = 0.25;
+                }
+            }
         }
         c.set(part.name, own);
         assumed[part.name] = own;
@@ -67,13 +79,21 @@ fn in_use(s, refs, ground, real, esl) {
     #{ circuit: c, assumed: assumed, guessed: guessed }
 }
 
-// The farads of all capacitors in a circuit.
+// The farads of all capacitors in a circuit. One that loses by the voltage counts
+// as it is at 0 V.
 fn farads(c) {
     let sum = 0.0;
     for part in c.parts {
-        if part.kind == "capacitor" { sum += if part.value.type_of() == "string" { parse_value(part.value) } else { part.value.to_float() }; }
+        if part.kind != "capacitor" { continue; }
+        let share = if part.keeps == () || part.keeps.type_of() == "map" { 1 } else { part.keeps };
+        sum += number(part.value) * share;
     }
     sum
+}
+
+// A number, or what a text such as "10uF" says.
+fn number(value) {
+    if value.type_of() == "string" { parse_value(value) } else { value.to_float() }
 }
 
 // The two nets of a coil, by full name: the one it was asked about, and the other.

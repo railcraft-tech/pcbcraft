@@ -265,7 +265,9 @@ impl Circuit {
         if kind.is_other_form(&args, &changes) {
             args.clear();
         }
-        let has_value = changes.contains_key("value");
+        let is_known_better = ["value", "keeps"]
+            .iter()
+            .any(|key| changes.contains_key(*key));
         for (key, value) in changes {
             match value {
                 Value::Null => args.remove(&key),
@@ -273,19 +275,10 @@ impl Circuit {
             };
         }
         let element = arguments::element(kind, &args)?;
-        let as_written = self.model.parts()[index].as_written && !has_value;
+        let as_written = self.model.parts()[index].as_written && !is_known_better;
         self.model.change(index, element, as_written);
         self.given[index].args = args;
         Ok(())
-    }
-
-    /// Leaves a part this share of its value, as voltage does to a ceramic capacitor.
-    pub(crate) fn keep(&mut self, name: &str, share: f64) -> Result<()> {
-        let index = self.model.index(name)?;
-        let value = self.given[index].args.get("value").and_then(Value::as_f64);
-        let value = value.context("it has no value of the schematic")?;
-        let value = json!(run::short(value * share));
-        self.set(name, Map::from_iter([("value".to_string(), value)]))
     }
 
     pub fn remove(&mut self, name: &str) -> Result<()> {
@@ -345,10 +338,6 @@ impl Circuit {
             Value::Object(row)
         });
         parts.collect()
-    }
-
-    pub fn has(&self, name: &str) -> bool {
-        self.model.index(name).is_ok()
     }
 
     pub fn nets(&self) -> Vec<&str> {

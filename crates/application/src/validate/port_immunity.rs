@@ -12,7 +12,7 @@ use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::over_time::{clamp_notes, expect_schema, named, Expected};
+use super::over_time::{datasheet_notes, expect_schema, named, Expected};
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::disturb::{EventArgs, SupplyArgs, WHOLE_BURST};
@@ -333,9 +333,9 @@ impl Event {
                 true => String::new(),
                 false => format!("{run}: "),
             };
-            let clamps = clamp_notes(result).into_iter();
-            let clamps = clamps.chain(share_note(result, &self.nets[0]));
-            notes.extend(clamps.map(|own| format!("{sign}{own}")));
+            let own = datasheet_notes(result).into_iter();
+            let own = own.chain(share_note(result, &self.nets[0]));
+            notes.extend(own.map(|own| format!("{sign}{own}")));
             for (name, expected) in &self.limits {
                 let line = expected.line(name, result);
                 let line = line.with_context(|| name.clone())?;

@@ -42,6 +42,8 @@ pub enum Analysis {
     },
     /// The part with this index is a source of 1 V or 1 A.
     Gain { source: usize, sweep: Sweep },
+    /// The voltages from which a sweep begins.
+    Rest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -72,6 +74,9 @@ impl Netlist {
         let is_transient = matches!(analysis, Analysis::Transient { .. });
         let starts = is_transient && circuit.has_start();
         circuit.check(!starts)?;
+        if matches!(analysis, Analysis::Impedance { .. } | Analysis::Gain { .. }) {
+            circuit.check_bias()?;
+        }
         let mut words = Vec::new();
         for (index, net) in circuit.nets().into_iter().enumerate() {
             if net != circuit.ground {
@@ -107,6 +112,7 @@ impl Netlist {
                 write_sweep(&mut text, sweep);
             }
             Analysis::Gain { sweep, .. } => write_sweep(&mut text, sweep),
+            Analysis::Rest => line(&mut text, format_args!(".op")),
         }
         line(&mut text, format_args!("{OPTIONS}\n.end"));
         for (index, part) in circuit.parts().iter().enumerate() {
@@ -143,7 +149,7 @@ impl Netlist {
             let number = &word[kind.len()..];
             let is_ours = [
                 "r", "c", "l", "d", "b", "i", "vs", "vi", "rs", "ls", "cj", "m", "x", "y", "mq",
-                "mm", "dm", "cs", "cd",
+                "mm", "dm", "cs", "cd", "f", "w",
             ];
             is_ours
                 .contains(&kind)
@@ -241,6 +247,7 @@ fn write_part(
         }
         Element::Capacitor {
             farads,
+            curve,
             esr,
             esl,
             start,
@@ -257,10 +264,19 @@ fn write_part(
                 line(text, format_args!("ls{k} {at} y{k} {henries:e}"));
                 at = format!("y{k}");
             }
-            line(
-                text,
-                format_args!("c{k} {at} {b} {farads:e}{}", begin(start)),
-            );
+            let Some(curve) = curve else {
+                let begin = begin(start);
+                return line(text, format_args!("c{k} {at} {b} {farads:e}{begin}"));
+            };
+            // A capacitance that depends on the voltage would not keep the charge:
+            // what goes in would not come out. So a usual capacitor counts what flows,
+            // and here is the voltage at that charge. The other way around, with the
+            // charge at each voltage, ngspice gives up on a pulse.
+            let volts = curve.volts_at(&format!("v(w{k})"));
+            let begin = begin(&start.map(|volts| curve.charge(volts)));
+            line(text, format_args!("b{k} {at} {b} V = {volts}"));
+            line(text, format_args!("c{k} w{k} 0 {farads:e}{begin}"));
+            line(text, format_args!("f{k} 0 w{k} vi{k} 1"));
         }
         Element::Inductor {
             henries,
@@ -475,6 +491,7 @@ mod tests {
     fn losses_are_in_series() {
         let cap = Element::Capacitor {
             farads: 8e-6,
+            curve: None,
             esr: Some(5e-3),
             esl: Some(1e-9),
             start: Some(12.0),

@@ -111,6 +111,26 @@ fn wrong_arguments_say_what_is_right() {
             "no key 'ers'; known: 'esl', 'esr'",
         ),
         (
+            PartKind::Capacitor,
+            json!({"value": 1e-6, "keeps": 30}),
+            "above 0 and up to 1",
+        ),
+        (
+            PartKind::Capacitor,
+            json!({"value": 1e-6, "keeps": {"0V": 1}}),
+            "two or more",
+        ),
+        (
+            PartKind::Capacitor,
+            json!({"value": 1e-6, "keeps": {"0V": 1, "1uF": 0.2}}),
+            "'1uF' is not a value",
+        ),
+        (
+            PartKind::Bead,
+            json!({"value": "600R", "keeps": {"0V": 1, "22V": 0.2}}),
+            "only a capacitor",
+        ),
+        (
             PartKind::Voltage,
             json!({"at": 1}),
             "needs one of value, step, points, pulse",
@@ -250,6 +270,71 @@ fn a_change_keeps_what_it_does_not_name() {
     assert_eq!(circuit.parts()[1]["value"], "4uF");
     circuit.remove("C1").unwrap();
     assert!(circuit.set("C1", map(json!({"value": 1}))).is_err());
+}
+
+#[test]
+fn a_part_keeps_one_share_or_a_capacitor_one_for_each_voltage() {
+    let with = |kind, value| {
+        let mut circuit = Circuit::empty(None).unwrap();
+        add(&mut circuit, kind, "X", ["A", "GND"], value);
+        add(
+            &mut circuit,
+            PartKind::Resistor,
+            "R",
+            ["A", "GND"],
+            json!(1),
+        );
+        circuit.netlist(&over_time(json!({"time": 1}))).unwrap()
+    };
+    let share = with(PartKind::Capacitor, json!({"value": "10uF", "keeps": 0.3}));
+    assert!(share.contains("c1 m1 0 3e-6\n"), "{share}");
+    let share = with(PartKind::Bead, json!({"value": "600R", "keeps": 0.15}));
+    assert!(share.contains("rp1 m1 0 9e1\n"), "{share}");
+    // In the order of the voltages, in which the keys of a map are not.
+    let keeps = json!({"100V": 0.1, "0V": 1, "22V": 0.2});
+    let curve = with(PartKind::Capacitor, json!({"value": "1uF", "keeps": keeps}));
+    for wanted in [
+        "b1 m1 0 V = abs(v(w1)) < ",
+        "sgn(v(w1)) * (2.2e1 + 2 * ",
+        "sgn(v(w1)) * (1e2 + ",
+        "c1 w1 0 1e-6\nf1 0 w1 vi1 1\n",
+    ] {
+        assert!(curve.contains(wanted), "{wanted}\n{curve}");
+    }
+}
+
+#[test]
+fn an_answer_over_frequency_names_a_capacitor_without_a_voltage() {
+    let mut circuit = Circuit::empty(None).unwrap();
+    add(
+        &mut circuit,
+        PartKind::Voltage,
+        "V1",
+        ["IN", "GND"],
+        json!(24),
+    );
+    let keeps = json!({"value": "10uF", "keeps": {"0V": 1, "24V": 0.2}});
+    for (name, nets) in [("C1", ["IN", "GND"]), ("C2", ["IN", "OUT"])] {
+        add(&mut circuit, PartKind::Capacitor, name, nets, keeps.clone());
+    }
+    add(
+        &mut circuit,
+        PartKind::Resistor,
+        "R1",
+        ["OUT", "GND"],
+        json!(5),
+    );
+    let at_rest = |out: f64| {
+        let simulator = Simulator::new(&["v(n1)", "v(n3)"], &[&[24.0], &[out]], &[]);
+        let notes = circuit.bias_notes(&simulator, LIMIT).unwrap();
+        assert!(simulator.asked.borrow().contains("\n.op\n"));
+        notes
+    };
+    assert!(at_rest(0.0).is_empty());
+    assert_eq!(
+        at_rest(24.0),
+        ["no voltage across it at rest, so all of its capacitance: C2"]
+    );
 }
 
 #[test]

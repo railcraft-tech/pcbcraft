@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use super::limits::{beyond, is_above, limit_schema, within, Limits, Reading};
 use super::validator::Line;
 use crate::circuit::arguments::amount;
-use crate::circuit::measure::{curve, panel_of, signal_of, unit_of, Window};
+use crate::circuit::measure::{curve, curve_notes, panel_of, signal_of, unit_of, Window};
 use crate::circuit::spec::Named;
 use crate::ports::{Finding, Limit, TestStatus};
 
@@ -68,14 +68,15 @@ pub(super) fn named<'a>(limits: impl Iterator<Item = (&'a String, &'a Expected)>
     named
 }
 
-/// Says of which clamps the voltage is only a guess.
-pub(super) fn clamp_notes(result: &Transient) -> Vec<String> {
+/// Says what goes beyond its datasheet: clamps whose voltage is only a guess, and
+/// capacitors whose capacitance is.
+pub(super) fn datasheet_notes(result: &Transient) -> Vec<String> {
     let clamps = result.beyond_the_datasheet().into_iter();
     let notes = clamps.map(|(name, most, known)| {
         let [most, known] = [most, known].map(|own| labelled(own, Unit::Ampere.symbol()));
         format!("{name} takes {most}, and its voltage is known up to {known}: beyond that it is only a straight line")
     });
-    notes.collect()
+    notes.chain(curve_notes(result)).collect()
 }
 
 /// The schema of `expect`: limits by their names. `more` are keys that a test

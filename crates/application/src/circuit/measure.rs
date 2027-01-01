@@ -1,7 +1,9 @@
 //! Questions about voltages and currents over time, as a script asks them.
 
+use std::collections::BTreeMap;
+
 use anyhow::{bail, ensure, Context, Result};
-use pcbcraft_domain::chart::{Chart, Level, Line, Panel, Scale};
+use pcbcraft_domain::chart::{labelled, Chart, Level, Line, Panel, Scale};
 use pcbcraft_domain::circuit::{Signal, Transient, Unit};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -9,6 +11,21 @@ use serde_json::{json, Map, Value};
 use super::arguments::amount;
 use super::run::short;
 use crate::chart::volts_or_amperes;
+
+/// Which capacitances are only a guess, because the voltage goes beyond the points
+/// that somebody gave. One line for all that have the same last point.
+pub fn curve_notes(result: &Transient) -> Vec<String> {
+    let mut beyond: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for (name, volts) in result.beyond_the_curve() {
+        let volts = labelled(volts, Unit::Volt.symbol());
+        beyond.entry(volts).or_default().push(name);
+    }
+    let notes = beyond.iter().map(|(volts, names)| {
+        let names = names.join(", ");
+        format!("the voltage goes beyond the {volts} up to which the capacitance is known: {names}. From there on it does not fall here, so a peak may be too low")
+    });
+    notes.collect()
+}
 
 /// A part of the time.
 #[derive(Debug, Clone, Default, Deserialize)]

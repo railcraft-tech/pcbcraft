@@ -328,6 +328,19 @@ impl Transient {
         beyond.collect()
     }
 
+    /// Capacitors that get a higher voltage than the last one of their curve.
+    pub fn beyond_the_curve(&self) -> Vec<(&str, f64)> {
+        let beyond = self.circuit.biased().filter_map(|(part, curve)| {
+            let [a, b] = &part.nets;
+            let across = self.curve(&Signal::Between(a.clone(), b.clone())).ok()?;
+            let most = across
+                .iter()
+                .fold(0.0, |most: f64, own| most.max(own.abs()));
+            (most > curve.known_to()).then_some((&*part.name, curve.known_to()))
+        });
+        beyond.collect()
+    }
+
     /// The share of the charge of a pulse that goes through each diode, the largest
     /// first. Charge that flows back counts as well, because a burst brings none
     /// that stays. Empty when nothing comes in at the port.

@@ -34,7 +34,7 @@ let nets = parts::sides(s, ARGS.coil, ARGS.net);
 let net = nets[0];
 let input = nets[1];
 let refs = [ARGS.coil] + parts::capacitors(s, nets, zero);
-let taken = parts::in_use(s, refs, ground, ARGS.real ?? #{}, ());
+let taken = parts::in_use(s, refs, ground, ARGS.real ?? #{}, (), ());
 let c = taken.circuit;
 c.voltage("supply", [input, zero], ARGS.volts);
 

@@ -2,6 +2,7 @@
 //! as well, and the nets between them. It is written as a netlist for a simulator, and its result file is read
 //! and measured here.
 
+mod capacitance;
 mod disturbance;
 mod gaps;
 mod netlist;
@@ -10,6 +11,7 @@ mod response;
 mod transient;
 mod value;
 
+pub use capacitance::BiasCurve;
 pub use disturbance::{Disturbance, Port, Supply, SurgePath, THIN_CABLE_FARADS};
 pub use netlist::{Analysis, Netlist, Points, Sweep};
 pub use rawfile::{RawError, RawPlot};
@@ -52,6 +54,8 @@ pub enum Element {
     },
     Capacitor {
         farads: f64,
+        /// What is left of it under voltage. Without one it is always the same.
+        curve: Option<BiasCurve>,
         esr: Option<f64>,
         esl: Option<f64>,
         /// The voltage across it when the time begins.
@@ -445,6 +449,7 @@ pub(crate) mod tests {
     pub fn capacitor(farads: f64) -> Element {
         Element::Capacitor {
             farads,
+            curve: None,
             esr: None,
             esl: None,
             start: None,

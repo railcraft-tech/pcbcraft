@@ -184,6 +184,7 @@ impl Disturbance {
         let resistor = |ohms| Element::Resistor { ohms };
         let capacitor = |farads, ohms| Element::Capacitor {
             farads,
+            curve: None,
             esr: Some(ohms),
             esl: Some(0.0),
             start: None,

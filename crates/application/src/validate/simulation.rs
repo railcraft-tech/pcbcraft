@@ -9,7 +9,7 @@ use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::over_time::{clamp_notes, expect_schema, named, Expected};
+use super::over_time::{datasheet_notes, expect_schema, named, Expected};
 use super::scheduler::TestContext;
 use super::validator::{ready_jobs, spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::spec::{with_circuit, CircuitSpec};
@@ -103,7 +103,7 @@ impl Spec {
         let lines =
             lines.map(|(name, expected)| judged(name, expected).with_context(|| name.clone()));
         let mut lines: Vec<Line> = lines.collect::<Result<_>>()?;
-        let mut notes = clamp_notes(result);
+        let mut notes = datasheet_notes(result);
         notes.extend(self.circuit.notes(&circuit));
         // Any of the lines may be skipped, so each says it.
         for line in &mut lines {
@@ -471,6 +471,9 @@ mod tests {
             (json!({ "keeps": 0.4 }), true),
             (json!({ "keeps": 40 }), false),
             (json!({ "keeps": 0.4, "value": "1uF" }), false),
+            (json!({ "keeps": { "0V": 1, "22V": 0.2 } }), true),
+            (json!({ "keeps": { "22V": 0.2 } }), false),
+            (json!({ "keeps": { "0V": 1, "22V": 20 } }), false),
         ] {
             let mut spec = Simulation.scaffold("board.kicad_pro");
             spec["schematic"]["C1"] = part.clone();

@@ -44,7 +44,7 @@ P-MOSFET: **drain to the input, source to the load**, gate through 10 to 100 kΩ
 
 ## Hot plugging and overshoot
 
-A cable is an inductance, a ceramic capacitor has no loss. Plugging in 12 V can give **up to twice the voltage**, for microseconds. This kills many 16 V and 18 V parts.
+A cable is an inductance, a ceramic capacitor has no loss. Plugging in 12 V can give **twice the voltage**, for microseconds, and more when the capacitor loses capacitance on the way up. This kills many 16 V and 18 V parts.
 
 - Damp it: electrolytic of 47 to 100 µF with 0.1 to 1 Ω ESR in parallel to the ceramics, at least 4 × their capacitance. Often the cheapest protection.
 - Or a clamp, with the converter rated above the *clamping* voltage.
@@ -114,7 +114,7 @@ Needed when the supply cable is longer than about 3 m, when a mains adapter is s
 - `VoltageRating` with the *highest* voltage of the rail, not the nominal one.
 - `Simulation` keeps a peak, the time above a level, and the energy in a clamp; `FrequencyResponse` keeps what the filter does.
 - `Divider` for enable and undervoltage thresholds, `TimeConstant` for soft start.
-- [hot-plug](../scripts/hot-plug.rhai): the peak when the supply is plugged in, with and without a damping capacitor. [inrush](../scripts/inrush.rhai): the current, I²t for the fuse, and the energy in the MOSFET of a soft start. [filter-damping](../scripts/filter-damping.rhai): whether the filter stays well below the input impedance of the converter. [emi-filter](../scripts/emi-filter.rhai): what it does to the noise on the cable, and where it makes it worse. They simulate and need ngspice. Give them the capacitance under voltage: with less of it the peak is higher.
+- [hot-plug](../scripts/hot-plug.rhai): the peak when the supply is plugged in, with and without a damping capacitor. [inrush](../scripts/inrush.rhai): the current, I²t for the fuse, and the energy in the MOSFET of a soft start. [filter-damping](../scripts/filter-damping.rhai): whether the filter stays well below the input impedance of the converter. [emi-filter](../scripts/emi-filter.rhai): what it does to the noise on the cable, and where it makes it worse. They simulate and need ngspice. The first one guesses how a ceramic loses capacitance with the voltage: give it the points of the real curve, and the others the share at the working voltage.
 - Not measured: the safe operating area of the MOSFET, a clamp at the input.
 
 ## Usual mistakes

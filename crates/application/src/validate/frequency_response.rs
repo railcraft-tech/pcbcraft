@@ -173,6 +173,8 @@ impl ValidatorInterface for FrequencyResponse {
                 run: Box::new(move |ctx| {
                     let line = expected.line(&name, &circuit, points, ctx.product, ctx.simulator);
                     let mut line = line.with_context(|| name)?;
+                    line.notes
+                        .extend(circuit.bias_notes(ctx.simulator, TEST_LIMIT)?);
                     line.notes.extend(notes);
                     Ok(line)
                 }),

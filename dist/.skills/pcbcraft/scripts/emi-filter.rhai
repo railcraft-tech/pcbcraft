@@ -41,7 +41,7 @@ let filter = [ARGS.coil];
 filter.append(parts::capacitors(s, [outside], zero));
 for name in ARGS.more ?? [] { if !(name in filter) { filter.push(name); } }
 let own = parts::capacitors(s, [inside], zero).filter(|name| !(name in filter));
-let taken = parts::in_use(s, filter + own, ground, ARGS.real ?? #{}, 1e-9);
+let taken = parts::in_use(s, filter + own, ground, ARGS.real ?? #{}, 1e-9, ());
 
 let c = taken.circuit;
 c.voltage("noise", ["inside the converter", zero], 0);

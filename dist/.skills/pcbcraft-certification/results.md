@@ -16,7 +16,7 @@ Read in this order. A green line at the end is worth little while something abov
 | Distances, lengths, areas, missing parts | Exact for the saved file, with the zones as they were filled last |
 | Impedance of a line | Good, when the stackup is the one of the fabricator |
 | Inductance of a way to the ground | Good for comparing two places. The leads inside the part are not in it |
-| Simulation below about 1 MHz | As good as the values in the file. `keeps`, ESR, and the load decide |
+| Simulation below about 1 MHz | As good as the values in the file. `keeps`, ESR, and the load decide. With one share as `keeps` the peak of a surge or a hot plug is too low: give the points of the curve |
 | Simulation of a discharge or a burst | The order of size. A factor of two in both directions is possible: what jumps over on the board is not in it |
 | A filter above about 10 MHz | Too good. On a real board the noise goes past the filter |
 | `cavity-resonance` | A place in the spectrum to look at. No finding |

@@ -51,6 +51,7 @@ What follows from it:
 - A higher nominal value in the same package still gains, but little: 0805 at 12 V goes from 1.5 µF (4.7) to 1.9 µF (10).
 - Above about 12 V, a 1210 or two 1206 replace a row of small parts, or take an electrolytic or polymer for the bulk and ceramics only for the fast part.
 - For the exact part use its own curve. When you cannot get it, take the table and say that it is an assumption.
+- A simulation of a hot plug or a surge takes the whole row as shares, `keeps`: 22 µF 0805 25 V is `{"0V": 1, "5V": 0.5, "12V": 0.19, "24V": 0.08}`. With the share at the working voltage alone the peak is too low.
 - Subtract tolerance (10 to 20 %), temperature (15 % for X5R/X7R), and ageing (some per cent for each decade of hours).
 - **Never Y5V or Z5U** for anything that matters.
 - **C0G/NP0** for timing, filters, crystals, RF: no bias effect, no microphone effect.

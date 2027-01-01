@@ -25,7 +25,7 @@ use pcbcraft_kicad::excellon;
 use pcbcraft_kicad::gerbers::zip_bytes;
 use pcbcraft_kicad::panel::{self, PanelBoard};
 use pcbcraft_kicad::placement_files::corrections_beside;
-use pcbcraft_kicad::project::{require_file, resolve_in};
+use pcbcraft_kicad::project::{require_file, resolve_in, schematic_of};
 use pcbcraft_kicad::rotation_db::{read_overlay, CachedRotationDb};
 use pcbcraft_kicad::saved::SavedFile;
 use pcbcraft_kicad::KiCad;
@@ -184,7 +184,7 @@ fn bills(
             bail!("a panel of several boards takes the schematic of each one, so leave out --schematic")
         }
         Some(of) if named.is_none() => of.schematics(),
-        _ => vec![project.schematic.clone().context("no schematic")?],
+        _ => vec![schematic_of(project)?.to_path_buf()],
     };
     let choices = match &of {
         Some(of) => choices_of(choices, &of.parts)?,

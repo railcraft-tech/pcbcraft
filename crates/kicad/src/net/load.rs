@@ -15,6 +15,7 @@ use crate::command::KiCadCli;
 use crate::memo::{Memo, Stamp};
 use crate::netlist::Netlist;
 use crate::panel::ensure_schematic;
+use crate::project::schematic_of;
 use crate::schematic::read;
 
 /// The project name KiCad records in `(instances (project …))`: the stem of
@@ -27,10 +28,7 @@ pub fn project_name(schematic: &Path) -> String {
 }
 
 pub fn load_graph(cli: &KiCadCli, project: &Project) -> Result<NetGraph> {
-    let schematic = project
-        .schematic
-        .as_ref()
-        .context("project has no schematic")?;
+    let schematic = schematic_of(project)?;
     let board = project.board.as_ref().context("project has no board")?;
     let sheets = collect_sheets(schematic)?;
     let mut files = sheets.clone();

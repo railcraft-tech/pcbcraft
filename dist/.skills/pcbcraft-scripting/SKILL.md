@@ -192,7 +192,7 @@ d.picture()
 - To try a stricter or looser rule without a change to the project: `b.draft(#{ rules: #{ min_hole_clearance: 0.2 } })`, with `min_` before the names under `minimums` in `b.rules(net)`, and `classes: #{ Default: #{ clearance: 0.15 } }`. Every check, the router, and `d.verify()` then go by it. On a draft without changes `verify` lists what the board itself breaks. `d.apply()` writes copper and never a rule.
 - To go on with a draft in the next script, save it with `write_text("route.json", #{ items: d.items() }.to_json())` and start from `b.draft(parse_json(read_text("route.json")).items)`.
 - A long search looks at `time_left()`, the seconds until the time limit, and stops with what it has.
-- `let other = d;` copies a draft. A function gets a copy as well, so return the draft from it.
+- `let other = d;` copies a draft. A function gets a copy as well, and what it adds is lost. Write `fn add_vias(net) { this.via(...); }` and call `d.add_vias("GND")`, which changes `d` itself, or return the draft from the function.
 - `narrower` in the summary names nets whose new tracks are narrower than the ones they replace. Give `width` to keep what somebody chose for a current or an impedance, or tell the user. `narrowGaps` are slits to copper of the same net that cannot be etched: let the two meet, or move them apart. `viasWithoutGround` are new vias of signals that miss a via of ground.
 - `looseEnds` in the summary are track ends that reach nothing, usually a wrong coordinate. Take pad centres from `b.pad(...)` and never read positions off a picture.
 - `force: true` keeps a piece that breaks a rule. Use it only to show a conflict, and say so.

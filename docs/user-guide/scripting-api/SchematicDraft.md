@@ -42,7 +42,24 @@ Then look at `d.picture()` of each sheet, and finish with `d.apply()`.
 
 A failing method throws a [`ToolError`](ToolError.md) with `tool` set to the member, for example `SchematicDraft.place`. A part that would stand too near to something is not a failure: the answer says `ok: false`, and the part is not placed.
 
-A draft is a value. `let other = d;` makes a second draft that goes its own way from there, as with [drafts of a board](Draft.md#copies).
+A draft is a value. `let other = d;` makes a second draft that goes its own way from there, as with [drafts of a board](Draft.md#copies). A function gets a copy too, and what it adds is lost. Call it like a method of the draft, and say `this` in it:
+
+```rhai
+// needs: schematic
+fn pull_up(line) {
+    let part = this.place("R?", #{ symbol: "Device:R", value: "10k", at: [0, 0],
+        footprint: "Resistor_SMD:R_0603_1608Metric" });
+    this.power("+3V3", `${part.ref}.1`);
+    this.net(line, [`${part.ref}.2`]);
+}
+
+let d = schematic().draft();
+d.sheet("Pull-ups");
+for line in ["SDA", "SCL"] {
+    d.group(line);
+    d.pull_up(line);
+}
+```
 
 ## What a draft can change
 

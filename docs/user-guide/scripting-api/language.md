@@ -28,6 +28,8 @@ let places = parts.map(|p| b.part(p.ref).at);
 
 A `for` loop has no such limit: `for p in b.parts { print(b.part(p.ref).at); }`.
 
+A function that you write with `fn` gets copies of its arguments. To change a value, such as a draft or a map, call the function on it and say `this`: [an example](Draft.md#copies).
+
 ## Functions made in a loop
 
 A function sees the variables around it, and all functions made in a loop share the loop variable. When they are called after the loop, each sees its last value. Copy it first:

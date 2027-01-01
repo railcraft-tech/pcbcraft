@@ -36,7 +36,20 @@ back.track(#{ net: "SIG", layer: "B.Cu", width: 0.25, points: [[19.175, 18], [23
 #{ start: start.items().len(), front: front.items().len(), back: back.items().len() }    // 1, 2, 2
 ```
 
-A function gets a copy too, so return the draft from a function that changes it: `d = add_vias(d);`.
+A function gets a copy too, so what it does to the draft is lost. Call it like a method of the draft, and say `this` in it: then it changes the draft itself.
+
+```rhai
+fn escape(net, from, to) {
+    this.track(#{ net: net, layer: "F.Cu", width: 0.25, points: [from, to] });
+    this.via(#{ net: net, at: to, diameter: 0.6, drill: 0.3 });
+}
+
+let d = board().draft();
+d.escape("SIG", [19.175, 20], [19.175, 18]);
+d.items().len()    // 2
+```
+
+Or return the draft from the function: `d = add_vias(d);`.
 
 ## Changing the draft
 

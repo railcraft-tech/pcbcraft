@@ -124,6 +124,8 @@ d.set("C3", #{ value: "1uF" });
 d.report()
 ```
 
+The same circuit several times is a function that is called on the draft: `fn pull_up(line) { let part = this.place("R?", ...); this.net(line, [part.ref + ".2"]); }` and `d.pull_up("SDA")`. With the draft as an argument, `pull_up(d, "SDA")`, it changes a copy, and nothing is in `d`.
+
 A rectangle with a title in it is a group, also when a person drew it. It grows, and its neighbours make room. What the draft does not mention stays as it is. `move`, `delete`, `disconnect`, and `set` change old parts in the same way.
 
 For a new revision:

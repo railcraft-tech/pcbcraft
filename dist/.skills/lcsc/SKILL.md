@@ -32,6 +32,8 @@ pcbcraft parts search --supplier jlcpcb --query "red led" -p package=0805
 pcbcraft parts search --supplier jlcpcb --query "STM32F103C8T6" --limit 5
 ```
 
+**The catalog mixes typical values and limits, and does not say which one it has.** The DC resistance of one coil can be its typical one, and that of the next one its highest. The same can hold for the resistance of a MOSFET and for a saturation current. Choose candidates by the catalog, and compare them by their datasheets.
+
 The MCP tool is `parts_search`. Pass the object as `attributes` and the `-p` entries as `param`. There is no stdin on the tool.
 
 ## Parts on the schematic

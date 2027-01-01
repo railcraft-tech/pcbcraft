@@ -5,6 +5,10 @@
 //   coil    the inductor of the filter, for example L1, or its bead. Required
 //   net     its net on the side of the converter. Required
 //   hz      what the converter switches with, for example "500kHz". Required
+//   through the parts between `net` and the converter, such as a fuse and a
+//           transistor, and what each has when it is on: {"F1":"0.2Ω","Q1":"50mΩ"}.
+//           The noise comes from behind them then. They are there with and without
+//           the filter, and the capacitors between them belong to it
 //   more    other parts of the filter, for example ["R3","C9"] for a damping
 //           branch. Resistors, capacitors, and coils
 //   real    what the parts are in use, by reference, for example
@@ -17,7 +21,8 @@
 //
 // With `net` on the side of the cable every number is wrong, and usually too good.
 // `notes` says when that is likely, because a connector is on `net` and none on the
-// other side.
+// other side. It also names capacitors that are left out behind a fuse, a bead, a
+// transistor, or a diode: when the converter is there, they keep back most of the noise.
 //
 // A number of `db` below 0 means less noise with the filter. `worst` is the
 // highest one of all frequencies: far above 0 it is a resonance that nothing
@@ -41,20 +46,24 @@ let hz = if ARGS.hz.type_of() == "string" { parse_value(ARGS.hz) } else { ARGS.h
 let s = schematic();
 let zero = s.net(ground).net;
 let nets = parts::sides(s, ARGS.coil, ARGS.net);
-let inside = nets[0];
+let beside = nets[0];
 let outside = nets[1];
+let way = parts::way(s, beside, ARGS.through ?? #{}, zero);
+let inside = way.nets[-1];
 let notes = [];
-let plugs = parts::connectors(s, inside);
+let plugs = parts::connectors(s, beside);
 if plugs.len() > 0 && parts::connectors(s, outside).len() == 0 {
-    notes.push(`${inside} has the connector ${plugs[0]}, and ${outside} has none. That looks like the side of the cable: pass net=${outside} when the converter is there`);
+    notes.push(`${beside} has the connector ${plugs[0]}, and ${outside} has none. That looks like the side of the cable: pass net=${outside} when the converter is there`);
 }
 let filter = [ARGS.coil];
-filter.append(parts::capacitors(s, [outside], zero));
+filter.append(parts::capacitors(s, [outside] + way.nets.filter(|net| net != inside), zero));
 for name in ARGS.more ?? [] { if !(name in filter) { filter.push(name); } }
 let own = parts::capacitors(s, [inside], zero).filter(|name| !(name in filter));
+notes.append(parts::behind(s, [outside] + way.nets, filter + way.links.map(|link| link.name), zero));
 let taken = parts::in_use(s, filter + own, ground, ARGS.real ?? #{}, 1e-9, ());
 
 let c = taken.circuit;
+for link in way.links { c.resistor(link.name, link.nets, link.ohms); }
 c.voltage("noise", ["inside the converter", zero], 0);
 c.resistor("noise source", ["inside the converter", inside], ARGS.ohms ?? 1);
 // The network that a measurement puts between supply and product: 50 uH to a

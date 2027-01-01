@@ -584,7 +584,7 @@ fn registry() -> Vec<Tool> {
         },
         tool! {
             name: "parts_search",
-            description: "Search the JLCPCB assembly catalog by keyword and product attributes. Results are JSON.",
+            description: "Search the JLCPCB assembly catalog by keyword and product attributes. Results are JSON. The catalog does not say whether a value is a typical one or a limit, such as the DC resistance of a coil: compare two parts by their datasheets.",
             input_schema: schema(
                 json!({
                     "supplier": {"type": "string", "description": "jlcpcb"},

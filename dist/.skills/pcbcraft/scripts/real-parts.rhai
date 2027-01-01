@@ -133,6 +133,82 @@ fn number(value) {
     if value.type_of() == "string" { parse_value(value) } else { value.to_float() }
 }
 
+// The two nets that a part joins: those of its pins, or of the switch in a transistor
+// with more of them. () for any other part.
+fn ends(s, name, zero) {
+    let pins = s.pins(name);
+    if pins.len() > 2 { pins = pins.filter(|pin| pin.name in ["D", "S", "IN", "OUT", "VIN", "VOUT"]); }
+    let nets = [];
+    for pin in pins { if pin.net != () && !(pin.net in nets) { nets.push(pin.net); } }
+    if nets.len() == 2 && !(zero in nets) { nets }
+}
+
+// The way from `net` to the converter. `through` has the parts on it in any order, and
+// what each of them has when it is on: {"F1": "0.2Ω"}. `nets` begins with `net`, and
+// each of `links` is a part between two of them.
+fn way(s, net, through, zero) {
+    let nets = [net];
+    let links = [];
+    let waiting = through.keys();
+    while waiting.len() > 0 {
+        let here = nets[-1];
+        let next = waiting.find(|name| here in (ends(s, name, zero) ?? []));
+        if next == () { throw `none of ${waiting} leads on from ${here}`; }
+        let over = ends(s, next, zero).find(|own| own != here);
+        if over in nets { throw `${next} leads back to ${over}`; }
+        links.push(#{ name: next, nets: [here, over], ohms: through[next] });
+        nets.push(over);
+        waiting = waiting.filter(|name| name != next);
+    }
+    #{ nets: nets, links: links }
+}
+
+// Whether a part joins `net` with its other net when everything is on: a fuse, a bead,
+// a transistor, less than an ohm, or a diode that conducts from here on. A coil does
+// not: behind it is the converter.
+fn leads_on(s, part, net) {
+    if ["F", "FB", "Q"].some(|own| is_numbered(part.ref, own)) { return true; }
+    if is_numbered(part.ref, "D") { return s.pins(part.ref).some(|pin| pin.net == net && pin.name == "A"); }
+    let is_small = false;
+    if is_numbered(part.ref, "R") { try { is_small = parse_value(part.value) < 1.0; } catch { } }
+    is_small
+}
+
+// What to say of the capacitors that such parts join with the last of `nets`, and that
+// nobody counts. `known` are the parts that somebody does.
+fn behind(s, nets, known, zero) {
+    let seen = nets;
+    let waiting = [#{ net: nets[-1], through: [] }];
+    let notes = [];
+    let all = s.parts.filter(|part| !part.dnp && !(part.ref in known));
+    while waiting.len() > 0 {
+        let here = waiting.remove(0);
+        if here.through.len() > 0 {
+            let found = capacitors(s, [here.net], zero);
+            if found.len() > 0 {
+                let given = "";
+                for name in here.through { given += `${if given == "" { "" } else { "," }}"${name}":"…"`; }
+                notes.push(`${listed(found)} on ${here.net} are behind ${listed(here.through)}, and not in this answer. When the converter is there, pass through={${given}} with the resistance of each when it is on`);
+            }
+        }
+        for part in all {
+            if !leads_on(s, part, here.net) { continue; }
+            let own = ends(s, part.ref, zero) ?? [];
+            if !(here.net in own) { continue; }
+            let over = own.find(|net| net != here.net);
+            if over in seen { continue; }
+            seen.push(over);
+            waiting.push(#{ net: over, through: here.through + [part.ref] });
+        }
+    }
+    notes
+}
+
+// C2, C3
+fn listed(names) {
+    names.reduce(|text, name| if text == () { name } else { `${text}, ${name}` })
+}
+
 // The two nets of a coil, by full name: the one it was asked about, and the other.
 fn sides(s, coil, net) {
     let own = s.net(net).net;

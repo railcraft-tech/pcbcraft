@@ -633,6 +633,48 @@ fn ngspice_looks_at_a_plug_behind_the_fuse_and_the_clamp() {
 /// Run with `make test-spice`.
 #[test]
 #[ignore = "needs ngspice"]
+fn ngspice_scripts_go_through_a_transistor_to_the_converter() {
+    let sheets = sheets("through");
+    // The regulator stands for a transistor between +5V and +3V3.
+    let path = sheets.dir.join("power.kicad_sch");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("\"U1\"", "\"Q1\"")).unwrap();
+    let through = r#"through={"Q1":"50mΩ"}"#;
+    for (script, own, with_it) in [
+        (
+            "filter-damping",
+            &["coil=L1", "net=+5V", "volts=4.5", "watts=5"][..],
+            json!(["L1", "C1", "C2", "C3"]),
+        ),
+        (
+            "emi-filter",
+            &["coil=L1", "net=+5V", "hz=500kHz"],
+            json!(["L1", "C1"]),
+        ),
+    ] {
+        let alone = sheets.json(script, own);
+        let notes = alone["notes"].as_array().unwrap();
+        let note = notes.last().unwrap().as_str().unwrap();
+        assert!(note.starts_with("C2, C3 on +3V3 are behind Q1"), "{note}");
+        assert!(note.contains(r#"through={"Q1":"…"}"#), "{note}");
+        let whole = sheets.json(script, &[own, &[through]].concat());
+        assert_eq!(whole["filter"], with_it, "{whole}");
+        let notes = whole["notes"].to_string();
+        assert!(!notes.contains("behind"), "{whole}");
+        // The resistance of the transistor and 11 µF more damp it.
+        let value = |report: &Value| {
+            let own = report["marginDb"].as_f64();
+            own.unwrap_or_else(|| -report["harmonics"][0]["db"].as_f64().unwrap())
+        };
+        assert!(value(&whole) > value(&alone) + 4.0, "{alone} {whole}");
+        let wrong = sheets.run(script, &[own, &[r#"through={"C2":"1Ω"}"#]].concat());
+        assert!(wrong.unwrap_err().contains("leads on from +5V"), "{script}");
+    }
+}
+
+/// Run with `make test-spice`.
+#[test]
+#[ignore = "needs ngspice"]
 fn ngspice_scripts_answer() {
     let sheets = sheets("ngspice");
     let number = |value: &Value| value.as_f64().unwrap_or_else(|| panic!("{value}"));

@@ -79,7 +79,7 @@ Usual mix: ceramics for the edges, one aluminium or polymer part for energy and 
 - **Two currents.** Saturation (inductance falls by 20 or 30 %, look which) and heating (40 °C rise). Both have to fit.
 - **Ferrite cores saturate suddenly, metal-alloy cores gradually.** Alloy types forgive a peak and have more core loss at light load.
 - **Shielded** by default. Unshielded or semi-shielded parts cost less and couple into everything within 15 mm.
-- DC resistance decides the loss: I²R. 50 mΩ at 2 A is 0.2 W.
+- DC resistance decides the loss: I²R. 50 mΩ at 2 A is 0.2 W. Compare the highest values of the datasheets: a catalog has the typical one of one coil beside the highest of the next.
 
 **Choosing one, in order:** L from the equation → package from the height allowed → saturation current above the current limit at 100 °C → heating current above the load → DC resistance for the loss → shielded. Then look at the *next smaller* value too: 6.8 instead of 10 µH in the same package has about a third less resistance and more saturation current, for somewhat more ripple.
 

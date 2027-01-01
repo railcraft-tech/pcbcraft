@@ -1,4 +1,4 @@
-# The journal of the decoder, entries 33 to 101
+# The journal of the decoder, entries 33 to 105
 
 Status: planned on 2027-01-01. See [Stages](#stages) for what is done.
 
@@ -101,10 +101,21 @@ The size is S for under an hour, M for some hours. The last column is the stage.
 | 52 | `style: "label"` does nothing on the main sheet | True. It goes for the pins that were named, not for those of the boxes above | It goes for the net on every sheet where the net leads | S–M | 2 |
 | 75 | A function of Rhai gets a copy of the draft | True, and it stays: this is how drafts are compared. The guide says it for the board only | The guide of schematic drafts and the skill say it too, with the form that works, `fn add() { this.track(…) }` | S | 3 |
 
+### What came while this was built
+
+Entries 102 to 105 are of 1 January, from the review of the programming board before its order. 105 is praise with a wish in it.
+
+| # | Report | Found | Decision | Size | |
+|---|---|---|---|---|---|
+| 102 | `emi-filter` and `filter-damping` end at a fuse and at a transistor, and do not say so | True. On the programming board two capacitors with 27 µF are behind F1 and Q1, and the margin was 7.8 dB in place of 22.2 dB with a bead of 120 Ω | `notes` names these capacitors, and `through` takes the parts on the way with what each has when it is on | S–M | 5 |
+| 104 | A search for coils does not say whether a resistance is the typical one | True, and the catalog does not have it. So no note can tell one from the other | The help of `parts search`, its tool, and the skill say that values are to be compared by the datasheets | S | 5 |
+| 105 | `export gerbers` could also say that the revision of the board is old | True: the files take it from the board | A note, for the revision only. Another date or title changes nothing at the factory | S | 5 |
+
 ## Not built
 
 | # | What | Why |
 |---|---|---|
+| 103 | A model of a converter in peak current mode, to see whether it stays stable with another coil | Nobody has the values inside the chip. The comparison with the circuit of the datasheet, which the journal proposes, is one line of arithmetic: it stands in the knowledge about boost converters now |
 | 56, half | Diodes inside a chip | No file says what they stand. `bare` is for that |
 | 78 | Another router | The planner of plan 014 negotiates already. What is missing is the reason |
 | 81 | `find_text_place` | The slow search could not be reproduced, and what made it necessary is repaired with `covers` |
@@ -194,7 +205,8 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 | 2 | Answers that leave something out: 34, 35, 36, 38, 44, 50, 51, 52, 55, 57, 58, 59, 63, 67, 70, 71, 72, 73, 74, 76, 79, 80, 81, 86, 89, 90, 91, 100, 101 | 2027-01-01 |
 | 3 | New ways: 47, 60, 62, 69, 75, 78, 85, 87, 92, 99 | 2027-01-01 |
 | | 49, which needs a trial of `kicad-cli` on an empty board. The user has to allow it first | open |
-| 4 | All suites, a run of both boards before and after, a review of the code | |
+| 4 | All suites, a run of both boards before and after, a review of the code | 2027-01-01 |
+| 5 | What came in the meantime: 102, 104, 105 | 2027-01-01 |
 
 | Who | Entries |
 |---|---|
@@ -252,4 +264,8 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 - **100.** A part counts as being there by its name, also by a longer one such as `U4 leads`. That is how people name the pieces of a part that they describe by hand.
 - **86.** The circuit says that a fuse neither gets warm nor opens. A diode with other pin names than A and K, or plus and minus, is refused: a diode the wrong way round would give a wrong answer without a word.
 - **68, 97.** Two diodes are as good as the net they lead into. That net needs 1 µF or a clamp, which takes up 1.2 µC of a pulse of 8 kV with 1.2 V. The same holds for a BAV99 now.
+- **102.** The note looks through fuses, beads, transistors, resistors below an ohm, and diodes that conduct away from the filter, and stops at a coil, because behind that is the converter. The user says what each part has when it is on: for a transistor no value in the schematic says it. The helper is in `real-parts.rhai`, and both scripts use it.
+- **103.** The formula of the journal was derived again before it was written down: it is the crossover of the loop against the zero in the right half plane. A buck has no such zero, so it holds for a boost only.
+- **105.** The record of `export evidence` had its own reader of a title block, and takes that of the sheets and boards now. A panel is asked by its boards, because its own project has no schematic.
+- **Stage 4, both boards.** All tests of both projects with `9b8d176` and with `565d4c2`: the programming board has 20 failed tests in place of 55, the decoder 15 in place of 16. Every line that changed belongs to an entry here. None turned from green to red.
 - **93.** The note names clamps only, and not capacitors, whose voltage the line has already. The shares in `PortImmunity` count charge in both directions, so together they can be more than 100 %.

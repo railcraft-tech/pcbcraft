@@ -300,7 +300,8 @@ enum ExportKind {
 enum PartsKind {
     /// Alternatives from a YAML spec.
     Alternatives(AltArgs),
-    /// Search the JLCPCB assembly catalog.
+    /// Search the JLCPCB assembly catalog. It does not say whether a value is a
+    /// typical one or a limit: compare parts by their datasheets.
     Search(SearchArgs),
     /// Download an EasyEDA footprint and 3D model.
     DownloadModel(DownloadArgs),

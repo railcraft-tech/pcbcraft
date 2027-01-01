@@ -167,7 +167,7 @@ Without them each result is a guess. Get the datasheet with `parts_download_data
 - `nothing-louder` finds the resonance of the filter. It begins below 150 kHz because a converter at light load works there.
 - `converter` looks at the harmonics of a name from `product.frequencies`, in the whole range that its tolerance allows.
 - How many decibels you need nobody knows before a measurement: 20 dB is a goal and no limit. With a trace of the first board you know it, from the margin in `SpectrumLimits`.
-- Whether the converter stays stable behind the filter is another question: `filter-damping`.
+- Whether the converter stays stable behind the filter is another question: `filter-damping`. A fuse or a transistor between the filter and the converter goes into `through` of both scripts, and into the circuit of this test.
 
 ## A measured trace
 

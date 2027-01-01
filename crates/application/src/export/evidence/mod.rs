@@ -10,6 +10,7 @@ mod tests;
 use std::collections::BTreeSet;
 
 use pcbcraft_domain::chart::Chart;
+use pcbcraft_domain::schematic::TitleBlock;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -120,6 +121,16 @@ pub struct Title {
     pub revision: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub date: String,
+}
+
+impl From<TitleBlock> for Title {
+    fn from(own: TitleBlock) -> Self {
+        Self {
+            title: own.title,
+            revision: own.stamp.revision,
+            date: own.stamp.date,
+        }
+    }
 }
 
 /// Something that no test can show, and the file that shows it. pcbcraft does not

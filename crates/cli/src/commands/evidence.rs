@@ -137,7 +137,7 @@ impl<'a> Files<'a> {
             let text = content
                 .as_deref()
                 .and_then(|own| std::str::from_utf8(own).ok());
-            state.title = text.and_then(|text| title_of(path, text));
+            state.title = text.and_then(|text| title_of(path, text)).map(Into::into);
             self.own.push((path.to_path_buf(), state));
         }
         content

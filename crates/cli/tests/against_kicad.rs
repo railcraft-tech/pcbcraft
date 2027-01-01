@@ -743,6 +743,27 @@ fn an_updated_board_is_the_one_of_the_schematic() {
     let left = parity(&project);
     assert!(left.iter().all(|one| one.contains("H1")), "{left:#?}");
 
+    // What somebody set on a pad in KiCad stays until it is asked to go.
+    let text = std::fs::read_to_string(&board).unwrap();
+    let part = text.find("\"Reference\" \"R1\"").unwrap();
+    let pad = part + text[part..].find("(pad \"1\"").unwrap();
+    let id = pad + text[pad..].find("(uuid").unwrap();
+    let set = "(zone_connect 2)";
+    write(&board, &format!("{}{set} {}", &text[..id], &text[id..]));
+    for (words, is_kept) in [(&[][..], true), (&["--reset-pads"][..], false)] {
+        let update = ["kicad", "update-pcb", "--refresh", "R1", "--apply"];
+        let done = project.json(&[&update[..], words].concat());
+        assert_eq!(done["saved"], true, "{done}");
+        let own = &done["padSettings"][0];
+        assert_eq!(own["pads"][0], "1", "{done}");
+        assert_eq!(
+            (&own["value"], &own["kept"]),
+            (&"solid".into(), &is_kept.into())
+        );
+        let text = std::fs::read_to_string(&board).unwrap();
+        assert_eq!(text.contains(set), is_kept);
+    }
+
     // No symbol says which footprint the hole has.
     let hole = "H1=fix:R_0805";
     let changed = project.json(&["kicad", "update-pcb", "--footprint", hole, "--apply"]);

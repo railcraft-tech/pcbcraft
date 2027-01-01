@@ -12,10 +12,8 @@ use uuid::Uuid;
 use super::placed::FILTERS;
 use crate::draft::{board_points, mm};
 use crate::form::{Edits, Form};
-use crate::geometry::hidden;
 use crate::layout::{laid_out, quoted};
 use crate::net::{atom_at, parse_sexp};
-use crate::print::set_hidden;
 use crate::sexp_util::gets_id;
 use crate::variants::footprint_form;
 
@@ -402,49 +400,6 @@ fn attributes_of(words: &[&str], marks: Marks) -> String {
     }
 }
 
-/// A part that is made anew at the same place, with the fields that only the old
-/// one has. Whoever hid a text does not want to see it, so that stays. When it is
-/// the same footprint, the texts are also where a person put them and look as they
-/// did. In another one, the old place means nothing.
-pub(super) fn with_texts_of(new: &str, old: &str, is_same: bool) -> Result<String> {
-    let (root, before) = (Form::first(new), Form::first(old));
-    let (Some(root), Some(before)) = (root, before) else {
-        return Ok(new.to_string());
-    };
-    let mut there: HashMap<String, (Form, String)> = HashMap::new();
-    let mut last = root.child(new, "layer").map_or(root.end - 1, |own| own.end);
-    for child in root.children(new) {
-        if child.head(new) == "property" {
-            let (name, value) = property(new, child)?;
-            there.insert(name, (child, value));
-            last = child.end;
-        }
-    }
-    let mut edits = Edits::default();
-    for child in before.children(old) {
-        if child.head(old) != "property" {
-            continue;
-        }
-        let (name, _) = property(old, child)?;
-        match there.get(&name) {
-            _ if name == FILTERS => {}
-            Some((form, value)) if is_same => {
-                let mut own = Edits::default();
-                set_property(old, child, value, &mut own);
-                // Its place in the old text becomes one of a text of its own.
-                let text = own.made_in(&old[..child.end]);
-                edits.replace(*form, text[child.start..].to_string());
-            }
-            Some((form, _)) => {
-                let is_hidden = hidden(&parse_sexp(child.text(old))?);
-                set_hidden(new, *form, is_hidden, &mut edits)?;
-            }
-            None => edits.insert(last, format!("\n\t\t{}", child.text(old))),
-        }
-    }
-    Ok(edits.made_in(new))
-}
-
 /// The text with other ids. Groups name those of their things, so they change too.
 pub(super) fn with_ids(text: &str, mut new: impl FnMut() -> String) -> String {
     let mut ids: HashMap<&str, String> = HashMap::new();
@@ -461,7 +416,11 @@ pub(super) fn with_ids(text: &str, mut new: impl FnMut() -> String) -> String {
 /// Every id in a library is there in each part that is made from it, so a part
 /// gets its own. Many libraries have none.
 fn with_new_ids(text: &str) -> String {
-    let text = &with_ids(text, || Uuid::new_v4().to_string());
+    with_missing_ids(&with_ids(text, || Uuid::new_v4().to_string()))
+}
+
+/// A footprint in which everything has an id that KiCad gives one.
+pub(super) fn with_missing_ids(text: &str) -> String {
     let mut edits = Edits::default();
     let things = Form::first(text).map_or_else(Vec::new, |root| root.children(text));
     for thing in things {

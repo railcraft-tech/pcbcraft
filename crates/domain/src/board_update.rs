@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::footprint::Setting;
 use crate::geometry::{Point, Window};
 use crate::variant::{Variant, Variation};
 
@@ -218,6 +219,9 @@ pub struct Wishes {
     pub delete_copper: bool,
     /// These get the footprint of the library anew, by reference.
     pub refresh: BTreeSet<String>,
+    /// Parts that get a footprint have their pads as the library has them,
+    /// whatever somebody set on them.
+    pub reset_pads: bool,
     /// Another footprint for parts without a symbol, by reference or id.
     pub footprints: BTreeMap<String, String>,
 }
@@ -249,7 +253,20 @@ pub struct PartUpdate {
     pub wanted: usize,
     /// It gets another footprint, or the same one anew.
     pub is_exchanged: bool,
+    /// What somebody set on its pads goes then.
+    pub resets_pads: bool,
     pub differences: Vec<Difference>,
+}
+
+/// What a part lost or kept when it got a footprint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPart {
+    pub reference: String,
+    /// What was set on its pads.
+    pub settings: Vec<Setting>,
+    /// Texts that somebody had moved, and that are where the new footprint has
+    /// them, by the names of their fields.
+    pub reset_texts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -390,6 +407,7 @@ pub fn compare(wanted: &[WantedPart], board: &PlacedBoard, wishes: &Wishes) -> B
                 placed: place,
                 wanted: index,
                 is_exchanged,
+                resets_pads: wishes.reset_pads,
                 differences,
             });
         }

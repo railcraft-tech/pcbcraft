@@ -566,7 +566,7 @@ pub(super) fn print_of(
         _ => return None,
     };
     Some(Print {
-        id: item_id(expr)?.to_string(),
+        id: item_id(expr).map(str::to_string),
         layer: layer.to_string(),
         part: part.map(str::to_string),
         locked: is_locked(expr),

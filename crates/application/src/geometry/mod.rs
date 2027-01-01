@@ -40,7 +40,7 @@ mod via_places;
 mod widen;
 mod widths;
 
-pub use areas::{pad_link, ZoneOptions};
+pub use areas::{link_name, pad_link, ZoneOptions};
 pub use arrange::{ArrangeOptions, Movable, NearWish, Sides};
 pub use attempt::{Attempt, AttemptOptions, Interrupted, Refusal, Stop};
 pub use check::{check_json, parse_point, Candidate};

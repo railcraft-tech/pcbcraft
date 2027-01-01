@@ -194,7 +194,7 @@ fn temp_beside(path: &Path) -> PathBuf {
 /// written before that holds net numbers and the wrong netclass clearance.
 /// 5: rotated rectangles, multi-layer keepouts, drill offsets and other parser fixes.
 /// 19: a shape without a fill has nothing inside it.
-const CACHE_VERSION: u32 = 19;
+const CACHE_VERSION: u32 = 20;
 
 /// What the halos of a cached board follow from. The custom rules are not in
 /// them: they are asked for each pair of things.
@@ -278,6 +278,7 @@ mod tests {
         trimmed
             .shapes
             .retain(|shape| shape.source != Source::Graphic);
+        trimmed.prints.clear();
         fs::write(&cache_path, encode(&trimmed)).unwrap();
         let second = load_from_disk(&cache, &board, &rules()).unwrap();
         assert_eq!(second, trimmed);

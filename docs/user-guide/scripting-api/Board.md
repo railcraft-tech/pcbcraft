@@ -95,7 +95,7 @@ for text in b.texts(#{ layer: "F.SilkS", hidden: false }) {
 }
 ```
 
-Each is a map with `text`, `textId`, KiCad's id, `layer`, `at`, `rotation`, `height`, `stroke`, `align`, `hidden`, `locked`, and `window`, the box around its words. A text of a part has `ref`, and `field` when it is one, such as `Reference`. The box is worked out from the usual width of KiCad's letters, so it is not exact. To change a text, see [`d.set_text`](Draft.md#set_textwhich-args).
+Each is a map with `text`, `textId`, KiCad's id, `layer`, `at`, `rotation`, `height`, `stroke`, `align`, `hidden`, `locked`, and `window`, the box around its words. A text of a part has `ref`, and `field` when it is one, such as `Reference`. `textId` is `()` when the board file has no id for the text, and then nothing can change it: [`update-pcb --refresh`](../kicad.md#update-the-board-from-the-schematic) gives the texts of a part one, and so does KiCad when it saves the board. The box is worked out from the usual width of KiCad's letters, so it is not exact. To change a text, see [`d.set_text`](Draft.md#set_textwhich-args).
 
 ## Questions
 

@@ -4,42 +4,82 @@
   <img src="docs/pcbcraft.png" alt="pcbcraft" width="200">
 </p>
 
-Tooling to speedup human & AI work on PCB design & PCB ordering. Use it by yourself with the CLI, or handover to AI with a MCP.
+**pcbcraft helps you design, test and order KiCad boards.** Run it from the command line, add checks to GitHub Actions or give an AI assistant access to your project through MCP.
 
-With this tool AI can burn multiple times less tokens, as some part of PCB analysis and parts search is done by `pcbcraft`.
-You can ask e.g. `do I have space to put a second resistor next to R24?`, instead of AI analyzing your PCB geometry again it calls `pcbcraft geometry find-symbol R24` and `pcbcraft geometry is-occupied` and analyzing its output which is limited to nearby area with already computed values.
-For the distance between two parts it is a single call: `pcbcraft geometry get-distance-between R24 C7`.
+Its the **most advanced**, **lightning fast** and **AI optimized** software to accelerate PCB work.
 
-Before the order you can ask if all components are accessible on the supplier side, to find a compatible replacement for given component.
-Connecting with GitHub Actions you can monitor components availability more frequently, e.g. weekly or on code push.
+[User guide](docs/user-guide/README.md) · [Features](#features) · [CLI examples](#commands) · [MCP setup](docs/MCP.md) · [License](#license)
 
-**Core features:**
-- PCB unit tests with `pcbcraft tests run`
-- Alternative parts search, matching by min-max, and list of parameters
-- JLCPCB catalog search by keyword and product attributes (`pcbcraft parts search`)
-- LCSC datasheet download as markdown with local figures (`pcbcraft parts download-datasheet`). The first run creates `~/.pcbcraft/venv/download-datasheet` and installs `pymupdf==2.1`.
-- Fetching BOM from external APIs (e.g. JLCPCB/LCSC) for quick parameters inspection
-- NETs analysis
-- Finding components on the board, describing, taking pictures of single components
-- Panels: `pcbcraft panel make` puts several copies of a board, or different boards, into one piece, with rails, fiducials, and tabs or V-cuts. It finds places for the tabs away from parts and copper, turns boards so that their connectors are outside, KiCad's DRC compares the panel with the board, and the exports write the files for the whole panel
-- PCB geometry support, a complete PCB map rendered by `pcbcraft`, with collisions detection - `pcbcraft geometry is-occupied --x X --y Y` with showing also nearby space
-- Distance between two parts with their surroundings - `pcbcraft geometry get-distance-between R1 R2` reports the edge-to-edge gap, the centre-to-centre distance, and every object within a radius of either part, grouped by board side
-- Exporting to JLCPCB with correcting positions and rotations in CPL file (KiCad by default exports positions that are wrongly interpreted by JLCPCB and needs to be corrected). Partially the positions are corrected automatically, the rest you can adjust with a YAML file
-- Integrated MCP
-- Changing a board: a script plans tracks, vias, and moved parts and checks them in milliseconds, and `pcbcraft kicad apply` moves the finished change into the KiCad that has the board open, or into the file when none has, and KiCad's DRC confirms it. The program that talks to an open KiCad, [`pcbcraft-kicad-bridge`](https://github.com/railcraft-tech/pcbcraft-kicad-bridge), is in the release archives, and is downloaded when it is missing
-- Drawing schematics: a script says which parts there are and what is connected, `pcbcraft` draws readable sheets, and `pcbcraft kicad schematic-apply` saves them after KiCad has checked a copy
-- Updating the board from the schematic without a KiCad window: `pcbcraft kicad update-pcb` adds new parts, exchanges footprints, and corrects values and nets, and KiCad compares the result with the schematic
-- Simulating a piece of a schematic with ngspice, from a script with charts or as a test with limits: the peak when a supply is plugged in, the inrush current, the damping of an input filter. A netlist of your own runs too
-- Calculating fields on the copper of the board, from a script: the impedance of a track or a pair, the voltage drop and the heat of a current, how warm a part gets (with Elmer), and what a gap in the ground plane does to a fast signal (with openEMS). Each answer says what it leaves out
-- The stackups of JLCPCB and its impedance calculator: `pcbcraft stackup apply` writes a stackup into the board, and `pcbcraft impedance` says how wide a track or a pair has to be on it, asked at JLCPCB or calculated with Elmer on your computer
-- Checking with GHDL whether chips work together: `pcbcraft` writes the connections of the schematic as VHDL, and a test finds swapped lines, a wrong bus direction, or an address decoder that answers at the wrong place
-- JLCPCB DFM check made locally as part of a unit test to better prepare board for the order
-- `pcbcraft board setup` raises KiCad design rules to JLCPCB, PCBWay, or a custom JSON profile before fabrication
-- `pcbcraft board rules --net NAME` prints the rules that hold for one net, and the class each comes from
-- `pcbcraft board net-classes` adds, lists, and removes KiCad net classes
-- CLI can be embedded as a GitHub Actions step for constantly checking your board for breaking changes, missing components on the supplier side
-- A4 2D 1:1 printing for physical THT components placement check (`pcbcraft export drawing`)
-- A review in Markdown and the record of the tests as one PDF for a customer or a laboratory (`pcbcraft export report`)
+- **Ask precise layout questions.** Find room for a resistor next to R24 or measure the gap to C7. pcbcraft computes the geometry locally and returns just the relevant objects and distances.
+- **Turn design decisions into tests.** Set limits for your board and rerun the checks after every layout change.
+- **Simulate before you build.** Compare filter designs, trace voltage drops and check how a gap in the ground plane affects a fast signal.
+- **Design beautiful schematics, then proceed with automatic components placement & routing** with incredible speed as pcbcraft calculates everything internally before commiting to KiCad which is **lightning fast**
+- **Get ready to order.** Find substitutes for unavailable parts, check manufacturing rules and export assembly files with JLCPCB placement corrections.
+- **Token optimized.** Run long-running work for very complex PCB boards for many hours and still you can fit in limit, magic
+
+## EMC example
+
+How much switching noise reaches the power cable? These [ngspice simulations](dist/.skills/pcbcraft/scripts/emi-filter.rhai) use the same 2.2 µH inductor and vary only the capacitance. The dashed line shows the response without the filter. Below it, the filter reduces noise. Above it, the filter amplifies noise.
+
+| C1 = 100 nF | C1 = 4.7 µF |
+|:---:|:---:|
+| ![Filter response peaking near 340 kHz](docs/user-guide/images/emi-100nf.png) | ![Filter response falling steeply before 500 kHz](docs/user-guide/images/emi-4u7.png) |
+| A **10.2 dB peak** near 340 kHz and just **1.6 dB attenuation** at 500 kHz. | The resonance flattens and attenuation reaches **40.4 dB** at 500 kHz. |
+
+These curves model differential-mode noise in an example circuit. They exclude coupling through the PCB and cannot establish EMC compliance.
+
+## Board views
+
+These [KiCad demo projects](https://gitlab.com/kicad/code/kicad/-/tree/10.0.9/demos) were rendered with [`pcbcraft export 2d`](docs/user-guide/exporting.md).
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/user-guide/images/kicad-tiny_tapeout.png" alt="Front view of the demo board with its DIP switches and seven-segment display" width="100%"><br>
+      <strong><a href="https://gitlab.com/kicad/code/kicad/-/tree/10.0.9/demos/tiny_tapeout">Tiny Tapeout</a></strong><br>
+      Front view of the demo board with its DIP switches and seven-segment display.<br>
+      <sub>Pat Deegan · <a href="https://gitlab.com/kicad/code/kicad/-/blob/10.0.9/demos/tiny_tapeout/LICENSE.txt">Apache 2.0</a></sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/user-guide/images/kicad-openair-max-back.png" alt="Back of the board showing the connectors along the edges" width="100%"><br>
+      <strong><a href="https://gitlab.com/kicad/code/kicad/-/tree/10.0.9/demos/openair-max">Open Air Max</a></strong><br>
+      Back of the board showing the connectors along the edges.<br>
+      <sub>AirGradient · <a href="https://gitlab.com/kicad/code/kicad/-/blob/10.0.9/demos/openair-max/LICENSE.txt">CC BY-SA 4.0</a></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/user-guide/images/kicad-royal-detail.png" alt="Close-up of radio module U1 and the adjacent header pins" width="100%"><br>
+      <strong><a href="https://gitlab.com/kicad/code/kicad/-/tree/10.0.9/demos/royalblue54L_feather">RoyalBlue54L Feather</a></strong><br>
+      Close-up of radio module U1 and the adjacent header pins.<br>
+      <sub>Lord’s Boards · <a href="https://gitlab.com/kicad/code/kicad/-/blob/10.0.9/demos/royalblue54L_feather/LICENSE">CERN-OHL-P-2.0</a></sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/user-guide/images/kicad-cm5_minima.png" alt="Front view of the Compute Module 5 carrier with four mounting holes" width="100%"><br>
+      <strong><a href="https://gitlab.com/kicad/code/kicad/-/tree/10.0.9/demos/cm5_minima">CM5 Minima</a></strong><br>
+      Front view of the Compute Module 5 carrier with four mounting holes.<br>
+      <sub>Pierluigi Colangeli · <a href="https://gitlab.com/kicad/code/kicad/-/blob/10.0.9/demos/cm5_minima/LICENSE.txt">CERN-OHL-S-2.0</a></sub>
+    </td>
+  </tr>
+</table>
+
+## Features
+
+| Task | What you can do |
+|---|---|
+| [Schematics and layout](docs/user-guide/kicad.md) | Generate schematic sheets, update the PCB from the schematic and apply checked edits to an open board or a saved file. |
+| [Geometry](docs/user-guide/geometry.md) and [nets](docs/user-guide/nets.md) | Locate footprints, measure clearances, inspect connections and check proposed tracks or vias against board rules. |
+| [Design rules](docs/user-guide/board-setup.md) | Apply JLCPCB, PCBWay or custom rules, manage [net classes](docs/user-guide/net-classes.md) and see which rules apply to a net. |
+| [Stackups and impedance](docs/user-guide/stackups.md) | Import a JLCPCB stackup and size single tracks or differential pairs with JLCPCB’s calculator or Elmer. |
+| [Automated tests](docs/user-guide/tests.md) | Run ERC, DRC, [EMC checks](docs/user-guide/tests/EMCValidator.md) and local [JLCPCB manufacturing checks](docs/user-guide/tests/JLCPCBDFM.md) in CI. |
+| [Circuit simulation](docs/user-guide/scripting-api/Circuit.md) | Plot hot-plug voltage, inrush current and filter response with ngspice, or run [your own netlist](docs/user-guide/spice.md). |
+| [Field simulation](docs/user-guide/fields.md) | Estimate voltage drop, heating and signal integrity from board copper with Elmer and openEMS. |
+| [Digital logic](docs/user-guide/ghdl.md) | Test schematic connections with GHDL to catch swapped lines, bus direction errors and address decoding mistakes. |
+| [Parts and sourcing](docs/user-guide/parts.md) | Search JLCPCB by electrical parameters, check BOM availability, find alternatives and download LCSC datasheets as Markdown with figures. |
+| [Panels](docs/user-guide/panels.md) | Combine identical or different boards with rails, fiducials, tabs or V-cuts and compare DRC results with the original boards. |
+| [Production files](docs/user-guide/exporting.md) | Export Gerbers, BOMs and corrected placement files, or print a 1:1 drawing to check physical fit. |
+| [Reports](docs/user-guide/report.md) | Combine a Markdown review and [test records](docs/user-guide/evidence.md) into one PDF for a customer or lab. |
+| [Automation](docs/user-guide/scripting.md) | Write Rhai scripts or use the MCP server with [Cursor](#cursor), [Claude Code](#claude-code) or [Codex](#codex). |
 
 ## Commands
 

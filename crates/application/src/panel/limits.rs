@@ -106,13 +106,10 @@ fn broken_by(fab: &FabProfile, layout: &Layout, source: &PanelSource) -> (Vec<Va
         }
     }
     let to_part = limits.v_cut_to_part_mm.filter(|_| wishes.cut == Cut::VCut);
-    let (over, near) = parts(layout, source, to_part.unwrap_or(0.0));
-    if !near.is_empty() {
-        breaks.push(format!(
-            "closer than {} mm to a V-cut: {}",
-            to_part.unwrap_or(0.0),
-            listed(&near)
-        ));
+    let (over, near) = parts(layout, source, to_part);
+    if let Some(least) = to_part.filter(|_| !near.is_empty()) {
+        let near = listed(&near);
+        breaks.push(format!("closer than {least} mm to a V-cut: {near}"));
     }
     (over, breaks)
 }
@@ -168,8 +165,8 @@ fn copper(layout: &Layout, source: &PanelSource, least: f64) -> Option<String> {
 }
 
 /// Parts that reach over an edge with something beside it, and names of parts
-/// that are closer than `least` to one.
-fn parts(layout: &Layout, source: &PanelSource, least: f64) -> (Vec<Value>, Vec<String>) {
+/// that are closer than `least` to one, when there is such a limit.
+fn parts(layout: &Layout, source: &PanelSource, least: Option<f64>) -> (Vec<Value>, Vec<String>) {
     let held = held(layout);
     let (mut over, mut near) = (Vec::new(), Vec::new());
     for (part, shapes) in body_shapes(&source.geometry) {
@@ -187,7 +184,7 @@ fn parts(layout: &Layout, source: &PanelSource, least: f64) -> (Vec<Value>, Vec<
                     "mm": hundredths(reach),
                 }));
             } else {
-                is_near |= is_below(-reach, least);
+                is_near |= least.is_some_and(|least| is_below(-reach, least));
             }
         }
         if is_near {

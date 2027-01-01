@@ -240,6 +240,11 @@ fn tabs_keep_away_from_parts_and_most_of_all_from_capacitors() {
     assert_eq!(at(&below, "top"), at(&below, "bottom"));
     assert_eq!(below["fabricator"]["overEdge"][0]["part"], "J1");
     assert_eq!(below["fabricator"]["overEdge"][0]["mm"], 2.0);
+    assert_eq!(below["fabricator"]["breaks"], json!([]));
+    // A little over the edge is no reach, and a tab is no V-cut.
+    let little = of(vec![part("J1", 20.0, 37.02, 6.0)]);
+    assert_eq!(little["fabricator"]["overEdge"], Value::Null);
+    assert_eq!(little["fabricator"]["breaks"], json!([]));
 }
 
 #[test]

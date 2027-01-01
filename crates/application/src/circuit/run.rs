@@ -155,6 +155,23 @@ impl Circuit {
         Ok(Response::new(&self.model, &plot, &net, &against)?)
     }
 
+    /// What an answer over frequency does not know of capacitors with a share for each
+    /// voltage: one without a voltage counts in full.
+    pub fn bias_notes(
+        &self,
+        simulator: &dyn CircuitSimulator,
+        limit: Duration,
+    ) -> Result<Vec<String>> {
+        if !self.model.has_bias_curves() {
+            return Ok(Vec::new());
+        }
+        let plot = self.run(simulator, &Analysis::Rest, limit)?;
+        let names = self.model.without_bias(&plot)?.join(", ");
+        let note = (!names.is_empty())
+            .then(|| format!("no voltage across it at rest, so all of its capacitance: {names}"));
+        Ok(note.into_iter().collect())
+    }
+
     /// The impedance that something sees between two nets.
     pub fn impedance(
         &self,

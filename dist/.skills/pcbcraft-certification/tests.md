@@ -46,7 +46,7 @@ Without them each result is a guess. Get the datasheet with `parts_download_data
 | `clamp`, `clamp_at` | V(C) at I(PP), both of the same line. For `esd` better the value of a pulse of 100 ns (TLP) at 16 A, when there is one | A datasheet has I(PP) for 10/1000 µs and for 8/20 µs. `surge` with 2 Ω is 8/20 |
 | `both_ways` | `true` for a part with two arrows. Its symbol often tells the wrong thing, so look at the order code | One that conducts at −0.7 V in a line that goes below ground |
 | `energy` | Curve "peak pulse power against pulse length": the power at 20 µs, times 20 µs. When the datasheet gives the power for 8/20 µs itself: that power, times 16 µs | The 600 W of the title are for 1 ms. A pulse of 8/20 µs brings less than power times 20 µs: its current has the charge of 17.5 µs at the peak, and the voltage is lower before and after the peak. The curve is usually for pulses that fall slowly, as 10/1000 µs do. They bring more than power times length, so there 20 µs are on the safe side. Look which pulse the datasheet draws beside the curve |
-| `keeps` | Share of the capacitance at this voltage, from the curve of the exact order code: a 10 µF 0402 at 5 V can have 0.2 left | "X7R" says nothing about the voltage |
+| `keeps` | What is left of the capacitance, from the curve "DC bias" of the exact order code: a 10 µF 0402 at 5 V can have 0.2 left. For `esd`, `surge`, a dip, and a hot plug as points, from 0 V to beyond the clamp: `{"0V": 1, "12V": 0.5, "40V": 0.15}`. One share is for `FrequencyResponse` | With the share at the working voltage the peak is too low. "X7R" says nothing about the voltage |
 | `esr`, `esl` | From the curve of the impedance. About 5 mΩ and 1 nH for a small ceramic. Electrolytic: from the table | A circuit without ESR rings more than the real one |
 | `value` of a bead | Ohms at 100 MHz, `"600R"`. Under current it has less: ask the curve, and give what is left, with `keeps` or as a smaller `value`. When nobody knows, calculate once more with a tenth of it | A bead is no coil. At the frequency of a converter it is a wire |
 | `layout` | `"D1.2"`: the way of this pad to the plane, from the board. In every `esd` | A number out of your head |
@@ -58,7 +58,7 @@ Without them each result is a guess. Get the datasheet with `parts_download_data
 
 **A limit between two nets**: `"signal": ["OUT", "VIN"]` is the voltage of `OUT` against `VIN`. So the reverse voltage of a diode or a MOSFET between the two is held against its datasheet, and not only each side against the ground.
 
-**Try the worst case too.** Least capacitance, highest supply, highest clamp voltage, longest cable. Keep the case in the file that is closest to its limit, and tell the user which one it is.
+**Try the worst case too.** Least capacitance (the whole curve lower, not one small share), highest supply, highest clamp voltage, longest cable. Keep the case in the file that is closest to its limit, and tell the user which one it is.
 
 ## A supply input
 
@@ -68,7 +68,7 @@ Without them each result is a guess. Get the datasheet with `parts_download_data
   "spec": {
     "project": "../../board.kicad_pro",
     "port": { "pin": "J1.1", "return": "J1.2", "supply": "24V" },
-    "schematic": { "C1": { "keeps": 0.4, "esr": "5mΩ", "esl": "1nH" }, "C2": { "esr": "0.3Ω" } },
+    "schematic": { "C1": { "keeps": { "0V": 1, "24V": 0.4, "50V": 0.15 }, "esr": "5mΩ", "esl": "1nH" }, "C2": { "esr": "0.3Ω" } },
     "parts": {
       "D1": { "kind": "diode", "nets": ["below D1", "VIN"], "forward": "0.9V", "at": "1A",
               "breakdown": "29.5V", "clamp": "38.9V", "clamp_at": "10.3A" },

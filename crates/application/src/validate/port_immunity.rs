@@ -12,7 +12,7 @@ use pcbcraft_domain::net::NetGraph;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::over_time::{clamp_notes, expect_schema, named, Expected};
+use super::over_time::{datasheet_notes, expect_schema, named, Expected};
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
 use crate::circuit::disturb::{EventArgs, SupplyArgs, WHOLE_BURST};
@@ -25,6 +25,9 @@ pub struct PortImmunity;
 /// A value that moves by less than this share between the first and the last
 /// pulse of a burst does not grow with the burst.
 const DRIFT: f64 = 0.01;
+
+/// Of the charge of a pulse. A diode that takes less hardly conducts.
+const LEAST_SHARE: f64 = 0.01;
 
 #[derive(Debug, Deserialize)]
 struct Spec {
@@ -330,7 +333,9 @@ impl Event {
                 true => String::new(),
                 false => format!("{run}: "),
             };
-            notes.extend(clamp_notes(result).iter().map(|own| format!("{sign}{own}")));
+            let own = datasheet_notes(result).into_iter();
+            let own = own.chain(share_note(result, &self.nets[0]));
+            notes.extend(own.map(|own| format!("{sign}{own}")));
             for (name, expected) in &self.limits {
                 let line = expected.line(name, result);
                 let line = line.with_context(|| name.clone())?;
@@ -408,6 +413,21 @@ fn told(what: &Disturbance) -> String {
             format!("{} {pulses} pulses{through}", volts(*own))
         }
     }
+}
+
+/// A clamp may be there and take nothing, because something behind it conducts at a
+/// lower voltage. Every clamp is named, and every other diode that takes a part.
+fn share_note(result: &Transient, port: &str) -> Option<String> {
+    let shares = result.shares_of_diodes(port).into_iter();
+    let shares =
+        shares.filter(|(_, diode, share)| diode.breakdown.is_some() || *share >= LEAST_SHARE);
+    let told: Vec<String> = shares
+        .map(|(name, _, share)| match share < LEAST_SHARE {
+            true => format!("{name} takes less than 1 %"),
+            false => format!("{name} takes {:.0} %", 100.0 * share.min(1.0)),
+        })
+        .collect();
+    (!told.is_empty()).then(|| format!("of the charge that comes in, {}", told.join(", ")))
 }
 
 /// A burst comes into a line of signals as hard as the cable in the clamp lets it,

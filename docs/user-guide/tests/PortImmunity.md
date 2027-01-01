@@ -37,7 +37,7 @@ What a disturbance at a connector does to the circuit behind it: a supply that g
 | Key | Meaning |
 |---|---|
 | `port` | `pin` is the pin where the disturbance comes in, `J1.1`, and `return` the one where the current goes back, by default the ground. `supply` is the voltage that feeds the port, with `supply_ohms` for source and cable, 0.1 Ω by default. Leave it out for a line of signals |
-| `project`, `ground`, `schematic`, `parts` | The circuit behind the port, as in [`Simulation`](Simulation.md). A clamp is a `diode` with `breakdown`, `clamp`, and `clamp_at` from its datasheet, and `both_ways` when it works in both directions |
+| `project`, `ground`, `schematic`, `parts` | The circuit behind the port, as in [`Simulation`](Simulation.md). A clamp is a `diode` with `breakdown`, `clamp`, and `clamp_at` from its datasheet, and `both_ways` when it works in both directions. A ceramic capacitor needs [its shares at several voltages](../scripting-api/Circuit.md#keeps) as `keeps`, from 0 V to beyond the voltage of the clamp: with the share at the working voltage the peak of a surge is too low |
 | `events` | What happens, each with a name without spaces. Each is a line of its own |
 | `expect` | The limits, as in [`Simulation`](Simulation.md), with `events` for those that a limit is for. Without it a limit is for all. The time counts from the beginning of the event |
 
@@ -69,15 +69,19 @@ Above the current `clamp_at` the voltage of a clamp goes on in a straight line. 
 ```text
 ✗ PortImmunity.esd 4 kV at J1.1
   the waveform is that of IEC 61000-4-2, and a line that passes is no proof that the product does
+  4 kV: of the charge that comes in, D1 takes 100 %
   4 kV: input VIN 0 V to 47.2 V
+  -4 kV: of the charge that comes in, D1 takes 100 %
   -4 kV: input VIN -36.8 V to 5.11 V
   way: 2 nH from D1.2 to GND, by the copper of the board
   not simulated: on VIN but not in the circuit: U1
   4 kV: input VIN is 47.2 V at 671 ps, above 30 V
 ```
 
+**A clamp that is there may do nothing.** A note says for each pulse which share of its charge each clamp takes, and each other diode that gets 1 % or more. A clamp of 24 V before a chip with diodes of its own gets less than 1 %: the chip conducts long before the clamp does and takes the whole pulse. So put the diodes of the chip into `parts`, or nobody sees it. What is missing to 100 % goes into capacitors and resistors. Charge that flows back counts as well, so several parts together can have more than 100 %.
+
 In a [record](../evidence.md) each limit of a voltage or a current has a chart with both signs. That of an `esd` has decades of time, because the peak is over within nanoseconds and the rest takes microseconds.
 
 The notes have the lowest and the highest value also when a line passes. A skip is `PortImmunity.esd`, and a line that is skipped is not calculated. Without ngspice the test has [no result](../tests.md#a-test-without-a-result), which counts as failed. A pin, an event, a net, or a part that does not exist is a mistake in the file, and so is an event that no limit is for: the run stops before any test.
 
-Which pins need a clamp at all is a question for [`EMCValidator.port-protection`](EMCValidator.md).
+Which pins need a clamp at all is a question for [`EMCValidator.port-protection`](EMCValidator.md). It names the clamps that it found, and knows nothing of their voltage: this test does.

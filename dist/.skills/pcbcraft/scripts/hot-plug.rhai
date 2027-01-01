@@ -5,20 +5,24 @@
 //   net     the net behind the connector, for example VIN. Required
 //   volts   what the supply gives, the highest it can. Required
 //   cable   its length in metres, both wires together count once (1)
-//   real    what capacitors are at this voltage, by reference, for example
-//           {"C1":{"value":"4uF","esr":"3mΩ"},"C5":{"esr":"0.3Ω"}}
+//   real    what capacitors are in use, by reference, for example
+//           {"C1":{"keeps":{"0V":1,"12V":0.5,"25V":0.2},"esr":"3mΩ"},"C5":{"esr":"0.3Ω"}}
 //   ground  the net that everything returns to (GND)
 //   limit   what the most sensitive part on the net stands, for the picture
 //   picture 1 also gives a picture of both curves
 //
 // `asBuilt` is the net as it is. `damped` has an electrolytic capacitor of 47 uF
-// and 0.35 ohms beside it, to see whether one would help. Less capacitance means
-// a higher peak, and ceramics lose much of theirs under voltage. So without
-// `real` a ceramic counts with 5 mΩ, and from 1 uF on with half of its value. An
-// electrolytic counts with 0.3 ohms and all of it. The symbol or the footprint
-// says which one it is. When they do not, one from 47 uF on is taken for an
-// electrolytic and is in `guessed`: a big ceramic does not damp like that, so
-// the peak is higher than the answer. `assumed` has all values. A fuse, a
+// and 0.35 ohms beside it, to see whether one would help. A ceramic capacitor
+// begins with all of its capacitance and loses it while the voltage rises. That
+// makes the peak higher than with the value at `volts`: the current grows in the
+// large capacitance, and then flows into a small one. So without `real` a ceramic
+// counts with 5 mΩ, and one from 1 uF on with all of its value at 0 V, half of it
+// at `volts`, and a quarter at twice as much. **That is a guess**: take the points
+// from the curve in the datasheet, and go beyond `volts` with them, because the
+// peak does. An electrolytic counts with 0.3 ohms and all of its value. The symbol
+// or the footprint says which one it is. When they do not, one from 47 uF on is
+// taken for an electrolytic and is in `guessed`: a big ceramic does not damp like
+// that, so the peak is higher than the answer. `assumed` has all values. A fuse, a
 // ferrite bead, or a MOSFET between connector and net is not in it.
 
 import "real-parts" as parts;
@@ -31,7 +35,8 @@ let net = s.net(ARGS.net).net;
 let zero = s.net(ground).net;
 let refs = parts::capacitors(s, [net], zero);
 if refs.len() == 0 { throw `no capacitor from ${net} to ${zero}`; }
-let taken = parts::in_use(s, refs, ground, ARGS.real ?? #{}, ());
+let volts = parts::number(ARGS.volts);
+let taken = parts::in_use(s, refs, ground, ARGS.real ?? #{}, (), volts);
 let c = taken.circuit;
 // A pair of wires of 0.5 mm²: 0.7 uH and 70 mΩ for each metre there and back.
 c.voltage("supply", ["source", ground], #{ step: [0, ARGS.volts], at: "1us", rise: "100ns" });

@@ -283,7 +283,7 @@ lowest
 ```
 
 - The notes of a run list what the circuit leaves out. Pass them on, and say which values are guesses. Do not give more than two digits of a result.
-- Try the values that are worst: a ceramic capacitor with half of its value, the longest cable, the highest supply.
+- Try the values that are worst: the longest cable and the shortest, the highest supply, and a ceramic capacitor that loses by the voltage: `keeps: #{ "0V": 1, "12V": 0.5, "25V": 0.2 }`. With one share, such as half of its value, the peak of a hot plug is too low.
 - `t.chart(["VIN", "I(L1)"], #{ levels: #{ "converter": "36V" } })` is a picture for the user, and `chart([#{ name, points }], ...)` lays variants over each other. For a decision take the numbers of `t.signal`: they are exact and cost less.
 - When a limit has to hold after later changes too, write the same circuit as a test of the type `Simulation`, or `FrequencyResponse` for an impedance or a gain.
 - When the first result surprises you, look at `c.parts`, and estimate the size with a formula.

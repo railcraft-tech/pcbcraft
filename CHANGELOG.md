@@ -11,6 +11,8 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `pcbcraft --version`, the JSON of `tests run`, a saved baseline, and the record of `export evidence` say which build it is: `0.1.0 (a03e14b)`. When another build than the one of the baseline finds something new or gone, a note says so.
 - `ResistorPower` and `VoltageRating` take `headrooms`, a headroom for single parts: `{"C103": 1.3}`. The part is still judged, and its line says so.
 - `components show` says with `fetchedAt` of which day the stock and the price of the card are.
+- `keeps` takes the share of a ceramic capacitor at several voltages, such as `{"0V": 1, "12V": 0.5, "25V": 0.2}`, in `Simulation`, `PortImmunity`, `FrequencyResponse`, and scripts. One number for all voltages made the peak of a hot plug too low. A note says when the voltage goes beyond the last one.
+- `PortImmunity` says which share of a pulse each diode takes.
 - `kicad update-pcb` lists in `padSettings` what somebody had set on the pads of a part that gets a footprint, such as a solid connection to a zone, and whether it was kept. `--reset-pads` takes the pads as the library has them.
 - Scripts: a `Shape` of a closed board outline or cutout has `segments`, its lines and arcs with their ends. `ends` is there for every line and arc that somebody drew, on any layer.
 - `board summary --overview` returns the outline, layers, and counts. Use `--limit` and `--offset` to page through footprints and nets. MCP accepts the same options through `board_summary`.
@@ -24,6 +26,10 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `CplRotation` knows the plus and the minus of more parts: pins called `+` and `-`, and pad 1 of KiCad's `D_…`, `LED_…`, and `CP_…`. It no longer asks to turn an LED or an electrolytic capacitor that lies right.
 - `CatalogValue` reads a value with more in it than the number, such as `1uF 50V`, and names everything that is wrong with a part, not only the first thing.
 - A part without a tolerance or a rating in the catalog is a test without a result, and a baseline keeps it, because the next run misses the same fact.
+- The script `hot-plug` lets the capacitance of a ceramic capacitor fall while the voltage rises, before it took half of the value. Its peaks are higher now: 13.1 V instead of 9.9 V on one board at 5 V. Give it the curve of your capacitor, because the usual one is an estimate.
+- `EMCValidator`, `port-protection` no longer says "nothing before" a chip when a capacitor or two diodes are there. It names what is there and what would be enough.
+- `EMCValidator`, `port-protection`: two diodes, one to ground and one to a supply, protect a pin when that supply has 1 µF or a clamp. That also holds for two in one body, such as a BAV99, for which the name of the supply was enough before.
+- `EMCValidator`, `port-protection` names the clamps whose voltage nobody compared with what the chip bears. The line stays green; `PortImmunity` makes the comparison.
 - `kicad update-pcb --refresh` keeps how pads join a zone, their clearances, margins, and teardrops, where the library says nothing about them. They were lost without a word.
 - `kicad update-pcb`: with another footprint of the same size, a text that was moved or changed on the board stays as it is. Otherwise `notes` names it.
 - `b.texts()` also lists texts without an id, with `textId: ()`. `set_text` says what is wrong with such a text, and `kicad update-pcb --refresh` gives it an id.

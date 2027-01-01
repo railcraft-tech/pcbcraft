@@ -10,7 +10,7 @@ A piece of the circuit over time, calculated by [ngspice](https://ngspice.source
   "spec": {
     "project": "../../board.kicad_pro",
     "schematic": {
-      "C1": { "keeps": 0.5, "esr": "5mΩ" },
+      "C1": { "keeps": { "0V": 1, "20V": 0.5, "50V": 0.15 }, "esr": "5mΩ" },
       "C2": { "esr": "0.3Ω" }
     },
     "parts": {
@@ -32,7 +32,7 @@ A piece of the circuit over time, calculated by [ngspice](https://ngspice.source
 
 | Key | Meaning |
 |---|---|
-| `schematic` | Resistors, capacitors, inductors, and beads of the schematic, by reference. They have its nets and values. The map says what they are in use, with the keys of [the script methods](../scripting-api/Circuit.md#parts), and `keeps` for the share of the value that is left. `{}` takes a part as it is. A bead whose value in the schematic is a part number needs its ohms at 100 MHz: `"FB1": { "value": "600R", "resistance": "0.4Ω" }` |
+| `schematic` | Resistors, capacitors, inductors, and beads of the schematic, by reference. They have its nets and values. The map says what they are in use, with the keys of [the script methods](../scripting-api/Circuit.md#parts), such as `keeps` for the share of the value that is left. `{}` takes a part as it is. A bead whose value in the schematic is a part number needs its ohms at 100 MHz: `"FB1": { "value": "600R", "resistance": "0.4Ω" }` |
 | `parts` | What the rest of the world does: the source, the cable, the load. `kind` is `resistor`, `capacitor`, `inductor`, `bead`, `diode`, `mosfet`, `voltage`, `current`, or `load`. `nets` and the other keys are those of the script method with this name. An inductor can have `layout` in place of `value`: a pad such as `"D1.2"`, and then it is the copper from there to the plane of its second net, [as the board has it](PortImmunity.md#the-way-to-the-ground) |
 | `time`, `step` | How long, and the longest step of the calculation |
 | `ground` | The net that voltages are counted from, `GND` by default |
@@ -50,6 +50,6 @@ The signal is a net, two nets such as `["VIN", "OUT"]`, or a current such as `"I
 
 Every limit is a line that starts with its name, so a skip is `Simulation.peak`. A value outside of its limits fails. One that is still on its way to its limit when the time is over is a warning, and so is a signal that is still beyond the level of `longest`: take a longer `time`. One that still moves and cannot get there passes, with a note that its highest or lowest value is not known yet.
 
-Each line also notes what the simulation leaves out: parts without ESR, and other parts on the same nets. **A line that passes is only as good as the values in the file.** A ceramic capacitor has 30 to 80 % of its value left under voltage, and with less of it the peak is higher. So write into `keeps` what the datasheet says for this voltage: 0.5 of 10 uF is 5 uF. `keeps` still follows the schematic, so the test sees when somebody puts a smaller capacitor there. A `value` in the file hides such a change.
+Each line also notes what the simulation leaves out: parts without ESR, and other parts on the same nets. **A line that passes is only as good as the values in the file.** A ceramic capacitor loses 20 to 70 % of its value under voltage, and sometimes more. So write into `keeps` what the datasheet says. One share, such as 0.5, is for a voltage that hardly changes. For a hot plug, a surge, or a supply that falls, give it [the shares at several voltages](../scripting-api/Circuit.md#keeps): with the share at the working voltage alone, a peak comes out too low, and the time that a supply holds on too short. A note says when the voltage goes beyond the last of them. `keeps` still follows the schematic, so the test sees when somebody puts a smaller capacitor there. A `value` in the file hides such a change.
 
 Without ngspice the test has [no result](../tests.md#a-test-without-a-result), which counts as failed. Leave the file out of the group that runs on a computer without it: `pcbcraft tests init type Simulation hot-plug` writes a skeleton and adds it to `quick`, and with `--group simulated` to that group instead. It also needs `kicad-cli`, the schematic, and the board, as the other tests of nets do.

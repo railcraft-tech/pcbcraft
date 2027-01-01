@@ -18,24 +18,16 @@ use crate::ports::BoardSource;
 pub(crate) struct CircuitSpec {
     pub project: String,
     ground: Option<String>,
-    /// Parts of the schematic, with what they are in use.
+    /// Parts of the schematic, with what they are in use. Unlike another `value`,
+    /// `keeps` still sees a change of the schematic.
     #[serde(default)]
-    schematic: BTreeMap<String, Taken>,
+    schematic: Known,
     /// What the rest of the world does to them.
     #[serde(default)]
     parts: BTreeMap<String, Added>,
     /// What came from the board, for a person.
     #[serde(skip)]
     measured: Vec<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct Taken {
-    /// The share of its value that it has in use. Unlike another `value` it still
-    /// sees a change of the schematic.
-    keeps: Option<f64>,
-    #[serde(flatten)]
-    changes: Map<String, Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -63,6 +55,7 @@ const UNKNOWN_HENRIES: f64 = 1e-9;
 /// The properties of a `spec` with a circuit, together with those of its own.
 pub(crate) fn with_circuit(own: Value) -> Value {
     let kinds = PartKind::ALL.map(PartKind::name);
+    let share = json!({ "type": "number", "exclusiveMinimum": 0, "maximum": 1 });
     let mut all = json!({
         "project": { "type": "string", "minLength": 1 },
         "ground": { "type": "string", "minLength": 1 },
@@ -70,7 +63,16 @@ pub(crate) fn with_circuit(own: Value) -> Value {
             "type": "object",
             "additionalProperties": {
                 "type": "object",
-                "properties": { "keeps": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 } },
+                "properties": {
+                    // One share, or one for each of several voltages.
+                    "keeps": {
+                        "type": ["number", "object"],
+                        "exclusiveMinimum": 0,
+                        "maximum": 1,
+                        "minProperties": 2,
+                        "additionalProperties": share
+                    }
+                },
                 // A value of its own has nothing to keep.
                 "not": { "required": ["keeps", "value"] }
             }
@@ -144,16 +146,7 @@ impl CircuitSpec {
     }
 
     pub fn circuit(&self, graph: &NetGraph) -> Result<Circuit> {
-        let taken = self.schematic.iter();
-        let known = taken.map(|(name, own)| (name.clone(), own.changes.clone()));
-        let known: Known = known.collect();
-        let mut circuit = Circuit::from_graph(graph, &known, self.ground.as_deref())?;
-        for (name, own) in &self.schematic {
-            // One that is not fitted is not there to be changed.
-            if let Some(share) = own.keeps.filter(|_| circuit.has(name)) {
-                circuit.keep(name, share).with_context(|| name.clone())?;
-            }
-        }
+        let mut circuit = Circuit::from_graph(graph, &self.schematic, self.ground.as_deref())?;
         for (name, part) in &self.parts {
             let mut kinds = PartKind::ALL.into_iter();
             let kind = kinds.find(|kind| kind.name() == part.kind);
@@ -198,7 +191,7 @@ impl CircuitSpec {
 
     #[cfg(test)]
     pub fn take(&mut self, reference: &str) {
-        self.schematic.insert(reference.into(), Taken::default());
+        self.schematic.insert(reference.into(), Map::new());
     }
 }
 

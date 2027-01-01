@@ -59,7 +59,7 @@ A circuit made of the drawn parts alone rings forever or not at all. What decide
 
 | Thing | Add |
 |---|---|
-| Ceramic capacitor | **30 to 80 % of its value is left under voltage.** Look into the datasheet; without it calculate with 50 %, and at more than half of its rated voltage with 30 %. ESR 2 to 10 mΩ, ESL 1 nH with its connections; when there is a board, `b.inductance("U1.6", "GND")` says it for these tracks and vias |
+| Ceramic capacitor | **30 to 80 % of its value is left under voltage.** Look into the datasheet; without it calculate with 50 %, and at more than half of its rated voltage with 30 %: `keeps: 0.5`. **Where the voltage moves far (hot plug, surge), give points:** `keeps: #{ "0V": 1, "12V": 0.5, "25V": 0.2 }`. With the share at the working voltage the peak is too low. ESR 2 to 10 mΩ, ESL 1 nH with its connections; when there is a board, `b.inductance("U1.6", "GND")` says it for these tracks and vias |
 | Polymer, aluminium | ESR 10 to 50 mΩ, 0.1 to 1 Ω. Cold, an aluminium one has several times more |
 | Cable, both wires | 0.7 µH and 50 to 100 mΩ for each metre |
 | Track above a plane | L = Z0 · delay, C = delay / Z0: 50 Ω and 6 ps/mm are 0.3 nH and 0.12 pF for each mm. `b.impedance` gives both numbers |
@@ -84,7 +84,7 @@ Leave out what cannot matter at the speed of the question. 1 nH does nothing in 
 | Phase margin of a control loop, about | 65° | 60° | 50° | 43° | 33° | 23° | 11° |
 
 - **Frequency f of the ringing** gives the part that nobody drew: L = 1 / ((2πf)² · C). Add a known capacitor and f changes: then you have both L and C.
-- An LC circuit is calm when the resistance in series is about 2 · √(L/C). Below that it rings. A step into an undamped one goes to **twice** the step.
+- An LC circuit is calm when the resistance in series is about 2 · √(L/C). Below that it rings. A step into an undamped one goes to **twice** the step, and with a ceramic capacitor that loses by the voltage even higher.
 - What cures it is resistance and not more capacitance: a bigger ceramic moves the ringing to a lower frequency. A capacitor of 4 times the value with an ESR of √(L/C) stops it.
 - **A peak counts against the absolute maximum, not the nominal voltage.** Goal: below 80 % of the lowest rating.
 
@@ -131,17 +131,18 @@ c.voltage("supply", ["plug", "GND"], #{ step: [0, 5], at: "1us" });
 c.resistor("wire", ["plug", "cable"], "50mΩ");
 c.inductor("cable", ["cable", "+3V3"], "0.7uH");
 let worst = #{ volts: 0.0 };
-for keeps in [1.0, 0.5, 0.3] { for esr in ["2mΩ", "10mΩ"] { for metres in [0.5, 1.0, 2.0] {
-    c.set("C2", #{ value: 22e-6 * keeps, esr: esr });
+let curve = #{ "0V": 1, "5V": 0.5, "12V": 0.19, "24V": 0.08 };
+for keeps in [1.0, 0.5, 0.3, curve] { for esr in ["2mΩ", "10mΩ"] { for metres in [0.5, 1.0, 2.0] {
+    c.set("C2", #{ keeps: keeps, esr: esr });
     c.set("cable", #{ value: 0.7e-6 * metres });
     c.set("wire", #{ value: 0.05 * metres });
     let top = c.transient(#{ time: "200us" }).signal("+3V3").max;
     if top > worst.volts { worst = #{ volts: top, keeps: keeps, esr: esr, metres: metres }; }
 } } }
-worst                                   // 9.2 V, with the *shortest* cable and the least capacitance
+worst                                   // 11.3 V, with the *shortest* cable and the curve
 ```
 
-The short cable is the worst here because it has the least resistance.
+The short cable is the worst here because it has the least resistance. Without the curve the worst would be 9.2 V: none of the single shares comes near the peak.
 
 ## When `spice_run` is right
 

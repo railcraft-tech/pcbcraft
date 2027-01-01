@@ -603,12 +603,22 @@ fn ngspice_scripts_answer() {
 
     let plug = sheets.json("hot-plug", &["net=+3V3", "volts=20"]);
     let peak = |report: &Value, which: &str| number(&report[which]["peakVolts"]);
-    assert!((28.0..40.0).contains(&peak(&plug, "asBuilt")), "{plug}");
+    assert!((35.0..36.5).contains(&peak(&plug, "asBuilt")), "{plug}");
     assert!((20.0..23.0).contains(&peak(&plug, "damped")), "{plug}");
-    assert_eq!(plug["assumed"]["C2"]["value"], 11e-6);
-    let real = "real={\"C2\":{\"value\":\"4uF\",\"esr\":\"5mΩ\"}}";
-    let less = sheets.json("hot-plug", &["net=+3V3", "volts=20", real]);
-    assert!(peak(&less, "asBuilt") > peak(&plug, "asBuilt"), "{less}");
+    assert_eq!(plug["assumed"]["C2"]["value"], 22e-6);
+    let keeps = json!({ "0V": 1, "20.0V": 0.5, "40.0V": 0.25 });
+    assert_eq!(plug["assumed"]["C2"]["keeps"], keeps);
+    // With one value for every voltage the peak is too low, even with less than
+    // the curve has at the peak.
+    for farads in ["4uF", "11uF", "22uF"] {
+        let real = format!(r#"real={{"C2":{{"value":"{farads}"}}}}"#);
+        let one = sheets.json("hot-plug", &["net=+3V3", "volts=20", &real]);
+        assert!(peak(&one, "asBuilt") < peak(&plug, "asBuilt"), "{one}");
+    }
+    let real = r#"real={"C2":{"keeps":{"0V":1,"50V":0.9}}}"#;
+    let known = sheets.json("hot-plug", &["net=+3V3", "volts=20", real]);
+    assert_eq!(known["assumed"]["C2"]["value"], 22e-6);
+    assert!(peak(&known, "asBuilt") < peak(&plug, "asBuilt"), "{known}");
 
     // The picture comes beside the same answer.
     for (script, args) in [

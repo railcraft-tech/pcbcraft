@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use pcbcraft_application::ports::{FootprintStore, SavedFootprint};
+use pcbcraft_application::ports::FootprintStore;
 use pcbcraft_domain::easyeda::{
     Drill, Layer, LibraryFootprint, ModelPlacement, PadKind, PadShape, Poly,
 };
@@ -15,26 +15,6 @@ use crate::sexp_util::child_atom;
 
 const FORMAT_VERSION: &str = "20260206";
 
-pub fn write_footprint(
-    pretty_dir: &Path,
-    shapes_dir: &Path,
-    footprint: &LibraryFootprint,
-    placement: Option<&ModelPlacement>,
-    step: Option<&[u8]>,
-    model_uri: &str,
-) -> Result<SavedFootprint> {
-    fs::create_dir_all(pretty_dir).with_context(|| format!("creating {}", pretty_dir.display()))?;
-    let footprint_path = pretty_dir.join(format!("{}.kicad_mod", footprint.name));
-    let text = render_footprint(footprint, placement.filter(|_| step.is_some()), model_uri);
-    fs::write(&footprint_path, text)
-        .with_context(|| format!("writing {}", footprint_path.display()))?;
-    let step_path = step.map(|bytes| write_model(shapes_dir, &footprint.name, bytes));
-    Ok(SavedFootprint {
-        footprint_path,
-        step_path: step_path.transpose()?,
-    })
-}
-
 fn write_model(shapes_dir: &Path, name: &str, step: &[u8]) -> Result<PathBuf> {
     fs::create_dir_all(shapes_dir).with_context(|| format!("creating {}", shapes_dir.display()))?;
     let path = shapes_dir.join(format!("{name}.step"));
@@ -42,10 +22,10 @@ fn write_model(shapes_dir: &Path, name: &str, step: &[u8]) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The text of a footprint. `model` is where its model goes and how its file is called.
 pub fn render_footprint(
     footprint: &LibraryFootprint,
-    placement: Option<&ModelPlacement>,
-    model_uri: &str,
+    model: Option<(&ModelPlacement, &str)>,
 ) -> String {
     let mut out = String::new();
     let mut ids = 1u32;
@@ -181,10 +161,10 @@ pub fn render_footprint(
         out.push('\n');
     }
     out.push_str("\t(embedded_fonts no)\n");
-    if let Some(placement) = placement {
+    if let Some((placement, file)) = model {
         out.push_str(&format!(
             "\t(model {}\n\t\t(offset\n\t\t\t(xyz {} {} {})\n\t\t)\n\t\t(scale\n\t\t\t(xyz 1 1 1)\n\t\t)\n\t\t(rotate\n\t\t\t(xyz {} {} {})\n\t\t)\n\t)\n",
-            quote(model_uri),
+            quote(file),
             num(placement.offset[0]),
             num(placement.offset[1]),
             num(placement.offset[2]),
@@ -387,15 +367,14 @@ impl FootprintStore for EasyedaLibrary {
     fn save(
         &self,
         pretty_dir: &Path,
-        shapes_dir: &Path,
         footprint: &LibraryFootprint,
-        placement: Option<&ModelPlacement>,
-        step: Option<&[u8]>,
-        model_uri: &str,
-    ) -> Result<SavedFootprint> {
-        write_footprint(
-            pretty_dir, shapes_dir, footprint, placement, step, model_uri,
-        )
+        model: Option<(&ModelPlacement, &str)>,
+    ) -> Result<()> {
+        fs::create_dir_all(pretty_dir)
+            .with_context(|| format!("creating {}", pretty_dir.display()))?;
+        let path = pretty_dir.join(format!("{}.kicad_mod", footprint.name));
+        fs::write(&path, render_footprint(footprint, model))
+            .with_context(|| format!("writing {}", path.display()))
     }
 
     fn save_model(&self, shapes_dir: &Path, name: &str, step: &[u8]) -> Result<PathBuf> {
@@ -438,12 +417,10 @@ mod tests {
     #[test]
     fn the_footprint_is_kicad_10_and_the_pads_sit_near_the_origin() {
         let footprint = sample();
-        let placement = place_model(footprint.model.as_ref().unwrap(), None);
-        let text = render_footprint(
-            &footprint,
-            Some(&placement),
-            "${KIPRJMOD}/.pcbcraft/EasyEDA.3dshapes/R0805.step",
-        );
+        let spec = footprint.model.as_ref().unwrap();
+        let placement = place_model(&footprint, spec, None, None);
+        let file = "${KIPRJMOD}/.pcbcraft/EasyEDA.3dshapes/R0805.step";
+        let text = render_footprint(&footprint, Some((&placement, file)));
         assert!(text.contains("(version 20260206)"));
         assert!(text.contains("(generator \"pcbcraft\")"));
         assert!(text.contains("(attr smd)"));
@@ -473,7 +450,7 @@ mod tests {
             }),
         )
         .unwrap();
-        let text = render_footprint(&footprint, None, "");
+        let text = render_footprint(&footprint, None);
         // The EasyEDA canvas and KiCad both count y downwards.
         assert!(text.contains("(at 0 -2.54 90)"), "{text}");
         assert!(text.contains("(at 0 2.54)"), "{text}");

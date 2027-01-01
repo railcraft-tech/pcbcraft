@@ -4,10 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
-use pcbcraft_domain::easyeda::{self, LibraryFootprint, ModelSpec};
+use pcbcraft_domain::easyeda::{self, LibraryFootprint, ModelPlacement, ModelSpec};
 use pcbcraft_domain::parts::lcsc_number;
 
-use crate::ports::{CadDocument, EasyedaCad, FootprintStore};
+use crate::ports::{CadDocument, EasyedaCad, FootprintStore, SolidSource};
 
 #[derive(Debug, Clone)]
 pub struct DownloadJob {
@@ -61,13 +61,19 @@ pub fn kicad_alias(anchor: &Path, target: &Path) -> String {
 /// EasyEDA knows this for certain. A refusal is an error of the source.
 const NO_DRAWING: &str = "EasyEDA has no drawing of this number. One of the same maker in the same package may fit: search for the number to learn both, then for the package with `-p manufacturer=…` and `-p package=…`";
 
+/// EasyEDA turns a model as it fits its own drawing, and nobody knows how the other
+/// one lies.
+const ANOTHER_DRAWING: &str = "the 3D file is another drawing of this part than the one EasyEDA shows. It is in the middle of the footprint, but it can be turned the wrong way: look at pin 1 in the 3D viewer";
+
+/// `solids` reads the STEP files, to place them.
 pub fn download_models(
     job: &DownloadJob,
     source: &impl EasyedaCad,
     store: &impl FootprintStore,
+    solids: &dyn SolidSource,
 ) -> DownloadReport {
     let parts = job.ids.iter();
-    let parts = parts.map(|raw| one_part(raw, job, source, store));
+    let parts = parts.map(|raw| one_part(raw, job, source, store, solids));
     let parts: Vec<PartOutcome> = parts.collect();
     let is_saved = parts.iter().any(|part| part.footprint.is_some());
     let lib_uri = is_saved.then(|| kicad_alias(&job.anchor, &job.pretty_dir));
@@ -97,6 +103,7 @@ fn one_part(
     job: &DownloadJob,
     source: &impl EasyedaCad,
     store: &impl FootprintStore,
+    solids: &dyn SolidSource,
 ) -> PartOutcome {
     let Some(lcsc) = lcsc_number(raw) else {
         return failed(raw.trim(), "LCSC number must look like C12345");
@@ -104,7 +111,7 @@ fn one_part(
     let saved = match source.component(&lcsc) {
         Ok(CadDocument::Found(result)) => match easyeda::convert(&lcsc, &result) {
             Ok(footprint) if job.models_only => only_model(&footprint, job, source, store),
-            Ok(footprint) => with_footprint(&footprint, job, source, store),
+            Ok(footprint) => with_footprint(&footprint, job, source, store, solids),
             Err(err) => Err(err.into()),
         },
         Ok(CadDocument::Missing) => Err(anyhow!(NO_DRAWING)),
@@ -120,12 +127,11 @@ fn only_model(
     store: &impl FootprintStore,
 ) -> Result<PartOutcome> {
     let (_, step) = model_of(footprint, source)?;
-    let saved = store.save_model(&job.shapes_dir, &footprint.name, &step);
     Ok(PartOutcome {
         lcsc: footprint.lcsc.clone(),
         kind: PartKind::Model,
         footprint: None,
-        step: Some(saved.context("could not write the model")?),
+        step: Some(save_model(footprint, &step, job, store)?),
         notes: Vec::new(),
     })
 }
@@ -135,42 +141,73 @@ fn with_footprint(
     job: &DownloadJob,
     source: &impl EasyedaCad,
     store: &impl FootprintStore,
+    solids: &dyn SolidSource,
 ) -> Result<PartOutcome> {
     let mut notes = Vec::new();
-    let model = match model_of(footprint, source) {
-        Ok(model) => Some(model),
-        Err(err) => {
-            notes.push(format!("{err:#}"));
-            None
+    let mut model = None;
+    match model_of(footprint, source) {
+        Ok((spec, step)) => {
+            let path = save_model(footprint, &step, job, store)?;
+            let obj = source.obj(&spec.uuid).ok().flatten();
+            let (placement, note) = placed(footprint, spec, obj.as_deref(), &path, solids);
+            notes.extend(note);
+            model = Some((placement, path));
         }
-    };
-    let placement = model.as_ref().map(|(spec, _)| {
-        let obj = source.obj(&spec.uuid).ok().flatten();
-        easyeda::place_model(spec, obj.as_deref())
-    });
-    if placement.as_ref().is_some_and(|own| !own.bounds_known) {
-        notes.push("3D model placed without its size; check it in the 3D viewer".to_string());
+        Err(err) => notes.push(format!("{err:#}")),
     }
     let shapes_uri = kicad_alias(&job.anchor, &job.shapes_dir);
-    let saved = store.save(
-        &job.pretty_dir,
-        &job.shapes_dir,
-        footprint,
-        placement.as_ref(),
-        model.as_ref().map(|(_, step)| step.as_slice()),
-        &format!("{shapes_uri}/{}.step", footprint.name),
-    );
-    let saved = saved.context("could not write the footprint")?;
+    let file = format!("{shapes_uri}/{}.step", footprint.name);
+    let placement = model.as_ref().map(|(own, _)| (own, file.as_str()));
+    let saved = store.save(&job.pretty_dir, footprint, placement);
+    saved.context("could not write the footprint")?;
     Ok(PartOutcome {
         lcsc: footprint.lcsc.clone(),
-        kind: match saved.step_path {
+        kind: match model {
             Some(_) => PartKind::Model,
             None => PartKind::Footprint,
         },
         footprint: Some(format!("EasyEDA:{}", footprint.name)),
-        step: saved.step_path,
+        step: model.map(|(_, path)| path),
         notes,
     })
+}
+
+/// Where the model goes, by the file at `path`, and what somebody should look at.
+fn placed(
+    footprint: &LibraryFootprint,
+    spec: &ModelSpec,
+    obj: Option<&str>,
+    path: &Path,
+    solids: &dyn SolidSource,
+) -> (ModelPlacement, Option<String>) {
+    let file = solids.file(path).map(|solid| {
+        // The y of a file points up, and that of a board down.
+        let points = solid.points.iter().map(|own| [own.x, -own.y, own.z]);
+        points.collect::<Vec<_>>()
+    });
+    let step = file.as_ref().ok().map(Vec::as_slice);
+    let placement = easyeda::place_model(footprint, spec, obj, step);
+    let note = match file {
+        _ if !placement.bounds_known => {
+            Some("3D model placed without its size; check it in the 3D viewer".into())
+        }
+        _ if placement.is_another_drawing => Some(ANOTHER_DRAWING.into()),
+        Ok(_) => None,
+        Err(err) => Some(format!(
+            "3D model placed by the drawing that EasyEDA shows, and not by its file: {err:#}"
+        )),
+    };
+    (placement, note)
+}
+
+fn save_model(
+    footprint: &LibraryFootprint,
+    step: &[u8],
+    job: &DownloadJob,
+    store: &impl FootprintStore,
+) -> Result<PathBuf> {
+    let saved = store.save_model(&job.shapes_dir, &footprint.name, step);
+    saved.context("could not write the model")
 }
 
 /// The model of a footprint and its STEP file, or why there is none.
@@ -199,10 +236,13 @@ fn failed(lcsc: &str, note: &str) -> PartOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ports::CadDocument;
+    use crate::ports::{CadDocument, PartModels};
+    use pcbcraft_domain::geometry::BarePlate;
+    use pcbcraft_domain::solid::{Solid, Vector};
     use serde_json::json;
     use std::cell::RefCell;
     use std::collections::HashMap;
+    use std::sync::Arc;
 
     struct Source {
         documents: HashMap<String, CadDocument>,
@@ -240,17 +280,14 @@ mod tests {
         fn save(
             &self,
             _: &Path,
-            _: &Path,
-            footprint: &pcbcraft_domain::easyeda::LibraryFootprint,
-            _: Option<&pcbcraft_domain::easyeda::ModelPlacement>,
-            step: Option<&[u8]>,
-            _: &str,
-        ) -> Result<crate::ports::SavedFootprint> {
-            self.saved.borrow_mut().push(footprint.name.clone());
-            Ok(crate::ports::SavedFootprint {
-                footprint_path: PathBuf::from(format!("{}.kicad_mod", footprint.name)),
-                step_path: step.map(|_| PathBuf::from(format!("{}.step", footprint.name))),
-            })
+            footprint: &LibraryFootprint,
+            model: Option<(&ModelPlacement, &str)>,
+        ) -> Result<()> {
+            let file = model.map_or("", |(_, file)| file);
+            let height = model.map_or(0.0, |(own, _)| own.offset[2]);
+            let own = format!("{} {file} {height}", footprint.name);
+            self.saved.borrow_mut().push(own);
+            Ok(())
         }
 
         fn save_model(&self, shapes_dir: &Path, name: &str, _: &[u8]) -> Result<PathBuf> {
@@ -264,6 +301,30 @@ mod tests {
             Ok(())
         }
     }
+
+    /// The box that every file holds, or no program that reads one.
+    struct Solids(Option<[[f64; 3]; 2]>);
+
+    impl SolidSource for Solids {
+        fn models(&self, _: &Path, _: &dyn Fn(&str) -> bool) -> Result<Vec<PartModels>> {
+            unreachable!("there is no board")
+        }
+
+        fn file(&self, _: &Path) -> Result<Arc<Solid>> {
+            let corners = self.0.context("there is no KiCad")?;
+            Ok(Arc::new(Solid {
+                points: corners.map(|[x, y, z]| Vector::new(x, -y, z)).to_vec(),
+                ..Solid::default()
+            }))
+        }
+
+        fn board(&self, _: &BarePlate) -> Result<Arc<Solid>> {
+            unreachable!("there is no board")
+        }
+    }
+
+    /// As the mesh of [`Source`].
+    const ALIKE: Solids = Solids(Some([[0.0; 3], [2.0, 2.0, 1.0]]));
 
     fn drawing(uuid: Option<&str>) -> CadDocument {
         let mut shapes = vec!["PAD~RECT~3990~3000~10~10~1~~1~0~~0~id~0~~Y~0".to_string()];
@@ -305,7 +366,7 @@ mod tests {
             saved: RefCell::new(Vec::new()),
             fail_register: false,
         };
-        let report = download_models(&job(), &source, &store);
+        let report = download_models(&job(), &source, &store, &ALIKE);
         assert_eq!(report.parts[0].kind, PartKind::Model);
         assert_eq!(report.parts[0].lcsc, "C2040");
         assert_eq!(report.parts[0].footprint.as_deref(), Some("EasyEDA:R0805"));
@@ -317,10 +378,38 @@ mod tests {
         );
         assert_eq!(report.parts[2].kind, PartKind::Failed);
         assert_eq!(report.parts[2].lcsc, "nope");
-        assert_eq!(store.saved.borrow().len(), 2);
+        let file = "${KIPRJMOD}/.pcbcraft/EasyEDA.3dshapes/R0805.step";
+        assert_eq!(
+            *store.saved.borrow(),
+            [format!("R0805 {file} 0"), "R0805  0".into()]
+        );
         let library = "${KIPRJMOD}/.pcbcraft/EasyEDA.pretty";
         assert_eq!(report.lib_uri.as_deref(), Some(library));
         assert!(report.registered.is_some());
+    }
+
+    #[test]
+    fn a_model_is_placed_by_its_file() {
+        let source = Source {
+            documents: HashMap::from([("C2040".into(), drawing(Some("model-1")))]),
+            steps: HashMap::from([("model-1".into(), b"ISO-10303-21;".to_vec())]),
+            fail_step: false,
+        };
+        let sunk = Solids(Some([[0.0, 0.0, 0.25], [2.0, 2.0, 1.25]]));
+        for (solids, height, word) in [
+            (&sunk, "-0.25", "look at pin 1"),
+            (&Solids(None), "0", "there is no KiCad"),
+        ] {
+            let store = Store {
+                saved: RefCell::new(Vec::new()),
+                fail_register: false,
+            };
+            let report = download_models(&job(), &source, &store, solids);
+            let notes = &report.parts[0].notes;
+            assert!(notes.len() == 1 && notes[0].contains(word), "{notes:?}");
+            let saved = store.saved.borrow();
+            assert!(saved[0].ends_with(&format!(".step {height}")), "{saved:?}");
+        }
     }
 
     #[test]
@@ -341,7 +430,7 @@ mod tests {
             models_only: true,
             ..job()
         };
-        let report = download_models(&job, &source, &store);
+        let report = download_models(&job, &source, &store, &ALIKE);
         let model = PathBuf::from("/proj/.pcbcraft/EasyEDA.3dshapes/R0805.step");
         assert_eq!(report.parts[0].step, Some(model));
         assert_eq!(report.parts[1].kind, PartKind::Failed);
@@ -375,7 +464,7 @@ mod tests {
             saved: RefCell::new(Vec::new()),
             fail_register: false,
         };
-        let report = download_models(&job(), &Refusal, &store);
+        let report = download_models(&job(), &Refusal, &store, &ALIKE);
         assert_eq!(report.parts[0].notes, ["HTTP 403"]);
         assert_eq!(report.parts[1].notes, [NO_DRAWING]);
     }

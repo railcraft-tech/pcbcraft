@@ -57,6 +57,7 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `JLCPCBDFM`, `body-to-edge` leaves out what has no body: a pad for a wire, a test point, a jumper.
 - The box of a text is as large as its letters, before it had up to 0.15 mm to spare. `JLCPCBDFM`, `silk-to-pad` finds fewer texts beside pads that are far enough. Findings about texts have another place, so save your baseline again.
 - `.pcbcraft/` gets a `.gitignore` with its first file, so a command that only reads a board leaves nothing that Git shows. The cards of the parts and downloaded footprints are still seen, because a project may keep them. A `.gitignore` of yours stays as it is.
+- `parts download-model` places a 3D model by its own file, which KiCad reads. Before, it took the other drawing that EasyEDA has of a part, and a model such as that of C7502711 was 0.26 mm deep in the board. Where the two differ, a note says to look at pin 1.
 - `spice run` names in `messages` the lines that do nothing there, such as `.meas`, and how to write them. Before, the answer came without their number and without a word.
 - The script `hot-plug` takes what is behind the net, `more=["F1","FB1"]`, and `clamps`, and says with `behind` how high each of the next nets goes. Before, it only knew the net itself, which a chip behind a fuse or a clamp never sees like that.
 - The script `emi-filter` warns in `notes` when `net` looks like the side of the cable, because a connector is on it and none on the other side.

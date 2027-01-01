@@ -44,7 +44,7 @@ pub use circuit_simulator::CircuitSimulator;
 pub use component_store::{ComponentStore, StoredCard, Usage};
 pub use draft_checker::{DraftChecker, DraftFindings};
 pub use drawing_renderer::DrawingRenderer;
-pub use easyeda::{CadDocument, EasyedaCad, FootprintStore, SavedFootprint};
+pub use easyeda::{CadDocument, EasyedaCad, FootprintStore};
 pub use fabrication::Fabrication;
 pub use field_solver::{FieldSolver, RawCase, RawFile, RawFiles, RawProgram, WaveRun, WaveSolver};
 pub use finding::{Finding, Held, Limit, Repair};

@@ -10,7 +10,7 @@ use pcbcraft_domain::parts::{
     add_param, parse_product_attributes, parse_product_attributes_text, parse_spec,
     ProductAttributes,
 };
-use pcbcraft_kicad::EasyedaLibrary;
+use pcbcraft_kicad::{EasyedaLibrary, KiCad};
 use pcbcraft_suppliers::{JlcpcbDatasheets, LcscCatalog, LcscDatasheets, PcbwayCatalog};
 
 use super::args::{AltArgs, DatasheetArgs, DownloadArgs, OutputFormat, SearchArgs};
@@ -252,7 +252,12 @@ fn download_result(cwd: &Path, args: &DownloadArgs, color: bool) -> Result<Outco
         table,
         models_only: args.models_only,
     };
-    let report = download_models(&job, &providers::easyeda(), &EasyedaLibrary);
+    let report = download_models(
+        &job,
+        &providers::easyeda(),
+        &EasyedaLibrary,
+        &KiCad::from_env(),
+    );
     let failed = report
         .parts
         .iter()

@@ -50,5 +50,5 @@ mod waiting_change;
 pub use command::KiCadCli;
 pub use components_db::{ProjectCards, SqliteComponents};
 pub use fabrication::KiCad;
-pub use footprint_lib::{render_footprint, write_footprint, EasyedaLibrary};
+pub use footprint_lib::{render_footprint, EasyedaLibrary};
 pub use text_files::ProjectFiles;

@@ -45,11 +45,11 @@ pcbcraft tests run --group quick --save-baseline /tmp/before.json
 pcbcraft tests run --group quick --baseline /tmp/before.json
 ```
 
-The second run lists only new findings, and exit code 1 then means the edit added one. A finding whose position or value changed counts as new. Do not commit the file unless the user asks.
+The second run lists only new findings, and exit code 1 then means the edit added one. When the run says that the baseline is from another pcbcraft, something new can come from the program and not from the edit: save a baseline of the board before the edit with this program, and compare again. A finding whose position or value changed counts as new. Do not commit the file unless the user asks.
 
 ## A test without a result
 
-`No result, because there is no program ngspice` at the end of a run (`missing` in the data) means that these tests said nothing about the board. Tell the user which ones, and the hint that stands under it. Do not install a program unasked, do not put the test into `tests.skipped`, and do not call the board good. A baseline does not hide them either.
+`No result, because there is no program ngspice` at the end of a run (`missing` in the data) means that these tests said nothing about the board. Tell the user which ones, and the hint that stands under it. Do not install a program unasked, do not put the test into `tests.skipped`, and do not call the board good. A baseline does not hide them either. Only a missing fact, such as a part without a power rating, is known to a baseline: look for it in the datasheet, and tell the user.
 
 ## Scripts
 

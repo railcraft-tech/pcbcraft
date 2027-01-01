@@ -36,7 +36,7 @@ Your own [corrections](../exporting.md#correctionsyaml) are read from the file t
 
 A pin is on its pad when the middle of one lies on the other. So a pad that you drew longer, or some tenths of a millimetre off, is right, and a package with another pitch is not.
 
-A part with two pads fits in two ways, and the numbers do not help: which end of a diode is number 1 differs from one library to the next. Here the names of the pins count, such as `K` and `A`, and otherwise the dot or the bar on the silkscreen. So a coil with its dot at the wrong end is found although both numbers are right.
+A part with two pads fits in two ways, and the numbers do not help: which end of a diode is number 1 differs from one library to the next. Here the names of the pins count, such as `K` and `A` or `+` and `-`. Where they are numbers, a footprint named as in KiCad's libraries says it: pad 1 is the cathode of a `D_…` and an `LED_…`, and the plus of a `CP_…`. Otherwise the dot or the bar on the silkscreen counts. So a coil with its dot at the wrong end is found although both numbers are right.
 
 [Spare parts](../parts.md#spare-parts) are held against the pads too: *spare part of SW1*. A rule with `lcsc` turns only the spare part, and leaves the first one as it is.
 

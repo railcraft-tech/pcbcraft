@@ -29,7 +29,9 @@ No result, because there is no program ngspice: Simulation: hold-up, Simulation:
 FAILURES! (19 tests, 31 assertions, 2 without a result)
 ```
 
-A [baseline](#what-did-my-edit-break) never has such a test, and never makes it pass. What it holds about that test from an earlier run stays. In JUnit XML it is an `error` and not a `failure`. `EMCValidator.pair-impedance` only warns without Elmer, so that a computer without it does not fail a good board, and is named here too.
+A test has no result either when a fact is missing that somebody can write down: a part without a tolerance, without a power rating, or without a voltage rating in the catalog. `CatalogValue`, `ResistorPower`, and `VoltageRating` name the part and the fact.
+
+A [baseline](#what-did-my-edit-break) keeps a missing fact like every other finding, because the next run misses it too. The other tests without a result are never in it, and it never makes them pass: the program or the supplier can be there next time. What it holds about such a test from an earlier run stays. In JUnit XML it is an `error` and not a `failure`. `EMCValidator.pair-impedance` only warns without Elmer, so that a computer without it does not fail a good board, and is named here too.
 
 `pcbcraft tests list` and `tests init type` say at once when the program of a test is missing.
 
@@ -78,6 +80,8 @@ EOF
 ```
 
 `ok` is false when a test failed or a file could not run; warnings do not change it. A test [without a result](#a-test-without-a-result) has `noResult: true`, `summary.withoutResult` counts them, and `missing` lists each missing `program` with a `hint` how to get it and its `tests`. `broken` lists those files, each with its `problems`, and is missing when there are none. `tests` has one entry per printed line. Its `status` is `passed`, `failed`, `warning`, or `skipped`, and `notes` holds what the test says besides its findings, such as what it could not check. The terminal shows the notes under the line, also when it passes. `line` is the whole line when it says more than the name, usually what was measured: `peak VIN 0 V to 12 V`. The simulated tests also list in `held` each value that is inside its limit: `{ "what": "VIN", "value": 12.0, "max": 25.0, "unit": "V" }`, with `min` or `max`. `subtest` is the name `tests.skipped` takes; a line about the whole file has none. `file` is the test file, or the type for a single run.
+
+`program` is the build of pcbcraft that ran the tests, such as `0.1.0 (a03e14b)`: the version and the commit, with a `+` when the sources had changes that were not committed. `pcbcraft --version` prints the same.
 
 Every finding has `test`, `file`, `severity` (`error` or `warning`), and `message`. The rest is there when the test knows it:
 
@@ -188,4 +192,6 @@ pcbcraft tests run --baseline baseline.json
 
 The second run prints only findings that are not in the file, and ends with `Baseline: 2 new, 345 known, 1 gone`. Known failures do not fail the run: its exit code is 1 only when something new fails. All findings are compared, also those the text leaves out. A finding is known by its text, so one whose position or measured value changed counts as new.
 
-Both options work together: compare with the old file, then replace it. A baseline keeps the entries of test types that did not run, and of tests [without a result](#a-test-without-a-result), which are never saved or known themselves. `tests single-run` takes both options too, and so do the MCP tools, as `baseline` and `save_baseline`.
+A baseline says which build of pcbcraft made it. When another one compares and finds something new or gone, a note says so: a check that became stricter looks like a board that got worse. Save a baseline of the board as it was before with the new program to tell one from the other.
+
+Both options work together: compare with the old file, then replace it. A baseline keeps the entries of test types that did not run, and of tests [without a result](#a-test-without-a-result). `tests single-run` takes both options too, and so do the MCP tools, as `baseline` and `save_baseline`.

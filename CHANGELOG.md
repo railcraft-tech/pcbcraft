@@ -4,8 +4,11 @@ What changes for whoever uses pcbcraft, newest first. There are no numbered rele
 
 ## 2027-01-01
 
+Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among others.
+
 ### Added
 
+- `pcbcraft --version`, the JSON of `tests run`, a saved baseline, and the record of `export evidence` say which build it is: `0.1.0 (a03e14b)`. When another build than the one of the baseline finds something new or gone, a note says so.
 - `board summary --overview` returns the outline, layers, and counts. Use `--limit` and `--offset` to page through footprints and nets. MCP accepts the same options through `board_summary`.
 - `tests run` and `tests single-run` accept `--summary` for JSON counts and a sample of findings, and `--report-json FILE` to save the complete report from that run. MCP uses `summary` and `report_json`.
 - `script api` and MCP `script_api` accept section links such as `Board.md#padreference-number`.
@@ -13,6 +16,10 @@ What changes for whoever uses pcbcraft, newest first. There are no numbered rele
 ### Changed
 
 - `EMCValidator` estimates inductance for `converter-loop` when `estimateInductance: true` is set in the check settings. The check still judges loop length and nearby capacitance. Older baselines with estimates continue to match their findings.
+- `export cpl` and `CplRotation`: the common rules by footprint, such as `^DFN-`, leave out a footprint with EasyEDA's name, such as `DFN-3L_L1.0-W0.6-P0.65-BR`. It lies right already, and was turned wrongly. The report names these parts. Rules for an LCSC number, of `--corrections`, and of `corrections.yaml` hold for it as before. **The CPL of a board with such parts changes.**
+- `CplRotation` knows the plus and the minus of more parts: pins called `+` and `-`, and pad 1 of KiCad's `D_…`, `LED_…`, and `CP_…`. It no longer asks to turn an LED or an electrolytic capacitor that lies right.
+- `CatalogValue` reads a value with more in it than the number, such as `1uF 50V`, and names everything that is wrong with a part, not only the first thing.
+- A part without a tolerance or a rating in the catalog is a test without a result, and a baseline keeps it, because the next run misses the same fact.
 - MCP gives the answer priority within its 256 KiB text limit and shortens long notes. Inline JSON from `geometry_dump` uses compact output.
 - Repeated net queries reuse the parsed graph, and `net dump` uses a per-layer point index to find copper contacts.
 

@@ -261,7 +261,7 @@ fn register_shape(registrar: &mut Registrar) {
     });
     registrar.getter("Shape", "id", |shape: &mut Shape| {
         let copper = shape.copper().map(|item| &item.id);
-        let print = || Some(&shape.board.print_with(shape.index)?.id);
+        let print = || shape.board.print_with(shape.index)?.id.as_ref();
         let id = copper.or_else(print);
         id.map_or(Dynamic::UNIT, |id| id.clone().into())
     });

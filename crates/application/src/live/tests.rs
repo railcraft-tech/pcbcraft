@@ -616,7 +616,7 @@ fn a_text_of_a_part_that_kicad_would_damage_changes_only_in_the_file() {
         let mut board = BoardGeometry::clone(plain.board());
         board.footprints[0].snags = snags;
         board.prints.push(Print {
-            id: "id-R1".into(),
+            id: Some("id-R1".into()),
             layer: "F.Fab".into(),
             part: Some("R1".into()),
             locked: false,

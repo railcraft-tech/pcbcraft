@@ -442,7 +442,8 @@ pub(super) fn with_texts_of(new: &str, old: &str, is_same: bool) -> Result<Strin
             None => edits.insert(last, format!("\n\t\t{}", child.text(old))),
         }
     }
-    Ok(edits.made_in(new))
+    // The old texts may have none, and then nothing could ever change them.
+    Ok(with_missing_ids(&edits.made_in(new)))
 }
 
 /// The text with other ids. Groups name those of their things, so they change too.
@@ -461,7 +462,11 @@ pub(super) fn with_ids(text: &str, mut new: impl FnMut() -> String) -> String {
 /// Every id in a library is there in each part that is made from it, so a part
 /// gets its own. Many libraries have none.
 fn with_new_ids(text: &str) -> String {
-    let text = &with_ids(text, || Uuid::new_v4().to_string());
+    with_missing_ids(&with_ids(text, || Uuid::new_v4().to_string()))
+}
+
+/// A footprint in which everything has an id that KiCad gives one.
+fn with_missing_ids(text: &str) -> String {
     let mut edits = Edits::default();
     let things = Form::first(text).map_or_else(Vec::new, |root| root.children(text));
     for thing in things {

@@ -13,7 +13,9 @@ use crate::schematic::{mm, units, Align, Style};
 /// listed, because its lines are the business of its library.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Print {
-    pub id: String,
+    /// None when the file has none, as in parts that came from a library
+    /// without ids. Nothing can change such a text, because nothing names it.
+    pub id: Option<String>,
     pub layer: String,
     /// The part whose footprint has it.
     pub part: Option<String>,
@@ -107,6 +109,10 @@ impl BoardGeometry {
 }
 
 impl Print {
+    pub fn has_id(&self, id: &str) -> bool {
+        self.id.as_deref() == Some(id)
+    }
+
     /// The same after its part went from one place to another.
     pub fn moved(&self, from: Placement, to: Placement) -> Self {
         let layer = match from.back != to.back {
@@ -302,7 +308,7 @@ mod tests {
 
     fn print(layer: &str) -> Print {
         Print {
-            id: "t".into(),
+            id: Some("t".into()),
             layer: layer.into(),
             part: Some("R1".into()),
             locked: false,

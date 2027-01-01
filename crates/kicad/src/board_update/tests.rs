@@ -345,6 +345,32 @@ fn a_part_gets_the_ids_that_its_library_does_not_have() {
     assert_eq!(ids.len(), 9, "{ids:?}");
 }
 
+/// Older versions of pcbcraft copied parts from libraries without ids as they
+/// were.
+#[test]
+fn a_refreshed_part_gets_the_ids_that_its_texts_never_had() {
+    let board = ["r", "v", "n"].iter().fold(BOARD.to_string(), |text, own| {
+        text.replacen(&format!("\t\t\t(uuid \"p1{own}\")\n"), "", 1)
+    });
+    let ids = |text: &str| -> Vec<Option<String>> {
+        let prints = parse_board(text).unwrap().prints.into_iter();
+        prints.map(|print| print.id).collect()
+    };
+    assert_eq!(ids(&board), [None, None, None]);
+    let wishes = Wishes {
+        refresh: ["R1".to_string()].into(),
+        ..Wishes::default()
+    };
+    let parts = [wanted("R1", "own:R", ["A", ""])];
+    let placed = placed_board(&board).unwrap();
+    let update = compare(&parts, &placed, &wishes);
+    let made = KiCad::from_env().updated(&board, &parts, &placed, &update, &library());
+    let made = made.unwrap().text;
+    let ids: BTreeSet<String> = ids(&made).into_iter().flatten().collect();
+    assert_eq!(ids.len(), 3, "{made}");
+    assert!(made.contains("(at 3 3 90)"), "{made}");
+}
+
 /// Whether a part can be moved depends on what its footprint has, so many kinds
 /// of them are tried.
 #[test]

@@ -345,7 +345,7 @@ impl Writer {
     }
 
     fn print(&mut self, print: &Print) {
-        self.string(&print.id);
+        self.opt_string(print.id.as_deref());
         self.string(&print.layer);
         self.opt_string(print.part.as_deref());
         self.u8(u8::from(print.locked));
@@ -536,7 +536,7 @@ impl<'a> Reader<'a> {
 
     /// `shapes` is how many the board has.
     fn print(&mut self, shapes: usize) -> Option<Print> {
-        let id = self.string()?;
+        let id = self.opt_string()?;
         let layer = self.string()?;
         let part = self.opt_string()?;
         let locked = self.u8()? != 0;

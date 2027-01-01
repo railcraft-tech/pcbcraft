@@ -362,12 +362,15 @@ fn a_file_of_somebody_else_is_never_written_over() {
         origins: Default::default(),
         left_out: Vec::new(),
     };
-    assert_eq!(kicad.write(&output, &made).unwrap().len(), 3);
+    let written = kicad.write(&output, &made).unwrap();
+    assert_eq!((written.files.len(), written.was_other), (3, false));
+    assert!(!kicad.write(&output, &made).unwrap().was_other);
     let without = MadePanel {
+        board: "(kicad_pcb (version 1))".into(),
         rules: None,
         ..made.clone()
     };
-    kicad.write(&output, &without).unwrap();
+    assert!(kicad.write(&output, &without).unwrap().was_other);
     assert!(!output.with_extension(RULES).exists());
     std::fs::write(dir.join("~own.kicad_pcb.lck"), "{}").unwrap();
     let error = kicad.write(&output, &made).unwrap_err().to_string();

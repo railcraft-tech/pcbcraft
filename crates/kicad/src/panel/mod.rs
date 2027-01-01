@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{bail, ensure, Context, Result};
-use pcbcraft_application::ports::{MadePanel, PanelFiles, PanelSource};
+use pcbcraft_application::ports::{MadePanel, PanelFiles, PanelSource, WrittenPanel};
 use pcbcraft_application::validate::relative_path;
 use pcbcraft_domain::geometry::OwnRules;
 use pcbcraft_domain::panel::{number_of, Panel};
@@ -203,8 +203,10 @@ impl PanelFiles for KiCad {
         })
     }
 
-    fn write(&self, output: &Path, made: &MadePanel) -> Result<Vec<PathBuf>> {
+    fn write(&self, output: &Path, made: &MadePanel) -> Result<WrittenPanel> {
         self.may_write(output)?;
+        let old = std::fs::read_to_string(output);
+        let was_other = old.is_ok_and(|old| old != made.board);
         let files = files(output, made);
         for (file, text) in &files {
             record::replace(file, text).with_context(|| format!("write {}", file.display()))?;
@@ -213,7 +215,10 @@ impl PanelFiles for KiCad {
             // Those of an older panel in the same place.
             record::clear(&output.with_extension(RULES))?;
         }
-        Ok(files.into_iter().map(|(file, _)| file).collect())
+        Ok(WrittenPanel {
+            files: files.into_iter().map(|(file, _)| file).collect(),
+            was_other,
+        })
     }
 }
 

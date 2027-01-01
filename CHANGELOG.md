@@ -14,6 +14,8 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `keeps` takes the share of a ceramic capacitor at several voltages, such as `{"0V": 1, "12V": 0.5, "25V": 0.2}`, in `Simulation`, `PortImmunity`, `FrequencyResponse`, and scripts. One number for all voltages made the peak of a hot plug too low. A note says when the voltage goes beyond the last one.
 - `PortImmunity` says which share of a pulse each diode takes.
 - `kicad update-pcb` lists in `padSettings` what somebody had set on the pads of a part that gets a footprint, such as a solid connection to a zone, and whether it was kept. `--reset-pads` takes the pads as the library has them.
+- `kicad update-pcb` lists in `titleBlock` where the title block of the board is not that of the main sheet, such as an old revision, which the Gerber job file has from the board. `--title` takes it over.
+- `kicad update-pcb` names the errors that the DRC had before (`drc.stayed`), and counts in `notes` the lines that somebody drew on a part and that went with its old footprint.
 - Scripts: `d.summary()`, `d.verify()`, and `apply` list with `alreadyThere` the new tracks and vias that the board has already.
 - Scripts: `d.verify()` and `apply` name with `stayed` the errors that were there before the draft, and `d.summary()` and `apply` name with `stillOpen` the nets that were.
 - Scripts: `unroute` names the pads of other parts that its tracks led to (`alsoAt`), and the tracks that stopped beside a pad and went too (`looseNear`).
@@ -40,6 +42,9 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `apply` leaves out a track or via that the board has already, before it refused the whole draft.
 - `unroute` of a part leaves the vias that a neighbour needs to reach a plane.
 - `JLCPCBDFM` and `panel make` judge a gap at a limit alike wherever it is on the board. A gap of exactly 0.005 mm was found on a panel and not on its board.
+- `JLCPCBDFM`, `body-to-edge` leaves out what has no body: a pad for a wire, a test point, a jumper.
+- A board that is named by itself, with `--board` or as the file, finds its schematic: that of the project that was named too, or the one beside it. It was "project has no schematic".
+- `panel make` says of each thing in the way of a tab how much is missing, such as `0.05 mm too near`, and when it replaces another panel, that the exports of that one are old.
 - `panel make` with tabs no longer says that a part is "closer than 0 mm to a V-cut".
 - The board of a draft (`d.as_board()`) keeps the `id` of tracks and vias, and new tracks have `ends`.
 - Schematic drafts: `all_sheets` also fills in the title blocks of sheets that later steps make.

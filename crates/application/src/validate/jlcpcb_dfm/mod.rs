@@ -383,13 +383,13 @@ fn not_on_the_board(board: &BoardGeometry, spec: &Spec) -> Vec<String> {
     problems
 }
 
-/// The references that no machine places. One that two parts share, and one of
-/// them is placed, is not among them.
-fn placed_by_hand(parts: &[Footprint]) -> HashSet<&str> {
-    let (placed, others): (Vec<_>, Vec<_>) = parts.iter().partition(|part| part.is_placed());
-    let placed: HashSet<&str> = placed.iter().map(|part| part.reference.as_str()).collect();
-    let others = others.into_iter().map(|part| part.reference.as_str());
-    others.filter(|own| !placed.contains(own)).collect()
+/// The references of which this holds. One that two parts share, and it holds for
+/// one of them only, is not among them.
+fn references_of(parts: &[Footprint], holds: impl Fn(&Footprint) -> bool) -> HashSet<&str> {
+    let (own, others): (Vec<_>, Vec<_>) = parts.iter().partition(|part| holds(part));
+    let others: HashSet<&str> = others.iter().map(|part| part.reference.as_str()).collect();
+    let own = own.into_iter().map(|part| part.reference.as_str());
+    own.filter(|own| !others.contains(own)).collect()
 }
 
 fn report(board: &BoardGeometry, parts: &[Footprint], spec: &Spec) -> Result<Vec<Line>> {
@@ -586,8 +586,7 @@ fn checks(board: &BoardGeometry, parts: &[Footprint], spec: &Spec) -> Result<Vec
     ));
     lines.push(marking::pad_size_line(board));
     lines.push(marking::hole_in_pad_line(board, &holes));
-    let by_hand = placed_by_hand(parts);
-    lines.push(bodies::body_edge_line(board, &by_hand, spec));
+    lines.push(bodies::body_edge_line(board, parts, spec));
     lines.push(bodies::body_spacing_line(board));
     lines.push(assembly::assembly_size_check(board, parts));
     Ok(lines)

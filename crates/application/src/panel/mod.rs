@@ -134,16 +134,20 @@ pub fn make(files: &dyn PanelFiles, request: &Request) -> Result<(Value, bool)> 
     if boards.iter().any(has_rails) && panel.fiducials.is_empty() {
         notes.push("no fiducials: the rails are too narrow or too short for them".into());
     }
-    if !notes.is_empty() {
-        answer["notes"] = json!(notes);
-    }
     if !made.left_out.is_empty() {
         answer["leftOut"] = json!(made.left_out);
     }
     if writes {
         let written = files.write(request.output, &made)?;
-        let written = written.iter().map(|file| file.display().to_string());
-        answer["files"] = json!(written.collect::<Vec<_>>());
+        let all = written.files.iter().map(|file| file.display().to_string());
+        answer["files"] = json!(all.collect::<Vec<_>>());
+        if written.was_other {
+            notes.push(
+                "the panel is not the one that was here before, so what was exported from that \
+                 one is old. Run the commands in next again"
+                    .into(),
+            );
+        }
         let project = request.output.with_extension("kicad_pro");
         let export = |what: &str| format!("pcbcraft export {what} {}", quoted(&project));
         answer["next"] = json!(["gerbers", "bom", "cpl"].map(export));
@@ -151,6 +155,9 @@ pub fn make(files: &dyn PanelFiles, request: &Request) -> Result<(Value, bool)> 
         answer["why"] = json!(
             "the DRC finds errors that the board does not have, see drc.new. Change the panel, or pass --on-errors keep to write it as it is"
         );
+    }
+    if !notes.is_empty() {
+        answer["notes"] = json!(notes);
     }
     Ok((answer, is_good || request.keeps_errors))
 }

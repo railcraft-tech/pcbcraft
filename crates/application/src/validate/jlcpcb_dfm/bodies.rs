@@ -1,21 +1,24 @@
 //! Component bodies: distance to the board edge and to each other.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
+use pcbcraft_domain::footprint::Footprint;
 use pcbcraft_domain::geometry::{
     filled_separation, outline_window, window_gap, BoardGeometry, FootprintName, Outline, Shape,
     Window,
 };
 
 use super::edge::{BoardEdge, Gap};
-use super::{is_contact, Band, Check, Site, Spec, CONTACT};
+use super::{is_contact, references_of, Band, Check, Site, Spec, CONTACT};
 
 const BODY_EDGE_MM: f64 = 2.5;
 
 /// A part closer to an edge than the machine that places the parts can hold the
 /// board. One that no machine places is only named: somebody still has to solder
-/// it there.
-pub(super) fn body_edge_line(board: &BoardGeometry, by_hand: &HashSet<&str>, spec: &Spec) -> Check {
+/// it there. What is only copper has no body.
+pub(super) fn body_edge_line(board: &BoardGeometry, parts: &[Footprint], spec: &Spec) -> Check {
+    let by_hand = references_of(parts, |part| !part.is_placed());
+    let only_copper = references_of(parts, Footprint::is_only_copper);
     let Some(edge) = BoardEdge::of(board) else {
         return Check::new("body-to-edge", Vec::new());
     };
@@ -33,7 +36,8 @@ pub(super) fn body_edge_line(board: &BoardGeometry, by_hand: &HashSet<&str>, spe
         }
     }
     for body in bodies {
-        if spec.allow_overhang.contains(&body.reference) {
+        let is_body = !only_copper.contains(body.reference.as_str());
+        if !is_body || spec.allow_overhang.contains(&body.reference) {
             continue;
         }
         for (side, gap) in edge.gaps(&body.outlines, BODY_EDGE_MM) {

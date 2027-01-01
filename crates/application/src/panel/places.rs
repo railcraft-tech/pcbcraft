@@ -13,7 +13,7 @@ use pcbcraft_domain::geometry::{
 use pcbcraft_domain::panel::BITE_MM;
 use pcbcraft_domain::panel::{Block, Edges, Foot, Layout, Panel, PanelError, Places, Side, Tab};
 
-use super::blockers::{name_of, Blockers};
+use super::blockers::{name_of, Blockers, InTheWay};
 use super::hundredths;
 use super::limits::listed;
 use crate::validate::body_shapes;
@@ -510,11 +510,11 @@ impl<'a> Finder<'a> {
     }
 
     /// Adds what is near this side, or names all that is in the way.
-    fn look(&self, side: Side, along: f64, spot: &mut Spot) -> Result<(), BTreeSet<String>> {
+    fn look(&self, side: Side, along: f64, spot: &mut Spot) -> Result<(), InTheWay> {
         let foot = Foot::on_board(&self.layout, &self.rim, side, along);
         let foot = foot.map_err(|error| match error {
-            PanelError::NoFoot { why, .. } => BTreeSet::from([why.to_string()]),
-            other => BTreeSet::from([other.to_string()]),
+            PanelError::NoFoot { why, .. } => InTheWay::edge(why),
+            other => InTheWay::edge(other.to_string()),
         })?;
         let holes = foot.bites(side, 0.0);
         // The tab itself, on which no part may lie. Where the edge steps back it
@@ -537,14 +537,13 @@ impl<'a> Finder<'a> {
         };
         let tab_outline = rectangle(tab.center(), tab.width(), tab.height());
         if is_below(DEEPEST_MM, depth) {
-            let why = "an edge far behind the side of the board";
-            return Err(BTreeSet::from([why.to_string()]));
+            return Err(InTheWay::edge("an edge far behind the side of the board"));
         }
         if depth > UNEVEN_MM {
             spot.strain += (depth / (gap + depth)).powi(2);
         }
         let mut near: BTreeMap<&str, Near> = BTreeMap::new();
-        let (mut copper, mut bodies) = (Vec::new(), BTreeSet::new());
+        let (mut copper, mut bodies) = (Vec::new(), BTreeMap::new());
         let to_holes = self.hole_to_copper.max(self.hole_to_hole) + BITE_MM;
         for own in &self.obstacles {
             if !self.is_told && !(copper.is_empty() && bodies.is_empty()) {
@@ -562,17 +561,21 @@ impl<'a> Finder<'a> {
                 continue;
             }
             match &own.kind {
-                Kind::Copper if is_below(gap, self.hole_to_copper) => copper.push(own.shape),
+                Kind::Copper if is_below(gap, self.hole_to_copper) => {
+                    copper.push((own.shape, self.hole_to_copper - gap));
+                }
                 Kind::Copper => {
                     spot.into = spot.into.min(whole_nm(gap - self.hole_to_copper));
                 }
                 Kind::Hole if is_below(gap, self.hole_to_hole + BITE_MM / 2.0) => {
-                    copper.push(own.shape);
+                    copper.push((own.shape, self.hole_to_hole + BITE_MM / 2.0 - gap));
                 }
                 Kind::Hole => {}
                 Kind::Body { part, is_ceramic } => {
-                    if is_below(OVER_MM, overlap_depth(&tab_outline, &own.shape.occupied)) {
-                        bodies.insert(part.clone());
+                    let over = overlap_depth(&tab_outline, &own.shape.occupied);
+                    if is_below(OVER_MM, over) {
+                        let most = bodies.entry(part.as_str()).or_insert(0.0);
+                        *most = f64::max(*most, over - OVER_MM);
                     }
                     let of_part = near.entry(part).or_insert_with(|| Near {
                         part: part.clone(),
@@ -585,14 +588,16 @@ impl<'a> Finder<'a> {
         }
         // The pads of a part that is in the way itself say nothing more.
         let own = |shape: &Shape| {
-            shape
-                .reference
-                .as_ref()
-                .is_some_and(|own| bodies.contains(own))
+            let part = shape.reference.as_deref();
+            part.is_some_and(|own| bodies.contains_key(own))
         };
-        let mut blockers: BTreeSet<String> = BTreeSet::new();
-        blockers.extend(copper.into_iter().filter(|shape| !own(shape)).map(name_of));
-        blockers.append(&mut bodies);
+        let mut blockers = InTheWay::default();
+        for (shape, missing_mm) in copper.iter().filter(|(shape, _)| !own(shape)) {
+            blockers.add(name_of(shape), *missing_mm);
+        }
+        for (part, missing_mm) in &bodies {
+            blockers.add(part.to_string(), *missing_mm);
+        }
         if !blockers.is_empty() {
             return Err(blockers);
         }

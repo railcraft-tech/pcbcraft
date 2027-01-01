@@ -1028,6 +1028,52 @@ fn part(reference: &str, on_back: bool) -> Footprint {
 }
 
 #[test]
+fn a_pad_for_a_wire_has_no_body_at_the_edge() {
+    let mut shapes = notched_board();
+    shapes.push(body("Q7", "F.Fab", Point::new(10.0, 28.5)));
+    let board = two_layer(shapes);
+    let status = |parts: &[Footprint]| {
+        let found = line_with(&board, parts, &spec(), "body-to-edge");
+        found.status
+    };
+    let with_pad = |layers: &[&str], drill: Option<(f64, f64)>| {
+        let pad = pcbcraft_domain::footprint::Pad {
+            number: "1".into(),
+            kind: pcbcraft_domain::footprint::PadKind::Smd,
+            shape: "rect".into(),
+            at: Point::new(0.0, 0.0),
+            turn: 0.0,
+            size: (1.0, 1.0),
+            offset: Point::new(0.0, 0.0),
+            drill,
+            corner: 0.0,
+            layers: layers.iter().map(|own| own.to_string()).collect(),
+            parts: Vec::new(),
+            net: None,
+            pin_name: None,
+            pin_type: None,
+            usage: None,
+        };
+        Footprint {
+            pads: vec![pad],
+            ..part("Q7", false)
+        }
+    };
+    let wire = with_pad(&["F.Cu", "F.Mask"], None);
+    assert_eq!(status(std::slice::from_ref(&wire)), TestStatus::Passed);
+    for soldered in [
+        with_pad(&["F.Cu", "F.Mask", "F.Paste"], None),
+        with_pad(&["*.Cu", "*.Mask"], Some((1.0, 1.0))),
+        // What has no pads at all can still be a part.
+        part("Q7", false),
+    ] {
+        assert_eq!(status(&[soldered.clone()]), TestStatus::Failed);
+        // Another part with the same reference.
+        assert_eq!(status(&[wire.clone(), soldered]), TestStatus::Failed);
+    }
+}
+
+#[test]
 fn a_part_that_no_machine_places_only_warns_at_the_edge() {
     let mut shapes = notched_board();
     shapes.push(body("Q7", "F.Fab", Point::new(10.0, 28.5)));

@@ -53,7 +53,7 @@ pub use footprint_library::{FootprintLibrary, InLibrary};
 pub use logic_simulator::{LogicJob, LogicLog, LogicSimulator, RunStopped};
 pub use net_classes::NetClassStore;
 pub use net_graph::NetGraphSource;
-pub use panel_files::{MadePanel, Origin, PanelFiles, PanelSource};
+pub use panel_files::{MadePanel, Origin, PanelFiles, PanelSource, WrittenPanel};
 pub use part_cards::PartCards;
 pub use placement_files::{PlacementFiles, PlacementSource};
 pub use program::{NoResult, ProgramMissing};

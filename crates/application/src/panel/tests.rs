@@ -12,7 +12,7 @@ use pcbcraft_domain::panel::{Make, Places, Side};
 use pcbcraft_domain::validate::ViolationItem;
 
 use super::*;
-use crate::ports::{MadePanel, Origin, PanelSource};
+use crate::ports::{MadePanel, Origin, PanelSource, WrittenPanel};
 
 fn shape(source: Source, layer: &str, part: Option<&str>, outline: Outline) -> Shape {
     Shape {
@@ -143,9 +143,12 @@ impl PanelFiles for Fake {
         })
     }
 
-    fn write(&self, output: &Path, _: &MadePanel) -> Result<Vec<PathBuf>> {
-        self.written.fetch_add(1, Ordering::Relaxed);
-        Ok(vec![output.into()])
+    fn write(&self, output: &Path, _: &MadePanel) -> Result<WrittenPanel> {
+        let before = self.written.fetch_add(1, Ordering::Relaxed);
+        Ok(WrittenPanel {
+            files: vec![output.into()],
+            was_other: before > 0,
+        })
     }
 }
 
@@ -510,7 +513,9 @@ fn tabs_stand_where_somebody_puts_them() {
     // On copper there is none, and nothing looks for another place.
     let error = of(&[(Side::Left, 20.0), (Side::Right, 20.0)]).unwrap_err();
     assert!(
-        error.contains("no tab of 5 mm fits at the left at 20; in the way: a track on F.Cu"),
+        error.contains(
+            "no tab of 5 mm fits at the left at 20; in the way: a track on F.Cu 0.15 mm too near"
+        ),
         "{error}"
     );
     let error = of(&[(Side::Top, 99.0)]).unwrap_err();
@@ -959,8 +964,10 @@ fn only_what_the_board_does_not_have_is_new() {
         violation("text", Severity::Warning, &["a2"], 27.0),
     ];
     let row = wishes(1, 2, Cut::Tabs, Rails::Frame);
+    let is_old = |answer: &Value| answer["notes"].to_string().contains("is old");
     let (answer, is_good) = asked(&files, row, TabSides::Auto).unwrap();
     assert!(is_good && answer["written"] == true, "{answer}");
+    assert!(!is_old(&answer), "{answer}");
     let new = answer["drc"]["new"].as_array().unwrap();
     assert_eq!(new.len(), 1);
     assert_eq!(new[0]["copies"], json!(["B1", "B2"]));
@@ -982,6 +989,7 @@ fn only_what_the_board_does_not_have_is_new() {
     files.on_panel = vec![violation("unconnected_items", error, &["n3", "n1"], 2.0)];
     let (answer, _) = asked(&files, row, TabSides::Auto).unwrap();
     assert_eq!(answer["drc"]["errors"], 0, "{answer}");
+    assert!(is_old(&answer), "{answer}");
     files
         .on_panel
         .push(violation("unconnected_items", error, &["n2", "n3"], 3.0));

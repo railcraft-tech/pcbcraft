@@ -1,34 +1,72 @@
 //! What keeps tabs away from an edge, in words that lead to the thing itself.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use pcbcraft_domain::geometry::{outline_window, Shape, Source};
+use pcbcraft_domain::geometry::{outline_window, whole_nm, Shape, Source};
 use pcbcraft_domain::panel::Side;
 
 use super::hundredths;
 
 const LISTED: usize = 4;
 
-/// How many places each thing closes at a side.
+/// What closes one place, and by how many millimetres each of them does. The shape
+/// of an edge is not too near by some distance.
 #[derive(Debug, Default)]
-pub(super) struct Blockers(BTreeMap<Side, BTreeMap<String, usize>>);
+pub(super) struct InTheWay(BTreeMap<String, Option<f64>>);
+
+impl InTheWay {
+    pub fn edge(why: impl Into<String>) -> Self {
+        Self([(why.into(), None)].into())
+    }
+
+    pub fn add(&mut self, name: String, missing_mm: f64) {
+        let own = self.0.entry(name).or_default();
+        *own = Some(own.map_or(missing_mm, |known| known.max(missing_mm)));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// A thing that closes places at a side.
+#[derive(Debug)]
+struct Blocker {
+    places: usize,
+    /// At the place where it is the least.
+    missing_mm: Option<f64>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Blockers(BTreeMap<Side, BTreeMap<String, Blocker>>);
 
 impl Blockers {
     /// What is in the way at one more place.
-    pub fn add(&mut self, side: Side, names: BTreeSet<String>) {
-        let own = self.0.entry(side).or_default();
-        for name in names {
-            *own.entry(name).or_default() += 1;
+    pub fn add(&mut self, side: Side, found: InTheWay) {
+        let side = self.0.entry(side).or_default();
+        for (name, missing_mm) in found.0 {
+            let own = side.entry(name).or_insert(Blocker {
+                places: 0,
+                missing_mm,
+            });
+            own.places += 1;
+            let both = own.missing_mm.zip(missing_mm);
+            own.missing_mm = both.map(|(known, new)| known.min(new));
         }
     }
 
-    /// `in the way: pad 3 of J1 (101.2, 104.5), U3`, and first what closes most
-    /// places. With more than one side it says at which.
+    /// `in the way: pad 3 of J1 (101.2, 104.5) 0.05 mm too near, U3 2 mm too near`,
+    /// and first what closes most places. With more than one side it says at which.
     pub fn told(&self) -> String {
         let sides = self.0.iter().map(|(side, names)| {
-            let mut names: Vec<(&String, &usize)> = names.iter().collect();
-            names.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
-            let first = names.iter().take(LISTED).map(|(name, _)| name.as_str());
+            let mut names: Vec<(&String, &Blocker)> = names.iter().collect();
+            names.sort_by_key(|(_, own)| std::cmp::Reverse(own.places));
+            let first = names.iter().take(LISTED).map(|(name, own)| {
+                let missing = own
+                    .missing_mm
+                    .map(|mm| format!(" {} mm too near", upward(mm)));
+                format!("{name}{}", missing.unwrap_or_default())
+            });
             let mut told = first.collect::<Vec<_>>().join(", ");
             if let Some(more @ 1..) = names.len().checked_sub(LISTED) {
                 told += &format!(", and {more} more");
@@ -47,6 +85,11 @@ impl Blockers {
             }
         }
     }
+}
+
+/// To the next hundredth, so that moving something by it is enough.
+fn upward(mm: f64) -> f64 {
+    (whole_nm(mm) * 100.0 - 1e-6).ceil() / 100.0
 }
 
 /// Copper or a hole as a person finds it on the board. What is long has no place.

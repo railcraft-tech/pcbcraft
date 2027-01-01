@@ -47,6 +47,15 @@ impl Footprint {
         self.is_in_position_file && !self.is_unfitted
     }
 
+    /// Whether it is nothing but copper to solder something to, or to touch: a pad
+    /// for a wire, a test point, a jumper, the contacts of a card edge. None of
+    /// these gets solder paste, and no pin goes through.
+    pub fn is_only_copper(&self) -> bool {
+        let has_paste = |pad: &Pad| pad.layers.iter().any(|own| own.ends_with(".Paste"));
+        let is_open = |pad: &Pad| pad.drill.is_none() && !has_paste(pad);
+        self.pads.iter().any(Pad::has_copper) && self.pads.iter().all(is_open)
+    }
+
     /// The upright rectangle around its pads and what is drawn of the part,
     /// without texts and without what is only a note.
     pub fn window(&self) -> Option<Window> {

@@ -1,14 +1,14 @@
-# Jak odtworzyć pomiary
+# Reproducing the measurements
 
-[Wnioski](README.md) · [Czas i pamięć](wydajnosc.md) · [Tokeny](tokeny.md)
+[Findings](README.md) · [Time and memory](wydajnosc.md) · [Tokens](tokeny.md)
 
-Stan `c7b0c0fab67052bc12cbd52a3755e1a48080eed5` z 31 grudnia 2026. Linux x86-64, Ryzen 7 5700X, 8 rdzeni i 16 wątków, 31 GiB RAM. Projekty robocze leżały na tmpfs. [Wersje narzędzi, rozmiary i sumy kontrolne wejść](wyniki/environment.json) pozwalają odróżnić zmianę programu od zmiany danych.
+Revision `c7b0c0fab67052bc12cbd52a3755e1a48080eed5`, December 31, 2026. Linux x86-64 on a Ryzen 7 5700X with 8 cores, 16 threads, and 31 GiB of RAM. The working projects were on tmpfs. The recorded tool versions, sizes, and input checksums help identify which inputs or tools changed between runs. [Environment and inputs](wyniki/environment.json)
 
-## Odtworzenie
+## Reproduction
 
-Potrzebne są Linux z `/proc`, Rust z Cargo, Python z `tiktoken`, `kicad-cli` oraz katalog demonstracyjny KiCada. W tym pomiarze KiCad miał wersję 10.0.9. Oba skrypty przyjmują `--demos KATALOG`. Kopiują pliki projektu do tymczasowych katalogów i tam zapisują pamięci podręczne, konfigurację prób i raporty. Nie wymagają otwarcia płytki w edytorze.
+The prerequisites are Linux with `/proc`, Rust with Cargo, Python with `tiktoken`, `kicad-cli`, and a KiCad demo directory. The measurements used KiCad 10.0.9. Both scripts accept `--demos DIRECTORY`. They copy project files to temporary directories and write caches, test configuration, and reports there. The board can stay closed in the editor.
 
-Skrypty odtwarzają pomiary wersji sprzed poprawek. Uruchom je w osobnym worktree commita wskazanego powyżej, kopiując cały katalog tego przeglądu do `context/reviews` w tym worktree. Poniższe polecenia zakładają katalog główny tego worktree i pobrane zależności Cargo z `Cargo.lock`. Pierwsze użycie `o200k_base` może wymagać pobrania słownika.
+The scripts reproduce the measurements from before the fixes. Check out the revision above in a separate worktree and copy this entire review directory into `context/reviews` in that worktree. Run the commands below from the root of that worktree with the Cargo dependencies from `Cargo.lock` already downloaded. The first use of `o200k_base` may download the tokenizer vocabulary.
 
 ```bash
 review=context/reviews/2026-12-31-011-performance-tokens
@@ -18,41 +18,41 @@ python3 -m venv "$work/venv"
 "$work/venv/bin/python" "$review/repro.py" "$work/wyniki"
 ```
 
-[repro.py](repro.py) buduje lokalny `pcbcraft` przez `cargo build --release --locked --offline --bin pcbcraft`. Plik [phases.rs](phases.rs) kompiluje osobno przez `rustc -O` z bibliotekami z tego samego przebiegu Cargo. Wykonuje też próby przez CLI oraz rzeczywiste `initialize`, `tools/list` i `tools/call` po stdio. Asercje dotyczą tego commita, w tym oczekiwanych odmów. Po naprawie zmiana takiej asercji wymaga obejrzenia nowego wyniku.
+The main script builds the local `pcbcraft` with `cargo build --release --locked --offline --bin pcbcraft`. It compiles the Rust probe separately with `rustc -O` against the libraries from the same Cargo build. It runs CLI tests and sends actual `initialize`, `tools/list`, and `tools/call` requests over stdio. The assertions cover this revision, including expected refusals. Inspect the new output before changing an assertion after a fix. [Main script](repro.py) · [Rust probe](phases.rs)
 
-**Dłuższa próba EMC** zużywa ok. 5 GiB RAM na proces, a budowa kopii dodatkowo potrzebuje miejsca na artefakty Cargo. Najpierw należy zbudować zwykłą wersję jak wyżej. Bez `--trace` wykonuje się tylko część MCP. Skrypt zakłada domyślną lokalizację `target/release/pcbcraft` dla wersji z repozytorium.
+**The longer EMC run** uses about 5 GiB of RAM per process, and building a separate copy also needs disk space for Cargo artifacts. Build the ordinary version first as shown above. Omit `--trace` to run only the MCP portion. The script expects the repository build at the default path `target/release/pcbcraft`.
 
 ```bash
 "$work/venv/bin/python" "$review/emc.py" "$work/wyniki" --trace
 ```
 
-[emc.py](emc.py) oddziela pomiar niezmienionego programu przez MCP od próby diagnostycznej CLI. W drugim przypadku skrypt tworzy tymczasową kopię źródeł i buduje ją z licznikami. W tej kopii można pominąć jedno wywołanie `copper.nh`. W przeglądzie wykorzystałem wcześniej zbudowaną lokalną kopię z tymi samymi zmianami i sprawdziłem zgodność zmienionych plików z generatorem. Wyniki instrumentacji opisują ten eksperyment. W dystrybucji nie ma przełącznika `REVIEW_OMIT_NH`.
+The EMC script measures the unmodified program through MCP and runs a separate diagnostic experiment through the CLI. For the latter, it copies the source to a temporary directory, adds instrumentation, and builds the copy. The instrumented version can skip one call to `copper.nh` via `REVIEW_OMIT_NH`. I used a previously built local copy with the same changes and verified that the modified files matched the generator. The trace results apply to that experiment. [EMC script](emc.py)
 
-## Jak czytać wyniki
+## Reading the results
 
-| Plik | Zawartość |
+| File | Contents |
 |---|---|
-| [boards.tsv](wyniki/boards.tsv) | Liczba footprintów i sieci z padami na płytce, rozmiar `.bin` oraz trzy uruchomienia `pcbcraft board summary` jako nowych procesów CLI z gotowym plikiem cache |
-| [runs.tsv](wyniki/runs.tsv) | Kolejne wywołania MCP, czasy, pamięć, bajty i tokeny. Wiersze grupują powtórzenia tego samego zapytania |
-| [tokens.tsv](wyniki/tokens.tsv) | Katalog narzędzi, dwa eksperymenty ze schematami narzędzi, pełne pliki `SKILL.md` z `dist/.skills` i wybrane sekcje |
-| [checks.txt](wyniki/checks.txt) | Porównania danych po skróceniu odpowiedzi i po zmianie sposobu iteracji |
-| [phases.tsv](wyniki/phases.tsv) | Wywołania funkcji Rust z pominięciem klienta i transportu. Wiersze z `#` podają rozmiar zadania |
-| [emc-mcp.tsv](wyniki/emc-mcp.tsv) | Oddzielna sesja z `EMCValidator` i porównanie `enabled` z `tests.skipped` |
-| [comparison.tsv](wyniki/comparison.tsv) i [windows.tsv](wyniki/windows.tsv) | Czas i pamięć przy zmianie jednej gałęzi w kopii oraz rozmiar układu i czas każdego rozszerzenia obszaru obliczeń |
+| [boards.tsv](wyniki/boards.tsv) | Counts of footprints and of nets with pads, the `.bin` size, and three `pcbcraft board summary` CLI runs in fresh processes with an existing cache file |
+| [runs.tsv](wyniki/runs.tsv) | MCP calls with timings, memory, bytes, and tokens. Rows group repetitions of the same request |
+| [tokens.tsv](wyniki/tokens.tsv) | Tool catalog, two schema experiments, complete `SKILL.md` files from `dist/.skills`, and selected sections |
+| [checks.txt](wyniki/checks.txt) | Data comparisons after shortening replies and changing how scripts iterate |
+| [phases.tsv](wyniki/phases.tsv) | Rust function timings with the client and transport bypassed. Rows starting with `#` describe the size of the task |
+| [emc-mcp.tsv](wyniki/emc-mcp.tsv) | Separate `EMCValidator` session and comparison of `enabled` with `tests.skipped` |
+| [comparison.tsv](wyniki/comparison.tsv) and [windows.tsv](wyniki/windows.tsv) | Time and memory with one branch changed in the instrumented copy. The window trace gives the size and time of the solve for each expansion |
 
-### Czas i pamięć
+### Time and memory
 
-- `first` przy podsumowaniu rozpoczyna nową sesję bez `.pcbcraft`. `repeat` korzysta z tego samego procesu i niezmienionych plików. `disk` uruchamia nowy serwer z zapisanym `.bin`. Pamięć stron systemu pozostaje dostępna. `disk` mierzy więc dekodowanie i pozostałą pracę przy trafieniu na plik cache w tmpfs.
-- `median_ms` to mediana `n` kolejnych prób, `samples_ms` zachowuje wszystkie wyniki w kolejności wykonania. `n=1` oznacza pojedynczą obserwację. Stoper MCP biegnie od zapisu gotowego żądania do odebrania całego wiersza odpowiedzi. Pomija zestawienie sesji, parsowanie odpowiedzi przez Pythona, tokenizację i czas modelu. CLI obejmuje start i koniec procesu. Pomiary w Rust obejmują zwolnienie zwróconej wartości. Nie należy dodawać wyników z różnych procesów jako dokładnego podziału jednego przebiegu.
-- `rchar_B` pochodzi z różnicy `/proc/PID/io` serwera w pierwszej próbie, włącznie z wejściem stdio i innymi odczytami procesu. To licznik bajtów odczytanych przez proces, także z pamięci operacyjnej. `RSS_KiB` i `HWM_KiB` to odpowiednio bieżąca i szczytowa pamięć rezydentna całego serwera po ostatniej próbie w wierszu. Szczyt obejmuje poprzednie zapytania tej sesji. Pamięć zatrzymana przez alokator nie dowodzi wycieku.
-- W porównaniu CLI dla EMC każda próba ma własny proces. `HWM_KiB` pochodzi z `wait4`. Czasy CPU obejmują wiele wątków. Okna różnych urządzeń z [windows.tsv](wyniki/windows.tsv) mogą liczyć się jednocześnie, więc ich suma przekracza czas użytkownika.
+- For the board summary, `first` starts a new session without `.pcbcraft`. `repeat` uses the same process with unchanged files. `disk` starts a new server with the existing `.bin` file. The system page cache remains available, so `disk` measures decoding and the remaining work for a cache hit on tmpfs.
+- `median_ms` is the median of `n` consecutive runs. `samples_ms` records all samples in execution order. `n=1` is one observation. MCP timing starts when the prepared request is written and ends when the full response line arrives. It excludes session setup, Python response parsing, tokenization, and model time. CLI timing includes process startup and exit. Rust timings include dropping the returned value. Timings from separate processes describe separate runs.
+- `rchar_B` is the difference in the server's `/proc/PID/io` counter for the first run, including stdio and other process reads. It counts bytes read by the process, including reads served from memory. `RSS_KiB` and `HWM_KiB` record current and peak resident memory for the whole server after the last run in each row. The peak includes earlier requests in that session. An allocator can retain memory for reuse.
+- Each EMC CLI comparison runs in a separate process. `HWM_KiB` comes from `wait4`. CPU timings include multiple threads. Per-component windows can run concurrently, so their times add up to more than the wall-clock time. [Window timings](wyniki/windows.tsv)
 
-### Tokeny
+### Tokens
 
-- `blocks_B` rozdziela rozmiary bloków tekstowych znakiem `+`. `text_tok` sumuje `len(encode_ordinary(blok))` dla tych bloków z pierwszej próby, łącznie z uwagami o plikach. `params_tok` mierzy zwarty JSON obiektu `{name,arguments}` ze stałym `cwd="/work"`. Dla CLI liczę całe `stdout`. Parametry skryptów liczę w postaci wysłanej przez [repro.py](repro.py). W przykładach w raporcie dodałem podziały wierszy dla czytelności. Ścieżki tymczasowe, data zapisu, kolejność i tekst diagnostyki mogą zmienić wynik o kilka tokenów.
-- `ok` oznacza powodzenie wywołania narzędzia. Skrypt może prawidłowo zwrócić negatywny wynik testu jako `ok:false` wewnątrz danych. `fail` oznacza tutaj odebrany raport z niezaliczonymi testami. `limit` oznacza odmowę. Wtedy `text_tok` jest kosztem komunikatu, a `refused_KiB` to rozmiar odrzuconego tekstu podany przez program, po zaokrągleniu w dół.
-- `tools/list` liczę po ponownym zapisaniu samej tablicy `tools` w zwartym JSON. Lista zależy od dostępności symulatorów na danej maszynie. Klient może wyszukiwać narzędzia na żądanie, przekształcać ich opisy, ucinać wyniki lub buforować kontekst. Podaję rozmiary treści dostępnych agentowi w `o200k_base`, bez narzutu całej rozmowy, obrazów i tokenów rozumowania. Rzeczywiste koszty konkretnej sesji wymagałyby telemetrii klienta.
+- `blocks_B` separates text-block byte counts with `+`. `text_tok` sums `len(encode_ordinary(block))` for the first run's text blocks, including file notes. `params_tok` measures compact JSON for `{name,arguments}` with `cwd="/work"` held constant. CLI counts cover all of `stdout`. Script arguments are counted as sent by the reproduction script. Report examples wrap some lines for readability. Temporary paths, save timestamps, ordering, and diagnostic text can shift the count by a few tokens. [Reproduction script](repro.py)
+- `ok` means the tool call succeeded. A script can successfully return a failed test as `ok:false` in its data. `fail` means the caller received a report containing failed tests. For `limit`, the server refused the reply. `text_tok` counts the error message, and `refused_KiB` is the size of the rejected text reported by the program, rounded down.
+- For `tools/list`, I reserialize the `tools` array alone as compact JSON. The list depends on which simulators are available on the machine. A client may discover tools on demand, transform descriptions, truncate results, or cache context. Counts use `o200k_base` for text available to the agent and exclude conversation overhead, images, and reasoning tokens. Measuring the actual cost of a session requires client telemetry.
 
-### Granice przeglądu
+### Scope
 
-Próby są sekwencyjne i dotyczą odczytu projektów, geometrii, netlisty, skryptów, walidatorów i dokumentacji. Nie mierzyłem przepustowości wielu klientów, edycji przez otwarty KiCad, renderowania obrazów, opóźnień dostawców ani zewnętrznych solverów. `net_dump` korzysta z lokalnego KiCada przy budowaniu netlisty. Pomiary EMC służą wyłącznie ocenie kosztu wykonania kodu. Nie oceniałem poprawności elektrycznej projektów ani ich zgodności z normami.
+The sequential tests cover project reads, geometry, netlists, scripts, validators, and documentation. Multi-client throughput, edits in an open KiCad session, image rendering, supplier latency, and external solvers were outside the benchmark scope. `net_dump` uses the local KiCad installation to build the netlist. The EMC runs measure code execution costs. Electrical correctness and standards compliance are outside the scope of this review.

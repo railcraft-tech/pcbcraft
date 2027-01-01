@@ -1,144 +1,144 @@
-# Gdzie pcbcraft zużywa czas i pamięć
+# Where pcbcraft spends time and memory
 
-[Wnioski](README.md) · [Koszt dla agenta](tokeny.md) · [Metoda i ograniczenia](metoda.md)
+[Findings](README.md) · [Agent token costs](tokeny.md) · [Method and limitations](metoda.md)
 
-Wersja `release`. „Jetson” oznacza projekt demonstracyjny KiCada `jetson-agx-thor-baseboard` z plikiem PCB o rozmiarze 84 806 775 B. W tabelach z powtórzeniami podaję mediany. W szczególności oddzielam czas zewnętrznego wywołania MCP od czasu wywołań funkcji Rust w osobnym procesie.
+The benchmarks use a `release` build. “Jetson” refers to the KiCad demo `jetson-agx-thor-baseboard`, whose PCB file is 84,806,775 B. Tables with repeated runs report medians. MCP timings are end to end. Rust function timings come from a separate process.
 
 <a id="w1"></a>
-## W1 · P1 · Dodatkowa informacja o indukcyjności dominuje w czasie testu pętli przetwornic
+## W1 · P1 · The inductance estimate dominates converter-loop runtime
 
-[Oryginalny serwer](wyniki/emc-mcp.tsv#L1-L3) · [Eksperyment diagnostyczny](emc.py#L97-L132) · [Porównanie](wyniki/comparison.tsv) · [Ślad okien](wyniki/windows.tsv)
+[Unmodified server](wyniki/emc-mcp.tsv#L1-L3) · [Diagnostic experiment](emc.py#L97-L132) · [Comparison](wyniki/comparison.tsv) · [Window trace](wyniki/windows.tsv)
 
-Na Jetsonie `tests_single_run` z `EMCValidator`, `format="json"` i jedynie `pair-impedance` wyłączonym względem konfiguracji domyślnej trwało **148,83 s**. Proces osiągnął 4,90 GiB pamięci rezydentnej. Raport miał 290 KiB i przekroczył limit odpowiedzi. Po tym czasie agent otrzymał 139 tokenów z odmową. Zmniejszenie samego kosztu obliczeń nie rozwiąże [problemu dostarczenia raportu](tokeny.md#t2).
+On Jetson, `tests_single_run` with `EMCValidator` and `format="json"` took **148.83 s** with only `pair-impedance` disabled from the default configuration. Peak resident memory was 4.90 GiB. The 290 KiB report exceeded the reply limit. The agent got a 139-token error message after the run. Faster computation would still leave the report delivery problem. [Report delivery](tokeny.md#t2)
 
-W drugim wywołaniu MCP w tej samej sesji dodatkowo wyłączyłem `converter-loop`. Po 6,70 s serwer ponownie odmówił odpowiedzi, tym razem przy 289 KiB. Zmieniły się zarówno zakres pracy, jak i stan pamięci podręcznej.
+On the second MCP call in the same session, I also disabled `converter-loop`. The server refused the 289 KiB report after 6.70 s. Both the work requested and the cache state differed.
 
-Żeby ustalić koszt samego oszacowania, uruchomiłem w dwóch świeżych procesach CLI wyłącznie kontrolę `converter-loop`. W tym celu zbudowałem kopię z [licznikami i przełącznikiem jednego wywołania](emc.py#L20-L49). Każdy wariant wykonałem raz.
+To measure the cost of the estimate itself, I ran only `converter-loop` in two fresh CLI processes. I built a copy with instrumentation and a switch for one call. I ran each variant once. [Instrumentation and switch](emc.py#L20-L49)
 
-| Wariant kopii | Czas rzeczywisty | Czas CPU w przestrzeni użytkownika | Szczyt RSS | Kod |
+| Instrumented variant | Wall time | User CPU time | Peak RSS | Exit code |
 |---|---:|---:|---:|---:|
-| Pominięte `copper.nh` | 3,741 s | 3,143 s | 1,40 GiB | 0 |
-| Z `copper.nh` | 107,758 s | 172,072 s | 4,96 GiB | 0 |
+| `copper.nh` skipped | 3.741 s | 3.143 s | 1.40 GiB | 0 |
+| `copper.nh` enabled | 107.758 s | 172.072 s | 4.96 GiB | 0 |
 
-Po usunięciu z drugiego JSON **wyłącznie ośmiu dopisków z oszacowaniem w nH** pełne struktury były równe. [Kod oceny](../../../crates/application/src/validate/emc/converter_loop.rs#L378-L401) najpierw oblicza wartość na potrzeby opisu, potem sprawdza długość i obecność małego kondensatora w pobliżu. [Obliczenie nH](../../../crates/application/src/validate/emc/converter_loop.rs#L472-L486) nie wchodzi do tego kryterium. Wartość diagnostyczna oszacowania pozostaje istotna dla osób, które z niego korzystają.
+After removing **only the eight nH annotations** from the second JSON, the complete structures matched. The check computes the inductance for its description, then evaluates the loop length and the presence of a nearby small capacitor. The estimate provides diagnostic information. [Evaluation code](../../../crates/application/src/validate/emc/converter_loop.rs#L378-L401) · [Inductance estimate](../../../crates/application/src/validate/emc/converter_loop.rs#L472-L486)
 
-**Skąd koszt.** [Poszukiwanie drogi](../../../crates/application/src/field/inductance.rs#L397-L452) buduje sieć ponownie wraz z poszerzaniem okna. Droga może już istnieć, a obliczenia są kontynuowane ze względu na warunki zbieżności, odległości i pokrycia płytki. Dla U75 uzyskano drogę we wszystkich sześciu krokach.
+**Source of the cost.** The current-path search rebuilds the network as the window expands. It can continue after finding a path to satisfy the convergence, distance, and board coverage criteria. It found a path at all six steps for U75. [Path search](../../../crates/application/src/field/inductance.rs#L397-L452)
 
-| Margines okna [mm] | Fragmenty przewodnika P | Pętle L | Czas kroku [s] |
+| Window margin [mm] | Conductor pieces P | Loops L | Step time [s] |
 |---:|---:|---:|---:|
-| 6 | 1 283 | 596 | 1,935 |
-| 12 | 1 550 | 683 | 2,196 |
-| 24 | 3 225 | 1 546 | 4,276 |
-| 48 | 7 293 | 3 501 | 10,657 |
-| 96 | 15 764 | 7 178 | 38,960 |
-| 192 | 16 731 | 7 529 | 45,333 |
+| 6 | 1,283 | 596 | 1.935 |
+| 12 | 1,550 | 683 | 2.196 |
+| 24 | 3,225 | 1,546 | 4.276 |
+| 48 | 7,293 | 3,501 | 10.657 |
+| 96 | 15,764 | 7,178 | 38.960 |
+| 192 | 16,731 | 7,529 | 45.333 |
 
-[Macierz indukcyjności](../../../crates/domain/src/field/inductance/circuit.rs#L56-L71) zajmuje `8 × P²` bajtów, czyli 2,09 GiB dla ostatniego okna. [Wektory strumienia i tabela pętli](../../../crates/domain/src/field/inductance/circuit.rs#L124-L157) dodają m.in. `8 × P × L` bajtów, tu 0,94 GiB. [Kopiowanie tabeli](../../../crates/domain/src/field/inductance/circuit.rs#L163-L180) poprzedza [rozkład Cholesky’ego](../../../crates/domain/src/field/inductance/circuit.rs#L214-L229) o koszcie rzędu L³. [Niezależne przetwornice są liczone współbieżnie](../../../crates/application/src/validate/emc/converter_loop.rs#L58-L75). Ich czasy mogą na siebie zachodzić.
+The inductance matrix uses `8 × P²` bytes, or 2.09 GiB for the last window. Flux vectors and the loop table add more memory, including `8 × P × L` bytes for the vectors, or 0.94 GiB in this window. The code copies the table before the Cholesky decomposition, which is cubic in L. Independent converters run concurrently, so their timings can overlap. [Inductance matrix](../../../crates/domain/src/field/inductance/circuit.rs#L56-L71) · [Flux vectors and loop table](../../../crates/domain/src/field/inductance/circuit.rs#L124-L157) · [Table copy](../../../crates/domain/src/field/inductance/circuit.rs#L163-L180) · [Cholesky decomposition](../../../crates/domain/src/field/inductance/circuit.rs#L214-L229) · [Converter scheduling](../../../crates/application/src/validate/emc/converter_loop.rs#L58-L75)
 
-**Propozycja.** Rozdzielić ocenę kryterium od jawnie wybieranej diagnostyki nH. Pokazywać, kiedy oszacowanie pominięto i jak je uzyskać. W ścieżce pełnej oszacować rozmiar macierzy przed alokacją, ograniczyć współbieżność według dostępnej pamięci i sprawdzać anulowanie między rozszerzeniami. Dzisiaj [obsługa anulowania MCP](../../../crates/cli/src/commands/mcp.rs#L82-L98) może już odpowiedzieć klientowi, podczas gdy kod poza interpreterem kończy pracę. Samo znalezienie pierwszej drogi nie zapewnia zbieżności wartości nH.
+**Proposal.** Make the nH diagnostic opt-in alongside the rule check. State when the estimate was skipped and how to request it. In the full mode, estimate matrix size before allocating, limit concurrency based on available memory, and check for cancellation between expansions. At this revision, MCP can acknowledge cancellation while code outside the interpreter continues to run. The first path is only a starting point for checking convergence of the nH estimate. [MCP cancellation](../../../crates/cli/src/commands/mcp.rs#L82-L98)
 
-**Sprawdzenie.** Porównać obie ścieżki dla kontroli z wynikiem pozytywnym, ostrzeżeniem, brakiem kondensatora i brakiem trasy. W pełnym trybie porównać także wartości nH i przypadki wymagające rozszerzania okna. W krótkim sprawdzić brak wejść do solvera i zgodność werdyktów, progów, jednostek oraz obsługi baseline. Szczególnej uwagi wymaga ostrzeżenie zawierające nH, bo [baseline rozpoznaje ustalenie po tekście](../../../crates/application/src/validate/baseline.rs#L17-L21). Przełączenie widoku mogłoby wtedy oznaczyć znany problem jako nowy. Osobno zasymulować brak pamięci w przyjętym budżecie i anulowanie żądania.
+**Verification.** Compare both paths for a passing check, a warning, a missing capacitor, and an unrouted loop. In full mode, compare nH values and cases requiring window expansion. In the fast mode, expect zero solver calls and matching verdicts, thresholds, units, and baseline behavior. Pay particular attention to warnings containing nH because the baseline identifies findings by their text. Switching views could mark a known issue as new. Test memory-budget exhaustion and cancellation separately. [Baseline matching](../../../crates/application/src/validate/baseline.rs#L17-L21)
 
 <a id="w2"></a>
-## W2 · P2 · Podtest zgłoszony jako pominięty może wykonać pełną analizę
+## W2 · P2 · A subtest reported as skipped can still run the full analysis
 
-[Ustawienia i asercje](emc.py#L56-L75) · [Pomiary](wyniki/emc-mcp.tsv#L4-L6)
+[Configuration and assertions](emc.py#L56-L75) · [Measurements](wyniki/emc-mcp.tsv#L4-L6)
 
-W nowym procesie ustawiłem `tests.skipped: [EMCValidator.return-path]`. Po rozgrzaniu serwera porównałem dwie konfiguracje. W obu otrzymałem 18 pominiętych kontroli, puste `findings` i 627 tokenów.
+In a fresh process, I set `tests.skipped: [EMCValidator.return-path]`. After warming the server, I compared two configurations. Both returned 18 skipped checks, empty `findings`, and 627 tokens.
 
-| Kontrole w specyfikacji EMC | Mediana trzech wywołań |
+| Checks enabled by the EMC spec | Median of three calls |
 |---|---:|
-| Wszystkie mają `enabled: false` | 278 ms |
-| Tylko `return-path` włączony, pominięty przez konfigurację projektu | 3 023 ms |
+| All set to `enabled: false` | 278 ms |
+| Only `return-path` enabled, with the project configuration marking it skipped | 3,023 ms |
 
-[Harmonogram](../../../crates/application/src/validate/scheduler.rs#L234-L269) wywołuje `validator.run` przed dopasowaniem pominięć do etykiet zadań. [EMC sprawdza `enabled`](../../../crates/application/src/validate/emc/mod.rs#L260-L287), wykonuje m.in. [`return-path`](../../../crates/application/src/validate/emc/mod.rs#L130-L134) i [zwraca gotowe wiersze jako zadania](../../../crates/application/src/validate/emc/mod.rs#L377-L395). Na tym etapie już poniósł koszt [sprawdzenia przelotek](../../../crates/application/src/validate/emc/return_path.rs#L59-L102) i potencjalnie [kopii płytki do szukania poprawek](../../../crates/application/src/validate/emc/return_path.rs#L256-L266). Zadania odroczone przez `Answer::Later` mogą uniknąć pracy wewnątrz `job.run`. Zachowanie zależy od walidatora.
+The scheduler calls `validator.run` before matching skip entries against job labels. EMC checks `enabled`, runs checks including `return-path`, and returns completed rows as jobs. By then it has already examined the vias and may have copied the board to look for repairs. Jobs deferred through `Answer::Later` can avoid the work inside `job.run`. The behavior depends on the validator. [Scheduler](../../../crates/application/src/validate/scheduler.rs#L234-L269) · [EMC check selection](../../../crates/application/src/validate/emc/mod.rs#L260-L287) · [Return-path registration](../../../crates/application/src/validate/emc/mod.rs#L130-L134) · [EMC jobs](../../../crates/application/src/validate/emc/mod.rs#L377-L395) · [Via checks](../../../crates/application/src/validate/emc/return_path.rs#L59-L102) · [Board copy for repairs](../../../crates/application/src/validate/emc/return_path.rs#L256-L266)
 
-**Propozycja i test.** Rozpoznać statycznie znane etykiety wcześniej lub przenieść kosztowną część do funkcji zadania. Zachować kontrolę poprawności specyfikacji, liczenie pominięć, wykrywanie niepasujących nazw, kolejność i zasady baseline. W teście z licznikiem wywołań oczekiwać zera wejść do `return_path::run` przy pominięciu i jednego po jego usunięciu. Sprawdzić również zwykły błąd ustawień i odroczony podtest.
+**Proposal and test.** Match statically known labels earlier or defer the expensive work to the job function. Preserve spec validation, skip counts, reporting of unmatched names, order, and baseline behavior. In a call-count test, expect zero calls to `return_path::run` with the skip in place and one after removing it. Also test a configuration error and a deferred subtest.
 
 <a id="w3"></a>
-## W3 · P1 · Wyznaczanie połączeń rośnie kwadratowo już na prostej ścieżce
+## W3 · P1 · Finding connections scales quadratically even on a straight track
 
-[Pomiar funkcji](wyniki/phases.tsv#L2-L6) · [Generator ścieżki](phases.rs#L26-L60) · [Dwie rzeczywiste sieci](wyniki/phases.tsv#L17-L21) · [Wyniki MCP](wyniki/runs.tsv#L54-L57)
+[Function timings](wyniki/phases.tsv#L2-L6) · [Track generator](phases.rs#L26-L60) · [Two real nets](wyniki/phases.tsv#L17-L21) · [MCP results](wyniki/runs.tsv#L54-L57)
 
-[`net_dump`](../../../crates/cli/src/commands/net.rs#L18-L36) za każdym razem [wyznacza połączenia z miedzi](../../../crates/application/src/net/dump.rs#L22-L28). Na Jetsonie wielkość sieci zmienia czas odpowiedzi o rząd wielkości mimo gotowej pamięci podręcznej.
+`net_dump` recomputes copper connections on each call. The size of the net changes the response time by more than an order of magnitude on Jetson, even with a warm cache. [`net_dump`](../../../crates/cli/src/commands/net.rs#L18-L36) · [Copper connection lookup](../../../crates/application/src/net/dump.rs#L22-L28)
 
-| Sieć | Piny | Odcinki i łuki | Przelotki | Połączenia wyniku | `direct_connections` | `net_dump` MCP |
+| Net | Pins | Segments and arcs | Vias | Connections returned | `direct_connections` | `net_dump` via MCP |
 |---|---:|---:|---:|---:|---:|---:|
-| `/CSI/CAM0.CSI2_CLK+` | 2 | 111 | 2 | 1 | 0,758 ms | 144,5 ms |
-| GND | 1 229 | 1 125 | 1 405 | 261 | 2 675,9 ms | 2 425,2 ms |
+| `/CSI/CAM0.CSI2_CLK+` | 2 | 111 | 2 | 1 | 0.758 ms | 144.5 ms |
+| GND | 1,229 | 1,125 | 1,405 | 261 | 2,675.9 ms | 2,425.2 ms |
 
-Czasy funkcji i MCP pochodzą z niezależnych serii. Rozrzut na GND widać w surowych próbach. Do oceny złożoności służy dodatkowo syntetyczna sieć `SIG`. Ma stałą długość 100 mm, jedną warstwę, dwa pady określone przez ich środki, zero przelotek i zawsze jedno zwrócone połączenie. Zmieniałem tylko liczbę odcinków.
+The function and MCP timings come from separate series. The raw samples show the variation on GND. I also used a synthetic `SIG` net to measure scaling. It is always 100 mm long, with one layer, two pads represented by their centers, zero vias, and one returned connection. I varied only the segment count.
 
-| Odcinki | 500 | 1 000 | 2 000 | 4 000 | 8 000 |
+| Segments | 500 | 1,000 | 2,000 | 4,000 | 8,000 |
 |---|---:|---:|---:|---:|---:|
-| Mediana [ms] | 3,233 | 12,330 | 48,942 | 192,770 | 768,393 |
+| Median [ms] | 3.233 | 12.330 | 48.942 | 192.770 | 768.393 |
 
-Podwojenie liczby odcinków kosztuje od 3,8 do 4,0 razy więcej czasu. [Budowa grafu](../../../crates/domain/src/net/direct.rs#L149-L232) przegląda dla każdego węzła przelotki, a dla każdego prostego odcinka wszystkie węzły i pady. [Przypięcie padów](../../../crates/domain/src/net/direct.rs#L18-L42) również sprawdza każdy węzeł. W próbie `SIG` wystarcza już składnik odcinki × węzły.
+Doubling the segment count takes 3.8 to 4.0 times as long. Graph construction scans vias for each node and all nodes and pads for each straight segment. Attaching pads also visits every node. The segments × nodes term alone accounts for the scaling seen on `SIG`. [Graph construction](../../../crates/domain/src/net/direct.rs#L149-L232) · [Pad attachment](../../../crates/domain/src/net/direct.rs#L18-L42)
 
-**Propozycja i test.** Na każdej warstwie danej sieci wyszukiwać kandydatów indeksem przestrzennym. Uwzględnić zasięg miedzi i tolerancję `JOIN_MM`, zostawić dokładne sprawdzenie geometrii oraz sortowanie punktów wzdłuż ścieżki. Porównać całe zbiory par z dotychczasowym algorytmem, w tym dla rozgałęzienia T, łuku, styku z pierścieniem przelotki, powtórzonego numeru padu, przecięcia obrysu poza środkiem i trzeciego padu przerywającego połączenie bezpośrednie. Powtórzyć serię `SIG` wraz z pomiarem pamięci indeksu.
+**Proposal and test.** Use a spatial index to find candidates on each layer of a net. Account for copper reach and the `JOIN_MM` tolerance, then keep the exact geometry test and the ordering of points along the track. Compare complete sets of connection pairs against the current algorithm. Include a T-junction, an arc, contact with a via annulus, a repeated pad number, a track crossing a pad outline away from the center, and a third pad that splits a direct connection. Repeat the `SIG` series and measure index memory.
 
 <a id="w4"></a>
-## W4 · P2 · Trafienie w cache netlisty wciąż czyta ponad 100 MiB
+## W4 · P2 · A netlist cache hit still reads over 100 MiB
 
-[Wyniki serwera](wyniki/runs.tsv#L54-L59) · [Pomiar funkcji](wyniki/phases.tsv#L17)
+[Server results](wyniki/runs.tsv#L54-L59) · [Function timing](wyniki/phases.tsv#L17)
 
-Pierwszy `net_dump` dla małej sieci Jetsona trwał 3,46 s. Kolejne zajmowały ok. 145 ms, choć sam algorytm połączeń potrzebował mniej niż 1 ms. Przy 168 B głównego wyniku serwer odczytał 107 504 139 B według `rchar`, czyli 102,5 MiB. `NetNames` w JSON miał niemal identyczny odczyt. W osobnej próbie `load_graph` na gotowym pliku cache trwał 152 ms. Wartości `rchar` uwzględniają również odczyty z pamięci operacyjnej.
+The first `net_dump` for a small Jetson net took 3.46 s. Later calls took about 145 ms, while the connection algorithm took under 1 ms. The main reply was 168 B, and the server's `rchar` showed 107,504,139 B read, or 102.5 MiB. `NetNames` in JSON recorded nearly the same number of bytes read. In a separate test, `load_graph` took 152 ms with the cache file in place. `rchar` includes reads served from memory.
 
-[Przed odczytaniem cache](../../../crates/kicad/src/net/load.rs#L27-L51) program [czyta i analizuje hierarchię arkuszy oraz liczy skróty plików](../../../crates/kicad/src/net/load.rs#L112-L136), w tym całej płytki. [`NetCache::load`](../../../crates/kicad/src/net/cache.rs#L43-L57) dekoduje rekord i odtwarza sieci. [Adapter dla testów](../../../crates/kicad/src/fabrication.rs#L277-L282) odwołuje się do tej samej funkcji.
+Before loading the cache, the program reads and parses the sheet hierarchy and hashes the files, including the entire PCB. `NetCache::load` decodes the record and rebuilds the nets. The adapter for tests calls the same function. [Cache lookup](../../../crates/kicad/src/net/load.rs#L27-L51) · [Sheet traversal and file hashing](../../../crates/kicad/src/net/load.rs#L112-L136) · [Net cache](../../../crates/kicad/src/net/cache.rs#L43-L57) · [Test adapter](../../../crates/kicad/src/fabrication.rs#L277-L282)
 
-**Propozycja i test.** W pierwszej kolejności współdzielić niemodyfikowany graf w ramach jednego przebiegu testów. W sesji MCP można zapamiętywać również zestaw zależności i weryfikować zmiany przed powtórnym użyciem. Bazowy graf musi pozostać niezależny od `use_direct_links`, które zmienia wybraną sieć. Test powinien obejmować dwa zapytania bez zmiany, modyfikację zagnieżdżonego arkusza, dodanie i usunięcie arkusza, zmianę projektu, płytki, wariantu i wersji cache. Sprawdzić wyniki, liczbę odczytów i brak przeniesienia połączeń do innych zapytań.
+**Proposal and test.** Start by sharing an immutable graph within one test run. In an MCP session, cache the dependency list and check it for changes before reuse. Keep the base graph separate from `use_direct_links`, which changes the selected net. Test two unchanged queries, an edit to a nested sheet, adding and removing a sheet, and changes to the project, board, variant, and cache version. Check results and read counts, and verify that modified connections stay local to the query.
 
 <a id="w5"></a>
-## W5 · P1 · Skrypty wielokrotnie przeszukują całą geometrię
+## W5 · P1 · Scripts repeatedly scan the entire geometry
 
-[Warianty skryptów](repro.py#L29-L43) · [Podmiana w kopii i porównanie](repro.py#L253-L269) · [Czasy i rozmiary](wyniki/runs.tsv#L67-L73) · [Asercje](wyniki/checks.txt#L5-L7)
+[Script variants](repro.py#L29-L43) · [Script modification and comparison](repro.py#L253-L269) · [Timings and sizes](wyniki/runs.tsv#L67-L73) · [Assertions](wyniki/checks.txt#L5-L7)
 
-[`Board.shapes`](../../../crates/cli/src/script/board.rs#L522-L543) przy każdym wywołaniu [sprawdza nazwy i przechodzi po wszystkich kształtach](../../../crates/application/src/geometry/shapes.rs#L30-L83). Przy filtrze sieci [sprawdzenie nazwy](../../../crates/application/src/geometry/dump.rs#L97-L110) dodatkowo buduje wektor nazw z kształtów. Przy N zapytaniach o pojedyncze sieci i S kształtach daje to pracę rzędu N × S. Ten sam wzorzec występuje w [dostarczanym skrypcie `cap-loops.rhai`](../../../dist/.skills/pcbcraft/scripts/cap-loops.rhai#L59-L71), który pobiera pady oddzielnie dla kolejnych kondensatorów.
+`Board.shapes` validates names and visits every shape on each call. A net filter also builds a vector of names from the shapes during validation. With N single-net queries and S shapes, the work is proportional to N × S. The bundled `cap-loops.rhai` script follows the same pattern by fetching pads separately for each capacitor. [`Board.shapes`](../../../crates/cli/src/script/board.rs#L522-L543) · [Shape selection](../../../crates/application/src/geometry/shapes.rs#L30-L83) · [Net validation](../../../crates/application/src/geometry/dump.rs#L97-L110) · [Bundled example](../../../dist/.skills/pcbcraft/scripts/cap-loops.rhai#L59-L71)
 
-| Zadanie na Jetsonie | Oddzielne filtry | Jednorazowe grupowanie | Przyspieszenie | Tokeny odpowiedzi w obu wersjach |
+| Task on Jetson | Separate filters | Grouped once | Speedup | Reply tokens in both versions |
 |---|---:|---:|---:|---:|
-| Liczby ścieżek według sieci | 5 103 ms | 118 ms | 43,1× | 18 165 |
-| `cap-loops` dla U7 | 1 925 ms | 171 ms | 11,3× | 319 |
-| `cap-loops` dla U65 | 2 027 ms | 240 ms | 8,4× | 856 |
+| Track counts by net | 5,103 ms | 118 ms | 43.1× | 18,165 |
+| `cap-loops` for U7 | 1,925 ms | 171 ms | 11.3× | 319 |
+| `cap-loops` for U65 | 2,027 ms | 240 ms | 8.4× | 856 |
 
-W pierwszej próbie wynik obejmuje też sieci bez ścieżek. Wspólna mapa zawiera 1 387 sieci i 22 151 kształtów typu `track`. W kolejnych dwóch próbach zmieniłem w kopii sposób zebrania padów z warstw zewnętrznych. Dla każdej pary porównałem bajt po bajcie tekst głównego wyniku. Zysk czasu nie zmniejszył liczby tokenów. Do pracy agenta można jeszcze zawęzić zwracany zbiór do interesujących go sieci.
+The first run also includes nets with no tracks. The resulting map covers 1,387 nets and 22,151 shapes of type `track`. For the other two runs, I changed how the script copy gathered pads on the outer layers. The primary reply was byte-for-byte identical for each pair. The speedup kept the token count unchanged. Agents can further reduce the reply by selecting the nets they need.
 
-**Propozycja i test.** Najpierw zmienić przykład w dystrybucji i pokazać grupowanie w instrukcji skryptowej. Następnie sprawdzić leniwy indeks identyfikatorów kształtów według sieci, oznaczenia elementu i źródła. Zachować kolejność z płytki, rozróżnienie nieznanej nazwy od pustego wyniku, powtarzające się numery padów i działanie filtrów łączonych z oknem. Porównać serię zapytań i pamięć z kosztem pojedynczego filtra na małej płytce. Dla jednego elementu budowa całego indeksu może być droższa od skanu.
+**Proposal and test.** Update the bundled example first and document grouping in the scripting guide. Then test a lazily built index of shape IDs by net, component reference, and source. Preserve board order, repeated pad numbers, the distinction between an unknown name and an empty result, and filters combined with a window. Compare timings and memory across a series of queries and compare with the cost of a single filter on a small board. Building the entire index can cost more than a scan for one component.
 
 <a id="w6"></a>
-## W6 · P2 · Odrzucony zrzut geometrii zajmuje setki MiB przed sprawdzeniem limitu
+## W6 · P2 · A refused geometry dump uses hundreds of MiB before the limit check
 
-[Wywołania MCP](wyniki/runs.tsv#L25-L31) · [Koszty faz Rust](wyniki/phases.tsv#L22-L25) · [Kod pomiaru](phases.rs#L105-L122)
+[MCP calls](wyniki/runs.tsv#L25-L31) · [Rust phase timings](wyniki/phases.tsv#L22-L25) · [Benchmark code](phases.rs#L105-L122)
 
-Na CM5 Minima pełny `geometry_dump` zwrócił odmowę przy 10 384 KiB. Pierwsze takie zapytanie po małych oknach trwało 494 ms, kolejne 291 ms. Szczyt RSS procesu wzrósł z 35 472 do 435 388 KiB, a po obsłużeniu żądania RSS wynosił 355 108 KiB. Sam plik PCB ma 3 382 011 B. Jest to obserwacja pamięci procesu, z której nie można wnioskować o wycieku.
+On CM5 Minima, the server refused the full `geometry_dump` at 10,384 KiB. After the small-window queries, the first full request took 494 ms and the subsequent median was 291 ms. Peak process RSS increased from 35,472 to 435,388 KiB. RSS after serving the request was 355,108 KiB. The PCB file is 3,382,011 B. This is a measurement of process memory, which can include memory kept by the allocator.
 
-| Osobna próba na gotowej geometrii | Mediana, 5 prób | Długość tekstu bez końcowego LF |
+| Separate operation on loaded geometry | Median over 5 runs | Text length excluding final LF |
 |---|---:|---:|
-| `dump_json` i zwolnienie drzewa wartości | 192,7 ms | — |
-| Formatowanie z wcięciami i zwolnienie tekstu | 70,9 ms | 35 746 024 B |
-| Zapis zwarty i zwolnienie tekstu | 29,5 ms | 10 633 822 B |
+| `dump_json` and dropping the value tree | 192.7 ms | — |
+| Pretty-printing and dropping the text | 70.9 ms | 35,746,024 B |
+| Compact serialization and dropping the text | 29.5 ms | 10,633,822 B |
 
-[`dump_json`](../../../crates/application/src/geometry/dump.rs#L113-L134) tworzy [drzewo wartości z geometrią warstw](../../../crates/application/src/geometry/dump.rs#L172-L186), łącznie z [opisami obrysów](../../../crates/application/src/geometry/dump.rs#L203-L268). [`Product::json`](../../../crates/cli/src/commands/output.rs#L493-L512) przygotowuje z góry oba teksty. [`Outcome::serialized`](../../../crates/cli/src/commands/output.rs#L317-L330) podobnie tworzy teksty i drzewo, aby zachować kolejność pól struktury. Tymczasem [Rhai](../../../crates/cli/src/script/convert.rs#L20-L28) bierze z `Product::Data` tylko wartość, a [MCP](../../../crates/cli/src/commands/output.rs#L399-L427) wybiera potrzebny tekst i dopiero na końcu sprawdza jego długość.
+`dump_json` creates a value tree of layer geometry, including descriptions of outlines. `Product::json` prepares both text forms up front. `Outcome::serialized` also builds both texts and the tree to retain the struct's field order. Rhai uses only the value from `Product::Data`. MCP chooses the text it needs and checks its length at the end. [`dump_json`](../../../crates/application/src/geometry/dump.rs#L113-L134) · [Layer geometry](../../../crates/application/src/geometry/dump.rs#L172-L186) · [Outline descriptions](../../../crates/application/src/geometry/dump.rs#L203-L268) · [`Product::json`](../../../crates/cli/src/commands/output.rs#L493-L512) · [`Outcome::serialized`](../../../crates/cli/src/commands/output.rs#L317-L330) · [Rhai conversion](../../../crates/cli/src/script/convert.rs#L20-L28) · [MCP delivery](../../../crates/cli/src/commands/output.rs#L399-L427)
 
-**Propozycja i test.** Najpierw przygotowywać wyłącznie format potrzebny odbiorcy. Dla dużych zrzutów MCP serializować elementy do bufora z limitem i przerwać po przekroczeniu budżetu. Zwrócić informację o przekroczeniu z obsługiwaną alternatywą, bez fragmentu uszkodzonego JSON. Dla pliku można pisać strumieniowo. Samo opóźnienie formatowania pozostawia koszt drzewa wartości. W świeżych procesach porównać HWM i czasy dla małego okna, pełnego zrzutu, celu plikowego i skryptu pobierającego jedno pole. Zweryfikować kolejność pól, precyzję liczb, kompletność pliku i zachowanie [jawnego `inline`](tokeny.md#t3).
+**Proposal and test.** Generate only the format the recipient uses. For large MCP dumps, serialize items into a bounded buffer and stop when it runs out of space. Return a limit error with a supported alternative and keep the JSON payload intact whenever one is returned. Stream file output. Delaying formatting still leaves the cost of building the value tree. In fresh processes, compare peak memory and timings for a small window, a full dump, a file target, and a script that reads one field. Verify field order, numeric precision, file completeness, and explicit `inline` behavior. [Inline output](tokeny.md#t3)
 
 <a id="w7"></a>
-## W7 · P2 · Pierwsze odczyty różnych widoków wielokrotnie parsują tę samą płytkę
+## W7 · P2 · Loading different views for the first time parses the same PCB repeatedly
 
-[Porównanie serwerów](wyniki/runs.tsv#L2-L41) · [Rozmiary plików i czasy CLI](wyniki/boards.tsv) · [Pomiary funkcji](wyniki/phases.tsv#L7-L16)
+[Server comparison](wyniki/runs.tsv#L2-L41) · [File sizes and CLI timings](wyniki/boards.tsv) · [Function timings](wyniki/phases.tsv#L7-L16)
 
-Warto zachować długotrwałą sesję MCP. Przy kolejnych wywołaniach na tych samych plikach pamięć podręczna w procesie daje wyraźny zysk. Poniżej czas `board_summary` w ms. Pierwsze dwie kolumny to po jednym wywołaniu, ostatnia to mediana pięciu powtórzeń w pierwszym procesie.
+Keeping an MCP session open is worthwhile. The in-process cache yields a clear speedup for repeated calls on unchanged files. The table shows `board_summary` times in ms. The first two timing columns are single calls. The last is the median of five repeats in the first process.
 
-| Projekt | Nowy proces bez cache | Nowy proces z plikiem `.bin` | Ten sam proces |
+| Project | New process without cache | New process with `.bin` | Same process |
 |---|---:|---:|---:|
-| two-resistors | 1,26 | 1,01 | 0,16 |
-| StickHub | 25,19 | 6,05 | 0,73 |
-| CM5 Minima | 71,74 | 13,91 | 1,13 |
-| video | 129,18 | 24,60 | 3,00 |
-| Jetson, czas do odmowy | 1 998,52 | 207,05 | 14,80 |
+| two-resistors | 1.26 | 1.01 | 0.16 |
+| StickHub | 25.19 | 6.05 | 0.73 |
+| CM5 Minima | 71.74 | 13.91 | 1.13 |
+| video | 129.18 | 24.60 | 3.00 |
+| Jetson, time to refusal | 1,998.52 | 207.05 | 14.80 |
 
-Na Jetsonie pierwszy odczyt osiągnął 1 406 524 KiB szczytu RSS i 169 666 421 B odczytów procesu. W nowym serwerze z gotowym plikiem cache szczyt wyniósł 408 952 KiB. [`load_cached`](../../../crates/kicad/src/geometry/cache.rs#L41-L86) przy braku wpisu [czyta bajty do obliczenia skrótu](../../../crates/kicad/src/geometry/cache.rs#L214-L219), potem czyta tekst do parsowania. W osobnej próbie samo `load_cached` z pliku trwało 143 ms, powtórzenie z pamięci 0,058 ms.
+The first Jetson read reached 1,406,524 KiB peak RSS and recorded 169,666,421 B of process reads. A new server with the cache file already present peaked at 408,952 KiB. On a cache miss, `load_cached` reads the bytes to compute a hash, then reads the text to parse it. In a separate measurement, `load_cached` alone took 143 ms with a cache file and 0.058 ms on an in-memory repeat. [Geometry cache](../../../crates/kicad/src/geometry/cache.rs#L41-L86) · [File hashing](../../../crates/kicad/src/geometry/cache.rs#L214-L219)
 
-[Adapter `BoardSource`](../../../crates/kicad/src/fabrication.rs#L210-L241) ma oddzielne pamięci podręczne. Po wcześniejszym załadowaniu geometrii z `.bin` pierwsze odczyty w tym samym procesie kosztowały kolejno 1 433 ms dla `load`, 580 ms dla `facts`, 935 ms dla `footprints` i 617 ms dla `tracks`. Powtórki trwały po ok. 0,003 ms. [Geometria](../../../crates/kicad/src/geometry/mod.rs#L45-L48), [dane płytki](../../../crates/kicad/src/geometry/facts.rs#L11-L13), [footprinty](../../../crates/kicad/src/geometry/footprints.rs#L19-L21) i [ścieżki](../../../crates/kicad/src/geometry/mod.rs#L115-L120) osobno wywołują `board_sexp`. [Walidator EMC](../../../crates/application/src/validate/emc/mod.rs#L341-L350) pobiera trzy pierwsze widoki.
+The `BoardSource` adapter uses separate caches. After first loading geometry from `.bin`, the first calls in that same process took 1,433 ms for `load`, 580 ms for `facts`, 935 ms for `footprints`, and 617 ms for `tracks`. Repeats took about 0.003 ms apiece. Geometry, facts, footprints, and tracks each call `board_sexp` independently. The EMC validator loads the first three views. [`BoardSource`](../../../crates/kicad/src/fabrication.rs#L210-L241) · [Geometry](../../../crates/kicad/src/geometry/mod.rs#L45-L48) · [Board facts](../../../crates/kicad/src/geometry/facts.rs#L11-L13) · [Footprints](../../../crates/kicad/src/geometry/footprints.rs#L19-L21) · [Tracks](../../../crates/kicad/src/geometry/mod.rs#L115-L120) · [EMC validator](../../../crates/application/src/validate/emc/mod.rs#L341-L350)
 
-**Propozycja i test.** Obliczać skrót i parsować ten sam odczytany bufor, gdy cache wymaga odbudowy. W zadaniach wymagających kilku widoków przeanalizować plik raz, zbudować potrzebne reprezentacje i zwolnić drzewo parsera. Zachować leniwy odczyt przy pojedynczym widoku. Geometria po nałożeniu reguł odstępów i surowy `BoardSource::load` mają różną semantykę. Sprawdzić zgodność obu przy zmianie `.kicad_pcb`, `.kicad_pro` i `.kicad_dru`, pracę bez zapisu cache oraz pamięć szczytową. Mierzyć też pierwsze wywołanie po zmianie projektu, bo to częsty przypadek podczas iteracji agenta.
+**Proposal and test.** Hash and parse the same read buffer when rebuilding the cache. For tasks that use multiple views, parse the file once, build the needed representations, and release the parse tree. Keep lazy loading for requests needing a single view. Geometry with clearance rules applied and raw `BoardSource::load` have different semantics. Verify both after changes to `.kicad_pcb`, `.kicad_pro`, and `.kicad_dru`. Test with cache writes disabled and measure peak memory. Also measure the first call after a project edit, a common case in agent workflows.

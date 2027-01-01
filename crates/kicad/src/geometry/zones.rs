@@ -119,7 +119,12 @@ pub(super) fn zone_layers(expr: &SExpr, copper: &[String]) -> Vec<String> {
 
 /// What `(zone_connect …)` of a pad or a footprint says instead of the zone.
 pub(super) fn pad_link(expr: &SExpr) -> Option<PadLink> {
-    Some(match child_atom(expr, "zone_connect")? {
+    link_of(child_atom(expr, "zone_connect")?)
+}
+
+/// A way to connect pads by the number that the file has for it.
+pub(crate) fn link_of(number: &str) -> Option<PadLink> {
+    Some(match number {
         "0" => PadLink::None,
         "1" => PadLink::Thermal,
         "2" => PadLink::Solid,

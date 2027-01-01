@@ -20,6 +20,7 @@ pub use footprints::parse_footprints;
 pub(crate) use graphics::hidden;
 pub use items::{board_items, load_board_items};
 pub(crate) use tracks::holds;
+pub(crate) use zones::link_of;
 
 use std::collections::HashMap;
 

@@ -248,6 +248,7 @@ In a script and over MCP it is `kicad_update_pcb`, with the same options: `kicad
 |---|---|
 | `--apply` | Write the board |
 | `--refresh REF,REF` | Take the footprint of these parts from the library anew, for example after it was corrected there |
+| `--reset-pads` | Take the pads of these parts as the library has them, without [what was set on them](#what-was-set-on-the-pads) on the board |
 | `--footprint REF=LIBRARY:NAME` | Another footprint for a part that is only on the board, such as a hole without a symbol. Can be given more than once. A part with a symbol gets its footprint in the schematic |
 | `--by-reference` | A part whose symbol is gone belongs to the new symbol with the same reference. For a part that was deleted in the schematic and drawn again |
 | `--delete-extra` | Delete the parts that the schematic does not have. Locked ones stay, and those that are marked as not in the schematic. When the board has a part of the schematic more than once, all of them stay, and a note names it |
@@ -262,10 +263,25 @@ The fields of the symbol win over those of the footprint, also when they are emp
 
 - New parts stand in rows below the board, sheet by sheet. Place them with a [draft](scripting-api/Draft.md) afterwards.
 - The fields of a new footprint look as on the board already: when more than half of the parts with the same footprint hide their reference, or have it at another place or in another size, a new part has it so too. Each of these is asked by itself. Otherwise it is as in the library.
-- A part with another footprint keeps its place, side, angle, and lock. A reference or value that was hidden stays hidden. Both keep their place too when the footprint is only taken anew, or when another one is drawn the same.
+- A part with another footprint keeps its place, side, angle, and lock. A reference or value that was hidden stays hidden. Both keep their place and look too when the footprint is only taken anew, or when another one is drawn the same. With any other footprint a text that somebody moved or changed on the board stays as it is when the new part is as large as the old one, within 0.5 mm at each side. Otherwise it goes where the new footprint has it, and `notes` names it.
 - A part that is only on the board keeps its reference, fields, marks, and the nets of its pads by their numbers too. A value that was the name of the old footprint becomes that of the new one. When several parts have the same reference, such as `REF**`, the answer names their ids, and `--footprint` takes an id in place of the reference. A new pad has no net, and `notes` says so: only a symbol can give it one.
 - Tracks, vias, and zones of a net that only got a new name go along. When its pads went to several nets, `notes` says that the copper has to be cut.
 - Footprints come from the libraries that KiCad knows for the project. When a library is not installed, a part of the board with the same footprint is the source, and `from` says `board`.
+
+#### What was set on the pads
+
+On the board a pad can have settings of its own: how it joins a zone, a clearance, the margins of its mask and paste, teardrops, and its length in the package. The footprint can have some of them for all of its pads. No drawing shows them, so `padSettings` lists them for every part that gets a footprint:
+
+- A footprint that is taken anew leaves them on the pads with the same number, where the library says nothing about them. What the library says counts, and the list names it in `library`.
+- Another footprint does not take them over. The list names what somebody had set, so that you can set it again where the board still needs it.
+- `--reset-pads` takes them away. Use it after a footprint was corrected by taking such a setting out of it. Nothing else tells you that the board still has it.
+
+| Key | Meaning |
+|---|---|
+| `ref`, `pads` | The part, and the numbers of its pads. `pads` is `null` for a setting of the footprint |
+| `setting`, `value` | The name as in KiCad's file, such as `zone_connect`, `clearance`, or `thermal_gap`, and what was set. `zone_connect` is `solid`, `thermal`, `thermal_through` (only through pads have bridges), or `none` |
+| `library` | What the library says instead, or `null` |
+| `kept` | The new pads have it |
 
 With `--apply` KiCad checks a copy of the project first, the board against the schematic too, and fills the zones. The board is written when its DRC finds no new errors, and the one from before is in `backup`. Missing connections do not count, because new parts have no tracks yet.
 
@@ -286,6 +302,7 @@ The answer:
 | `nets` | Nets whose copper gets a new name: `from`, `to`, and `copper`, the number of tracks, vias, and zones |
 | `oldNets` | Nets with copper that no pad has any more: `net`, `copper`, and `deleted` |
 | `leftOnPads` | Tracks and vias that are still on a pad which got another net or footprint: `pad` (`R79.1`), its `net`, the `nets` of that copper, `tracks`, `vias`, `lengthMm`, and `ids`, up to the next pad or branch. [`d.unroute`](scripting-api/Draft.md#unroutewhat) takes the `ids`, or the `pad`. After `--apply` it is what KiCad left so: a track that meets no pad of its old net gets that of the pad |
+| `padSettings` | [What was set on the pads](#what-was-set-on-the-pads) of parts that get a footprint, and whether they keep it |
 | `notes` | What somebody has to look at, such as a pin that has no pad or a symbol that names no footprint |
 | `problems` | Why nothing was changed. Empty when `ok` |
 | `saved`, `takenBack`, `kept` | How an update with `--apply` ended. At most one is true |

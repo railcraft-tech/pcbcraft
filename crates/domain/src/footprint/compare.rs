@@ -111,7 +111,8 @@ impl Differences {
     }
 }
 
-fn name(pad: &Pad) -> String {
+/// What a text calls a pad. Not every one has a number.
+pub(super) fn name(pad: &Pad) -> String {
     let at = place(pad.at);
     match (pad.number.is_empty(), pad.kind) {
         (false, _) => format!("pad {}", pad.number),

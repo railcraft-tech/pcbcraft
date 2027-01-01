@@ -177,6 +177,13 @@ pub struct UpdatePcbArgs {
     #[arg(long, value_delimiter = ',', value_name = "REF")]
     #[serde(default)]
     refresh: Vec<String>,
+    /// Take the pads of these parts as the library has them. Otherwise they keep
+    /// what was set on them on the board and the library does not say: how they
+    /// join a zone, clearances, and margins. For a footprint that was corrected
+    /// by taking such a setting out of it.
+    #[arg(long)]
+    #[serde(default)]
+    reset_pads: bool,
     /// Another footprint for a part that is only on the board, such as a hole
     /// without a symbol. The part is named by its reference or id. Can be given
     /// more than once.
@@ -320,6 +327,7 @@ pub fn update_pcb(cwd: &Path, args: &UpdatePcbArgs) -> Outcome {
                 delete_extra: args.delete_extra,
                 delete_copper: args.delete_copper,
                 refresh: args.refresh.iter().cloned().collect(),
+                reset_pads: args.reset_pads,
                 footprints: footprints(&args.footprint)?,
             },
             apply: args.apply,

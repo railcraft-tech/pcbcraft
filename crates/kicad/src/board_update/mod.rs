@@ -4,6 +4,7 @@
 mod export;
 mod footprint;
 mod netlist;
+mod pads;
 mod placed;
 #[cfg(test)]
 mod tests;
@@ -15,9 +16,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{ensure, Context, Result};
 use pcbcraft_application::ports::{BoardUpdater, Definition, FoundFootprint, UpdatedBoard};
 use pcbcraft_domain::board_update::{
-    rows, BoardUpdate, PartUpdate, PlacedBoard, Wanted, WantedPart, STANDARD_FIELDS,
+    rows, BoardUpdate, NewPart, PartUpdate, PlacedBoard, Wanted, WantedPart, STANDARD_FIELDS,
 };
-use pcbcraft_domain::footprint::changes;
+use pcbcraft_domain::footprint::{changed_settings, changes, set_by_hand, Settings};
 use pcbcraft_domain::geometry::{outline_window, Placement, Point, Source, Window};
 use pcbcraft_domain::schematic::{Page, Schematic};
 use pcbcraft_domain::validate::Violation;
@@ -39,9 +40,10 @@ use crate::schematic_edit::trial::Copy;
 use crate::schematic_edit::write;
 use crate::scratch::ScratchDir;
 use crate::variants;
-use footprint::{on_board, with_texts_of, InPlace, Placing};
+use footprint::{on_board, InPlace, Placing};
+use pads::{settings_of, shown, with_settings};
 use placed::{pad_numbers, place_of, placed_board};
-use texts::with_texts_of_most;
+use texts::{changed_by_hand, reset_texts, with_texts_of, with_texts_of_most};
 
 /// One of these is in every board, and the list of variants stands behind them.
 const BEFORE_VARIANTS: [&str; 4] = ["version", "layers", "setup", "property"];
@@ -117,7 +119,13 @@ impl BoardUpdater for KiCad {
         let mut all = BTreeMap::new();
         for (id, own) in found {
             let copies = copies_of(text, id)?;
-            let known = |own: &str| definition(with_texts_of_most(own, &copies)?);
+            let known = |own: &str| {
+                let text = with_texts_of_most(own, &copies)?;
+                anyhow::Ok(Definition {
+                    original: own.to_string(),
+                    ..definition(text)?
+                })
+            };
             let own = match (own, copies.first()) {
                 (Ok(own), _) => FoundFootprint::Library(known(&own)?),
                 (Err(_), Some(own)) => FoundFootprint::Board(known(&without_fields(own)?)?),
@@ -231,7 +239,11 @@ fn format_of(text: &str) -> Result<f64> {
 fn definition(text: String) -> Result<Definition> {
     let item = parse_sexp(&text)?;
     let pads = pad_numbers(&item).collect();
-    Ok(Definition { text, pads })
+    Ok(Definition {
+        original: text.clone(),
+        text,
+        pads,
+    })
 }
 
 /// The parts of a board.
@@ -320,6 +332,18 @@ fn window(text: &str) -> Result<Option<Window>> {
         }))
 }
 
+/// A part before it is made anew.
+struct Before {
+    /// It gets its own footprint again, or one that is drawn the same.
+    is_same: bool,
+    is_as_large: bool,
+    /// The names of the texts that are not as its library has them.
+    moved_texts: BTreeSet<String>,
+    /// With the footprint that it had, all of them, and otherwise those that its
+    /// library does not have.
+    settings: Vec<Settings>,
+}
+
 /// A board on its way to the new state.
 struct Editor<'a> {
     text: &'a str,
@@ -344,8 +368,9 @@ impl Editor<'_> {
         for form in gone.filter_map(|id| items.get(id)) {
             edits.remove(self.text, *form);
         }
+        let mut made_anew = Vec::new();
         for part in &update.parts {
-            self.change(part, form(part.placed)?, &mut edits)?;
+            made_anew.extend(self.change(part, form(part.placed)?, &mut edits)?);
         }
         for extra in update.extra.iter().filter(|extra| extra.is_deleted) {
             edits.remove(self.text, form(extra.placed)?);
@@ -356,6 +381,7 @@ impl Editor<'_> {
         Ok(UpdatedBoard {
             text: edits.made_in(self.text),
             added_at,
+            made_anew,
         })
     }
 
@@ -366,7 +392,9 @@ impl Editor<'_> {
         Ok(&found.text)
     }
 
-    fn change(&self, part: &PartUpdate, form: Form, edits: &mut Edits) -> Result<()> {
+    /// What became of a part that was made anew, or nothing for one that only
+    /// got other texts, marks, or nets.
+    fn change(&self, part: &PartUpdate, form: Form, edits: &mut Edits) -> Result<Option<NewPart>> {
         let (old, wanted) = (&self.placed.parts[part.placed], &self.wanted[part.wanted]);
         let item = parse_sexp(form.text(self.text))?;
         let ([x, y], angle, is_back) = if self.is_transform {
@@ -384,7 +412,8 @@ impl Editor<'_> {
                 is_back,
                 variants: wanted.variants_on(&old.variants),
             };
-            return place.update(wanted, &part.differences, edits);
+            place.update(wanted, &part.differences, edits)?;
+            return Ok(None);
         }
         let placing = Placing {
             id: &old.id,
@@ -406,20 +435,58 @@ impl Editor<'_> {
         };
         let new = moved(self.text, &new, to)
             .with_context(|| format!("put a new footprint in the place of {}", old.reference))?;
-        let is_same = old.footprint == wanted.footprint || self.is_alike(form, wanted)?;
-        let new = with_texts_of(&new, form.text(self.text), is_same)?;
+        let before = self.before(form, &old.footprint, wanted)?;
+        let text = form.text(self.text);
+        let is_kept = before.is_same && !part.resets_pads;
+        let library = settings_of(self.definition(wanted)?)?;
+        let changes = changed_settings(&before.settings, &library, is_kept);
+        let new = with_settings(&new, &changes)?;
+        let stays = |name: &str| {
+            before.is_same || (before.is_as_large && before.moved_texts.contains(name))
+        };
+        let new = with_texts_of(&new, text, stays)?;
+        let reset_texts = reset_texts(&new, text, &before.moved_texts)?;
         edits.replace(form, new);
-        Ok(())
+        Ok(Some(NewPart {
+            reference: wanted.reference.clone(),
+            settings: changes.into_iter().map(|own| shown(own.setting)).collect(),
+            reset_texts,
+        }))
     }
 
-    /// Whether a part looks as another footprint too, such as after its own one
-    /// was taken into a library.
-    fn is_alike(&self, part: Form, wanted: &WantedPart) -> Result<bool> {
-        let Ok(old) = at_home(self.text, part) else {
-            return Ok(false);
+    /// What a part was before it is made anew as `wanted` has it.
+    fn before(&self, part: Form, footprint: &str, wanted: &WantedPart) -> Result<Before> {
+        let text = part.text(self.text);
+        let is_same = footprint == wanted.footprint;
+        // One that only KiCad can turn cannot be compared, so nothing of it is
+        // known to be usual.
+        let Ok(home) = at_home(self.text, part) else {
+            return Ok(Before {
+                is_same,
+                is_as_large: false,
+                moved_texts: changed_by_hand(text, None)?,
+                settings: settings_of(text)?,
+            });
         };
+        let drawn = library_footprint(&home, footprint)?;
         let new = library_footprint(self.definition(wanted)?, &wanted.footprint)?;
-        Ok(changes(&library_footprint(&old, &wanted.footprint)?, &new).is_empty())
+        // It can also look as another one, such as after it was taken into a
+        // library.
+        let is_same = is_same || changes(&drawn, &new).is_empty();
+        let library = match self.footprints.get(footprint) {
+            Some(FoundFootprint::Library(own)) => Some(&own.original),
+            _ => None,
+        };
+        let settings = settings_of(&home)?;
+        Ok(Before {
+            is_same,
+            is_as_large: drawn.is_as_large_as(&new),
+            moved_texts: changed_by_hand(&home, library.map(String::as_str))?,
+            settings: match library.filter(|_| !is_same) {
+                Some(library) => set_by_hand(&settings, &settings_of(library)?),
+                None => settings,
+            },
+        })
     }
 
     fn rename_copper(&self, update: &BoardUpdate, edits: &mut Edits) {

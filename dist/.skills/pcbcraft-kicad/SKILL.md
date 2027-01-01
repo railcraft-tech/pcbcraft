@@ -82,6 +82,8 @@ A change of the circuit starts there. After it is saved, the board has to follow
 
 Another footprint for a part with a symbol is a change of the schematic. A hole or logo that is only on the board gets it with `footprint: ["H3=Library:Name"]`. The rest of the update happens too, so look at `change` first.
 
+Look at `padSettings` whenever a part gets a footprint. It names what was set on its pads by hand, such as a solid connection to a zone. After `kept: false` ask whether the board still needs it, and tell the user: pcbcraft cannot set it, KiCad's pad properties can. `reset_pads: true` beside `refresh` drops these settings on purpose, for a footprint that was corrected by taking one out.
+
 A footprint that was corrected in its library reaches the board with `refresh: ["J6"]`. Place, side, and angle stay, but the tracks at its pads may not fit any more. Then the DRC has new errors, the update is taken back, and `drc` says where. Only new tracks on the updated board mend that. Tell the user which errors these are, and when they agree, update with `on_errors: "keep"`, end that with `kicad_resolve` and `save`, and mend the tracks at once with a draft: `d.unroute(#{ pad: "R79.1" })` for each pad in `leftOnPads`, then the new ones.
 
 ## When KiCad finds errors

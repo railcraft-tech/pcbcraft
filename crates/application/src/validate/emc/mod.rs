@@ -4,6 +4,7 @@
 
 mod board_edge;
 mod cavity;
+mod clamps;
 mod classify;
 mod clock_routing;
 mod converter_loop;

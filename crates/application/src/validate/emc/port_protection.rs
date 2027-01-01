@@ -11,10 +11,8 @@ use pcbcraft_domain::names::{is_unconnected, natural, unknown};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::classify::{
-    is_bead, is_choke, is_connector, is_filter, is_tvs, is_zener, link_of_connector, prefix_is,
-};
-use super::esd_path::HOLDS_A_PULSE_FARADS;
+use super::clamps::{clamps_on, Clamp, HOLDS_A_PULSE_FARADS};
+use super::classify::{is_bead, is_choke, is_connector, is_filter, link_of_connector, prefix_is};
 use super::model::{Model, Pad, Part};
 use super::nets::is_ground;
 use super::{finish, object_schema, string_list_schema};
@@ -58,6 +56,9 @@ const SURGE_CABLE_M: f64 = 30.0;
 const BONDS_FARADS: f64 = 1e-9;
 const BONDS_OHMS: f64 = 10.0;
 
+/// How many names a note has.
+const NAMED: usize = 8;
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Settings {
@@ -75,6 +76,7 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
     };
     let mut notes = Vec::new();
     let mut findings = Vec::new();
+    let mut held = Held::default();
     let mut names: Vec<&String> = ports.keys().collect();
     names.sort_by_key(|name| natural(name));
     for name in names {
@@ -88,15 +90,21 @@ pub(super) fn run(model: &Model<'_>, settings: &Settings) -> Line {
             findings.extend(shield(model, part));
         }
         for pad in part.pins() {
-            let is_bare = || settings.bare.contains(&part.pin(pad));
-            if is_ground(&pad.net) || is_unconnected(&pad.net) || is_shield(model, part, pad) {
+            let is_bare = settings.bare.contains(&part.pin(pad));
+            if is_bare
+                || is_ground(&pad.net)
+                || is_unconnected(&pad.net)
+                || is_shield(model, part, pad)
+            {
                 continue;
             }
-            if let (Some(open), false) = (first_chip(model, part, &pad.net), is_bare()) {
-                findings.push(open.finding(model, part, pad));
+            match follow(model, part, &pad.net) {
+                (Some(open), _) => findings.push(open.finding(model, part, pad)),
+                (None, clamps) => held.add(&part.pin(pad), clamps),
             }
         }
     }
+    notes.extend(held.notes());
     if !findings.is_empty() {
         notes.push(
             "a pin whose chip is made for it goes into `bare` of this check, such as \"J1.4\""
@@ -132,7 +140,7 @@ fn nobody_said(model: &Model<'_>) -> Line {
     names.sort_by_key(|name| natural(name));
     let which = match names.is_empty() {
         true => String::new(),
-        false => format!(". By their names these could be {}", some(&names, 8)),
+        false => format!(". By their names these could be {}", some(&names, NAMED)),
     };
     Line {
         notes: vec![format!(
@@ -174,6 +182,44 @@ fn cable_note(model: &Model<'_>, part: &Part, port: &Port) -> Option<String> {
     ))
 }
 
+/// The clamps that hold the pins, which are in order.
+#[derive(Default)]
+struct Held<'a> {
+    clamps: Vec<(Clamp<'a>, Vec<String>)>,
+}
+
+impl<'a> Held<'a> {
+    fn add(&mut self, pin: &str, clamps: Vec<Clamp<'a>>) {
+        for clamp in clamps {
+            let name = clamp.name();
+            match self.clamps.iter_mut().find(|(own, _)| own.name() == name) {
+                // It was met on two ways.
+                Some((_, pins)) if pins.iter().any(|own| own == pin) => {}
+                Some((_, pins)) => pins.push(pin.into()),
+                None => self.clamps.push((clamp, vec![pin.into()])),
+            }
+        }
+    }
+
+    /// What nobody looked at, so that a line that passes does not hide it.
+    fn notes(&self) -> Vec<String> {
+        let (mut all, mut pairs, mut unsure) = (Vec::new(), Vec::new(), Vec::new());
+        for (clamp, pins) in &self.clamps {
+            all.push(format!("{} ({})", clamp.name(), some(pins, NAMED)));
+            pairs.extend(clamp.into.map(|_| clamp.name()));
+            unsure.extend(clamp.unsure.iter().map(|part| part.reference.clone()));
+        }
+        let said = [
+            (all, "held by a clamp whose voltage this check did not compare with what the chip behind it bears, as PortImmunity does"),
+            (pairs, "no check looked at the way to these diodes, because esd-path knows only a TVS"),
+            (unsure, "no pin says which way these diodes point, so this check took them to be right"),
+        ];
+        let said = said.into_iter().filter(|(names, _)| !names.is_empty());
+        said.map(|(names, what)| format!("{what}: {}", some(&names, NAMED)))
+            .collect()
+    }
+}
+
 /// What a pin of a port reaches.
 struct Open<'a> {
     last: &'a Part,
@@ -186,71 +232,89 @@ struct Open<'a> {
 impl Open<'_> {
     fn finding(&self, model: &Model<'_>, port: &Part, pad: &Pad) -> Finding {
         let (pin, last) = (port.pin(pad), &self.last.reference);
-        let own = |part: &&Part| match model.value(part).trim() {
-            "" => part.reference.clone(),
-            value => format!("{} ({value})", part.reference),
-        };
-        if self.is_unknown {
-            let text = format!(
-                "{pin}, {}, goes on in {}, and this check does not know to which net: look whether a clamp or a filter is there",
-                pad.net,
-                own(&self.last)
+        let (status, what) = if self.is_unknown {
+            let what = format!(
+                "goes on in {}, and this check does not know to which net: look whether a clamp or a filter is there",
+                with_value(model, self.last)
             );
-            return self.about(TestStatus::Warning, text, port, pad);
-        }
-        let Way {
-            through,
-            unread,
-            farads,
-            ..
-        } = &self.way;
-        let names = |parts: &[&Part]| parts.iter().map(own).collect::<Vec<_>>().join(" and ");
-        let before = match (through.is_empty(), unread.is_empty()) {
-            (true, true) => "nothing".to_string(),
-            (false, true) => format!("only {}", names(through)),
-            _ => format!("only {}", names(&[&through[..], &unread[..]].concat())),
-        };
-        let status = match before == "nothing" {
-            true => TestStatus::Failed,
-            false => TestStatus::Warning,
-        };
-        let volts = || labelled(PULSE_COULOMBS / (farads + PERSON_FARADS), "V");
-        let least = labelled(HOLDS_WITH_A_RESISTOR_FARADS, "F");
-        let is_enough = farads + 1e-12 >= HOLDS_WITH_A_RESISTOR_FARADS;
-        let why = if !unread.is_empty() {
-            format!(
-                "the value of {} cannot be read, and a filter has {least} or more",
-                names(unread)
-            )
-        } else if *farads > 0.0 && is_enough && self.way.has_resistor {
-            format!(
-                "a pulse of 8 kV brings the {} there up to {}, and {last} with it; on the side of {pin} the resistor would hold that off",
-                labelled(*farads, "F"),
-                volts(),
-            )
-        } else if *farads > 0.0 && !through.is_empty() {
-            format!(
-                "a pulse of 8 kV brings the {} to ground there up to {}; a filter has {least} or more, and a signal that cannot bear that needs a clamp",
-                labelled(*farads, "F"),
-                volts(),
-            )
-        } else if through.iter().any(|part| is_bead(part) || is_choke(part)) {
-            "no clamp, and a ferrite takes nothing off the charge of a pulse".to_string()
+            (TestStatus::Warning, what)
         } else {
-            "no clamp and no filter".to_string()
+            let before = self.way.before(model);
+            let why = self.why(model, &pin);
+            (
+                self.way.status(),
+                format!("has {before} before {last}: {why}"),
+            )
         };
-        let text = format!("{pin}, {}, has {before} before {last}: {why}", pad.net);
-        self.about(status, text, port, pad)
-    }
-
-    fn about(&self, status: TestStatus, text: String, port: &Part, pad: &Pad) -> Finding {
-        Finding::new(status, text)
+        Finding::new(status, format!("{pin}, {}, {what}", pad.net))
             .part(&port.reference)
             .pad(pad.number.as_deref())
-            .other_part(&self.last.reference)
+            .other_part(last)
             .net(&pad.net)
             .at(pad.at)
     }
+
+    /// What is wrong with what stands there, and what would be enough.
+    fn why(&self, model: &Model<'_>, pin: &str) -> String {
+        let way = &self.way;
+        let volts = labelled(PULSE_COULOMBS / (way.farads + PERSON_FARADS), "V");
+        let farads = labelled(way.farads, "F");
+        if let Some(clamp) = &way.weak {
+            return leads_into_little(model, clamp);
+        }
+        if !way.unread.is_empty() {
+            let unread = with_values(model, &way.unread);
+            return format!("the value of {unread} cannot be read; {}", way.enough());
+        }
+        if way.has_resistor && holds_with_a_resistor(way.farads) {
+            return format!(
+                "a pulse of 8 kV brings the {farads} there up to {volts}, and {} with it; on the side of {pin} the resistor would hold that off",
+                self.last.reference
+            );
+        }
+        if way.farads > 0.0 {
+            return format!(
+                "a pulse of 8 kV brings the {farads} there up to {volts}; {}",
+                way.enough()
+            );
+        }
+        let mut through = way.through.iter();
+        match through.any(|part| is_bead(part) || is_choke(part)) {
+            true => "no clamp, and a ferrite takes nothing off the charge of a pulse".into(),
+            false => "no clamp and no filter".into(),
+        }
+    }
+}
+
+/// Of two diodes that would hold a pulse when the net behind them did.
+fn leads_into_little(model: &Model<'_>, clamp: &Clamp<'_>) -> String {
+    let net = clamp.into.unwrap_or_default();
+    let capacitors: Vec<&Part> = model.capacitors_to_ground(net).collect();
+    let there = match capacitors.is_empty() {
+        true => "no capacitor".to_string(),
+        false => format!("only {}", with_values(model, &capacitors)),
+    };
+    format!(
+        "a pulse goes through {} into {net}, which has {there} to ground; it takes {} there, or a clamp",
+        clamp.name(),
+        labelled(HOLDS_A_PULSE_FARADS, "F"),
+    )
+}
+
+fn with_value(model: &Model<'_>, part: &Part) -> String {
+    match model.value(part).trim() {
+        "" => part.reference.clone(),
+        value => format!("{} ({value})", part.reference),
+    }
+}
+
+fn with_values(model: &Model<'_>, parts: &[&Part]) -> String {
+    let own = parts.iter().map(|part| with_value(model, part));
+    own.collect::<Vec<_>>().join(" and ")
+}
+
+fn holds_with_a_resistor(farads: f64) -> bool {
+    farads + 1e-12 >= HOLDS_WITH_A_RESISTOR_FARADS
 }
 
 /// A net that a pulse comes to, and what it met on its way.
@@ -260,10 +324,13 @@ struct Way<'a> {
     nets: Vec<&'a str>,
     /// What stands between them without holding a pulse off.
     through: Vec<&'a Part>,
-    /// Of all capacitors to ground from the pin up to here.
+    /// All capacitors to ground from the pin up to here.
+    capacitors: Vec<&'a Part>,
     farads: f64,
     /// Those of them whose value nobody can read.
     unread: Vec<&'a Part>,
+    /// Diodes that lead a pulse into a net that does not take it up.
+    weak: Option<Clamp<'a>>,
     has_resistor: bool,
     /// A capacitor stood before a resistor.
     is_filtered: bool,
@@ -301,22 +368,50 @@ impl<'a> Way<'a> {
         let limits =
             prefix_is(&part.reference, &["R", "RN"]) && ohms.is_none_or(|own| own >= FILTER_OHMS);
         own.has_resistor |= limits;
-        own.is_filtered |= limits && self.farads + 1e-12 >= HOLDS_WITH_A_RESISTOR_FARADS;
+        own.is_filtered |= limits && holds_with_a_resistor(self.farads);
         own.nets.push(net);
         own.through.push(part);
         Some(own)
     }
 
-    /// Adds the capacitors among the parts on its net.
-    fn meet(&mut self, model: &Model<'_>, parts: impl Iterator<Item = &'a Part>) {
-        let to_ground = |part: &&Part| {
-            prefix_is(&part.reference, &["C"]) && part.pads.iter().any(|pad| is_ground(&pad.net))
-        };
-        for part in parts.filter(to_ground) {
+    /// Adds the capacitors on its net.
+    fn meet(&mut self, model: &'a Model<'_>) {
+        for part in model.capacitors_to_ground(self.net()) {
+            self.capacitors.push(part);
             match model.farads(part) {
                 Some(farads) => self.farads += farads,
                 None => self.unread.push(part),
             }
+        }
+    }
+
+    /// Everything from the pin up to here, with its value.
+    fn before(&self, model: &Model<'_>) -> String {
+        let weak = self.weak.as_ref().map_or(&[][..], |own| &own.parts);
+        let parts = [&self.through, weak, &self.capacitors].concat();
+        match parts.is_empty() {
+            true => "nothing".into(),
+            false => format!("only {}", with_values(model, &parts)),
+        }
+    }
+
+    /// A capacitor that is too small, with nothing in the line, is as good as none.
+    fn status(&self) -> TestStatus {
+        match self.through.is_empty() && self.unread.is_empty() && self.weak.is_none() {
+            true => TestStatus::Failed,
+            false => TestStatus::Warning,
+        }
+    }
+
+    fn enough(&self) -> String {
+        let beside_a_resistor = labelled(HOLDS_WITH_A_RESISTOR_FARADS, "F");
+        match self.has_resistor {
+            true => format!("it takes {beside_a_resistor} before the resistor, or a clamp"),
+            false => format!(
+                "it takes {}, or {beside_a_resistor} with {} or more behind them, or a clamp",
+                labelled(HOLDS_A_PULSE_FARADS, "F"),
+                labelled(FILTER_OHMS, "Ω"),
+            ),
         }
     }
 
@@ -335,32 +430,43 @@ impl<'a> Way<'a> {
 
 /// The first chip that a pulse on `net` comes to without meeting a clamp, a
 /// filter, or a large capacitor. Without one, the first part that cannot be
-/// followed.
-fn first_chip<'a>(model: &'a Model<'_>, port: &Part, net: &'a str) -> Option<Open<'a>> {
+/// followed. And the clamps that it met.
+fn follow<'a>(
+    model: &'a Model<'_>,
+    port: &Part,
+    net: &'a str,
+) -> (Option<Open<'a>>, Vec<Clamp<'a>>) {
     // Of two ways to a net each counts, when they are not the same: one through a
     // jumper beside one through a filter.
     let mut seen: BTreeSet<State> = BTreeSet::new();
     let mut next = VecDeque::from([Way::begin(net)]);
     let mut lost = None;
+    let mut met = Vec::new();
     while let Some(mut way) = next.pop_front() {
         let net = way.net();
-        let on_net: Vec<&Part> = {
-            let others = model.parts.iter();
-            let others = others.filter(|part| part.reference != port.reference);
-            let is_there = |part: &&Part| part.pads.iter().any(|pad| pad.net == net);
-            others.filter(is_there).collect()
-        };
-        way.meet(model, on_net.iter().copied());
-        if on_net.iter().any(|part| is_clamp(model, part, net)) || way.is_held(model) {
+        let on_net = model.on_net(net);
+        let on_net: Vec<&Part> = on_net
+            .filter(|part| part.reference != port.reference)
+            .collect();
+        way.meet(model);
+        if way.is_held(model) {
             continue;
         }
+        let (mut good, weak): (Vec<Clamp>, Vec<Clamp>) = clamps_on(model, &on_net, net)
+            .into_iter()
+            .partition(|clamp| clamp.holds(model));
+        if !good.is_empty() {
+            met.push(good.swap_remove(0));
+            continue;
+        }
+        way.weak = way.weak.or(weak.into_iter().next());
         let open = |last, is_unknown| Open {
             last,
             is_unknown,
             way: way.clone(),
         };
         if let Some(chip) = on_net.iter().find(|part| is_chip(part)) {
-            return Some(open(chip, false));
+            return (Some(open(chip, false)), met);
         }
         for part in on_net.iter().copied() {
             let Some(others) = other_sides(part, net) else {
@@ -373,18 +479,7 @@ fn first_chip<'a>(model: &'a Model<'_>, port: &Part, net: &'a str) -> Option<Ope
             }
         }
     }
-    lost
-}
-
-/// A TVS, a Zener diode to ground, or the two diodes in one body that lead a pulse
-/// into the ground and into a supply, such as a BAV99.
-fn is_clamp(model: &Model<'_>, part: &Part, net: &str) -> bool {
-    let nets: BTreeSet<&str> = part.pins().map(|pad| pad.net.as_str()).collect();
-    let is_supply = |own: &&str| *own != net && model.is_power(own) && !is_ground(own);
-    let has_ground = nets.iter().any(|own| is_ground(own));
-    let is_pair =
-        || prefix_is(&part.reference, &["D"]) && nets.len() == 3 && nets.iter().any(is_supply);
-    is_tvs(part) || has_ground && (is_zener(part) || is_pair())
+    (lost, met)
 }
 
 /// The nets behind a part that lets a pulse through, but the ground. `None` when
@@ -603,7 +698,7 @@ mod tests {
         let found = check(&button(&[("C1", &["BTN", "GND"])]), &design, json!({}));
         assert_eq!(
             found.texts(),
-            ["SW1.1, BTN, has only R1 (1k) and C1 before U1: the value of C1 cannot be read, and a filter has 100 nF or more"]
+            ["SW1.1, BTN, has only R1 (1k) and C1 before U1: the value of C1 cannot be read; it takes 100 nF before the resistor, or a clamp"]
         );
         let with = |net, value| {
             let own = button(&[("C1", &[net, "GND"])]);
@@ -615,13 +710,13 @@ mod tests {
         // Beside the chip it takes the chip along to 12 V, when it is not large.
         assert_eq!(
             with("BTN_IN", "100nF").texts(),
-            ["SW1.1, BTN, has only R1 (1k) before U1: a pulse of 8 kV brings the 100 nF there up to 12 V, and U1 with it; on the side of SW1.1 the resistor would hold that off"]
+            ["SW1.1, BTN, has only R1 (1k) and C1 (100nF) before U1: a pulse of 8 kV brings the 100 nF there up to 12 V, and U1 with it; on the side of SW1.1 the resistor would hold that off"]
         );
         assert_eq!(with("BTN_IN", "1uF").status, TestStatus::Passed);
         for net in ["BTN", "BTN_IN"] {
             assert_eq!(
                 with(net, "1nF").texts(),
-                ["SW1.1, BTN, has only R1 (1k) before U1: a pulse of 8 kV brings the 1 nF to ground there up to 1.04 kV; a filter has 100 nF or more, and a signal that cannot bear that needs a clamp"]
+                ["SW1.1, BTN, has only R1 (1k) and C1 (1nF) before U1: a pulse of 8 kV brings the 1 nF there up to 1.04 kV; it takes 100 nF before the resistor, or a clamp"]
             );
         }
         // A pull-up leads to a supply, whose capacitors take the pulse up.
@@ -674,7 +769,7 @@ mod tests {
     }
 
     #[test]
-    fn a_zener_diode_or_a_pair_of_diodes_is_a_clamp() {
+    fn a_zener_diode_to_ground_is_a_clamp_and_an_addressed_led_is_none() {
         let design = design(&[J1], &[]);
         let with = |nets: &[&str], value: &str| {
             let port: (&str, &[&str]) = ("J1", &["IN", "GND"]);
@@ -687,11 +782,104 @@ mod tests {
         };
         assert_eq!(with(&["IN", "GND"], "BZT52C5V6"), TestStatus::Passed);
         assert_eq!(with(&["IN", "GND"], "1N4148"), TestStatus::Failed);
-        assert_eq!(with(&["GND", "+3V3", "IN"], "BAV99"), TestStatus::Passed);
         // An addressed LED is a chip of its own and holds nothing.
         let led = ["+5V", "OUT", "GND", "IN"];
         assert_eq!(with(&led, "WS2812B"), TestStatus::Failed);
         assert_eq!(with(&["IN", "OUT"], "BZT52C5V6"), TestStatus::Failed);
+    }
+
+    /// A pin `IN` with diodes at it, whose first pin has this name, and with this
+    /// capacitor at `VM`.
+    fn with_diodes(
+        diodes: &[(&str, &[&str], &str)],
+        farads: &str,
+        more: &[(&str, &[&str])],
+    ) -> Line {
+        let fixed: [(&str, &[&str]); 3] = [
+            ("J1", &["IN", "GND"]),
+            ("C1", &["VM", "GND"]),
+            ("U1", &["IN", "VM", "GND"]),
+        ];
+        let own = diodes.iter().map(|(name, nets, _)| (*name, *nets));
+        let parts: Vec<(&str, &[&str])> = fixed
+            .into_iter()
+            .chain(own)
+            .chain(more.iter().copied())
+            .collect();
+        let mut design = design(&[J1], &[("C1", farads), ("D9", "SMAJ24A")]);
+        for (name, _, first) in diodes {
+            design
+                .pin_names
+                .insert(format!("{name}.1"), first.to_string());
+        }
+        check(&board(&parts), &design, json!({}))
+    }
+
+    const DOWN: (&str, &[&str], &str) = ("D1", &["IN", "GND"], "K");
+    const UP: (&str, &[&str], &str) = ("D2", &["VM", "IN"], "K");
+
+    #[test]
+    fn a_diode_to_ground_and_one_to_a_net_that_takes_the_pulse_up_are_a_clamp() {
+        let pair = with_diodes(&[DOWN, UP], "1uF", &[]);
+        assert_eq!(pair.status, TestStatus::Passed, "{pair:?}");
+        assert_eq!(
+            pair.notes,
+            [
+                "held by a clamp whose voltage this check did not compare with what the chip behind it bears, as PortImmunity does: D1 and D2 (J1.1)",
+                "no check looked at the way to these diodes, because esd-path knows only a TVS: D1 and D2",
+            ]
+        );
+        // A clamp on that net does as well as a capacitor.
+        let held = with_diodes(&[DOWN, UP], "100nF", &[("D9", &["VM", "GND"])]);
+        assert_eq!(held.status, TestStatus::Passed, "{held:?}");
+        for alone in [DOWN, UP] {
+            let found = with_diodes(&[alone], "1uF", &[]);
+            assert_eq!(
+                found.texts(),
+                ["J1.1, IN, has nothing before U1: no clamp and no filter"]
+            );
+        }
+    }
+
+    #[test]
+    fn two_diodes_into_a_net_that_takes_little_say_what_is_missing() {
+        let found = with_diodes(&[DOWN, UP], "100nF", &[]);
+        assert_eq!(found.status, TestStatus::Warning);
+        assert_eq!(
+            found.texts(),
+            ["J1.1, IN, has only D1 and D2 before U1: a pulse goes through D1 and D2 into VM, which has only C1 (100nF) to ground; it takes 1 µF there, or a clamp"]
+        );
+    }
+
+    #[test]
+    fn a_diode_that_points_the_wrong_way_is_no_half_of_a_pair() {
+        let down: (&str, &[&str], &str) = ("D1", &["IN", "GND"], "A");
+        let up: (&str, &[&str], &str) = ("D2", &["VM", "IN"], "A");
+        for pair in [[down, UP], [DOWN, up]] {
+            let found = with_diodes(&pair, "1uF", &[]);
+            assert_eq!(found.status, TestStatus::Failed, "{found:?}");
+        }
+        // Nobody can see it when the pins are only numbered.
+        let down: (&str, &[&str], &str) = ("D1", &["IN", "GND"], "1");
+        let found = with_diodes(&[down, UP], "1uF", &[]);
+        assert_eq!(found.status, TestStatus::Passed);
+        assert_eq!(
+            found.notes[2],
+            "no pin says which way these diodes point, so this check took them to be right: D1"
+        );
+    }
+
+    #[test]
+    fn two_diodes_in_one_body_are_judged_as_two_single_ones() {
+        let body: &[&str] = &["GND", "VM", "IN"];
+        let with = |first, farads| with_diodes(&[("D1", body, first)], farads, &[]);
+        let found = with("A", "1uF");
+        assert_eq!(found.status, TestStatus::Passed, "{found:?}");
+        assert!(found.notes[0].ends_with("does: D1 (J1.1)"), "{found:?}");
+        assert_eq!(with("K", "1uF").status, TestStatus::Failed);
+        let found = with("A", "100nF");
+        assert_eq!(found.status, TestStatus::Warning);
+        assert!(found.texts()[0].contains("through D1 into VM, which has only C1 (100nF)"));
     }
 
     #[test]
@@ -802,10 +990,30 @@ mod tests {
             ("C1", &["+24V", "GND"]),
             ("U1", &["+24V", "GND"]),
         ]);
-        for (value, status) in [("100nF", TestStatus::Failed), ("10uF", TestStatus::Passed)] {
-            let found = check(&own, &design(&[J1], &[("C1", value)]), json!({}));
-            assert_eq!(found.status, status, "{value}: {found:?}");
-        }
+        let with = |value| check(&own, &design(&[J1], &[("C1", value)]), json!({}));
+        assert_eq!(with("10uF").status, TestStatus::Passed);
+        let found = with("100nF 50V");
+        assert_eq!(found.status, TestStatus::Failed);
+        assert_eq!(
+            found.texts(),
+            ["J1.1, +24V, has only C1 (100nF 50V) before U1: a pulse of 8 kV brings the 100 nF there up to 12 V; it takes 1 µF, or 100 nF with 10 Ω or more behind them, or a clamp"]
+        );
+    }
+
+    #[test]
+    fn a_ferrite_makes_no_filter_of_a_small_capacitor() {
+        let own = board(&[
+            ("J1", &["IN", "GND"]),
+            ("FB1", &["IN", "BEHIND"]),
+            ("C1", &["BEHIND", "GND"]),
+            ("U1", &["BEHIND", "GND"]),
+        ]);
+        let design = design(&[J1], &[("FB1", "600R"), ("C1", "100nF")]);
+        let found = check(&own, &design, json!({}));
+        assert_eq!(
+            found.texts(),
+            ["J1.1, IN, has only FB1 (600R) and C1 (100nF) before U1: a pulse of 8 kV brings the 100 nF there up to 12 V; it takes 1 µF, or 100 nF with 10 Ω or more behind them, or a clamp"]
+        );
     }
 
     #[test]

@@ -471,6 +471,24 @@ impl<'a> Model<'a> {
         read_written(self.value(capacitor), Unit::Farad).ok()
     }
 
+    pub fn on_net<'p>(&'p self, net: &'p str) -> impl Iterator<Item = &'p Part> {
+        let is_there = move |part: &&Part| part.pads.iter().any(|pad| pad.net == net);
+        self.parts.iter().filter(is_there)
+    }
+
+    pub fn capacitors_to_ground<'p>(&'p self, net: &'p str) -> impl Iterator<Item = &'p Part> {
+        self.on_net(net).filter(|part| {
+            classify::prefix_is(&part.reference, &["C"])
+                && part.pads.iter().any(|pad| is_ground(&pad.net))
+        })
+    }
+
+    /// Of all capacitors whose value can be read.
+    pub fn farads_to_ground(&self, net: &str) -> f64 {
+        let capacitors = self.capacitors_to_ground(net);
+        capacitors.filter_map(|part| self.farads(part)).sum()
+    }
+
     /// Which copper layers are planes of ground or supplies: one net covers at
     /// least `fill` of the board, or all together most of it. All false without a
     /// board outline.

@@ -16,6 +16,7 @@ use crate::form::{Edits, Form};
 use crate::layout::{laid_out, quoted};
 use crate::net::parse_sexp;
 use crate::schematic::field;
+use crate::title_block;
 use crate::variants::symbol_form;
 
 /// The file formats that are written here: those of KiCad 10 and 11. What pcbcraft
@@ -68,7 +69,7 @@ impl SheetText {
 
     /// The text of a sheet without anything on it.
     pub fn empty(sheet: &Sheet, format: u32) -> Result<Self> {
-        let title = items::title_block(sheet).unwrap_or_default();
+        let title = title_block::written(&sheet.title, &sheet.stamp).unwrap_or_default();
         let text = format!(
             "(kicad_sch (version {format}) (generator \"pcbcraft\") (generator_version {}) {} {} \
              {title} (lib_symbols))",
@@ -193,7 +194,7 @@ impl Change<'_> {
 
     fn title_block(&mut self, new: &Sheet) -> Result<()> {
         let SheetText { text, root, .. } = self.sheet;
-        let own = items::title_block(new).map(|own| laid_out(&own, 1));
+        let own = title_block::written(&new.title, &new.stamp).map(|own| laid_out(&own, 1));
         match (root.child(text, "title_block"), own) {
             (Some(old), Some(own)) => self.edits.replace(old, own),
             (Some(old), None) => self.edits.remove(text, old),

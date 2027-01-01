@@ -123,6 +123,54 @@ impl Stamp {
     pub const MOST_COMMENTS: usize = 9;
 }
 
+/// A whole title block, as sheets and boards have them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TitleBlock {
+    pub title: String,
+    pub stamp: Stamp,
+}
+
+impl TitleBlock {
+    /// Each row with its name.
+    pub fn rows(&self) -> Vec<(String, &str)> {
+        let stamp = &self.stamp;
+        let named = [
+            ("title", &self.title),
+            ("revision", &stamp.revision),
+            ("date", &stamp.date),
+            ("company", &stamp.company),
+        ];
+        let named = named.map(|(name, text)| (name.to_string(), text.as_str()));
+        let comments = stamp.comments.iter().enumerate();
+        let comments = comments.map(|(index, text)| (format!("comment {}", index + 1), &**text));
+        named.into_iter().chain(comments).collect()
+    }
+
+    /// This one with every row that `other` fills in. A row that is empty there says
+    /// nothing.
+    pub fn filled_from(&self, other: &Self) -> Self {
+        let filled = |own: &String, new: &String| match new.is_empty() {
+            true => own.clone(),
+            false => new.clone(),
+        };
+        let (own, new) = (&self.stamp, &other.stamp);
+        let mut comments = own.comments.clone();
+        comments.resize(comments.len().max(new.comments.len()), String::new());
+        for (own, new) in comments.iter_mut().zip(&new.comments) {
+            *own = filled(own, new);
+        }
+        Self {
+            title: filled(&self.title, &other.title),
+            stamp: Stamp {
+                date: filled(&own.date, &new.date),
+                revision: filled(&own.revision, &new.revision),
+                company: filled(&own.company, &new.company),
+                comments,
+            },
+        }
+    }
+}
+
 /// A straight piece of a wire or a bus.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wire {

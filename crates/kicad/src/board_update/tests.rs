@@ -2,6 +2,7 @@ use std::fs;
 
 use pcbcraft_application::footprint;
 use pcbcraft_domain::board_update::{compare, parts_without_symbol, PlacedPart, Wishes};
+use pcbcraft_domain::schematic::Stamp;
 use serde_json::json;
 
 use super::pads::SETTINGS;
@@ -493,6 +494,57 @@ fn another_footprint_drops_what_was_set_on_the_pads_of_the_old_one_and_tells_it(
     let (_, part) = refreshed(&board, "own:R2", &libraries[1..], false);
     let both = ["1 clearance 0.2 - false", "1 zone_connect solid - false"];
     assert_eq!(told(&part), both);
+}
+
+#[test]
+fn what_somebody_drew_on_a_part_is_named_when_its_footprint_goes() {
+    let pin = "\t\t(path \"/r1\")";
+    // One line of the library, turned with the part on the back, and one more.
+    let line = |from: &str, to: &str, layer: &str| {
+        format!(
+            "\t\t(fp_line (start {from}) (end {to}) (stroke (width 0.1) (type solid)) \
+             (layer \"{layer}\") (uuid \"{from}\"))\n"
+        )
+    };
+    let own = line("-1 2", "1 2", "B.SilkS");
+    let board = BOARD.replacen(pin, &format!("{own}{pin}"), 1);
+    let old = LIBRARY;
+    let libraries = [("own:R", old), ("own:R2", LIBRARY)];
+    let lost = |libraries: &[(&str, &str)]| refreshed(&board, "own:R2", libraries, false).1;
+    let expected: BTreeMap<String, usize> = [("B.SilkS".to_string(), 1)].into();
+    assert_eq!(lost(&libraries).lost_drawings, expected);
+    // Nobody knows who drew it when the old library is not there.
+    assert!(lost(&libraries[1..]).lost_drawings.is_empty());
+}
+
+#[test]
+fn a_board_gets_the_title_block_of_the_main_sheet_where_kicad_has_it() {
+    let title = |revision: &str, comment: &str| TitleBlock {
+        title: "Own \"x\"".into(),
+        stamp: Stamp {
+            revision: revision.into(),
+            comments: vec![String::new(), comment.into()],
+            ..Stamp::default()
+        },
+    };
+    let written = |board: &str, title: &TitleBlock| {
+        let placed = placed_board(board).unwrap();
+        let update = BoardUpdate {
+            title: placed.new_title(title),
+            ..BoardUpdate::default()
+        };
+        let made = KiCad::from_env().updated(board, &[], &placed, &update, &BTreeMap::new());
+        made.unwrap().text
+    };
+    let board = BOARD.replacen("\t(layers", "\t(paper \"A4\")\n\t(layers", 1);
+    let first = written(&board, &title("3", "by hand"));
+    let block =
+        "\t(paper \"A4\")\n\t(title_block\n\t\t(title \"Own \\\"x\\\"\")\n\t\t(rev \"3\")\n\
+                 \t\t(comment 2 \"by hand\")\n\t)\n\t(layers";
+    assert!(first.contains(block), "{first}");
+    assert_eq!(placed_board(&first).unwrap().title, title("3", "by hand"));
+    let second = written(&first, &title("4", ""));
+    assert_eq!(second, first.replacen("(rev \"3\")", "(rev \"4\")", 1));
 }
 
 #[test]

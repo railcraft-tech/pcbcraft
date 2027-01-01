@@ -251,6 +251,7 @@ In a script and over MCP it is `kicad_update_pcb`, with the same options: `kicad
 | `--apply` | Write the board |
 | `--refresh REF,REF` | Take the footprint of these parts from the library anew, for example after it was corrected there |
 | `--reset-pads` | Take the pads of these parts as the library has them, without [what was set on them](#what-was-set-on-the-pads) on the board |
+| `--title` | Take over the [title block](#the-title-block) of the main sheet |
 | `--footprint REF=LIBRARY:NAME` | Another footprint for a part that is only on the board, such as a hole without a symbol. Can be given more than once. A part with a symbol gets its footprint in the schematic |
 | `--by-reference` | A part whose symbol is gone belongs to the new symbol with the same reference. For a part that was deleted in the schematic and drawn again |
 | `--delete-extra` | Delete the parts that the schematic does not have. Locked ones stay, and those that are marked as not in the schematic. When the board has a part of the schematic more than once, all of them stay, and a note names it |
@@ -265,10 +266,14 @@ The fields of the symbol win over those of the footprint, also when they are emp
 
 - New parts stand in rows below the board, sheet by sheet. Place them with a [draft](scripting-api/Draft.md) afterwards.
 - The fields of a new footprint look as on the board already: when more than half of the parts with the same footprint hide their reference, or have it at another place or in another size, a new part has it so too. Each of these is asked by itself. Otherwise it is as in the library.
-- A part with another footprint keeps its place, side, angle, and lock. A reference or value that was hidden stays hidden. Both keep their place and look too when the footprint is only taken anew, or when another one is drawn the same. With any other footprint a text that somebody moved or changed on the board stays as it is when the new part is as large as the old one, within 0.5 mm at each side. Otherwise it goes where the new footprint has it, and `notes` names it.
+- A part with another footprint keeps its place, side, angle, and lock. A reference or value that was hidden stays hidden. Both keep their place and look too when the footprint is only taken anew, or when another one is drawn the same. With any other footprint a text that somebody moved or changed on the board stays as it is when the new part is as large as the old one, within 0.5 mm at each side. Otherwise it goes where the new footprint has it, and `notes` names it. Lines and texts that somebody added to the footprint on the board go with the old one. `notes` counts them by layer, as far as the library of the old footprint is there.
 - A part that is only on the board keeps its reference, fields, marks, and the nets of its pads by their numbers too. A value that was the name of the old footprint becomes that of the new one. When several parts have the same reference, such as `REF**`, the answer names their ids, and `--footprint` takes an id in place of the reference. A new pad has no net, and `notes` says so: only a symbol can give it one.
 - Tracks, vias, and zones of a net that only got a new name go along. When its pads went to several nets, `notes` says that the copper has to be cut.
 - Footprints come from the libraries that KiCad knows for the project. When a library is not installed, a part of the board with the same footprint is the source, and `from` says `board`.
+
+#### The title block
+
+KiCad's own update leaves the title block of the board alone, so its revision easily stays the old one. The Gerber job file and the drawings of the board have it from there. `titleBlock` in the answer lists the rows that the main sheet has in another way, with `what`, `from`, and `to`, and a note says so. `--title` takes them over. A row that is empty in the sheet stays as the board has it.
 
 #### What was set on the pads
 
@@ -300,6 +305,7 @@ The answer:
 | `change` | Parts whose value, footprint, reference, marks, or nets change: `ref`, `newFootprint`, and `changes`, each with `what`, `from`, and `to` |
 | `fields` | Changes of the other fields, such as `Description` and `LCSC`, which the copper does not depend on: `field`, `from` (`null` when the part does not have it), `to`, and `refs`, all parts that get this change |
 | `variants` | Variants that the list of the board gets |
+| `titleBlock` | Rows of the [title block](#the-title-block) that are not as in the main sheet |
 | `extra` | Parts that the schematic does not have: `ref`, `value`, `footprint`, `locked`, and `deleted` |
 | `nets` | Nets whose copper gets a new name: `from`, `to`, and `copper`, the number of tracks, vias, and zones |
 | `oldNets` | Nets with copper that no pad has any more: `net`, `copper`, and `deleted` |
@@ -309,7 +315,7 @@ The answer:
 | `problems` | Why nothing was changed. Empty when `ok` |
 | `saved`, `takenBack`, `kept` | How an update with `--apply` ended. At most one is true |
 | `backup` | Where the board from before is, when the new one was saved |
-| `parity`, `drc` | With `--apply`: where KiCad still sees a difference to the schematic, and what is new in the DRC |
+| `parity`, `drc` | With `--apply`: where KiCad still sees a difference to the schematic, and what is new in the DRC. `stayed` in `drc` names the errors that the board had before, such as a track that is too near since its pad got another net |
 
 The format of the board has to be that of the installed `kicad-cli`, as for [every change of the file](#a-board-that-is-not-open).
 

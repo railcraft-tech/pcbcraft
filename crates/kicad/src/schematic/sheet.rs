@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{bail, Result};
 use pcbcraft_domain::schematic::{
     paper_size, units, Area, Group, Label, LabelKind, LabelShape, LibSymbol, Mark, Mirror, Note,
-    NoteKind, Sheet, SheetBox, SheetPin, Spot, Stamp, Symbol, Turn, Use, Way, Wire, WireKind,
+    NoteKind, Sheet, SheetBox, SheetPin, Spot, Symbol, Turn, Use, Way, Wire, WireKind,
 };
 
 use super::symbol::{drawn_area, field, flag, lib_symbol, spot, style, words};
@@ -15,6 +15,7 @@ use pcbcraft_domain::variant::{Fitting, Variation};
 use crate::net::{atom_at, children, head, parse_sexp, SExpr};
 use crate::schematic_edit::KICAD_10;
 use crate::sexp_util::{child, child_atom, item_id, number_at};
+use crate::title_block::title_block;
 use crate::variants;
 
 /// A sheet and what its file says about the whole project.
@@ -58,8 +59,8 @@ pub(super) fn sheet(text: &str, project: &str) -> Result<SheetFile> {
         match head(item).unwrap_or_default() {
             "paper" => sheet.paper = paper(item).unwrap_or(sheet.paper),
             "title_block" => {
-                sheet.title = child_atom(item, "title").unwrap_or_default().to_string();
-                sheet.stamp = stamp(item);
+                let own = title_block(item);
+                (sheet.title, sheet.stamp) = (own.title, own.stamp);
             }
             "symbol" => {
                 let own = symbol(item, &definitions, project, is_early);
@@ -168,30 +169,6 @@ pub(super) fn sheet(text: &str, project: &str) -> Result<SheetFile> {
         }
     }
     Ok(file)
-}
-
-/// What a title block says beside the title.
-fn stamp(block: &SExpr) -> Stamp {
-    let text = |name: &str| child_atom(block, name).unwrap_or_default().to_string();
-    let mut comments = Vec::new();
-    for item in children(block) {
-        let number = number_at(item, 1).filter(|_| head(item) == Some("comment"));
-        let number = number.map(|number| number as usize);
-        if let Some(number) = number.filter(|own| (1..=Stamp::MOST_COMMENTS).contains(own)) {
-            let text = atom_at(item, 2).unwrap_or_default().to_string();
-            comments.resize(comments.len().max(number), String::new());
-            comments[number - 1] = text;
-        }
-    }
-    while comments.last().is_some_and(String::is_empty) {
-        comments.pop();
-    }
-    Stamp {
-        date: text("date"),
-        revision: text("rev"),
-        company: text("company"),
-        comments,
-    }
 }
 
 fn paper(expr: &SExpr) -> Option<Spot> {

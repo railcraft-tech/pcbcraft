@@ -6,7 +6,7 @@ mod compare;
 mod metal;
 mod settings;
 
-pub use compare::{alike, changes, differences, Differences};
+pub use compare::{added_drawings, alike, changes, differences, Differences};
 pub use metal::{Metal, ScrewHole, METAL_FIELD};
 pub use settings::{changed_settings, set_by_hand, Setting, SettingChange, Settings};
 

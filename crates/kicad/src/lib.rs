@@ -40,6 +40,7 @@ pub mod schematic;
 mod schematic_edit;
 pub mod scratch;
 mod text_files;
+mod title_block;
 mod turn_over;
 pub mod used_parts;
 mod variants;

@@ -18,9 +18,11 @@ use pcbcraft_application::ports::{BoardUpdater, Definition, FoundFootprint, Upda
 use pcbcraft_domain::board_update::{
     rows, BoardUpdate, NewPart, PartUpdate, PlacedBoard, Wanted, WantedPart, STANDARD_FIELDS,
 };
-use pcbcraft_domain::footprint::{changed_settings, changes, set_by_hand, Settings};
-use pcbcraft_domain::geometry::{outline_window, Placement, Point, Source, Window};
-use pcbcraft_domain::schematic::{Page, Schematic};
+use pcbcraft_domain::footprint::{
+    added_drawings, changed_settings, changes, set_by_hand, Settings,
+};
+use pcbcraft_domain::geometry::{opposite_layer, outline_window, Placement, Point, Source, Window};
+use pcbcraft_domain::schematic::{Page, Schematic, TitleBlock};
 use pcbcraft_domain::validate::Violation;
 use pcbcraft_domain::variant::{Variant, Variation};
 use uuid::Uuid;
@@ -39,6 +41,7 @@ use crate::schematic::read;
 use crate::schematic_edit::trial::Copy;
 use crate::schematic_edit::write;
 use crate::scratch::ScratchDir;
+use crate::title_block::written;
 use crate::variants;
 use footprint::{on_board, InPlace, Placing};
 use pads::{settings_of, shown, with_settings};
@@ -86,7 +89,16 @@ impl BoardUpdater for KiCad {
                 part.variants.insert(name.clone(), own);
             }
         }
-        Ok(Wanted { parts, variants })
+        let main = schematic.sheets.into_iter().next().unwrap_or_default();
+        let title = TitleBlock {
+            title: main.title,
+            stamp: main.stamp,
+        };
+        Ok(Wanted {
+            parts,
+            variants,
+            title,
+        })
     }
 
     fn text(&self, board: &Path) -> Result<String> {
@@ -342,6 +354,8 @@ struct Before {
     /// With the footprint that it had, all of them, and otherwise those that its
     /// library does not have.
     settings: Vec<Settings>,
+    /// As far as its library is known.
+    added_drawings: BTreeMap<String, usize>,
 }
 
 /// A board on its way to the new state.
@@ -377,6 +391,9 @@ impl Editor<'_> {
         }
         self.rename_copper(update, &mut edits);
         self.list_variants(&update.variants, &mut edits);
+        if let Some(title) = &update.title {
+            self.write_title(title, &mut edits)?;
+        }
         let added_at = self.add(&update.add, &mut edits)?;
         Ok(UpdatedBoard {
             text: edits.made_in(self.text),
@@ -447,7 +464,14 @@ impl Editor<'_> {
         let new = with_texts_of(&new, text, stays)?;
         let reset_texts = reset_texts(&new, text, &before.moved_texts)?;
         edits.replace(form, new);
+        // They were counted on a part that lies in front.
+        let lost = before.added_drawings.into_iter();
+        let lost = lost.map(|(layer, count)| match is_back {
+            true => (opposite_layer(&layer, &[]), count),
+            false => (layer, count),
+        });
         Ok(Some(NewPart {
+            lost_drawings: lost.collect(),
             reference: wanted.reference.clone(),
             settings: changes.into_iter().map(|own| shown(own.setting)).collect(),
             reset_texts,
@@ -466,6 +490,7 @@ impl Editor<'_> {
                 is_as_large: false,
                 moved_texts: changed_by_hand(text, None)?,
                 settings: settings_of(text)?,
+                added_drawings: BTreeMap::new(),
             });
         };
         let drawn = library_footprint(&home, footprint)?;
@@ -478,7 +503,12 @@ impl Editor<'_> {
             _ => None,
         };
         let settings = settings_of(&home)?;
+        let added_drawings = match library {
+            Some(library) => added_drawings(&drawn, &library_footprint(library, footprint)?),
+            None => BTreeMap::new(),
+        };
         Ok(Before {
+            added_drawings,
             is_same,
             is_as_large: drawn.is_as_large_as(&new),
             moved_texts: changed_by_hand(&home, library.map(String::as_str))?,
@@ -507,6 +537,21 @@ impl Editor<'_> {
                 edits.replace(net, format!("(net {})", quoted(&own.to)));
             }
         }
+    }
+
+    /// Behind the size of the paper, as KiCad has it.
+    fn write_title(&self, title: &TitleBlock, edits: &mut Edits) -> Result<()> {
+        let new = written(&title.title, &title.stamp).unwrap_or_default();
+        let new = laid_out(&new, 1);
+        if let Some(old) = self.root.child(self.text, "title_block") {
+            edits.replace(old, new);
+            return Ok(());
+        }
+        let mut before = ["paper", "general", "version"].iter();
+        let before = before.find_map(|name| self.root.child(self.text, name));
+        let before = before.context("the board file does not say its version")?;
+        edits.insert(before.end, format!("\n\t{new}"));
+        Ok(())
     }
 
     /// Behind the setup and the texts of the board, as KiCad has them.

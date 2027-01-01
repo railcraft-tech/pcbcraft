@@ -10,6 +10,7 @@ use pcbcraft_domain::geometry::{
     ClearanceRules, Curve, FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
 };
 use pcbcraft_domain::net::pins::{ConverterPin, ConverterRole};
+use pcbcraft_domain::parts::PartRecord;
 use pcbcraft_domain::spectrum::shown_hertz;
 
 use super::nets::{
@@ -79,6 +80,8 @@ pub struct Design {
     pub pin_types: HashMap<String, String>,
     /// Name of a pin in its symbol, such as `VBUS`, by `U1.36`.
     pub pin_names: HashMap<String, String>,
+    /// The catalog card of a coil, by reference. No check asks for another one.
+    pub coil_cards: HashMap<String, PartRecord>,
     /// References of the parts that are marked "do not populate".
     pub unfitted: HashSet<String>,
     pub rules: Option<Arc<ClearanceRules>>,
@@ -94,6 +97,8 @@ pub(super) struct Part {
     /// Its symbol in the library, such as `Device:D_TVS`; empty when the
     /// schematic does not know the part.
     pub symbol: String,
+    /// Only of a coil, when there is one.
+    pub card: Option<PartRecord>,
     /// On the back of the board; `None` when the board does not say.
     pub back: Option<bool>,
     pub center: Point,
@@ -654,6 +659,7 @@ fn part_of(
         footprint: text(|footprint| &footprint.name),
         value,
         symbol: design.symbols.get(reference).cloned().unwrap_or_default(),
+        card: design.coil_cards.get(reference).cloned(),
         back: footprint.map(|footprint| footprint.back),
         center,
         pads,

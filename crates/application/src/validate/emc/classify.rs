@@ -157,17 +157,55 @@ pub(super) fn is_power_inductor(part: &Part) -> bool {
         )
 }
 
-/// A coil whose field stays inside. That can only be known when somebody wrote it
-/// down: no footprint of KiCad says it.
-pub(super) fn is_shielded(part: &Part) -> bool {
-    const NONE: &[&str] = &["UNSHIELD", "NON-SHIELD", "NON_SHIELD", "NONSHIELD"];
-    [
+/// Whether the field of a coil stays inside.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Shield {
+    /// Its name says so.
+    Named,
+    /// Its catalog card says so, in these words.
+    OfCard(String),
+    /// It has none.
+    Open,
+    Unknown,
+}
+
+/// That can only be known when somebody wrote it down: no footprint of KiCad says it.
+pub(super) fn shield_of(part: &Part) -> Shield {
+    const NONE: &[&str] = &[
+        "UNSHIELD",
+        "NON-SHIELD",
+        "NON_SHIELD",
+        "NON SHIELD",
+        "NONSHIELD",
+    ];
+    let names = [
         split_name(&part.footprint).1,
         &part.value,
         split_name(&part.symbol).1,
-    ]
-    .iter()
-    .any(|text| contains_word(text, &["SHIELD"]) && !contains_word(text, NONE))
+    ];
+    if names.iter().any(|text| contains_word(text, NONE)) {
+        return Shield::Open;
+    }
+    if names.iter().any(|text| contains_word(text, &["SHIELD"])) {
+        return Shield::Named;
+    }
+    let Some(card) = &part.card else {
+        return Shield::Unknown;
+    };
+    let parameters = card.parameters.iter().map(|own| own.value.as_str());
+    let texts: Vec<&str> = parameters
+        .chain([card.category.as_str(), &card.description])
+        .collect();
+    if texts.iter().any(|text| contains_word(text, NONE)) {
+        return Shield::Open;
+    }
+    let found = |words| texts.iter().find(|text| contains_word(text, words));
+    // A power inductor that is pressed into its core has no open gap. "Molded" alone
+    // is also said of an open coil in plastic.
+    match found(&["SHIELD"]).or_else(|| found(&["MOLDING POWER"])) {
+        Some(text) => Shield::OfCard(text.to_string()),
+        None => Shield::Unknown,
+    }
 }
 
 /// A crystal, a resonator, or an oscillator.
@@ -196,6 +234,7 @@ mod tests {
             footprint: footprint.into(),
             value: value.into(),
             symbol: String::new(),
+            card: None,
             back: None,
             center: Point::new(0.0, 0.0),
             pads: vec![pad("1", "SDA"), pad("2", "GND")],
@@ -286,12 +325,12 @@ mod tests {
     fn a_shield_is_only_one_when_the_name_does_not_deny_it() {
         let coil = |footprint: &str| part("L1", footprint, "10uH");
         for (footprint, own) in [
-            ("Coils:L_7x7_Shielded", true),
-            ("Coils:L_7x7_Unshielded", false),
-            ("Coils:L_7x7", false),
-            ("shielded:L_7x7", false),
+            ("Coils:L_7x7_Shielded", Shield::Named),
+            ("Coils:L_7x7_Unshielded", Shield::Open),
+            ("Coils:L_7x7", Shield::Unknown),
+            ("shielded:L_7x7", Shield::Unknown),
         ] {
-            assert_eq!(is_shielded(&coil(footprint)), own, "{footprint}");
+            assert_eq!(shield_of(&coil(footprint)), own, "{footprint}");
             // It switches all the same.
             assert!(is_power_inductor(&coil(footprint)));
         }

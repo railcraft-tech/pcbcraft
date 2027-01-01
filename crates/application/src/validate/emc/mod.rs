@@ -27,13 +27,14 @@ mod via_stitching;
 #[cfg(test)]
 pub(super) mod test_support;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::geometry::{BoardFacts, BoardGeometry};
 use pcbcraft_domain::names::natural;
 use pcbcraft_domain::net::roles as nets;
+use pcbcraft_domain::parts::PartRecord;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -375,6 +376,7 @@ impl ValidatorInterface for EMCValidator {
             design.symbols.insert(part.reference.clone(), part.symbol);
             design.values.insert(part.reference, part.value);
         }
+        design.coil_cards = coil_cards(project, ctx);
         // The board says it last: a part there may be older than the schematic.
         for part in footprints.iter() {
             if part.is_unfitted {
@@ -410,6 +412,18 @@ impl ValidatorInterface for EMCValidator {
         });
         Ok(jobs.collect())
     }
+}
+
+/// What the catalog knows of the coils. A project without cards is checked as well.
+fn coil_cards(project: &Path, ctx: &TestContext<'_>) -> HashMap<String, PartRecord> {
+    let parts = ctx.used_parts.list(project, ctx.variant);
+    let parts = parts.unwrap_or_default().into_iter();
+    let coils = parts.filter(|own| classify::prefix_is(&own.reference, &["L"]));
+    let with_card = coils.filter_map(|own| {
+        let card = ctx.cards.card(project, own.supplier, &own.part_id);
+        Some((own.reference, card.ok()??))
+    });
+    with_card.collect()
 }
 
 /// Every check reports through this: the worst finding wins, details are capped.

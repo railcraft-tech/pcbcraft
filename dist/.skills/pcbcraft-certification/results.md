@@ -56,7 +56,7 @@ What each check does and how to repair it: [emc](../emc/SKILL.md). This is its w
 | `diff-pair-skew` | Above its limit on a fast pair with a cable: the difference becomes noise on the cable | A pair inside the case, just above the limit. A way that the line does not name (`judged by all their track`) |
 | `crosstalk` | One of the two leads outside, the other is a clock, from about 1 % on | Two slow lines, or two of the same bus |
 | `board-edge` | A clock at the edge | Slow lines. Ground along the edge is still cheap |
-| `inductor-leakage` | A crystal or an analog input beside an open coil | A shielded coil whose name does not say so |
+| `inductor-leakage` | A crystal or an analog input beside an open coil | A shielded coil when neither its name nor its catalog card says so. A note names it: look into the datasheet, and write `shielded` into its value |
 | `cavity-resonance` | Never by itself | Its frequency next to a harmonic of a clock is a hint where to hold the probe |
 
 **The script `plane-gaps`** walks along all tracks, so most of its findings on a dense board are slow lines: a button, a reset, a LED, a supply that is a track. Judge the clocks, the pairs, the switching nets, and the lines of ports, and among them those with the longest way around. A slow line counts when it leads to a connector outside or runs beside a fast one.

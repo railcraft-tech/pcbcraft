@@ -8,6 +8,7 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 
 ### Added
 
+- `project new NAME`, and `project_new` over MCP, make a KiCad project: an empty schematic, an empty board, and KiCad's usual rules. Nothing that is there is written over. See [A new project](docs/user-guide/kicad.md#a-new-project).
 - `pcbcraft --version`, the JSON of `tests run`, a saved baseline, and the record of `export evidence` say which build it is: `0.1.0 (a03e14b)`. When another build than the one of the baseline finds something new or gone, a note says so.
 - `ResistorPower` and `VoltageRating` take `headrooms`, a headroom for single parts: `{"C103": 1.3}`. The part is still judged, and its line says so.
 - `Simulation`, `PortImmunity`, and `FrequencyResponse` take a range as a value: `"value": ["0.5nH", "2nH"]`, for up to 5 parts. Every combination is calculated, and a limit that only holds in some of them has no result.

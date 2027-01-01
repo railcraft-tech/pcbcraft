@@ -25,6 +25,8 @@ Everything happens in scripts, with `script_run`: `schematic()` opens the projec
 
 ## The script
 
+Without a project yet, `project_new` with a `name` makes an empty one.
+
 Look symbols and footprints up before you place a part, by words or by its order code. The symbol says how its pins are called and on which side they are:
 
 ```rhai

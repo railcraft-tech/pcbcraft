@@ -53,6 +53,10 @@ Returns data: `ok`, `upToDate`, `summary`, `add`, `change`, `fields`, `variants`
 
 Returns data: `ok`, `name`, `saved`, `takenBack`, and `problem`. `edits: true` with `save` saves the board as it is in KiCad, with what a person edited there, and lists that under `edits`. With `document: "schematic"` it is about the change of the schematic, and `note` says what to do in KiCad. See [kicad.md](../kicad.md#a-change-that-was-kept).
 
+## project_new
+
+Returns data: `project`, `schematic`, and `board`, the three files of the new project. It writes nothing when one of them is there already. In a folder with one project, `schematic()` and `board()` open it in the same script. See [kicad.md](../kicad.md#a-new-project).
+
 ## board_setup
 
 Returns text: the rules written, or with `profile: "show"` the current rules. See [board-setup.md](../board-setup.md).

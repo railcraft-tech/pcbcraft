@@ -161,6 +161,7 @@ pcbcraft components show C12345
 pcbcraft footprint compare own:EC11E Rotary_Encoder:RotaryEncoder_Alps_EC11E-Switch_Vertical_H20mm
 pcbcraft footprint export --library mine
 pcbcraft net GND dump
+pcbcraft project new boards/amplifier
 pcbcraft board setup jlcpcb
 pcbcraft board setup pcbway
 pcbcraft board setup custom profile.json

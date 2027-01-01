@@ -8,6 +8,24 @@ pcbcraft reads the saved files of a project. The commands here bring a finished 
 
 Plan changes with the [geometry commands](geometry.md) and [scripts](scripting.md). They answer in milliseconds, name what is in the way, and need no running KiCad.
 
+## A new project
+
+```bash
+pcbcraft project new amplifier
+pcbcraft project new boards/amplifier
+```
+
+This makes `amplifier.kicad_pro`, `.kicad_sch`, and `.kicad_pcb`, as *File > New Project* does it in KiCad 10: an empty schematic, an empty board with two copper layers, and KiCad's usual rules and net class. Folders on the way are made too. When one of the files is there already, nothing is written.
+
+Then, in this order:
+
+1. `pcbcraft stackup apply` gives the board its layers. See [Stackups](stackups.md).
+2. `pcbcraft board setup jlcpcb` sets the rules of the fabricator, which depend on the number of layers. See [Board setup](board-setup.md).
+3. A script [draws the schematic](scripting-api/SchematicDraft.md).
+4. `pcbcraft kicad update-pcb --apply` brings its parts into the board. See [Update the board from the schematic](#update-the-board-from-the-schematic).
+
+Give each project a folder of its own. In a folder with two, every command has to be told which one it is about.
+
 ### Turning the API on
 
 A board that is open in KiCad needs it. A board that is not open and the schematic do not, but with it the schematic editor of KiCad 11 can stay open.

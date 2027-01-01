@@ -895,6 +895,41 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+/// From nothing to a board with a part on it. Setting the rules of a fabricator
+/// lets KiCad load all files of the new project.
+#[test]
+#[ignore = "needs kicad-cli"]
+fn a_new_project_takes_a_schematic_rules_and_a_part() {
+    let project = Project::new("new-project");
+    let run = |args: &[&str]| {
+        let output = project
+            .command(args)
+            .current_dir(project.path("boards"))
+            .output();
+        let output = output.unwrap();
+        let said = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        assert!(output.status.success(), "{args:?}: {said}");
+        said
+    };
+    project.pcbcraft(&["project", "new", "boards/lamp"]);
+    run(&["board", "setup", "jlcpcb"]);
+    let draw = r#"
+        let d = schematic().draft();
+        d.group("Lamp");
+        d.place("R1", #{ symbol: "Device:R", value: "10k", at: [0, 0],
+            footprint: "Resistor_SMD:R_0402_1005Metric" });
+        d.net("IN", ["R1.1"]);
+        d.net("OUT", ["R1.2"]);
+        d.apply().saved"#;
+    let drawn = run(&["script", "run", "--source", draw]);
+    assert_eq!(drawn.trim(), "true");
+    let updated = run(&["kicad", "update-pcb", "--apply"]);
+    let updated: Value = serde_json::from_str(&updated).unwrap();
+    assert_eq!(updated["saved"], true, "{updated}");
+    let found = run(&["geometry", "find-symbol", "R1"]);
+    assert!(found.contains("R_0402_1005Metric"), "{found}");
+}
+
 /// Connectors at the edge, sockets, and pins through the board: every model of
 /// this board is right, until two of them are changed.
 #[test]

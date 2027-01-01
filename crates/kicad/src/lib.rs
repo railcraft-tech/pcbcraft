@@ -26,6 +26,7 @@ pub mod gerbers;
 pub mod net;
 pub mod net_classes;
 pub mod netlist;
+pub mod new_project;
 mod new_zone;
 pub mod own_folder;
 mod own_rules;

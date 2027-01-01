@@ -35,6 +35,7 @@ pub mod output;
 pub mod panel;
 pub mod parts;
 pub mod programs;
+pub mod project;
 pub mod providers;
 pub mod report;
 pub mod schematic;
@@ -234,6 +235,17 @@ fn registry() -> Vec<Tool> {
                 &["decision"],
             ),
             run: |cwd, args: kicad::ResolveArgs| kicad::resolve(cwd, &args),
+        },
+        tool! {
+            name: "project_new",
+            description: "Make a new KiCad project: an empty schematic, an empty board with two copper layers, and the rules and the net class that KiCad gives to a new project. Answers with the three files. Writes nothing when one of them is there already. Then give the board its layers with stackup_apply and the rules of the fabricator with board_setup, draw the schematic with schematic().draft() in script_run, and bring its parts into the board with kicad_update_pcb.",
+            input_schema: schema(
+                json!({
+                    "name": {"type": "string", "description": "Name of the project, or a path from cwd that ends in it, such as boards/amplifier. Folders on the way are made."}
+                }),
+                &["name"],
+            ),
+            run: |cwd, args: project::ProjectNewArgs| project::new(cwd, &args),
         },
         tool! {
             name: "board_setup",

@@ -204,7 +204,7 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 | 1 | Wrong answers: 33, 37, 39, 43, 45, 46, 54, 66, 68, 77, 83, 88, 93, 94, 95, 97, 98 | 2027-01-01 |
 | 2 | Answers that leave something out: 34, 35, 36, 38, 44, 50, 51, 52, 55, 57, 58, 59, 63, 67, 70, 71, 72, 73, 74, 76, 79, 80, 81, 86, 89, 90, 91, 100, 101 | 2027-01-01 |
 | 3 | New ways: 47, 60, 62, 69, 75, 78, 85, 87, 92, 99 | 2027-01-01 |
-| | 49, which needs a trial of `kicad-cli` on an empty board. The user has to allow it first | open |
+| | 49, after the user had allowed a trial of KiCad on an empty board | 2027-01-02 |
 | 4 | All suites, a run of both boards before and after, a review of the code | 2027-01-01 |
 | 5 | What came in the meantime: 102, 104, 105 | 2027-01-01 |
 
@@ -267,6 +267,7 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 - **102.** The note looks through fuses, beads, transistors, resistors below an ohm, and diodes that conduct away from the filter, and stops at a coil, because behind that is the converter. The user says what each part has when it is on: for a transistor no value in the schematic says it. The helper is in `real-parts.rhai`, and both scripts use it.
 - **103.** The formula of the journal was derived again before it was written down: it is the crossover of the loop against the zero in the right half plane. A buck has no such zero, so it holds for a boost only.
 - **105.** The record of `export evidence` had its own reader of a title block, and takes that of the sheets and boards now. A panel is asked by its boards, because its own project has no schematic.
+- **49.** The files are those of KiCad: it saved a new project itself, and after it had loaded and saved ours, the board was the same letter by letter, and the settings but for the name of the main sheet. For KiCad a project with nothing but its version would have been enough, and not for pcbcraft: `board setup`, `net-classes`, and the checks look for the rules and the net class in the file, so they are written out. The ending is added to the name and replaces nothing, so `amp.v2` keeps its dot.
 - **Stage 5, all suites.** 2386 tests without a program passed, those with KiCad (19, 6, 12, 1, and 8), and the six that change a board open in KiCad. Those that open a schematic need KiCad 11 and were not run. `improve` takes 3 to 4 GB on the trial board, before this plan as after it: it tries up to four steps at a time and plans 3 GB for them. The guide says that it takes a lot.
 - **Stage 4, both boards.** All tests of both projects with `9b8d176` and with `565d4c2`: the programming board has 20 failed tests in place of 55, the decoder 15 in place of 16. Every line that changed belongs to an entry here. None turned from green to red.
 - **93.** The note names clamps only, and not capacitors, whose voltage the line has already. The shares in `PortImmunity` count charge in both directions, so together they can be more than 100 %.

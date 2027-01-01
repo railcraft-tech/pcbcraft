@@ -43,6 +43,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// A KiCad project that is not there yet.
+    Project {
+        #[command(subcommand)]
+        kind: ProjectKind,
+    },
     /// KiCad board settings.
     Board {
         #[command(subcommand)]
@@ -130,6 +135,12 @@ enum Command {
     },
     /// Serve the same commands over MCP on standard input and output.
     Mcp(commands::programs::Switches),
+}
+
+#[derive(Subcommand)]
+enum ProjectKind {
+    /// Make a project with an empty schematic and an empty board.
+    New(commands::project::ProjectNewArgs),
 }
 
 #[derive(Subcommand)]
@@ -485,6 +496,9 @@ fn run() -> Result<()> {
         },
         Command::Panel { kind } => match kind {
             PanelKind::Make(args) => emit(commands::panel::make(&cwd, args)),
+        },
+        Command::Project { kind } => match kind {
+            ProjectKind::New(args) => emit(commands::project::new(&cwd, &args)),
         },
         Command::Stackup { kind } => match kind {
             StackupKind::List(args) => emit(commands::stackup::list(&cwd, &args)),

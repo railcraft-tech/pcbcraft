@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{bail, Context, Result};
 use pcbcraft_domain::circuit as domain;
-use pcbcraft_domain::circuit::{NetParts, Part};
+use pcbcraft_domain::circuit::{Beyond, NetParts, Part};
 use pcbcraft_domain::electrical::Pole;
 use pcbcraft_domain::names::{natural, unknown};
 use pcbcraft_domain::net::NetGraph;
@@ -343,6 +343,14 @@ impl Circuit {
             }
         }
         Ok(own)
+    }
+
+    /// The same with another course of its clamps beyond their datasheets.
+    pub(crate) fn with_clamps(&self, beyond: Beyond) -> Self {
+        Self {
+            model: self.model.with_clamps(beyond),
+            given: self.given.clone(),
+        }
     }
 
     /// Every part as it was described.

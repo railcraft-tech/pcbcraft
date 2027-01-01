@@ -133,6 +133,19 @@ pub struct Breakdown {
     pub ohms: Option<f64>,
     /// The largest current that somebody knows its voltage for.
     pub known_to: Option<f64>,
+    pub beyond: Beyond,
+}
+
+/// How the voltage of a clamp goes on above the largest current that it is known
+/// for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Beyond {
+    /// As it came there.
+    #[default]
+    Straight,
+    Flat,
+    /// Twice as steeply as before.
+    Steep,
 }
 
 /// What a source gives over time.
@@ -266,6 +279,21 @@ impl Circuit {
     /// The same, on purpose: [`Self::gaps`] does not miss it.
     pub fn leave_out(&mut self, index: usize) {
         self.left_out.push(self.parts.remove(index).name);
+    }
+
+    /// The same with another course of every clamp beyond what is known of it.
+    pub fn with_clamps(&self, beyond: Beyond) -> Self {
+        let mut own = self.clone();
+        for part in &mut own.parts {
+            if let Element::Diode(Diode {
+                breakdown: Some(breakdown),
+                ..
+            }) = &mut part.element
+            {
+                breakdown.beyond = beyond;
+            }
+        }
+        own
     }
 
     /// The nets that its parts are on, in the order of the parts.

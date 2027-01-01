@@ -143,7 +143,7 @@ impl Expected {
     pub fn chart(
         &self,
         title: &str,
-        runs: &[(String, Transient)],
+        runs: &[(String, &Transient)],
         scale: Scale,
     ) -> Result<Option<Chart>> {
         let Some((signal, unit)) = self.measured()? else {

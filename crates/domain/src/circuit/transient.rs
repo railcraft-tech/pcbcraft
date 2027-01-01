@@ -443,7 +443,7 @@ fn peaks_of(values: &[f64], parts: impl Iterator<Item = Range<usize>>) -> Vec<us
 #[cfg(test)]
 mod tests {
     use super::super::tests::{circuit, part, resistor};
-    use super::super::{Breakdown, Drive};
+    use super::super::{Beyond, Breakdown, Drive};
     use super::*;
 
     /// 2 Ω at a voltage of 0, 10, 0, and -10 V at 0, 1, 2, and 3 s.
@@ -499,6 +499,7 @@ mod tests {
                 volts: 5.0,
                 ohms: Some(1.0),
                 known_to: Some(known_to),
+                beyond: Beyond::Straight,
             };
             let diode = Diode {
                 forward,
@@ -523,6 +524,7 @@ mod tests {
                     volts,
                     ohms: None,
                     known_to: None,
+                    beyond: Beyond::Straight,
                 }),
                 capacitance: None,
             })

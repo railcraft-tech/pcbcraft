@@ -71,7 +71,9 @@ What each check does and how to repair it: [emc](../emc/SKILL.md). This is its w
 | Too high with a short way | The clamp is too weak or too far from the voltage of the chip | A clamp with a lower voltage at 16 A, a resistor behind it, more capacitance |
 | Too high for only some nanoseconds | The chip may stand it, but nobody promises it | Resistor or bead between clamp and chip |
 | "D1 takes less than 1 %" of the charge, also on a line that passes | Something behind the clamp conducts at a lower voltage and takes the pulse, or a large capacitor takes it up, which is good. The clamp does nothing | A clamp with a lower voltage, or a resistor between it and the chip. Look at the limit of the part that takes the charge |
-| The current of the clamp is beyond `clamp_at` | The datasheet does not speak of this pulse | A larger one. Take the line as failed |
+| The current of the clamp is beyond `clamp_at` | The datasheet does not speak of this pulse. The line still passes or fails when that decides nothing | A larger one, when the current is far beyond. A clamp can also break, which no calculation here sees |
+| "nobody knows", with `clamp_at` | Whether the limit holds depends on how the clamp goes on beyond its datasheet | A point at a larger current from the curve of the datasheet, such as the TLP curve, in `clamp` and `clamp_at`. Else a larger clamp |
+| "nobody knows", with a range | Whether the limit holds depends on a value that somebody gave as a range | Find the value out, or change the circuit so that it holds in every case. Do not narrow the range to get a green line |
 | `energy` too high at `surge` | The clamp dies, and usually becomes a short | A larger clamp, a fuse before it, a resistor when the line allows one |
 | Below ground at the negative pulse | The clamp conducts forward: about −1 V to some volts | Compare with the absolute minimum of the chip. A diode against wrong polarity may take the pulse alone |
 | The supply is too low for too long at `dip` | The controller resets | More capacitance behind a diode, a lower threshold. Or accept the restart: often allowed, when the user writes it down |

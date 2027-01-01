@@ -52,4 +52,27 @@ Every limit is a line that starts with its name, so a skip is `Simulation.peak`.
 
 Each line also notes what the simulation leaves out: parts without ESR, and other parts on the same nets. **A line that passes is only as good as the values in the file.** A ceramic capacitor loses 20 to 70 % of its value under voltage, and sometimes more. So write into `keeps` what the datasheet says. One share, such as 0.5, is for a voltage that hardly changes. For a hot plug, a surge, or a supply that falls, give it [the shares at several voltages](../scripting-api/Circuit.md#keeps): with the share at the working voltage alone, a peak comes out too low, and the time that a supply holds on too short. A note says when the voltage goes beyond the last of them. `keeps` still follows the schematic, so the test sees when somebody puts a smaller capacitor there. A `value` in the file hides such a change.
 
+## What nobody knows
+
+Some values are in no datasheet, such as the inductance of the leads in a package. Others end too early: the voltage of a clamp is known up to the current in `clamp_at`. A limit that depends on them has no answer, and the test says so instead of taking the first number for true.
+
+**Give a value that you only know from one to another as a range:** `"value": ["0.5nH", "2nH"]`, for a part under `parts` or `schematic`. The circuit is calculated with both ends, and with every combination when several parts have one. Each more of them takes twice as long, and 5 is the most.
+
+**Beyond `clamp_at`** the voltage of a clamp goes on in a straight line. When a calculation gets there, two more follow: with a voltage that stays flat from there on, and with one that rises twice as steeply. This factor of two is a guess of pcbcraft and comes from no standard.
+
+| The limit | The line |
+|---|---|
+| holds in every case | passes. With a range it shows the case that comes closest to the limit, and a note names it |
+| is missed in every case | fails |
+| holds in some and is missed in others | has [no result](../tests.md#a-test-without-a-result), which counts as failed. It names a case of each kind, and what would settle it: the values of the ranges, or a point of the datasheet at a larger current |
+
+```text
+✗ PortImmunity.esd 4 kV at J5.22
+  4 kV: nobody knows: I(bridge down) is 6.1 A at 1.1 ns, above 4 A with leads 2nH, but not with leads 0.5nH. So the values that are given as a range decide: find them out, or change the circuit
+```
+
+A range has to hold all that the value can be, and no more. A wide one finds nothing out.
+
+## Without ngspice
+
 Without ngspice the test has [no result](../tests.md#a-test-without-a-result), which counts as failed. Leave the file out of the group that runs on a computer without it: `pcbcraft tests init type Simulation hot-plug` writes a skeleton and adds it to `quick`, and with `--group simulated` to that group instead. It also needs `kicad-cli`, the schematic, and the board, as the other tests of nets do.

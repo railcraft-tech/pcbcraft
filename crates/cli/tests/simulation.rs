@@ -349,6 +349,64 @@ fn ngspice_disturbs_a_port() {
     assert!((open - 4.0).abs() < 0.05, "{open}");
 }
 
+/// 4 A into a clamp of 6 V and 1 Ω whose datasheet ends at 2 A: 10 V on a straight
+/// line, 8 V when it stays flat from there on, and 12 V when it is twice as steep.
+#[test]
+#[ignore = "needs ngspice and kicad-cli"]
+fn ngspice_says_when_a_limit_depends_on_what_nobody_knows() {
+    let project = Project::new("open");
+    let run = |limit: &str, series: Value| {
+        let (code, report) = project.run_as(
+            "Simulation",
+            json!({
+                "project": "board.kicad_pro",
+                "parts": {
+                    "pulse": { "kind": "current", "nets": ["GND", "in"], "step": [0, 4], "at": "1us", "rise": "1us" },
+                    "series": { "kind": "resistor", "nets": ["in", "GPIO1"], "value": series },
+                    "bias": { "kind": "resistor", "nets": ["GPIO1", "GND"], "value": "100kΩ" },
+                    "tvs": { "kind": "diode", "nets": ["GND", "GPIO1"], "forward": 0.9, "at": 1, "breakdown": 6, "clamp": 8, "clamp_at": 2 }
+                },
+                "time": "10us",
+                "expect": { "pin": { "signal": "in", "max": limit } }
+            }),
+        );
+        let test = &report["tests"][0];
+        let notes = test["notes"].to_string();
+        let finding = report["findings"][0].clone();
+        (code, test["noResult"] == true, notes, finding)
+    };
+    let (code, is_open, notes, _) = run("13V", json!(0));
+    assert_eq!((code, is_open), (Some(0), false), "{notes}");
+    assert!(notes.contains("no other answer with tvs flat"), "{notes}");
+    let (code, is_open, _, finding) = run("7V", json!(0));
+    assert_eq!((code, is_open), (Some(1), false), "{finding}");
+    assert!((finding["value"].as_f64().unwrap() - 10.0).abs() < 0.01);
+    for limit in ["9V", "11V"] {
+        let (code, is_open, _, finding) = run(limit, json!(0));
+        let text = finding["message"].as_str().unwrap();
+        assert_eq!((code, is_open), (Some(1), true), "{text}");
+        assert!(
+            text.starts_with("nobody knows: in is 12 V at ")
+                && text.contains("but not with tvs flat"),
+            "{text}"
+        );
+    }
+    // With 1 Ω to 2 Ω before it 14 V to 18 V are on a straight line.
+    let range = || json!(["1Ω", "2Ω"]);
+    let (code, _, notes, _) = run("30V", range());
+    assert_eq!(code, Some(0), "{notes}");
+    assert!(
+        notes.contains("the worst of 2 cases, with series 2Ω"),
+        "{notes}"
+    );
+    let (_, is_open, _, finding) = run("16.5V", range());
+    let text = finding["message"].as_str().unwrap();
+    assert!(
+        is_open && text.contains("given as a range decide"),
+        "{text}"
+    );
+}
+
 /// Run with `make test-spice`. The filter is that of a review, which calculated
 /// its numbers by hand too: 2.2 uH and 100 nF, with 50 ohms behind them.
 #[test]

@@ -58,7 +58,7 @@ Without them each result is a guess. Get the datasheet with `parts_download_data
 
 **A limit between two nets**: `"signal": ["OUT", "VIN"]` is the voltage of `OUT` against `VIN`. So the reverse voltage of a diode or a MOSFET between the two is held against its datasheet, and not only each side against the ground.
 
-**Try the worst case too.** Least capacitance (the whole curve lower, not one small share), highest supply, highest clamp voltage, longest cable. Keep the case in the file that is closest to its limit, and tell the user which one it is.
+**Try the worst case too.** Least capacitance (the whole curve lower, not one small share), highest supply, highest clamp voltage, longest cable. Keep the case in the file that is closest to its limit, and tell the user which one it is. A value that nobody can look up, such as the inductance of leads, is better a range: `"value": ["0.5nH", "2nH"]`, for up to 5 parts. All combinations are calculated, and the test says when the answer depends on them.
 
 ## A supply input
 

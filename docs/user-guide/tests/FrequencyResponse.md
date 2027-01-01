@@ -34,7 +34,7 @@ A piece of the circuit over frequency, calculated by [ngspice](https://ngspice.s
 }
 ```
 
-`project`, `ground`, `schematic`, and `parts` are those of [`Simulation`](Simulation.md). `expect` has the limits, each with a name without spaces, and each is a calculation of its own:
+`project`, `ground`, `schematic`, and `parts` are those of [`Simulation`](Simulation.md), and a `value` can be [a range](Simulation.md#what-nobody-knows) here too. `expect` has the limits, each with a name without spaces, and each is a calculation of its own:
 
 | Key | Meaning |
 |---|---|

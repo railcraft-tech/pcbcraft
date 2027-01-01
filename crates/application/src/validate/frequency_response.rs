@@ -13,6 +13,7 @@ use pcbcraft_domain::spectrum::Harmonics;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::cases::{judge, Case, Judged};
 use super::limits::{limit_schema, Limits, Reading};
 use super::scheduler::TestContext;
 use super::validator::{spec_schema, Job, Line, ValidatorInterface};
@@ -161,18 +162,26 @@ impl ValidatorInterface for FrequencyResponse {
             serde_json::from_value(spec.clone()).context("spec FrequencyResponse")?;
         spec.circuit.measure(ctx.boards)?;
         let graph = ctx.graph.load(Path::new(&spec.circuit.project))?;
-        let circuit = Arc::new(spec.circuit.circuit(&graph)?);
+        let corners = Arc::new(spec.circuit.corners(&graph)?);
         let points = spec.points.unwrap_or(POINTS);
-        let notes = spec.circuit.notes(&circuit);
+        let notes = spec.circuit.notes(&corners[0].circuit);
         let jobs = spec.expect.into_iter().map(|(name, expected)| {
-            let circuit = Arc::clone(&circuit);
+            let corners = Arc::clone(&corners);
             let notes = notes.clone();
             Job {
                 label: name.clone(),
                 subtest: true,
                 run: Box::new(move |ctx| {
-                    let line = expected.line(&name, &circuit, points, ctx.product, ctx.simulator);
-                    let mut line = line.with_context(|| name)?;
+                    let cases = corners.iter().map(|own| Case::corner(&own.name));
+                    let cases: Vec<Case> = cases.collect();
+                    let lines = cases.iter().zip(corners.iter()).map(|(case, own)| {
+                        let (circuit, product) = (&own.circuit, ctx.product);
+                        let line = expected.line(&name, circuit, points, product, ctx.simulator);
+                        Ok((case, line?))
+                    });
+                    let lines: Result<Vec<_>> = lines.collect();
+                    let Judged { mut line, shown } = judge(lines.with_context(|| name)?);
+                    let circuit = &corners[shown].circuit;
                     line.notes
                         .extend(circuit.bias_notes(ctx.simulator, TEST_LIMIT)?);
                     line.notes.extend(notes);

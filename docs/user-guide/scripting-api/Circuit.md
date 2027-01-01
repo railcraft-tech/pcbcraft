@@ -98,6 +98,8 @@ It conducts from the first net to the second.
 | `both_ways` | `true` for a clamp that breaks down forwards as it does in reverse, such as an SMF24CA |
 | `capacitance` | Farads between its ends |
 
+Above `clamp_at` the voltage goes on in a straight line, and nobody knows whether that is so. The tests [say when it matters](../tests/Simulation.md#what-nobody-knows). A script has to ask itself: `-t.signal("I(D1)").min` is the largest current in reverse.
+
 `c.diode("D1", ["GND", "VIN"], #{ forward: 0.9, at: 1, breakdown: 26.7, clamp: 38.9, clamp_at: 15.4 })` is a clamp of 24 V.
 
 ### .mosfet(name, nets, args)

@@ -2,8 +2,8 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use pcbcraft_domain::circuit::{
-    read, read_written, BiasCurve, Breakdown, Channel, Diode, Drive, Element, GateCharge, Mosfet,
-    Unit,
+    read, read_written, Beyond, BiasCurve, Breakdown, Channel, Diode, Drive, Element, GateCharge,
+    Mosfet, Unit,
 };
 use pcbcraft_domain::electrical::{is_bead_value, passive_kind, Kind};
 use pcbcraft_domain::names::{letters, unknown};
@@ -298,6 +298,7 @@ fn diode(args: &Args) -> Result<Diode> {
             volts,
             ohms,
             known_to: clamp_at,
+            beyond: Beyond::Straight,
         }),
         capacitance: args.above_zero("capacitance", Unit::Farad)?,
     })

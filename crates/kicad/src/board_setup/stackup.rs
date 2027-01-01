@@ -29,6 +29,8 @@ pub struct StackupChange {
     pub thickness_before_mm: Option<f64>,
     /// The board had one already, with these heights or others.
     pub had_stackup: bool,
+    /// The board asks for vias that are filled and capped.
+    pub has_filled_vias: bool,
     /// Nothing had to be written.
     pub is_same: bool,
     /// The board from before, beside the new one.
@@ -62,10 +64,20 @@ pub fn read_build(board: &str) -> Result<Build> {
     })
 }
 
-/// Puts a stackup into the board file, after KiCad has read a copy of it.
-pub fn apply_stackup(path: &Path, stackup: &Stackup, kicad_bin: &Path) -> Result<StackupChange> {
+/// Puts a stackup into the board file, after KiCad has read a copy of it. With
+/// `filled_vias` also whether the vias are filled and capped.
+pub fn apply_stackup(
+    path: &Path,
+    stackup: &Stackup,
+    filled_vias: Option<bool>,
+    kicad_bin: &Path,
+) -> Result<StackupChange> {
     let text = closed_board::read(path)?;
-    let (next, mut change) = with_stackup(&text, stackup)?;
+    let (mut next, mut change) = with_stackup(&text, stackup)?;
+    if let Some(wanted) = filled_vias {
+        next = with_filled_vias(&next, wanted)?;
+    }
+    change.has_filled_vias = has_filled_vias(&next)?;
     if next == text {
         change.is_same = true;
         return Ok(change);
@@ -183,10 +195,52 @@ fn with_stackup(text: &str, stackup: &Stackup) -> Result<(String, StackupChange)
         thickness_mm,
         thickness_before_mm: before,
         had_stackup: ends.is_some(),
+        has_filled_vias: false,
         is_same: false,
         backup: None,
     };
     Ok((next, change))
+}
+
+/// What the board says about the holes of its vias. Both make a via that a pad can
+/// stand on.
+const HOLE_ROWS: [&str; 2] = ["capping", "filling"];
+/// The first format of a board file that has these rows.
+const HOLE_ROWS_SINCE: f64 = 20250228.0;
+
+fn has_filled_vias(text: &str) -> Result<bool> {
+    let setup = root(text)?.child(text, "setup");
+    let is_yes = |name: &str| {
+        let own = setup.and_then(|own| own.child(text, name));
+        own.is_some_and(|own| own.text(text) == format!("({name} yes)"))
+    };
+    Ok(HOLE_ROWS.into_iter().all(is_yes))
+}
+
+/// The text of a board that has a setup, with vias that are filled and capped or not.
+fn with_filled_vias(text: &str, wanted: bool) -> Result<String> {
+    if has_filled_vias(text)? == wanted {
+        return Ok(text.into());
+    }
+    let root = root(text)?;
+    let format = number(text, root, "version").unwrap_or_default();
+    ensure!(
+        format >= HOLE_ROWS_SINCE,
+        "the board is in a format of KiCad 9 or older, which has no place for filled vias. Open it in KiCad 10, save it, close it, and try again"
+    );
+    let setup = root
+        .child(text, "setup")
+        .context("the board has no setup")?;
+    let word = if wanted { "yes" } else { "no" };
+    let mut edits = Edits::default();
+    for name in HOLE_ROWS {
+        let row = format!("({name} {word})");
+        match setup.child(text, name) {
+            Some(own) => edits.replace(own, row),
+            None => edits.insert(setup.end - 1, format!("\t{row}\n\t")),
+        }
+    }
+    Ok(edits.made_in(text))
 }
 
 /// Of a side, when the board does not say. It is what KiCad takes.
@@ -510,6 +564,35 @@ mod tests {
         assert_eq!(read_build(&next).unwrap().inner_oz, 0.5);
     }
 
+    /// As KiCad 10 writes a board.
+    fn new_format(text: &str) -> String {
+        text.replace("20241229", "20260206")
+    }
+
+    #[test]
+    fn a_board_says_that_its_vias_are_filled_and_capped() {
+        let rows = "\t(setup\n\t\t(capping no)\n\t\t(filling no)\n\t)\n";
+        for setup in [rows, BARE] {
+            let text = new_format(&board(setup));
+            assert!(!has_filled_vias(&text).unwrap());
+            let filled = with_filled_vias(&text, true).unwrap();
+            assert!(has_filled_vias(&filled).unwrap(), "{filled}");
+            assert_eq!(filled.matches("(filling ").count(), 1, "{filled}");
+            assert_eq!(with_filled_vias(&filled, true).unwrap(), filled);
+            let open = with_filled_vias(&filled, false).unwrap();
+            assert!(!has_filled_vias(&open).unwrap(), "{open}");
+            assert_eq!(open == text, setup == rows, "{open}");
+        }
+    }
+
+    #[test]
+    fn a_board_of_an_older_kicad_has_no_place_for_filled_vias() {
+        let text = board(BARE);
+        let told = with_filled_vias(&text, true).unwrap_err().to_string();
+        assert!(told.contains("save it"), "{told}");
+        assert_eq!(with_filled_vias(&text, false).unwrap(), text);
+    }
+
     /// A folder with a board, and a program in place of KiCad.
     fn project(script: &str) -> (ScratchDir, PathBuf, PathBuf) {
         let dir = ScratchDir::new("stackup-test");
@@ -533,7 +616,8 @@ echo '{"MaterialStackup":[{"Type":"Copper"},{"Type":"Dielectric","DielectricCons
         for script in [other, "#!/bin/sh\necho no board >&2\nexit 3\n"] {
             let (_dir, path, bin) = project(script);
             let before = fs::read_to_string(&path).unwrap();
-            let err = format!("{:#}", apply_stackup(&path, &four(), &bin).unwrap_err());
+            let err = apply_stackup(&path, &four(), None, &bin).unwrap_err();
+            let err = format!("{err:#}");
             assert!(err.contains("was not changed"), "{err}");
             assert_eq!(fs::read_to_string(&path).unwrap(), before);
         }
@@ -542,7 +626,10 @@ echo '{"MaterialStackup":[{"Type":"Copper"},{"Type":"Dielectric","DielectricCons
     #[test]
     fn a_board_that_is_open_or_waits_for_a_decision_is_left_alone() {
         let (dir, path, bin) = project("#!/bin/sh\nexit 3\n");
-        let told = || format!("{:#}", apply_stackup(&path, &four(), &bin).unwrap_err());
+        let told = || {
+            let err = apply_stackup(&path, &four(), None, &bin).unwrap_err();
+            format!("{err:#}")
+        };
         let lock = dir.join("~radio.kicad_pcb.lck");
         fs::write(&lock, "{}").unwrap();
         assert!(told().contains("Close the board there"), "{}", told());
@@ -562,12 +649,13 @@ echo '{"MaterialStackup":[{"Type":"Copper"},{"Type":"Dielectric","DielectricCons
             fs::write(&path, text).unwrap();
             let cli = crate::command::KiCadCli::from_env();
             let before = fs::read_to_string(&path).unwrap();
-            let change = apply_stackup(&path, &four(), &cli.bin).unwrap();
+            let change = apply_stackup(&path, &four(), None, &cli.bin).unwrap();
             assert!(!change.is_same);
             assert_eq!(fs::read_to_string(change.backup.unwrap()).unwrap(), before);
             is_the_stackup(&fs::read_to_string(&path).unwrap());
             let text = fs::read_to_string(&path).unwrap();
-            assert!(apply_stackup(&path, &four(), &cli.bin).unwrap().is_same);
+            let again = apply_stackup(&path, &four(), None, &cli.bin).unwrap();
+            assert!(again.is_same);
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
             // KiCad numbers the layers in the same way when it saves the board.
             let words = ["pcb", "upgrade", "--force"].map(String::from);
@@ -581,6 +669,12 @@ echo '{"MaterialStackup":[{"Type":"Copper"},{"Type":"Dielectric","DielectricCons
                 own.map(|own| own.text(text).to_string()).collect()
             };
             assert_eq!(layers(&saved), layers(&text));
+            // The file is in KiCad's newest format now, which has the two rows.
+            let filled = apply_stackup(&path, &four(), Some(true), &cli.bin).unwrap();
+            assert!(filled.has_filled_vias && !filled.is_same);
+            cli.run(&[&words[..], &[path.display().to_string()]].concat())
+                .unwrap();
+            assert!(has_filled_vias(&fs::read_to_string(&path).unwrap()).unwrap());
         }
     }
 }

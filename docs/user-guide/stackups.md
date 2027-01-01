@@ -58,8 +58,9 @@ Writes a stackup into the board file, as *Board Setup > Physical Stackup* does i
 - The limits of a factory depend on the number of layers. After another number run [`board setup`](board-setup.md) again.
 - `kicad-cli` reads a copy first. The board is written only when KiCad lists the same sheets.
 - `backup` in the answer is the board from before.
+- `--vias filled-capped` also writes that the vias are filled and plated over, which a via in a solder pad needs. `--vias open` takes it back. Without the flag it stays as it is, and `filledVias` in the answer says how that is. The board has to be in the format of KiCad 10.
 
-**The factory does not read the stackup from the board.** Name it in the order, and ask for impedance control if a line needs it. `order` in the answer says how.
+**The factory does not read the stackup from the board.** Name it in the order, and ask for impedance control if a line needs it. The same goes for filled vias: no Gerber or drill file says it. `order` in the answer says how.
 
 ## impedance
 

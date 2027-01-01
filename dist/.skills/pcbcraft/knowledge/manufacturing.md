@@ -80,7 +80,7 @@ A small part stands up when one end melts first or is pulled harder.
 |---|---|
 | Via beside a pad | 0.1 mm mask between, at least |
 | Vias in the exposed pad, cheap | 0.2 to 0.3 mm drill, 1 to 1.2 mm pitch, paste windows between them. Some solder on the back is normal: no part there |
-| Via in a small pad | Only filled and plated over. For BGA below 0.65 mm pitch, and for a hot loop that needs it |
+| Via in a small pad | Only filled and plated over. `stackup_apply` with `vias: "filled-capped"` writes it into the board, and the order has to ask for it. For BGA below 0.65 mm pitch, and for a hot loop that needs it |
 | Castellated edge | 0.6 mm half holes, 1.27 mm pitch, order it as such |
 
 ## Surface

@@ -191,7 +191,7 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 | Stage | What | Done |
 |---|---|---|
 | 1 | Wrong answers: 33, 37, 39, 43, 45, 46, 54, 66, 68, 77, 83, 88, 93, 94, 95, 97, 98 | 2027-01-01 |
-| 2 | Answers that leave something out: 34, 35, 36, 38, 44, 50, 51, 52, 55, 57, 58, 59, 63, 67, 70, 71, 72, 73, 74, 76, 79, 80, 81, 86, 89, 90, 91, 100, 101 | |
+| 2 | Answers that leave something out: 34, 35, 36, 38, 44, 50, 51, 52, 55, 57, 58, 59, 63, 67, 70, 71, 72, 73, 74, 76, 79, 80, 81, 86, 89, 90, 91, 100, 101 | 2027-01-01 |
 | 3 | New ways: 47, 49, 60, 62, 69, 75, 78, 85, 87, 92, 99 | |
 | 4 | All suites, a run of both boards before and after, a review of the code | |
 
@@ -238,6 +238,7 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 - **45, the other scripts.** `port-events` takes the curve when it knows the supply. Without one nobody knows the working voltage. `pdn`, `emi-filter`, and `filter-damping` stay with half of the value: their voltage hardly moves, so one share is right, and only its size is a guess. They say so.
 - **Arcs.** `EMCValidator` had its own reader for an arc track beside that of `domain::geometry`, and now takes `arc_axis` from there. It still cuts an arc into twelve pieces itself: with the points of `centre_line`, which are fewer, one finding of crosstalk got lost on a board of KiCad's demos.
 - **55, 72, 101.** Both are one question, so one module judges them: `validate/cases.rs`. For ranges the worst case is shown, because somebody gave its values. For a clamp the straight line is shown, and the two others only decide whether there is an answer. All clamps of a circuit go on in the same way, so it is two more calculations and not two for each. The spec makes the corners, so the parts of a circuit know nothing of ranges, and a script makes its own loop. `FrequencyResponse` takes ranges too, because it has the same `parts`.
+- **47.** The rows are written only into a board in the format of KiCad 10, because KiCad 9 would not open the file any more. `--vias open` takes them back.
 - **58.** The case is read from the name of the footprint: 0402, 0201, and 01005. 0603 stays with the value: a larger case adds more inductance, and the entry was about 0402.
 - **70.** `board-edge` has the same rule now, because it failed slow clocks in the same way. `crosstalk` has not: a slow clock has fast edges, and the line beside it is measured. The note about clocks that are known only by their names stands once, and not in each line.
 - **73.** It is a status of its own, `off`, and no mark on a skipped line. So it cannot be counted by mistake, and every place that reads a status had to decide. JUnit leaves it out, because its readers count each case.

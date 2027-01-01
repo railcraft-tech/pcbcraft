@@ -12,6 +12,7 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `ResistorPower` and `VoltageRating` take `headrooms`, a headroom for single parts: `{"C103": 1.3}`. The part is still judged, and its line says so.
 - `Simulation`, `PortImmunity`, and `FrequencyResponse` take a range as a value: `"value": ["0.5nH", "2nH"]`, for up to 5 parts. Every combination is calculated, and a limit that only holds in some of them has no result.
 - `Simulation`, `PortImmunity`, `FrequencyResponse`, and scripts take a fuse and a diode of the schematic, when you say what they do: `"F1": { "value": "0.3Ω" }`, `"D1": { "forward": "0.5V", "at": "1A" }`. The names of its pins say which way a diode conducts.
+- `stackup apply --vias filled-capped` writes into the board that its vias are filled and capped, and the answer says what to ask for in the order.
 - `components show` says with `fetchedAt` of which day the stock and the price of the card are.
 - `keeps` takes the share of a ceramic capacitor at several voltages, such as `{"0V": 1, "12V": 0.5, "25V": 0.2}`, in `Simulation`, `PortImmunity`, `FrequencyResponse`, and scripts. One number for all voltages made the peak of a hot plug too low. A note says when the voltage goes beyond the last one.
 - `PortImmunity` says which share of a pulse each diode takes.

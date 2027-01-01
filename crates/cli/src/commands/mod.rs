@@ -323,6 +323,7 @@ fn registry() -> Vec<Tool> {
                 json!({
                     "name": {"type": "string", "description": "Name of the stackup from stackup_list, for example JLC04161H-7628."},
                     "provider": {"type": "string", "enum": providers::FACTORIES, "description": "Whose stackup it is."},
+                    "vias": {"type": "string", "enum": ["filled-capped", "open"], "description": "Also write into the board whether its vias are filled and capped, which vias in solder pads need. Without it that stays as it is. The order has to ask for it too, and it can cost more."},
                     "refresh": {"type": "boolean", "description": "Ask the provider again instead of using answers of the last 7 days."},
                     "input": {"type": "string", "description": "A .kicad_pro, .kicad_sch, or .kicad_pcb file. Defaults to the project in cwd."},
                     "board": {"type": "string", "description": "The .kicad_pcb file, when it is not next to the project file."}

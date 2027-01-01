@@ -67,7 +67,7 @@ pub use separation::{
 };
 pub use snag::Snag;
 pub use strips::{smallest_rectangle, Strips};
-pub use unroute::{CopperItem, Hold, Locks, Pick, Picked};
+pub use unroute::{Beside, CopperItem, Hold, Locks, Pick, Picked};
 
 use thiserror::Error;
 

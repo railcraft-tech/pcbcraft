@@ -532,7 +532,9 @@ Take tracks and vias of the board away, to route a connection anew or to make ro
 
 `locked: true` beside one of these keys takes those that are locked as well.
 
-A via goes with its track when nothing else needs it. A point up to 0.5 mm beside a track means that track, so the place of a violation says what to take away:
+A via goes with its track when nothing else needs it. Where more than two things meet at a via, it is a branch: tracks, the pad around it, and a pour of its net. So when the track of a neighbour goes to the same via in a ground plane, this track and the via stay. With `pad` and `part`, a track that stops within 0.5 mm of the pad and meets nothing goes as well. Such tracks are left when a part gets a footprint with smaller pads.
+
+A point up to 0.5 mm beside a track means that track, so the place of a violation says what to take away:
 
 ```rhai
 let d = board().draft();
@@ -544,7 +546,19 @@ emit(d.summary().opens);                               // ["SIG"], which needs a
 #{ tracks: old.tracks, vias: old.vias, lengthMm: old.lengthMm }
 ```
 
-The answer has `added`, `id`, `nets`, `tracks`, `vias`, and `lengthMm`. `added` is false when there is nothing left to take away. `otherNets` has the nets of the copper that was on a pad of another net. `stays` sums up what belongs to the choice and stays on the board, one entry for each net and reason: `net`, `why`, `tracks`, `vias`, `lengthMm`, `at`, the place of one of them, and all their `ids`. `why` is `locked`, `part of a length tuning pattern`, or `in a group`. Only a lock gives way to `locked: true`: KiCad deletes a whole pattern with any piece of it, and cannot put a track back into its group.
+The answer always has all of these keys:
+
+| Key | What it says |
+|---|---|
+| `ok` | Always `true`. What cannot be found is an error |
+| `added`, `id` | Whether something was taken away, and the number of this change. `false` and `()` when there is nothing left to take |
+| `nets`, `tracks`, `vias`, `lengthMm` | What was taken: the nets, how many tracks and vias, and the length of the tracks |
+| `alsoAt` | The other pads to which it led, such as `["J2.1"]`. The pads that you named are not in it, and for a whole net it is empty. Look here before you take the tracks of a part away for good: these pads lose a connection too |
+| `looseNear` | The ends that stopped beside a pad: `pad`, `at`, `layer`, and `gapMm`, the gap between the copper of both |
+| `otherNets` | The nets of copper that was on a pad of another net |
+| `stays` | What belongs to the choice and stays on the board, one entry for each net and reason: `net`, `why`, `tracks`, `vias`, `lengthMm`, `at`, the place of one of them, and all their `ids` |
+
+`why` in `stays` is `locked`, `part of a length tuning pattern`, or `in a group`. Only a lock gives way to `locked: true`: KiCad deletes a whole pattern with any piece of it, and cannot put a track back into its group.
 
 For copper that the draft itself added use `remove`.
 

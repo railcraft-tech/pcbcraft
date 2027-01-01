@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use pcbcraft_domain::geometry::{
-    contains, BoardGeometry, Change, GeometryError, Hold, Locks, Outline, Pick, Point, Shape,
-    Source,
+    contains, Beside, BoardGeometry, Change, GeometryError, Hold, Locks, Outline, Pick, Point,
+    Shape, Source,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::draft::{point_json, Draft};
+use super::draft::{pads_of, point_json, Draft, PadId};
 use super::dump::round_mm;
 use super::point_from_json;
 
@@ -75,6 +75,12 @@ impl Draft {
         let mut answer = copper_json(&self.base, &picked.items);
         answer["stays"] = self.stays_json(&picked.stays, None);
         answer["otherNets"] = json!(copper_nets(&self.base, &picked.foreign));
+        let pads: Vec<usize> = picked.led_to.iter().copied().collect();
+        let pads = pads_of(&self.base, &pads);
+        let pads: BTreeSet<String> = pads.iter().map(PadId::to_string).collect();
+        answer["alsoAt"] = json!(pads);
+        let beside = picked.beside.iter().map(|end| self.beside_json(end));
+        answer["looseNear"] = beside.collect();
         let ids = picked.items.iter().map(|&item| copper[item].id.clone());
         let ids: Vec<String> = ids.collect();
         let id = (!ids.is_empty()).then(|| self.put(Change::Unroute { ids }));
@@ -83,6 +89,16 @@ impl Draft {
         answer["added"] = json!(id.is_some());
         answer["id"] = json!(id);
         Ok(answer)
+    }
+
+    fn beside_json(&self, end: &Beside) -> Value {
+        let track = &self.base.shapes[self.base.copper[end.item].shapes.start];
+        json!({
+            "pad": PadId::of(&self.base.shapes[end.pad]).to_string(),
+            "at": point_json(end.at),
+            "layer": track.layer,
+            "gapMm": round_mm(end.gap_mm),
+        })
     }
 
     /// What cannot go, by net and reason. `other` is the reason for what nothing
@@ -256,6 +272,8 @@ fn middle([a, b]: [Point; 2]) -> Point {
 
 #[cfg(test)]
 mod tests {
+    use pcbcraft_domain::geometry::rectangle;
+
     use super::super::draft::tests::{at, draft, track};
     use super::*;
 
@@ -301,6 +319,33 @@ mod tests {
         assert_eq!(draft.summary(None).unwrap()["ok"], false);
         draft.undo();
         assert_eq!(**draft.board(), *start);
+    }
+
+    #[test]
+    fn what_is_taken_says_where_else_it_led_and_what_stopped_beside_a_pad() {
+        let told = |draft: &mut Draft, pick: Pick| {
+            let mut answer = draft.unroute(pick, Locks::Keep).unwrap();
+            assert_eq!(answer["added"], true, "{answer}");
+            ["alsoAt", "looseNear"].map(|key| answer[key].take())
+        };
+        let stub = Pick::At {
+            at: at(-4.0, 6.0),
+            net: None,
+            layer: None,
+        };
+        assert_eq!(told(&mut draft(), stub), [json!(["R1.2"]), json!([])]);
+        let part = Pick::Part("R1");
+        assert_eq!(told(&mut draft(), part), [json!([]), json!([])]);
+        // The pad is smaller now, and the track ends where it did.
+        let mut smaller = draft();
+        let base = Arc::make_mut(&mut smaller.base);
+        let pad = base.shapes.iter_mut().find(|shape| {
+            shape.reference.as_deref() == Some("R1") && shape.pad.as_deref() == Some("2")
+        });
+        pad.unwrap().occupied = rectangle(at(-4.0, 4.5), 0.8, 0.2);
+        base.shapes.last_mut().unwrap().width = Some(0.25);
+        let beside = json!([{"pad": "R1.2", "at": [-4.0, 5.0], "layer": "F.Cu", "gapMm": 0.275}]);
+        assert_eq!(told(&mut smaller, part), [json!([]), beside]);
     }
 
     #[test]

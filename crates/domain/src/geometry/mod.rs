@@ -942,7 +942,7 @@ pub fn centre_line(outline: &Outline) -> Option<Vec<Point>> {
 
 /// The middle line of an arc with round ends, as its first point, one on the
 /// way, and its last, and half its width.
-fn arc_axis(path: &PathOutline) -> Option<(Point, Point, Point, f64)> {
+pub fn arc_axis(path: &PathOutline) -> Option<(Point, Point, Point, f64)> {
     // One side, an end, the other side backwards, and the other end.
     let [Curve::Arc { to: a, mid: one }, Curve::Arc { to: b, mid: tip }, Curve::Arc { to: c, mid: other }, Curve::Arc { mid: tail, .. }] =
         path.segments[..]

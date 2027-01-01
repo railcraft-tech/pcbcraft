@@ -36,6 +36,7 @@ Built after [plan 023](context/plans/023-the-journal-of-the-decoder.md), among o
 - `CatalogValue` reads a value with more in it than the number, such as `1uF 50V`, and names everything that is wrong with a part, not only the first thing.
 - A part without a tolerance or a rating in the catalog is a test without a result, and a baseline keeps it, because the next run misses the same fact.
 - The script `hot-plug` lets the capacitance of a ceramic capacitor fall while the voltage rises, before it took half of the value. Its peaks are higher now: 13.1 V instead of 9.9 V on one board at 5 V. Give it the curve of your capacitor, because the usual one is an estimate.
+- The script `port-events` does the same when it knows the `supply`, before it took half of the value at every voltage. Its peaks at a supply input are higher now. `pdn`, `emi-filter`, and `filter-damping` keep to half of the value and say so.
 - `EMCValidator`, `port-protection` no longer says "nothing before" a chip when a capacitor or two diodes are there. It names what is there and what would be enough.
 - `EMCValidator`, `port-protection`: two diodes, one to ground and one to a supply, protect a pin when that supply has 1 µF or a clamp. That also holds for two in one body, such as a BAV99, for which the name of the supply was enough before.
 - `EMCValidator`, `port-protection` names the clamps whose voltage nobody compared with what the chip bears. The line stays green; `PortImmunity` makes the comparison.

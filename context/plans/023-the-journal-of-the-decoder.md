@@ -186,7 +186,7 @@ Points that are a matter of judgement, and how they are decided here:
 
 Each stage is a version that can be used. It ends with its tests, the guide, the skills, `ARCHITECTURE.md` where the structure changes, `CHANGELOG.md`, and an installed program.
 
-Work is divided between three agents, who checked these entries, and me. Each has a branch from `main`. I read and merge them. What several need comes first and from one hand: which program, without a result, and the reader of plus and minus.
+Work is divided between three agents, who checked these entries, and me. Each has a branch from `main`. I read and merge them. From the second half of stage 2 on, all of it is in one hand. What several need comes first and from one hand: which program, without a result, and the reader of plus and minus.
 
 | Stage | What | Done |
 |---|---|---|
@@ -235,7 +235,8 @@ Work is divided between three agents, who checked these entries, and me. Each ha
 - **91.** The box of a text was wider than its letters. With 0.15 mm of clearance some 50 texts of the programming board were too near by it, where KiCad finds nothing. So the letters were measured in a Gerber file of KiCad: now it is 10, all at round corners or between lines. The hole of a via counts only when the text lies on it, because solder mask is around it. A `silk_clearance` in the `.kicad_dru` is not read. The profile of a fabricator sets both.
 - **59.** A footprint that is only a text keeps its box.
 - **81.** The pages and the skill say to verify once.
-- **45, left open.** `pdn`, `emi-filter`, `filter-damping`, and `port-events` still take half of the value. For a surge in `port-events` that is too little, unless the script gets a curve.
+- **45, the other scripts.** `port-events` takes the curve when it knows the supply. Without one nobody knows the working voltage. `pdn`, `emi-filter`, and `filter-damping` stay with half of the value: their voltage hardly moves, so one share is right, and only its size is a guess. They say so.
+- **Arcs.** `EMCValidator` had its own reader for an arc track beside that of `domain::geometry`, and now takes `arc_axis` from there. It still cuts an arc into twelve pieces itself: with the points of `centre_line`, which are fewer, one finding of crosstalk got lost on a board of KiCad's demos.
 - **55, 72, 101.** Both are one question, so one module judges them: `validate/cases.rs`. For ranges the worst case is shown, because somebody gave its values. For a clamp the straight line is shown, and the two others only decide whether there is an answer. All clamps of a circuit go on in the same way, so it is two more calculations and not two for each. The spec makes the corners, so the parts of a circuit know nothing of ranges, and a script makes its own loop. `FrequencyResponse` takes ranges too, because it has the same `parts`.
 - **58.** The case is read from the name of the footprint: 0402, 0201, and 01005. 0603 stays with the value: a larger case adds more inductance, and the entry was about 0402.
 - **70.** `board-edge` has the same rule now, because it failed slow clocks in the same way. `crosstalk` has not: a slow clock has fast edges, and the line beside it is measured. The note about clocks that are known only by their names stands once, and not in each line.

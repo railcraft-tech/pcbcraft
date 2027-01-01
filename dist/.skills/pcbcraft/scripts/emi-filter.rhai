@@ -23,6 +23,8 @@
 // are there with and without the filter. Noise that both wires carry in the same
 // direction is not in it, and neither is what couples past the coil on the board:
 // above some 10 MHz that decides, so no real filter reaches such numbers there.
+// Without `real` a ceramic capacitor from 1 uF on counts with half of its value.
+// Many have less at their voltage, and then the filter keeps less back.
 // `assumed` and `guessed` say what the parts were taken for.
 
 import "real-parts" as parts;

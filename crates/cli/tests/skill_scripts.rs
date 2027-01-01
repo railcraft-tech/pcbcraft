@@ -708,6 +708,16 @@ fn ngspice_scripts_answer() {
     assert_eq!(faster["guessed"], json!([]), "{faster}");
     assert!(number(&faster["dipVolts"]) < 0.03, "{faster}");
 
+    // A surge lifts a ceramic far above the supply, where it has less left than half.
+    let surge = r#"events={"surge":{"kind":"surge","level":"500V","ohms":42}}"#;
+    let half = sheets.json("port-events", &["pin=J1.1", surge]);
+    assert_eq!(half["assumed"]["C1"]["value"], 5e-6, "{half}");
+    let curve = sheets.json("port-events", &["pin=J1.1", surge, "supply=5V"]);
+    let keeps = json!({ "0V": 1, "5.0V": 0.5, "10.0V": 0.25 });
+    assert_eq!(curve["assumed"]["C1"]["keeps"], keeps, "{curve}");
+    let lifted = |report: &Value| number(&report["events"]["surge"]["volts"]["/MCU/SENSE"]["max"]);
+    assert!(lifted(&curve) > lifted(&half), "{curve} {half}");
+
     // The pins of U1 stand for a clamp at the plug, 2 nH from the ground.
     let clamp = |more: &str| {
         let text = format!(

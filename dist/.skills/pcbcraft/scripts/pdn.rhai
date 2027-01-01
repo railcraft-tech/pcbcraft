@@ -23,7 +23,9 @@
 // `b.inductance` calculates for a real place on the board. The regulator is a
 // coil and a resistor, chosen so that its impedance meets that of the capacitors
 // at `bandwidth`: good enough to compare capacitors, and no proof that its loop
-// is stable. `assumed` says what the capacitors were taken for, and `guessed` what
+// is stable. Without `real` a ceramic capacitor from 1 uF on counts with half of its
+// value, and many have less at their voltage: look it up, because the net is higher
+// then. `assumed` says what the capacitors were taken for, and `guessed` what
 // nobody said: when the net is too high near the bandwidth of the regulator, the
 // answer is only as good as that number, so look for it in the datasheet.
 

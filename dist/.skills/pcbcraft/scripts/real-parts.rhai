@@ -34,9 +34,9 @@ fn passive(name) {
 // on half of its value, which is what voltage may leave of it. An electrolytic
 // gets 0.3 ohms, and a coil 20 mΩ. When neither the symbol nor the footprint
 // says which capacitor it is, one from 47 uF on is taken for an electrolytic and
-// is in `guessed`. `esl` is for each capacitor, or (). `volts` is for a circuit that
-// begins without a voltage: then a ceramic has all of its value at 0 V, half of it
-// at these volts, and a quarter at twice as many. () for one that stands at its
+// is in `guessed`. `esl` is for each capacitor, or (). `volts` is the working voltage
+// of a circuit where it moves far: then a ceramic has all of its value at 0 V, half
+// of it at these volts, and a quarter at twice as many. () for one that stays at its
 // voltage.
 fn in_use(s, refs, ground, real, esl, volts) {
     let beads = #{};

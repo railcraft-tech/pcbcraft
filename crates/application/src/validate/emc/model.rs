@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use pcbcraft_domain::circuit::{read_written, Unit};
 use pcbcraft_domain::geometry::{
-    boundary_segments, distance, outline_area, outline_window, BoardFacts, BoardGeometry,
+    arc_axis, boundary_segments, distance, outline_area, outline_window, BoardFacts, BoardGeometry,
     ClearanceRules, Curve, FootprintName, Outline, PathOutline, Point, Shape, Source, Window,
 };
 use pcbcraft_domain::net::pins::{ConverterPin, ConverterRole};
@@ -718,7 +718,11 @@ fn tracks_of(shape: &Shape) -> Vec<Track> {
     let Some(net) = &shape.net else {
         return Vec::new();
     };
-    let Some((start, mid, end)) = arc_centreline(&shape.occupied) else {
+    let arc = match &shape.occupied {
+        Outline::Path(path) => arc_axis(path),
+        Outline::Circle { .. } => None,
+    };
+    let Some((start, mid, end, _)) = arc else {
         return track_of(shape).into_iter().collect();
     };
     let chords = boundary_segments(&Outline::Path(PathOutline {
@@ -736,29 +740,6 @@ fn tracks_of(shape: &Shape) -> Vec<Track> {
             b: piece[piece.len() - 1].1,
         })
         .collect()
-}
-
-/// Start, middle, and end of the route when the outline is an arc track: an
-/// outer arc, an end cap, an inner arc back, and a start cap.
-fn arc_centreline(outline: &Outline) -> Option<(Point, Point, Point)> {
-    let Outline::Path(path) = outline else {
-        return None;
-    };
-    let [Curve::Arc {
-        to: end_outer,
-        mid: mid_outer,
-    }, Curve::Arc { to: end_inner, .. }, Curve::Arc {
-        to: start_inner,
-        mid: mid_inner,
-    }, Curve::Arc { .. }] = path.segments.as_slice()
-    else {
-        return None;
-    };
-    Some((
-        midpoint(path.start, *start_inner),
-        midpoint(*mid_outer, *mid_inner),
-        midpoint(*end_outer, *end_inner),
-    ))
 }
 
 fn track_of(shape: &Shape) -> Option<Track> {

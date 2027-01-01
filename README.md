@@ -63,6 +63,58 @@ These [KiCad demo projects](https://gitlab.com/kicad/code/kicad/-/tree/10.0.9/de
   </tr>
 </table>
 
+## Geometry views
+
+Geometry is a pcbcraft's flag feature. Internal geometry let's pcbcraft compute components placement and routing in miliseconds without bloating the AI context.
+The AI can write a script to try multiple things at once, perform complex computations and get a detailed feedback.
+
+Geometry also allows to visualize how the pcbcraft sees the board, with it AI agent can show you all the details and explain its work in a visual way easily.
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="middle">
+      <a href="docs/user-guide/images/rb-all.png"><img src="docs/user-guide/images/rb-all.png" alt="RoyalBlue54L Feather with all layers overlaid" width="100%"></a><br>
+      <strong>All layers</strong><br>
+      The full board with eight copper layers, solder mask and silkscreen.
+    </td>
+    <td width="50%" align="center" valign="middle">
+      <a href="docs/user-guide/images/rb-mcu.png"><img src="docs/user-guide/images/rb-mcu.png" alt="Front copper around the nRF52833 debugger MCU" width="45%"></a><br>
+      <strong>nRF52833 · F.Cu</strong><br>
+      Front copper extending 5 mm beyond each edge of the debugger MCU (U5).
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/user-guide/images/rb-power-F.Cu.png"><img src="docs/user-guide/images/rb-power-F.Cu.png" alt="Six supply nets on the front layer" width="100%"></a><br>
+      <strong>Power routing · F.Cu</strong><br>
+      Follow the USB and debugger supply traces on the left side of the board.
+    </td>
+    <td width="50%" align="center" valign="top">
+      <a href="docs/user-guide/images/rb-power-In2.Cu.png"><img src="docs/user-guide/images/rb-power-In2.Cu.png" alt="VDD and battery copper pours on the second inner layer" width="100%"></a><br>
+      <strong>Power distribution · In2.Cu</strong><br>
+      VDD covers most of the layer. The smaller pour along the top edge carries +BATT.
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>Reproduce the views in the RoyalBlue54L Feather project directory</summary>
+
+The 15 × 15 mm close-up is centered on the 5 × 5 mm package of U5 at (136.88, 108.13) mm.
+
+```bash
+board=118-179x92-118
+nets=+BATT,VBUS,VDD,VSYS,/Debugger/nRF52_VDD,/Debugger/USB.VBUS
+pcbcraft geometry dump "$board" --all --format png --width 1200 --output rb-all.png
+pcbcraft geometry dump 129.38-144.38x100.63-115.63 --layer F.Cu --format png --width 800 --output rb-mcu.png
+for layer in F.Cu In2.Cu; do
+  pcbcraft geometry dump "$board" --layer "$layer" --net "$nets" --color net \
+    --format png --width 700 --output "rb-power-$layer.png"
+done
+```
+
+</details>
+
 ## Features
 
 | Task | What you can do |

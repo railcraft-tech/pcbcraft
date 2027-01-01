@@ -79,21 +79,9 @@ for round in 0..2 {
 }
 let volts = if ARGS.supply == () { () } else { parts::number(ARGS.supply) };
 let taken = parts::in_use(s, refs, ground, ARGS.real ?? #{}, 1e-9, volts);
-let c = taken.circuit;
-
-let returns = #{};
-for name in (ARGS.clamps ?? #{}).keys() {
-    let pins = s.pins(name);
-    let foot = pins.filter(|pin| pin.net == zero);
-    let line = pins.filter(|pin| pin.net in nets);
-    if foot.len() == 0 || line.len() == 0 { throw `${name} is not between ${nets} and ${zero}`; }
-    let args = ARGS.clamps[name];
-    let nh = args.remove("nh") ?? board().inductance(`${name}.${foot[0].pin}`, zero).nh;
-    returns[name] = nh;
-    if args.forward == () && args.both_ways != true { args.forward = 0.9; args.at = 1; }
-    c.diode(name, [`below ${name}`, line[0].net], args);
-    c.inductor(`return ${name}`, [`below ${name}`, zero], #{ value: nh * 1e-9, resistance: "1mΩ" });
-}
+let clamped = parts::with_clamps(taken.circuit, s, ARGS.clamps ?? #{}, nets, zero);
+let c = clamped.circuit;
+let returns = clamped.returns;
 if (ARGS.load ?? 0) != 0 { c.current("load", [port, zero], ARGS.load); }
 // A port that nothing draws from would float.
 c.resistor("leak", [port, zero], "1M");

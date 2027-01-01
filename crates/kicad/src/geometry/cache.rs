@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use super::binary::{decode, encode};
 use super::{parse_board, read_all_rules};
 use crate::memo::{Memo, Stamp};
+use crate::own_folder;
 
 /// The clearance rules of a `.kicad_pro` with the custom rules beside the
 /// board, shared while both files are unchanged.
@@ -157,7 +158,7 @@ fn write_cache(
 ) -> Result<()> {
     for path in [cache_path, hash_path] {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
+            own_folder::create(parent)
                 .with_context(|| format!("cannot create {}", parent.display()))?;
         }
     }

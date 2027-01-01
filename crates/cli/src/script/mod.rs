@@ -33,6 +33,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use pcbcraft_kicad::own_folder;
 use pcbcraft_kicad::saved::SavedFile;
 use rhai::{Dynamic, EvalAltResult, ParseErrorType, Position, Scope};
 
@@ -381,12 +382,10 @@ impl Session {
         Ok(Target::Inline)
     }
 
-    /// The folder for files that nobody asked to have in the project. Git does not
-    /// see it, also when the project does not ignore `.pcbcraft`.
+    /// The folder for files that nobody asked to have in the project.
     fn own_folder(&self) -> Result<PathBuf, String> {
         let dir = self.cwd.join(".pcbcraft/output");
-        std::fs::create_dir_all(&dir)
-            .and_then(|()| std::fs::write(dir.join(".gitignore"), "*\n"))
+        own_folder::create(&dir)
             .map_err(|err| format!("cannot write into {}: {err}", dir.display()))?;
         Ok(dir)
     }

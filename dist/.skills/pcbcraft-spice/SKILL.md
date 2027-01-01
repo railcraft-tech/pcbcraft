@@ -176,7 +176,7 @@ RE  e 0 1k
 
 **Files.** `.include parts/bc847.lib` and `.lib` name a file beside the netlist file, or in the project folder when the netlist is a text. Look into a model before you trust it: the order of its pins, and what its comments say it covers. Models for other simulators often need a change: `VSWITCH(VON=3 VOFF=1)` is `SW(VT=2 VH=1)` here, the middle and half of the distance. An encrypted model cannot be used.
 
-**Commands.** `.meas` and `.print` as lines do nothing here. Between `.control` and `.endc` they work, and what they print is under `printed`:
+**Commands.** `.meas` and `.print` as lines do nothing here, and `messages` says so. Between `.control` and `.endc` they work, and what they print is under `printed`:
 
 ```spice
 .options noinit

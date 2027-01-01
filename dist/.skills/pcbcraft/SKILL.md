@@ -56,7 +56,7 @@ They measure what no test covers. The last six simulate a few parts of the schem
 | What differs between two boards, or between the board and a draft: vias and track length of each net, places left for vias, way from each supply pin to its capacitor? | [scripts/compare-boards.rhai](scripts/compare-boards.rhai) | `boards` or `drafts` |
 | Is a 50 Ω line even: ground beside it, via spacing, width? | [scripts/rf-line.rhai](scripts/rf-line.rhai) | `net` |
 | Do the nets of a decoder connector fit its pin table, and is it mirrored? | [scripts/decoder-pins.rhai](scripts/decoder-pins.rhai) | `ref`, `type` |
-| How high does the voltage go when the supply is plugged in, and would an electrolytic capacitor help? | [scripts/hot-plug.rhai](scripts/hot-plug.rhai) | `net`, `volts` |
+| How high does the voltage go when the supply is plugged in, also behind the fuse and the clamp, and would an electrolytic capacitor help? | [scripts/hot-plug.rhai](scripts/hot-plug.rhai) | `net`, `volts` |
 | What current flows while the capacitors charge, and what do the fuse and the MOSFET take? | [scripts/inrush.rhai](scripts/inrush.rhai) | `net`, `volts` |
 | Can the input filter make the converter oscillate? | [scripts/filter-damping.rhai](scripts/filter-damping.rhai) | `coil`, `net`, `volts`, `watts` |
 | How much of the converter's noise does the input filter keep from the cable, and does its resonance make some of it worse? | [scripts/emi-filter.rhai](scripts/emi-filter.rhai) | `coil`, `net`, `hz` |

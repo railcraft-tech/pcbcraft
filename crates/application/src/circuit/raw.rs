@@ -32,7 +32,38 @@ pub fn run_raw(
     dir: &Path,
     limit: Duration,
 ) -> Result<RawAnswer> {
-    Ok(RawAnswer(simulator.run_raw(text, dir, limit)?))
+    let mut run = simulator.run_raw(text, dir, limit)?;
+    run.messages.extend(idle_lines(text));
+    Ok(RawAnswer(run))
+}
+
+/// What the netlist asks for and does not get: with the curves in a file, ngspice
+/// leaves out the lines that measure and print, and ends well all the same.
+fn idle_lines(text: &str) -> Vec<String> {
+    const COMMAND: &str =
+        "Write it as a command, after `run` between .control and .endc, and read `printed`";
+    let instead = |word: &str| match word {
+        ".meas" | ".measure" => Some(format!("{COMMAND}: `meas` without the dot")),
+        ".four" => Some(format!("{COMMAND}: `fourier` with the same arguments")),
+        ".print" | ".plot" => Some("The signals are in the answer without it".into()),
+        _ => None,
+    };
+    let mut is_command = false;
+    let mut found = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let word = line.split_whitespace().next().unwrap_or_default();
+        let word = word.to_ascii_lowercase();
+        match word.as_str() {
+            ".control" => is_command = true,
+            ".endc" => is_command = false,
+            own if !is_command => found.extend(instead(own).map(|instead| {
+                let line = line.trim();
+                format!("line {} does nothing here: {line}. {instead}", index + 1)
+            })),
+            _ => {}
+        }
+    }
+    found
 }
 
 /// A signal of one analysis.
@@ -414,6 +445,26 @@ mod tests {
         );
         assert_eq!(all["messages"], json!(["Warning: x"]));
         assert_eq!(all["printed"], json!(["t50 = 1"]));
+    }
+
+    #[test]
+    fn a_line_that_measures_nothing_is_named() {
+        let lines = [
+            "V1 a 0 1",
+            ".op",
+            ".MEAS tran rise MAX v(a)",
+            "* .meas in a comment",
+            ".control",
+            "run",
+            "meas tran top MAX v(a)",
+            ".endc",
+            ".print v(a)",
+        ];
+        let own = idle_lines(&lines.join("\n"));
+        assert_eq!(own.len(), 2, "{own:?}");
+        assert!(own[0].starts_with("line 3 does nothing here: .MEAS tran rise"));
+        assert!(own[0].contains("between .control and .endc"), "{own:?}");
+        assert!(own[1].starts_with("line 9") && own[1].contains("in the answer"));
     }
 
     #[test]

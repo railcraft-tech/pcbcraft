@@ -597,6 +597,42 @@ fn ngspice_scripts_take_a_bead_with_a_part_number() {
 /// Run with `make test-spice`.
 #[test]
 #[ignore = "needs ngspice"]
+fn ngspice_looks_at_a_plug_behind_the_fuse_and_the_clamp() {
+    let sheets = sheets_with("fuse", ["F1", "500mA"]);
+    let volts = |report: &Value| report["asBuilt"]["peakVolts"].as_f64().unwrap();
+    let behind = |report: &Value| {
+        let own = &report["asBuilt"]["behind"]["/MCU/SENSE"];
+        own.as_f64().unwrap_or_else(|| panic!("{report}"))
+    };
+    let args = ["net=+5V", "volts=5"];
+    let alone = sheets.json("hot-plug", &args);
+    assert!(alone["asBuilt"].get("behind").is_none(), "{alone}");
+
+    let more = [&args[..], &[r#"more=["F1"]"#]].concat();
+    let error = sheets.run("hot-plug", &more).unwrap_err();
+    assert!(error.contains("cold resistance"), "{error}");
+    // Nothing but a pin is behind the fuse, so it sees what the net sees.
+    let real = r#"real={"F1":{"value":"0.3Ω"}}"#;
+    let more = [&more[..], &[real]].concat();
+    let fused = sheets.json("hot-plug", &more);
+    assert!((volts(&fused) - volts(&alone)).abs() < 0.05, "{fused}");
+    assert!((behind(&fused) - volts(&fused)).abs() < 0.05, "{fused}");
+
+    // The pins of U1 stand for a clamp.
+    let clamp = r#"clamps={"U1":{"breakdown":6.4,"clamp":9.2,"clamp_at":40,"nh":2}}"#;
+    let held = sheets.json("hot-plug", &[&more[..], &[clamp]].concat());
+    assert!(volts(&held) < volts(&fused) - 0.5, "{held} {fused}");
+    assert!(volts(&held) > 6.4, "{held}");
+    let amperes = held["asBuilt"]["clampAmperes"]["U1"].as_f64().unwrap();
+    assert!((1.0..60.0).contains(&amperes), "{held}");
+
+    let error = sheets.run("hot-plug", &["net=+3V3", "volts=5", r#"more=["F1"]"#]);
+    assert!(error.unwrap_err().contains("none of the nets"));
+}
+
+/// Run with `make test-spice`.
+#[test]
+#[ignore = "needs ngspice"]
 fn ngspice_scripts_answer() {
     let sheets = sheets("ngspice");
     let number = |value: &Value| value.as_f64().unwrap_or_else(|| panic!("{value}"));
@@ -680,6 +716,14 @@ fn ngspice_scripts_answer() {
     let args = ["coil=L1", "net=/MCU/SENSE", "hz=500kHz"];
     let filter = sheets.json("emi-filter", &args);
     assert_eq!(filter["filter"], serde_json::json!(["L1", "C1"]));
+    assert_eq!(filter["notes"], json!([]), "{filter}");
+    // The plug is on +5V, so the converter is not.
+    let turned = sheets.json("emi-filter", &["coil=L1", "net=+5V", "hz=500kHz"]);
+    let note = turned["notes"][0].as_str().unwrap_or_default();
+    assert!(
+        note.contains("J1") && note.contains("net=/MCU/SENSE"),
+        "{turned}"
+    );
     let first = number(&filter["harmonics"][0]["db"]);
     assert!((first + 41.1).abs() < 0.3, "{filter}");
     // Next to no resistance on either side: the coil and 100 nF ring at 339 kHz.

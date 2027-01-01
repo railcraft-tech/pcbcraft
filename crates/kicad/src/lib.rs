@@ -27,6 +27,7 @@ pub mod net;
 pub mod net_classes;
 pub mod netlist;
 mod new_zone;
+pub mod own_folder;
 mod own_rules;
 pub mod panel;
 pub mod placement_files;

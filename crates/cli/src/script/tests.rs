@@ -511,9 +511,8 @@ fn only_what_a_script_names_itself_lies_beside_the_board() {
     assert!(said.contains(&own.join("emitted.txt").display().to_string()));
     assert!(own.join("emitted.txt").is_file() && dir.join("own.txt").is_file());
     assert!(!dir.join("emitted.txt").exists());
-    // Git leaves the folder out, itself included.
-    let ignored = std::fs::read_to_string(own.join(".gitignore")).unwrap();
-    assert_eq!(ignored, "*\n");
+    let ignored = std::fs::read_to_string(dir.join(".pcbcraft/.gitignore")).unwrap();
+    assert!(ignored.contains("/output/\n"), "{ignored}");
     run_into(Some("pictures"));
     for name in ["own.txt", "emitted.txt"] {
         assert!(dir.join("pictures").join(name).is_file(), "{name}");

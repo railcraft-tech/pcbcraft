@@ -20,17 +20,33 @@ fn is_electrolytic(part) {
     if footprint.contains(":C_") { return false; }
 }
 
+// The connectors on a net, by their references: J1, or a part of KiCad's libraries
+// for connectors.
+fn connectors(s, net) {
+    let found = [];
+    for part in s.parts {
+        let of_library = [part.symbol, part.footprint].some(|own| `${own}`.starts_with("Connector"));
+        if part.dnp || !(of_library || is_numbered(part.ref, "J")) { continue; }
+        if s.pins(part.ref).some(|pin| pin.net == net) { found.push(part.ref); }
+    }
+    found
+}
+
+// Whether a reference is these letters and a number.
+fn is_numbered(name, letters) {
+    name.starts_with(letters) && name.len() > letters.len() && name.sub_string(letters.len(), 1) in "0123456789"
+}
+
 // "R", "C", "L", or "FB" for a part whose value says what it does, and () for any
 // other.
 fn passive(name) {
-    ["R", "C", "L", "FB"].find(|own| {
-        name.starts_with(own) && name.len() > own.len() && name.sub_string(own.len(), 1) in "0123456789"
-    })
+    ["R", "C", "L", "FB"].find(|own| is_numbered(name, own))
 }
 
 // The circuit of these parts with what they are in use. `real` has what somebody
-// knows of them, by reference, and a bead needs its `value` there when that of the
-// schematic is a part number. For the rest, a ceramic capacitor gets 5 mΩ, and from 1 uF
+// knows of them, by reference. A bead needs its `value` there when that of the
+// schematic is a part number, a fuse its cold resistance, and a diode `forward` and
+// `at`. For the rest, a ceramic capacitor gets 5 mΩ, and from 1 uF
 // on half of its value, which is what voltage may leave of it. An electrolytic
 // gets 0.3 ohms, and a coil 20 mΩ. When neither the symbol nor the footprint
 // says which capacitor it is, one from 47 uF on is taken for an electrolytic and
@@ -39,15 +55,16 @@ fn passive(name) {
 // of it at these volts, and a quarter at twice as many. () for one that stays at its
 // voltage.
 fn in_use(s, refs, ground, real, esl, volts) {
-    let beads = #{};
-    for name in refs { if name.starts_with("FB") && real[name] != () { beads[name] = real[name]; } }
-    let c = s.circuit(refs, #{ ground: ground, real: beads });
+    let told = #{};
+    for name in refs { if !(passive(name) in ["R", "C", "L"]) && real[name] != () { told[name] = real[name]; } }
+    let c = s.circuit(refs, #{ ground: ground, real: told });
     let names = c.parts.map(|part| part.name);
     for name in real.keys() { if !(name in names) { throw `${name} is none of the parts here. There are ${names}`; } }
     let assumed = #{};
     let guessed = [];
     for part in c.parts {
         let own = real[part.name] ?? #{};
+        if part.kind == "diode" { assumed[part.name] = own; continue; }
         let big = false;
         if part.kind == "inductor" {
             if own.resistance == () { own.resistance = 0.02; }
@@ -77,6 +94,26 @@ fn in_use(s, refs, ground, real, esl, volts) {
         assumed[part.name] = own;
     }
     #{ circuit: c, assumed: assumed, guessed: guessed }
+}
+
+// The circuit with clamps, and how far each of them is from the ground plane, in
+// nanohenries: by the board, or `nh` of the clamp. `nets` are those that one can be
+// on.
+fn with_clamps(c, s, clamps, nets, zero) {
+    let returns = #{};
+    for name in clamps.keys() {
+        let pins = s.pins(name);
+        let foot = pins.filter(|pin| pin.net == zero);
+        let line = pins.filter(|pin| pin.net in nets);
+        if foot.len() == 0 || line.len() == 0 { throw `${name} is not between ${nets} and ${zero}`; }
+        let args = clamps[name];
+        let nh = args.remove("nh") ?? board().inductance(`${name}.${foot[0].pin}`, zero).nh;
+        returns[name] = nh;
+        if args.forward == () && args.both_ways != true { args.forward = 0.9; args.at = 1; }
+        c.diode(name, [`below ${name}`, line[0].net], args);
+        c.inductor(`return ${name}`, [`below ${name}`, zero], #{ value: nh * 1e-9, resistance: "1mΩ" });
+    }
+    #{ circuit: c, returns: returns }
 }
 
 // The farads of all capacitors in a circuit. One that loses by the voltage counts

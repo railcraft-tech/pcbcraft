@@ -71,7 +71,7 @@ The answer then has the curves, and what the commands printed:
 
 - An analysis that is only inside `.control` prints and leaves no curves. The same happens after `quit`.
 - After `alter R1 = 2k` and another `run` the curves are those of the last run.
-- `.meas`, `.print`, and `.plot` as lines do nothing here. The numbers are in the answer, or take `meas` and `print` as commands.
+- `.meas`, `.four`, `.print`, and `.plot` as lines do nothing here, and `messages` names each of them. The numbers are in the answer, or take `meas`, `fourier`, and `print` as commands.
 - `.options noinit` keeps the list of voltages at the start out of `printed`.
 
 ## The answer
@@ -84,7 +84,7 @@ The answer then has the curves, and what the commands printed:
 | `signals` | By name: `max`, `maxAt`, `min`, `minAt`, `first`, `last`, over time also `mean` and `rms`. A single point has `value` |
 | `moreSignals` | The names of the signals after the first 20. Ask for them with `--signal`, or write the answer to a file with `--output`, which has all of them |
 | `points` | In a signal: `[time, value]`. Over frequency `[hertz, size, degrees]`. With more than 8 signals they need `--signal` or `--output` |
-| `messages` | What ngspice complained about. It can complain and go on, so read them |
+| `messages` | What ngspice complained about, and the lines that do nothing here. It can complain and go on, so read them |
 | `printed` | What the commands of the netlist printed, line by line |
 
 When ngspice cannot calculate the circuit, the command ends with exit code 1 and its reason.

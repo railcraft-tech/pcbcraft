@@ -325,6 +325,6 @@ KiCad cannot undo what was written into the files of the sheets, so pcbcraft can
 
 ### Files that appear beside the project
 
-- `.pcbcraft/kicad/` holds what is needed to take the last change back, the copy of a change that was kept, and the board from before a change of its file. It does not belong in version control.
+- `.pcbcraft/kicad/` holds what is needed to take the last change back, the copy of a change that was kept, and the board from before a change of its file. It does not belong in version control, and the `.gitignore` in `.pcbcraft/` leaves it out.
 - `.kicad_prl` keeps the view settings of one person. `kicad-cli` writes it too when it reads a board.
 - `.kicad_pro` can change with a board, because KiCad writes it whenever it saves one.

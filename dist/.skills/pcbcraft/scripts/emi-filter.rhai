@@ -15,6 +15,10 @@
 //   ground  the net that everything returns to (GND)
 //   picture 1 also gives a picture of the effect over frequency
 //
+// With `net` on the side of the cable every number is wrong, and usually too good.
+// `notes` says when that is likely, because a connector is on `net` and none on the
+// other side.
+//
 // A number of `db` below 0 means less noise with the filter. `worst` is the
 // highest one of all frequencies: far above 0 it is a resonance that nothing
 // damps, and it hurts when a converter works there, also at light load or while
@@ -39,6 +43,11 @@ let zero = s.net(ground).net;
 let nets = parts::sides(s, ARGS.coil, ARGS.net);
 let inside = nets[0];
 let outside = nets[1];
+let notes = [];
+let plugs = parts::connectors(s, inside);
+if plugs.len() > 0 && parts::connectors(s, outside).len() == 0 {
+    notes.push(`${inside} has the connector ${plugs[0]}, and ${outside} has none. That looks like the side of the cable: pass net=${outside} when the converter is there`);
+}
 let filter = [ARGS.coil];
 filter.append(parts::capacitors(s, [outside], zero));
 for name in ARGS.more ?? [] { if !(name in filter) { filter.push(name); } }
@@ -80,6 +89,7 @@ let tenths = |db| (db * 10.0).round() / 10.0;
     worst: #{ hz: worst.hz, db: tenths.call(worst.db) },
     harmonics: harmonics.map(|own| #{ hz: own.hz, db: tenths.call(own.db) }),
     ok: worst.db < 0.5 && harmonics.all(|own| own.db < 0.0),
+    notes: notes,
     assumed: taken.assumed,
     guessed: taken.guessed,
 }

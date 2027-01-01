@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use crate::own_folder;
 use crate::scratch::unique_suffix;
 
 /// A place for something about `file`, in the folder beside it.
@@ -29,7 +30,7 @@ pub fn load<T: DeserializeOwned>(record: &Path) -> Result<Option<T>> {
 /// Writes all of it or nothing.
 pub fn store(record: &Path, value: &impl Serialize) -> Result<()> {
     let write = || -> Result<()> {
-        fs::create_dir_all(record.with_file_name(""))?;
+        own_folder::create(&record.with_file_name(""))?;
         let new = record.with_extension(unique_suffix());
         fs::write(&new, serde_json::to_string(value)?)?;
         Ok(fs::rename(&new, record)?)
@@ -50,7 +51,7 @@ pub fn clear(record: &Path) -> Result<()> {
 /// is complete.
 pub fn replace(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
+        own_folder::create(folder)?;
     }
     // A link stays, and what it leads to is replaced.
     let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());

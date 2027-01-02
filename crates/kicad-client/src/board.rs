@@ -392,6 +392,8 @@ mod tests {
                 across: Align::End,
                 down: Align::Centre,
                 is_mirrored: true,
+                is_italic: false,
+                has_other_font: false,
                 stays_upright: false,
                 is_hidden: false,
             },

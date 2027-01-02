@@ -83,8 +83,7 @@ impl Draft {
         let mut router = Router::new(Site::new(self.copper(&job, grid)));
         for (net, groups, starts) in wanted {
             for start in starts {
-                let mut groups = groups.clone();
-                groups.swap(0, start);
+                let groups = from_part(&groups, start, reference);
                 let pads = groups[0].pads.iter().map(ToString::to_string);
                 let mut told = json!({"net": net, "pads": pads.collect::<Vec<_>>()});
                 match self.cheapest(&mut router, net, &groups) {
@@ -113,13 +112,35 @@ impl Draft {
     }
 }
 
+/// Whether a group has a pad of something else than this part, or a pour.
+fn leads_out(group: &Group, reference: &str) -> bool {
+    group.pads.iter().any(|pad| pad.part != reference)
+}
+
+/// The group at `start`, and behind it those that a way from there can end at. Another
+/// pad of the same part is none while the net has something else, because both can be
+/// cut off from it.
+fn from_part(groups: &[Group], start: usize, reference: &str) -> Vec<Group> {
+    let others = groups.iter().enumerate();
+    let others = others.filter(|(index, _)| *index != start).map(|own| own.1);
+    let out = others.clone().filter(|own| leads_out(own, reference));
+    let mut out: Vec<Group> = out.cloned().collect();
+    if out.is_empty() {
+        out.extend(others.cloned());
+    }
+    [vec![groups[start].clone()], out].concat()
+}
+
 /// The groups from which a way has to lead: those with a pad of the part, but
 /// for the largest of the net when the part is in it.
 fn starts_of(groups: &[Group], reference: &str) -> Vec<usize> {
     let has_part = |group: &Group| group.pads.iter().any(|pad| pad.part == reference);
-    // Of groups as large as each other, the one without the part is the rest.
-    let rest = (0..groups.len())
-        .max_by_key(|&index| (groups[index].pads.len(), !has_part(&groups[index])));
+    // Pads of the part alone are not the rest of a net that has others, however many
+    // they are. Of groups as large as each other, the one without the part is the rest.
+    let rest = (0..groups.len()).max_by_key(|&index| {
+        let own = &groups[index];
+        (leads_out(own, reference), own.pads.len(), !has_part(own))
+    });
     let starts = (0..groups.len()).filter(|&index| Some(index) != rest);
     starts.filter(|&index| has_part(&groups[index])).collect()
 }
@@ -187,6 +208,47 @@ mod tests {
         let missing = ways.iter().map(|way| &way["violations"][0]["missingMm"]);
         let most = missing.filter_map(Value::as_f64).fold(0.0, f64::max);
         assert_eq!(place["mustMoveMm"], json!(most), "{place}");
+    }
+
+    /// Both pads of R9 on one net, and the rest of it behind a wall that stays.
+    fn cut_off(is_joined: bool) -> Table {
+        let table = Table::new(&["F.Cu"])
+            .two_pads("R9", ["SIG", "SIG"], -7.0)
+            .pad("R1", "SIG", 7.0, 0.0);
+        let table = match is_joined {
+            true => table.track("SIG", "F.Cu", (-7.0, 0.5), (-7.0, -0.5)),
+            false => table,
+        };
+        let table = table.pad("R3", "GND", 0.0, 4.0).pad("R4", "GND", 0.0, -4.0);
+        table.track("GND", "F.Cu", (0.0, -6.0), (0.0, 6.0))
+    }
+
+    #[test]
+    fn a_way_between_the_pads_of_a_part_is_no_way_to_its_net() {
+        for is_joined in [false, true] {
+            let ways = |table: Table| {
+                let draft = table.draft();
+                draft.ways_of("R9", &RouteOptions::default()).unwrap()
+            };
+            let closed = ways(cut_off(is_joined).locked());
+            assert!(closed.blocked, "{:?}", closed.told);
+            assert!(
+                closed.told.iter().all(|way| way["ok"] == false),
+                "{:?}",
+                closed.told
+            );
+            let open = ways(cut_off(is_joined));
+            assert!(!open.blocked && open.told.iter().all(|way| way["movable"] == true));
+        }
+        // With nothing else on the net its own pads are all there is to join.
+        let alone = Table::new(&["F.Cu"]).two_pads("R9", ["SIG", "SIG"], -7.0);
+        let alone = alone
+            .draft()
+            .ways_of("R9", &RouteOptions::default())
+            .unwrap();
+        let way = &alone.told[0];
+        assert_eq!(way["ok"], true, "{way}");
+        assert!(way["lengthMm"].as_f64().unwrap() > 0.0, "{way}");
     }
 
     #[test]

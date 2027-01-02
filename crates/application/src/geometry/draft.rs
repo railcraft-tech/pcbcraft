@@ -857,7 +857,7 @@ impl Draft {
     pub fn summary(&self, net: Option<&str>) -> Result<Value, GeometryError> {
         if let Some(net) = net {
             self.base.known_net(net)?;
-            let mut value = self.net_summary(net);
+            let mut value = self.net_summary(net, &self.new_items());
             value["unit"] = json!("mm");
             self.name_own_rules(&mut value);
             return Ok(value);
@@ -898,7 +898,10 @@ impl Draft {
                 Change::Keepout { .. } | Change::Print(_) => {}
             }
         }
-        let nets: Vec<Value> = names.iter().map(|net| self.net_summary(net)).collect();
+        // What is there already is looked for once, and not for every net again.
+        let items = self.new_items();
+        let nets = names.iter().map(|net| self.net_summary(net, &items));
+        let nets: Vec<Value> = nets.collect();
         let listed = |key: &str| -> Vec<&str> {
             let nets = nets.iter().filter(|net| net[key] == true);
             nets.filter_map(|net| net["net"].as_str()).collect()
@@ -965,7 +968,8 @@ impl Draft {
         Ok(answer)
     }
 
-    fn net_summary(&self, net: &str) -> Value {
+    /// `items` are all changes without what the board has already.
+    fn net_summary(&self, net: &str, items: &[DraftItem]) -> Value {
         let mut lengths: BTreeMap<&str, f64> = BTreeMap::new();
         let mut vias = 0;
         let mut violations = Vec::new();
@@ -974,9 +978,7 @@ impl Draft {
         let mut measured = Vec::new();
         let mut loose = Vec::new();
         let mut free = Vec::new();
-        let items = self.items.iter().flat_map(|item| self.new_of(item));
-        let items: Vec<DraftItem> = items.collect();
-        for item in &items {
+        for item in items {
             match &item.change {
                 Change::Track {
                     net: own,

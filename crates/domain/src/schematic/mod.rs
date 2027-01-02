@@ -36,7 +36,7 @@ pub use difference::{Difference, Identified};
 pub use draw::{draw, Canvas, Linked, Outcome, Reason, Sign, Wish};
 pub use drawn::{drawn, Drawn, Look, Owner};
 pub use fitted::FittedPart;
-pub use font::{shown, strokes, Align, Style};
+pub use font::{shown, strokes, Align, Letters, Style};
 pub use footprint::LibFootprint;
 pub use moved::Placed;
 pub use nets::{clusters, unit_letter, Cluster, Item, Naming, Net, Nets};

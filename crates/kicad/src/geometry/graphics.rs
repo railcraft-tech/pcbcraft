@@ -546,6 +546,8 @@ fn text_of(expr: &SExpr, place: Place, words: String) -> Text {
         across: align("left", "right"),
         down: align("top", "bottom"),
         is_mirrored: is("mirror"),
+        is_italic: is_italic(expr),
+        has_other_font: font(expr).and_then(|font| child(font, "face")).is_some(),
         stays_upright: stays_upright(expr),
         is_hidden: hidden(expr),
     }
@@ -578,7 +580,7 @@ pub(super) fn print_of(
 /// Whether KiCad turns a text that would stand on its head. It does so with those of
 /// footprints, unless they are `(unlocked yes)`. Before KiCad 8 that was a word
 /// behind the place.
-fn stays_upright(expr: &SExpr) -> bool {
+pub(crate) fn stays_upright(expr: &SExpr) -> bool {
     let is_of_footprint = !head(expr).is_some_and(|kind| kind.starts_with("gr_"));
     let is_free = child_atom(expr, "unlocked").is_some_and(|word| word != "no");
     let words = child(expr, "at").map(children).unwrap_or_default();
@@ -605,8 +607,20 @@ pub(crate) fn hidden(expr: &SExpr) -> bool {
 }
 
 fn font_thickness(expr: &SExpr) -> Option<f64> {
-    let font = child(child(expr, "effects")?, "font")?;
-    child_number(font, "thickness")
+    child_number(font(expr)?, "thickness")
+}
+
+fn font(expr: &SExpr) -> Option<&SExpr> {
+    child(child(expr, "effects")?, "font")
+}
+
+/// KiCad 8 writes `(italic yes)`, and older files have the bare word.
+fn is_italic(expr: &SExpr) -> bool {
+    let words = font(expr).map(children).unwrap_or_default();
+    words.iter().any(|own| match own {
+        SExpr::Atom(word) => word == "italic",
+        SExpr::List(_) => head(own) == Some("italic") && atom_at(own, 1) != Some("no"),
+    })
 }
 
 /// How high and how wide the letters are.

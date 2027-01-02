@@ -18,7 +18,7 @@ impl Draft {
         items.flat_map(|item| self.new_of(item)).collect()
     }
 
-    pub(super) fn new_of(&self, item: &DraftItem) -> Vec<DraftItem> {
+    fn new_of(&self, item: &DraftItem) -> Vec<DraftItem> {
         let stretches = self.stretches(item).into_iter();
         let stretches = stretches.filter(|(is_there, _)| !is_there);
         let stretches = stretches.map(|(_, change)| DraftItem {

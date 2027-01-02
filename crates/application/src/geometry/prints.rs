@@ -174,6 +174,8 @@ impl Draft {
             across: *across,
             down: Align::Centre,
             is_mirrored: layer.starts_with("B."),
+            is_italic: false,
+            has_other_font: false,
             stays_upright: false,
             is_hidden: false,
         };
@@ -467,12 +469,15 @@ impl Draft {
         let outlines = shapes.iter();
         let outlines = outlines.map(|(shape, _)| (shape.layer.as_str(), &shape.occupied));
         let outlines: Vec<(&str, &Outline)> = outlines.collect();
-        let is_at_home = match change {
-            PrintChange::Restyle { look, .. } => {
-                look.at.is_none() && look.rotation.is_none() && look.height.is_none()
-            }
-            _ => false,
-        };
+        // Another change may have moved it before this one.
+        let mut looks = self.print_changes().filter_map(|(_, own)| match own {
+            PrintChange::Restyle { look, .. } if ids_of(own) == ids_of(change) => Some(look),
+            _ => None,
+        });
+        let is_moved =
+            |look: &Restyle| look.at.is_some() || look.rotation.is_some() || look.height.is_some();
+        let is_restyled = matches!(change, PrintChange::Restyle { .. });
+        let is_at_home = is_restyled && !looks.any(is_moved);
         let prints = self.board.prints.iter();
         let own = prints.filter(|print| is_among(print, ids_of(change)));
         let own: Vec<&Print> = own.collect();
@@ -717,6 +722,8 @@ mod tests {
             across: Align::Centre,
             down: Align::Centre,
             is_mirrored: false,
+            is_italic: false,
+            has_other_font: false,
             stays_upright: false,
             is_hidden: false,
         }
@@ -1010,12 +1017,17 @@ mod tests {
         let moved = draft.restyle("R1.Reference", edge).unwrap();
         let found: Vec<String> = names(&moved).into_iter().map(|own| own.0).collect();
         assert!(found.contains(&"line R1".into()), "{moved}");
-        draft.undo().unwrap();
-        // Where the footprint has it, its lines are as they are meant.
-        let bolder = Restyle {
+        // Another change to the text does not bring it home.
+        let bolder = || Restyle {
             stroke: Some(0.2),
             ..Restyle::default()
         };
+        let still = draft.restyle("R1.Reference", bolder()).unwrap();
+        let found: Vec<String> = names(&still).into_iter().map(|own| own.0).collect();
+        assert!(found.contains(&"line R1".into()), "{still}");
+        draft.undo().unwrap();
+        draft.undo().unwrap();
+        // Where the footprint has it, its lines are as they are meant.
         let mut board = BoardGeometry::clone(&draft.as_board());
         let text = board.prints[0].text.as_mut().unwrap();
         text.at = Point::new(home.x, home.y + 3.6);
@@ -1023,7 +1035,7 @@ mod tests {
         let index = board.prints[0].shapes.start;
         board.shapes[index] = shape;
         let mut draft = Draft::new(Arc::new(board), Arc::clone(draft.rules()));
-        let stays = draft.restyle("R1.Reference", bolder).unwrap();
+        let stays = draft.restyle("R1.Reference", bolder()).unwrap();
         let found: Vec<String> = names(&stays).into_iter().map(|own| own.0).collect();
         assert!(!found.contains(&"line R1".into()), "{stays}");
     }

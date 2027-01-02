@@ -405,6 +405,8 @@ fn new_prints() -> Vec<(String, NewPrint)> {
             across,
             down: Align::Centre,
             is_mirrored: layer.starts_with("B."),
+            is_italic: false,
+            has_other_font: false,
             stays_upright: false,
             is_hidden: false,
         };

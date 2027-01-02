@@ -632,6 +632,8 @@ fn a_text_of_a_part_that_kicad_would_damage_changes_only_in_the_file() {
                 across: Align::Centre,
                 down: Align::Centre,
                 is_mirrored: false,
+                is_italic: false,
+                has_other_font: false,
                 stays_upright: true,
                 is_hidden: true,
             }),

@@ -209,18 +209,33 @@ impl Style {
     }
 }
 
-/// How far the middle of the pen goes from the anchor of a text, in text sizes:
-/// to its left, right, upper, and lower end. `pen` is in text sizes too. The
-/// room that the font leaves beside a letter is not in it. `None` for a text
-/// with marked parts, such as a bar over some letters, or with a letter that
-/// nobody measured.
-pub fn strokes(text: &str, pen: f64, across: Align, down: Align) -> Option<[f64; 4]> {
+/// How the letters of a text are drawn, in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Letters {
+    pub width: f64,
+    pub height: f64,
+    pub pen: f64,
+    /// They lean to the right by an eighth of their height.
+    pub is_italic: bool,
+}
+
+/// How far the middle of the pen goes from the anchor of a text, in millimetres: to its
+/// left, right, upper, and lower end. The room that the font leaves beside a letter is
+/// not in it. `None` for a text with marked parts, such as a bar over some letters, or
+/// with a letter that nobody measured.
+pub fn strokes(text: &str, letters: Letters, across: Align, down: Align) -> Option<[f64; 4]> {
+    let Letters {
+        width, height, pen, ..
+    } = letters;
     let steps = |own: i8| f64::from(own) / STEPS as f64;
+    let lean = if letters.is_italic { height / 8.0 } else { 0.0 };
+    // They lean around a line that is one step above their feet.
+    let leans = |own: i8| steps(own - 1) * lean;
     let text = shown(text);
     let lines: Vec<&str> = text.split('\n').collect();
     // These factors are KiCad's own, and its letters stand a step lower.
     let block = 1.17 + LINE * (lines.len() - 1) as f64;
-    let first = 1.0 + 1.0 / STEPS as f64 - pen * 0.052;
+    let first = 1.0 + 1.0 / STEPS as f64;
     let first = match down {
         Align::Start => first,
         Align::Centre => first - block / 2.0,
@@ -228,22 +243,22 @@ pub fn strokes(text: &str, pen: f64, across: Align, down: Align) -> Option<[f64;
     };
     let mut ends: Option<[f64; 4]> = None;
     for (index, line) in lines.iter().enumerate() {
-        let foot = first + LINE * index as f64;
-        let width = advance(line);
+        let foot = (first + LINE * index as f64) * height - pen * 0.052;
+        let length = advance(line) * width;
         let mut at = match across {
             Align::Start => pen / 1.52,
-            Align::Centre => -width / 2.0,
-            Align::End => -width - pen / 1.52,
+            Align::Centre => -length / 2.0,
+            Align::End => -length - pen / 1.52,
         };
         for letter in line.chars() {
             if letter != ' ' {
                 let place = u32::from(letter).checked_sub(u32::from('!'))?;
                 let [left, right, low, high] = *DRAWN.get(place as usize)?;
                 let own = [
-                    at + steps(left),
-                    at + steps(right),
-                    foot - steps(high),
-                    foot - steps(low),
+                    at + steps(left) * width + leans(low),
+                    at + steps(right) * width + leans(high),
+                    foot - steps(high) * height,
+                    foot - steps(low) * height,
                 ];
                 ends = Some(ends.map_or(own, |ends| {
                     [
@@ -254,7 +269,7 @@ pub fn strokes(text: &str, pen: f64, across: Align, down: Align) -> Option<[f64;
                     ]
                 }));
             }
-            at += f64::from(width_of(letter)) / STEPS as f64;
+            at += f64::from(width_of(letter)) / STEPS as f64 * width;
         }
     }
     let is_marked = ["~{", "_{", "^{"].iter().any(|mark| text.contains(mark));
@@ -345,10 +360,16 @@ mod tests {
     /// the size 2.1 mm, where a step is a tenth of a millimetre.
     #[test]
     fn the_pen_goes_where_kicad_draws() {
+        let letters = |pen| Letters {
+            width: 2.1,
+            height: 2.1,
+            pen,
+            is_italic: false,
+        };
         let is = |text: &str, pen: f64, across, down, wanted: [f64; 4]| {
-            let ends = strokes(text, pen / 2.1, across, down).unwrap();
+            let ends = strokes(text, letters(pen), across, down).unwrap();
             for (own, wanted) in ends.iter().zip(wanted) {
-                assert!((own * 2.1 - wanted).abs() < 1e-4, "{text} {ends:?}");
+                assert!((own - wanted).abs() < 1e-4, "{text} {ends:?}");
             }
         };
         let middle = Align::Centre;
@@ -362,8 +383,15 @@ mod tests {
         let above = [0.2658, 1.6658, -2.3622, -0.2622];
         is("A", 0.1, Align::Start, Align::End, above);
         for text in ["~{CS}", "V_{CC}", "10k\u{3a9}", " "] {
-            assert_eq!(strokes(text, 0.1, middle, middle), None, "{text}");
+            assert_eq!(strokes(text, letters(0.1), middle, middle), None, "{text}");
         }
+        // The pen keeps narrow letters as far from the anchor as wide ones.
+        let narrow = Letters {
+            width: 1.05,
+            ..letters(0.1)
+        };
+        let [left, ..] = strokes("R24", narrow, Align::Start, middle).unwrap();
+        assert!((left - 0.0658 - 0.25).abs() < 1e-4, "{left}");
     }
 
     #[test]

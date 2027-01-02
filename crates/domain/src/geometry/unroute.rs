@@ -526,20 +526,38 @@ impl<'a> Web<'a> {
                 })
             });
             let nearest = near.min_by(|one, other| one.gap_mm.total_cmp(&other.gap_mm))?;
-            self.is_loose(end).then_some(nearest)
+            self.is_loose(end, pads).then_some(nearest)
         });
         beside.collect()
     }
 
-    /// Whether the end of a track meets no pad, no other copper, and no pour.
-    fn is_loose(&self, end: End) -> bool {
-        let at = self.place(end);
+    /// Whether the end of a track meets no pad, no other copper, and no pour, but for
+    /// these pads. Its end is round, and a pad or a track that only the round part
+    /// touches is connected as well.
+    fn is_loose(&self, end: End, pads: &[usize]) -> bool {
         !self.in_pad(end)
             && self.joint(end).len() == 1
             && !self.aside.contains_key(&end)
-            && !self
-                .layers(end.0)
-                .any(|layer| self.pours_at(at).any(|own| own == layer))
+            && !self.touches(end, pads)
+    }
+
+    /// Whether the round end of a track touches copper of the net, without that of
+    /// these pads and its own.
+    fn touches(&self, end: End, pads: &[usize]) -> bool {
+        let (center, radius) = (self.place(end), self.radius(end.0));
+        let tip = Outline::Circle { center, radius };
+        let window = outline_window(&tip);
+        let copper = self.items.iter().filter(|item| **item != end.0);
+        let copper = copper.flat_map(|&item| self.board.copper[item].shapes.clone());
+        let others = self.pads.iter().chain(&self.zones).copied().chain(copper);
+        let mut others = others.filter(|index| !pads.contains(index));
+        others.any(|index| {
+            let shape = &self.board.shapes[index];
+            shape.source != Source::Hole
+                && self.layers(end.0).any(|layer| layer == shape.layer)
+                && self.board.shape_meets(index, window)
+                && is_joined(&tip, &shape.occupied)
+        })
     }
 
     /// Take a track that begins at `into`, and those after it up to a pad or a
@@ -576,7 +594,7 @@ impl<'a> Web<'a> {
     /// Whether a via of a joint leads to a pour.
     fn leads_to_pour(&self, joint: &[End]) -> bool {
         let mut vias = joint.iter().filter(|end| self.board.is_via(end.0));
-        vias.any(|&via| self.pours_at(self.place(via)).next().is_some())
+        vias.any(|&via| self.pours_of(via).next().is_some())
     }
 
     /// Whether more than two things meet at a via: its pads, a pour, and each
@@ -607,6 +625,13 @@ impl<'a> Web<'a> {
         tracks.collect()
     }
 
+    /// The layers on which a via meets a pour. One that is blind or buried does not
+    /// reach all of them.
+    fn pours_of(&self, via: End) -> impl Iterator<Item = &'a str> + '_ {
+        let pours = self.pours_at(self.place(via));
+        pours.filter(move |pour| self.layers(via.0).any(|layer| layer == *pour))
+    }
+
     /// The layers on which a point lies in a pour, or in a drawn area of the net.
     fn pours_at(&self, at: Point) -> impl Iterator<Item = &'a str> + '_ {
         let board = self.board;
@@ -631,7 +656,7 @@ impl<'a> Web<'a> {
         if left.is_empty() {
             return true;
         }
-        left.extend(self.pours_at(self.place((via, 0))));
+        left.extend(self.pours_of((via, 0)));
         left.len() == 1
     }
 
@@ -831,6 +856,15 @@ mod tests {
                 drill: 0.3,
             };
             self.lay(id, &via, [at(x, y); 2])
+        }
+
+        /// A via that has copper only on these layers.
+        fn blind(&mut self, id: &str, layers: &[&str], x: f64, y: f64) -> &mut Self {
+            let layers = layers.iter().map(|layer| layer.to_string()).collect();
+            let all = std::mem::replace(&mut self.0.copper_layers, layers);
+            self.via(id, x, y);
+            self.0.copper_layers = all;
+            self
         }
 
         /// `R1.2`, 1 mm wide.
@@ -1086,6 +1120,25 @@ mod tests {
     }
 
     #[test]
+    fn a_blind_via_meets_only_the_pours_of_its_layers() {
+        let picked = |pour: &str| {
+            let mut board = Drawn::new();
+            board
+                .pad("C1.1", 0.0, 0.0)
+                .track("own", "F.Cu", (0.0, 0.0), (2.0, 0.0))
+                .blind("down", &["F.Cu", "In1.Cu"], 2.0, 0.0)
+                .track("other", "F.Cu", (2.0, 0.0), (5.0, 0.0))
+                .pad("J1.1", 5.0, 0.0)
+                .zone(pour);
+            let picked = board.picked(Pick::Part("C1"));
+            picked.into_iter().map(String::from).collect::<Vec<_>>()
+        };
+        assert_eq!(picked("In1.Cu"), ["own"]);
+        // The via ends above this one, so nothing keeps the way of J1 there.
+        assert_eq!(picked("B.Cu"), ["own", "down", "other"]);
+    }
+
+    #[test]
     fn a_choice_says_which_other_pads_it_leads_to() {
         let board = joined();
         let pads = |pick: Pick| {
@@ -1143,6 +1196,24 @@ mod tests {
             .track("short", "F.Cu", (0.9, 0.0), (5.0, 0.0))
             .zone("F.Cu");
         assert!(pick(&poured, "C1").items.is_empty());
+        // Its round end still touches a pad of a neighbour, or a track that it does
+        // not end on.
+        let short = || {
+            let mut board = Drawn::new();
+            board.pad("C1.1", 0.0, 0.0);
+            board.track("short", "F.Cu", (0.9, 0.0), (5.0, 0.0));
+            board
+        };
+        assert_eq!(pick(&short(), "C1").items.len(), 1);
+        let touches = short().pad("C2.1", 0.9, 0.58).0.clone();
+        assert!(pick(&Drawn(touches), "C1").items.is_empty());
+        let apart = short().pad("C2.1", 0.9, 0.62).0.clone();
+        assert_eq!(pick(&Drawn(apart), "C1").items.len(), 1);
+        let beside = short()
+            .track("by", "F.Cu", (0.9, 0.15), (0.9, 5.0))
+            .0
+            .clone();
+        assert!(pick(&Drawn(beside), "C1").items.is_empty());
         // What has to stay is not named as taken.
         let mut held = Drawn::new();
         held.pad("C1.1", 0.0, 0.0);
